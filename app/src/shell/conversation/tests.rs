@@ -547,9 +547,14 @@ fn escape_and_command_w_leave_and_only_command_period_stops(cx: &mut TestAppCont
             );
         });
     }
-    // ⌘. stops it, with the reply field's keyboard and with a page's.
+    // ⌘. stops it, with the reply field's keyboard and with a page's. Its card's click shows it,
+    // and closes it once shown.
     for page in [false, true] {
-        shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
+        shell.update(cx, |shell, cx| {
+            if shell.talk_agent().is_none() {
+                shell.show_task("task-1".into(), cx)
+            }
+        });
         shell.update(cx, |shell, cx| {
             shell.set_conversation(Some(conversation(1)), cx)
         });

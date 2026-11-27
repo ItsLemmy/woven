@@ -3157,7 +3157,6 @@ stopped = 0.45
 dot = 1.9
 dot-asks = 1.58
 dot-done = 0.3
-tick-stroke = 1.6
 # The state line's ink, above the sidebar's secondary so its 11 pt reads at 4.5:1 or more over a
 # white backdrop, where secondary's 0.62 measured 4.3:1 (#1080). At Full access the level's name
 # leads it, in the title's ink at medium.
@@ -3336,16 +3335,11 @@ line-around = 3.0
 # Not seen yet: a dot `dot` across after the title, in the ink.
 dot = 6.0
 # The glyphs in their box. At work, a quarter arc in the ink on a ring at `track`, radius `ring`,
-# stroke `ring-stroke`, turning once a `turn`. Done, a check in the ink in a circle of the same
-# radius at `circle` (`circle-unseen` until its conversation shows), stroke `check-stroke`.
-# Waiting, a disc of radius `pause` in the ink, with two bars in on-primary, stroke `pause-stroke`,
+# stroke `ring-stroke`, turning once a `turn`. At rest, none (#4412). Waiting, a disc of radius `pause` in the ink, with two bars in on-primary, stroke `pause-stroke`,
 # from `pause-top` to `pause-bottom` at `pause-left` and `pause-right` of the box.
 track = 0.2
 ring = 6.25
 ring-stroke = 1.5
-circle = 0.4
-circle-unseen = 0.6
-check-stroke = 1.4
 pause = 6.8
 pause-stroke = 1.6
 pause-top = 5.6

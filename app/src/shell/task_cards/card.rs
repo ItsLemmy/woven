@@ -42,7 +42,7 @@ fn needs_you(site: &str) -> SharedString {
 fn done_at(card: &Card) -> (SharedString, usize) {
     match card.ended_time.is_empty() {
         true => state(card),
-        false => (format!("Done · {}", card.ended_time).into(), 0),
+        false => (card.ended_time.clone().into(), 0),
     }
 }
 
@@ -133,9 +133,9 @@ pub(super) fn outside(card: &Card) -> bool {
 
 /// What `card` in `form` shows of its task's state. An ended task has today's glyph, which isn't a
 /// card's mark.
-pub(super) fn look(card: &Card, form: Form, unseen: bool) -> Look {
+pub(super) fn look(card: &Card, form: Form) -> Look {
     Look {
-        mark: mark(card.dot, unseen),
+        mark: mark(card.dot),
         rim: form == Form::Waits,
         button: form == Form::Waits && !card.pages.is_empty(),
         dot: form == Form::DoneUnseen,
@@ -160,13 +160,12 @@ fn rim_width(rim: bool) -> f32 {
 }
 
 /// The mark of a task in state `dot`, its ring at the top: none for an ended one, which has
-/// today's glyph.
-fn mark(dot: Dot, unseen: bool) -> Option<Mark> {
+/// today's glyph, nor for one at rest, which is just at rest (#4412).
+fn mark(dot: Dot) -> Option<Mark> {
     match dot {
         Dot::Working => Some(Mark::Ring { turns: 0. }),
         Dot::Waiting => Some(Mark::Pause),
-        Dot::Done => Some(Mark::Check { unseen }),
-        Dot::Ended => None,
+        Dot::Done | Dot::Ended => None,
     }
 }
 
@@ -198,8 +197,8 @@ impl Shell {
 
     /// A card's mark for its task's state, in the card's glyph box: an ended task's is today's
     /// glyph at rest.
-    pub(super) fn card_mark(&self, dot: Dot, unseen: bool) -> AnyElement {
-        let mark = match mark(dot, unseen) {
+    pub(super) fn card_mark(&self, dot: Dot) -> AnyElement {
+        let mark = match mark(dot) {
             Some(Mark::Ring { .. }) => Mark::Ring {
                 turns: self.ring_turns(),
             },
@@ -267,8 +266,7 @@ impl Shell {
         else {
             return block.px(px(PLATE_INSET)).into_any_element();
         };
-        let unseen = self.task_list.unseen.contains(&card.agent);
-        let framed = self.card_framed(card, placed.form, unseen);
+        let framed = self.card_framed(card, placed.form);
         let block = block.px(px(PLATE_INSET));
         let now = clock();
         let coming = self.task_list.coming.get(&card.agent);
@@ -278,7 +276,7 @@ impl Shell {
             true => self.card_line(card, placed.form),
             false => self.card_whole(card, placed.form, cx),
         };
-        let width = rim_width(look(card, placed.form, unseen).rim);
+        let width = rim_width(look(card, placed.form).rim);
         let height = placed.room
             - if placed.form.line() {
                 2. * LINE_AROUND
@@ -348,11 +346,11 @@ impl Shell {
     /// How `card` in `form` is framed: in its stage's colour while its thread is the one shown
     /// and the stage starts at the sidebar's edge, in either of the thread's forms, and otherwise
     /// in its state's outline, the waiting one's rim.
-    pub(super) fn card_framed(&self, card: &Card, form: Form, unseen: bool) -> Framed {
+    pub(super) fn card_framed(&self, card: &Card, form: Form) -> Framed {
         if self.beside_page_area() && self.talk_agent().as_ref() == Some(&card.agent) {
             return Framed::Own;
         }
-        let rim = look(card, form, unseen).rim;
+        let rim = look(card, form).rim;
         Framed::Outlined {
             outline: if rim { RIM } else { OUTLINE },
             width: rim_width(rim),
@@ -454,14 +452,13 @@ impl Shell {
 
     /// A whole card's rows: the mark and title, ilo's line, and its pages or its button.
     fn card_whole(&self, card: &Card, form: Form, cx: &mut Context<Self>) -> AnyElement {
-        let unseen = form == Form::DoneUnseen || form == Form::Ended;
         let (text_2, text_3) = self.card_inks();
         let width = if form == Form::Waits {
             RIM_WIDTH
         } else {
             OUTLINE_WIDTH
         };
-        let dot = look(card, form, unseen).dot.then(|| {
+        let dot = look(card, form).dot.then(|| {
             div()
                 .flex_none()
                 .size(px(DOT))
@@ -473,7 +470,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(GLYPH_GAP))
-            .child(self.card_mark(card.dot, unseen))
+            .child(self.card_mark(card.dot))
             .child(self.card_title(card, FontWeight::SEMIBOLD))
             .children(dot);
         let words = self.said(card, form);
@@ -591,7 +588,7 @@ impl Shell {
                     .children(count);
                 Some(row.into_any_element())
             }
-            Form::Waits if look(card, form, false).button => {
+            Form::Waits if look(card, form).button => {
                 let tab = self.waiting_page(card)?;
                 let agent = card.agent.clone();
                 let label: SharedString = words::button(IloButton::ShowPage).into();
@@ -704,7 +701,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(GLYPH_GAP))
-            .child(self.card_mark(card.dot, false))
+            .child(self.card_mark(card.dot))
             .child(self.card_title(card, weight))
             .children(end)
             .into_any_element()

@@ -119,11 +119,12 @@ impl Past {
     }
 
     /// What its row says under its title, with `when` it ended as W4 says a time, today's time or
-    /// an earlier day's date: how its last turn ended, "Done 14:02", or the time alone for an entry
-    /// from before that was kept.
+    /// an earlier day's date: how its last turn ended, "Stopped 14:02", or the time alone at rest,
+    /// "21 Nov" (#4412), and for an entry from before that was kept.
     pub fn ended(&self, when: &str) -> String {
-        match self.end {
-            Some(end) => format!("{} {when}", end.word().alone(&self.agent)),
+        let word = self.end.map(|end| end.word().alone(&self.agent));
+        match word.filter(|word| !word.is_empty()) {
+            Some(word) => format!("{word} {when}"),
             None => when.to_string(),
         }
     }
