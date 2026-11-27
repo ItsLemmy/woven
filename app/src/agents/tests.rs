@@ -8359,10 +8359,11 @@ mod tasks {
 
     /// A thread whose assistant failed offers Retry, as one at its limit does, and Retry takes it
     /// up again; a reply to one at its limit clears the limit, so ⌘T's ask says it no more
-    /// (#4419).
+    /// (#4419). Its run ended, so Retry starts it again, with the CLI at hand.
+    #[cfg(unix)]
     #[gpui::test]
     fn a_failure_offers_retry_and_a_reply_clears_the_limit(cx: &mut TestAppContext) {
-        let (agents, _) = ready(None, cx);
+        let (agents, _) = ready(Some(fake_cli("retry")), cx);
         let agent = start(&agents, "Find a flight", cx);
         let state = |cx: &mut TestAppContext| {
             agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().state.clone())
@@ -8377,6 +8378,24 @@ mod tasks {
             agents.task_action(&agent, TaskAction::Retry, cx)
         });
         assert_eq!(state(cx), State::Working, "Retry left it failed");
+        // The activity log keeps it, in AL3's words (batch 28).
+        let logged = log(&agents, &agent, cx);
+        assert!(
+            logged
+                .iter()
+                .any(|(action, ..)| action == crate::agents::tools::RETRIED),
+            "{logged:?}"
+        );
+        assert_eq!(
+            crate::agents::tools::describe(crate::agents::tools::RETRIED),
+            "You retried it"
+        );
+        // AL1 and AL2: the rows that read Done read so no more (#4412).
+        use crate::agents::tools::describe;
+        assert_eq!(
+            (describe("finish"), describe("done")),
+            ("Replied", "Went quiet")
+        );
 
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -10834,7 +10853,13 @@ mod tasks {
         };
         let lines = stopped(cx);
         assert_eq!(lines.len(), 1, "{lines:?}");
-        assert_eq!(lines[0].kind, IloKind::YouStopped { pages: 2 });
+        assert_eq!(
+            lines[0].kind,
+            IloKind::YouStopped {
+                pages: 2,
+                client: None
+            }
+        );
         assert!(ilo::buttons(&lines[0]).is_empty());
         // Nor is there anything to hand back: an outside agent's line alone has that.
         agents.update(cx, |agents, cx| {
@@ -14345,9 +14370,13 @@ mod sessions {
 
         bye(&agents, cx);
         let card = cards(&agents, cx).remove(0);
-        assert_eq!(
-            (card.dot, card.status.as_ref()),
-            (Dot::Done, "Done · 1 order placed")
+        // AL5: when its work stopped, then what it did (batch 28).
+        assert_eq!(card.dot, Dot::Done);
+        let (at, did) = (card.status.split_once(" · ")).expect("a time, then what it did");
+        assert!(
+            at.contains(':') && did == "1 order placed",
+            "{}",
+            card.status
         );
         // Library › Agents keeps it once, as its receipt shows it: its title, agent, pages and the
         // order, never what the pages said.
@@ -14540,9 +14569,13 @@ mod sessions {
         assert!(said.text.starts_with("Your task is done"), "{}", said.text);
         answered(&agents, 5, cx);
         let card = cards(&agents, cx).remove(0);
-        assert_eq!(
-            (card.dot, card.status.as_ref()),
-            (Dot::Done, "Done · 1 order placed")
+        // AL5: when its work stopped, then what it did (batch 28).
+        assert_eq!(card.dot, Dot::Done);
+        let (at, did) = (card.status.split_once(" · ")).expect("a time, then what it did");
+        assert!(
+            at.contains(':') && did == "1 order placed",
+            "{}",
+            card.status
         );
         assert!(card.fuller, "a session's receipt isn't its word's form");
         assert_eq!(card.open, vec![(20, "example.com".into())]);

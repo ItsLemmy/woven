@@ -1885,16 +1885,34 @@ fn a_run_ended_over_its_tools_says_ap17() {
 /// nothing to press.
 #[gpui::test]
 fn the_users_stop_says_its_pages_by_their_count_alone(cx: &mut TestAppContext) {
-    let said = |pages| super::words::head(&IloKind::YouStopped { pages }, "Claude");
+    let said = |pages| {
+        let kind = IloKind::YouStopped {
+            pages,
+            client: None,
+        };
+        super::words::head(&kind, "Claude")
+    };
     assert_eq!(said(0), ("· You stopped it".into(), None));
     assert_eq!(said(1), ("· You stopped it · 1 page".into(), None));
     assert_eq!(said(3), ("· You stopped it · 3 pages".into(), None));
+    // An outside app's says where it resumes (TR6, #4419).
+    let kind = IloKind::YouStopped {
+        pages: 2,
+        client: Some("Claude Code".into()),
+    };
+    assert_eq!(
+        super::words::head(&kind, "Claude Code").0,
+        "· You stopped it · 2 pages · Resume from Claude Code"
+    );
 
     let (shell, _host, cx) = shown(cx);
     let talk = Conversation {
         lines: vec![Line::Ilo(IloLine {
             key: 7,
-            kind: IloKind::YouStopped { pages: 3 },
+            kind: IloKind::YouStopped {
+                pages: 3,
+                client: None,
+            },
             settled: true,
         })],
         ..conversation(0)
@@ -1920,7 +1938,10 @@ fn the_stopped_lines_hand_back_takes_no_press_until_it_has_stood(cx: &mut TestAp
     let talk = Conversation {
         lines: vec![Line::Ilo(IloLine {
             key: 7,
-            kind: IloKind::YouStopped { pages: 2 },
+            kind: IloKind::YouStopped {
+                pages: 2,
+                client: None,
+            },
             settled: false,
         })],
         ..conversation(0)
@@ -1974,7 +1995,10 @@ fn the_focus_keys_press_hand_back_only_once_it_has_stood(cx: &mut TestAppContext
     let talk = Conversation {
         lines: vec![Line::Ilo(IloLine {
             key: 7,
-            kind: IloKind::YouStopped { pages: 2 },
+            kind: IloKind::YouStopped {
+                pages: 2,
+                client: None,
+            },
             settled: false,
         })],
         ..conversation(0)
@@ -2155,8 +2179,14 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             from: Tier::Work,
             to: Tier::Full,
         },
-        IloKind::YouStopped { pages: 0 },
-        IloKind::YouStopped { pages: 2 },
+        IloKind::YouStopped {
+            pages: 0,
+            client: None,
+        },
+        IloKind::YouStopped {
+            pages: 2,
+            client: None,
+        },
         IloKind::StartedWithout {
             folder: "Trip".into(),
             why: NotGiven::Gone,
