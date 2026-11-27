@@ -366,6 +366,9 @@ impl crate::needs_you::Host for NoNeeds {
     fn active(&self) -> bool {
         false
     }
+    fn key_space(&self, _: &gpui::App) -> Option<u64> {
+        None
+    }
     fn notify(&self, _: u64, _: &str, _: &str) {}
 }
 

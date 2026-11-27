@@ -28,6 +28,10 @@ impl needs_you::Host for Needs {
     fn active(&self) -> bool {
         self.active
     }
+    /// In front, its key window shows the task's own Space.
+    fn key_space(&self, _: &gpui::App) -> Option<u64> {
+        self.active.then(|| card().home)
+    }
     fn notify(&self, _: u64, _: &str, _: &str) {
         self.posted.set(self.posted.get() + 1);
     }
