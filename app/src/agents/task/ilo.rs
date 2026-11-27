@@ -302,27 +302,29 @@ mod tests {
         }
     }
 
-    /// Each line's buttons, from its kind: a refusal offers the one step up, none from Full access
-    /// and none past the user's own Off limits list; a settled line none.
+    /// Each line's buttons, from its kind: a refusal offers its page, for the user to do it there,
+    /// and the one step up, none from Full access and none past the user's own Off limits list; a
+    /// settled line none. A thread's tabs stay its own, so nothing offers Take Over or Hand Back
+    /// (#4462).
     #[test]
     fn a_lines_buttons_come_from_its_kind() {
         use IloButton::*;
         let cases = [
             (
                 stopped(Why::Act, Tier::Look),
-                vec![TakeOver, Raise(Tier::Work)],
+                vec![ShowPage, Raise(Tier::Work)],
             ),
             (
                 stopped(Why::Order, Tier::Work),
-                vec![TakeOver, Raise(Tier::Full)],
+                vec![ShowPage, Raise(Tier::Full)],
             ),
-            (stopped(Why::Order, Tier::Full), vec![TakeOver]),
+            (stopped(Why::Order, Tier::Full), vec![ShowPage]),
             // Work on pages sends no message, so a message refused at Look only offers Full.
             (
                 stopped(Why::Message, Tier::Look),
-                vec![TakeOver, Raise(Tier::Full)],
+                vec![ShowPage, Raise(Tier::Full)],
             ),
-            (stopped(Why::Fenced, Tier::Work), vec![TakeOver]),
+            (stopped(Why::Fenced, Tier::Work), vec![ShowPage]),
             (
                 IloLine {
                     settled: true,
@@ -341,12 +343,9 @@ mod tests {
         };
         assert_eq!(
             buttons(&line(IloKind::Yours { tab: 1, site: None })),
-            vec![HandBack, NotNow]
+            vec![NotNow]
         );
-        assert_eq!(
-            buttons(&line(IloKind::TabBack { tab: 1 })),
-            vec![HandBack, NotNow]
-        );
+        assert_eq!(buttons(&line(IloKind::TabBack { tab: 1 })), vec![NotNow]);
         let changed = IloKind::TierChanged {
             from: Tier::Work,
             to: Tier::Full,
@@ -355,10 +354,11 @@ mod tests {
     }
 
     /// O2: a step on a page while the user has another of the task's pages in the area offers
-    /// Show Page, never Hand Back, until its page is the one shown. With none there its page opens
-    /// by itself (i), and with one page it's the task's, so either offers Hand Back at once.
+    /// Show Page until its page is the one shown. With none there its page opens by itself (i).
+    /// The thread goes on once the page moves past the step or the user replies, so nothing hands
+    /// it back (#4462).
     #[test]
-    fn a_step_shows_its_page_before_it_offers_it_back() {
+    fn a_step_shows_its_page_and_offers_nothing_back() {
         use IloButton::*;
         let line = |site: Option<&str>| IloLine {
             key: 0,
@@ -369,10 +369,10 @@ mod tests {
             settled: false,
         };
         let two = line(Some("boxoffice.example"));
-        assert_eq!(drawn(&two, None), vec![HandBack, NotNow]);
+        assert_eq!(drawn(&two, None), vec![NotNow]);
         assert_eq!(drawn(&two, Some(1)), vec![ShowPage, NotNow]);
-        assert_eq!(drawn(&two, Some(2)), vec![HandBack, NotNow]);
-        assert_eq!(drawn(&line(None), None), vec![HandBack, NotNow]);
+        assert_eq!(drawn(&two, Some(2)), vec![NotNow]);
+        assert_eq!(drawn(&line(None), None), vec![NotNow]);
         let settled = IloLine {
             settled: true,
             ..two
