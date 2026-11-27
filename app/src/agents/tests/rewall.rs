@@ -226,6 +226,9 @@ fn a_change_of_level_starts_it_again_inside_the_new_levels_wall(cx: &mut TestApp
         assert_eq!(after(&args, "--resume"), None);
         assert!(first.contains(ASKED), "{first}");
         assert!(first.ends_with(&tier::changed_turn(from, to)), "{first}");
+        // Its line says the change started it again, at the new level (F1, #4419).
+        let said = lines(&run, &agent, cx);
+        assert!(said.contains(&IloKind::Resumed { tier: to }), "{said:?}");
         let now = run_of(&run, &agent, cx);
         assert_ne!(now, before);
         // The run that ended says it's gone, which is no end of the task's.

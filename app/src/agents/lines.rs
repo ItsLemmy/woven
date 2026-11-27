@@ -125,10 +125,15 @@ pub enum Happened {
     /// ilo couldn't copy the files the user attached, so the task started without them. `files`
     /// is where the copies were to be.
     NotCopied { files: Given },
-    /// The user stopped the task, which held `pages` pages then.
-    YouStopped { pages: usize },
+    /// The user stopped the task, which held `pages` pages then; `client` names an outside app's.
+    YouStopped {
+        pages: usize,
+        client: Option<SharedString>,
+    },
     /// ilo ended the task's run, as its assistant started with a tool that isn't ilo's own.
     NotOurTools,
+    /// The user's change of access started its assistant again, at `tier` (F1, #4419).
+    Restarted { tier: Tier },
 }
 
 impl Happened {
@@ -138,6 +143,7 @@ impl Happened {
             Happened::TierChanged { .. }
             | Happened::YouStopped { .. }
             | Happened::NotOurTools
+            | Happened::Restarted { .. }
             | Happened::Revoked { .. }
             | Happened::FolderGone { .. }
             | Happened::NotCopied { .. } => None,
@@ -184,6 +190,7 @@ impl Agents {
             Happened::TierChanged { .. }
                 | Happened::YouStopped { .. }
                 | Happened::NotOurTools
+                | Happened::Restarted { .. }
                 | Happened::Revoked { .. }
                 | Happened::FolderGone { .. }
                 | Happened::NotCopied { .. }
@@ -316,8 +323,12 @@ impl Agents {
                     Some(left) => IloKind::NotCopied { left },
                     None => continue,
                 },
-                Happened::YouStopped { pages } => IloKind::YouStopped { pages: *pages },
+                Happened::YouStopped { pages, client } => IloKind::YouStopped {
+                    pages: *pages,
+                    client: client.clone(),
+                },
                 Happened::NotOurTools => IloKind::NotOurTools,
+                Happened::Restarted { tier } => IloKind::Resumed { tier: *tier },
             };
             let settled = match &placed.kind {
                 // An outside agent's task the user stopped offers its pages back, ended as it

@@ -600,7 +600,12 @@ impl Agents {
                 return self.wait_for_answer(key, cx);
             }
         };
-        self.launch_in(key, &first, wall, cx);
+        if self.launch_in(key, &first, wall, cx)
+            && let Some(tier) = self.task(key).map(|task| task.tier)
+        {
+            // The line says the change started its assistant again (#4419).
+            self.place_in(key, crate::agents::lines::Happened::Restarted { tier });
+        }
         if let Some(rising) = self.task_mut(key).and_then(|task| task.rising.as_mut()) {
             rising.raised_from = from;
         }

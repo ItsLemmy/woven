@@ -553,7 +553,10 @@ fn the_line_of_the_users_stop_isnt_told(cx: &mut TestAppContext) {
     let you_stopped = |key: usize| {
         Line::Ilo(IloLine {
             key,
-            kind: IloKind::YouStopped { pages: 2 },
+            kind: IloKind::YouStopped {
+                pages: 2,
+                client: None,
+            },
             settled: false,
         })
     };

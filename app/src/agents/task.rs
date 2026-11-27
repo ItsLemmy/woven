@@ -1700,7 +1700,9 @@ impl Agents {
                 State::Working => page_steps(task),
                 _ => Vec::new(),
             },
-            retry: matches!(task.state, State::Limit { .. }) && self.threads(),
+            // A failure gets Retry as a limit does (#4419).
+            retry: matches!(task.state, State::Limit { .. } | State::Failed { .. })
+                && self.threads(),
             fix: match (&task.state, task.cli) {
                 (
                     State::Failed {
@@ -2837,6 +2839,13 @@ impl Agents {
         task.state = State::Working;
         task.writing = None;
         task.helpers.turned(task.trace.len());
+        // A reply tries the assistant again, so ⌘T no longer shows it at its limit (#4419).
+        if let Some(cli) = task.cli {
+            self.tasks.limits.remove(&cli);
+        }
+        let Some(task) = self.task_mut(agent) else {
+            return;
+        };
         // Its assistant hasn't started: the reply goes with its one start, once the copies end.
         if task.copying {
             task.hold(text.to_string());
@@ -2921,12 +2930,13 @@ impl Agents {
         cx.notify();
     }
 
-    /// Limit's Retry: goes on from where it stopped. The browser never retries by itself.
+    /// Retry, at a limit or after a failure (#4419): goes on from where it stopped, and the
+    /// activity log keeps it. The browser never retries by itself.
     pub fn retry_task(&mut self, agent: &str, cx: &mut Context<Self>) {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        if !matches!(task.state, State::Limit { .. }) {
+        if !matches!(task.state, State::Limit { .. } | State::Failed { .. }) {
             return;
         }
         // One a run before left comes back in its own profile, or not at all (#4105).
@@ -2939,6 +2949,10 @@ impl Agents {
         task.state = State::Working;
         task.writing = None;
         let sent = task.process.as_mut().map(|process| process.say(RETRY));
+        self.note(agent, 0, tools::RETRIED, "", "");
+        let Some(task) = self.task_mut(agent) else {
+            return;
+        };
         if let Some(cli) = task.cli {
             self.tasks.limits.remove(&cli);
         }
@@ -4143,7 +4157,9 @@ impl Agents {
             return;
         };
         let pages = self.pages(task, cx).len();
-        self.place_in(key, super::lines::Happened::YouStopped { pages });
+        // An outside app reconnects from its own terminal, so its line says so (TR6, #4419).
+        let client = (task.session.is_some()).then(|| task.name.clone().into());
+        self.place_in(key, super::lines::Happened::YouStopped { pages, client });
     }
 
     /// `agent`'s call `call` said its task is done (#3652): its session under way is, unless
@@ -5773,8 +5789,9 @@ fn done_at(time: &str) -> String {
 }
 
 /// A session's receipt as it ends: what it did that had consequences, the orders and messages the
-/// user allowed it, once done, "Done · 1 order placed · 2 messages sent". Its pages are Open's
-/// button's to count. With none of them, "Done · 13:28", when its work stopped.
+/// user allowed it, once at rest, after when its work stopped, "13:28 · 1 order placed · 2
+/// messages sent", or the time alone with none of them (AL5). Its pages are Open's button's to
+/// count.
 fn receipt(session: &Session, ended: &str) -> String {
     let count = |n: usize, one: &str, many: &str| match n {
         0 => None,
@@ -5790,7 +5807,10 @@ fn receipt(session: &Session, ended: &str) -> String {
     .collect();
     match did.is_empty() {
         true => done_at(ended),
-        false => format!("Done · {}", did.join(" · ")),
+        false => ([ended.to_string()].into_iter().chain(did))
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · "),
     }
 }
 
