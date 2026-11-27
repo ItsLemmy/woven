@@ -7633,7 +7633,7 @@ mod tasks {
             posted,
             [
                 (format!("{title} · Needs you"), String::new()),
-                (format!("{title} · Done"), String::new()),
+                (format!("{title} · Replied"), String::new()),
             ]
         );
         for (words, body) in &posted {
@@ -11225,7 +11225,8 @@ mod tasks {
         let states = [
             (State::Working, Word::Working, "Working", "Working"),
             (asking, Word::NeedsYou, "Needs you", "Needs you"),
-            (done, Word::Done, "Done", "Done"),
+            // At rest there's no word (#4412).
+            (done, Word::Done, "", ""),
             (State::Stopped, Word::Stopped, "Stopped", "Stopped"),
             (failed, Word::Interrupted, "Interrupted", "Interrupted"),
             (
@@ -11257,7 +11258,7 @@ mod tasks {
             let about = agents.read_with(cx, |agents, cx| {
                 agents.conversation(&agent, cx).unwrap().about.to_string()
             });
-            assert_eq!(about, format!("{PRODUCT} · {after_name}"), "{state:?}");
+            assert_eq!(about, Word::of(&state, false).after(PRODUCT), "{state:?}");
             // Dismissing stops a task under way, so its row is read with the state put back.
             agents.update(cx, |agents, cx| agents.dismiss_task(&agent, cx));
             set(&agents, cx);
@@ -11266,10 +11267,27 @@ mod tasks {
                 rows.find(|row| row.agent.as_ref() == agent).unwrap()
             });
             // The row has when it left the foot to go on with.
-            assert_eq!(row.about, format!("{PRODUCT} · {after_name}"), "{state:?}");
+            assert_eq!(row.about, word.after(PRODUCT), "{state:?}");
             assert!(row.ended > 0., "{state:?}");
         }
         assert_eq!(Word::of(&State::Working, true), Word::NeedsYou);
+
+        // At rest with an end, the header says when, with no word: "{PRODUCT} · 14:02" (AL4).
+        let agent = start(&agents, "Find two seats", cx);
+        agents.update(cx, |agents, _| {
+            let task = agents.task_mut(&agent).unwrap();
+            task.state = State::Done {
+                result: "Did it.".into(),
+                summary: None,
+                tabs: Vec::new(),
+            };
+            task.ended = Some(std::time::SystemTime::now());
+        });
+        let about = agents.read_with(cx, |agents, cx| {
+            agents.conversation(&agent, cx).unwrap().about.to_string()
+        });
+        assert!(about.starts_with(&format!("{PRODUCT} · ")), "{about}");
+        assert!(about.contains(':') && !about.contains("Done"), "{about}");
 
         // With its reset time, the line says when, and the card's own status keeps the longer line.
         let agent = start(&agents, "Find two seats", cx);
@@ -11360,7 +11378,7 @@ mod tasks {
         );
         assert_eq!(
             now[1],
-            (first.clone(), format!("{PRODUCT} · Done then"), Dot::Done)
+            (first.clone(), format!("{PRODUCT} · then"), Dot::Done)
         );
         // Dismissed while it worked, it stopped then.
         assert_eq!(now[0].1, format!("{PRODUCT} · Stopped then"));
@@ -12209,7 +12227,12 @@ mod sessions {
         closed(&agents, 1, cx);
         let ended = card(&agents, &first, cx);
         assert_eq!(ended.dot, Dot::Done);
-        assert!(ended.status.starts_with("Done "), "{}", ended.status);
+        // At rest it says when, with no word (#4412).
+        assert!(
+            !ended.status.is_empty() && !ended.status.contains("Done"),
+            "{}",
+            ended.status
+        );
         assert_eq!(ended.open, vec![(20, "example.com".into())]);
         assert_eq!(card(&agents, &second, cx).dot, Dot::Working);
 
@@ -12241,7 +12264,8 @@ mod sessions {
         answered(&agents, 2, cx);
         closed(&agents, 1, cx);
         let about = conversation(&agents, &session, cx).about;
-        assert!(about.starts_with("Claude Code · done"), "{about}");
+        assert!(about.starts_with("Claude Code · "), "{about}");
+        assert!(!about.contains("done"), "{about}");
         assert!(!about.contains(PRODUCT), "{about}");
 
         agents.update(cx, |agents, cx| agents.dismiss_task(&session, cx));
@@ -12251,9 +12275,9 @@ mod sessions {
             let task = agents.task(&session).expect("the session's task");
             (row.expect("the session's row"), agents.about(task, cx))
         });
-        assert_eq!(row.about, "Claude Code · Done");
+        assert_eq!(row.about, "Claude Code");
         assert!(
-            kept.starts_with("Claude Code · Done "),
+            kept.starts_with("Claude Code · "),
             "Settings' kept row named another: {kept}"
         );
     }
@@ -13879,7 +13903,7 @@ mod sessions {
         answered(&agents, 5, cx);
         bye(&agents, cx);
         let card = cards(&agents, cx).remove(0);
-        assert!(card.status.starts_with("Done · "), "{}", card.status);
+        assert!(!card.status.contains("Done"), "{}", card.status);
         assert!(
             !card.status.contains("placed") && !card.status.contains("sent"),
             "a session that only looked has a receipt: {}",
@@ -13940,7 +13964,7 @@ mod sessions {
         cx.executor().advance_clock(Duration::from_secs(1));
         let card = cards(&agents, cx).remove(0);
         assert_eq!(card.dot, Dot::Done, "{}", card.status);
-        assert!(card.status.starts_with("Done · "), "{}", card.status);
+        assert!(!card.status.contains("Done"), "{}", card.status);
         assert!(card.open.is_empty());
     }
 

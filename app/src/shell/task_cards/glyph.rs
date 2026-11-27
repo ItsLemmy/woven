@@ -1,6 +1,6 @@
 //! A finished task's mark at rest, as the Library and an ended card show it, and a card's mark.
 //! The task glyph: asking, a grown dot in the middle of a full ring, both in the title's ink;
-//! done, a tick in the state line's ink; stopped, a grey ring. At work it's the card's ring, held
+//! at rest, none, as a thread at rest is just at rest (#4412); stopped, a grey ring. At work it's the card's ring, held
 //! at the top. No mark is green.
 
 use gpui::{
@@ -11,7 +11,7 @@ use gpui::{
 use crate::agents::task::Dot;
 use crate::tokens::shell::task::{
     DOT, DOT_ASKS, DOT_DONE, RING, RING_DONE, RING_STOPPED, RING_STROKE, RING_WORKING,
-    RING_WORKING_SELECTED, TICK_STROKE,
+    RING_WORKING_SELECTED,
 };
 
 /// What the glyph says.
@@ -46,8 +46,6 @@ pub(super) struct Look {
     inward: f32,
     dot_scale: f32,
     dot: f32,
-    /// How much of the tick is drawn.
-    tick: f32,
 }
 
 impl Look {
@@ -59,7 +57,6 @@ impl Look {
             inward: 0.,
             dot_scale: 1.,
             dot: 1.,
-            tick: 0.,
         };
         match state {
             State::Working => rest,
@@ -77,7 +74,6 @@ impl Look {
                 inward: 1.,
                 dot_scale: DOT_DONE,
                 dot: 0.,
-                tick: 1.,
                 ..rest
             },
             State::Stopped => Look {
@@ -91,15 +87,11 @@ impl Look {
     }
 }
 
-/// The tick's three points in the glyph's box.
-const TICK_POINTS: [(f32, f32); 3] = [(5.2, 9.3), (7.8, 11.8), (12.8, 6.4)];
-
-/// The glyph's colours: asking, the ring and the dot are in the title's ink, Done's tick is in the
-/// state line's, and the stopped ring has its own.
+/// The glyph's colours: asking, the ring and the dot are in the title's ink, and the stopped ring
+/// has its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Inks {
     pub(super) title: Hsla,
-    pub(super) status: Hsla,
     pub(super) stopped: Hsla,
 }
 
@@ -131,7 +123,6 @@ pub(super) fn paint(
         1.
     };
     let centre = bounds.center();
-    let at = |x: f32, y: f32| point(bounds.origin.x + px(x), bounds.origin.y + px(y));
     let ring = RING * look.scale;
     let colour = inks.of(look);
     if look.ring > 0. && ring > 0. {
@@ -160,35 +151,15 @@ pub(super) fn paint(
             window,
         );
     }
-    if look.tick > 0. {
-        let colour = inks.status;
-        let ends = TICK_POINTS.map(|(x, y)| at(x, y));
-        let mut path = PathBuilder::stroke(px(TICK_STROKE));
-        path.move_to(ends[0]);
-        for &end in &ends[1..] {
-            path.line_to(end);
-        }
-        if let Ok(path) = path.build() {
-            window.paint_path(path, colour);
-        }
-        // Round caps and join, as the stroke has none of its own.
-        for end in ends {
-            dot(end, TICK_STROKE / 2., colour, window);
-        }
-    }
 }
 
 /// A thread card's mark (spec-thread-card), from its task's state alone: at work the turning ring,
-/// waiting the paused disc, done the check in its circle. An ended task's is today's glyph.
+/// waiting the paused disc. A thread at rest has none (#4412), and an ended task's is today's glyph.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Mark {
     /// `turns` of the way round from the top.
     Ring {
         turns: f32,
-    },
-    /// Its circle stronger while its conversation hasn't shown since it finished.
-    Check {
-        unseen: bool,
     },
     Pause,
 }
@@ -203,8 +174,8 @@ pub(super) struct MarkInks {
 /// Paints `mark` in `bounds`, the card's glyph box.
 pub(super) fn paint_mark(mark: Mark, bounds: Bounds<Pixels>, inks: MarkInks, window: &mut Window) {
     use crate::tokens::shell::task_card::{
-        CHECK_STROKE, CIRCLE, CIRCLE_UNSEEN, GLYPH as BOX, PAUSE, PAUSE_BOTTOM, PAUSE_LEFT,
-        PAUSE_RIGHT, PAUSE_STROKE, PAUSE_TOP, RING as CARD_RING, RING_STROKE as CARD_STROKE, TRACK,
+        PAUSE, PAUSE_BOTTOM, PAUSE_LEFT, PAUSE_RIGHT, PAUSE_STROKE, PAUSE_TOP, RING as CARD_RING,
+        RING_STROKE as CARD_STROKE, TRACK,
     };
     let centre = bounds.center();
     let at = |x: f32, y: f32| point(bounds.origin.x + px(x), bounds.origin.y + px(y));
@@ -259,14 +230,6 @@ pub(super) fn paint_mark(mark: Mark, bounds: Bounds<Pixels>, inks: MarkInks, win
             for end in [from, to] {
                 dot(end, CARD_STROKE / 2., inks.ink, window);
             }
-        }
-        Mark::Check { unseen } => {
-            let alpha = if unseen { CIRCLE_UNSEEN } else { CIRCLE };
-            circle(CARD_RING, CHECK_STROKE, inks.ink.opacity(alpha), window);
-            // The task glyph's tick, moved from its box into the card's.
-            let inset = (crate::tokens::shell::task::GLYPH - BOX) / 2.;
-            let points = TICK_POINTS.map(|(x, y)| at(x - inset, y - inset));
-            stroke(&points, CHECK_STROKE, inks.ink, window);
         }
         Mark::Pause => {
             dot(centre, PAUSE, inks.ink, window);
@@ -361,7 +324,6 @@ mod tests {
         let ink = |h: f32| -> Hsla { hsla(h, 0.5, 0.5, 1.) };
         let inks = Inks {
             title: ink(0.),
-            status: ink(0.6),
             stopped: ink(0.8),
         };
         assert_eq!(at_rest(State::Working), Some(Mark::Ring { turns: 0. }));
@@ -370,8 +332,8 @@ mod tests {
         }
         assert_eq!(inks.of(Look::of(State::Asks)), inks.title);
         assert_eq!(inks.of(Look::of(State::Stopped)), inks.stopped);
-        // Done has neither ring nor dot, so its tick, in the state line's ink, is all of it.
+        // At rest it has neither ring nor dot: nothing is drawn (#4412).
         let done = Look::of(State::Done);
-        assert_eq!((done.ring, done.dot, done.tick), (0., 0., 1.));
+        assert_eq!((done.ring, done.dot), (0., 0.));
     }
 }

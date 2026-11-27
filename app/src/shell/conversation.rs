@@ -753,14 +753,13 @@ impl Shell {
         true
     }
 
-    /// ⌘W with a conversation shown: its card closes, dismissing the task, which ⌘Z and ⇧⌘T bring
-    /// back, a finished one's included, which stays in Today until then. Says whether there was one.
-    pub(super) fn dismiss_talk(&mut self, cx: &mut Context<Self>) -> bool {
+    /// ⌘W with a conversation shown: the page area goes back to the Space's tab, and the thread
+    /// goes on as it was. Says whether there was one.
+    pub(super) fn leave_talk(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(agent) = self.talk_agent() else {
             return false;
         };
-        log!("browser: command dismiss-task via conversation");
-        self.dismiss_task(agent, cx);
+        log!("browser: command leave-task {agent} via conversation");
         self.close_task(cx);
         true
     }
@@ -2024,7 +2023,7 @@ impl TalkView {
                     palette.text(TITLE),
                 )
             });
-            let word = said.map(|said| {
+            let word = (said.filter(|said| !said.label().is_empty())).map(|said| {
                 div()
                     .flex_none()
                     .flex()

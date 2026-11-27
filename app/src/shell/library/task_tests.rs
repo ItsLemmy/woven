@@ -34,7 +34,7 @@ fn task(n: u64, ended: f64) -> ArchivedTask {
         title: "Lisbon museum hours".into(),
         asked: "Which museums in Lisbon open on Monday?".into(),
         dot: Dot::Done,
-        about: format!("{PRODUCT} · Done").into(),
+        about: PRODUCT.into(),
         ended,
         pages: "1 page".into(),
     }

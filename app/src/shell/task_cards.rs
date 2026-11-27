@@ -44,7 +44,7 @@ use crate::palette::FIELD_PLATE as URL_FIELD;
 use crate::tokens::shell::task::motion::{
     CONTENT, CROSSFADE, FADE, FOLD, GHOST, GHOST_CONTENT, GHOST_DELAY, GHOST_LAND, GHOST_STAGGER,
 };
-use crate::tokens::shell::task::{CHIP_HEIGHT, GHOST_RADIUS, GLYPH, STATUS, STOPPED};
+use crate::tokens::shell::task::{CHIP_HEIGHT, GHOST_RADIUS, GLYPH, STOPPED};
 use crate::tokens::shell::task_card::{
     BUTTON_HEIGHT, COUNT_LINE, DONE_LINE, FINDING_LINES, FROM_LINE, GAP, GLYPH as CARD_GLYPH,
     GLYPH_GAP, ICON, LINE, LINE_AROUND, LIVE_LINE, PADDING, TITLE_LINE, UNDER,
@@ -139,7 +139,12 @@ fn state(card: &Card) -> (SharedString, usize) {
         Tier::Full => (Tier::Full.label(), Tier::Full.label().len()),
         _ => (head_name(&card.name, !card.replies), 0),
     };
-    (format!("{lead} · {state}").into(), led)
+    let line = match state.is_empty() {
+        // At rest it has no word: the lead stands alone (#4412).
+        true => lead.to_string(),
+        false => format!("{lead} · {state}"),
+    };
+    (line.into(), led)
 }
 
 /// A task's page's word and whether it has the outline, as `Shell::page_mark` says.
@@ -171,7 +176,8 @@ impl PageWord {
     pub(super) fn label(self) -> &'static str {
         match self {
             PageWord::Working => "Working",
-            PageWord::Done => "Done",
+            // A page of a thread at rest says nothing of it (#4412).
+            PageWord::Done => "",
             PageWord::NeedsYou => NEEDS_YOU,
             PageWord::Driving => agent_bar::DRIVING,
             PageWord::Paused => crate::agents::task::PAUSED,
@@ -744,12 +750,11 @@ impl Shell {
     fn glyph_inks(&self) -> glyph::Inks {
         glyph::Inks {
             title: self.palette.text(TITLE),
-            status: self.palette.gray(STATUS),
             stopped: Hsla::from(self.palette.ink).opacity(STOPPED),
         }
     }
 
-    /// A task's mark at rest, as the Library shows it: Done's tick, or the grey ring of one stopped
+    /// A task's mark at rest, as the Library shows it: nothing at rest, or the grey ring of one stopped
     /// or failed, in the glyph's box; at work the card's ring, held at the top.
     pub(super) fn status_mark(&self, dot: Dot) -> AnyElement {
         if let Some(mark) = glyph::at_rest(State::from(dot)) {
@@ -775,14 +780,13 @@ impl Shell {
     /// The mark of `agent`'s card as the list draws it now, for the strip under its page watched to
     /// lead with, so the two read as one, in the glyph's box.
     pub(super) fn task_glyph(&self, agent: &SharedString, dot: Dot) -> AnyElement {
-        let unseen = self.task_list.unseen.contains(agent);
         div()
             .flex_none()
             .size(px(GLYPH))
             .flex()
             .items_center()
             .justify_center()
-            .child(self.card_mark(dot, unseen))
+            .child(self.card_mark(dot))
             .into_any_element()
     }
 

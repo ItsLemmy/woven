@@ -381,7 +381,7 @@ fn task() -> crate::agents::task::ArchivedTask {
         title: "Lisbon museum hours".into(),
         asked: "Which museums in Lisbon open on Monday?".into(),
         dot: crate::agents::task::Dot::Done,
-        about: format!("{PRODUCT} · Done").into(),
+        about: PRODUCT.into(),
         ended: at(9, 13),
         pages: "1 page".into(),
     }
@@ -1014,7 +1014,7 @@ fn a_task_is_listed_under_the_day_it_ended(cx: &mut TestAppContext) {
         true => "11:05 PM",
         false => "23:05",
     };
-    let row = format!("{PRODUCT} · Done {time} · 1 page");
+    let row = format!("{PRODUCT} · {time} · 1 page");
     assert_eq!(listed, ["Today", "a tab", "Yesterday", row.as_str()]);
 }
 

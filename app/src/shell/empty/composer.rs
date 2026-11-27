@@ -328,9 +328,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let palette = self.palette;
-        let state = match &card.ended_at {
-            Some(at) => format!("{} · {at}", card.word.alone(&card.name)).into(),
-            None => card.word.alone(&card.name),
+        // At rest it has no word, so it says when alone (#4412).
+        let word = card.word.alone(&card.name);
+        let state: SharedString = match &card.ended_at {
+            Some(at) if word.is_empty() => at.clone().into(),
+            Some(at) => format!("{word} · {at}").into(),
+            None => word,
         };
         // A thread at work wears the state's glyph, the ring, in the text's ink: no green.
         let ring = (card.dot == Dot::Working).then(|| {

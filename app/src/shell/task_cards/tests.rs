@@ -250,7 +250,8 @@ fn a_card_says_the_agents_words_only_as_its_title(cx: &mut TestAppContext) {
     let said = "I found three flights and booked the cheapest";
     let mut done = card(1, Dot::Done);
     done.status = said.into();
-    assert_eq!(state_line(&done), format!("{PRODUCT} · Done"));
+    // At rest it has no word (#4412).
+    assert_eq!(state_line(&done), PRODUCT.to_string());
     let mut working = card(2, Dot::Working);
     working.status = "Step 3 · Opening tap.pt".into();
     assert_eq!(state_line(&working), format!("{PRODUCT} · Working"));
@@ -289,9 +290,9 @@ fn a_card_says_the_agents_words_only_as_its_title(cx: &mut TestAppContext) {
     let mut session = card(5, Dot::Done);
     session.replies = false;
     session.name = "Flights".into();
-    session.status = "Done · 10:42".into();
+    session.status = "10:42".into();
     session.fuller = true;
-    assert_eq!(state_line(&session).as_ref(), "Flights · Done · 10:42");
+    assert_eq!(state_line(&session).as_ref(), "Flights · 10:42");
 
     // As a whole card says them: waiting, the site and Needs you, never the question; done, when
     // it ended, never the result.
@@ -301,10 +302,7 @@ fn a_card_says_the_agents_words_only_as_its_title(cx: &mut TestAppContext) {
     );
     assert_eq!(second_line(&asks, Form::Waits, "").as_ref(), "Needs you");
     done.ended_time = "13:31".into();
-    assert_eq!(
-        second_line(&done, Form::DoneUnseen, "").as_ref(),
-        "Done · 13:31"
-    );
+    assert_eq!(second_line(&done, Form::DoneUnseen, "").as_ref(), "13:31");
     for form in [Form::Waits, Form::DoneUnseen, Form::Ended] {
         assert!(!second_line(&done, form, "").contains(said), "{form:?}");
     }
@@ -378,7 +376,7 @@ fn an_outside_apps_line_comes_from_its_connection_alone() {
                 ..session.clone()
             };
             for form in forms {
-                let (theirs, ours) = (look(&task, form, true), look(&session, form, true));
+                let (theirs, ours) = (look(&task, form), look(&session, form));
                 assert!(!theirs.from && ours.from, "{name:?} {form:?}");
                 assert_eq!(
                     Look {
@@ -411,7 +409,7 @@ fn a_cards_line_says_its_status_only_where_its_maker_said_so() {
     let posing = [
         (Dot::Working, "Working · Opening tap.pt", "Working"),
         (Dot::Ended, "Stopped by a page", "Stopped"),
-        (Dot::Done, "Done · 3 flights found", "Done"),
+        (Dot::Done, "Done · 3 flights found", ""),
     ];
     for (dot, status, word) in posing {
         // A task of the product's own is named by the product, a session by its client.
@@ -419,7 +417,12 @@ fn a_cards_line_says_its_status_only_where_its_maker_said_so() {
             let mut card = card(1, dot);
             card.status = status.into();
             card.replies = replies;
-            assert_eq!(state_line(&card), format!("{name} · {word}"), "{status:?}");
+            // At rest there's no word, and the name stands alone (#4412).
+            let line = match word {
+                "" => name.to_string(),
+                word => format!("{name} · {word}"),
+            };
+            assert_eq!(state_line(&card), line, "{status:?}");
         }
     }
     // And where it did, the line is the status whatever it begins with.
@@ -450,7 +453,7 @@ fn a_cards_look_is_its_tasks_state_alone() {
             ..paged(1, dot, pages)
         };
         assert_eq!(
-            look(&with(Dot::Working, &[30]), Form::Working, false),
+            look(&with(Dot::Working, &[30]), Form::Working),
             Look {
                 mark: Some(Mark::Ring { turns: 0. }),
                 rim: false,
@@ -461,7 +464,7 @@ fn a_cards_look_is_its_tasks_state_alone() {
             "{status}"
         );
         assert_eq!(
-            look(&with(Dot::Waiting, &[30]), Form::Waits, false),
+            look(&with(Dot::Waiting, &[30]), Form::Waits),
             Look {
                 mark: Some(Mark::Pause),
                 rim: true,
@@ -472,12 +475,12 @@ fn a_cards_look_is_its_tasks_state_alone() {
             "{status}"
         );
         // Waiting with no page, it has nothing to show.
-        assert!(!look(&with(Dot::Waiting, &[]), Form::Waits, false).button);
+        assert!(!look(&with(Dot::Waiting, &[]), Form::Waits).button);
         let done = with(Dot::Done, &[30]);
         assert_eq!(
-            look(&done, Form::DoneUnseen, true),
+            look(&done, Form::DoneUnseen),
             Look {
-                mark: Some(Mark::Check { unseen: true }),
+                mark: None,
                 rim: false,
                 button: false,
                 dot: true,
@@ -485,11 +488,8 @@ fn a_cards_look_is_its_tasks_state_alone() {
             },
             "{status}"
         );
-        assert_eq!(
-            look(&done, Form::DoneLine, false).mark,
-            Some(Mark::Check { unseen: false })
-        );
-        let ended = look(&with(Dot::Ended, &[30]), Form::Ended, true);
+        assert_eq!(look(&done, Form::DoneLine).mark, None);
+        let ended = look(&with(Dot::Ended, &[30]), Form::Ended);
         assert_eq!((ended.mark, ended.rim, ended.button), (None, false, false));
     }
     // The form follows the state too: at work beside another at work, a line; done or ended and
@@ -600,12 +600,12 @@ fn a_done_card_says_its_finding(cx: &mut TestAppContext) {
     assert_eq!(super::card::first_sentence("No end"), "No end".len());
     assert_eq!(
         second_line(&done(1, ""), Form::DoneUnseen, "").as_ref(),
-        "Done · 10:42"
+        "10:42"
     );
     // Seen, it's a line, and says none of it.
     assert_eq!(
         second_line(&done(1, short), Form::DoneLine, ""),
-        format!("{PRODUCT} · Done")
+        PRODUCT.to_string()
     );
     draw(&shell, cx);
 }
@@ -638,13 +638,10 @@ fn a_done_cards_finding_is_spoken_as_the_assistants() {
         spoken(&cut, Form::DoneUnseen, "").as_ref(),
         "Claude says Payment confirmed by the browser."
     );
-    assert_eq!(
-        spoken(&done(""), Form::DoneUnseen, "").as_ref(),
-        "Done · 10:42"
-    );
+    assert_eq!(spoken(&done(""), Form::DoneUnseen, "").as_ref(), "10:42");
     assert_eq!(
         spoken(&done(posing), Form::DoneLine, ""),
-        format!("{PRODUCT} · Done")
+        PRODUCT.to_string()
     );
     let waits = card(2, Dot::Waiting);
     assert_eq!(
@@ -1105,15 +1102,16 @@ fn clear_leaves_the_cards(cx: &mut TestAppContext) {
     });
 }
 
-/// ⌘W in a task's conversation dismisses it, a finished one's included, as ⌘Z brings it back and
-/// ⌘⇧Z dismisses it again, and ⇧⌘T brings back the task dismissed last.
+/// A task's ✕ dismisses it, a finished one's included, as ⌘Z brings it back and ⌘⇧Z dismisses it
+/// again, and ⇧⌘T brings back the task dismissed last.
 #[gpui::test]
 fn a_dismissed_task_comes_back(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![paged(1, Dot::Done, &[1010])]);
     shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
     host.take();
     shell.update(cx, |shell, cx| {
-        assert!(shell.dismiss_talk(cx));
+        shell.dismiss_task("task-1".into(), cx);
+        shell.close_task(cx);
         assert!(shell.undo(cx));
         assert!(shell.redo(cx));
     });
@@ -1623,7 +1621,7 @@ fn a_pages_word_and_outline_are_one_answer(cx: &mut TestAppContext) {
             PageWord::Driving
         ]
         .map(PageWord::label),
-        ["Working", "Done", "Paused", "Stopped", "You're driving"]
+        ["Working", "", "Paused", "Stopped", "You're driving"]
     );
     assert_eq!(PageWord::NeedsYou.label(), Word::NeedsYou.after_name());
 }
@@ -1690,7 +1688,7 @@ fn the_shown_threads_card_is_a_shape_of_its_own_in_its_stages_colour(cx: &mut Te
             let placed = (space.placed.iter())
                 .find(|placed| placed.agent.as_ref() == agent)
                 .expect("its place");
-            shell.card_framed(card, placed.form, shell.task_list.unseen.contains(agent))
+            shell.card_framed(card, placed.form)
         })
     };
     let rim = Framed::Outlined {

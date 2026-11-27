@@ -273,9 +273,9 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
             "working" => ("Step 4 · Closed example.com", Dot::Working, Vec::new()),
             "open" => {
                 let page = (FIRST_TASK + 100, "example.com".into());
-                ("Done · 10:42", Dot::Done, vec![page])
+                ("10:42", Dot::Done, vec![page])
             }
-            _ => ("Done · 10:42", Dot::Done, Vec::new()),
+            _ => ("10:42", Dot::Done, Vec::new()),
         };
         return vec![TaskCard {
             agent: "session-1".into(),
@@ -546,7 +546,7 @@ fn group_talk(talk: &mut Conversation, items: &[TraceItem]) {
     talk.asked = ASKED[at].into();
     let name = browser::agents::task::head_name(&card.name, !card.replies);
     talk.about = match card.word {
-        Word::Done => format!("{name} · Done at 14:02").into(),
+        Word::Done => format!("{name} · 14:02").into(),
         word => format!("{name} · {}", word.after_name()).into(),
     };
     talk.tabs = (pages.iter().map(|&(tab, _, url)| (tab, site(url)))).collect();
@@ -786,7 +786,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
                 talk.model = Some(model(Cli::Codex, None));
             }
             talk.about = match ended {
-                true => format!("{PRODUCT} · Done at 14:02").into(),
+                true => format!("{PRODUCT} · 14:02").into(),
                 false => talk.about.clone(),
             };
             talk.stoppable = !ended;
@@ -829,7 +829,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
         // Space, that, in the field's place. It ended on an earlier day, so it says the day.
         "past" | "past-no-profile" | "past-no-space" => {
             talk.title = "Concert tickets".into();
-            talk.about = format!("{PRODUCT} · Done · 21 Nov").into();
+            talk.about = format!("{PRODUCT} · 21 Nov").into();
             talk.asked = "".into();
             talk.tabs.clear();
             talk.on = None;
@@ -885,7 +885,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
         ],
         // The turn ended with its helpers: the stretch is over, and no helper's line is under way.
         "helpers-ended" => {
-            talk.about = format!("{PRODUCT} · Done at 14:02").into();
+            talk.about = format!("{PRODUCT} · 14:02").into();
             talk.stoppable = false;
             talk.on = None;
             vec![
