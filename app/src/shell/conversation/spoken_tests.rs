@@ -28,6 +28,10 @@ impl needs_you::Host for Needs {
     fn active(&self) -> bool {
         self.active
     }
+    /// In front, its key window shows the task's own Space.
+    fn key_space(&self, _: &gpui::App) -> Option<u64> {
+        self.active.then(|| card().home)
+    }
     fn notify(&self, _: u64, _: &str, _: &str) {
         self.posted.set(self.posted.get() + 1);
     }
@@ -610,7 +614,8 @@ fn nothing_is_told_beside_a_notification(cx: &mut TestAppContext) {
     assert_eq!(tellings(&shell, cx).1, None);
 }
 
-/// A task the user stopped, one that broke and one working again aren't told.
+/// A task the user stopped and one working again aren't told; one that broke is, as its
+/// notification says it (#4411).
 #[gpui::test]
 fn a_stopped_task_and_one_working_again_arent_told(cx: &mut TestAppContext) {
     let (shell, _host, cx) = shown(cx);
@@ -625,13 +630,14 @@ fn a_stopped_task_and_one_working_again_arent_told(cx: &mut TestAppContext) {
     };
     send(&shell, vec![stopped], cx);
     send(&shell, vec![at(Dot::Working)], cx);
+    assert_eq!(told(&shell, cx), [] as [&str; 0]);
+    assert_eq!(tellings(&shell, cx).1, None);
     let broke = Card {
         word: Word::Interrupted,
         ..at(Dot::Ended)
     };
     send(&shell, vec![broke], cx);
-    assert_eq!(told(&shell, cx), [] as [&str; 0]);
-    assert_eq!(tellings(&shell, cx).1, None);
+    assert_eq!(told(&shell, cx), ["Flight to Lisbon · Interrupted"]);
 }
 
 /// Nor is the line of the user's own Stop told as it comes while the conversation shows: it's a

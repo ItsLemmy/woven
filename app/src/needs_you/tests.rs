@@ -33,6 +33,10 @@ impl Host for Recorder {
         self.active.get()
     }
 
+    fn key_space(&self, _: &App) -> Option<u64> {
+        self.key.get()
+    }
+
     fn notify(&self, id: u64, title: &str, body: &str) {
         (self.notified.borrow_mut()).push((id, title.into(), body.into()));
     }
