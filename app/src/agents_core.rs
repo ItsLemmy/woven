@@ -480,16 +480,57 @@ impl Browser for Core {
         unsafe { bc::bc_profile_read(profile, read, url.as_ptr(), max_bytes, timeout_ms) };
     }
 
-    fn open_sign_in(&self, url: &str, cx: &mut App) -> Option<(u64, u64)> {
-        // The user's window in front, whose profile's private session the page opens in, as
-        // ⇧⌘N's window does.
+    fn open_sign_in(&self, url: &str, title: &str, cx: &mut App) -> Option<(u64, u64)> {
+        // The user's window in front, whose profile the page opens in, so a login the user has
+        // carries over, and which the window opens centred over, on its screen.
         let from = WINDOWS.with_borrow(|windows| windows.iter().find(|w| w.regular()).cloned())?;
         let profile = unsafe { bc::bc_space_profile(bc::bc_window_space(from.id)) };
         if profile == 0 {
             return None;
         }
-        let private = Some(crate::browser_windows::Own::Private(profile));
-        let window = crate::window_opening::open_window(Some(from), private, cx)?;
+        let (mut x, mut y, mut width, mut height) = (0., 0., 0., 0.);
+        let opener = unsafe {
+            crate::platform::host_window_frame(
+                from.ui_view,
+                &mut x,
+                &mut y,
+                &mut width,
+                &mut height,
+            )
+        };
+        use browser::tokens::shell::{SIGN_IN_HEIGHT, SIGN_IN_WIDTH};
+        let size = (f64::from(SIGN_IN_WIDTH), f64::from(SIGN_IN_HEIGHT));
+        let at = opener.then(|| {
+            let opener = browser::window_frames::Frame {
+                x,
+                y,
+                width,
+                height,
+            };
+            let frame = browser::window_frames::over(opener, size, &crate::screens());
+            bc::bc_rect {
+                x: frame.x,
+                y: frame.y,
+                width: frame.width,
+                height: frame.height,
+            }
+        });
+        // With no frame for the window in front, centred on the main screen.
+        let at = at.unwrap_or_else(|| {
+            let (x, y) = crate::platform::centered(size.0, size.1);
+            bc::bc_rect {
+                x,
+                y,
+                width: size.0,
+                height: size.1,
+            }
+        });
+        let own = Some(crate::browser_windows::Own::SignIn(profile));
+        let window = crate::window_opening::open_window_as(Some(from), own, None, Some(at), cx)?;
+        let title = gpui::SharedString::from(title.to_string());
+        crate::browser_windows::update_window_in(window, cx, |shell, cx| {
+            shell.set_sign_in_title(title.clone(), cx)
+        });
         let tab = crate::tabs::open_typed(window, url, "", false);
         if tab == 0 {
             unsafe { bc::bc_window_close(window) };
@@ -497,7 +538,7 @@ impl Browser for Core {
         }
         unsafe { bc::bc_window_select(window, tab) };
         // It names no address: a sign-in's can hold its state.
-        browser::log!("browser: sign-in page {tab} in private window {window}");
+        browser::log!("browser: sign-in page {tab} in sign-in window {window}");
         Some((tab, window))
     }
 
