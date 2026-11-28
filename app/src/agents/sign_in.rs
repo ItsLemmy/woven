@@ -120,36 +120,48 @@ pub fn sign_out(
     }
 }
 
-/// The words of a CLI's line, for the row, or None where they might hold what a sign-in carries:
-/// an address, which can hold a code or a sign-in's state, anything token-shaped, or a word mixing
-/// letters and digits, as a one-time code is. Never logged, and kept only while the row shows it.
+/// The words of a CLI's line, for the row: its sentences up to the first that might hold what a
+/// sign-in carries, None if that's the first. An address can hold a code or a sign-in's state, and
+/// anything token-shaped, such as a path, or a word mixing letters and digits, as a one-time code
+/// is, might be one. Never logged, and kept only while the row shows it.
 pub fn said(line: &str) -> Option<String> {
     let line: String = line.chars().filter(|c| !c.is_control()).collect();
-    let line = line.trim();
-    if line.is_empty() || line.contains("://") || line.contains("www.") {
-        return None;
-    }
-    let token_char = |c: char| c.is_ascii_alphanumeric() || "-_.~+/=".contains(c);
-    let mut run = 0;
-    for c in line.chars() {
-        run = if token_char(c) { run + 1 } else { 0 };
-        if run >= 24 {
-            return None;
+    let mut kept = String::new();
+    for sentence in line.trim().split_inclusive(". ") {
+        if !plain(sentence) {
+            break;
         }
+        kept.push_str(sentence);
     }
-    let code_shaped = line.split_whitespace().any(|word| {
-        let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
-        word.len() >= 6
-            && word.chars().any(|c| c.is_ascii_digit())
-            && word.chars().any(|c| c.is_ascii_alphabetic())
-    });
-    if code_shaped {
+    let line = kept.trim();
+    if line.is_empty() {
         return None;
     }
     const MOST: usize = 160;
     Some(match line.char_indices().nth(MOST) {
         Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
         None => line.to_string(),
+    })
+}
+
+/// Whether `words` hold none of what `said` keeps out.
+fn plain(words: &str) -> bool {
+    if words.contains("://") || words.contains("www.") {
+        return false;
+    }
+    let token_char = |c: char| c.is_ascii_alphanumeric() || "-_.~+/=".contains(c);
+    let mut run = 0;
+    for c in words.chars() {
+        run = if token_char(c) { run + 1 } else { 0 };
+        if run >= 24 {
+            return false;
+        }
+    }
+    !words.split_whitespace().any(|word| {
+        let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        word.len() >= 6
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(|c| c.is_ascii_alphabetic())
     })
 }
 

@@ -221,6 +221,20 @@ fn said_keeps_plain_words_and_drops_what_a_sign_in_carries() {
         Some("Exited with status 1".into())
     );
     assert_eq!(said("   "), None);
+    // Its words up to the sentence that names a path: Claude Code's own when its save is refused
+    // (2.1.332), whose folder is a path of the user's (#4497).
+    assert_eq!(
+        said(
+            "Couldn't log in: Couldn't save your login. Claude Code can't write to \
+             /Users/someone/Library/Application Support/woven/Assistants/Claude (EPERM). Make \
+             sure it's a folder you own and can write to, then log in again."
+        ),
+        Some("Couldn't log in: Couldn't save your login.".into())
+    );
+    assert_eq!(
+        said("Signed in. Enter ABC123 to continue. Then come back."),
+        Some("Signed in.".into())
+    );
     let long = "the sign-in didn't finish ".repeat(10);
     let kept = said(&long).unwrap();
     assert!(kept.ends_with('…') && kept.chars().count() <= 161);
