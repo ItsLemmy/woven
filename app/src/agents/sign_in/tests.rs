@@ -224,11 +224,12 @@ fn said_keeps_plain_words_and_drops_what_a_sign_in_carries() {
     // Its words up to the sentence that names a path: Claude Code's own when its save is refused
     // (2.1.332), whose folder is a path of the user's (#4497).
     assert_eq!(
-        said(
+        said(&format!(
             "Couldn't log in: Couldn't save your login. Claude Code can't write to \
-             /Users/someone/Library/Application Support/woven/Assistants/Claude (EPERM). Make \
-             sure it's a folder you own and can write to, then log in again."
-        ),
+             /Users/someone/Library/Application Support/{}/Assistants/Claude (EPERM). Make \
+             sure it's a folder you own and can write to, then log in again.",
+            crate::product::PRODUCT
+        )),
         Some("Couldn't log in: Couldn't save your login.".into())
     );
     assert_eq!(
