@@ -788,6 +788,11 @@ fi
 # what the box is for. Its proxy lets it reach Anthropic's API and nothing else, and it reaches
 # nothing past the proxy, no name lookup, and no file of the user's home but its own folders. The
 # system says the process is sandboxed, and the browser says it rose inside the box.
+# Before that it signs in from a box of its own (#4497), as Claude Code's own sign-in does: its
+# server on localhost, its page opened with $BROWSER, which comes to the browser's private window,
+# the code back on its server, and its sign-in kept in its file in its home. Its page is the run's
+# own, and the code the page hands back is in no line the browser logs nor any file it keeps. Sign
+# Out takes the file away.
 boxed=
 if [ -n "$mac" ]; then
   log="$out/agents-box.log"
@@ -818,6 +823,8 @@ if [ -n "$mac" ]; then
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static char result[4096] = "{";
@@ -879,10 +886,108 @@ static void say(const char *line) {
   fflush(stdout);
 }
 
+/* Where Claude Code keeps its sign-in without the Keychain: the file in its config folder. */
+static void credentials(char *path, size_t size) {
+  const char *dir = getenv("CLAUDE_CONFIG_DIR"), *home = getenv("HOME");
+  if (dir) snprintf(path, size, "%s/.credentials.json", dir);
+  else snprintf(path, size, "%s/.claude/.credentials.json", home ? home : ".");
+}
+
+/* The request on a connection within 5 s, in buffer, or none. */
+static int request(int fd, char *buffer, size_t size) {
+  struct pollfd wait = {.fd = fd, .events = POLLIN};
+  if (poll(&wait, 1, 5000) != 1) return 0;
+  ssize_t got = read(fd, buffer, size - 1);
+  buffer[got > 0 ? got : 0] = 0;
+  return got > 0;
+}
+
+/* Claude Code's auth login as its own runs: a server on localhost, as Node's listen looks the name
+   up, its page opened with $BROWSER, the code back on its server, whose answer sends the page on
+   to its own, then its token asked for through its proxy and its sign-in kept in the file. Each
+   fault ends it with a code of its own, and it says nothing a log could keep. */
+static int login(void) {
+  struct addrinfo ask = {.ai_socktype = SOCK_STREAM}, *found = NULL;
+  if (getaddrinfo("localhost", "0", &ask, &found) || !found) return 10;
+  int server = socket(found->ai_family, SOCK_STREAM, 0);
+  if (server < 0 || bind(server, found->ai_addr, found->ai_addrlen) || listen(server, 8)) return 11;
+  freeaddrinfo(found);
+  struct sockaddr_storage bound;
+  socklen_t size = sizeof bound;
+  if (getsockname(server, (struct sockaddr *)&bound, &size)) return 11;
+  int port = ntohs(bound.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&bound)->sin6_port
+                                               : ((struct sockaddr_in *)&bound)->sin_port);
+  char state[64], page[1024];
+  snprintf(state, sizeof state, "made-up-state-%d", (int)getpid());
+  snprintf(page, sizeof page,
+           "https://claude.com/cai/oauth/authorize?code=true&client_id=made-up-client"
+           "&response_type=code&redirect_uri=http%%3A%%2F%%2Flocalhost%%3A%d%%2Fcallback"
+           "&scope=user%%3Ainference&code_challenge=made-up-challenge"
+           "&code_challenge_method=S256&state=%s", port, state);
+  const char *opener = getenv("BROWSER");
+  if (!opener) return 12;
+  pid_t child = fork();
+  if (child == 0) {
+    execl(opener, opener, page, (char *)NULL);
+    _exit(127);
+  }
+  int status;
+  if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status))
+    return 12;
+  /* Its way back, within a minute, past any connection the browser opens ahead and leaves empty. */
+  char asked[4096], want[128];
+  snprintf(want, sizeof want, "&state=%s ", state);
+  int back = 0;
+  for (int tries = 0; tries < 12 && !back; tries++) {
+    struct pollfd wait = {.fd = server, .events = POLLIN};
+    if (poll(&wait, 1, 5000) != 1) continue;
+    int fd = accept(server, NULL, NULL);
+    if (fd < 0) continue;
+    back = request(fd, asked, sizeof asked) && !strncmp(asked, "GET /callback?code=", 19) &&
+           asked[19] != '&' && strstr(asked, want) && strchr(asked, '\n') > strstr(asked, want);
+    const char *answer = back
+        ? "HTTP/1.1 302 Found\r\nLocation: https://platform.claude.com/oauth/code/success?app=claude-code\r\n"
+          "Content-Length: 0\r\nConnection: close\r\n\r\n"
+        : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    if (write(fd, answer, strlen(answer)) < 0) back = 0;
+    close(fd);
+  }
+  close(server);
+  if (!back) return 13;
+  /* Its token, from Claude's sign-in host through its proxy: here only that the proxy lets it. */
+  const char *proxy = getenv("HTTPS_PROXY");
+  const char *colon = proxy ? strrchr(proxy, ':') : NULL;
+  int fd = colon ? reach("127.0.0.1", atoi(colon + 1)) : -1;
+  if (fd < 0) return 14;
+  const char connect[] = "CONNECT platform.claude.com:443 HTTP/1.1\r\nHost: platform.claude.com:443\r\n\r\n";
+  char answer[256] = "";
+  struct pollfd wait = {.fd = fd, .events = POLLIN};
+  if (write(fd, connect, sizeof connect - 1) > 0 && poll(&wait, 1, 15000) == 1) {
+    ssize_t got = read(fd, answer, sizeof answer - 1);
+    answer[got > 0 ? got : 0] = 0;
+  }
+  close(fd);
+  if (!strstr(answer, " 200")) return 14;
+  char path[1024];
+  credentials(path, sizeof path);
+  fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  const char kept[] = "{\"claudeAiOauth\":{\"accessToken\":\"made-up\",\"refreshToken\":\"made-up\","
+                      "\"expiresAt\":0,\"scopes\":[\"user:inference\"]}}\n";
+  if (fd < 0 || write(fd, kept, sizeof kept - 1) != (ssize_t)(sizeof kept - 1)) return 15;
+  close(fd);
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  char path[1024];
+  credentials(path, sizeof path);
   if (argc == 2 && !strcmp(argv[1], "--version")) return say("2.1.316 (Claude Code)"), 0;
   if (argc == 4 && !strcmp(argv[1], "auth") && !strcmp(argv[2], "status"))
-    return say("{\"loggedIn\":true,\"authMethod\":\"check\"}"), 0;
+    return say(access(path, F_OK) ? "{\"loggedIn\":false}"
+                                  : "{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}"), 0;
+  if (argc == 3 && !strcmp(argv[1], "auth") && !strcmp(argv[2], "login")) return login();
+  if (argc == 3 && !strcmp(argv[1], "auth") && !strcmp(argv[2], "logout"))
+    return unlink(path) && errno != ENOENT;
   int task = 0;
   for (int at = 1; at < argc; at++) task |= !strcmp(argv[at], "--mcp-config");
   /* The models ask and the broom get no answer. */
@@ -947,10 +1052,18 @@ EOF
   cc -O -o "$out/sandboxed" "$out/sandboxed.c" || fail "cc couldn't build the sandbox reader"
   agents_file="$(dirname "$saved")/Agents"
   printf '{"on":true,"agents":[]}' > "$agents_file"
+  # Claude's sign-in page and the one it ends on, the run's own: given the program's way back, it
+  # goes there with a made-up code, as the real page does once the user agrees.
+  code="ilo-made-up-code-$$-$RANDOM"
+  serve_tls claude-sign-in '<meta charset=utf-8><link rel=icon href="data:,"><title>Claude</title><script>
+const asked = new URLSearchParams(location.search), back = asked.get("redirect_uri");
+if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(asked.get("state")));
+</script>' claude.com platform.claude.com
   # The PATH the Dock and Finder give an app, and zsh's files from the run's home.
   HOME="$home" ZDOTDIR="$home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin \
     BROWSER_PROFILE_DIR="${BROWSER_PROFILE_DIR:-$profile_dir}" BROWSER_DRIVE=1 \
-    "$browser" < "$out/drive" > "$log" 2>&1 &
+    "$browser" --host-resolver-rules="$tls_rules" --ignore-certificate-errors-spki-list="$tls_key" \
+    < "$out/drive" > "$log" 2>&1 &
   pid=$!
   exec 3> "$out/drive"
   await '^browser: agents server on ' || fail "the saved switch didn't start the server"
@@ -959,13 +1072,41 @@ EOF
   settings_drew
   send clickkey $(drawn "toolbar Models")
   expect '^browser: settings tab Models$' "a click on Models didn't show its tab"
+  # Signed out, with no file in its home, it signs in from its box with Sign In.
+  until_logged() {
+    for _ in $(seq "$2"); do
+      grep -qxF "$1" "$log" && return 0
+      sleep 0.1
+    done
+    return 1
+  }
+  until_logged "browser: task agent claude is SignedOut at $home/.local/bin/claude" 300 ||
+    fail "the stand-in claude wasn't found signed out: $(grep '^browser: task agent claude ' "$log" | tail -1)"
+  click_in_sight "assistant button claude" clickkey "task agent claude is SignedOut"
+  expect '^browser: task agent claude sign-in started$' "Sign In didn't start claude's sign-in"
+  expect_late '^browser: sign-in page [0-9]* in private window [0-9]*$' \
+    "claude's sign-in in its box opened no page in a private window"
+  until_logged 'browser: task agent claude sign-in ended' 600 ||
+    fail "claude's sign-in from its box didn't end signed in: $(grep '^browser: task agent claude sign-in ' "$log" | tail -1)"
   line="browser: task agent claude is SignedIn at $home/.local/bin/claude"
-  for _ in $(seq 300); do
-    grep -qxF "$line" "$log" && break
-    sleep 0.1
-  done
-  grep -qxF "$line" "$log" ||
+  until_logged "$line" 300 ||
     fail "the stand-in claude wasn't found signed in: $(grep '^browser: task agent claude ' "$log" | tail -1)"
+  kept="$home/.claude/.credentials.json"
+  [ "$(stat -f %Lp "$kept" 2>/dev/null)" = 600 ] ||
+    fail "claude's sign-in from its box kept no file in its home only its user reads"
+  grep -q '^claude-sign-in: GET https://claude.com/cai/oauth/authorize?' "$out/claude-sign-in-tls.log" &&
+    grep -q '^claude-sign-in: GET https://platform.claude.com/oauth/code/success?app=claude-code$' "$out/claude-sign-in-tls.log" ||
+    fail "the private window didn't go from Claude's sign-in page to its last: $(tail -3 "$out/claude-sign-in-tls.log")"
+  # The browser logs no line of its addresses, and keeps the code in no file of its profile.
+  said=$(grep -n -e 'code=' -e "$code" -e 'made-up-state' -e '/callback' "$log" | head -3)
+  [ -z "$said" ] || fail "the browser's log holds claude's sign-in: $said"
+  held=$(grep -rlF -e "$code" -e made-up-state "${BROWSER_PROFILE_DIR:-$profile_dir}" | head -3)
+  [ -z "$held" ] || fail "the browser kept claude's sign-in in $held"
+  kill "$tls" 2> /dev/null || true
+  tls=
+  # The private window has closed, so Settings is shown again before ⌘W.
+  send menu Settings…
+  expect '^browser: settings shown ' "Settings… didn't show Settings again"
   send key w cmd
   expect '^browser: settings hidden$' "⌘W didn't hide Settings"
   send key t cmd
@@ -1011,10 +1152,25 @@ PY
   [ "$("$out/sandboxed" "$boxed_pid")" = 1 ] ||
     fail "the system doesn't say the task's claude ($boxed_pid) is sandboxed"
   ../tools/window-screenshot.sh "$pid" "$out/task-boxed.png" || fail "no window to capture"
+  # Sign Out, from its ⋯, asks first, and claude's own sign-out takes the file away.
+  send menu Settings…
+  expect '^browser: settings shown ' "Settings… didn't show Settings for Sign Out"
+  send clickkey $(drawn "toolbar Models")
+  click_in_sight "assistant button claude" clickkey "task agent claude is SignedIn"
+  expect '^browser: menu shown Sign Out…$' "claude's ⋯ didn't offer Sign Out…"
+  post choose "Sign Out…"
+  expect '^browser: alert shown Sign out of ' "Sign Out… didn't ask first"
+  expect '^browser: modal shown Sign out of ' "Sign Out…'s ask didn't take the keyboard"
+  grep '^browser: modal shown Sign out of ' "$log" | tail -1 | grep -qF '~/.claude/.credentials.json' ||
+    fail "Sign Out's ask doesn't say where claude's sign-in is kept: $(grep '^browser: modal shown ' "$log" | tail -1)"
+  # Not send: the alert runs its own loop until it closes.
+  post choose "Sign Out"
+  until_logged 'browser: task agent claude sign-out ended' 300 || fail "Sign Out didn't sign claude out"
+  [ -e "$kept" ] && fail "Sign Out left claude's sign-in in $kept"
   quit
   rm -f "$agents_file"
   rm -rf "$home"
-  boxed="; on the Mac a task's claude, a stand-in linked as the installer links it, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's"
+  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own through its server on localhost, its page in a private window that logs and keeps none of it, its sign-in in its home's file, which Sign Out takes away; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's"
 fi
 if [ "$driven" = 1 ]; then
   echo "ok: $made, the Space button's menu and ⌃1 to ⌃9, as a task's does, refuses an agent the user's tab, ad blocking, passwords, DevTools, a profile's settings and any action agents lack, with why in the activity log, and comes back as no Space of the user's$session_page$connected$commanded$tasks_found$boxed. The user's tab came from the run's own server."

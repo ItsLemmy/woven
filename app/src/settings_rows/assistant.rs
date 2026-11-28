@@ -56,7 +56,8 @@ pub enum Act {
 /// An assistant's row (#4100), one component for Settings › Agents' Your assistant and first run's
 /// assistant step, a login now: Claude's or ChatGPT's glyph, its name and what `shown` says of it,
 /// then Sign In (its maker's page, where its program is missing), Cancel or Try Again, or, signed in, its ⋯ menu, opening at `menu_at`, and the mark,
-/// `marked` when tasks run on it. A press calls `act`.
+/// `marked` when tasks run on it. A press calls `act`. `press_at` and `mark_at` are drawn in the
+/// row's button, ⋯ included, and its mark, where check.sh clicks them.
 pub fn assistant_row(
     look: &Look,
     cli: crate::agents::runner::Cli,
@@ -64,15 +65,20 @@ pub fn assistant_row(
     marked: bool,
     a11y: bool,
     menu_at: impl IntoElement,
+    press_at: impl IntoElement,
     mark_at: impl IntoElement,
     act: Rc<dyn Fn(Act, &mut gpui::Window, &mut gpui::App)>,
 ) -> gpui::Div {
     use crate::agents::sign_in::Offer;
     let index = cli as usize;
     let name = assistant_name(cli);
+    // Each offer has one button, so the one drawn is the one pressed.
+    let press_at = std::cell::Cell::new(Some(press_at.into_any_element()));
     let press = |id: &'static str, title: SharedString, what: Act| {
         let act = act.clone();
         stop_button(look, (id, index), title, a11y)
+            .relative()
+            .children(press_at.take())
             .on_click(move |_, window, cx| act(what, window, cx))
             .into_any_element()
     };
@@ -104,7 +110,12 @@ pub fn assistant_row(
             ),
         ],
         Offer::SignedIn => {
-            let more = more(look, cli, a11y, menu_at, act.clone());
+            let at = div()
+                .absolute()
+                .inset_0()
+                .child(menu_at)
+                .children(press_at.take());
+            let more = more(look, cli, a11y, at, act.clone());
             let mark = {
                 let act = act.clone();
                 div()
