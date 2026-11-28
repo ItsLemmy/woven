@@ -1405,8 +1405,9 @@ placed_where_left ||
   fail "after a relaunch the Mini Player was at $nx $ny, not $ex $ey, where the last was left at $lx $ly $lw $lh"
 # A video playing with sound in a page asking for it floats as a tab switch hides it, and its Mini
 # Player is on screen within twice Dia's ≈ 125 ms of the switch, which the core times its first
-# frame from (#2822). Chrome floats one on a switch only from https, on a site the user plays media
-# on often or has allowed, or from a file, as here. One video floats at a time, so this one lands.
+# frame from (#2822). Chrome floats one on a switch only from https or a file, as here, and before
+# #3310 only on a site the user plays media on often or has allowed. One video floats at a time, so
+# this one lands.
 if engine_has ../core/mini_player.cc; then
   send click $page_point
   send key x
@@ -1462,6 +1463,18 @@ requestAnimationFrame(() => setTimeout(() => document.title = "ready"));
   [ "${sizes% *}" = "${sizes#* }" ] ||
     fail "the Mini Player's first frame was ${sizes#* }, not ${sizes% *} as the core last placed it"
   echo "the Mini Player's first frame was ${sizes#* }, as the core last placed it"
+  # And at the size it showed at: the Mini Player's switch on is the answer to Chrome's question
+  # for automatic Picture in Picture, so no new site's grows 136 to ask it (#3310). An engine from
+  # before #3310 asks.
+  if engine_has ../core/mini_player_default.cc; then
+    showed=$(grep '^browser: handover mini player shows ' "$log" | tail -1 |
+      sed -n 's/.*(\([0-9]*x[0-9]*\))$/\1/p')
+    [ "$showed" = "${sizes#* }" ] ||
+      fail "the Mini Player showed at ${showed:-no size} and its first frame was ${sizes#* }: Chrome grew it to ask about automatic Picture in Picture"
+    echo "the Mini Player's first frame was the size it showed at, with no question of Chrome's"
+  else
+    echo "skip: the Mini Player's first frame at the size it showed at: an engine before #3310 asks Chrome's question in it."
+  fi
   heard=$(echo "$on_screen" | sed 's/.* +\([0-9.]*\) ms.*/\1/')
   on_screen=$(echo "$on_screen" | sed -n 's/.*, presented at \([0-9.]*\) ms)$/\1/p')
   if [ -n "$on_screen" ]; then
