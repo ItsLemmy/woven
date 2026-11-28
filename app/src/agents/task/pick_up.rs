@@ -1006,6 +1006,8 @@ impl Task {
             ran_boxed: Vec::new(),
             copying: false,
             sends: Default::default(),
+            queued: Vec::new(),
+            steered: 0,
             names: crate::agents::files::Names::default(),
         }
     }
