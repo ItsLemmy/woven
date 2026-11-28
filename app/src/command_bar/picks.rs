@@ -57,7 +57,7 @@ impl CommandBar {
         if ask.picks.is_empty() {
             ask.picks_watch = None;
             self.picks_height.set(0.);
-            return self.fit_picks();
+            return self.fit_picks(cx);
         }
         if ask.picks_watch.is_none() {
             let bar = cx.weak_entity();
@@ -74,9 +74,9 @@ impl CommandBar {
     }
 
     /// The bar's own window is as tall as what it draws, its chips' rows with it.
-    fn fit_picks(&self) {
+    fn fit_picks(&self, cx: &App) {
         if self.surface == Surface::Window && self.ask.is_some() {
-            self.host.set_height(self.drawn_height());
+            self.host.set_height(self.drawn_height(cx));
         }
     }
 
@@ -131,7 +131,7 @@ impl CommandBar {
                     let bar = bar.clone();
                     cx.defer(move |cx| {
                         bar.update(cx, |bar, cx| {
-                            bar.fit_picks();
+                            bar.fit_picks(cx);
                             cx.notify();
                         })
                         .ok();

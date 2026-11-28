@@ -7746,6 +7746,36 @@ mod tasks {
         program
     }
 
+    /// A stand-in for `claude` as `fake_cli`, which also keeps each run's arguments beside
+    /// itself, one run a line.
+    #[cfg(unix)]
+    fn fake_cli_with_args(name: &str) -> PathBuf {
+        let program = fake_cli(name);
+        let script = "#!/bin/sh\necho \"run $*\" >> \"$0.args\"\nexec cat >> \"$0.in\"\n";
+        std::fs::write(&program, script).unwrap();
+        run_once_free(&program);
+        program
+    }
+
+    /// The lines of `program`'s `.args` that name a run's arguments, once there are `runs`
+    /// of the task's own (the free run before has none).
+    #[cfg(unix)]
+    fn runs_args(program: &std::path::Path, runs: usize) -> Vec<String> {
+        let args = program.with_extension("args");
+        let mut lines = Vec::new();
+        for _ in 0..200 {
+            lines = (std::fs::read_to_string(&args).unwrap_or_default().lines())
+                .filter(|line| *line != "run ")
+                .map(str::to_string)
+                .collect();
+            if lines.len() >= runs {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        lines
+    }
+
     /// Runs the fake CLI just written, with nothing to read, until it starts. Another test's thread
     /// that forked while the script was open for writing hands its child that handle until the
     /// child runs its own program, and the script won't run meanwhile: "Text file busy" (ETXTBSY).
@@ -7951,6 +7981,244 @@ mod tasks {
             agents.read_with(cx, |agents, _| agents.tokens.lock().unwrap().is_empty()
                 || !agents.tokens.lock().unwrap().contains_key(&token))
         );
+    }
+
+    /// The effort picked in a thread's own menu reaches its run: Claude Code's `--effort` is for
+    /// the session, so the run under way keeps its level and the next message starts a run at the
+    /// one picked. After a pick mid-turn, the message that waited for the turn to end starts it,
+    /// and one steered in ends the run under way to start it. A level the program doesn't list
+    /// changes nothing.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn an_effort_picked_in_the_thread_reaches_its_next_run(cx: &mut TestAppContext) {
+        let program = fake_cli_with_args("effort");
+        let (agents, _) = ready(Some(program.clone()), cx);
+        let agent = start(&agents, "Find a flight to Lisbon", cx);
+        let effort = |cx: &mut TestAppContext| {
+            agents.read_with(cx, |agents, cx| {
+                agents.conversation(&agent, cx).unwrap().effort
+            })
+        };
+        let pick = |level: Option<&str>, cx: &mut TestAppContext| {
+            let action = TaskAction::PickEffort(level.map(str::to_string));
+            agents.update(cx, |agents, cx| agents.task_action(&agent, action, cx));
+        };
+        let run = |cx: &mut TestAppContext| agents.read_with(cx, |agents, _| agents.run_of(&agent));
+        let levels = Cli::Claude.efforts();
+        assert_eq!(
+            effort(cx),
+            Some((levels, None)),
+            "Claude's levels, none picked"
+        );
+        let first = run(cx);
+        // Read before the next message ends this run, which could be before its script wrote.
+        let args = runs_args(&program, 1);
+        assert!(!args[0].contains("--effort"), "the first run: {}", args[0]);
+        said(&agents, &agent, Out::Ended(None), cx);
+        pick(Some("high"), cx);
+        assert_eq!(effort(cx), Some((levels, Some("high"))));
+        assert_eq!(run(cx), first, "a pick alone ends no run");
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Go on", cx));
+        let second = run(cx);
+        assert_ne!(
+            second, first,
+            "the next message starts a run at the level picked"
+        );
+        let args = runs_args(&program, 2);
+        assert!(
+            args[1].contains("--effort high"),
+            "the second run: {}",
+            args[1]
+        );
+
+        // Mid-turn: the run under way keeps its level, and the message waiting for its end
+        // starts the next at the one picked.
+        pick(Some("low"), cx);
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Sooner", cx));
+        assert_eq!(run(cx), second, "a message mid-turn ends no run");
+        said(&agents, &agent, Out::Ended(None), cx);
+        assert_ne!(run(cx), second);
+        let args = runs_args(&program, 3);
+        assert!(
+            args[2].contains("--effort low"),
+            "the third run: {}",
+            args[2]
+        );
+
+        // Steered in after another pick, the message ends the run under way, which holds the
+        // old level, and starts the next at the one picked.
+        agents.update(cx, |agents, cx| agents.set_goes_in_now(true, cx));
+        pick(Some("medium"), cx);
+        let third = run(cx);
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Now", cx));
+        assert_ne!(run(cx), third, "a steer after a pick starts a run");
+        let args = runs_args(&program, 4);
+        assert!(
+            args[3].contains("--effort medium"),
+            "the fourth run: {}",
+            args[3]
+        );
+
+        pick(Some("turbo"), cx);
+        assert_eq!(
+            effort(cx),
+            Some((levels, Some("medium"))),
+            "a level Claude doesn't list"
+        );
+        pick(None, cx);
+        assert_eq!(
+            effort(cx),
+            Some((levels, None)),
+            "Default leaves it to the program"
+        );
+        agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
+    }
+
+    /// The lines the fake CLI read, once there are `lines` of them, each as JSON.
+    #[cfg(unix)]
+    fn read_lines(program: &std::path::Path, lines: usize) -> Vec<Value> {
+        let input = program.with_extension("in");
+        let mut read = Vec::new();
+        for _ in 0..200 {
+            read = (std::fs::read_to_string(&input).unwrap_or_default().lines())
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect();
+            if read.len() >= lines {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        read
+    }
+
+    fn queued(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) -> Vec<String> {
+        agents.read_with(cx, |agents, cx| {
+            let conversation = agents.conversation(agent, cx).unwrap();
+            conversation
+                .queued
+                .iter()
+                .map(|text| text.to_string())
+                .collect()
+        })
+    }
+
+    /// A message written while the thread works waits its turn (Q3's default): the row above
+    /// the composer shows it, its program doesn't have it, and it goes as the turn ends.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_message_while_it_works_waits_for_its_turn_then_goes(cx: &mut TestAppContext) {
+        let program = fake_cli("queue");
+        let (agents, _) = ready(Some(program.clone()), cx);
+        let agent = start(&agents, "Find a flight to Lisbon", cx);
+        assert_eq!(read_lines(&program, 1).len(), 1);
+        let messages = |cx: &mut TestAppContext| {
+            agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().messages.len())
+        };
+        let before = messages(cx);
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Also Porto", cx));
+        agents.update(cx, |agents, cx| agents.reply(&agent, "And Faro", cx));
+        assert_eq!(queued(&agents, &agent, cx), ["Also Porto", "And Faro"]);
+        assert_eq!(
+            messages(cx),
+            before,
+            "neither is the thread's yet, nor its program's"
+        );
+
+        said(&agents, &agent, Out::Ended(None), cx);
+        assert_eq!(queued(&agents, &agent, cx), ["And Faro"]);
+        let lines = read_lines(&program, 2);
+        assert_eq!(lines[1]["message"]["content"], json!("Also Porto"));
+        let working = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().state.clone());
+        assert_eq!(working, State::Working, "the next turn is under way");
+
+        said(&agents, &agent, Out::Ended(None), cx);
+        assert!(queued(&agents, &agent, cx).is_empty());
+        let lines = read_lines(&program, 3);
+        assert_eq!(lines[2]["message"]["content"], json!("And Faro"));
+        agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
+    }
+
+    /// A Stop leaves the queued messages where they are; Send Now sends one, and Remove takes
+    /// one out.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_stop_leaves_the_queue_for_send_now_or_remove(cx: &mut TestAppContext) {
+        let program = fake_cli("stop-queue");
+        let (agents, _) = ready(Some(program.clone()), cx);
+        let agent = start(&agents, "Find a flight to Lisbon", cx);
+        for text in ["Also Porto", "And Faro"] {
+            agents.update(cx, |agents, cx| agents.reply(&agent, text, cx));
+        }
+        agents.update(cx, |agents, cx| agents.stop_task(&agent, cx));
+        assert_eq!(queued(&agents, &agent, cx), ["Also Porto", "And Faro"]);
+        let action = |action, cx: &mut TestAppContext| {
+            agents.update(cx, |agents, cx| agents.task_action(&agent, action, cx))
+        };
+        action(TaskAction::RemoveQueued(0), cx);
+        assert_eq!(queued(&agents, &agent, cx), ["And Faro"]);
+        action(TaskAction::SendQueued(0), cx);
+        assert!(queued(&agents, &agent, cx).is_empty());
+        let lines = read_lines(&program, 3);
+        let sent = lines
+            .iter()
+            .any(|line| line["message"]["content"] == json!("And Faro"));
+        assert!(sent, "{lines:?}");
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line["message"]["content"] == json!("Also Porto"))
+        );
+        agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
+    }
+
+    /// Send Now steers the turn under way: Claude Code has no call to add to a turn, so its turn
+    /// is interrupted and the message goes next. That turn's end isn't the thread's: it works on.
+    /// `Goes in now` steers each message so, with no row, and ⌘↩ goes the other way from it.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn send_now_and_goes_in_now_steer_the_turn_under_way(cx: &mut TestAppContext) {
+        let program = fake_cli("steer");
+        let (agents, _) = ready(Some(program.clone()), cx);
+        let agent = start(&agents, "Find a flight to Lisbon", cx);
+        let state = |cx: &mut TestAppContext| {
+            agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().state.clone())
+        };
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Also Porto", cx));
+        let send_now = TaskAction::SendQueued(0);
+        agents.update(cx, |agents, cx| agents.task_action(&agent, send_now, cx));
+        assert!(queued(&agents, &agent, cx).is_empty());
+        let lines = read_lines(&program, 3);
+        assert_eq!(lines[1]["request"]["subtype"], json!("interrupt"));
+        assert_eq!(lines[2]["message"]["content"], json!("Also Porto"));
+        // The interrupted turn ends; the steered one goes on.
+        said(&agents, &agent, Out::Ended(None), cx);
+        assert_eq!(state(cx), State::Working);
+        said(&agents, &agent, Out::Ended(None), cx);
+        assert!(matches!(state(cx), State::Done { .. }));
+
+        agents.update(cx, |agents, cx| agents.set_goes_in_now(true, cx));
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Now Faro", cx));
+        agents.update(cx, |agents, cx| agents.reply(&agent, "And Braga", cx));
+        assert!(queued(&agents, &agent, cx).is_empty(), "no row");
+        let lines = read_lines(&program, 6);
+        assert_eq!(lines[3]["message"]["content"], json!("Now Faro"));
+        assert_eq!(lines[4]["request"]["subtype"], json!("interrupt"));
+        assert_eq!(lines[5]["message"]["content"], json!("And Braga"));
+
+        // ⌘↩: with `Goes in now` the message waits, and with `Waits its turn` it goes in.
+        let other_way = |text: &str| TaskAction::ReplyOtherWay(text.into());
+        let act = |action, cx: &mut TestAppContext| {
+            agents.update(cx, |agents, cx| agents.task_action(&agent, action, cx))
+        };
+        act(other_way("Then Lagos"), cx);
+        assert_eq!(queued(&agents, &agent, cx), ["Then Lagos"]);
+        agents.update(cx, |agents, cx| agents.set_goes_in_now(false, cx));
+        act(other_way("Now Sintra"), cx);
+        let lines = read_lines(&program, 8);
+        assert_eq!(lines[6]["request"]["subtype"], json!("interrupt"));
+        assert_eq!(lines[7]["message"]["content"], json!("Now Sintra"));
+        assert_eq!(queued(&agents, &agent, cx), ["Then Lagos"]);
+        agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
     }
 
     /// At a quit with no window left, its CLI ends and its token with it, and its Space stays for

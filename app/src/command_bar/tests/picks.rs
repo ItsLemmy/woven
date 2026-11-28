@@ -273,7 +273,7 @@ fn the_bar_grows_by_its_chips_row(cx: &mut TestAppContext) {
     let mut bar = listing(cx, &[(10, "Ten")]);
     let height = |bar: &mut Bar| {
         (bar.window)
-            .read_with(&bar.cx.cx, |bar, _| bar.drawn_height())
+            .read_with(&bar.cx.cx, |bar, cx| bar.drawn_height(cx))
             .unwrap()
     };
     let bare = height(&mut bar);
