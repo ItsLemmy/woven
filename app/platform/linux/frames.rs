@@ -345,7 +345,7 @@ pub(crate) fn round_corners(ui_view: *mut c_void, radius: f32) {
     let _ = connection.shape_rectangles(
         shape::SO::SET,
         shape::SK::BOUNDING,
-        xproto::ClipOrdering::Y_X_BANDED,
+        xproto::ClipOrdering::YX_BANDED,
         window,
         0,
         0,
