@@ -226,6 +226,8 @@ pub struct Wall {
     started: SystemTime,
     /// What starts a program inside it, or None in a test whose stand-in starts as any program.
     launcher: Option<launch::Launcher>,
+    /// The program it's for, resolved, as `build` checked it against the rules (#4494).
+    program: Option<PathBuf>,
     /// The run's own folder for temporary files, which put_up makes for it alone.
     tmp: Option<PathBuf>,
     /// The run's TMP and mark, which its rules allow: what tells what is inside this box.
@@ -263,6 +265,7 @@ impl Wall {
         Wall {
             started: SystemTime::now(),
             launcher: None,
+            program: None,
             tmp,
             place: None,
             listener: None,
@@ -423,7 +426,7 @@ fn build(task: &WallFor) -> Result<Wall, WallRefused> {
                 false => failed(NOT_RESOLVED),
             },
         )?;
-        let wall = Wall::inside(&rules, &super::runner::kept(task.cli))?;
+        let wall = Wall::inside(&rules, &super::runner::kept(task.cli))?.starting(program.clone());
         Ok((wall, listener))
     })();
     match walled {
