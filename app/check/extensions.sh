@@ -475,8 +475,14 @@ expect "^browser: extensions menu $clicked $panel $popup\$" \
 expect '^browser: extension actions $' "the removed Check Third's action stayed"
 # The Site Controls list every turned-on extension but the ad blocker, here the three unpinned
 # ones, by name, and a click on one's tile runs it, its popup hanging from the tile. On the
-# first tab. The grid's third tile has its middle at 234 187: the tiles are 56 apart from 122, and
-# their first row is 23 under the heading's cap, which is 46 under the action tiles' top at 102.
+# first tab. Each tile is clicked where the panel says it drew it, as the grid moves with what's
+# above it (#4498).
+# Where the Site Controls last said they drew $1, such as "extension <id>", in the browser window.
+tile_at() {
+  at=$(grep "^browser: site controls $1 at " "$log" | tail -1 | sed "s/^browser: site controls $1 at //")
+  [ -n "$at" ] || fail "the Site Controls didn't say where they drew $1: $(grep \
+    '^browser: site controls [a-z-]* .* at ' "$log" | tail -12)"
+}
 index=$(today | tr ' ' '\n' | grep -n "^$first\$" | cut -d: -f1)
 send click $(row $((index - 1)))
 expect "^browser: selected $first\( in .*\)\{0,1\}\$" \
@@ -492,16 +498,19 @@ expect "^browser: site controls extensions $clicked $panel $popup\$" \
   "the Site Controls didn't list the unpinned extensions by name: $(grep \
     '^browser: site controls extensions' "$log" | tail -1)"
 expect '^browser: site controls settled$' "the Site Controls didn't finish opening"
+expect "^browser: site controls drew extensions $clicked $panel $popup\$" \
+  "the grid didn't draw the unpinned extensions: $(grep '^browser: site controls drew' "$log" | tail -1)"
 ../tools/window-screenshot.sh "$pid" "$out/site-controls-extensions.png" ||
   fail "no window to capture"
-send click 234 187
+tile_at "extension $popup"
+send click $at
 expect '^browser: site controls run extension$' "a click on Check Popup's tile didn't run it"
 expect "^browser: run extension $popup ran\$" "Check Popup didn't run from its tile"
 # Its popup hangs from the tile it was clicked on, 48 by 32.
 from=$(grep "^browser: run extension $popup from " "$log" | tail -1 | cut -d' ' -f6-)
-echo "$from" | awk '{ exit !($3 == 48 && $4 == 32 && $1 <= 234 && 234 <= $1 + $3 &&
-  $2 <= 187 && 187 <= $2 + $4) }' ||
-  fail "Check Popup's popup didn't hang from its tile, but from $from"
+echo "$from $at" | awk '{ exit !($3 == 48 && $4 == 32 && $1 <= $5 && $5 <= $1 + $3 &&
+  $2 <= $6 && $6 <= $2 + $4) }' ||
+  fail "Check Popup's popup didn't hang from its tile at $at, but from $from"
 expect "^browser: extension popup $popup\$" "Check Popup's popup didn't show from its tile"
 ../tools/window-screenshot.sh "$pid" "$out/site-controls-extension-popup.png" ||
   fail "no window to capture"
@@ -520,7 +529,10 @@ site_controls() {
   expect '^browser: site controls settled$' "the Site Controls didn't finish opening"
 }
 site_controls
-post rightclick 234 187
+expect "^browser: site controls drew extensions $clicked $panel $popup\$" \
+  "the grid didn't draw the unpinned extensions: $(grep '^browser: site controls drew' "$log" | tail -1)"
+tile_at "extension $popup"
+post rightclick $at
 expect "^browser: menu shown $(cased 'Move to Top, Pin, Remove, Manage Extension')\$" \
   "a right-click on Check Popup's tile didn't show its menu"
 send choose "$(cased 'Move to Top')"
@@ -532,7 +544,8 @@ expect "^browser: site controls drew extensions $popup $clicked $panel\$" \
 none_since '^browser: site controls closing' || fail "Move to Top closed the Site Controls"
 ../tools/window-screenshot.sh "$pid" "$out/site-controls-move-to-top.png" ||
   fail "no window to capture"
-post rightclick 122 187
+tile_at "extension $popup"
+post rightclick $at
 expect "^browser: menu shown $(cased 'Move to Top') (disabled), $(cased 'Unpin, Remove, Manage Extension')\$" \
   "a right-click on the first tile didn't show its menu with Move to Top dimmed"
 send choose Unpin
@@ -540,7 +553,8 @@ expect "^browser: unpin extension $popup\$" "Unpin on Check Popup's tile didn't 
 expect '^browser: extension actions $' "the unpinned Check Popup's action stayed"
 expect "^browser: site controls drew extensions $clicked $panel $popup\$" \
   "the grid didn't draw Check Popup back by name"
-post rightclick 234 187
+tile_at "extension $popup"
+post rightclick $at
 expect "^browser: menu shown $(cased 'Move to Top, Pin, Remove, Manage Extension')\$" \
   "a right-click on Check Popup's tile didn't show its menu to remove it"
 send choose Remove
