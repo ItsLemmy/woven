@@ -1643,8 +1643,10 @@ impl Agents {
             Some(_) => lower_first(&about),
             None => about,
         };
-        let model = (task.session.is_none()).then_some(task.model.as_str());
-        let about = ([name].into_iter().chain(model).chain([about.as_str()]))
+        let model = (task.session.is_none())
+            .then(|| self.known_model(task))
+            .flatten();
+        let about = ([name].into_iter().chain(model.as_deref()).chain([about.as_str()]))
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
@@ -1706,6 +1708,20 @@ impl Agents {
                 .map(|text| text.clone().into())
                 .collect(),
         })
+    }
+
+    /// The model's own name where the header can say it: the one the thread was picked with, or
+    /// the assistant's default once it has said which that is. Until then there's none, and the
+    /// header says no model rather than the assistant's name, which is its maker's (AL4).
+    fn known_model(&self, task: &Task) -> Option<String> {
+        if !task.model.is_empty() {
+            return Some(task.model.to_string());
+        }
+        let listing = self.task_listing(task.cli?);
+        let id = listing.default_id.as_deref()?;
+        (listing.listed.iter().chain(&listing.more))
+            .find(|(each, _)| each == id)
+            .map(|(_, name)| name.clone())
     }
 
     fn task_question(&self, task: &Task) -> Option<Question> {

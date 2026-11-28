@@ -12614,6 +12614,72 @@ mod tasks {
         assert_eq!(card.status.as_ref(), "Claude hit its usage limit");
     }
 
+    /// The thread's header at rest names its model between the product and the time, "{PRODUCT} ·
+    /// Haiku · 14:02", the one it was picked with or else the assistant's default where the
+    /// assistant has said which that is; with none known it stays "{PRODUCT} · 14:02", and it
+    /// never names the model's maker (AL4, #4412).
+    #[gpui::test]
+    fn the_header_at_rest_names_the_model_when_one_is_known(cx: &mut TestAppContext) {
+        use crate::agents::ready::Models;
+        let (agents, _) = ready(None, cx);
+        let at_rest = |agents: &Entity<Agents>, cx: &mut TestAppContext| {
+            let agent = start(agents, "Find two seats", cx);
+            agents.update(cx, |agents, _| {
+                let task = agents.task_mut(&agent).unwrap();
+                task.state = State::Done {
+                    result: "Did it.".into(),
+                    summary: None,
+                    tabs: Vec::new(),
+                };
+                task.ended = Some(std::time::SystemTime::now());
+            });
+            let about = agents.read_with(cx, |agents, cx| {
+                agents.conversation(&agent, cx).unwrap().about.to_string()
+            });
+            about.split(" · ").map(str::to_string).collect::<Vec<_>>()
+        };
+        let models = |default_id: Option<&str>| Models {
+            listed: [("opus", "Opus 5.5"), ("haiku", "Haiku 5.5")]
+                .map(|(id, name)| (id.to_string(), name.to_string()))
+                .into(),
+            default_id: default_id.map(str::to_string),
+            ..Models::default()
+        };
+        let list = |models: Option<Models>, cx: &mut TestAppContext| {
+            agents.update(cx, |agents, _| {
+                agents.tasks.found.get_mut(&Cli::Claude).unwrap().models = models;
+            })
+        };
+
+        // Nothing says which model it runs on: the product and the time, no maker, no word.
+        let about = at_rest(&agents, cx);
+        assert_eq!(about.len(), 2, "{about:?}");
+        assert_eq!(about[0], PRODUCT);
+        assert!(about[1].contains(':'), "{about:?}");
+
+        // The assistant's own default, once it says which it is.
+        list(Some(models(Some("opus"))), cx);
+        let about = at_rest(&agents, cx);
+        assert_eq!(about.len(), 3, "{about:?}");
+        assert_eq!((about[0].as_str(), about[1].as_str()), (PRODUCT, "Opus 5.5"));
+        assert!(about[2].contains(':'), "{about:?}");
+
+        // The one the thread was picked with, whatever the default is.
+        agents.update(cx, |agents, cx| {
+            agents.set_task_model(Cli::Claude, "haiku", cx)
+        });
+        let about = at_rest(&agents, cx);
+        assert_eq!(about.len(), 3, "{about:?}");
+        assert_eq!(about[1], "Haiku 5.5");
+
+        // A default the assistant lists no name for isn't known, and its maker is never put there.
+        agents.update(cx, |agents, cx| agents.set_task_model(Cli::Claude, "", cx));
+        list(Some(models(Some("gone"))), cx);
+        let about = at_rest(&agents, cx);
+        assert_eq!(about.len(), 2, "{about:?}");
+        assert!(!about.concat().contains("Claude"), "{about:?}");
+    }
+
     /// A task that ended today says its time, and one from an earlier day its day, as a time
     /// alone reads as today's.
     #[test]
