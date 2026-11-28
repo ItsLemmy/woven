@@ -1085,6 +1085,15 @@ PY
   send key return
   expect '^browser: command bar runs a task on codex$' "↩ didn't run the task on codex"
   expect_late '^browser: task task-[0-9]* on codex asked from space ' "the task on codex didn't start"
+  codex_task=$(sed -n 's/^browser: task \(task-[0-9]*\) on codex asked from space .*/\1/p' "$log" | tail -1)
+  # Its card in the sidebar shows its conversation, whose model chip is the Codex thread's.
+  for _ in $(seq 100); do
+    grep -q "^browser: task plate $codex_task at " "$log" && break
+    sleep 0.1
+  done
+  set -- $(grep "^browser: task plate $codex_task at " "$log" | tail -1 | cut -d' ' -f6-9)
+  send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+  expect "^browser: task $codex_task shown\$" "a click on the Codex task's card didn't show its conversation"
   for press in "$page_point" "100 500"; do
     for _ in $(seq 100); do
       grep -q '^browser: trigger conversation-model at ' "$log" && break
