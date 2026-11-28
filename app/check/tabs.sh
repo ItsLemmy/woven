@@ -226,6 +226,18 @@ search_tabs() {
   expect "^browser: selected $1\( in .*\)\{0,1\}\$" "↩ in Search Tabs didn't show tab $1"
   [ "$(today)" = "$c $b $a" ] || fail "Search Tabs changed Today to \"$(today)\""
 }
+# Hidden as far as the app says is not gone: the window server must list nothing of the last menu's
+# size on screen, an empty panel over other apps until the app quit (#4506). Only the Mac's has one.
+menu_window_gone() {
+  [ "$(uname)" = Darwin ] || return 0
+  menu_size=$(sed -n 's/^browser: menu window at [0-9-]*,[0-9-]* \([0-9]*x[0-9]*\)$/\1/p' "$log" | tail -1)
+  [ -n "$menu_size" ] || fail "the menu window didn't log its size"
+  send onscreen
+  listed=$(since | sed -n 's/^browser: onscreen //p' | tail -1)
+  case " $listed " in
+    *" $menu_size "*) fail "$1, and a window of the menu's size, $menu_size, is still on screen: $listed" ;;
+  esac
+}
 send click $page_point
 search_tabs "$c" "$a" page
 search_tabs "$b" "$a" '[a-z]*'
@@ -253,8 +265,18 @@ none_since '^browser: command bar hidden$' || fail "the field's menu closed the 
 send choose "$(cased 'Select All')"
 expect '^browser: menu window hidden$' "choosing Select All didn't close the field's menu"
 none_since '^browser: command bar hidden$' || fail "choosing in the field's menu closed the command bar"
-send key escape
-expect '^browser: command bar hidden$' "escape didn't close the command bar"
+# The menu over the bar, closed by a click outside both: the bar's window, the menu's parent, may
+# go first (#4506).
+post rightclickkey 175 25
+expect '^browser: menu window at ' "the field's menu didn't open its window again"
+send click $page_point
+clicked=$step
+expect '^browser: menu window hidden$' "a click outside the bar left the field's menu's window up"
+menu_window_gone "a click outside the bar closed the field's menu"
+if ! logged '^browser: command bar hidden$' "$clicked"; then
+  send key escape
+  expect '^browser: command bar hidden$' "escape didn't close the command bar"
+fi
 
 # ⌘T or ⌘L closes the open bar, whichever opened it, as Arc's does. ⌘L's field holds the tab's
 # whole address, https:// too, so a copy of it keeps the scheme; the run copies nothing, as the
@@ -446,17 +468,7 @@ fi
 send click $page_point
 expect '^browser: menu closed$' "a click outside didn't close the menu"
 expect '^browser: menu window hidden$' "a click outside left the menu's window up"
-if [ "$(uname)" = Darwin ]; then
-  # Hidden as far as the app says is not gone: the window server must list nothing of the menu's
-  # size on screen, an empty panel over other apps until the app quit (#4506).
-  menu_size=$(sed -n 's/^browser: menu window at [0-9-]*,[0-9-]* \([0-9]*x[0-9]*\)$/\1/p' "$log" | tail -1)
-  [ -n "$menu_size" ] || fail "the menu window didn't log its size"
-  send onscreen
-  listed=$(since | sed -n 's/^browser: onscreen //p' | tail -1)
-  case " $listed " in
-    *" $menu_size "*) fail "a click outside closed the menu, and a window of its size, $menu_size, is still on screen: $listed" ;;
-  esac
-fi
+menu_window_gone "a click outside closed the menu"
 if [ "$(uname)" = Linux ]; then
   echo "skip: the click that closes a menu going no further, to the page or the row under it, and" \
     "a scroll outside it scrolling nothing, on Linux: its host lets them land (#4165)."
