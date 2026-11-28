@@ -3432,13 +3432,21 @@ BC_EXPORT bc_id bc_window_remove_suggestion(bc_id window, const char* url);
 BC_EXPORT bc_id bc_window_remove_history(bc_id window, bc_id profile, const char* url,
                                          int64_t begin, int64_t end);
 
+// As bc_window_remove_history, every page's visits from |begin| to |end|, as the Library's History
+// clears browsing history: the pages leave the list, searches and suggestions at once, and only the
+// removal keeps them, in memory, for bc_window_undo_remove_suggestion. The user's alone: no agent
+// tool calls it. Returns the removal's id, or 0 for a private profile, one whose history hasn't
+// loaded, or an empty span.
+BC_EXPORT bc_id bc_window_clear_history(bc_id window, bc_id profile, int64_t begin, int64_t end);
+
 // Puts back what the window's removal |removal| took out of the profile's history, as it was: a
-// page with each of its visits, or those in bc_window_remove_history's span, and so its visit and
-// typed counts, or a search with its term and the pages it searched. Then window_suggestions with
-// it, for the text last asked, if any; a list or search of the profile's history asked after this
-// returns has it. One still being taken out, as while history loads, comes back once it's out.
-// Whether it could: false while it's back, once ten other removals have come after it in the
-// window, and once the window's removals have been for another profile since.
+// page with each of its visits, or those in bc_window_remove_history's or bc_window_clear_history's
+// span, and so its visit and typed counts, or a search with its term and the pages it searched.
+// Then window_suggestions with it, for the text last asked, if any; a list or search of the
+// profile's history asked after this returns has it. One still being taken out, as while history
+// loads, comes back once it's out. Whether it could: false while it's back, once ten other removals
+// have come after it in the window, and once the window's removals have been for another profile
+// since.
 BC_EXPORT bool bc_window_undo_remove_suggestion(bc_id window, bc_id removal);
 
 // Takes out again what bc_window_undo_remove_suggestion put back for |removal|, as the removal

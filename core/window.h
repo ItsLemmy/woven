@@ -396,6 +396,8 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // Deletes |profile|'s visits to |url| in the span, among the window's removals, which are then
   // for |profile|. See bc_window_remove_history.
   bc_id RemoveHistory(Profile* profile, const GURL& url, base::Time begin, base::Time end);
+  // As RemoveHistory, every page's visits in the span. See bc_window_clear_history.
+  bc_id ClearHistory(Profile* profile, base::Time begin, base::Time end);
   // Lets go of what each window built on |profile|, which is about to go.
   static void LetProfileGo(Profile* profile);
 

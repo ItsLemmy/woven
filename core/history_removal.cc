@@ -35,6 +35,17 @@ KeepHistory::KeepHistory(scoped_refptr<RemovedHistory> removed,
       take_out_(take_out),
       done_(std::move(done)) {}
 
+KeepHistory::KeepHistory(scoped_refptr<RemovedHistory> removed,
+                         base::Time begin,
+                         base::Time end,
+                         base::OnceClosure done)
+    : removed_(std::move(removed)),
+      begin_(begin),
+      end_(end),
+      take_out_(true),
+      every_page_(true),
+      done_(std::move(done)) {}
+
 KeepHistory::~KeepHistory() = default;
 
 bool KeepHistory::RunOnDBThread(history::HistoryBackend* backend, history::HistoryDatabase* db) {
@@ -43,6 +54,12 @@ bool KeepHistory::RunOnDBThread(history::HistoryBackend* backend, history::Histo
   }
   Read(db);
   if (!take_out_) {
+    return true;
+  }
+  if (every_page_) {
+    // As Chrome's Clear browsing data takes the span's history: the empty set is every page's.
+    backend->ExpireHistoryBetween(std::set<GURL>(), std::nullopt, begin_, end_,
+                                  /*user_initiated=*/true);
     return true;
   }
   if (!end_.is_null()) {
@@ -68,6 +85,13 @@ void KeepHistory::DoneRunOnMainThread() {
 
 void KeepHistory::Read(history::HistoryDatabase* db) {
   std::vector<history::URLID> ids;
+  if (every_page_) {
+    history::VisitVector visits;
+    db->GetAllVisitsInRange(begin_, end_, std::nullopt, /*max_results=*/0, &visits);
+    for (const history::VisitRow& visit : visits) {
+      ids.push_back(visit.url_id);
+    }
+  }
   for (const GURL& url : pages_) {
     history::URLRow row;
     if (history::URLID id = db->GetRowForURL(url, &row)) {

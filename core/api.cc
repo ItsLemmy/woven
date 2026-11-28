@@ -2414,6 +2414,14 @@ bc_id bc_window_remove_history(bc_id window_id,
                        : 0;
 }
 
+bc_id bc_window_clear_history(bc_id window_id, bc_id profile, int64_t begin, int64_t end) {
+  browser_core::Window* window = browser_core::Window::FromId(window_id);
+  const auto time = [](int64_t microseconds) {
+    return base::Time::UnixEpoch() + base::Microseconds(microseconds);
+  };
+  return window ? window->ClearHistory(LoadedProfile(profile), time(begin), time(end)) : 0;
+}
+
 static bc_id OpenTyped(bc_id window_id, const char* url, bool when_shown, const char* typed) {
   browser_core::Window* window = browser_core::Window::FromId(window_id);
   Profile* profile = window ? ProfileOf(*window) : nullptr;

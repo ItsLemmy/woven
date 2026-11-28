@@ -71,6 +71,12 @@ class KeepHistory : public history::HistoryDBTask {
               base::Time end,
               bool take_out,
               base::OnceClosure done);
+  // As above for every page visited from |begin| to |end|, taken out, as the Library's History
+  // clears browsing history.
+  KeepHistory(scoped_refptr<RemovedHistory> removed,
+              base::Time begin,
+              base::Time end,
+              base::OnceClosure done);
   ~KeepHistory() override;
 
   // history::HistoryDBTask:
@@ -86,6 +92,8 @@ class KeepHistory : public history::HistoryDBTask {
   const base::Time begin_;
   const base::Time end_;
   const bool take_out_;
+  // Every page with a visit in the span, rather than |pages_| and |searches_|.
+  const bool every_page_ = false;
   base::OnceClosure done_;
 };
 
