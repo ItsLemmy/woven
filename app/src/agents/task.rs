@@ -3930,6 +3930,13 @@ impl Agents {
         self.tell_task(key, text, now, cx);
     }
 
+    /// What `agent`'s call `call` did at the step it's on, a run's last, as its trace says it.
+    pub(super) fn failed_step(&self, agent: &str, call: u64) -> Option<tools::Did> {
+        let task = self.task(&self.tracer(agent, call)?)?;
+        let step = (task.trace.iter().rev()).find(|step| step.call == call)?;
+        Some(step.did.clone())
+    }
+
     /// The session of `agent`'s whose call `call` is under way.
     pub(super) fn session_of(&self, agent: &str, call: u64) -> Option<&Task> {
         (self.tasks.tasks.iter()).find(|task| {
@@ -4317,6 +4324,7 @@ impl Agents {
                     url: entry.url.to_string(),
                     sent: entry.sent.clone(),
                     tier: entry.tier.to_string(),
+                    failed: entry.failed.as_ref().map(ToString::to_string),
                 })
                 .collect();
             let over = steps.len().saturating_sub(crate::agent_history::STEPS);

@@ -3979,11 +3979,9 @@ impl Settings {
                             target: entry.target.to_string(),
                             ..Default::default()
                         };
-                        let tense = match entry.refused.is_empty() {
-                            true => agents::tools::Tense::Done,
-                            false => agents::tools::Tense::Failed,
-                        };
-                        let title = agents::tools::step_title(&did, tense);
+                        let refused = !entry.refused.is_empty();
+                        let failed = entry.failed.as_deref();
+                        let title = agents::tools::entry_title(&did, refused, failed);
                         // The call's answer carried a site's notes (#4122).
                         match entry.notes.is_empty() {
                             true => title,
