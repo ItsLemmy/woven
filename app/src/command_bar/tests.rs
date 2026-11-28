@@ -328,7 +328,7 @@ fn settings_heading(cli: Cli) -> String {
 /// The agents the host offers: each ready, at its limit if it has a reset time. Claude offers
 /// Haiku and Sonnet and runs on Haiku, and Codex offers none and runs on its own default.
 fn agents(listed: &[(&str, Option<&str>)]) -> Option<TaskAgents> {
-    let agents = (listed.iter())
+    let agents: Vec<TaskAgent> = (listed.iter())
         .map(|&(id, resets)| TaskAgent {
             id: id.to_string().into(),
             name: id.to_string().into(),
@@ -350,10 +350,13 @@ fn agents(listed: &[(&str, Option<&str>)]) -> Option<TaskAgents> {
             ..TaskAgent::default()
         })
         .collect();
+    // The list's own order is the order given.
+    let first = agents.first().map(|agent| agent.id.clone());
     Some(TaskAgents {
         agents,
         known: true,
         signed_out: Vec::new(),
+        first,
     })
 }
 
@@ -3544,11 +3547,7 @@ impl Bar {
         self.window
             .read_with(&self.cx.cx, |bar, _| {
                 let tier = bar.ask.as_ref().map(|ask| ask.tier).unwrap_or_default();
-                let model = match bar.composer_assistant() {
-                    Some(agent) => model_words(agent, &bar.composer_model().unwrap_or_default()),
-                    None => SIGN_IN.to_string(),
-                };
-                (tier.label().to_string(), model)
+                (tier.label().to_string(), bar.model_chip().1)
             })
             .unwrap()
     }
@@ -3963,6 +3962,7 @@ fn the_effort_menu_checks_the_models_own_default_and_passes_none_for_it(cx: &mut
             agents: vec![claude],
             known: true,
             signed_out: Vec::new(),
+            first: Some("claude".into()),
         })),
         ..Recorder::default()
     };
@@ -4272,15 +4272,21 @@ fn tab_and_the_switch_go_between_search_and_ask_in_the_new_tab_bar(cx: &mut Test
 #[gpui::test]
 fn with_no_assistant_ready_the_new_tab_bar_shows_no_switch(cx: &mut TestAppContext) {
     let mut bar = Bar::with_agents(cx, &[]);
-    bar.host.agents.borrow_mut().as_mut().unwrap().signed_out =
-        vec![("codex".into(), "Codex".into())];
+    if let Some(offered) = bar.host.agents.borrow_mut().as_mut() {
+        offered.signed_out = vec![("codex".into(), "Codex".into())];
+        offered.first = Some("codex".into());
+    }
     bar.cx.cx.update(task_agents_changed);
     bar.cx.run_until_parked();
     assert_eq!(bar.switch(), None);
     assert_eq!(bar.placeholder(), "Search or enter address");
     bar.keys("tab");
     assert_eq!(bar.composer(), (true, String::new()));
-    assert_eq!(bar.choices().1, SIGN_IN, "⇥ didn't offer setting one up");
+    assert_eq!(
+        bar.choices().1,
+        "Sign In to Codex",
+        "⇥ didn't offer setting one up"
+    );
     assert_eq!(bar.switch(), None, "the composer showed the switch");
     assert_eq!(bar.placeholder(), "Ask anything");
 
@@ -4514,8 +4520,43 @@ fn the_ask_lists_the_agents_as_the_browser_learns(cx: &mut TestAppContext) {
     assert!(bar.calls().contains(&"task codex book a table".to_string()));
 }
 
+/// The composer names the assistant its profile last started a thread on, signed in or not: one
+/// signed out isn't swapped for one that is, its chip says to sign in to it and ↩ starts nothing,
+/// and once it's signed in the chip is its own and ↩ starts on it.
+#[gpui::test]
+fn the_last_started_stays_named_while_signed_out(cx: &mut TestAppContext) {
+    let mut bar = Bar::with_agents(cx, &[("claude", None)]);
+    *bar.host.last.borrow_mut() = Opens {
+        model: Some(("codex".into(), String::new())),
+        ..Opens::default()
+    };
+    if let Some(offered) = bar.host.agents.borrow_mut().as_mut() {
+        offered.signed_out = vec![("codex".into(), "Codex".into())];
+    }
+    bar.cx.cx.update(task_agents_changed);
+    bar.cx.run_until_parked();
+    bar.type_text("pick a seat");
+    bar.keys("tab");
+    assert_eq!(bar.choices().1, "Sign In to Codex");
+    bar.keys("enter");
+    let started = |bar: &Bar| (bar.calls().iter()).any(|call| call.starts_with("task "));
+    assert!(
+        !started(&bar),
+        "a thread started on another: {:?}",
+        bar.calls()
+    );
+    *bar.host.agents.borrow_mut() = agents(&[("claude", None), ("codex", None)]);
+    bar.cx.cx.update(task_agents_changed);
+    bar.cx.run_until_parked();
+    assert_eq!(bar.choices().1, "Codex");
+    bar.keys("enter");
+    // On the model the profile kept with it, its own default.
+    let calls = bar.calls();
+    assert_eq!(calls, [r#"task codex pick a seat with """#]);
+}
+
 /// ↩ pressed before the browser has learned which agents are ready isn't lost: the thread starts
-/// on the first ready one as soon as the browser learns it, as if ↩ came then.
+/// on the one it names as soon as the browser learns it, as if ↩ came then.
 #[gpui::test]
 fn enter_before_the_agents_are_learned_starts_the_thread_once_they_are(cx: &mut TestAppContext) {
     let mut bar = Bar::with_agents(cx, &[]);

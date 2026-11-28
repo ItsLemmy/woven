@@ -362,7 +362,7 @@ struct Ask {
     /// or the user's pick on its level menu. Only these set it.
     tier: Tier,
     /// The assistant and model picked on the model menu, by the assistant's id and the model's,
-    /// empty for its own default; None for the first ready assistant on Settings' model.
+    /// empty for its own default; None for the first in the list's own order on Settings' model.
     model: Option<(SharedString, String)>,
     /// The effort level picked on the effort menu, one of its assistant's `Cli::efforts`, or
     /// Settings' until then; None for the program's own, which ilo then passes nothing for. A
@@ -2386,11 +2386,26 @@ impl CommandBar {
         log!("browser: command bar agents: {}", names.join(", "));
     }
 
-    /// The assistant the composer starts its thread on: the one picked on its model menu while
-    /// it's signed in and not at its limit, else the first that is.
+    /// The assistant the composer starts its thread on (`starts_on`): the one picked on its model
+    /// menu or last started, else the list's first, never whichever answered a look first; one at its
+    /// limit gives way, and one signed out starts nothing.
     fn composer_assistant(&self) -> Option<&TaskAgent> {
         let picked = self.ask.as_ref().and_then(|ask| ask.model.as_ref());
         starts_on(self.task_agents.as_ref()?, picked)
+    }
+
+    /// What the composer's model chip says, after its maker's mark: the assistant and the model
+    /// its thread starts on, else Sign In to the one it names where that's signed out (`named`),
+    /// else Sign In.
+    fn model_chip(&self) -> (Option<crate::shell::MakerMark>, String) {
+        if let Some(agent) = self.composer_assistant() {
+            let model = self.composer_model().unwrap_or_default();
+            return (crate::model_menu::mark(agent), model_words(agent, &model));
+        }
+        let picked = self.ask.as_ref().and_then(|ask| ask.model.as_ref());
+        (self.task_agents.as_ref()).map_or((None, SIGN_IN.to_string()), |agents| {
+            crate::model_menu::sign_in_words(agents, picked)
+        })
     }
 
     /// Puts what the field says with nothing typed: `Ask anything` in the composer, E1 in search.
@@ -4041,13 +4056,7 @@ impl CommandBar {
                 gives_way: true,
             });
         }
-        let (mark, said) = match self.composer_assistant() {
-            Some(agent) => {
-                let model = self.composer_model().unwrap_or_default();
-                (crate::model_menu::mark(agent), model_words(agent, &model))
-            }
-            None => (None, SIGN_IN.to_string()),
-        };
+        let (mark, said) = self.model_chip();
         let ready = !self.input.read(cx).text().trim().is_empty();
         let level = choices::Trigger {
             id: LEVEL,

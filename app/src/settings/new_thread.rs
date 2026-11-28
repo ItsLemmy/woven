@@ -18,7 +18,7 @@ impl Settings {
         let look = &self.look;
         let space = crate::command_bar_host::front_space(cx);
         let last = agents.read(cx).composer_last(space);
-        let offered = crate::command_bar_host::task_agents_of(agents.read(cx));
+        let offered = browser::model_menu::offered(agents.read(cx));
         let access = {
             let (agents, tier) = (agents.clone(), last.tier);
             let choose = cx.listener(move |settings, _, window, cx| {
@@ -36,9 +36,16 @@ impl Settings {
         let mut rows = vec![setting(look, ACCESS, None, vec![access])];
         let picked =
             (last.model.as_ref()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
-        if let Some(agent) = command_bar::starts_on(&offered, picked.as_ref()) {
-            let next = command_bar::next_model(picked.as_ref(), agent);
-            let words = command_bar::model_words(agent, &next);
+        let starts_on = command_bar::starts_on(&offered, picked.as_ref());
+        let next = starts_on.map(|agent| command_bar::next_model(picked.as_ref(), agent));
+        // One named but signed out keeps its row, which says to sign in to it, as the composer's
+        // chip does.
+        let words = match (starts_on, &next) {
+            (Some(agent), Some(next)) => Some(command_bar::model_words(agent, next)),
+            _ => (browser::model_menu::named(&offered, picked.as_ref()))
+                .map(|_| browser::model_menu::sign_in_words(&offered, picked.as_ref()).1),
+        };
+        if let Some(words) = words {
             let choosing = agents.clone();
             let choose = cx.listener(move |settings, _, window, cx| {
                 settings.choose_new_model(&choosing, window, cx)
@@ -48,6 +55,8 @@ impl Settings {
                 .child(self.drawn("new thread model".into()))
                 .into_any_element();
             rows.push(setting(look, MODEL, None, vec![model]));
+        }
+        if let (Some(agent), Some(next)) = (starts_on, next) {
             let levels = command_bar::efforts_of(&agent.id);
             if !levels.is_empty() {
                 let effort = last.effort.filter(|level| levels.contains(level));
@@ -132,7 +141,7 @@ impl Settings {
     ) {
         let space = crate::command_bar_host::front_space(cx);
         let last = agents.read(cx).composer_last(space);
-        let offered = crate::command_bar_host::task_agents_of(agents.read(cx));
+        let offered = browser::model_menu::offered(agents.read(cx));
         let picked =
             (last.model.as_ref()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
         let (items, picks) = command_bar::model_choices(&offered, picked.as_ref(), false);

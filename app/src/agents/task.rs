@@ -1841,7 +1841,7 @@ impl Agents {
                     .is_some_and(|found| found.ready == Ready::SignedIn)
             })
             .collect();
-        if let Some(default) = self.tasks.default {
+        if let Some(default) = self.default_task_agent() {
             clis.sort_by_key(|cli| *cli != default);
         }
         (clis.into_iter())
@@ -1963,17 +1963,6 @@ impl Agents {
                     agents.looked_after_install(cli, cx);
                 }
                 agents.save();
-                // The first ready is the default until the user picks one.
-                if agents
-                    .tasks
-                    .default
-                    .is_none_or(|cli| agents.found(cli) != Ready::SignedIn)
-                {
-                    let ready = Cli::ALL
-                        .into_iter()
-                        .find(|cli| agents.found(*cli) == Ready::SignedIn);
-                    agents.tasks.default = ready.or(agents.tasks.default);
-                }
                 // A sign-in that ended while it looked may have changed what it found. With the
                 // inside switch off now, only a row the user clicked is looked for.
                 let threads = agents.threads();
@@ -1990,9 +1979,12 @@ impl Agents {
         .detach();
     }
 
-    /// The CLI ⌘T's ask lists first.
+    /// The CLI ⌘T's ask lists first: the one Settings › Agents marks, else the first of
+    /// `Cli::ALL`, of those installed, signed in or not. Only the user's mark moves it, never
+    /// which answered a look first.
     pub fn default_task_agent(&self) -> Option<Cli> {
-        self.tasks.default
+        let listed = |cli: &Cli| matches!(self.found(*cli), Ready::SignedIn | Ready::SignedOut);
+        (self.tasks.default.filter(listed)).or_else(|| Cli::ALL.into_iter().find(listed))
     }
 
     /// What a sort of today's tabs into folders runs (#4252), from what the browser already knows:
@@ -2018,7 +2010,7 @@ impl Agents {
     fn sorter(&self) -> Option<&Found> {
         // Where Claude Code runs in no box and outside none, it doesn't run (boxed.rs).
         let runs = self.runs(Cli::Claude) != super::wall::Runs::Not;
-        if !runs || !self.threads() || self.tasks.default != Some(Cli::Claude) {
+        if !runs || !self.threads() || self.default_task_agent() != Some(Cli::Claude) {
             return None;
         }
         let found = self.tasks.found.get(&Cli::Claude)?;

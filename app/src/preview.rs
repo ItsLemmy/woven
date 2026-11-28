@@ -2217,6 +2217,7 @@ impl command_bar::Host for PreviewBar {
         Some(command_bar::TaskAgents {
             agents: vec![claude],
             known: true,
+            first: Some("claude".into()),
             ..Default::default()
         })
     }
