@@ -39,7 +39,13 @@ fn the_users_stop_is_the_last_line_of_a_sessions_log(cx: &mut TestAppContext) {
     let Some(Line::Ilo(last)) = talk.lines.last() else {
         panic!("its log ends with {:?}", talk.lines.last());
     };
-    assert_eq!(last.kind, IloKind::YouStopped { pages: 1 });
+    assert_eq!(
+        last.kind,
+        IloKind::YouStopped {
+            pages: 1,
+            client: Some("Claude Code".into())
+        }
+    );
     assert_eq!(ilo::buttons(last), [IloButton::PagesBack]);
     assert_eq!(you_stopped(&agents, &first, cx).len(), 1);
 }
@@ -54,7 +60,13 @@ fn a_stopped_session_with_no_page_counts_none(cx: &mut TestAppContext) {
     stop(&agents, &first, cx);
     let lines = you_stopped(&agents, &first, cx);
     assert_eq!(lines.len(), 1, "{lines:?}");
-    assert_eq!(lines[0].kind, IloKind::YouStopped { pages: 0 });
+    assert_eq!(
+        lines[0].kind,
+        IloKind::YouStopped {
+            pages: 0,
+            client: Some("Claude Code".into())
+        }
+    );
 }
 
 /// `answer` was refused at once, in the one text a stopped task's calls get.
@@ -398,7 +410,13 @@ fn hand_back_gives_a_stopped_tasks_pages_back_at_its_level(cx: &mut TestAppConte
     hand_back(&agents, &first, cx);
     let lines = you_stopped(&agents, &first, cx);
     assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0].kind, IloKind::YouStopped { pages: 1 });
+    assert_eq!(
+        lines[0].kind,
+        IloKind::YouStopped {
+            pages: 1,
+            client: Some("Claude Code".into())
+        }
+    );
     assert!(
         ilo::buttons(&lines[0]).is_empty(),
         "the line kept its button"

@@ -33,6 +33,10 @@ impl Host for Recorder {
         self.active.get()
     }
 
+    fn key_space(&self, _: &App) -> Option<u64> {
+        self.key.get()
+    }
+
     fn notify(&self, id: u64, title: &str, body: &str) {
         (self.notified.borrow_mut()).push((id, title.into(), body.into()));
     }
@@ -356,7 +360,8 @@ fn an_unnamed_threads_notification_never_has_its_tabs_title(cx: &mut TestAppCont
     follow_cards(&[unnamed(Dot::Working)], cx);
     follow_cards(&[unnamed(Dot::Waiting)], cx);
     follow_cards(&[unnamed(Dot::Done)], cx);
-    let words = [Word::NeedsYou, Word::Done].map(|word| word.after_name());
+    // A finished turn is told as Replied, as each turn that ends is (#4411).
+    let words = [Word::NeedsYou.after_name(), "Replied"];
     assert_eq!(
         posted(&host),
         words.map(|word| (format!("{NEW_THREAD} · {word}"), String::new()))

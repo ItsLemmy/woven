@@ -122,7 +122,10 @@ fn only_a_task_brought_back_says_its_assistant_still_has_it(cx: &mut TestAppCont
     // Its one line is that the user stopped it, which this run alone holds.
     assert_eq!(
         run.ilo_lines(&stopped, cx),
-        [IloKind::YouStopped { pages: 0 }]
+        [IloKind::YouStopped {
+            pages: 0,
+            client: None
+        }]
     );
 
     quit(&run, cx);
