@@ -273,10 +273,10 @@ impl Shell {
     }
 
     /// Add to Folder › New Folder pins `rows` into a new folder, in their order, named for their
-    /// site, with its name in a field to type over (#1088). One pinned tab's folder takes its
-    /// place, and so does several's that are all directly in the pinned tabs, where the first of
-    /// them was (#4168); a Today tab's, or several in folders or apart, goes at the bottom of the
-    /// pinned tabs, as Arc's New Folder with Tabs does.
+    /// site, with its name in a field to type over (#1088). Pinned tabs that share a parent, the
+    /// pinned tabs or one folder, get a folder in that, where the first of them was (#4169); a
+    /// Today tab's, or tabs apart, goes at the bottom of the pinned tabs, as Arc's New Folder with
+    /// Tabs does.
     pub(super) fn add_to_new_folder(&mut self, rows: Vec<u64>, cx: &mut Context<Self>) {
         let name = self.folder_name_for(&rows);
         let place = self.shown_space().and_then(|space| {
@@ -288,8 +288,7 @@ impl Shell {
             let index = before
                 .filter(|&&each| space.folder_of(each) == parent)
                 .count();
-            ((parent == 0 || rows.len() == 1) && rows.iter().all(together))
-                .then_some((parent, index))
+            rows.iter().all(together).then_some((parent, index))
         });
         let (parent, index) = place.unwrap_or((0, usize::MAX));
         let folder = self

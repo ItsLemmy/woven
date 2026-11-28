@@ -1,6 +1,8 @@
-//! Add to Folder › New Folder with several rows chosen: where the folder goes (#4168). Agent path:
+//! Add to Folder › New Folder with several rows chosen: where the folder goes (#4168, #4169). Agent path:
 //! the same through `bc_folder_create` and `bc_tab_move`, which put a folder and a tab where the
 //! agent says, so nothing here needs an agent tool of its own.
+
+use std::collections::HashMap;
 
 use gpui::TestAppContext;
 
@@ -25,6 +27,45 @@ fn new_folder_from(
     host.take_edits();
     shell.update(cx, |shell, cx| shell.folder_chosen(cx));
     host.take_edits()
+}
+
+/// Chosen tabs in one folder, among its others, make a folder inside that one, where the first of
+/// them was, with them in it in their order, and don't leave it for the top of the pinned tabs
+/// (#4169, as #690 does for one).
+#[gpui::test]
+fn a_folder_of_chosen_tabs_in_a_folder_stays_in_it_at_the_first_ones_place(
+    cx: &mut TestAppContext,
+) {
+    let folders = Folders {
+        folders: HashMap::from([(5, ("Reading".into(), true))]),
+        parents: HashMap::from([(11, 5), (12, 5), (13, 5)]),
+        ..Default::default()
+    };
+    let edits = new_folder_from(cx, &[10, 5, 11, 12, 13], &[], folders, &[12, 13]);
+    assert_eq!(
+        edits[..3],
+        [
+            "folder 1001 1 New Folder 5 1",
+            "move 12 true 1001 0",
+            "move 13 true 1001 1"
+        ]
+    );
+}
+
+/// Tabs from two folders, or a folder's and a top-level one, have no folder in common to make it
+/// in, so it goes at the bottom of the pinned tabs, as it has.
+#[gpui::test]
+fn a_folder_of_tabs_from_two_folders_goes_to_the_bottom(cx: &mut TestAppContext) {
+    let folders = Folders {
+        folders: HashMap::from([(5, ("Reading".into(), true))]),
+        parents: HashMap::from([(11, 5), (12, 5)]),
+        ..Default::default()
+    };
+    let edits = new_folder_from(cx, &[10, 5, 11, 12], &[], folders, &[10, 12]);
+    assert_eq!(
+        edits[0],
+        format!("folder 1001 1 New Folder 0 {}", usize::MAX)
+    );
 }
 
 /// Several pinned tabs among the others, chosen, make their folder where the first of them was,
