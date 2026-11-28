@@ -52,6 +52,7 @@ pub(super) fn card() -> Card {
         ended_at: None,
         asks: false,
         dot: Dot::Working,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Working),
         pages: Vec::new(),
         tier: Default::default(),
@@ -60,12 +61,6 @@ pub(super) fn card() -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
-        visited: Vec::new(),
-        ended_time: Default::default(),
-        fuller: false,
-        lead: 0,
-        finding: Default::default(),
-        told: Default::default(),
     }
 }
 
@@ -5040,7 +5035,9 @@ fn the_page_row_answers_the_pointer_and_the_ring_alike_in_each_case(cx: &mut Tes
                 false => cx.simulate_click(at.center(), Modifiers::none()),
             }
             cx.run_until_parked();
-            // The way back's tip under the pointer is the pointer's alone, and no act of it.
+            // The way back's tip under the pointer is the pointer's alone, and no act of it: a click
+            // moves the pointer, which takes down a tooltip it rested under, such as an outside
+            // app's line's in the sidebar; a key doesn't.
             let calls: Vec<String> = (host.take().into_iter())
                 .filter(|call| {
                     !call.starts_with("focus")
@@ -5113,11 +5110,13 @@ fn row_cases() -> Vec<RowCaseShown> {
     };
     let waits = Card {
         dot: Dot::Waiting,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Waiting),
         ..card()
     };
     let done = Card {
         dot: Dot::Done,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Done),
         open: vec![(30, "skyscanner.net".into())],
         ..card()
@@ -6606,6 +6605,7 @@ fn at_a_wait_the_sign_alone_moves(cx: &mut TestAppContext) {
 fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut TestAppContext) {
     let waits = Card {
         dot: Dot::Waiting,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Waiting),
         ..card()
     };
@@ -6724,4 +6724,46 @@ fn the_users_message_takes_its_share_of_the_column(cx: &mut TestAppContext) {
         columns[1] < COLUMN,
         "the narrow window's column: {columns:?}"
     );
+}
+
+/// An ended thread's chip, Limit's Retry or its assistant's fix, stands under its conversation's
+/// last line, where the sidebar's line no longer has it, and its click does the act. A thread
+/// that isn't ended has none there.
+#[gpui::test]
+fn an_ended_threads_chip_is_under_its_last_line(cx: &mut TestAppContext) {
+    let limit = Card {
+        dot: Dot::Ended,
+        word: Word::AtLimit,
+        retry: true,
+        ..card()
+    };
+    let (shell, host, cx) = shown_with(limit.clone(), cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let talk = Conversation {
+        stoppable: false,
+        live: Default::default(),
+        ..conversation(1)
+    };
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let chip = |view: &Entity<super::TalkView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.chip_drawn.get())
+    };
+    let retry = chip(&view, cx).expect("Retry wasn't drawn under the conversation's last line");
+    host.take();
+    cx.simulate_click(retry.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(host.take(), ["task task-1 Retry"]);
+
+    let done = Card {
+        dot: Dot::Done,
+        word: Word::Done,
+        retry: false,
+        ..limit
+    };
+    shell.update(cx, |shell, cx| shell.set_task_cards(vec![done], cx));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(chip(&view, cx), None);
 }

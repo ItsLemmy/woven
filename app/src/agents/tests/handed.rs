@@ -364,7 +364,7 @@ fn what_stands_in_changes_nothing_of_the_card_but_its_title(cx: &mut TestAppCont
         let card = (run.agents).read_with(cx, |agents, cx| agents.cards(1, cx).remove(0));
         let state = (card.dot, card.word, card.status, card.asks, card.question);
         let buttons = (card.retry, card.fix, card.tier, card.replies, card.line);
-        (state, buttons, card.finding, card.told)
+        (state, buttons)
     };
     let plain = run("handed-titled-plain", cx);
     send(&plain, "", USERS, &[TRAINS.0], cx).expect("started");

@@ -1530,6 +1530,7 @@ impl Shell {
                     if phase == DispatchPhase::Capture {
                         moved
                             .update(cx, |shell, cx| {
+                                shell.forget_moved();
                                 shell.drag_to(event.position, cx);
                                 shell.drag_over_space_button(event.position, window, cx);
                             })
