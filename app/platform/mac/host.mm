@@ -439,6 +439,8 @@ struct Overlay {
   // Shown over a browser window under first run's card, or held behind it, and waiting there
   // unseen until that window takes the card's place (RevealUnseenOverlays).
   bool unseen = false;
+  // How many of its shows' blocks are queued and haven't run: a show's first frame is drawn there.
+  int shows_queued = 0;
 };
 
 Overlay g_overlays[] = {Overlay("command bar"), Overlay("icon picker"), Overlay("theme picker"),
@@ -448,6 +450,26 @@ Overlay g_overlays[] = {Overlay("command bar"), Overlay("icon picker"), Overlay(
 // The Site Controls: an overlay for its blur and shadow alone, outside g_overlays, so the tooltip
 // shows over it.
 Overlay g_site_controls_overlay("site controls");
+
+// First run's grow, asked at the press that also opened an overlay, held until the last of the
+// overlays' queued shows has drawn its first frame (host_grow_first_run).
+static dispatch_block_t g_grow_after_shows;
+
+// Runs that grow once no overlay's show is queued, at the end of the show that drew last, before
+// any frame of the card's can come between them.
+struct GrowAfterShows {
+  ~GrowAfterShows() {
+    for (const Overlay& overlay : g_overlays) {
+      if (overlay.shows_queued > 0) {
+        return;
+      }
+    }
+    if (dispatch_block_t grow = g_grow_after_shows) {
+      g_grow_after_shows = nil;
+      grow();
+    }
+  }
+};
 
 Overlay* OverlayAt(int index) {
   return index >= 0 && index < int(std::size(g_overlays)) && g_overlays[index].window
@@ -3454,7 +3476,11 @@ void host_show_overlay(int index,
   // The window still holds what it drew when it last closed, such as the previous query. It goes
   // on screen once the UI has drawn it as it is now, which can't happen while the UI is still
   // handling the shortcut that opened it.
+  overlay->shows_queued++;
   dispatch_async(dispatch_get_main_queue(), ^{
+    overlay->shows_queued--;
+    // However the block ends.
+    GrowAfterShows grow_after;
     if (!overlay->shown) {
       ReleaseKeys(overlay->window);
     }
@@ -6586,24 +6612,46 @@ bool host_grow_first_run(double reveal) {
   // and the UI's picture at the new size then reach the screen as one. Where either window isn't
   // by then the one this answered for, nothing changes, and the card grows to the window as it is.
   NSWindow* first_run = g_first_run;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    if (g_first_run != first_run || !first_run.visible || !StaysHeld(held) ||
-        !NSEqualRects(held.frame, to) || !NSEqualRects(first_run.frame, from)) {
-      return;
-    }
-    [g_first_run setFrame:to display:NO];
+  void (^grow)(void) = ^{
+    [first_run setFrame:to display:NO];
     // Not committed here: a commit would draw the UI's frame inside it, which sets and commits the
     // card's own shape first, and this one, the steps', would then go out over the grown window
     // with the old picture. The frame, the glass and the picture go out with the UI's frame next.
     PlaceFirstRunGlass(false);
     [g_first_run_view.layer setNeedsDisplay];
     [g_first_run_view.layer displayIfNeeded];
+  };
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (g_first_run != first_run || !first_run.visible || !StaysHeld(held) ||
+        !NSEqualRects(held.frame, to) || !NSEqualRects(first_run.frame, from)) {
+      return;
+    }
+    // The bar first run's end opens at the press draws its first frame in its own queued block.
+    // Behind the grow's, it waited for the card drawn at the new size (#4490), so that frame
+    // goes behind it, the held window shown first for the bar to go over.
+    const bool overlay_queued =
+        std::any_of(std::begin(g_overlays), std::end(g_overlays),
+                    [](const Overlay& overlay) { return overlay.shows_queued > 0; });
+    if (!overlay_queued) {
+      grow();
+    }
     // Under the card from the grow's start, unseen, so the UI and its pages draw it on their own
     // frames while the card grows, and the reveal only changes opacities: drawn at the reveal or
     // at the exit's end, as before, it took frames from the card's motion or left the grown card
     // blank until it came.
     ShowWindow((__bridge void*)held_view, first_run, true);
     SetUnderFirstRun(held);
+    if (overlay_queued) {
+      // Run at the end of the overlay's block, not queued again: a frame of the card's could come
+      // first, and on a stalled runner end the exit before the window grew. The first block's
+      // guard again, the window no longer held but under first run's now.
+      g_grow_after_shows = ^{
+        if (g_first_run == first_run && first_run.visible && g_under_first_run == held &&
+            NSEqualRects(held.frame, to) && NSEqualRects(first_run.frame, from)) {
+          grow();
+        }
+      };
+    }
   });
   g_first_run_reveal = reveal;
   return true;
