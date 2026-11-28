@@ -942,6 +942,10 @@ import json, sys
 args = sys.argv[1:]
 def say(message):
     print(json.dumps(message), flush=True)
+# Of the version the browser runs with, as it asks before it starts a thread.
+if args == ["--version"]:
+    print("codex-cli 0.172.0")
+    sys.exit(0)
 if args != ["app-server"]:
     sys.exit(2)
 for line in sys.stdin:
