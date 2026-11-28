@@ -3236,6 +3236,14 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   expect '^browser: settings hidden$' "⌘W didn't hide Settings"
   edge_side left "with the edge's switch off"
   ../tools/window-screenshot.sh "$pid" "$out/edge-knot-edge-off.png" all || fail "no window to capture"
+  # The pointer comes to the tab before it clicks, as the user's does: the tab's window lets the
+  # mouse through but where a move put the pointer on the tab, and the driver's click moves nothing.
+  send move $knot_x $knot_y
+  moved_at=$step
+  # With the switch off the pointer at the edge brings nothing out: only the click does.
+  send state
+  none_since '^browser: reveal shown$' "$moved_at" ||
+    fail "the pointer on the tab brought the sidebar out with the edge's switch off"
   send click $knot_x $knot_y
   expect '^browser: reveal shown$' "a click on the tab with the edge's switch off didn't bring the sidebar out"
   ../tools/window-screenshot.sh "$pid" "$out/edge-knot-pressed.png" all || fail "no window to capture"
