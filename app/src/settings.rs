@@ -6103,7 +6103,6 @@ fn command_name(command: Command) -> &'static str {
     });
     named
         .chain(match command {
-            Command::SelectTab(_) => Some("Tabs 1 to 8"),
             Command::RecentTabBack => Some("Last Used Tab"),
             Command::Undo => Some("Undo"),
             Command::Redo => Some("Redo"),
