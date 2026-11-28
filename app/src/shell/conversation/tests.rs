@@ -364,6 +364,9 @@ impl crate::needs_you::Host for NoNeeds {
     fn active(&self) -> bool {
         false
     }
+    fn key_space(&self, _: &gpui::App) -> Option<u64> {
+        None
+    }
     fn notify(&self, _: u64, _: &str, _: &str) {}
 }
 
@@ -494,9 +497,10 @@ fn a_sessions_conversation_has_no_reply_field(cx: &mut TestAppContext) {
 }
 
 /// Esc steps back to the Space's tab and never stops the task, its pictures let go; a second click
-/// shows it again, pictured again, and ⌘W then closes the card, dismissing the task.
+/// shows it again, pictured again, and ⌘W then leaves it as Esc does: the thread keeps working
+/// and its card stays in the list (#4412). ⌘. alone stops it, from the UI and from a page.
 #[gpui::test]
-fn escape_steps_back_and_command_w_dismisses(cx: &mut TestAppContext) {
+fn escape_and_command_w_leave_and_only_command_period_stops(cx: &mut TestAppContext) {
     let (shell, host, cx) = shown(cx);
     shell.update(cx, |shell, cx| {
         shell.set_conversation(Some(conversation(1)), cx)
@@ -523,9 +527,45 @@ fn escape_steps_back_and_command_w_dismisses(cx: &mut TestAppContext) {
         host.take().contains(&"task picture 30".to_string()),
         "pictured again"
     );
-    shell.update(cx, |shell, cx| shell.run(Command::CloseTab, "ui", cx));
-    assert!(host.take().contains(&"task task-1 Dismiss".to_string()));
-    shell.read_with(cx, |shell, _| assert_eq!(shell.talk_agent(), None));
+    for from in ["ui", "page"] {
+        shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
+        shell.update(cx, |shell, cx| {
+            shell.set_conversation(Some(conversation(1)), cx)
+        });
+        host.take();
+        shell.update(cx, |shell, cx| shell.run(Command::CloseTab, from, cx));
+        let lines = host.take();
+        assert!(
+            !lines.iter().any(|line| line.starts_with("task task-1")),
+            "⌘W from the {from} stopped or put away the thread: {lines:?}"
+        );
+        shell.read_with(cx, |shell, _| {
+            assert_eq!(shell.talk_agent(), None, "⌘W from the {from} didn't leave");
+            assert!(
+                shell.task_cards.iter().any(|card| card.agent == "task-1"),
+                "its card left the list"
+            );
+        });
+    }
+    // ⌘. stops it, with the reply field's keyboard and with a page's. Its card's click shows it,
+    // and closes it once shown.
+    for page in [false, true] {
+        shell.update(cx, |shell, cx| {
+            if shell.talk_agent().is_none() {
+                shell.show_task("task-1".into(), cx)
+            }
+        });
+        shell.update(cx, |shell, cx| {
+            shell.set_conversation(Some(conversation(1)), cx)
+        });
+        host.take();
+        let stopped = shell.update(cx, |shell, cx| match page {
+            true => shell.run_agent_page_key("cmd-.", cx),
+            false => shell.run_agent_key("cmd-.", cx),
+        });
+        assert!(stopped, "⌘. with the page focused: {page}");
+        assert!(host.take().contains(&"task task-1 Stop".to_string()));
+    }
 }
 
 /// A task's pages stand in a rail beside its conversation, one view with no switch: a tile's click
@@ -1842,16 +1882,34 @@ fn a_run_ended_over_its_tools_says_ap17() {
 /// nothing to press.
 #[gpui::test]
 fn the_users_stop_says_its_pages_by_their_count_alone(cx: &mut TestAppContext) {
-    let said = |pages| super::words::head(&IloKind::YouStopped { pages }, "Claude");
+    let said = |pages| {
+        let kind = IloKind::YouStopped {
+            pages,
+            client: None,
+        };
+        super::words::head(&kind, "Claude")
+    };
     assert_eq!(said(0), ("· You stopped it".into(), None));
     assert_eq!(said(1), ("· You stopped it · 1 page".into(), None));
     assert_eq!(said(3), ("· You stopped it · 3 pages".into(), None));
+    // An outside app's says where it resumes (TR6, #4419).
+    let kind = IloKind::YouStopped {
+        pages: 2,
+        client: Some("Claude Code".into()),
+    };
+    assert_eq!(
+        super::words::head(&kind, "Claude Code").0,
+        "· You stopped it · 2 pages · Resume from Claude Code"
+    );
 
     let (shell, _host, cx) = shown(cx);
     let talk = Conversation {
         lines: vec![Line::Ilo(IloLine {
             key: 7,
-            kind: IloKind::YouStopped { pages: 3 },
+            kind: IloKind::YouStopped {
+                pages: 3,
+                client: None,
+            },
             settled: true,
         })],
         ..conversation(0)
@@ -1877,7 +1935,10 @@ fn the_stopped_lines_hand_back_takes_no_press_until_it_has_stood(cx: &mut TestAp
     let talk = Conversation {
         lines: vec![Line::Ilo(IloLine {
             key: 7,
-            kind: IloKind::YouStopped { pages: 2 },
+            kind: IloKind::YouStopped {
+                pages: 2,
+                client: None,
+            },
             settled: false,
         })],
         ..conversation(0)
@@ -1931,7 +1992,10 @@ fn the_focus_keys_press_hand_back_only_once_it_has_stood(cx: &mut TestAppContext
     let talk = Conversation {
         lines: vec![Line::Ilo(IloLine {
             key: 7,
-            kind: IloKind::YouStopped { pages: 2 },
+            kind: IloKind::YouStopped {
+                pages: 2,
+                client: None,
+            },
             settled: false,
         })],
         ..conversation(0)
@@ -2112,8 +2176,14 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             from: Tier::Work,
             to: Tier::Full,
         },
-        IloKind::YouStopped { pages: 0 },
-        IloKind::YouStopped { pages: 2 },
+        IloKind::YouStopped {
+            pages: 0,
+            client: None,
+        },
+        IloKind::YouStopped {
+            pages: 2,
+            client: None,
+        },
         IloKind::StartedWithout {
             folder: "Trip".into(),
             why: NotGiven::Gone,

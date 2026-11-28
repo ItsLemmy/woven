@@ -28,6 +28,10 @@ impl needs_you::Host for Needs {
     fn active(&self) -> bool {
         self.active
     }
+    /// In front, its key window shows the task's own Space.
+    fn key_space(&self, _: &gpui::App) -> Option<u64> {
+        self.active.then(|| card().home)
+    }
     fn notify(&self, _: u64, _: &str, _: &str) {
         self.posted.set(self.posted.get() + 1);
     }
@@ -573,7 +577,7 @@ fn a_task_not_shown_is_told_by_its_state_as_its_notification_says_it(cx: &mut Te
     assert_eq!(told(&shell, cx), ["Flight to Lisbon · Needs you"]);
     send(&shell, vec![at(Dot::Working)], cx);
     send(&shell, vec![at(Dot::Done)], cx);
-    assert_eq!(told(&shell, cx), ["Flight to Lisbon · Done"]);
+    assert_eq!(told(&shell, cx), ["Flight to Lisbon · Replied"]);
 
     let session = |dot| Card {
         agent: "session-2".into(),
@@ -611,7 +615,8 @@ fn nothing_is_told_beside_a_notification(cx: &mut TestAppContext) {
     assert_eq!(tellings(&shell, cx).1, None);
 }
 
-/// A task the user stopped, one that broke and one working again aren't told.
+/// A task the user stopped and one working again aren't told; one that broke is, as its
+/// notification says it (#4411).
 #[gpui::test]
 fn a_stopped_task_and_one_working_again_arent_told(cx: &mut TestAppContext) {
     let (shell, _host, cx) = shown(cx);
@@ -626,13 +631,14 @@ fn a_stopped_task_and_one_working_again_arent_told(cx: &mut TestAppContext) {
     };
     send(&shell, vec![stopped], cx);
     send(&shell, vec![at(Dot::Working)], cx);
+    assert_eq!(told(&shell, cx), [] as [&str; 0]);
+    assert_eq!(tellings(&shell, cx).1, None);
     let broke = Card {
         word: Word::Interrupted,
         ..at(Dot::Ended)
     };
     send(&shell, vec![broke], cx);
-    assert_eq!(told(&shell, cx), [] as [&str; 0]);
-    assert_eq!(tellings(&shell, cx).1, None);
+    assert_eq!(told(&shell, cx), ["Flight to Lisbon · Interrupted"]);
 }
 
 /// Nor is the line of the user's own Stop told as it comes while the conversation shows: it's a
@@ -646,7 +652,10 @@ fn the_line_of_the_users_stop_isnt_told(cx: &mut TestAppContext) {
     let you_stopped = |key: usize| {
         Line::Ilo(IloLine {
             key,
-            kind: IloKind::YouStopped { pages: 2 },
+            kind: IloKind::YouStopped {
+                pages: 2,
+                client: None,
+            },
             settled: false,
         })
     };

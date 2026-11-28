@@ -26,6 +26,8 @@ pub fn says(assistant: &str, said: &str) -> String {
 
 /// A task the user stopped, as the last line of its log says it.
 const YOU_STOPPED: &str = "You stopped it";
+/// Before an outside app's name, on its stopped line (TR6).
+const RESUME_FROM: &str = "Resume from";
 
 /// The button under an answer that copies it, as a screen reader names it (Z18).
 pub const COPY_ANSWER: &str = "Copy Answer";
@@ -156,13 +158,16 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
             (format!("· You set this thread to {}", to.label()), None)
         }
         // The pages it held then, by their count alone (Z17).
-        IloKind::YouStopped { pages } => (
-            match crate::agents::tools::pages_counted(*pages) {
-                Some(pages) => format!("· {YOU_STOPPED} · {pages}"),
-                None => format!("· {YOU_STOPPED}"),
-            },
-            None,
-        ),
+        IloKind::YouStopped { pages, client } => {
+            let mut said = format!("· {YOU_STOPPED}");
+            if let Some(pages) = crate::agents::tools::pages_counted(*pages) {
+                said = format!("{said} · {pages}");
+            }
+            if let Some(client) = client {
+                said = format!("{said} · {RESUME_FROM} {client}");
+            }
+            (said, None)
+        }
         // The helpers' limit (#4102), by the app's own count, each a whole sentence.
         IloKind::Helpers { limit, .. } => (
             match (*limit, crate::tokens::agents::helpers::MOST) {
