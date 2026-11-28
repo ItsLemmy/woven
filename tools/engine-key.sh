@@ -1,10 +1,13 @@
 #!/bin/bash
 # The engine's key, and the release that has it (#4136). Engines were found by commit ancestry, so a
 # batch landed by rebase, whose commits on main descend from none of the batch's, was served an older
-# engine than main's core. The key is a hash of what the engine is built from: the Chromium version
-# pins.ini names, and core/, engine/series and engine/patches without their Markdown, with the C,
+# engine than main's core. The key is a hash of what the published engine is built from: every pin
+# in engine/pins.ini (the Chromium version and each ungoogled-chromium tag, but not its comments),
+# engine/args.gn, and core/, engine/series and engine/patches without their Markdown, with the C,
 # C++ and Objective-C as the compiler reads it (core-strip.pl, as core-same.sh compares it), so a
-# comment-only edit keeps it (#2195). Every engine release since is named for its key and the commit
+# comment-only edit keeps it (#2195). A key's first engine stays, so an input left out would make a
+# real change to the engine a build nobody publishes. args.dev.gn builds no published engine, and
+# the platforms' build scripts change how an engine is made, not what it is, so they're left out. Every engine release since is named for its key and the commit
 # it was built from, engine-<os>-<key12>-<commit12>, and found by the key from any history. The
 # releases before were named for their commit alone, engine-<os>-<commit12>, and are found as they
 # were: by the commit, in the checkout's history, the nearest whose key is the checkout's.
@@ -34,11 +37,12 @@ fail() {
 
 # The key of commit $1.
 key() {
-  local version
-  version=$(git config --blob "$1:engine/pins.ini" chromium.version) ||
-    fail "${1:0:12} has no Chromium version in engine/pins.ini."
-  git ls-tree -r -z "$1" -- core engine/series engine/patches |
-    STRIP="$here/core-strip.pl" VERSION=$version perl -e '
+  local pins
+  # Its pins as git reads them, one per line, without the file's comments and spacing.
+  pins=$(git config --blob "$1:engine/pins.ini" --list) && [ -n "$pins" ] ||
+    fail "${1:0:12} has no pins in engine/pins.ini."
+  git ls-tree -r -z "$1" -- core engine/series engine/patches engine/args.gn |
+    STRIP="$here/core-strip.pl" PINS=$pins perl -e '
       use strict;
       use warnings;
       use Digest::SHA qw(sha256_hex);
@@ -54,7 +58,7 @@ key() {
       }
       my $pid = open2(my $out, my $in, "git", "cat-file", "--batch");
       binmode $out;
-      my $all = "chromium $ENV{VERSION}\n";
+      my $all = "$ENV{PINS}\n";
       for my $file (@files) {
         my ($path, $oid) = @$file;
         my $digest = $oid;

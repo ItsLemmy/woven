@@ -172,6 +172,25 @@ commit c3 engine/pins.ini "$(printf '[chromium]\n\tversion = 157.0.1.2')"
 expect "$c0" "another Chromium, whose key no engine has, which takes the nearest" "engine-linux-${c0:0:12}"
 refused "another Chromium"
 
+# An engine is built from all of pins.ini and from args.gn too, so a bump of a platform's
+# ungoogled-chromium tag on the same Chromium, or a GN args edit, is another engine: a release refuses
+# the old one, as a publish of the old key would be discarded. A comment in pins.ini isn't.
+history
+commit c0
+echo 'is_debug = false' > engine/args.gn
+commit c1
+keyed "$c1"
+commit c2 engine/pins.ini "$(printf '; the pins\n[chromium]\n\tversion = 157.0.1.1')"
+expect "$c2" "a comment added to pins.ini, which keeps the key" "$(release "$c1")"
+commit c3 engine/pins.ini "$(printf '[chromium]\n\tversion = 157.0.1.1\n[ungoogled-chromium]\n\ttag = 157.0.1.1-2')"
+expect "$c1" "an ungoogled-chromium tag bump on the same Chromium, which takes the nearest" "$(release "$c1")"
+refused "an ungoogled-chromium tag bump"
+git checkout -q "$c1"
+commit c4 engine/args.gn 'is_debug = false
+symbol_level = 1'
+expect "$c1" "an args.gn edit, which takes the nearest" "$(release "$c1")"
+refused "an args.gn edit"
+
 # A release named for its key is found by its commit too, as the nearest for a branch whose core
 # no engine has.
 history
