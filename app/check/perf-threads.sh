@@ -87,6 +87,8 @@ chmod +x "$home/login-shell" "$home/bin/claude"
 # Threads on, run on claude, as the app saves them.
 printf '{"threads":true,"other_apps":false,"agents":[],"tasks":{"default":"claude"}}' \
   > "$profile_dir/Agents"
+# The stand-in says it's signed in, which the browser believes only beside its box's sign-in.
+claude_box_signed_in
 # Runs the browser, with the NAME=value words before it, in the run's own home, login shell and
 # PATH, as every launch here is. Only ever run in the background: it execs.
 threads_browser() {

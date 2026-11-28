@@ -71,6 +71,8 @@ chmod +x "$home/.local/bin/claude"
 echo 'export PATH="$HOME/.local/bin:$PATH"' > "$home/.zshrc"
 agents_file="$(dirname "$saved")/Agents"
 printf '{"on":true,"agents":[]}' > "$agents_file"
+# The stand-in says it's signed in, which the browser believes only beside its box's sign-in.
+claude_box_signed_in
 # The PATH the Dock and Finder give an app, and zsh's files from the run's home.
 HOME="$home" ZDOTDIR="$home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin BROWSER_DRIVE=1 \
   BROWSER_URL='data:text/html,<title>thread search</title>' "$browser" < "$out/drive" > "$log" 2>&1 &
