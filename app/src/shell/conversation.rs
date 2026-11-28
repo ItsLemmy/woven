@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Bounds, Context, Corners, ElementId, Entity, Focusable, FontStyle, FontWeight, HighlightStyle,
-    Hsla, Image, InteractiveText, IntoElement, MouseButton, ObjectFit, Pixels, Radians, Render,
+    Hsla, Image, IntoElement, MouseButton, ObjectFit, Pixels, Radians, Render,
     RenderImage, ScrollHandle, SharedString, Size, StyledText, Transformation, UnderlineStyle,
     WeakEntity, Window, actions, canvas, div, img, point, prelude::*, px, rgba, size, svg,
 };
@@ -46,6 +46,7 @@ use crate::agents::task::{
 use crate::agents::tier::Tier;
 use crate::command_bar::choices;
 use crate::palette::{Ground, STATE_HOVERED, STATE_PRESSED, Tone};
+use crate::selectable::Selection;
 use crate::text_input::TextInput;
 use crate::tokens::command_bar::CHIP as BAR_CHIP;
 use crate::tokens::command_bar::CHOICES_MENU_DROP;
@@ -64,22 +65,21 @@ use crate::tokens::shell::conversation::sign::{
 };
 use crate::tokens::shell::conversation::{
     ANSWER_FOOT, ANSWER_FOOT_GAP, ANSWER_FOOT_TOP, ANSWER_TIME, ANSWER_TIME_LINE, BLOCK_GAP,
-    BUBBLE_BOTTOM, BUBBLE_SHARE, BUBBLE_TOP, BUBBLE_X, CHIP_KEY, CHIPS_BELOW, CHIPS_TOP, CODE_FILL,
-    COLUMN, COMPOSER_ARROW, COMPOSER_FIELD, COMPOSER_FIELD_X, COMPOSER_LINE, COMPOSER_RADIUS,
-    COMPOSER_RIM, COMPOSER_ROUND, COMPOSER_ROW, COMPOSER_ROW_GAP, COMPOSER_ROW_UNDER,
-    COMPOSER_ROW_X, COMPOSER_SQUARE, COMPOSER_SQUARE_RADIUS, COMPOSER_TEXT, CONNECTOR_ABOVE,
-    CONNECTOR_HEIGHT, CONNECTOR_INK, CONNECTOR_WIDTH, CONNECTOR_X, COPY_GLYPH, FOLD_DONE_GAP,
-    FOLD_GAP, FOLD_HEAD, FOLD_ICON, FOLD_ICONS_GAP, HEADER_BOTTOM, INSET, ITEM_GAP,
+    BUBBLE_BOTTOM, BUBBLE_SHARE, BUBBLE_TOP, BUBBLE_X, CHIP_KEY, CHIPS_BELOW,
+    CHIPS_TOP, CODE_FILL, COLUMN, COMPOSER_ARROW, COMPOSER_FIELD, COMPOSER_FIELD_X, COMPOSER_LINE,
+    COMPOSER_RADIUS, COMPOSER_RIM, COMPOSER_ROUND, COMPOSER_ROW, COMPOSER_ROW_GAP,
+    COMPOSER_ROW_UNDER, COMPOSER_ROW_X, COMPOSER_SQUARE, COMPOSER_SQUARE_RADIUS, COMPOSER_TEXT,
+    CONNECTOR_ABOVE, CONNECTOR_HEIGHT, CONNECTOR_INK, CONNECTOR_WIDTH, CONNECTOR_X, COPY_GLYPH,
+    FOLD_DONE_GAP, FOLD_GAP, FOLD_HEAD, FOLD_ICON, FOLD_ICONS_GAP, HEADER_BOTTOM, INSET, ITEM_GAP,
     LIGHT_BUBBLE_FILL, LIGHT_TEXT_3, LINES_BELOW, LINK_LINE, LINK_UNDERLINE, LIST_MARKER, META_GAP,
     META_LINE, OPEN_BELOW, OPEN_TOP, PAGE_CHIP_BELOW, PAGE_CHIP_FAVICON, PAGE_CHIP_FILL,
     PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PAGE_LINE, PARAGRAPH_GAP,
     PICTURE_EMPTY_GLYPH, PICTURE_HEIGHT, PICTURE_WIDTH, RADIUS, REPLY_BOTTOM, REPLY_FILL,
     REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SAYS_TOP, SHIMMER, SHIMMER_BAND,
-    SHIMMER_PERIOD, SITE_GAP, STEP_RING, STEP_RING_STROKE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE,
+    SHIMMER_PERIOD, SITE_GAP, STEP_RING, STEP_RING_STROKE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE, TURN_GAP, WORDS,
     TITLE_LINE, TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH,
     TRACE_GLYPH_ALPHA, TRACE_HANG, TRACE_HOVER, TRACE_LINE, TRACE_NOTE, TRACE_PICTURE_HEIGHT,
-    TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TRACE_TITLE, TURN_GAP,
-    WORDS,
+    TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TRACE_TITLE,
 };
 use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT, RAIL, RING_TURN};
 use crate::tokens::shell::task::{
@@ -203,6 +203,7 @@ const KEY_CONTEXT: &str = "Conversation";
 
 pub fn bind_keys(cx: &mut gpui::App) {
     ilo_keys::bind(cx);
+    crate::selectable::bind_keys(cx);
     let keys = [super::keys::view_binding(
         "enter",
         Box::new(SendReply),
@@ -333,6 +334,14 @@ pub struct TalkView {
     spoken: Option<(usize, SharedString)>,
     /// Its task finished, so the answer is told as the conversation comes with it.
     answer_due: bool,
+    /// What the user selected of its words (#4454), and the keyboard that copies it: the user's
+    /// alone, as no agent's tool reads it.
+    selection: Selection,
+    /// Each message's Markdown as parsed, by its name and number, with the text it was parsed
+    /// from: parsed again only once that changes, never per frame.
+    parsed: RefCell<HashMap<(&'static str, usize), (SharedString, Rc<Vec<Block>>)>>,
+    /// How many times a message has been parsed, for a test.
+    parses: Cell<usize>,
     /// Where each of the user's messages was drawn last, by its id: its row, the column's width,
     /// and its plate in it, for a test.
     plates_drawn: Rc<RefCell<HashMap<ElementId, (Bounds<Pixels>, Bounds<Pixels>)>>>,
@@ -469,6 +478,14 @@ impl Shell {
                 });
                 let shell = cx.weak_entity();
                 let ilo_stops = std::array::from_fn(|_| cx.focus_handle());
+                // A press in its words takes the keyboard from a page that has it, for ⌘C.
+                let selection = Selection::new(cx);
+                let keys = cx.weak_entity();
+                selection.on_press(move |_, cx| {
+                    if let Some(shell) = keys.upgrade() {
+                        shell.update(cx, |shell, cx| shell.take_keyboard(cx));
+                    }
+                });
                 cx.new(|_| TalkView {
                     shell,
                     agent: agent.clone(),
@@ -525,6 +542,9 @@ impl Shell {
                     a11y: false,
                     spoken: None,
                     answer_due: false,
+                    selection,
+                    parsed: RefCell::default(),
+                    parses: Cell::default(),
                     plates_drawn: Rc::default(),
                 })
             }
@@ -2051,27 +2071,27 @@ impl TalkView {
         &self,
         name: &'static str,
         number: usize,
-        text: &str,
+        text: &SharedString,
         runs: &[Run],
         look: &Look,
     ) -> gpui::Div {
         let mut column = div().flex().flex_col();
         let mut items = false;
-        for (index, block) in markdown::blocks(text).into_iter().enumerate() {
-            let id = ElementId::NamedInteger(name.into(), ((number as u64) << 16) | index as u64);
+        let group = group(&(name, number));
+        for (index, block) in self.parsed(name, number, text).iter().enumerate() {
             let fading =
                 |text: &Inline| motion::fading(runs, index, text.text.chars().count(), look.now);
             let (item, block) = match block {
                 Block::Paragraph(text) => {
-                    let fading = fading(&text);
-                    (false, self.inline(id, text, &fading, look))
+                    let fading = fading(text);
+                    (false, self.inline(group, index, text, &fading, look))
                 }
                 Block::Item {
                     depth,
                     marker,
                     text,
                 } => {
-                    let fading = fading(&text);
+                    let fading = fading(text);
                     // Its marker comes with its first word.
                     let marker_opacity = fading
                         .first()
@@ -2079,19 +2099,19 @@ impl TalkView {
                         .map_or(1., |(_, alpha)| *alpha);
                     let item = div()
                         .flex()
-                        .pl(px(depth as f32 * LIST_MARKER))
+                        .pl(px(*depth as f32 * LIST_MARKER))
                         .child(
                             div()
                                 .flex_none()
                                 .w(px(LIST_MARKER))
                                 .opacity(marker_opacity)
-                                .child(marker),
+                                .child(marker.clone()),
                         )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(self.inline(id, text, &fading, look)),
+                                .child(self.inline(group, index, text, &fading, look)),
                         );
                     (true, item.into_any_element())
                 }
@@ -2107,17 +2127,46 @@ impl TalkView {
         column
     }
 
-    /// A block's text with its marks, and its links, if any, which take a click. The characters
-    /// `fading` in show at their opacity.
+    /// `text`'s blocks, as `name` and `number`'s, parsed once each time it changes, each link's
+    /// words made honest (`honest`).
+    fn parsed(&self, name: &'static str, number: usize, text: &SharedString) -> Rc<Vec<Block>> {
+        let mut parsed = self.parsed.borrow_mut();
+        if let Some((source, blocks)) = parsed.get(&(name, number))
+            && source == text
+        {
+            return blocks.clone();
+        }
+        self.parses.set(self.parses.get() + 1);
+        let blocks: Vec<Block> = (markdown::blocks(text).into_iter())
+            .map(|block| match block {
+                Block::Paragraph(text) => Block::Paragraph(honest(text)),
+                Block::Item {
+                    depth,
+                    marker,
+                    text,
+                } => Block::Item {
+                    depth,
+                    marker,
+                    text: honest(text),
+                },
+            })
+            .collect();
+        let blocks = Rc::new(blocks);
+        parsed.insert((name, number), (text.clone(), blocks.clone()));
+        blocks
+    }
+
+    /// A block's text with its marks, and its links, if any, which take a click, as `group`'s
+    /// `piece` of what the user can select. The characters `fading` in show at their opacity.
     fn inline(
         &self,
-        id: ElementId,
-        inline: Inline,
+        group: u64,
+        piece: usize,
+        inline: &Inline,
         fading: &[(std::ops::Range<usize>, f32)],
         look: &Look,
     ) -> gpui::AnyElement {
         let palette = look.palette;
-        let inline = honest(inline);
         let bytes = |char: usize| {
             inline
                 .text
@@ -2159,7 +2208,9 @@ impl TalkView {
         });
         let highlights: Vec<_> =
             gpui::combine_highlights(highlights.collect::<Vec<_>>(), fades).collect();
-        let text = StyledText::new(inline.text).with_highlights(highlights);
+        let text = (self.selection)
+            .text(group, piece, inline.text.clone())
+            .highlights(highlights);
         if links.is_empty() {
             return text.into_any_element();
         }
@@ -2174,9 +2225,9 @@ impl TalkView {
             .collect();
         let tipped = self.shell.clone();
         let shell = self.shell.clone();
-        InteractiveText::new(id, text)
-            .when(!tips.is_empty(), |text| {
-                text.on_hover(move |at, event, _, cx| {
+        let text = match tips.is_empty() {
+            true => text,
+            false => text.on_hover(move |at, event, _, cx| {
                     let tip = at.and_then(|at| tips.iter().find(|(range, _)| range.contains(&at)));
                     let Some(shell) = tipped.upgrade() else {
                         return;
@@ -2189,9 +2240,9 @@ impl TalkView {
                         });
                         shell.hover_tip(tip, cx);
                     });
-                })
-            })
-            .on_click(ranges, move |index, _, cx| {
+            }),
+        };
+        text.links(ranges, move |index, _, cx| {
                 let Some(target) = targets.get(index) else {
                     return;
                 };
@@ -2273,7 +2324,7 @@ impl TalkView {
             )
             .child(
                 div()
-                    .id(id)
+                    .id(id.clone())
                     .relative()
                     .when(look.a11y, |plate| {
                         plate.role(Role::Label).aria_label(text.clone())
@@ -2289,7 +2340,7 @@ impl TalkView {
                     .text_size(px(bubble.text))
                     .line_height(px(bubble.line))
                     .children(chip)
-                    .child(text)
+                    .child(self.selection.text(group(&id), 0, text))
                     .child(
                         canvas(
                             move |bounds, _, _| {
@@ -2599,9 +2650,17 @@ impl TalkView {
         line.joined_above = glyph;
         self.crossfade(Fold::Step(step.key), &mut line, look);
         line.note_alpha = line.note_alpha.min(self.motion.note(step.key, look.now));
+        // Its words are one group the user can select: its title, the line under it and the text
+        // it opens to. A drag over them selects rather than opens it.
+        let words = group(&("step", step.key));
+        line.selects = Some(words);
         let mut line = trace_line(look, line);
         if opens {
-            line = line.on_click(cx.listener(move |view, _, _, cx| view.toggle(fold, false, cx)));
+            line = line.on_click(cx.listener(move |view, _, _, cx| {
+                if !view.selection.took_press() {
+                    view.toggle(fold, false, cx)
+                }
+            }));
         }
         let line = line.into_any_element();
         let line = risen(line, self.motion.came(Key::Step(step.key)), look);
@@ -2616,7 +2675,7 @@ impl TalkView {
                     .pt(px(OPEN_TOP))
                     .pb(px(OPEN_BELOW))
                     .text_color(palette.gray(SECONDARY))
-                    .child(text.clone()),
+                    .child(self.selection.text(words, 2, text.clone())),
             ),
             Opens::Thought(text) => Some(
                 div()
@@ -2653,7 +2712,7 @@ impl TalkView {
             div()
                 .pl(px(under))
                 .text_color(palette.gray(TRACE_NOTE))
-                .child(step.under.clone())
+                .child(self.selection.text(words, 1, step.under.clone()))
                 .into_any_element()
         });
         let says = self.says(step, under, look);
@@ -3887,6 +3946,8 @@ struct TraceLine {
     /// Its note follows its title as one string, a middle dot between them: a stretch's summary,
     /// "Worked for 40 s · 4 steps", as its task's card writes it.
     joined: bool,
+    /// The group of words the user can select its title in, as a step's line is.
+    selects: Option<u64>,
 }
 
 impl TraceLine {
@@ -3914,6 +3975,7 @@ impl TraceLine {
             chevron_alpha: 1.,
             rolled: None,
             joined: false,
+            selects: None,
         }
     }
 
@@ -4080,6 +4142,7 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
         chevron_alpha,
         rolled,
         joined,
+        selects,
     } = line;
     let [lead, count, rest] = parts;
     let space = if joined { " " } else { "" };
@@ -4209,13 +4272,21 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
             title.group_hover(hover, move |style| style.text_color(pointed))
         })
         .child(match shimmers {
-            Some(Some(phase)) => shimmering(&palette, title, phase),
+            Some(Some(phase)) => shimmering(&palette, title, phase).into_any_element(),
+            _ if mark.is_none()
+                && let Some(words) = selects =>
+            {
+                (look.selection)
+                    .text(words, 0, title)
+                    .highlights(highlights)
+                    .into_any_element()
+            }
             _ => {
                 let text = StyledText::new(title)
                     .with_highlights(highlights)
                     .with_font_family_overrides(mark);
                 laid = Some(text.layout().clone());
-                text
+                text.into_any_element()
             }
         })
         .children(words_drawn.zip(laid).map(|((key, drawn), laid)| {
@@ -4399,6 +4470,8 @@ struct Look {
     standing: bool,
     /// An assistive app reads the window (`TalkView::a11y`).
     a11y: bool,
+    /// What the user selected of its words.
+    selection: Selection,
 }
 
 /// What a helper's line shows of its page: its title, which a helper its task gave no name is
@@ -4662,10 +4735,12 @@ impl Render for TalkView {
                 behind: shell.task_page_going_back(),
                 standing: shell.task_standing(),
                 a11y: self.a11y,
+                selection: self.selection.clone(),
             }
         }) else {
             return div().into_any_element();
         };
+        self.selection.begin_frame(look.palette.selection());
         self.settle_folds(now, still);
         if look.standing
             && let Some(tab) = self.beside(cx)
@@ -4851,7 +4926,7 @@ impl Render for TalkView {
         }
         let column = div().size_full().flex().child(column).children(rail);
         let drawn = self.drawn_at.clone();
-        div()
+        let root = div()
             .id("conversation")
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|view, _: &SendReply, window, cx| view.send_reply(window, cx)))
@@ -4873,7 +4948,9 @@ impl Render for TalkView {
                     .size_full(),
             )
             .children(self.ghost(&look))
-            .children(self.announcer())
+            .children(self.announcer());
+        self.selection
+            .keys(div().size_full().child(root))
             .into_any_element()
     }
 }
@@ -4931,6 +5008,12 @@ fn ilo_spoken(line: &IloLine, agent: &str) -> String {
     said
 }
 
+/// The group of words `key` names, which a selection keeps within.
+fn group(key: &impl std::hash::Hash) -> u64 {
+    use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(key)
+}
+
 /// What an agent said as its text is drawn, without the marks that style it: each paragraph and
 /// each item of a list, with its marker, on a line, and a link's address after its words.
 fn plain(text: &str) -> String {
@@ -4969,6 +5052,8 @@ fn unpressed() -> gpui::Div {
 
 #[cfg(test)]
 mod spoken_tests;
+#[cfg(test)]
+mod selection_tests;
 #[cfg(test)]
 mod tests;
 

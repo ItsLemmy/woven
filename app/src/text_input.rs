@@ -31,7 +31,7 @@ use gpui::{
 };
 use unicode_segmentation::*;
 
-mod words;
+pub(crate) mod words;
 
 actions!(
     text_input,
