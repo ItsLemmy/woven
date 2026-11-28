@@ -793,7 +793,10 @@ if [ -n "$mac" ]; then
   log="$out/agents-box.log"
   step=0
   rm -f "$saved" "$launch_frame"
-  home="$PWD/$out/box-home"
+  # Beside the build, not in this run's folder: the box names every folder above each path it
+  # names, each one of the launcher's 32 parameters, and the runner's checkout is already seven
+  # deep, where an installed browser's is four. In the run's folder it took 33 (#4494).
+  home="$PWD/build/box-home"
   rm -rf "$home"
   versions="$home/.local/share/claude/versions"
   mkdir -p "$home/.claude" "$home/.local/bin" "$versions" "$home/Documents" "$home/Desktop"
