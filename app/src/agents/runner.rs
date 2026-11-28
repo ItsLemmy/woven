@@ -198,6 +198,57 @@ pub struct Event {
     pub out: Out,
 }
 
+/// What a task the user asked runs: a vendor's program, or a thread in ilo's own loop
+/// (turns/run.rs), which answer the same calls.
+pub enum Running {
+    Program(Process),
+    Loop(super::turns::run::Looped),
+}
+
+impl Running {
+    pub fn say(&mut self, text: &str) -> std::io::Result<()> {
+        match self {
+            Running::Program(process) => process.say(text),
+            Running::Loop(looped) => looped.say(text),
+        }
+    }
+
+    pub fn steer(&mut self, text: &str) -> std::io::Result<bool> {
+        match self {
+            Running::Program(process) => process.steer(text),
+            Running::Loop(looped) => looped.steer(text),
+        }
+    }
+
+    pub fn interrupt(&mut self) {
+        match self {
+            Running::Program(process) => process.interrupt(),
+            Running::Loop(looped) => looped.interrupt(),
+        }
+    }
+
+    pub fn run(&self) -> u32 {
+        match self {
+            Running::Program(process) => process.run(),
+            Running::Loop(looped) => looped.run(),
+        }
+    }
+
+    pub fn effort(&self) -> Option<&str> {
+        match self {
+            Running::Program(process) => process.effort(),
+            Running::Loop(looped) => looped.effort(),
+        }
+    }
+
+    /// The model its next turns run on, where its program takes one per turn.
+    pub fn set_model(&mut self, model: &str) {
+        if let Running::Program(process) = self {
+            process.set_model(model);
+        }
+    }
+}
+
 /// A task's running CLI.
 pub struct Process {
     cli: Cli,

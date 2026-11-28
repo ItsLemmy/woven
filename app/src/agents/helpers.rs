@@ -648,7 +648,7 @@ impl Agents {
         let Some(task) = self.task_mut(thread) else {
             return;
         };
-        let (trace, name, cli) = (task.trace.len(), task.name.clone(), task.cli);
+        let (trace, name, cli) = (task.trace.len(), task.name.clone(), task.cli());
         let ours = |each: &Strand| {
             let run_of = each.process.as_ref().map(Process::run);
             each.agent == strand && run_of == Some(run)

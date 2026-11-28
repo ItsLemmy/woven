@@ -31,6 +31,7 @@ use crate::shell::{MakerMark, MenuEntry};
 pub(super) mod boxed;
 pub mod ilo;
 mod log_of;
+mod looped;
 mod pick_up;
 pub(super) mod revoke;
 pub use revoke::FolderInUse;
@@ -508,10 +509,40 @@ pub struct AskedOn {
     pub title: SharedString,
 }
 
+/// What a thread the user asked runs on (#4465): a vendor's program the user installed, which
+/// runs its own loop, or a model of one of the user's accounts in ilo's loop (looped.rs). Only the
+/// start of a run picks by it; the rest reads what it runs on through the run's Caps.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Road {
+    Program(Cli),
+    Loop {
+        /// The account's id, as the accounts it's one of name it.
+        account: String,
+        /// The model's id, as the account lists it.
+        model: String,
+    },
+}
+
+impl From<Cli> for Road {
+    fn from(cli: Cli) -> Self {
+        Road::Program(cli)
+    }
+}
+
+impl Road {
+    /// The program it runs, for what only a vendor's program has: its box, sign-in and session.
+    pub fn cli(&self) -> Option<Cli> {
+        match self {
+            Road::Program(cli) => Some(*cli),
+            Road::Loop { .. } => None,
+        }
+    }
+}
+
 pub struct Task {
     pub agent: String,
-    /// The CLI a task the user asked runs on, or None for an outside agent's session.
-    pub cli: Option<Cli>,
+    /// What a task the user asked runs on, or None for an outside agent's session.
+    pub road: Option<Road>,
     /// Who works on it, as its card says: the CLI's name, or the session's client's.
     pub name: SharedString,
     pub session: Option<Session>,
@@ -559,7 +590,7 @@ pub struct Task {
     /// or it goes for good with the dismissed tasks past the last few.
     pub deleted: bool,
     token: String,
-    process: Option<Process>,
+    process: Option<runner::Running>,
     /// The ask's call, which waits for the user's answer, with the number it takes among the
     /// agent's prompts, which show in the order they came.
     asking: Option<(u64, mpsc::Sender<ToolResult>)>,
@@ -659,6 +690,11 @@ pub struct Session {
 }
 
 impl Task {
+    /// The program it runs on, if it runs on one (`Road::cli`).
+    pub fn cli(&self) -> Option<Cli> {
+        self.road.as_ref().and_then(Road::cli)
+    }
+
     /// Whether a turn of a run of ilo's is under way, which a message of the user's would go
     /// into or wait for: not while its copies hold every message for its start.
     pub(super) fn mid_turn(&self) -> bool {
@@ -1166,6 +1202,13 @@ pub struct Tasks {
         futures::channel::mpsc::UnboundedSender<runner::Event>,
         gpui::Task<()>,
     )>,
+    /// The user's accounts a thread in ilo's loop runs on (accounts.rs).
+    pub accounts: Vec<super::turns::run::Account>,
+    /// Where the loop's threads hand their tool calls, to be answered as an outside agent's are.
+    pub(super) calls: Option<(
+        futures::channel::mpsc::UnboundedSender<super::Event>,
+        gpui::Task<()>,
+    )>,
     /// Where tasks run: a directory of their own each, under the profile's.
     pub dir: Option<PathBuf>,
     /// The sign-ins under way and what each row says of its last.
@@ -1276,7 +1319,7 @@ impl Agents {
     #[cfg(test)]
     pub(super) fn run_of(&self, agent: &str) -> u32 {
         let process = self.task(agent).and_then(|task| task.process.as_ref());
-        process.map_or(0, runner::Process::run)
+        process.map_or(0, runner::Running::run)
     }
 
     /// `agent`'s run goes before the app hears it end, as a reply can find it: the next reply
@@ -1594,7 +1637,7 @@ impl Agents {
                 .then(|| task.names.folder.clone().map(Into::into))
                 .flatten(),
             // The model's own name, its version with it (Z54).
-            model: task.cli.map(|cli| {
+            model: task.cli().map(|cli| {
                 let word: SharedString = match task.model.is_empty() {
                     true => model_name(cli.caps(), &self.task_listing(cli), "").into(),
                     false => task.model.clone(),
@@ -1606,7 +1649,7 @@ impl Agents {
                     cli.switches_model(),
                 )
             }),
-            effort: (task.cli.map(Cli::efforts))
+            effort: (task.cli().map(Cli::efforts))
                 .filter(|levels| !levels.is_empty() && task.session.is_none())
                 .map(|levels| {
                     let picked = (task.effort.as_deref())
@@ -1810,7 +1853,7 @@ impl Agents {
                 _ => Vec::new(),
             },
             retry: matches!(task.state, State::Limit { .. }) && self.threads(),
-            fix: match (&task.state, task.cli) {
+            fix: match (&task.state, task.cli()) {
                 (
                     State::Failed {
                         assistant: true, ..
@@ -2071,7 +2114,7 @@ impl Agents {
     /// model it runs on checked. None where it can't change.
     pub fn thread_model_menu(&self, agent: &str) -> Option<(Vec<ModelRow>, Vec<MenuEntry>)> {
         let task = self.task(agent)?;
-        let cli = task.cli.filter(|cli| cli.switches_model())?;
+        let cli = task.cli().filter(|cli| cli.switches_model())?;
         let chosen = (task.model_id.clone()).unwrap_or_else(|| self.task_model(cli).to_string());
         Some(model_rows(&chosen, cli.caps(), &self.task_listing(cli), 0))
     }
@@ -2080,7 +2123,7 @@ impl Agents {
     /// from, on a thread whose program takes it, from its next message.
     fn pick_model(&mut self, agent: &str, id: &str, cx: &mut Context<Self>) {
         let Some(cli) =
-            (self.task(agent)).and_then(|task| task.cli.filter(|cli| cli.switches_model()))
+            (self.task(agent)).and_then(|task| task.cli().filter(|cli| cli.switches_model()))
         else {
             return;
         };
@@ -2127,7 +2170,7 @@ impl Agents {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        let Some(cli) = task.cli else { return };
+        let Some(cli) = task.cli() else { return };
         let level = match level {
             Some(level) => match cli.efforts().iter().find(|each| **each == level) {
                 Some(level) => Some(level.to_string()),
@@ -2191,18 +2234,20 @@ impl Agents {
         cx.notify();
     }
 
-    /// Starts a task: `cli` does what the user `asked`, on `page` if it goes with it, from the
-    /// user's Space `home`, at `tier`: the user's own pick on the composer page's menu, else
-    /// Work on pages. Returns its agent's id, or None if it couldn't start, which its card says.
+    /// Starts a task: what it runs on (`road`) does what the user `asked`, on `page` if it goes
+    /// with it, from the user's Space `home`, at `tier`: the user's own pick on the composer
+    /// page's menu, else Work on pages. Returns its agent's id, or None if it couldn't start,
+    /// which its card says.
     pub fn start_task(
         &mut self,
-        cli: Cli,
+        road: impl Into<Road>,
         asked: &str,
         page: Option<AskedOn>,
         home: u64,
         start: impl Into<Start>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        let road = road.into();
         let Start {
             tier,
             model: picked,
@@ -2210,9 +2255,7 @@ impl Agents {
             pages,
             files: given,
         } = start.into();
-        // Only a level its CLI's own program offers is passed it.
-        let effort = effort.filter(|level| cli.efforts().contains(&level.as_str()));
-        // Only an http(s) page is added, and only its address: the composer lists no other, and
+        // Only a http(s) page is added, and only its address: the composer lists no other, and
         // nothing else is opened.
         let pages: Vec<String> = (pages.iter())
             .filter_map(|url| added_address(url))
@@ -2227,35 +2270,44 @@ impl Agents {
             log!("browser: no task from a private window");
             return None;
         }
+        let (on, name, efforts, model_id, model) = match &road {
+            Road::Program(cli) => {
+                let cli = *cli;
+                // A model the CLI no longer offers falls back to its own default, saying
+                // nothing, as Settings' does.
+                let model_id = picked.map(|id| {
+                    let listed = (self.task_models(cli).into_iter()).find(|(each, _)| *each == id);
+                    listed.map_or(String::new(), |(id, _)| id)
+                });
+                let model = match &model_id {
+                    None => self.task_model_name(cli).unwrap_or_default(),
+                    Some(id) => (self.task_models(cli).into_iter())
+                        .find(|(each, _)| each == id)
+                        .map(|(_, name)| name.into())
+                        .unwrap_or_default(),
+                };
+                let efforts = cli.efforts().iter().map(|level| level.to_string()).collect();
+                (cli.id().to_string(), cli.name().into(), efforts, model_id, model)
+            }
+            Road::Loop { account, model } => {
+                let listed = self.loop_model(account, model)?;
+                let name: SharedString = listed.name.clone().into();
+                let efforts = listed.caps.efforts.clone();
+                (account.clone(), name.clone(), efforts, Some(model.clone()), name)
+            }
+        };
+        // Only a level the model it runs on takes is passed it.
+        let effort = effort.filter(|level| efforts.contains(level));
         self.tasks.next += 1;
         let agent = format!("task-{}", self.tasks.next);
         // check.sh reads this line.
-        log!(
-            "browser: task {agent} on {} asked from space {home}",
-            cli.id()
-        );
-        let space = self.browser.make_task_space(&agent, cli.name(), home, cx);
+        log!("browser: task {agent} on {on} asked from space {home}");
+        let space = self.browser.make_task_space(&agent, &name, home, cx);
         let title: SharedString = page::clip(asked, 80).into();
-        // A model the CLI no longer offers falls back to its own default, saying nothing, as
-        // Settings' does.
-        let model_id = picked.map(|id| {
-            let listed = self
-                .task_models(cli)
-                .into_iter()
-                .find(|(each, _)| *each == id);
-            listed.map_or(String::new(), |(id, _)| id)
-        });
-        let model = match &model_id {
-            None => self.task_model_name(cli).unwrap_or_default(),
-            Some(id) => (self.task_models(cli).into_iter())
-                .find(|(each, _)| each == id)
-                .map(|(_, name)| name.into())
-                .unwrap_or_default(),
-        };
         let task = Task {
             agent: agent.clone(),
-            cli: Some(cli),
-            name: cli.name().into(),
+            road: Some(road),
+            name,
             session: None,
             home,
             space,
@@ -2557,7 +2609,7 @@ impl Agents {
         first: &str,
         cx: &mut Context<Self>,
     ) -> Result<Process, String> {
-        let Some(cli) = self.task(thread).and_then(|task| task.cli) else {
+        let Some(cli) = self.task(thread).and_then(|task| task.cli()) else {
             return Err(String::new());
         };
         let couldnt = format!("{} couldn't start.", cli.name());
@@ -2612,8 +2664,12 @@ impl Agents {
     /// Starts the task's CLI with its first message, in its box where it runs in one (boxed.rs).
     /// Whether it started: a run that couldn't fails the task.
     pub(super) fn launch(&mut self, agent: &str, first: &str, cx: &mut Context<Self>) -> bool {
-        let Some(cli) = self.task(agent).and_then(|task| task.cli) else {
-            return false;
+        let cli = match self.task(agent).and_then(|task| task.road.clone()) {
+            Some(Road::Program(cli)) => cli,
+            Some(Road::Loop { account, model }) => {
+                return self.launch_loop(agent, &account, &model, first, cx);
+            }
+            None => return false,
         };
         let found = self.tasks.found.get(&cli).cloned().unwrap_or_default();
         let Some(program) = found.program.clone() else {
@@ -2674,7 +2730,7 @@ impl Agents {
                     if process.walled() {
                         task.ran_boxed.push((process.run(), process.place()));
                     }
-                    task.process = Some(process);
+                    task.process = Some(runner::Running::Program(process));
                 }
                 self.kept_started(agent, cli, &keep);
                 true
@@ -2738,7 +2794,7 @@ impl Agents {
         // A line of a run before the one under way isn't the task's.
         let under_way = (self.task(&agent))
             .and_then(|task| task.process.as_ref())
-            .map(runner::Process::run);
+            .map(runner::Running::run);
         if under_way.is_some_and(|under_way| under_way != run) {
             return;
         }
@@ -2909,7 +2965,7 @@ impl Agents {
 
     /// The task can't go on: its card says why, and what fixes it.
     pub(super) fn fail(&mut self, agent: &str, failure: Failure, cx: &mut Context<Self>) {
-        let Some(cli) = self.task(agent).and_then(|task| task.cli) else {
+        let Some(cli) = self.task(agent).and_then(|task| task.cli()) else {
             return;
         };
         // check.sh reads this line.
@@ -3211,7 +3267,7 @@ impl Agents {
         task.state = State::Working;
         task.writing = None;
         let sent = task.process.as_mut().map(|process| process.say(RETRY));
-        if let Some(cli) = task.cli {
+        if let Some(cli) = task.cli() {
             self.tasks.limits.remove(&cli);
         }
         // At work again: the file's row for a kept task says so (pick_up.rs).
@@ -4109,7 +4165,7 @@ impl Agents {
         let tier = self.starting_tier(&call.agent);
         self.tasks.tasks.push(Task {
             agent: key.clone(),
-            cli: None,
+            road: None,
             title: name.clone(),
             name,
             session: Some(session),
@@ -4237,7 +4293,7 @@ impl Agents {
             // from when it started to when it ended, a run's steps each its own.
             // A session's, of its own connection's and its client's own, as a Stop's, its client's
             // other connections being cards of their own.
-            let (logged_as, connection, answers) = match (&task.session, task.cli) {
+            let (logged_as, connection, answers) = match (&task.session, task.cli()) {
                 (Some(session), _) => {
                     let agent = session.agent.clone();
                     (agent.clone(), session.connection, agent)
