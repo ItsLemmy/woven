@@ -434,6 +434,8 @@ fn what_came_of_a_wall_is_kept_with_its_turn(cx: &mut TestAppContext) {
     run.ran(1);
     walls.refuses.set(true);
     set(&run, &agent, Tier::Full, cx);
+    // The reply goes into the turn under way, so it's the thread's now, not waiting its turn.
+    (run.agents).update(cx, |agents, cx| agents.set_goes_in_now(true, cx));
     (run.agents).update(cx, |agents, cx| agents.reply(&agent, "And a hotel", cx));
     set(&run, &agent, Tier::Full, cx);
     let stays = Rewalled::Stays {

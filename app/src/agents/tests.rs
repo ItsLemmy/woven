@@ -7382,13 +7382,16 @@ mod tasks {
         let (agents, _) = ready(Some(program.clone()), cx);
         let agent = start(&agents, "Find a flight to Lisbon", cx);
         assert_eq!(read_lines(&program, 1).len(), 1);
+        let messages = |cx: &mut TestAppContext| {
+            agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().messages.len())
+        };
+        let before = messages(cx);
         agents.update(cx, |agents, cx| agents.reply(&agent, "Also Porto", cx));
         agents.update(cx, |agents, cx| agents.reply(&agent, "And Faro", cx));
         assert_eq!(queued(&agents, &agent, cx), ["Also Porto", "And Faro"]);
-        let messages =
-            agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().messages.len());
         assert_eq!(
-            messages, 1,
+            messages(cx),
+            before,
             "neither is the thread's yet, nor its program's"
         );
 
