@@ -1068,7 +1068,7 @@ fn full_sweep() {
         .flat_map(|t| [Tone::Dark, Tone::Light].map(|tone| Palette::of(Some(t), tone)))
         .collect();
     let card = (palettes.iter())
-        .filter(|p| p.card != Float::Picker.card())
+        .filter(|p| p.card != Float::Picker.card(p.tone))
         .count();
     let faded = (themes.iter().flat_map(|t| [t, t]))
         .zip(&palettes)
