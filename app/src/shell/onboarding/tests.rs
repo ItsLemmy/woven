@@ -370,6 +370,119 @@ fn a_moved_profile_is_asked_only_whats_new_to_it(cx: &mut TestAppContext) {
     }
 }
 
+/// A launch plays the move's card on a profile ilo last opened until it has ended there, and again
+/// only to resume it; a new profile is marked as one at its first launch, so no later launch takes
+/// it for ilo's, whatever that first launch opened (#4510).
+#[gpui::test]
+fn a_launch_plays_the_move_once_on_a_profile_ilo_last_opened(cx: &mut TestAppContext) {
+    use super::{Flow, first_run_due as due};
+    let dir = kept_dir(cx);
+    let (shell, cx, _host) = first_window(cx);
+    let at = dir.to_string_lossy().into_owned();
+    assert_eq!(
+        due(&at, true),
+        Some(Flow::Moved),
+        "Spaces ilo kept, no mark"
+    );
+    moved(&shell, cx);
+    assert_eq!(
+        due(&at, true),
+        Some(Flow::Moved),
+        "left under way, it resumes"
+    );
+    on_to(&shell, cx, Step::Moved);
+    cx.simulate_keystrokes("enter");
+    later(&shell, cx, END_FADE);
+    assert_eq!(step(&shell, cx), None);
+    assert_eq!(due(&at, true), None, "once ended, never again");
+    assert_eq!(
+        due(&at, false),
+        Some(Flow::New),
+        "no Spaces at all is a new profile's"
+    );
+
+    let new = dir.join("new");
+    std::fs::create_dir_all(&new).unwrap();
+    let new = new.to_string_lossy().into_owned();
+    assert_eq!(due(&new, false), Some(Flow::New));
+    assert_eq!(
+        due(&new, true),
+        None,
+        "a new profile is never taken for ilo's"
+    );
+    std::fs::write(std::path::Path::new(&new).join("first-run-step"), "4").unwrap();
+    assert_eq!(
+        due(&new, true),
+        Some(Flow::New),
+        "left under way, its own resumes"
+    );
+}
+
+/// The move ends on Start Browsing at its last step, growing into the user's own window as they
+/// left it: no new tab, no command bar, no hint. Nothing connects by itself; Connect Again connects
+/// its app alone, and its row then says so.
+#[gpui::test]
+fn the_move_lands_on_the_users_own_tabs_and_connects_only_on_a_press(cx: &mut TestAppContext) {
+    use crate::agents::Client;
+    let (shell, cx, host) = first_window(cx);
+    let (agents, heard, _) = cx
+        .update(|_, cx| crate::agents::tests::stand_in_failing(vec![Client::ClaudeCode], None, cx));
+    let file = format!(
+        r#"{{ "agents": [{{ "client": "{}", "token": "before" }}, {{ "client": "{}", "token": "before" }}] }}"#,
+        Client::Codex.id(),
+        Client::Command.id()
+    );
+    agents.update(cx, |agents, cx| agents.load(&file, cx));
+    moved(&shell, cx);
+    assert_eq!(steps(&shell, cx), [Step::Moved, Step::Reconnect]);
+    cx.simulate_keystrokes("enter");
+    settle(&shell, cx);
+    assert_eq!(step(&shell, cx), Some(Step::Reconnect));
+    assert_eq!(
+        heard(),
+        (vec![], vec![]),
+        "the step connected something itself"
+    );
+    click(Client::Codex.id(), cx);
+    settle(&shell, cx);
+    assert_eq!(
+        heard().0,
+        [Client::Codex],
+        "Connect Again connects its app alone"
+    );
+    agents.read_with(cx, |agents, _| {
+        assert_eq!(
+            super::reconnect::progress(agents, Client::Codex),
+            super::other_apps::Progress::Done
+        );
+        assert!(
+            agents.is_stale(Client::Command),
+            "the command waits for its own press"
+        );
+    });
+    host.take();
+    cx.simulate_keystrokes("enter");
+    assert!(
+        card(&shell, cx, |o| o.ending.is_some()),
+        "Start Browsing ends it"
+    );
+    later(&shell, cx, END_FADE);
+    assert_eq!(step(&shell, cx), None);
+    assert!(host.take().contains(&"first run ended".to_string()));
+    assert!(
+        host.command_bars.borrow().is_empty(),
+        "no bar over the user's tabs"
+    );
+    assert!(
+        !shell.read_with(cx, |shell, _| shell.in_hint),
+        "no hint either"
+    );
+    assert!(
+        !shell.read_with(cx, |shell, _| shell.welcome),
+        "nor the empty card's welcome"
+    );
+}
+
 /// The card's steps are numbered as the design and its stderr lines name them.
 #[test]
 fn each_step_is_named_by_its_number() {

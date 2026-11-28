@@ -34,10 +34,12 @@ mod bring;
 mod card;
 mod exit;
 mod other_apps;
+mod reconnect;
 mod resume;
 mod space;
 mod window;
 
+pub use resume::due as first_run_due;
 pub use resume::waiting as first_run_waiting;
 
 pub(super) use window::FirstRun;
@@ -326,6 +328,8 @@ pub(super) struct Onboarding {
     steps: Vec<Step>,
     /// The first run it plays.
     flow: Flow,
+    /// The apps the move's Other apps lists, those connected under ilo's name as it began.
+    reconnect: Vec<crate::agents::Client>,
     pub(super) step: Step,
     /// Your first Space's name and look, once its step has come.
     pub(super) space: Option<space::SpaceEditor>,
@@ -510,16 +514,9 @@ impl Shell {
         self.begin_onboarding(appearance, false, flow, cx);
     }
 
-    /// Starts the card, as first run or, `replay`, as Help › Welcome plays it again: a replay
-    /// neither resumes at a kept step nor keeps one, so one quit halfway never opens first run by
-    /// itself at the next launch.
-    fn begin_onboarding(
-        &mut self,
-        appearance: Option<&str>,
-        replay: bool,
-        flow: Flow,
-        cx: &mut Context<Self>,
-    ) {
+    /// A new profile's steps (#4093), those with something to ask, and the account's view where
+    /// the Welcome is one of them.
+    fn new_profiles_steps(&mut self, cx: &mut Context<Self>) -> (Vec<Step>, Option<Signing>) {
         // Once a window, as an import under way in it goes on; played again, it lists the browsers
         // anew.
         match &mut self.importing {
@@ -555,7 +552,7 @@ impl Shell {
             }
             !agents.read(cx).skill_programs().is_empty()
         });
-        let steps: Vec<Step> = STEPS
+        let steps = STEPS
             .into_iter()
             .filter(|&step| match step {
                 Step::Account => account.is_some(),
@@ -570,17 +567,62 @@ impl Shell {
                 Step::Moved | Step::Reconnect => false,
             })
             .collect();
+        (steps, account)
+    }
+
+    /// The move's steps (#4510), those with something to ask. Nothing is looked for here: an app
+    /// connected under ilo's name is in the Agents' own file, which ilo wrote.
+    fn moved_steps(&mut self, cx: &mut Context<Self>) -> (Vec<Step>, Vec<crate::agents::Client>) {
+        self.browser.start_agents(cx);
+        let reconnect = (crate::agents::global(cx))
+            .map(|agents| reconnect::stale(agents.read(cx)))
+            .unwrap_or_default();
+        let steps = MOVED
+            .into_iter()
+            .filter(|&step| match step {
+                Step::Assistant => self.browser.threads(cx).is_some(),
+                Step::Reconnect => !reconnect.is_empty(),
+                _ => true,
+            })
+            .collect();
+        (steps, reconnect)
+    }
+
+    /// Starts the card, as first run or, `replay`, as Help › Welcome plays it again: a replay
+    /// neither resumes at a kept step nor keeps one, so one quit halfway never opens first run by
+    /// itself at the next launch.
+    fn begin_onboarding(
+        &mut self,
+        appearance: Option<&str>,
+        replay: bool,
+        flow: Flow,
+        cx: &mut Context<Self>,
+    ) {
+        let (steps, account, reconnect) = match flow {
+            Flow::New => {
+                let (steps, account) = self.new_profiles_steps(cx);
+                (steps, account, Vec::new())
+            }
+            Flow::Moved => {
+                let (steps, reconnect) = self.moved_steps(cx);
+                (steps, None, reconnect)
+            }
+        };
         // A run left under way resumes at its step, or the next that this launch shows; one out
         // of range is past every step but the last, which always shows.
         let kept = if replay { None } else { resume::read(cx) };
         let first = match kept {
             Some(kept) => (steps.iter().copied())
                 .find(|step| step.place() >= kept)
+                .or(steps.last().copied())
                 .unwrap_or(Step::Done),
             None => steps[0],
         };
         if !replay {
             resume::keep(first.place(), cx);
+            if flow == Flow::Moved {
+                resume::moved(cx);
+            }
         }
         let numbers: Vec<&str> = steps.iter().map(|step| step.number()).collect();
         // check.sh waits for these lines.
@@ -591,6 +633,7 @@ impl Shell {
         let mut onboarding = Onboarding {
             steps,
             flow,
+            reconnect,
             step: first,
             space: None,
             os: self.browser.os(),
@@ -805,6 +848,12 @@ impl Shell {
         Some(signing.view.clone())
     }
 
+    /// `step` is the move's last, which ends the card.
+    fn onboarding_last(&self, step: Step) -> bool {
+        (self.onboarding.as_ref())
+            .is_some_and(|o| o.flow == Flow::Moved && o.steps.last() == Some(&step))
+    }
+
     /// The card shows `step`, and isn't ending.
     fn onboarding_on(&self, step: Step) -> bool {
         self.onboarding
@@ -892,8 +941,9 @@ impl Shell {
         }
         // Where the card grows to the browser window, the window's first Space and its bar, as ⌘T
         // has it, open now, under the card, so the window takes the card's place with them drawn
-        // and they come in with its content (content_shown).
-        if self.onboarding.as_ref().is_some_and(|o| o.grown_exit) {
+        // and they come in with its content (content_shown). The move lands on the user's own
+        // tabs as they left them, so it opens neither.
+        if (self.onboarding.as_ref()).is_some_and(|o| o.grown_exit && o.flow == Flow::New) {
             self.show_hint(cx);
             self.run(Command::NewTab, "onboarding", cx);
         }
@@ -1434,6 +1484,7 @@ impl Shell {
                 (plate, (w, h, radius))
             });
             let grown_exit = onboarding.grown_exit;
+            let flow = onboarding.flow;
             self.onboarding = None;
             if last.is_some() {
                 self.content_since = Some(self.clock.now());
@@ -1445,7 +1496,7 @@ impl Shell {
             // Not for a quit, whose closing window can draw the frame the fade ends in.
             let first_run = self.first_run;
             let shell = cx.entity();
-            let opens_bar = !super::quit_gone_ahead() && !grown_exit;
+            let opens_bar = !super::quit_gone_ahead() && !grown_exit && flow == Flow::New;
             if opens_bar {
                 self.show_hint(cx);
             }
@@ -1845,6 +1896,7 @@ impl Shell {
             Step::Favorites => self.bring_tiles(bring, inks, cx),
             Step::Space => self.space_controls(inks).into_any_element(),
             Step::OtherApps => self.other_apps_ways(ways, inks, cx),
+            Step::Reconnect => self.reconnect_rows(inks, cx),
             _ => div().into_any_element(),
         };
         let signed_in = self.assistants_signed_in(cx);
@@ -1854,6 +1906,8 @@ impl Shell {
             Step::Import if running => None,
             Step::Import => Some("Import".into()),
             Step::Favorites if ticked > 0 => Some(format!("Add {ticked}").into()),
+            // The move has no last step of its own, so the one it ends on is Start Browsing.
+            _ if self.onboarding_last(step) => Some("Start Browsing".into()),
             _ => Some("Next".into()),
         };
         let ready = (step != Step::Import)
