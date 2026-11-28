@@ -173,8 +173,10 @@ send key down
 refocus
 set -- $(grep '^browser: command bar at ' "$log" | tail -1 | cut -d' ' -f5-)
 menu_left=$((ui_width - 248))
-[ "$1" = "$menu_left" ] && [ "$2" = 43.5 ] && [ "$3" = 240 ] ||
-  fail "the Spaces menu is at $*, not at $menu_left 43.5 and 240 wide in its ${content} UI"
+# Its top is 43.5, which a screen of whole points, as the hosted Mac's is, logs as 44 and a Retina one
+# as 43.5: the point either side of it passes (#4500).
+[ "$1" = "$menu_left" ] && [ "$3" = 240 ] && awk -v top="$2" 'BEGIN { exit !(top >= 43 && top <= 44) }' ||
+  fail "the Spaces menu is at $*, not at $menu_left 43 to 44 and 240 wide in its ${content} UI"
 ../tools/window-screenshot.sh "$pid" "$out/little-spaces.png" all || fail "no window to capture"
 send key escape
 expect '^browser: command bar hidden$' "escape didn't close the Spaces menu"
