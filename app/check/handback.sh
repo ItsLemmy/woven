@@ -317,10 +317,16 @@ close_little() {
 # stopped being the active app (#1930).
 back_from_standin() {
   [ "$standin" = mac ] || return 0
+  # The driver logs the stand-in's coming to the front after the file has its URL, so ilo's own
+  # `active` read before that line is the front before the stand-in took it, and the next case
+  # typed into an app that had just lost it (#4503). Then it quits, and the front goes to Finder
+  # in a check VM, whose line is waited for too, or to ilo, which logs none.
+  seen '^browser: app activated app.ilo.check.handback,' 5 "$started" || true
   for _ in $(seq 100); do
     pgrep -f "$handback_applet/Contents/MacOS/" > /dev/null || break
     sleep 0.1
   done
+  seen '^browser: app activated com.apple.finder,' 3 "$started" || true
   await_active "ilo didn't become the active app again once the stand-in app had taken the URL and quit, nor from the Dock"
 }
 
