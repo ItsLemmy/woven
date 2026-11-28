@@ -132,9 +132,14 @@ refocus
 # 900 × 640 one.
 set -- $(grep '^browser: command bar at ' "$log" | tail -1 | cut -d' ' -f5-)
 bar_left=$(((ui_width - 500) / 2))
+# The host puts a window on whole points, so a third that isn't one, 213.33 in 640, is logged as the
+# point above it, 214 on the Mac: the floor or the ceiling of it passes. The third itself, and the
+# width, are the lib test's (the_bar_opens_a_third_of_the_way_down_across_the_window, #4500).
 bar_top=$((ui_height / 3))
-[ "$1" = "$bar_left" ] && [ "${2%%.*}" = "$bar_top" ] && [ "$3" = 500 ] ||
-  fail "⌘L's command bar in the Little ilo window is at $*, not at $bar_left $bar_top and 500 wide in its ${content} UI"
+bar_top_most=$(((ui_height + 2) / 3))
+[ "$1" = "$bar_left" ] && [ "${2%%.*}" -ge "$bar_top" ] && [ "${2%%.*}" -le "$bar_top_most" ] &&
+  [ "$3" = 500 ] ||
+  fail "⌘L's command bar in the Little ilo window is at $*, not at $bar_left $bar_top to $bar_top_most and 500 wide in its ${content} UI"
 ../tools/window-screenshot.sh "$pid" "$out/little-bar.png" all || fail "no window to capture"
 send type x
 refocus

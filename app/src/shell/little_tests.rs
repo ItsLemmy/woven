@@ -1100,3 +1100,27 @@ fn its_bar_says_a_sign_in_page_is_closing(cx: &mut TestAppContext) {
     assert_eq!(title(&shell, cx), before);
     assert!(host.take().is_empty());
 }
+
+/// ⌘L's bar in a Little ilo window is 500 wide, centred across its UI, its top exactly a third of
+/// the way down (Arc): 213.33 in a 900 × 640 one. The host puts a window on whole points, so the
+/// Mac's check reads 214 there, which little.sh allows between the third's floor and ceiling and
+/// leaves the third itself to this test (#4500).
+#[gpui::test]
+fn the_bar_opens_a_third_of_the_way_down_across_the_window(cx: &mut TestAppContext) {
+    use crate::tokens::command_bar::{LITTLE_DOWN, LITTLE_WIDTH};
+    use gpui::{px, size};
+
+    let (shell, cx, _) = drawn_little(cx);
+    let bar = shell.update(cx, |shell, _| {
+        shell.viewport = size(px(900.), px(640.));
+        shell.little_bar_bounds()
+    });
+    assert_eq!(bar.size.width, px(LITTLE_WIDTH));
+    assert_eq!(bar.left(), px((900. - LITTLE_WIDTH) / 2.));
+    assert!(
+        (f32::from(bar.top()) - 640. * LITTLE_DOWN).abs() < 0.01,
+        "its top is {:?}, not a third of 640",
+        bar.top()
+    );
+    assert!((640. * LITTLE_DOWN - 640. / 3.).abs() < 0.01, "the token isn't a third");
+}
