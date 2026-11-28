@@ -902,19 +902,28 @@ static int request(int fd, char *buffer, size_t size) {
   return got > 0;
 }
 
+/* A fault of the sign-in, as the row under Sign In shows it: plain words, which it keeps. */
+static int fault(int code, const char *what, int why) {
+  fprintf(stderr, "%s%s%s\n", what, why ? ": " : "", why ? strerror(why) : "");
+  return code;
+}
+
 /* Claude Code's auth login as its own runs: a server on localhost, as Node's listen looks the name
    up, its page opened with $BROWSER, the code back on its server, whose answer sends the page on
    to its own, then its token asked for through its proxy and its sign-in kept in the file. Each
-   fault ends it with a code of its own, and it says nothing a log could keep. */
+   fault ends it with a code and words of its own, none of them the page's. */
 static int login(void) {
   struct addrinfo ask = {.ai_socktype = SOCK_STREAM}, *found = NULL;
-  if (getaddrinfo("localhost", "0", &ask, &found) || !found) return 10;
+  int looked = getaddrinfo("localhost", "0", &ask, &found);
+  if (looked || !found) return fault(10, "Its server found no localhost", 0);
   int server = socket(found->ai_family, SOCK_STREAM, 0);
-  if (server < 0 || bind(server, found->ai_addr, found->ai_addrlen) || listen(server, 8)) return 11;
+  if (server < 0) return fault(11, "Its server had no socket", errno);
+  if (bind(server, found->ai_addr, found->ai_addrlen)) return fault(11, "Its server wasn't bound", errno);
+  if (listen(server, 8)) return fault(11, "Its server didn't listen", errno);
   freeaddrinfo(found);
   struct sockaddr_storage bound;
   socklen_t size = sizeof bound;
-  if (getsockname(server, (struct sockaddr *)&bound, &size)) return 11;
+  if (getsockname(server, (struct sockaddr *)&bound, &size)) return fault(11, "Its server has no port", errno);
   int port = ntohs(bound.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&bound)->sin6_port
                                                : ((struct sockaddr_in *)&bound)->sin_port);
   char state[64], page[1024];
@@ -925,7 +934,7 @@ static int login(void) {
            "&scope=user%%3Ainference&code_challenge=made-up-challenge"
            "&code_challenge_method=S256&state=%s", port, state);
   const char *opener = getenv("BROWSER");
-  if (!opener) return 12;
+  if (!opener) return fault(12, "It was given no opener", 0);
   pid_t child = fork();
   if (child == 0) {
     execl(opener, opener, page, (char *)NULL);
@@ -933,32 +942,44 @@ static int login(void) {
   }
   int status;
   if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status))
-    return 12;
+    return fault(12, "Its opener didn't open the page", 0);
   /* Its way back, within a minute, past any connection the browser opens ahead and leaves empty. */
   char asked[4096], want[128];
   snprintf(want, sizeof want, "&state=%s ", state);
-  int back = 0;
+  int back = 0, empty = 0, other = 0;
   for (int tries = 0; tries < 12 && !back; tries++) {
     struct pollfd wait = {.fd = server, .events = POLLIN};
     if (poll(&wait, 1, 5000) != 1) continue;
     int fd = accept(server, NULL, NULL);
-    if (fd < 0) continue;
-    back = request(fd, asked, sizeof asked) && !strncmp(asked, "GET /callback?code=", 19) &&
-           asked[19] != '&' && strstr(asked, want) && strchr(asked, '\n') > strstr(asked, want);
+    if (fd < 0) return fault(13, "Its server couldn't take the way back", errno);
+    errno = 0;
+    if (!request(fd, asked, sizeof asked)) {
+      int why = errno;
+      close(fd);
+      empty++;
+      if (why && why != EAGAIN) return fault(13, "Its server couldn't read the way back", why);
+      continue;
+    }
+    back = !strncmp(asked, "GET /callback?code=", 19) && asked[19] != '&' && strstr(asked, want) &&
+           strchr(asked, '\n') > strstr(asked, want);
+    other += !back;
     const char *answer = back
         ? "HTTP/1.1 302 Found\r\nLocation: https://platform.claude.com/oauth/code/success?app=claude-code\r\n"
           "Content-Length: 0\r\nConnection: close\r\n\r\n"
         : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    if (write(fd, answer, strlen(answer)) < 0) back = 0;
+    if (write(fd, answer, strlen(answer)) < 0) return fault(13, "Its server couldn't answer the way back", errno);
     close(fd);
   }
   close(server);
-  if (!back) return 13;
+  if (!back) {
+    fprintf(stderr, "No way back came in a minute, past %d empty and %d other requests\n", empty, other);
+    return 13;
+  }
   /* Its token, from Claude's sign-in host through its proxy: here only that the proxy lets it. */
   const char *proxy = getenv("HTTPS_PROXY");
   const char *colon = proxy ? strrchr(proxy, ':') : NULL;
   int fd = colon ? reach("127.0.0.1", atoi(colon + 1)) : -1;
-  if (fd < 0) return 14;
+  if (fd < 0) return fault(14, "Its proxy wasn't reached", -fd > 0 ? -fd : 0);
   const char connect[] = "CONNECT platform.claude.com:443 HTTP/1.1\r\nHost: platform.claude.com:443\r\n\r\n";
   char answer[256] = "";
   struct pollfd wait = {.fd = fd, .events = POLLIN};
@@ -967,13 +988,14 @@ static int login(void) {
     answer[got > 0 ? got : 0] = 0;
   }
   close(fd);
-  if (!strstr(answer, " 200")) return 14;
+  if (!strstr(answer, " 200")) return fault(14, "Its proxy refused the token host", 0);
   char path[1024];
   credentials(path, sizeof path);
   fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
   const char kept[] = "{\"claudeAiOauth\":{\"accessToken\":\"made-up\",\"refreshToken\":\"made-up\","
                       "\"expiresAt\":0,\"scopes\":[\"user:inference\"]}}\n";
-  if (fd < 0 || write(fd, kept, sizeof kept - 1) != (ssize_t)(sizeof kept - 1)) return 15;
+  if (fd < 0 || write(fd, kept, sizeof kept - 1) != (ssize_t)(sizeof kept - 1))
+    return fault(15, "Its sign-in wasn't kept", errno);
   close(fd);
   return 0;
 }
@@ -1086,8 +1108,15 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
   expect '^browser: task agent claude sign-in started$' "Sign In didn't start claude's sign-in"
   expect_late '^browser: sign-in page [0-9]* in private window [0-9]*$' \
     "claude's sign-in in its box opened no page in a private window"
-  until_logged 'browser: task agent claude sign-in ended' 600 ||
-    fail "claude's sign-in from its box didn't end signed in: $(grep '^browser: task agent claude sign-in ' "$log" | tail -1)"
+  # The stand-in waits a minute for its way back, and the row under Sign In shows its fault.
+  for _ in $(seq 900); do
+    grep -q '^browser: task agent claude sign-in \(ended\|failed\|cancelled\)$' "$log" && break
+    sleep 0.1
+  done
+  grep -qx 'browser: task agent claude sign-in ended' "$log" || {
+    ../tools/window-screenshot.sh "$pid" "$out/sign-in-failed.png" || true
+    fail "claude's sign-in from its box didn't end signed in: $(grep '^browser: task agent claude sign-in ' "$log" | tail -1); its words are in sign-in-failed.png"
+  }
   line="browser: task agent claude is SignedIn at $home/.local/bin/claude"
   until_logged "$line" 300 ||
     fail "the stand-in claude wasn't found signed in: $(grep '^browser: task agent claude ' "$log" | tail -1)"
