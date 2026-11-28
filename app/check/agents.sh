@@ -1195,11 +1195,14 @@ PY
   send menu Settings…
   expect '^browser: settings shown ' "Settings… didn't show Settings for Sign Out"
   send clickkey $(drawn "toolbar Models")
-  # A press opens it, as the menu opens under the ⋯ and a driven click's release, before its next
-  # frame, would land outside it and close it.
-  click_in_sight "assistant button claude" press "task agent claude is SignedIn"
+  # Pressed, dragged to Sign Out… and let go there, which picks it as a menu does. The menu opens
+  # under the ⋯, at its bottom edge 13 down from its middle, and [menu] in tokens.toml puts its
+  # first row's middle 5 + 12 below that: 30 straight down. A driven click lets go before the
+  # menu's next frame, in the key window the menu has become, and it reads as a release outside it.
+  in_sight "assistant button claude" "task agent claude is SignedIn" ||
+    fail "Settings didn't draw claude's ⋯"
+  post dragkey $at ${at% *} $((${at#* } + 30))
   expect '^browser: menu shown Sign Out…$' "claude's ⋯ didn't offer Sign Out…"
-  post choose "Sign Out…"
   expect '^browser: alert shown Sign out of ' "Sign Out… didn't ask first"
   expect '^browser: modal shown Sign out of ' "Sign Out…'s ask didn't take the keyboard"
   grep '^browser: modal shown Sign out of ' "$log" | tail -1 | grep -qF '~/.claude/.credentials.json' ||
