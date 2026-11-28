@@ -3105,7 +3105,7 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
             dark: 0x4455_66ff,
         },
         efforts: &["brisk", "thorough"],
-        effort_default: Some("thorough"),
+        effort_defaults: &[("Glide 3", "thorough")],
     };
     let (shell, host, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
@@ -3162,20 +3162,43 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
     let said = |cx: &mut gpui::VisualTestContext| {
         view.read_with(cx, |view, _| view.effort_said().map(String::from))
     };
-    // Claude Code names no level it runs at when given none: nothing is checked before a pick.
+    // Claude on a model whose default isn't known: nothing is checked before a pick, and the
+    // checked row after one unpicks it.
     let claude = crate::agents::runner::Cli::Claude.caps();
-    show(Some((claude, None)), &shell, cx);
+    show(Some((claude, None, None)), &shell, cx);
     assert_eq!(said(cx).as_deref(), Some(crate::command_bar::EFFORT_NAME));
     let (menu, told) = open_and_choose(0, cx);
     assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "Max"]);
     assert_eq!(told, ["task task-1 PickEffort(Some(\"low\"))"]);
-    show(Some((claude, Some("high"))), &shell, cx);
+    show(Some((claude, None, Some("high"))), &shell, cx);
     assert_eq!(said(cx).as_deref(), Some("High"));
-    let (menu, _) = open_and_choose(0, cx);
+    let (menu, told) = open_and_choose(2, cx);
     assert_eq!(menu, ["Low", "Medium", "✓ High", "Extra high", "Max"]);
+    assert_eq!(
+        told,
+        ["task task-1 PickEffort(None)"],
+        "the checked row unpicks"
+    );
+    // Claude on Opus 5.5, whose documented default is medium: checked and named, and picking it
+    // again after another clears the level, the program's own running.
+    let medium = claude.effort_default("Opus 5.5");
+    show(Some((claude, medium, None)), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some("Medium"));
+    show(Some((claude, medium, Some("max"))), &shell, cx);
+    let (menu, told) = open_and_choose(1, cx);
+    assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "✓ Max"]);
+    assert_eq!(
+        told,
+        ["task task-1 PickEffort(None)"],
+        "its default row clears the pick"
+    );
     // A third provider that says its level: checked and named before a pick, and its row goes
     // on following it.
-    show(Some((&HERON, None)), &shell, cx);
+    show(
+        Some((&HERON, HERON.effort_default("Glide 3"), None)),
+        &shell,
+        cx,
+    );
     assert_eq!(
         said(cx).as_deref(),
         Some("Thorough"),
@@ -3188,7 +3211,7 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
         ["task task-1 PickEffort(None)"],
         "its own level is no pick"
     );
-    show(Some((&HERON, Some("brisk"))), &shell, cx);
+    show(Some((&HERON, Some("thorough"), Some("brisk"))), &shell, cx);
     assert_eq!(said(cx).as_deref(), Some("Brisk"));
     let (menu, told) = open_and_choose(0, cx);
     assert_eq!(menu, ["✓ Brisk", "Thorough"]);

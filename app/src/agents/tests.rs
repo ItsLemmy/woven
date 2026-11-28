@@ -7319,8 +7319,8 @@ mod tasks {
         let levels = Cli::Claude.caps();
         assert_eq!(
             effort(cx),
-            Some((levels, None)),
-            "Claude's levels, none picked"
+            Some((levels, None, None)),
+            "Claude's levels, none picked, its model unlisted so its default unknown"
         );
         let first = run(cx);
         // Read before the next message ends this run, which could be before its script wrote.
@@ -7328,7 +7328,7 @@ mod tasks {
         assert!(!args[0].contains("--effort"), "the first run: {}", args[0]);
         said(&agents, &agent, Out::Ended(None), cx);
         pick(Some("high"), cx);
-        assert_eq!(effort(cx), Some((levels, Some("high"))));
+        assert_eq!(effort(cx), Some((levels, None, Some("high"))));
         assert_eq!(run(cx), first, "a pick alone ends no run");
         agents.update(cx, |agents, cx| agents.reply(&agent, "Go on", cx));
         let second = run(cx);
@@ -7374,14 +7374,14 @@ mod tasks {
         pick(Some("turbo"), cx);
         assert_eq!(
             effort(cx),
-            Some((levels, Some("medium"))),
+            Some((levels, None, Some("medium"))),
             "a level Claude doesn't list"
         );
         pick(None, cx);
         assert_eq!(
             effort(cx),
-            Some((levels, None)),
-            "Default leaves it to the program"
+            Some((levels, None, None)),
+            "unpicked, it's left to the program"
         );
         agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
     }
@@ -12012,7 +12012,8 @@ mod tasks {
             assistant: "Heron",
             mark,
             efforts: &["brisk", "thorough"],
-            effort_default: Some("thorough"),
+            // Glide 3 by name, and the rest of the Wade family.
+            effort_defaults: &[("Glide 3", "thorough"), ("Wade", "brisk")],
         };
         let named = |list: &[(&str, &str)]| -> Vec<(String, String)> {
             (list.iter())
@@ -12056,22 +12057,72 @@ mod tasks {
         assert_eq!(crate::menu::described(&items), "Heron (checked)");
         assert_eq!(items[0].spoken.as_deref(), Some("Heron Labs Heron"));
         assert_eq!(model_name(&heron, &Models::default(), ""), "Heron");
-        // Its efforts are its own, as the effort menu lists them, with no Default row: its own
-        // level checked before a pick, whose row picks none, and named on the trigger.
+        // Its efforts are its own, as the effort menu lists them, with no Default row: its
+        // default model's own level checked before a pick, whose row picks none, and named on
+        // the trigger; each model's by its name, a family's by its first word.
         use crate::command_bar::{effort_choices, effort_words};
-        let (levels, items) = effort_choices(heron.efforts, heron.effort_default, None);
+        let default = heron.effort_default(&model_name(&heron, &models, ""));
+        assert_eq!(default, Some("thorough"));
+        assert_eq!(heron.effort_default("Wade 2"), Some("brisk"));
+        assert_eq!(heron.effort_default("Glide 2"), None, "not in its data");
+        let (levels, items) = effort_choices(heron.efforts, default, None);
         assert_eq!(levels, [Some("brisk"), None]);
         assert_eq!(crate::menu::described(&items), "Brisk, Thorough (checked)");
-        assert_eq!(
-            effort_words(heron.efforts, heron.effort_default, None),
-            "Thorough"
-        );
-        let (_, items) = effort_choices(heron.efforts, heron.effort_default, Some("brisk"));
+        assert_eq!(effort_words(heron.efforts, default, None), "Thorough");
+        let (levels, items) = effort_choices(heron.efforts, default, Some("brisk"));
         assert_eq!(crate::menu::described(&items), "Brisk (checked), Thorough");
         assert_eq!(
-            effort_words(heron.efforts, heron.effort_default, Some("brisk")),
-            "Brisk"
+            levels,
+            [Some("brisk"), None],
+            "its default row clears the pick"
         );
+        assert_eq!(effort_words(heron.efforts, default, Some("brisk")), "Brisk");
+    }
+
+    /// Claude's default level per model is step 5 of Claude Code's documented resolution order
+    /// (code.claude.com/docs/en/model-config), each row read by the name Claude's listing gives
+    /// the model it resolves to.
+    #[test]
+    fn claudes_default_effort_is_its_documented_one_by_model() {
+        use crate::agents::ready::claude_version_name;
+        let caps = Cli::Claude.caps();
+        let on = |resolved: &str| {
+            let name = claude_version_name(resolved).expect(resolved);
+            caps.effort_default(&name)
+        };
+        for medium in [
+            "claude-fable-5-2",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+        ] {
+            assert_eq!(on(medium), Some("medium"), "{medium}");
+        }
+        assert_eq!(on("claude-opus-4-7"), Some("xhigh"));
+        // The rest of the effort table: other Fable models, Opus 5, Sonnet 5, Opus 4.8, 4.6 and
+        // Sonnet 4.6.
+        for high in [
+            "claude-fable-5-1",
+            "claude-fable-5",
+            "claude-opus-5",
+            "claude-sonnet-5",
+            "claude-opus-4-8",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+        ] {
+            assert_eq!(on(high), Some("high"), "{high}");
+        }
+        // Not in the table: no effort, so no default.
+        for none in [
+            "claude-haiku-4-5",
+            "claude-sonnet-4-5-20250929",
+            "claude-opus-4-1",
+        ] {
+            assert_eq!(on(none), None, "{none}");
+        }
+        // A name with no version, as one Claude gives where its id has another shape, has none.
+        assert_eq!(caps.effort_default("Fable"), None);
+        assert_eq!(caps.effort_default("Opus"), None);
     }
 
     /// The model menu opens at once from the lists last kept, with no look waited on. Its opening
