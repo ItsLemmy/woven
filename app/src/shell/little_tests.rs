@@ -1122,5 +1122,8 @@ fn the_bar_opens_a_third_of_the_way_down_across_the_window(cx: &mut TestAppConte
         "its top is {:?}, not a third of 640",
         bar.top()
     );
-    assert!((640. * LITTLE_DOWN - 640. / 3.).abs() < 0.01, "the token isn't a third");
+    assert!(
+        (640. * LITTLE_DOWN - 640. / 3.).abs() < 0.01,
+        "the token isn't a third"
+    );
 }
