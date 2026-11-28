@@ -32,7 +32,7 @@ use gpui::{
 use unicode_segmentation::*;
 
 mod lines;
-mod words;
+pub(crate) mod words;
 
 use lines::Lines;
 
