@@ -6,10 +6,10 @@
 //! Settings' outside switch, on as what it added lands.
 //!
 //! Under the cards, one door and one result: a cord from each card to a knot, and from the knot to
-//! a sidebar card as the sidebar draws a thread's. As a button finishes, at the first frame the
-//! window shows, its plate types in, its cord draws to the knot, a bead runs on through it and
-//! down, and the card arrives; undone in Settings, the cord falls back and, with both undone, the
-//! card goes back to its outline.
+//! the sidebar's line for an outside app's session, drawn by the sidebar's own code on a patch of
+//! its glass. As a button finishes, at the first frame the window shows, its plate types in, its
+//! cord draws to the knot, a bead runs on through it and down, and the line arrives; undone in
+//! Settings, the cord falls back and, with both undone, the line goes back to faint.
 
 use std::time::Instant;
 
@@ -20,8 +20,11 @@ use gpui::{
 
 use super::card::{self, Inks};
 use super::{Shell, Step, Switch, arrive, cubic_bezier, lerp, opt_in_frame};
+use crate::agents::task::{Card, Dot, Wait, Word};
 use crate::agents::{Agents, Client, cli, named};
 use crate::settings_rows::named_button;
+use crate::shell::PLATE_INSET;
+use crate::shell::task_cards::Form;
 use crate::tokens::shell::onboarding::card as t;
 use crate::tokens::shell::task_card as thread;
 
@@ -674,7 +677,8 @@ impl Shell {
         let motion = onboarding.ways.clone();
         let since = |from: Instant| onboarding.secs_since(from);
         let [cord_width, knot_size, knot_y] = t::WAYS_CORD;
-        let [card_width, card_height, card_y, line_gap] = t::WAYS_CARD;
+        let card_width = crate::tokens::shell::SIDEBAR_WIDTH;
+        let [card_height, card_y, line_gap] = t::WAYS_CARD;
         // Everything under the cards moves down with them as they grow.
         let down = bottom - (t::WAYS[0] + t::WAYS[2]);
         let (knot_y, card_y) = (knot_y + down, card_y + down);
@@ -707,25 +711,24 @@ impl Shell {
             true => 1.,
             false => t::WAY_OFF,
         };
-        // The card: how far it has come, how high it still is, and whether it has finished.
-        let (shown, rise, finished, working) = match motion.card {
-            Arrival::Outline => (0., 0., false, false),
+        // The line: how far it has come, how high it still is, and whether it has finished.
+        let (shown, rise, finished) = match motion.card {
+            Arrival::Outline => (0., 0., false),
             Arrival::Coming(from) => {
                 let at = since(from) - times.travel();
                 let [fade, height, moving] = t::WAYS_ARRIVE;
                 match (at >= 0., still) {
-                    (false, _) => (0., 0., false, false),
-                    (true, true) => ((at / t::WAYS_STILL_FADE).min(1.), 0., false, true),
+                    (false, _) => (0., 0., false),
+                    (true, true) => ((at / t::WAYS_STILL_FADE).min(1.), 0., false),
                     (true, false) => (
                         (at / fade).min(1.),
                         height * (1. - arrive(at / moving)),
                         false,
-                        true,
                     ),
                 }
             }
-            Arrival::Here => (1., 0., true, false),
-            Arrival::Going(from) => (1. - (since(from) / t::WAYS_FALL).min(1.), 0., false, false),
+            Arrival::Here => (1., 0., true),
+            Arrival::Going(from) => (1. - (since(from) / t::WAYS_FALL).min(1.), 0., false),
         };
         // The drop to the card is lit as the bead passes and while the card is here.
         let bead = (cords.iter()).find_map(|(_, _, run)| *run);
@@ -787,7 +790,7 @@ impl Shell {
                 .children(self.place(Step::OtherApps, "bead"))
         });
         let name = first.map_or_else(SharedString::default, |first| named(&[first]).into());
-        let thread_card = self.ways_thread_card(name, (shown, finished, working), inks, cx);
+        let thread_card = self.ways_line(name, shown, finished);
         div()
             .absolute()
             .inset_0()
@@ -821,78 +824,40 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The sidebar card under the knot, `shown` of the way from its outline: a thread's card as the
-    /// sidebar draws one, with its tokens, a ring and the program's `name`, then its live line
-    /// while `working`, or a check and its finished line once `finished`.
-    fn ways_thread_card(
-        &self,
-        name: SharedString,
-        (shown, finished, working): (f32, bool, bool),
-        inks: Inks,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let still = crate::motion::still(cx);
-        let off = t::WAYS_CORD_OFF;
-        let ink = lerp(off, 1., shown);
-        let glyph = match (finished, working) {
-            (true, _) => svg()
-                .path("icons/check.svg")
-                .flex_none()
-                .size(px(thread::GLYPH))
-                .text_color(inks.text(1.))
-                .into_any_element(),
-            (false, true) => ring("ways-card-ring", inks.text(1.), still),
-            (false, false) => svg()
-                .path("icons/working.svg")
-                .flex_none()
-                .size(px(thread::GLYPH))
-                .text_color(inks.text(1.))
-                .into_any_element(),
+    /// The sidebar's line under the knot, `shown` of the way from faint: the line the sidebar draws
+    /// for an outside app's session, by the sidebar's own code and tokens, with the program's
+    /// `name` its title, at work until `finished` and then done and not yet seen. It lies on a
+    /// patch of the sidebar's glass as wide as the sidebar, as it will once that app connects.
+    fn ways_line(&self, name: SharedString, shown: f32, finished: bool) -> gpui::Div {
+        let (dot, form) = match finished {
+            true => (Dot::Done, Form::Unseen),
+            false => (Dot::Working, Form::Working),
         };
-        let line = match (finished, working) {
-            (true, _) => Some(FINISHED),
-            (false, true) => Some(READING),
-            (false, false) => None,
-        };
-        let text_2 = match inks.light {
-            true => thread::TEXT_2_LIGHT,
-            false => thread::TEXT_2,
-        };
+        // Each layer its own corners, as a parent's don't clip what it holds.
+        let layer = || div().absolute().inset_0().rounded(px(t::PLANE_RADIUS));
+        let grain = (self.space_theme(self.space))
+            .filter(|theme| theme.grain > 0.)
+            .map(|theme| super::super::themes::texture_layer(theme.texture, theme.grain_opacity()));
+        let line = div()
+            .relative()
+            .w_full()
+            .h(px(thread::LINE))
+            .opacity(lerp(t::WAYS_CORD_OFF, 1., shown))
+            .child(self.card_line(&sample(name, dot), form, false))
+            .children(self.place(Step::OtherApps, "ways-card"));
         div()
+            .relative()
             .size_full()
-            .opacity(ink)
-            .rounded(px(thread::RADIUS))
-            .bg(inks.text(thread::FILL))
-            .border(px(thread::OUTLINE_WIDTH))
-            .border_color(inks.text(thread::OUTLINE))
-            .p(px(thread::PADDING))
-            .flex()
-            .flex_col()
-            .gap(px(thread::GAP))
+            .overflow_hidden()
+            .children((self.glass_ground(&self.palette).into_iter()).map(|fill| layer().bg(fill)))
+            .children(grain.map(|grain| layer().overflow_hidden().child(grain)))
             .child(
-                div()
-                    .h(px(thread::TITLE_LINE))
+                layer()
+                    .px(px(PLATE_INSET))
                     .flex()
                     .items_center()
-                    .gap(px(thread::GLYPH_GAP))
-                    .child(glyph)
-                    .child(
-                        div()
-                            .text_size(px(crate::tokens::text::BODY))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(inks.text(1.))
-                            .child(name),
-                    ),
+                    .child(line),
             )
-            .children(line.map(|line| {
-                div()
-                    .pl(px(thread::GLYPH + thread::GLYPH_GAP))
-                    .h(px(thread::LIVE_LINE))
-                    .text_size(px(crate::tokens::text::SMALL))
-                    .text_color(inks.text(text_2))
-                    .child(line)
-            }))
-            .children(self.place(Step::OtherApps, "ways-card"))
     }
 
     /// The command's line was copied: Copy Line reads Copied for a moment.
@@ -919,9 +884,38 @@ impl Shell {
 
 /// The line under the sidebar card, which never changes.
 pub(super) const APPEARS: &str = "An app appears in your sidebar when it connects.";
-/// The card's live line while it arrives, and its finished one: made up, as the plate's line is.
-const READING: &str = "Reading Island Ferries";
-const FINISHED: &str = "Island Ferries · €14 · 08:40";
+/// The made-up session the step's line shows: an outside app's, called by its program's `name`,
+/// in state `dot`.
+fn sample(name: SharedString, dot: Dot) -> Card {
+    Card {
+        agent: "first-run-sample".into(),
+        home: 0,
+        space: 0,
+        name: name.clone(),
+        replies: false,
+        title: name,
+        status: SharedString::default(),
+        steps: Vec::new(),
+        last_tab: None,
+        line: None,
+        ended_at: None,
+        asks: false,
+        dot,
+        wait: Wait::default(),
+        word: match dot {
+            Dot::Done => Word::Done,
+            _ => Word::Working,
+        },
+        pages: Vec::new(),
+        kept_picture: None,
+        tier: Default::default(),
+        question: None,
+        open: Vec::new(),
+        page_steps: Vec::new(),
+        retry: false,
+        fix: None,
+    }
+}
 
 /// DRAW, the curve a cord drawing takes.
 fn drawing(x: f32) -> f32 {
@@ -979,7 +973,7 @@ fn cord_share(from: (f32, f32), knot: (f32, f32)) -> f32 {
         length += ((next.0 - last.0).powi(2) + (next.1 - last.1).powi(2)).sqrt();
         last = next;
     }
-    let [_, _, card_y, _] = t::WAYS_CARD;
+    let [_, card_y, _] = t::WAYS_CARD;
     let [_, knot_size, knot_y] = t::WAYS_CORD;
     let drop = (card_y - knot_y - knot_size / 2.).max(1.);
     length / (length + drop)
