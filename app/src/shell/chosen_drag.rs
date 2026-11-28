@@ -63,7 +63,6 @@ impl Shell {
             self.putting_back = true;
             return;
         }
-        // check.sh waits for this line.
         log!(
             "browser: dragged {held} with {} chosen to {} {gap}",
             rows.len() - 1,
