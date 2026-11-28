@@ -45,6 +45,7 @@ use crate::agents::task::{
 };
 use crate::agents::tier::Tier;
 use crate::command_bar::choices;
+use crate::model_menu::ModelPick;
 use crate::palette::{Ground, STATE_HOVERED, STATE_PRESSED, Tone};
 use crate::selectable::Selection;
 use crate::text_input::TextInput;
@@ -1113,9 +1114,9 @@ impl TalkView {
         shell.read(cx).watched_task_page().map(|(_, tab)| tab)
     }
 
-    /// The model trigger's menu, the bar's own, hanging under it: the thread's assistant's models
-    /// alone, the one it runs on checked. Only the user's pick here changes it, from the next
-    /// message.
+    /// The model trigger's menu, the bar's own, hanging under it: each assistant and account
+    /// ready to take the thread, the model it runs on checked. Only the user's pick here changes
+    /// it, from the next message.
     fn model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(trigger), Some(menu)) = (
             self.model_drawn.get(),
@@ -1135,7 +1136,9 @@ impl TalkView {
         let view = cx.entity().downgrade();
         let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
             let action = (closed.chosen()).and_then(|item| match ids.get(item) {
-                Some(Some(id)) => Some(TaskAction::PickModel(id.clone())),
+                Some(ModelPick::Model(on, id)) => {
+                    Some(TaskAction::PickModel(on.clone(), id.clone()))
+                }
                 _ => None,
             });
             let closed = |view: &mut Self, cx: &mut Context<Self>| {

@@ -81,6 +81,46 @@ pub fn account_agents(accounts: &[crate::agents::turns::run::Account]) -> Vec<Ta
     accounts.iter().map(agent).collect()
 }
 
+/// What the composer and Settings' `A new thread starts with` offer: the assistants signed in, the
+/// default first, then each account's models in ilo's own loop, under its own name, and those
+/// installed but not signed in.
+pub fn offered(agents: &crate::agents::Agents) -> TaskAgents {
+    let listed = (agents.ask_agents().into_iter()).map(|agent| TaskAgent {
+        id: agent.cli.id().into(),
+        name: agent.cli.name().into(),
+        model: agents.task_model_name(agent.cli),
+        model_id: agents.task_model(agent.cli).to_string(),
+        default_id: agents.task_default_id(agent.cli).map(str::to_string),
+        models: agents.task_models(agent.cli),
+        efforts: vec![(String::new(), agent.cli.caps().efforts.to_vec())],
+        resets: agent.resets,
+    });
+    let accounts = account_agents(agents.loop_accounts());
+    let signed_out = (agents.signed_out_agents().into_iter())
+        .map(|cli| (cli.id().into(), cli.name().into()))
+        .collect();
+    TaskAgents {
+        agents: listed.chain(accounts).collect(),
+        known: agents.task_agents_known(),
+        signed_out,
+    }
+}
+
+/// A going thread's model menu (#4465): every assistant and account ready to take it, as the
+/// composer's menu has them, the model it runs on (`on`, by its assistant's or account's id and
+/// the model's) checked. Its next message runs on the pick, with the conversation so far; one not
+/// signed in isn't offered, and there's no way to Settings from it.
+pub fn thread_choices(
+    agents: &TaskAgents,
+    on: &(SharedString, String),
+) -> (Vec<MenuEntry>, Vec<ModelPick>) {
+    let ready = TaskAgents {
+        signed_out: Vec::new(),
+        ..agents.clone()
+    };
+    model_choices(&ready, Some(on), false)
+}
+
 /// The mark before the model trigger's words: the maker's of `agent`'s models, as the menu's rows
 /// have it (#4394), none for an agent that isn't one of the assistants.
 pub fn mark(agent: &TaskAgent) -> Option<MakerMark> {

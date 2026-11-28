@@ -94,12 +94,21 @@ impl Agents {
             .detach();
             return true;
         }
-        if self.kept_root().is_some() && self.tasks.kept.of(agent).is_none() {
-            let road = super::Road::Loop {
-                account: account.into(),
-                model: model.into(),
-            };
-            self.kept_started(agent, road, &kept::Keep::New(kept::Id::new()));
+        let road = super::Road::Loop {
+            account: account.into(),
+            model: model.into(),
+        };
+        let other_road = (self.tasks.kept.of(agent)).map(|record| record.road != road);
+        match (self.kept_root(), other_road) {
+            (Some(_), None) => self.kept_started(agent, road, &kept::Keep::New(kept::Id::new())),
+            // Moved here from another road: its record comes back on this one after a quit.
+            (Some(root), Some(true)) => {
+                if let Some(record) = self.tasks.kept.of_mut(agent) {
+                    record.road = road;
+                }
+                self.tasks.kept.write(&root);
+            }
+            _ => {}
         }
         let Some(task) = self.task(agent) else {
             return false;
@@ -112,8 +121,9 @@ impl Agents {
         );
         let effort = task.effort.clone();
         let history = task.transcript.clone().unwrap_or_default();
-        let keeps = self.tasks.kept.of(agent).is_some();
-        let kept = (history, keeps);
+        // Each turn's end hands it on, for a run started again or on another model; only a kept
+        // thread's card writes it to a file (`kept_transcript`).
+        let kept = (history, true);
         match self.start_looped(
             agent,
             (account, model),

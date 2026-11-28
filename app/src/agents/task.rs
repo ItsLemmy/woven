@@ -26,6 +26,7 @@ use super::runner::{self, Cli, Failure, Launch, Out, Process};
 use super::sign_in::Offer;
 use super::tier::{self, StartedWith, Stop, Tier, Why};
 use super::{Agents, Client, Question, ToolResult, notes, page, site, tools};
+use crate::model_menu::ModelPick;
 use crate::shell::{MakerMark, MenuEntry};
 
 pub(super) mod boxed;
@@ -34,6 +35,7 @@ mod log_of;
 mod looped;
 mod pick_up;
 pub(super) mod revoke;
+pub(super) mod switched;
 pub use revoke::FolderInUse;
 
 /// The answers an ask shows as buttons on the card, at most, and how long each may be.
@@ -643,6 +645,9 @@ pub struct Task {
     /// A thread in ilo's own loop's conversation as its last turn ended (`Out::Kept`), which a
     /// run started again goes on from: in memory alone in a private window.
     pub(super) transcript: Option<Vec<super::model::Item>>,
+    /// What its run is on, where the user moved the thread to another model, assistant or account
+    /// since (`pick_model`): the next message ends that run and starts one on the new road.
+    pub(super) switched: Option<Road>,
     /// The user's tabs its last your_tabs listed, by their numbers there less one, which
     /// open_your_tab reads (#4403). Kept in memory only, and dropped as it ends.
     pub(super) seen_tabs: Vec<u64>,
@@ -997,9 +1002,10 @@ pub enum TaskAction {
     /// pointer, so no guard holds it, and on a task that has ended it's the level its next reply
     /// starts at.
     PickTier(Tier),
-    /// The model the user picked in a going thread's model menu, by id, empty for its program's
-    /// own default: it holds from the next message, where the program takes one.
-    PickModel(String),
+    /// The model the user picked in a going thread's model menu, by its assistant's or account's
+    /// id and the model's, empty for its own default: it holds from the next message, which runs
+    /// on it with the conversation so far (#4465).
+    PickModel(SharedString, String),
     /// The effort level the user picked in a thread's effort menu, None for its program's own:
     /// it holds from the next message, as the composer's does for a thread's start.
     PickEffort(Option<String>),
@@ -1504,7 +1510,7 @@ impl Agents {
             TaskAction::PagesBack => self.pages_back(agent, cx),
             TaskAction::NotNow(key) => self.not_now(agent, key, cx),
             TaskAction::RevokeFolder => self.revoke_folder(agent, cx),
-            TaskAction::PickModel(id) => self.pick_model(agent, &id, cx),
+            TaskAction::PickModel(on, id) => self.pick_model(agent, &on, &id, cx),
             TaskAction::PickEffort(level) => self.pick_effort(agent, level.as_deref(), cx),
             TaskAction::SendQueued(at) => self.send_queued(agent, at, cx),
             TaskAction::RemoveQueued(at) => self.remove_queued(agent, at, cx),
@@ -1682,7 +1688,8 @@ impl Agents {
 
     /// What a thread's model trigger reads (`TaskCard::model`): on a program, its listing's name
     /// for the model; in the loop, the name its account lists, with no maker's mark, as no
-    /// account names one yet.
+    /// account names one yet. Each opens the thread's model menu, to move it to another model,
+    /// assistant or account (#4465).
     fn task_model_chip(
         &self,
         task: &Task,
@@ -1694,14 +1701,9 @@ impl Agents {
                     true => model_name(cli.caps(), &self.task_listing(cli), "").into(),
                     false => task.model.clone(),
                 };
-                Some((
-                    Some(cli.caps().mark),
-                    word.clone(),
-                    word,
-                    cli.switches_model(),
-                ))
+                Some((Some(cli.caps().mark), word.clone(), word, true))
             }
-            Road::Loop { .. } => Some((None, task.model.clone(), task.model.clone(), false)),
+            Road::Loop { .. } => Some((None, task.model.clone(), task.model.clone(), true)),
         }
     }
 
@@ -2161,43 +2163,119 @@ impl Agents {
         Some(model).filter(|model| !model.is_empty())
     }
 
-    /// A going thread's model menu, where its program takes another model for its next message:
-    /// its assistant's own group alone, from the list Settings' Model row is built from, the
-    /// model it runs on checked. None where it can't change.
-    pub fn thread_model_menu(&self, agent: &str) -> Option<(Vec<ModelRow>, Vec<MenuEntry>)> {
-        let task = self.task(agent)?;
-        let cli = task.cli().filter(|cli| cli.switches_model())?;
-        let chosen = (task.model_id.clone()).unwrap_or_else(|| self.task_model(cli).to_string());
-        Some(model_rows(&chosen, cli.caps(), &self.task_listing(cli), 0))
+    /// A going thread's model menu (#4465): every assistant and account ready to take it, the
+    /// model it runs on checked (`model_menu::thread_choices`). None for an outside agent's
+    /// session, which runs on its own client.
+    pub fn thread_model_menu(&self, agent: &str) -> Option<(Vec<ModelPick>, Vec<MenuEntry>)> {
+        let task = self.task(agent).filter(|task| task.session.is_none())?;
+        let on: (SharedString, String) = match task.road.as_ref()? {
+            Road::Program(cli) => {
+                let chosen = task.model_id.clone();
+                (
+                    cli.id().into(),
+                    chosen.unwrap_or_else(|| self.task_model(*cli).into()),
+                )
+            }
+            Road::Loop { account, model } => (account.clone().into(), model.clone()),
+        };
+        let offered = crate::model_menu::offered(self);
+        let (items, picks) = crate::model_menu::thread_choices(&offered, &on);
+        Some((picks, items))
     }
 
-    /// The user's pick in a going thread's model menu: only a model of the list it was built
-    /// from, on a thread whose program takes it, from its next message.
-    fn pick_model(&mut self, agent: &str, id: &str, cx: &mut Context<Self>) {
-        let Some(cli) =
-            (self.task(agent)).and_then(|task| task.cli().filter(|cli| cli.switches_model()))
-        else {
+    /// The user's pick in a going thread's model menu: a model its assistant or account lists,
+    /// empty for its own default, from its next message. A program that takes another model
+    /// mid-run is told now; any other change ends the run between turns, and the next message
+    /// starts one on the pick, handed the conversation so far (switched.rs).
+    fn pick_model(&mut self, agent: &str, on: &str, id: &str, cx: &mut Context<Self>) {
+        let Some(road) = self.task(agent).and_then(|task| task.road.clone()) else {
             return;
         };
-        let listing = self.task_listing(cli);
-        let (name, run_on) = match id.is_empty() {
-            // Its own default, which a turn names by the model it is, where the program said.
-            true => (String::new(), listing.default_id.clone()),
-            false => {
-                match (listing.listed.iter().chain(&listing.more)).find(|(each, _)| each == id) {
-                    Some((id, name)) => (name.clone(), Some(id.clone())),
-                    None => return,
+        let (to, name, run_on) = match Cli::from_id(on) {
+            Some(cli) => {
+                if !self.ask_agents().iter().any(|agent| agent.cli == cli) {
+                    return;
+                }
+                let listing = self.task_listing(cli);
+                match id.is_empty() {
+                    // Its own default, which a turn names by the model it is, where it said.
+                    true => (
+                        Road::Program(cli),
+                        String::new(),
+                        listing.default_id.clone(),
+                    ),
+                    false => match (listing.listed.iter().chain(&listing.more))
+                        .find(|(each, _)| each == id)
+                    {
+                        Some((id, name)) => (Road::Program(cli), name.clone(), Some(id.clone())),
+                        None => return,
+                    },
                 }
             }
+            None => {
+                let Some(to) = self.loop_road(on, Some(id)) else {
+                    return;
+                };
+                let Road::Loop { account, model } = &to else {
+                    return;
+                };
+                let Some(listed) = self.loop_model(account, model) else {
+                    return;
+                };
+                let name = listed.name.clone();
+                (to, name, None)
+            }
         };
+        let said: SharedString = match name.is_empty() {
+            true => match &to {
+                Road::Program(cli) => model_name(cli.caps(), &self.task_listing(*cli), "").into(),
+                Road::Loop { .. } => name.clone().into(),
+            },
+            false => name.clone().into(),
+        };
+        // The model a program runs on, by id, its default's where none is picked.
+        let program_model = |cli: Cli, id: &str| match id.is_empty() {
+            true => self.task_listing(cli).default_id,
+            false => Some(id.to_string()),
+        };
+        let unchanged = match &to {
+            Road::Program(cli) => {
+                let now = (self.task(agent).and_then(|task| task.model_id.clone()))
+                    .unwrap_or_else(|| self.task_model(*cli).to_string());
+                to == road && program_model(*cli, &now) == program_model(*cli, id)
+            }
+            Road::Loop { .. } => to == road,
+        };
+        if unchanged {
+            return;
+        }
         let Some(task) = self.task_mut(agent) else {
             return;
         };
+        // Only a program that takes another model mid-run keeps its run.
+        let keeps_run = to == road && road.cli().is_some_and(Cli::switches_model);
         task.model_id = Some(id.to_string());
         task.model = name.into();
-        if let (Some(process), Some(run_on)) = (task.process.as_mut(), run_on) {
-            process.set_model(&run_on);
+        if keeps_run {
+            if let (Some(process), Some(run_on)) = (task.process.as_mut(), run_on) {
+                process.set_model(&run_on);
+            }
+        } else {
+            task.switched.get_or_insert(road.clone());
+            task.road = Some(to.clone());
         }
+        // A level the new model doesn't take is dropped, as the effort menu would offer none.
+        let takes = |level: &str| match &to {
+            Road::Program(cli) => cli.efforts().contains(&level),
+            Road::Loop { account, model } => (self.loop_model(account, model))
+                .is_some_and(|listed| listed.caps.efforts.iter().any(|each| each == level)),
+        };
+        let dropped = (self.task(agent).and_then(|task| task.effort.as_deref()))
+            .is_some_and(|level| !takes(level));
+        if dropped && let Some(task) = self.task_mut(agent) {
+            task.effort = None;
+        }
+        self.place_in(agent, super::lines::Happened::Switched { model: said });
         log!("browser: task {agent} model picked");
         cx.notify();
     }
@@ -2419,6 +2497,7 @@ impl Agents {
             queued: Vec::new(),
             steered: 0,
             transcript: None,
+            switched: None,
         };
         self.tasks.tasks.push(task);
         self.tokens_changed();
@@ -2817,6 +2896,9 @@ impl Agents {
                         task.ran_boxed.push((process.run(), process.place()));
                     }
                     task.process = Some(runner::Running::Program(process));
+                    // Its program holds the conversation from now: what the loop held before a
+                    // switch went in its first message.
+                    task.transcript = None;
                 }
                 self.kept_started(agent, cli.into(), &keep);
                 true
@@ -2890,8 +2972,14 @@ impl Agents {
             return log!("browser: task {agent} is boxed in");
         }
         // Its conversation, for its card, which is no answer either (looped.rs).
+        // Only the run under way's: one a switch or a new level ended has nothing more to keep.
         if let Out::Kept(items) = out {
-            return self.kept_transcript(&agent, items, cx);
+            let under_way = (self.task(&agent).and_then(|task| task.process.as_ref()))
+                .is_some_and(|process| process.run() == run);
+            if under_way {
+                self.kept_transcript(&agent, items, cx);
+            }
+            return;
         }
         // Whatever it said, it answered; a strand of it still unheard keeps its watch.
         if let Some(task) = self.task_mut(&agent) {
@@ -3158,15 +3246,19 @@ impl Agents {
         }
         // A reply to a task that has ended takes it up, if its conversation is kept (#4105).
         self.pick_up(agent, cx);
-        let resumes = self.resumes(agent);
         // A run holds the effort it started at: one picked since ends it between turns, so this
         // message starts the next at the new level, going on as a run that went would. A message
         // that waited for the turn to end goes so too, and one steered in ends the run under way.
-        let other_effort = (self.task(agent))
-            .is_some_and(|task| task.state != State::Working && task.effort_outgrown());
+        // So does a switch to another model, assistant or account, whose run then goes on with
+        // the conversation so far (switched.rs).
+        let other_effort = (self.task(agent)).is_some_and(|task| {
+            task.state != State::Working && (task.effort_outgrown() || task.switched.is_some())
+        });
         if other_effort {
             self.end_outgrown_run(agent, cx);
+            self.take_switch(agent);
         }
+        let resumes = self.resumes(agent);
         let Some(task) = self.task_mut(agent) else {
             return;
         };
@@ -3190,9 +3282,9 @@ impl Agents {
         if !matches!(sent, Some(Ok(()))) {
             // Gone, or never started: a new run, which goes on with the conversation its assistant
             // kept, or is given the conversation so far.
-            let first = match resumes {
-                true => text.to_string(),
-                false => conversation(task),
+            let first = match (resumes, self.task(agent)) {
+                (false, Some(task)) => self.first_again(task, text),
+                _ => text.to_string(),
             };
             self.launch(agent, &first, cx);
         }
@@ -3215,8 +3307,10 @@ impl Agents {
     /// another effort is picked it ends the run under way instead, which holds the old one, and
     /// starts the next at the new level, as a reply between turns does.
     fn steer(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
-        if self.task(agent).is_some_and(Task::effort_outgrown) {
+        let outgrown = |task: &Task| task.effort_outgrown() || task.switched.is_some();
+        if self.task(agent).is_some_and(outgrown) {
             self.end_outgrown_run(agent, cx);
+            self.take_switch(agent);
         }
         let resumes = self.resumes(agent);
         let Some(task) = self.task_mut(agent) else {
@@ -3239,9 +3333,9 @@ impl Agents {
             // Gone, or ended for its effort: a new run, which goes on with the conversation its
             // assistant kept, or is given the conversation with this in it, as a reply's is.
             _ => {
-                let first = match resumes {
-                    true => text,
-                    false => conversation(task),
+                let first = match (resumes, self.task(agent)) {
+                    (false, Some(task)) => self.first_again(task, &text),
+                    _ => text,
                 };
                 self.launch(agent, &first, cx);
             }
@@ -4300,6 +4394,7 @@ impl Agents {
             queued: Vec::new(),
             steered: 0,
             transcript: None,
+            switched: None,
         });
         cx.notify();
         Some(key)

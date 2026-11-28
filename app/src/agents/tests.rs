@@ -3762,7 +3762,7 @@ fn only_the_model_menus_click_picks_a_threads_model() {
     made.sort();
     assert_eq!(made.len(), 2, "{made:#?}");
     assert!(
-        made[0].starts_with("agents/task.rs: TaskAction::PickModel(id) =>"),
+        made[0].starts_with("agents/task.rs: TaskAction::PickModel(on, id) =>"),
         "{made:#?}"
     );
     assert!(made[1].starts_with("shell/conversation.rs: "), "{made:#?}");
@@ -11945,11 +11945,14 @@ mod tasks {
         );
     }
 
-    /// A going thread's model opens its assistant's group alone where its program takes another
-    /// model for the next message, Codex's; Claude's keeps the one it started on, with no menu. A
-    /// pick holds only a model of the list the menu was built from, and is the next run's too.
+    /// A going thread's model opens every ready assistant's group (#4465), the model it runs on
+    /// checked. Codex takes another of its models in the run under way; a pick of another
+    /// assistant's moves the thread there from its next message. A pick holds only a model of the
+    /// list the menu was built from, and is the next run's too.
     #[gpui::test]
-    fn a_going_codex_thread_takes_another_model_and_claudes_keeps_its_own(cx: &mut TestAppContext) {
+    fn a_going_threads_model_offers_each_ready_assistant_and_codex_takes_another_model(
+        cx: &mut TestAppContext,
+    ) {
         use crate::agents::ready::Models;
         let (agents, _) = ready(None, cx);
         agents.update(cx, |agents, _| {
@@ -11985,14 +11988,23 @@ mod tasks {
                 agents.conversation(agent, cx).unwrap().model
             })
         };
+        let groups = |codex_models: &str, claude_checked: bool| {
+            let claude = crate::agents::provider::caps("claude").unwrap().assistant;
+            let checked = if claude_checked { " (checked)" } else { "" };
+            format!(
+                "{} (header), {claude}{checked}, {} (header), {codex_models}",
+                Cli::Claude.account_name(),
+                Cli::Codex.account_name()
+            )
+        };
+        assert!(
+            model(&claude, cx).unwrap().3,
+            "Claude's model opens its menu"
+        );
         assert_eq!(
             menu(&claude, cx),
-            None,
-            "Claude's program can't take another model"
-        );
-        assert!(
-            !model(&claude, cx).unwrap().3,
-            "Claude's model opens nothing"
+            Some(groups("GPT A, GPT B", true)),
+            "every ready assistant, Claude's own checked"
         );
         assert!(model(&codex, cx).unwrap().3, "Codex's model opens its menu");
         assert_eq!(
@@ -12000,31 +12012,44 @@ mod tasks {
             "GPT A",
             "a default says its own model, never Default (Z54b)"
         );
-        assert_eq!(menu(&codex, cx).as_deref(), Some("GPT A (checked), GPT B"));
+        assert_eq!(
+            menu(&codex, cx),
+            Some(groups("GPT A (checked), GPT B", false))
+        );
 
-        let pick = |agent: &str, id: &str, cx: &mut TestAppContext| {
+        let pick = |agent: &str, on: Cli, id: &str, cx: &mut TestAppContext| {
             agents.update(cx, |agents, cx| {
-                agents.task_action(agent, TaskAction::PickModel(id.into()), cx)
+                let on = on.id().into();
+                agents.task_action(agent, TaskAction::PickModel(on, id.into()), cx)
             });
         };
-        pick(&codex, "gpt-b", cx);
+        pick(&codex, Cli::Codex, "gpt-b", cx);
         assert_eq!(model(&codex, cx).unwrap().1, "GPT B");
         assert_eq!(
             model(&codex, cx).unwrap().2,
             "GPT B",
             "the model's own word"
         );
-        assert_eq!(menu(&codex, cx).as_deref(), Some("GPT A, GPT B (checked)"));
+        assert_eq!(
+            menu(&codex, cx),
+            Some(groups("GPT A, GPT B (checked)", false))
+        );
         let next_run = |agent: &str, cli, cx: &mut TestAppContext| {
             agents.read_with(cx, |agents, _| agents.launch_model(agent, cli))
         };
         assert_eq!(next_run(&codex, Cli::Codex, cx).as_deref(), Some("gpt-b"));
-        // A model the list doesn't have changes nothing, nor does a pick on Claude's thread.
-        pick(&codex, "gpt-z", cx);
+        // A model the list doesn't have changes nothing.
+        pick(&codex, Cli::Codex, "gpt-z", cx);
         assert_eq!(model(&codex, cx).unwrap().1, "GPT B");
         let before = model(&claude, cx);
-        pick(&claude, "gpt-b", cx);
+        pick(&claude, Cli::Codex, "gpt-z", cx);
         assert_eq!(model(&claude, cx), before);
+        // One of Codex's on Claude's thread moves it to Codex, from its next message.
+        pick(&claude, Cli::Codex, "gpt-b", cx);
+        let road = agents.read_with(cx, |agents, _| agents.task(&claude).unwrap().road.clone());
+        assert_eq!(road, Some(Cli::Codex.into()));
+        assert_eq!(model(&claude, cx).unwrap().1, "GPT B");
+        assert_eq!(next_run(&claude, Cli::Codex, cx).as_deref(), Some("gpt-b"));
     }
 
     /// Claude has listed its models, as its answer to initialize names them: Opus its default.
@@ -15948,6 +15973,7 @@ mod sensitive;
 mod sign_ins;
 #[cfg(unix)]
 mod strands;
+mod switched;
 mod switches;
 mod uploads;
 mod went_to;

@@ -353,26 +353,7 @@ impl command_bar::Host for Bar {
 /// What the composer and Settings' `A new thread starts with` offer: the assistants signed in, the
 /// default first, and those installed but not signed in.
 pub(crate) fn task_agents_of(agents: &browser::agents::Agents) -> command_bar::TaskAgents {
-    let listed = (agents.ask_agents().into_iter()).map(|agent| command_bar::TaskAgent {
-        id: agent.cli.id().into(),
-        name: agent.cli.name().into(),
-        model: agents.task_model_name(agent.cli),
-        model_id: agents.task_model(agent.cli).to_string(),
-        default_id: agents.task_default_id(agent.cli).map(str::to_string),
-        models: agents.task_models(agent.cli),
-        efforts: vec![(String::new(), agent.cli.caps().efforts.to_vec())],
-        resets: agent.resets,
-    });
-    // Then each account's models in ilo's own loop, under its own name.
-    let accounts = command_bar::account_agents(agents.loop_accounts());
-    let signed_out = (agents.signed_out_agents().into_iter())
-        .map(|cli| (cli.id().into(), cli.name().into()))
-        .collect();
-    command_bar::TaskAgents {
-        agents: listed.chain(accounts).collect(),
-        known: agents.task_agents_known(),
-        signed_out,
-    }
+    browser::model_menu::offered(agents)
 }
 
 /// The Space shown in the front window, whose profile the composer remembers what it last started

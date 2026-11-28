@@ -52,8 +52,8 @@ pub struct Start {
     pub effort: Option<String>,
     /// The conversation it goes on from, kept before, or none for a new one.
     pub history: Vec<Item>,
-    /// Whether its conversation is kept, so each turn's end hands it on (`Out::Kept`): never a
-    /// private window's thread's, nor a strand's.
+    /// Whether each turn's end hands its conversation on (`Out::Kept`), for its thread to go on
+    /// from in another run or on another model: a thread's, never a strand's.
     pub keeps: bool,
 }
 

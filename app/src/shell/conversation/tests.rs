@@ -2155,6 +2155,9 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             limit: HelpersLimit::Kind,
         },
         IloKind::NotOurTools,
+        IloKind::Switched {
+            model: "Opus 5.5".into(),
+        },
         // A kept log's line, as it stored one of the above.
         IloKind::Kept {
             words: super::words::stored(&IloKind::EndedLeft, "Claude").into(),
@@ -2168,6 +2171,7 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             | IloKind::TabBack { .. }
             | IloKind::SignedIn { .. }
             | IloKind::TierChanged { .. }
+            | IloKind::Switched { .. }
             | IloKind::YouStopped { .. }
             | IloKind::StartedWithout { .. }
             | IloKind::EndedLeft

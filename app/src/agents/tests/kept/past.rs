@@ -1441,6 +1441,30 @@ fn kept_and_back(name: &str, cx: &mut TestAppContext) -> (Run, Run, String, Path
     (run, next, past, log)
 }
 
+/// A thread a run before left whose program no longer has its conversation, with its kept log
+/// here, still takes a reply (#4465): no line stands in its field's place, and its next run, a
+/// conversation of its own, is handed what the log drew and then the reply.
+#[gpui::test]
+fn a_past_thread_whose_conversation_went_goes_on_from_its_kept_log(cx: &mut TestAppContext) {
+    let (_run, next, past, _) = kept_and_back("gone-from-log", cx);
+    (next.agents).update(cx, |agents, cx| agents.task_shown(&past, cx));
+    cx.run_until_parked();
+    restore(&next, &past, cx);
+    reply(&next, &past, "And for Sunday?", cx);
+    let (args, _) = next.ran(2);
+    let id = after(&args, "--resume").expect("it resumed").to_string();
+    let said = format!("No conversation found with session ID: {id}");
+    next.said(&past, Out::Gone(said), cx);
+    let lines = next.ilo_lines(&past, cx);
+    assert!(!lines.iter().any(ilo::in_field), "{lines:?}");
+
+    reply(&next, &past, "Hello?", cx);
+    let (args, first) = next.ran(3);
+    assert_eq!(after(&args, "--resume"), None, "{args:?}");
+    assert!(first.contains("Two seats at 9:05, car 4."), "{first}");
+    assert!(first.ends_with("Me: Hello?"), "{first}");
+}
+
 /// What the thread's card holds as its log, once the cards' queue is done.
 fn stored(next: &Run, past: &str, cx: &mut TestAppContext) -> Vec<kept::log::Record> {
     cx.run_until_parked();

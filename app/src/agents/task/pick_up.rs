@@ -146,6 +146,8 @@ impl Agents {
         };
         let keep = match self.tasks.kept.of(agent) {
             Some(record) if record.gone => Keep::Nothing,
+            // A thread moved onto `cli` from another road starts a conversation of its own there.
+            Some(record) if record.road != super::Road::Program(cli) => Keep::New(kept::Id::new()),
             Some(record) => Keep::Resume(record.id.clone()),
             None => kept::decide(cli),
         };
@@ -156,11 +158,16 @@ impl Agents {
         (keep, folder)
     }
 
-    /// `agent`'s run started, keeping `keep`: a new conversation's id is held from now.
+    /// `agent`'s run started, keeping `keep`: a new conversation's id is held from now. A thread
+    /// moved to another road keeps its record, card and all, under the new road and id.
     pub(super) fn kept_started(&mut self, agent: &str, road: super::Road, keep: &Keep) {
         let (Keep::New(id), Some(root)) = (keep, self.kept_root()) else {
             return;
         };
+        if let Some(record) = self.tasks.kept.of_mut(agent) {
+            (record.road, record.id) = (road, id.clone());
+            return self.tasks.kept.write(&root);
+        }
         let (home, started) =
             (self.task(agent)).map_or((0, SystemTime::now()), |task| (task.home, task.started));
         let profile = self.browser.space_profile(home);
@@ -204,11 +211,21 @@ impl Agents {
 
     /// Whether `agent`'s next run goes on with a conversation its assistant kept, and so takes
     /// only what's new as its first message.
+    /// A thread in the loop goes on from what it holds or its card, a program only with the
+    /// conversation it kept itself, never one kept on another road before a switch.
     pub(super) fn resumes(&self, agent: &str) -> bool {
-        let held = self
-            .task(agent)
-            .is_some_and(|task| task.transcript.is_some());
-        held || (self.tasks.kept.of(agent)).is_some_and(|record| !record.gone)
+        let Some(task) = self.task(agent) else {
+            return false;
+        };
+        let record = (self.tasks.kept.of(agent)).filter(|record| !record.gone);
+        match &task.road {
+            Some(super::Road::Loop { .. }) => {
+                let looped =
+                    |record: &kept::Record| matches!(record.road, super::Road::Loop { .. });
+                task.transcript.is_some() || record.is_some_and(looped)
+            }
+            road => record.is_some_and(|record| Some(&record.road) == road.as_ref()),
+        }
     }
 
     /// The user replies to `agent`'s task: if it had ended and its conversation is kept, the reply
@@ -360,8 +377,9 @@ impl Agents {
         // did before any was. A thread of this run always takes a reply: one whose program kept nothing, or no longer
         // has what it kept, is given its conversation so far (#4465). Only one a run before left
         // with nothing of it here has no reply to take.
+        // One whose kept log is here goes on from that, with the program's new conversation.
         let lost = task.from_before() && !record.is_some_and(|record| !record.gone);
-        if !lost || self.kept_root().is_none() {
+        if !lost || self.kept_root().is_none() || self.kept_log(task).is_some() {
             return;
         }
         match record {
@@ -447,7 +465,12 @@ impl Agents {
     pub(super) fn goes_on(&mut self, agent: &str) -> bool {
         self.place_past(agent);
         let from_before = self.task(agent).is_some_and(Task::from_before);
-        !self.nowhere(agent) && (!from_before || self.resumes(agent))
+        // What its kept log drew is enough to go on from (switched.rs).
+        let drawn = self
+            .task(agent)
+            .and_then(|task| self.kept_log(task))
+            .is_some();
+        !self.nowhere(agent) && (!from_before || self.resumes(agent) || drawn)
     }
 
     /// A task a run before left takes its place among the user's Spaces as it's brought back or
@@ -1022,6 +1045,7 @@ impl Task {
             queued: Vec::new(),
             steered: 0,
             transcript: None,
+            switched: None,
             names: crate::agents::files::Names::default(),
         }
     }
