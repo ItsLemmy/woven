@@ -5756,6 +5756,9 @@ impl Shell {
                 } else {
                     log!("browser: reveal hidden");
                     self.browser.hide_reveal(cx);
+                    // Only this window draws as its motion ends, so the edge knot it hid comes
+                    // back from here (#4499).
+                    self.place_edge_knot(cx);
                 }
             }
         }
