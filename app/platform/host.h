@@ -118,8 +118,8 @@ void host_show_window(void* ui_view);
 
 // Keeps the window holding |ui_view|, which the core put on screen as it made it, off screen until
 // host_show_window, whatever else asks to show it: first run's window is the only one on screen
-// until it ends. It then comes on at its frame whole, without the system's motion for a window
-// ordered in. Off the Mac, nothing.
+// until it ends, and holds the keyboard. It then comes on at its frame whole, without the system's
+// motion for a window ordered in. Windows only keeps it hidden and inactive; Linux does nothing.
 void host_hold_window(void* ui_view);
 
 // Shows the window holding |ui_view| as host_show_window does, but right behind the browser window
@@ -789,8 +789,11 @@ void host_add_first_run(void* first_run_view);
 // corners of |radius|. The system's blur, where the window has it, and its shadow are behind that
 // shape alone. The UI calls it on the entry's frames as the card grows and once as the entry ends,
 // and again only on the exit's frames after host_grow_first_run said yes, so nothing keeps it
-// alive. A host that can't shape a window does nothing.
-void host_set_first_run_frame(double width, double height, double radius);
+// alive. The shape goes out with the frame the UI is drawing, which draws the card in it. A host
+// that can't shape a window does nothing. |frame| is the UI's count of the frames it has drawn
+// the card in: under the checks the Mac logs each shape with it once committed, so a check can
+// read that the glass and the card go out together. It logs nothing otherwise.
+void host_set_first_run_frame(double width, double height, double radius, uint64_t frame);
 
 // Mac only: grows first run's window to the frame of the browser window held behind it, for the
 // card to grow in to that window's size (first-run v9 §10), and says whether it will. Asked once,
@@ -803,14 +806,12 @@ void host_set_first_run_frame(double width, double height, double radius);
 // shown, or not at all where either window is no longer the one it answered for, the card then
 // growing to the window as it is. With the frame, on that same turn, it puts the held browser
 // window right under first run's, all but transparent, neither key nor main, so the UI and its
-// pages draw it before the card gives way to it (host_set_first_run_reveal). It starts no timer.
-bool host_grow_first_run(void);
-
-// Mac only: the opacity, 0 to 1, of the browser window under a grown first run's window, and of
-// the glass behind first run's card. The UI says both on each frame of a grown exit, the window's
-// again though unchanged, as Chromium may put a new window's opacity back at its first frame.
-// Nothing where no window is under first run's.
-void host_set_first_run_reveal(double window, double glass);
+// pages draw it before it takes the card's place at host_show_window, whole in one frame. It
+// stays unseen when Chromium puts a new window's opacity back at its first frame. An overlay
+// shown over it there, or over the held window, waits unseen too, neither key nor taking clicks,
+// and comes in over |reveal| seconds once the window is shown, as its content does, the keys
+// typed meanwhile given to it. It starts no timer.
+bool host_grow_first_run(double reveal);
 
 // Shows first run's window, as the UI draws it now, in front and with the keyboard, centred on the
 // screen the browser window opens on, and takes the launch window down: until first run ends it's
@@ -1093,7 +1094,7 @@ bool host_choose(const char* title);
 // from 0, once it's shown, else null.
 void* host_browser_window(size_t index);
 
-// For the test driver: first run's window while it's on screen, else null. The Mac's alone.
+// For the test driver: first run's window while it's on screen, else null. The Mac's and Windows'.
 void* host_first_run_window(void);
 
 // AppleScript, the Mac's alone (scripting.mm, ilo.sdef): what a script may ask of the app's windows,

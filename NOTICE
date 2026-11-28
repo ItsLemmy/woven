@@ -4,6 +4,12 @@ and THIRD-PARTY.txt, the Rust crates built into the app and their licenses (tool
 and Settings › About opens each. Chromium's own, for the engine and what it's built from, are in the
 browser, at chrome://credits.
 
+OpenAI's Blossom and Anthropic's Claude Spark are their makers' trademarks, not under ilo's
+license. app/assets/makers/ holds each as its maker publishes it, unaltered, and the model menu
+draws each only beside its own maker's models, to name them; neither maker endorses ilo. The
+Blossom is OAI_OpenAI-Blossom_Black.svg from https://openai.com/brand/, and the Spark is
+"Claude Spark - Clay.svg" from https://www.anthropic.com/press-kit.
+
 Ardia (https://github.com/mantrakp04/ardia), Apache License 2.0
 Used in docs/ux-spec.md, docs/ux-parity/, core/browser_window_stand_in.{h,cc},
 engine/patches/ours/chromium-core-browser-window.patch,
@@ -36,7 +42,7 @@ chevron-up, chevrons-up-down, circle-alert, circle-fading-arrow-up, circle-quest
 clipboard, clock, cloud, cloudy, code, columns-2, command, compass, cookie, copy, corner-down-left,
 contrast, credit-card, database, download, dumbbell, egg, eighth-note, ellipsis, external-link, eye-off, eye,
 file, flag, flame, fold-vertical, folder-open, folder-plus, folder, gallery-vertical-end, gamepad-2, gift,
-glasses, globe, grid-2x2, grip, hand, heart, image, inbox, info, key-round, keyboard, layers, leaf,
+git-fork, glasses, globe, grid-2x2, grip, hand, heart, image, inbox, info, key-round, keyboard, layers, leaf,
 lightbulb, link, lock-open, lock, mail, map-pin, map, maximize, megaphone,
 message-circle-more, message-circle, mic, minus, moon-star, moon, mouse-pointer-2, network, nfc,
 paintbrush, palette, panel-left, panel-right, paw-print, pencil, piano, picture-in-picture-2, pin, pizza, plane,
