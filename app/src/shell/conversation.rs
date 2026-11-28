@@ -67,19 +67,18 @@ use crate::tokens::shell::conversation::{
     BUBBLE_BOTTOM, BUBBLE_SHARE, BUBBLE_TOP, BUBBLE_X, CHIP_KEY, CHIPS_BELOW, CHIPS_TOP, CODE_FILL,
     COLUMN, COMPOSER_ARROW, COMPOSER_FIELD, COMPOSER_FIELD_X, COMPOSER_LINE, COMPOSER_RADIUS,
     COMPOSER_RIM, COMPOSER_ROUND, COMPOSER_ROW, COMPOSER_ROW_GAP, COMPOSER_ROW_UNDER,
-    COMPOSER_ROW_X, COMPOSER_SQUARE, COMPOSER_SQUARE_RADIUS, COMPOSER_TEXT, CONNECTOR_ABOVE,
-    CONNECTOR_HEIGHT, CONNECTOR_INK, CONNECTOR_WIDTH, CONNECTOR_X, COPY_GLYPH, FOLD_DONE_GAP,
-    FOLD_GAP, FOLD_HEAD, FOLD_ICON, FOLD_ICONS_GAP, HEADER_BOTTOM, INSET, ITEM_GAP,
+    COMPOSER_ROW_X, COMPOSER_SQUARE, COMPOSER_SQUARE_RADIUS, COMPOSER_TEXT, COPY_GLYPH, FOLD_GAP,
+    FOLD_HEAD, HEADER_BOTTOM, HELPER_ABOVE, HELPER_NAME_LINE, HELPER_QUIET_LINE, HELPER_QUIET_TEXT,
+    HELPER_QUIET_TOP, HELPER_STEPS_LIVE, HELPER_TIME, INSET, ITEM_GAP, KNOT_DONE,
     LIGHT_BUBBLE_FILL, LIGHT_TEXT_3, LINES_BELOW, LINK_LINE, LINK_UNDERLINE, LIST_MARKER, META_GAP,
     META_LINE, OPEN_BELOW, OPEN_TOP, PAGE_CHIP_BELOW, PAGE_CHIP_FAVICON, PAGE_CHIP_FILL,
-    PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PAGE_LINE, PARAGRAPH_GAP,
+    PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PARAGRAPH_GAP,
     PICTURE_EMPTY_GLYPH, PICTURE_HEIGHT, PICTURE_WIDTH, RADIUS, REPLY_BOTTOM, REPLY_FILL,
-    REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SAYS_TOP, SHIMMER, SHIMMER_BAND,
-    SHIMMER_PERIOD, SITE_GAP, STEP_RING, STEP_RING_STROKE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE,
+    REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SHIMMER, SHIMMER_BAND, SHIMMER_PERIOD,
+    SITE_GAP, STEP_RING, STEP_RING_STROKE, STEPS_LIVE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE,
     TITLE_LINE, TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH,
-    TRACE_GLYPH_ALPHA, TRACE_HANG, TRACE_HOVER, TRACE_LINE, TRACE_NOTE, TRACE_PICTURE_HEIGHT,
-    TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TRACE_TITLE, TURN_GAP,
-    WORDS,
+    TRACE_GLYPH_ALPHA, TRACE_HANG, TRACE_HOVER, TRACE_INK, TRACE_LINE, TRACE_PICTURE_HEIGHT,
+    TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TURN_GAP, WORDS,
 };
 use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT, RAIL, RING_TURN};
 use crate::tokens::shell::task::{
@@ -93,7 +92,7 @@ use crate::tokens::shell::{HAIRLINE, ICON_INK};
 use crate::tokens::text;
 use crate::tokens::toast::{CHIP_FILL, CHIP_GAP, CHIP_HEIGHT, CHIP_RADIUS, CHIP_X, KEY_GAP};
 
-actions!(conversation, [SendReply, StopTask]);
+actions!(conversation, [SendReply, SendReplyOtherWay, StopTask]);
 
 mod ilo_keys;
 mod markdown;
@@ -203,12 +202,12 @@ const KEY_CONTEXT: &str = "Conversation";
 
 pub fn bind_keys(cx: &mut gpui::App) {
     ilo_keys::bind(cx);
-    let keys = [super::keys::view_binding(
-        "enter",
-        Box::new(SendReply),
-        KEY_CONTEXT,
-        cx,
-    )];
+    // ⌘↩ is the composer's here, the other of waiting and going in (Q3); Back to Pinned URL is
+    // the page's.
+    let keys = [
+        super::keys::view_binding("enter", Box::new(SendReply), KEY_CONTEXT, cx),
+        super::keys::view_binding("cmd-enter", Box::new(SendReplyOtherWay), KEY_CONTEXT, cx),
+    ];
     cx.bind_keys(keys);
 }
 
@@ -283,6 +282,8 @@ pub struct TalkView {
     /// Where an outside app's line was drawn last in the panel's head, for a test.
     from_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     answers_drawn: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
+    /// Where an ended thread's chip was drawn last, for a test.
+    chip_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Each ilo line's button, by its line's key, where it was drawn last and since when it has
     /// stood there: one that widens what the agent may do takes no press until it has stood a
     /// moment (`armed`).
@@ -299,9 +300,14 @@ pub struct TalkView {
     ilo_words_drawn: WordsDrawn,
     /// Where each ilo line's link was drawn, by the line's key.
     ilo_links: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
-    /// Where the composer's level trigger was drawn, if the last frame drew it, and its model's.
+    /// Where the composer's level trigger was drawn, if the last frame drew it, its model's and
+    /// its effort's.
     level_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     model_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    effort_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where each queued row's Send Now, Edit and Remove were drawn, by its name and place in the
+    /// queue, logged as they move for check.sh to click.
+    queued_drawn: Rc<RefCell<HashMap<(&'static str, usize), Bounds<Pixels>>>>,
     /// The composer's trigger whose menu is open, which wears its plate while it is.
     menu_open: Option<&'static str>,
     /// Where the folder's chip under the reply field was drawn.
@@ -345,8 +351,12 @@ pub(super) enum Fold {
     Trace(usize),
     Step(usize),
     Group(usize),
-    /// A page in a stretch, by its first step's key.
-    Page(usize),
+    /// A running stretch's steps before the newest it shows, by its key (#4464).
+    Earlier(usize),
+    /// A working helper's steps before the newest under its row, by its row's key.
+    HelperEarlier(usize),
+    /// A helper that ended: the line of what it did, which opens to its steps, by its row's key.
+    Helper(usize),
 }
 
 impl Shell {
@@ -465,7 +475,9 @@ impl Shell {
                 // The reply's placeholder follows the appearance, as the lines do (#1659).
                 let colors = Self::form_colors(cx);
                 let reply = cx.new(|cx| {
-                    (TextInput::new(words::REPLY, cx).follows(colors)).placeholder_after_caret()
+                    (TextInput::new(words::REPLY, cx).follows(colors))
+                        .placeholder_after_caret()
+                        .multi_line(crate::tokens::command_bar::COMPOSER_ROWS as usize)
                 });
                 let shell = cx.weak_entity();
                 let ilo_stops = std::array::from_fn(|_| cx.focus_handle());
@@ -501,6 +513,7 @@ impl Shell {
                     composer_drawn: Rc::default(),
                     from_drawn: Rc::default(),
                     answers_drawn: Rc::default(),
+                    chip_drawn: Rc::default(),
                     ilo_drawn: Rc::default(),
                     ilo_hovered: Rc::default(),
                     ilo_keys: None,
@@ -510,6 +523,8 @@ impl Shell {
                     ilo_links: Rc::default(),
                     level_drawn: Rc::default(),
                     model_drawn: Rc::default(),
+                    effort_drawn: Rc::default(),
+                    queued_drawn: Rc::default(),
                     menu_open: None,
                     folder_drawn: Rc::default(),
                     plus: crate::plus::Plus::default(),
@@ -837,12 +852,6 @@ impl TalkView {
                     self.tell(ilo_spoken(line, &conversation.name).into());
                 }
             }
-            // The field says what typing there does: steers the thread at work, else replies.
-            let at_work = conversation.stoppable && conversation.live == Live::Working;
-            let placeholder = words::reply_field(at_work);
-            self.reply.update(cx, |reply, cx| {
-                reply.set_placeholder(placeholder.into(), cx)
-            });
             self.shown = Some(conversation);
             cx.notify();
         }
@@ -945,6 +954,11 @@ impl TalkView {
     }
 
     fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_reply_as(false, window, cx)
+    }
+
+    /// The reply typed, the other way from Q3's setting mid-turn if `other_way` (⌘↩).
+    fn send_reply_as(&mut self, other_way: bool, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.reply.read(cx);
         if input.composing() {
             return;
@@ -956,11 +970,15 @@ impl TalkView {
         // It goes from where it was typed to its plate, the field's box around its words.
         if let Some(field) = self.reply_drawn.get().filter(|_| !crate::motion::still(cx)) {
             let style = window.text_style();
+            // Its widest line, as a line is shaped alone.
+            let widest = (text.lines())
+                .max_by_key(|line| line.len())
+                .unwrap_or_default();
             let words = (window.text_system())
                 .shape_line(
-                    text.clone().into(),
+                    widest.to_string().into(),
                     px(text::BODY),
-                    &[style.to_run(text.len())],
+                    &[style.to_run(widest.len())],
                     None,
                 )
                 .width;
@@ -1000,7 +1018,14 @@ impl TalkView {
             }
             _ => self.scroll.scroll_to_bottom(),
         }
-        self.act(TaskAction::Reply(text.into()), cx);
+        let text = text.into();
+        self.act(
+            match other_way {
+                true => TaskAction::ReplyOtherWay(text),
+                false => TaskAction::Reply(text),
+            },
+            cx,
+        );
     }
 
     /// A question's answer, picked: it goes on from its chip as the user's reply, and the others
@@ -1154,6 +1179,41 @@ impl TalkView {
         menu(items, at, false, window, chosen, cx);
     }
 
+    /// The effort trigger's menu, ⌘T's own (`command_bar::effort_choices`), hanging under it:
+    /// Default, then the levels the thread's assistant's program takes, the one picked checked.
+    /// Only the user's pick here changes it, from the next message.
+    fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((levels, picked)) = self.shown.as_ref().and_then(|shown| shown.effort) else {
+            return;
+        };
+        let (Some(trigger), Some(menu)) = (
+            self.effort_drawn.get(),
+            cx.try_global::<crate::menu::EntriesMenu>(),
+        ) else {
+            return;
+        };
+        let menu = menu.0.clone();
+        let (picks, items) = crate::command_bar::effort_choices(levels, picked);
+        let view = cx.entity().downgrade();
+        let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
+            let action = (closed.chosen())
+                .and_then(|item| picks.get(item).copied())
+                .map(|level| TaskAction::PickEffort(level.map(str::to_string)));
+            let closed = |view: &mut Self, cx: &mut Context<Self>| {
+                view.menu_open = None;
+                cx.notify();
+                if let Some(action) = action {
+                    view.act(action, cx);
+                }
+            };
+            view.update(cx, closed).ok();
+        });
+        self.menu_open = Some(EFFORT);
+        cx.notify();
+        let at = point(trigger.left(), trigger.bottom() + px(CHOICES_MENU_DROP));
+        menu(items, at, false, window, chosen, cx);
+    }
+
     fn act(&self, action: TaskAction, cx: &mut Context<Self>) {
         let agent = self.agent.clone();
         self.shell
@@ -1239,15 +1299,6 @@ impl TalkView {
                         Fold::Trace(trace.key),
                         self.is_open(Fold::Trace(trace.key), trace.running),
                     ));
-                    let paged = pages::paged(&trace.items);
-                    let current = pages::current(&paged, trace.running);
-                    for page in paged.iter().filter_map(|each| match each {
-                        pages::Paged::Page(page) => Some(page),
-                        pages::Paged::Item(..) => None,
-                    }) {
-                        let fold = Fold::Page(page.key);
-                        folds.push((fold, self.is_open(fold, current == Some(page.key))));
-                    }
                     (trace.items.iter())
                         .filter_map(|item| match item {
                             TraceItem::Step(step) | TraceItem::Helper { step, .. } => Some(step),
@@ -1387,7 +1438,7 @@ impl TalkView {
                     .whitespace_nowrap()
                     .text_size(px(text::BODY))
                     .line_height(px(META_LINE))
-                    .text_color(palette.gray(TRACE_NOTE))
+                    .text_color(palette.gray(TRACE_INK))
                     .child(about),
             );
         div()
@@ -1447,8 +1498,8 @@ impl TalkView {
                 .child(icon)
                 .on_click(cx.listener(move |view, _, _, cx| view.stand(tab, cx)))
         });
-        // An outside app's session, from the kind of its connection alone, has the card's line
-        // under its title: the product's mark and the name it gave.
+        // An outside app's session, from the kind of its connection alone, has a line under its
+        // title: the product's mark and the name it gave.
         let name = shown.map(|shown| shown.name.clone()).unwrap_or_default();
         let drawn = self.from_drawn.clone();
         let from = (!self.replies).then(|| {
@@ -1633,7 +1684,7 @@ impl TalkView {
                 .truncate()
                 .text_size(px(panel::LIVE))
                 .line_height(px(panel::LIVE_LINE))
-                .text_color(palette.gray(TRACE_NOTE))
+                .text_color(palette.gray(TRACE_INK))
                 .child(said)
         });
         let button = row.case.as_ref().map(|case| {
@@ -2317,7 +2368,8 @@ impl TalkView {
             .into_any_element()
     }
 
-    /// A trace: its summary line, and its steps under it while it's open.
+    /// A trace: its summary line, and its steps under it while it's open, flat at one indent with
+    /// no page's line over them.
     fn trace(&self, trace: &Trace, look: &Look, cx: &mut Context<Self>) -> gpui::AnyElement {
         let fold = Fold::Trace(trace.key);
         let open = self.is_open(fold, trace.running);
@@ -2325,17 +2377,34 @@ impl TalkView {
         let mut line = summary_line(trace, look.now);
         line.chevron = Some(self.chevron(fold, open, look));
         self.crossfade(fold, &mut line, look);
-        let mut summary_icons = Vec::new();
         let paged = pages::paged(&trace.items);
-        // A done stretch's fold shows the pages it visited.
-        if trace.took.is_some() {
-            line_icons(&mut summary_icons, &paged, look);
-        }
-        let current = pages::current(&paged, trace.running);
         let mut nest = nest();
+        // While it runs, its steps stay as lines once done, the one under way last: the newest
+        // show, and those before fold into one line at its top, which a click opens (#4464).
+        let earlier = Fold::Earlier(trace.key);
+        let keys: Vec<usize> = (trace.items.iter())
+            .filter_map(|item| match item {
+                TraceItem::Step(step) => Some(step.key),
+                _ => None,
+            })
+            .collect();
+        let before = keys.len().saturating_sub(STEPS_LIVE as usize);
+        let before = if running { before } else { 0 };
+        let hidden = match self.is_open(earlier, false) {
+            true => &[][..],
+            false => &keys[..before],
+        };
+        nest = nest.children((before > 0).then(|| self.earlier_line(earlier, before, look, cx)));
+        // Where the run of helpers in hand split, from its first helper's start: each one's time
+        // counts from there.
+        let mut split_at = None;
         for (at, each) in paged.iter().enumerate() {
+            let run = pages::split_at(&paged, at);
+            if let Some(count) = run {
+                split_at = split_began(&paged[at..at + count]);
+            }
             // A run of helpers has the line that says the work split over it.
-            let split = pages::split_at(&paged, at).and_then(words::split);
+            let split = run.and_then(words::split);
             if let (Some(split), pages::Paged::Item(_, TraceItem::Helper { step, .. })) =
                 (split, each)
             {
@@ -2346,30 +2415,45 @@ impl TalkView {
             }
             let (index, item) = match each {
                 pages::Paged::Page(page) => {
-                    nest = nest.children(self.page(page, current == Some(page.key), look, cx));
+                    let steps = (page.steps.iter()).filter(|step| !hidden.contains(&step.key));
+                    nest = nest.children(steps.flat_map(|step| self.step(step, true, look, cx)));
                     continue;
                 }
                 pages::Paged::Item(index, item) => (*index, *item),
             };
             nest = match item {
+                TraceItem::Step(step) if hidden.contains(&step.key) => nest,
                 TraceItem::Step(step) => nest.children(self.step(step, true, look, cx)),
                 // A helper's line has no Take Over, which is the one page's the task stands on.
-                TraceItem::Helper { step, name, tab } => {
+                TraceItem::Helper {
+                    step,
+                    name,
+                    tab,
+                    began,
+                    ended,
+                    steps,
+                } => {
                     let page = tab.and_then(|tab| look.helper_page(tab));
-                    match helper_row(step, name, page) {
-                        HelperRow::Known(mut line) => {
-                            // At its right, the step it's at, with the ring.
-                            if step.running && !step.title.is_empty() {
-                                line.note = step.title.clone();
-                                line.ring_after = Some(self.turned(look, cx));
-                            }
-                            line.joined_above = true;
-                            self.crossfade(Fold::Step(step.key), &mut line, look);
-                            let line = trace_line(look, line).into_any_element();
-                            let line = risen(line, self.motion.came(Key::Step(step.key)), look);
-                            // Its step's note is under its own line, never the task's.
-                            let says = self.says(step, TRACE_GLYPH + TRACE_GAP, look);
-                            nest.child(line).children(says)
+                    let time = split_at.map(|split| helper_time(split, *ended, look.now));
+                    match helper_row(step, name, page, time) {
+                        HelperRow::Known(line) => {
+                            // Under its name, the step it's on, or done its last, as a step's
+                            // line says it, with no lines between it and the row before.
+                            // The row's width is the nest's, so the time stands at its right.
+                            let row = div()
+                                .flex_none()
+                                .w_full()
+                                .pt(px(HELPER_ABOVE))
+                                .child(trace_line(look, line))
+                                .children(self.helper_steps(
+                                    step.key,
+                                    steps,
+                                    (*began).zip(*ended),
+                                    look,
+                                    cx,
+                                ));
+                            let row = row.into_any_element();
+                            nest.child(risen(row, self.motion.came(Key::Step(step.key)), look))
                         }
                         HelperRow::Step => nest.children(self.step_line(step, true, look, cx)),
                         HelperRow::Nothing => nest,
@@ -2390,56 +2474,28 @@ impl TalkView {
                 }
             };
         }
-        line.icons = summary_icons;
         let summary = trace_line(look, line)
             .on_click(cx.listener(move |view, _, _, cx| view.toggle(fold, running, cx)));
+        // Closed, a step that failed and a look with its picture still stand, each as its own
+        // line under the stretch's: never folded into its words (Q12).
+        let apart: Vec<_> = match open {
+            true => Vec::new(),
+            false => {
+                let apart = trace.folded().apart;
+                (trace_steps(trace).filter(|step| apart.contains(&step.key)))
+                    .flat_map(|step| self.step(step, true, look, cx))
+                    .collect()
+            }
+        };
         div()
             .flex()
             .flex_col()
             .items_start()
             .mb(px(TRACE_BELOW))
             .child(summary)
+            .children(apart)
             .children(self.unfolding(fold, open, nest.w_full(), look))
             .into_any_element()
-    }
-
-    /// A page's line, its icon and title, and its steps under it while it's open: the page the
-    /// assistant is on, in the text's ink, open until the user folds it; a page it has left, one
-    /// line in text-2 that a click opens.
-    fn page(
-        &self,
-        page: &pages::Page,
-        current: bool,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
-        let fold = Fold::Page(page.key);
-        let open = self.is_open(fold, current);
-        let head = look.page_head(page.tab);
-        // The title its steps saw, never the tab's now: a tab that went on to another page would
-        // head every page it was with the last one's.
-        let title = match page.title.is_empty() {
-            true => page.site.clone(),
-            false => page.title.clone(),
-        };
-        let mut line = TraceLine::new(fold, title, "".into());
-        line.page = Some(current);
-        line.icon = head.and_then(|head| head.favicon.clone());
-        line.glyph = line.icon.is_none().then_some(PAGE_GLYPH);
-        let line = trace_line(look, line)
-            .on_click(cx.listener(move |view, _, _, cx| view.toggle(fold, current, cx)));
-        let line = risen(
-            line.into_any_element(),
-            self.motion.came(Key::Step(page.key)),
-            look,
-        );
-        let steps = nest().children(
-            page.shown()
-                .flat_map(|step| self.step(step, true, look, cx)),
-        );
-        std::iter::once(line)
-            .chain(self.unfolding(fold, open, steps.w_full(), look))
-            .collect()
     }
 
     /// The turn the user sent, until its trace or the agent's message takes its place: Thinking,
@@ -2589,14 +2645,14 @@ impl TalkView {
         };
         let opens = step.opens != Opens::Nothing;
         let open = opens && self.is_open(fold, false);
-        let mut line = TraceLine::new(fold, step.title.clone(), step.description.clone());
+        let (title, note) = step_words(step);
+        let mut line = TraceLine::new(fold, title, note);
+        line.heard = self.heard(step);
         line.glyph = glyph.then_some(step.glyph);
         line.failed = step.failed;
         line.chevron = opens.then(|| self.chevron(fold, open, look));
-        // The step under way wears the ring, and every step after the first joins the one above.
-        line.ring = (step.running && glyph).then(|| self.turned(look, cx));
-        line.shimmers = (step.running && !glyph).then(|| look.shimmer(self.made));
-        line.joined_above = glyph;
+        // The step under way shimmers, with no ring. Steps stand flat, with no connector.
+        line.shimmers = step.running.then(|| look.shimmer(self.made));
         self.crossfade(Fold::Step(step.key), &mut line, look);
         line.note_alpha = line.note_alpha.min(self.motion.note(step.key, look.now));
         let mut line = trace_line(look, line);
@@ -2652,39 +2708,116 @@ impl TalkView {
         let sub = (!step.under.is_empty()).then(|| {
             div()
                 .pl(px(under))
-                .text_color(palette.gray(TRACE_NOTE))
+                .text_color(palette.gray(TRACE_INK))
                 .child(step.under.clone())
                 .into_any_element()
         });
-        let says = self.says(step, under, look);
-        std::iter::once(line)
-            .chain(sub)
-            .chain(says)
-            .chain(opened)
-            .collect()
+        std::iter::once(line).chain(sub).chain(opened).collect()
     }
 
-    /// The assistant's own word on why it took `step`, one line under it from `under`, as the
-    /// assistant's, and heard as theirs. None for a step with none.
-    fn says(&self, step: &TraceStep, under: f32, look: &Look) -> Option<gpui::AnyElement> {
+    /// What a screen reader hears for `step`'s line when the assistant spoke to it: its account,
+    /// then whose words those are, never the product's.
+    fn heard(&self, step: &TraceStep) -> Option<String> {
         (!step.says.is_empty()).then(|| {
-            let name =
-                (self.shown.as_ref()).map_or(SharedString::default(), |shown| shown.name.clone());
-            div()
-                .id(("conversation-says", step.key))
-                .when(look.a11y, |says| {
-                    says.role(Role::Label)
-                        .aria_label(words::says(&name, &step.says))
-                })
-                .pl(px(under))
-                .pt(px(SAYS_TOP))
-                .child(
-                    assistant_words(look.palette, step.says.clone())
-                        .whitespace_nowrap()
-                        .truncate(),
-                )
-                .into_any_element()
+            let name = (self.shown.as_ref()).map_or("".into(), |shown| shown.name.clone());
+            format!("{}, {}", step.title, words::says(&name, step.says.as_ref()))
         })
+    }
+
+    /// The line over a running stretch's or a helper's steps before the newest it shows: how
+    /// many, with a chevron, which a click opens to them and folds again (#4464).
+    fn earlier_line(
+        &self,
+        fold: Fold,
+        before: usize,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let open = self.is_open(fold, false);
+        let mut line = TraceLine::new(fold, words::earlier(before).into(), "".into());
+        line.chevron = Some(self.chevron(fold, open, look));
+        let line = trace_line(look, line)
+            .on_click(cx.listener(move |view, _, _, cx| view.toggle(fold, false, cx)));
+        // At the steps' words, past their glyphs' slot.
+        div()
+            .pl(px(TRACE_GLYPH + TRACE_GAP))
+            .child(line)
+            .into_any_element()
+    }
+
+    /// A helper's steps under its row (#4464): while it works each as a line once done, the one
+    /// it's on last, the newest `HELPER_STEPS_LIVE`, those before folded into one line over them;
+    /// once it ended (`times`, from its start to its end), the one line of what it did by kind
+    /// (TS1), which a click opens to them all.
+    fn helper_steps(
+        &self,
+        row: usize,
+        steps: &[TraceStep],
+        times: Option<(Instant, Instant)>,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let mut lines = Vec::new();
+        let shown = match times {
+            Some((began, ended)) => {
+                let took = ended.saturating_duration_since(began).as_secs().max(1);
+                let did = words::summary(&crate::agents::task::folded(steps.iter()), 0, took);
+                let Some(did) = did else { return lines };
+                let fold = Fold::Helper(row);
+                let open = self.is_open(fold, false);
+                let mut line = TraceLine::new(fold, did.into(), "".into());
+                line.quiet = true;
+                line.chevron = Some(self.chevron(fold, open, look));
+                self.crossfade(fold, &mut line, look);
+                let line = trace_line(look, line)
+                    .on_click(cx.listener(move |view, _, _, cx| view.toggle(fold, false, cx)));
+                lines.push(under_row(line.into_any_element(), true));
+                if !open {
+                    return lines;
+                }
+                steps
+            }
+            None => {
+                let before = steps.len().saturating_sub(HELPER_STEPS_LIVE as usize);
+                let fold = Fold::HelperEarlier(row);
+                if before > 0 {
+                    let line = self.earlier_line(fold, before, look, cx);
+                    lines.push(under_row(line, true));
+                }
+                match self.is_open(fold, false) {
+                    true => steps,
+                    false => &steps[before..],
+                }
+            }
+        };
+        for step in shown {
+            let first = lines.is_empty();
+            lines.extend(
+                self.helper_step_line(step, look)
+                    .map(|line| under_row(line, first)),
+            );
+        }
+        lines
+    }
+
+    /// A step of a helper's under its row, as a step's line says it, its glyph first, shimmering
+    /// while it's under way. It rises in as it comes and crossfades to its past tense as it ends.
+    /// A helper's step never opens. None before it has words.
+    fn helper_step_line(&self, step: &TraceStep, look: &Look) -> Option<gpui::AnyElement> {
+        let (title, note) = step_words(step);
+        if title.is_empty() {
+            return None;
+        }
+        let mut line = TraceLine::new(Fold::Step(step.key), title, note);
+        line.heard = self.heard(step);
+        line.quiet = true;
+        line.glyph = Some(step.glyph);
+        line.failed = step.failed;
+        line.shimmers = step.running.then(|| look.shimmer(self.made));
+        self.crossfade(Fold::Step(step.key), &mut line, look);
+        line.note_alpha = line.note_alpha.min(self.motion.note(step.key, look.now));
+        let line = trace_line(look, line).into_any_element();
+        Some(risen(line, self.motion.came(Key::Step(step.key)), look))
     }
 
     /// What was asked, with its page, and the lines after it, then the answers to the question it
@@ -2809,7 +2942,32 @@ impl TalkView {
                 .on_click(cx.listener(|view, _, _, cx| view.act(TaskAction::Open, cx)));
             lifted(chip, self.motion.came(Key::Open), CHIPS, look)
         });
-        let chips: Vec<_> = answers.chain(open).collect();
+        // An ended thread's chip, Retry or its assistant's fix, the user's own act: under its last
+        // line, where the thread ended, as its sidebar line is the title alone.
+        let ended = (self.shell.upgrade())
+            .and_then(|shell| shell.read(cx).ended_chip(&shown.agent))
+            .map(|chip| {
+                let (agent, label) = (shown.agent.clone(), chip.label());
+                let drawn = self.chip_drawn.clone();
+                page_chip(palette, "conversation-chip", label.clone(), None)
+                    .relative()
+                    .child(
+                        canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .when(look.a11y, |button| {
+                        button.role(Role::Button).aria_label(label)
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let agent = agent.clone();
+                        log!("browser: command run-chip via conversation");
+                        (view.shell)
+                            .update(cx, |shell, cx| shell.run_chip(agent, chip, cx))
+                            .ok();
+                    }))
+            });
+        let chips: Vec<_> = answers.chain(open).chain(ended).collect();
         if !chips.is_empty() {
             lines.push(
                 div()
@@ -2835,7 +2993,7 @@ impl TalkView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         let (_, time) = finished.iter().find(|(at, _)| *at == index)?;
-        let quiet = look.palette.gray(TRACE_NOTE);
+        let quiet = trace_ink(&look.palette);
         let copy = div()
             .id(("conversation-copy", index))
             .when(look.a11y, |copy| {
@@ -3065,14 +3223,203 @@ impl TalkView {
             .bg(palette.plate(REPLY_FILL))
             .border_1()
             .border_color(palette.plate(COMPOSER_RIM))
+            .children(self.queued(&form, look, cx))
             .child(field)
             .child(self.choices(&form, look, cx))
+    }
+
+    /// The messages that wait for the thread's turn to end (Q1), each a row above the field:
+    /// its clock, which says when it goes (WR1), its words on one line, `Send Now`, which puts it
+    /// into the work at once, and Edit and Remove. A Stop leaves them as they are.
+    fn queued(
+        &self,
+        form: &Composer,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let Some(shown) = self.shown.as_ref() else {
+            return Vec::new();
+        };
+        let palette = look.palette;
+        let dim = palette.gray(SECONDARY);
+        let glyph = |path: &'static str| {
+            svg()
+                .flex_none()
+                .path(path)
+                .size(px(PAGE_CHIP_FAVICON))
+                .text_color(dim)
+        };
+        (shown.queued.iter().enumerate())
+            .map(|(at, text)| {
+                let agent = self.agent.clone();
+                let send = held_button(
+                    palette,
+                    ("conversation-queued-send", at),
+                    words::SEND_NOW,
+                    false,
+                )
+                .when(look.a11y, |button| {
+                    button.role(Role::Button).aria_label(words::SEND_NOW)
+                })
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    let agent = agent.clone();
+                    (view.shell)
+                        .update(cx, |shell, cx| {
+                            shell.browser.task(agent, TaskAction::SendQueued(at), cx)
+                        })
+                        .ok();
+                }))
+                .relative()
+                .child(self.queued_place("send", at));
+                let agent = self.agent.clone();
+                let words_queued = text.clone();
+                let edit = div()
+                    .id(("conversation-queued-edit", at))
+                    .flex_none()
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(HELD_BUTTON_HOVER))
+                    .when(look.a11y, |edit| {
+                        edit.role(Role::Button).aria_label(words::EDIT)
+                    })
+                    .relative()
+                    .child(glyph("icons/pencil.svg"))
+                    .child(self.queued_place("edit", at))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.edit_queued(at, words_queued.clone(), window, cx);
+                        let agent = agent.clone();
+                        (view.shell)
+                            .update(cx, |shell, cx| {
+                                shell.browser.task(agent, TaskAction::RemoveQueued(at), cx)
+                            })
+                            .ok();
+                    }));
+                let agent = self.agent.clone();
+                let remove = div()
+                    .id(("conversation-queued-remove", at))
+                    .flex_none()
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(HELD_BUTTON_HOVER))
+                    .when(look.a11y, |remove| {
+                        remove.role(Role::Button).aria_label(words::REMOVE)
+                    })
+                    .relative()
+                    .child(glyph("icons/x.svg"))
+                    .child(self.queued_place("remove", at))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let agent = agent.clone();
+                        (view.shell)
+                            .update(cx, |shell, cx| {
+                                shell.browser.task(agent, TaskAction::RemoveQueued(at), cx)
+                            })
+                            .ok();
+                    }));
+                let tipped = self.shell.clone();
+                let clock_at = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+                let drawn = clock_at.clone();
+                let clock = div()
+                    .id(("conversation-queued-clock", at))
+                    .flex_none()
+                    .relative()
+                    .when(look.a11y, |clock| {
+                        clock.role(Role::Label).aria_label(words::SENDS_WHEN)
+                    })
+                    .child(glyph("icons/clock.svg"))
+                    .child(
+                        canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .on_hover(move |hovered, _, cx| {
+                        let Some(shell) = tipped.upgrade() else {
+                            return;
+                        };
+                        let at = clock_at.get();
+                        shell.update(cx, |shell, cx| {
+                            let tip = at.filter(|_| *hovered).map(|at| {
+                                let tip = crate::tooltip::Tip::named(words::SENDS_WHEN.into());
+                                (tip, crate::tooltip::Anchor::under(at, shell.viewport))
+                            });
+                            shell.hover_tip(tip, cx);
+                        });
+                    });
+                div()
+                    .id(("conversation-queued", at))
+                    .flex_none()
+                    .min_h(px(form.field))
+                    .px(px(form.field_x))
+                    .flex()
+                    .items_center()
+                    .gap(px(CHIP_GAP))
+                    .text_size(px(form.text))
+                    .line_height(px(form.line))
+                    .text_color(dim)
+                    .child(clock)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(text.replace('\n', " ")),
+                    )
+                    .child(send)
+                    .child(edit)
+                    .child(remove)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// What keeps where a queued row's `what` was drawn, and logs it as it moves.
+    fn queued_place(&self, what: &'static str, at: usize) -> gpui::Canvas<()> {
+        let drawn = self.queued_drawn.clone();
+        canvas(
+            move |bounds, _, _| {
+                if drawn.borrow_mut().insert((what, at), bounds) != Some(bounds) {
+                    // check.sh reads this line, to click it.
+                    log!(
+                        "browser: queued {what} {at} at {:.0} {:.0} {:.0} {:.0}",
+                        f32::from(bounds.origin.x),
+                        f32::from(bounds.origin.y),
+                        f32::from(bounds.size.width),
+                        f32::from(bounds.size.height)
+                    );
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// A queued message's Edit: its words go back in the field, before what's typed there, for
+    /// the user to send again.
+    fn edit_queued(
+        &mut self,
+        _: usize,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = self.reply.read(cx).text().to_string();
+        let text: SharedString = match typed.trim().is_empty() {
+            true => text,
+            false => format!("{text}\n{typed}").into(),
+        };
+        let caret = text.len();
+        self.reply
+            .update(cx, |reply, cx| reply.set_text(text, caret, window, cx));
+        window.focus(&self.reply.focus_handle(cx), cx);
     }
 
     /// The composer's row under its field, the bar's own (choices.rs): the plus, disabled where a
     /// reply has nothing to add, the thread's level, which opens its menu (#4094), the folder it
     /// holds (#4101), its model, which opens its assistant's models where its program takes
-    /// another for the next message and is plain words elsewhere, and the round button: Stop while
+    /// another for the next message and is plain words elsewhere, its effort where its program
+    /// takes one, which opens ⌘T's effort menu, and the round button: Stop while
     /// it works and nothing is typed, else Send, which does nothing with nothing typed.
     fn choices(&self, form: &Composer, look: &Look, cx: &mut Context<Self>) -> gpui::Div {
         let shown = self.shown.as_ref();
@@ -3140,6 +3487,21 @@ impl TalkView {
             }
             _ => 0.,
         };
+        // The effort, as ⌘T's composer has it, where the thread's program takes one.
+        let effort = (shown.and_then(|shown| shown.effort)).map(|(_, picked)| {
+            let said: SharedString = match picked {
+                Some(level) => crate::command_bar::effort_name(level).into(),
+                None => crate::command_bar::EFFORT_NAME.into(),
+            };
+            let trigger = choices::Trigger {
+                id: EFFORT,
+                at: self.effort_drawn.clone(),
+                click: Some(Box::new(
+                    cx.listener(|view, _, window, cx| view.effort_menu(window, cx)),
+                )),
+            };
+            (said, trigger)
+        });
         let inks = self.inks(look);
         let plus = choices::plus_look(
             inks.dim,
@@ -3163,7 +3525,7 @@ impl TalkView {
             level: (tier, level),
             model,
             model_least,
-            effort: None,
+            effort,
             held: self
                 .folder_chip(look, cx)
                 .map(|chip| chip.into_any_element())
@@ -3284,7 +3646,7 @@ impl TalkView {
             true => div()
                 .text_size(px(HELD_REASON))
                 .line_height(px(HELD_REASON_LINE))
-                .text_color(palette.gray(TRACE_NOTE))
+                .text_color(palette.gray(TRACE_INK))
                 .child(body),
             false => div()
                 .pl(under)
@@ -3612,6 +3974,7 @@ fn held_button(
 /// The composer's triggers, by their elements' ids.
 const LEVEL: &str = "conversation-level";
 const MODEL: &str = "conversation-model";
+const EFFORT: &str = "conversation-effort";
 
 /// Where the page row's Open for `tab` was drawn, kept in `at`, which it opens from, and logged as
 /// it moves, for check.sh to click it.
@@ -3712,8 +4075,14 @@ fn assistant_words(palette: super::Palette, text: SharedString) -> gpui::Div {
         .border_l(px(SAID_RULE))
         .border_color(palette.text(SAID_INK))
         .pl(px(SAID_GAP))
-        .text_color(palette.gray(TRACE_NOTE))
+        .text_color(palette.gray(TRACE_INK))
         .child(text)
+}
+
+/// The one grey of everything the trace writes, and of the copy row under an answer, under the
+/// user's and the assistant's words in full ink (#4463).
+fn trace_ink(palette: &super::Palette) -> Hsla {
+    palette.gray(TRACE_INK)
 }
 
 fn answer_text_3(palette: &super::Palette) -> Hsla {
@@ -3848,8 +4217,11 @@ struct LineInks {
 struct TraceLine {
     key: LineKey,
     glyph: Option<&'static str>,
-    /// A page's favicon, in its glyph's place: a helper's line's (#4102).
-    icon: Option<Arc<Image>>,
+    /// A helper's name line (screen 4c): ilo's knot in its glyph's place, whole while the helper
+    /// works and quieter once it's done, its words in the text's ink.
+    knot: Option<bool>,
+    /// A helper's quiet line under its name, in the quiet line's size.
+    quiet: bool,
     /// ilo's mark, the first word of its title, and the display face's family it's set in, which
     /// makes it one of ilo's lines: its glyph and words in ilo's ink and size, its words wrapping
     /// under its mark.
@@ -3863,22 +4235,12 @@ struct TraceLine {
     note: SharedString,
     chevron: Option<f32>,
     shimmers: Option<Option<f32>>,
-    /// The step under way: the ring in its glyph's place, this far round, its words in the
-    /// text's ink.
-    ring: Option<f32>,
-    /// It joins the line above it with a connector, as a step under its page does.
-    joined_above: bool,
-    /// A helper's step under way, at its right: the ring after its words, this far round.
-    ring_after: Option<f32>,
+    /// What a screen reader hears for it, where that isn't its words in their order: a step the
+    /// assistant spoke to, its account and then whose words those are.
+    heard: Option<String>,
     /// A stretch's fold head, and whether its stretch is at work: its word then in the text's
     /// ink at medium, else in text-2.
     head: Option<bool>,
-    /// A page's line, and whether it's the page the assistant is on: its title then in the
-    /// text's ink, else in text-2. A click opens or folds its steps.
-    page: Option<bool>,
-    /// A done stretch's fold: the icons of the pages it visited, after its words. None for a
-    /// page whose tab has none, which shows the page glyph.
-    icons: Vec<Option<Arc<Image>>>,
     alpha: f32,
     note_alpha: f32,
     chevron_alpha: f32,
@@ -3894,7 +4256,8 @@ impl TraceLine {
         TraceLine {
             key: key.into(),
             glyph: None,
-            icon: None,
+            knot: None,
+            quiet: false,
             mark: None,
             highlights: Vec::new(),
             words_drawn: None,
@@ -3903,12 +4266,8 @@ impl TraceLine {
             note,
             chevron: None,
             shimmers: None,
-            ring: None,
-            joined_above: false,
-            ring_after: None,
+            heard: None,
             head: None,
-            page: None,
-            icons: Vec::new(),
             alpha: 1.,
             note_alpha: 1.,
             chevron_alpha: 1.,
@@ -3924,21 +4283,23 @@ impl TraceLine {
         let ilos = self.mark.is_some();
         let words = match self.shimmers {
             _ if ilos => palette.text(ILO_INK),
-            _ if self.head == Some(true) => palette.text(TITLE),
-            _ if self.page == Some(true) => palette.text(TITLE),
-            _ if self.page == Some(false) => palette.gray(TRACE_NOTE),
-            _ if self.ring.is_some() => palette.text(TITLE),
             Some(None) => palette.text(TITLE),
             // At the shimmer's peak, which each part fades down from.
-            Some(Some(_)) => palette.lit(TRACE_TITLE, SHIMMER, 1.),
-            None => palette.text(TRACE_TITLE),
+            Some(Some(_)) => palette.lit(TRACE_INK, SHIMMER, 1.),
+            // A head, a helper's name and a step alike: the trace is one grey (#4463).
+            None => trace_ink(palette),
         };
-        let opens = self.chevron.is_some() || self.page.is_some();
+        let opens = self.chevron.is_some();
         // A shimmering title is lit by its shimmer, under the pointer too.
         let lit = opens && !matches!(self.shimmers, Some(Some(_)));
         LineInks {
             words,
-            note: palette.gray(TRACE_NOTE),
+            // Under Reduce Motion the step under way holds whole at the title's ink, its account
+            // too, in place of the shimmer (TS7).
+            note: match self.shimmers {
+                Some(None) => palette.text(TITLE),
+                _ => trace_ink(palette),
+            },
             glyph: match ilos {
                 true => palette.text(MARK_INK),
                 false => palette.glyph(TRACE_GLYPH_ALPHA),
@@ -3948,9 +4309,9 @@ impl TraceLine {
     }
 
     /// Whether what came of it sits at the column's right edge, its words filling the line: a
-    /// step's line, never a fold's head, a page's line, one of ilo's or a line read as one string.
+    /// step's line, never a fold's head, one of ilo's or a line read as one string.
     fn note_at_right(&self) -> bool {
-        self.mark.is_none() && self.head.is_none() && self.page.is_none() && !self.joined
+        self.mark.is_none() && self.head.is_none() && !self.joined
     }
 
     /// Its note's words as they draw after its title, the count apart from the rest as it rolls
@@ -3978,7 +4339,7 @@ impl TraceLine {
 
 /// What a helper's item draws.
 enum HelperRow {
-    /// Its own line: the words it's known by, then its page's word.
+    /// Its own row: the words it's known by, and under them the step it's on.
     Known(TraceLine),
     /// Its step's line, as it's known by no words of its own.
     Step,
@@ -3987,33 +4348,70 @@ enum HelperRow {
     Nothing,
 }
 
-fn helper_row(step: &TraceStep, name: &SharedString, page: Option<&HelperPage>) -> HelperRow {
-    match helper_line(step, name, page) {
+/// A line under a helper's row, at its name's indent: the `first` under the name stands where the
+/// name's line ends.
+fn under_row(line: gpui::AnyElement, first: bool) -> gpui::AnyElement {
+    div()
+        .flex_none()
+        .w_full()
+        .pl(px(TRACE_GLYPH + TRACE_GAP))
+        .when(first, |line| {
+            line.pt(px(HELPER_QUIET_TOP - HELPER_NAME_LINE))
+        })
+        .child(line)
+        .into_any_element()
+}
+
+fn helper_row(
+    step: &TraceStep,
+    name: &SharedString,
+    page: Option<&HelperPage>,
+    time: Option<String>,
+) -> HelperRow {
+    match helper_line(step, name, page, time) {
         Some(line) => HelperRow::Known(line),
         None if step.title.is_empty() => HelperRow::Nothing,
         None => HelperRow::Step,
     }
 }
 
-/// The line of a helper known by words of its own (#4102): the name its task gave it, or with
-/// none its page's title, as the page's row in the sidebar says it. Its page's word follows, as
-/// that row ends, and its page's favicon stands in its step's glyph's place, which a page without
-/// one keeps. Nothing on it is the helper's own text or what it found. None for one with neither
-/// a name nor a titled page.
+/// The name line of a helper known by words of its own (screen 4c): the name its task gave it,
+/// or with none its page's title, as the page's row in the sidebar says it, after ilo's knot,
+/// and its `time` at the right. Nothing on it is the helper's own text or what it found. None for
+/// one with neither a name nor a titled page.
 fn helper_line(
     step: &TraceStep,
     name: &SharedString,
     page: Option<&HelperPage>,
+    time: Option<String>,
 ) -> Option<TraceLine> {
     let known = match name.is_empty() {
         false => name.clone(),
         true => (page.map(|page| page.title.clone())).filter(|title| !title.is_empty())?,
     };
-    let word = page.map_or("", |page| page.word);
-    let mut line = TraceLine::new(Fold::Step(step.key), known, word.into());
-    line.icon = page.and_then(|page| page.favicon.clone());
-    line.glyph = line.icon.is_none().then_some(step.glyph);
+    let time = time.unwrap_or_default().into();
+    let mut line = TraceLine::new(LineKey::Helper(step.key), known, time);
+    // Whole while its step is under way: the trace has no word yet for a helper at work between
+    // its steps, which comes with its time.
+    line.knot = Some(step.running);
     Some(line)
+}
+
+/// When a run of helpers split: its first helper's start, by its CLI's word.
+fn split_began(run: &[pages::Paged]) -> Option<Instant> {
+    (run.iter())
+        .filter_map(|each| match each {
+            pages::Paged::Item(_, TraceItem::Helper { began, .. }) => *began,
+            _ => None,
+        })
+        .min()
+}
+
+/// A helper's time on its line (screen 4c): from its run's `split` to its end, or while it works
+/// to `now`, counted on the frames its stretch already draws, as the fold's is.
+fn helper_time(split: Instant, ended: Option<Instant>, now: Instant) -> String {
+    let to = ended.unwrap_or(now);
+    crate::agents::task::duration(to.saturating_duration_since(split).as_secs().max(1))
 }
 
 /// A stretch's summary line: its title and what it counts, joined as one string.
@@ -4026,13 +4424,42 @@ fn summary_line(trace: &Trace, now: Instant) -> TraceLine {
 }
 
 /// A stretch's fold's words at `now`: at work its word and the time so far, from its first step,
-/// counted on the frames its running ring draws; done, the time it took.
+/// counted on the frames its running ring draws; done, what it did by kind (TS1), the whole line
+/// with no time (TS1a), or the time it took for a stretch with nothing in it.
 fn fold_words(trace: &Trace, now: Instant) -> (SharedString, SharedString) {
+    let summary =
+        (trace.took).and_then(|took| words::summary(&trace.folded(), trace.helpers(), took));
+    if let Some(summary) = summary {
+        return (summary.into(), "".into());
+    }
     let so_far = (trace.started).map_or(0, |started| {
         now.saturating_duration_since(started).as_secs()
     });
     let (title, note) = words::fold(trace.took, so_far.max(1));
     (title.into(), note.into())
+}
+
+/// A step's line's words: the assistant's word on it, leading in the trace's quiet ink, with the
+/// product's account at the right (sheet 45); or with none, as for a step whose product's words
+/// must stand alone, its account and what came of it.
+pub(super) fn step_words(step: &TraceStep) -> (SharedString, SharedString) {
+    match step.says.is_empty() {
+        true => (step.title.clone(), step.description.clone()),
+        false => (step.says.words(), step.title.clone()),
+    }
+}
+
+/// Each step of `trace`, a helper's line's too, and each tab's of a step on several.
+fn trace_steps(trace: &Trace) -> impl Iterator<Item = &TraceStep> {
+    (trace.items.iter())
+        .filter_map(|item| match item {
+            TraceItem::Step(step) | TraceItem::Helper { step, .. } => Some(step),
+            TraceItem::Said(_) => None,
+        })
+        .flat_map(|step| match &step.opens {
+            Opens::Steps(tabs) => std::iter::once(step).chain(tabs.iter()).collect(),
+            _ => vec![step],
+        })
 }
 
 /// Which line a `TraceLine` is: a trace's, which folds, or one of ilo's.
@@ -4042,6 +4469,8 @@ enum LineKey {
     Ilo(usize),
     /// The split's line over a run of helpers, by the first one's key.
     Split(usize),
+    /// A helper's name line, by its step's key, which its quiet line under it is.
+    Helper(usize),
 }
 
 impl From<Fold> for LineKey {
@@ -4060,7 +4489,8 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
     let TraceLine {
         key,
         glyph,
-        icon,
+        knot,
+        quiet,
         mark,
         highlights,
         words_drawn,
@@ -4069,12 +4499,8 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
         note: description,
         chevron,
         shimmers,
-        ring,
-        joined_above,
-        ring_after,
+        heard,
         head,
-        page,
-        icons,
         alpha,
         note_alpha,
         chevron_alpha,
@@ -4085,9 +4511,10 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
     let space = if joined { " " } else { "" };
     // A step reads as its words, in its place among the lines; one of ilo's is named as a whole
     // (`TalkView::ilo`).
-    let read = (look.a11y && mark.is_none()).then(|| match description.is_empty() {
-        true => title.to_string(),
-        false => format!("{title} {description}"),
+    let read = (look.a11y && mark.is_none()).then(|| match (heard, description.is_empty()) {
+        (Some(heard), _) => heard,
+        (None, true) => title.to_string(),
+        (None, false) => format!("{title} {description}"),
     });
     let (id, group): (ElementId, SharedString) = match key {
         LineKey::Ilo(key) => (("ilo", key).into(), format!("ilo-{key}").into()),
@@ -4095,18 +4522,30 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
             ("trace-split", key).into(),
             format!("trace-split-{key}").into(),
         ),
+        LineKey::Helper(key) => (
+            ("trace-helper", key).into(),
+            format!("trace-helper-{key}").into(),
+        ),
         LineKey::Fold(Fold::Trace(key)) => (("trace", key).into(), format!("trace-{key}").into()),
         LineKey::Fold(Fold::Step(key)) => (
             ("trace-step", key).into(),
             format!("trace-step-{key}").into(),
         ),
-        LineKey::Fold(Fold::Page(key)) => (
-            ("trace-page", key).into(),
-            format!("trace-page-{key}").into(),
-        ),
         LineKey::Fold(Fold::Group(key)) => (
             ("trace-group", key).into(),
             format!("trace-group-{key}").into(),
+        ),
+        LineKey::Fold(Fold::Earlier(key)) => (
+            ("trace-earlier", key).into(),
+            format!("trace-earlier-{key}").into(),
+        ),
+        LineKey::Fold(Fold::HelperEarlier(key)) => (
+            ("trace-helper-earlier", key).into(),
+            format!("trace-helper-earlier-{key}").into(),
+        ),
+        LineKey::Fold(Fold::Helper(key)) => (
+            ("trace-helper-did", key).into(),
+            format!("trace-helper-did-{key}").into(),
         ),
     };
     let LineInks {
@@ -4120,28 +4559,18 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
         let size = if ilos { ILO_GLYPH } else { TRACE_GLYPH };
         let color = glyph_ink;
         let path = if failed { "icons/x.svg" } else { glyph };
-        match ring {
-            Some(turned) => div()
-                .flex_none()
-                .size(px(size))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(ring::ring(
-                    STEP_RING,
-                    STEP_RING_STROKE,
-                    turned,
-                    palette.text(RING_TRACK),
-                    palette.text(TITLE),
-                ))
-                .into_any_element(),
-            None => svg()
-                .flex_none()
-                .path(path)
-                .size(px(size))
-                .text_color(color)
-                .into_any_element(),
-        }
+        svg()
+            .flex_none()
+            .path(path)
+            .size(px(size))
+            .text_color(color)
+            .into_any_element()
+    });
+    // Still until the knot's motion lands with the sign's floors: whole at work, quiet once done.
+    let knot_drawn = knot.map(|working| {
+        crate::product::mark(TRACE_GLYPH, &palette)
+            .opacity(if working { 1. } else { KNOT_DONE })
+            .into_any_element()
     });
     // One of ilo's lines wraps its words and never cuts them (#4105), so what stands beside them
     // keeps to their first line, which is where a trace's one line is.
@@ -4155,7 +4584,7 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
             .into_any_element(),
         false => part,
     };
-    let opens = chevron.is_some() || page.is_some();
+    let opens = chevron.is_some();
     let chevron = chevron.map(|open| {
         svg()
             .flex_none()
@@ -4243,9 +4672,10 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
             // Its plate hangs outside its text, which ilo's lines, which don't open, have none of.
             false => line
                 .relative()
-                .h(px(match (head, page) {
-                    (Some(_), _) => FOLD_HEAD,
-                    (_, Some(_)) => PAGE_LINE,
+                .h(px(match (head, knot, quiet) {
+                    (Some(_), ..) => FOLD_HEAD,
+                    (_, Some(_), _) => HELPER_NAME_LINE,
+                    (.., true) => HELPER_QUIET_LINE,
                     _ => TRACE_LINE,
                 }))
                 .when(head.is_some(), |line| line.gap(px(FOLD_GAP)))
@@ -4253,35 +4683,19 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
                 .px(px(TRACE_HANG))
                 .items_center()
                 .whitespace_nowrap()
-                .text_size(px(TRACE_TEXT))
-                .line_height(px(TRACE_TEXT_LINE)),
-        })
-        .when(joined_above, |line| {
-            line.child(
-                div()
-                    .absolute()
-                    .left(px(TRACE_HANG + CONNECTOR_X - CONNECTOR_WIDTH / 2.))
-                    .top(px((TRACE_LINE - TRACE_GLYPH) / 2.
-                        - CONNECTOR_ABOVE
-                        - CONNECTOR_HEIGHT))
-                    .w(px(CONNECTOR_WIDTH))
-                    .h(px(CONNECTOR_HEIGHT))
-                    .bg(palette.text(CONNECTOR_INK)),
-            )
+                .text_size(px(if quiet { HELPER_QUIET_TEXT } else { TRACE_TEXT }))
+                .line_height(px(match (knot, quiet) {
+                    (Some(_), _) => HELPER_NAME_LINE,
+                    (_, true) => HELPER_QUIET_LINE,
+                    _ => TRACE_TEXT_LINE,
+                })),
         })
         .when(opens, |line| {
             line.cursor_pointer()
                 .hover(move |style| style.bg(palette.plate(TRACE_HOVER)))
         })
         .children(glyph.map(first))
-        .children(icon.map(|icon| {
-            first(
-                img(icon)
-                    .flex_none()
-                    .size(px(TRACE_GLYPH))
-                    .into_any_element(),
-            )
-        }))
+        .children(knot_drawn)
         .map(|line| {
             let note = noted.then(|| {
                 first(
@@ -4289,6 +4703,7 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
                         .flex_none()
                         .opacity(note_alpha)
                         .text_color(note)
+                        .when(knot.is_some(), |time| time.text_size(px(HELPER_TIME)))
                         .child(description)
                         .into_any_element(),
                 )
@@ -4306,47 +4721,7 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
                 false => line.child(title).children(note),
             }
         })
-        .children(ring_after.map(|turned| {
-            ring::ring(
-                STEP_RING,
-                STEP_RING_STROKE,
-                turned,
-                palette.text(RING_TRACK),
-                palette.text(TITLE),
-            )
-        }))
-        .when(!icons.is_empty(), |line| {
-            line.child(
-                div()
-                    .flex_none()
-                    .ml(px(FOLD_DONE_GAP - FOLD_GAP))
-                    .flex()
-                    .items_center()
-                    .gap(px(FOLD_ICONS_GAP))
-                    .children(icons.into_iter().map(|icon| {
-                        match icon {
-                            Some(icon) => {
-                                img(icon).flex_none().size(px(FOLD_ICON)).into_any_element()
-                            }
-                            None => svg()
-                                .flex_none()
-                                .path(PAGE_GLYPH)
-                                .size(px(FOLD_ICON))
-                                .text_color(palette.glyph(TRACE_GLYPH_ALPHA))
-                                .into_any_element(),
-                        }
-                    })),
-            )
-        })
         .children(chevron)
-}
-
-/// A done stretch's fold's icons: each page it visited, once.
-fn line_icons(icons: &mut Vec<Option<Arc<Image>>>, paged: &[pages::Paged], look: &Look) {
-    icons.extend((pages::visited(paged).into_iter()).map(|page| {
-        look.page_head(page.tab)
-            .and_then(|head| head.favicon.clone())
-    }));
 }
 
 /// How open a rail sliding in (`opening`) or out since `since` is at `now`, on the sidebar's
@@ -4359,8 +4734,8 @@ fn rail_slid(opening: bool, since: Instant, now: Instant) -> Option<f32> {
     })
 }
 
-/// The split's line's glyph.
-const SPLIT_GLYPH: &str = "icons/network.svg";
+/// The split's line's glyph: a fork, as sheet 45 draws it.
+const SPLIT_GLYPH: &str = "icons/git-fork.svg";
 
 /// A page's glyph where its tab has no icon.
 const PAGE_GLYPH: &str = "icons/globe.svg";
@@ -4373,7 +4748,7 @@ fn shimmering(palette: &super::Palette, title: SharedString, phase: f32) -> Styl
         .map(|(index, (at, char))| {
             let along = (index as f32 + 0.5) / count;
             let near = (1. - (along - middle).abs() / SHIMMER_BAND).max(0.);
-            let highlight = palette.lit_highlight(TRACE_TITLE, SHIMMER, near);
+            let highlight = palette.lit_highlight(TRACE_INK, SHIMMER, near);
             (at..at + char.len_utf8(), highlight)
         })
         .collect();
@@ -4389,8 +4764,6 @@ struct Look {
     asked_favicon: Option<Arc<Image>>,
     /// The pages its helpers' lines are of (#4102).
     helper_pages: Vec<HelperPage>,
-    /// The tabs its stretches acted on, by which a page's line has its title and icon.
-    pages: Vec<PageHead>,
     /// The thread's pages, each by its tab and address: the only places its words link to.
     thread_pages: Vec<(u64, SharedString)>,
     /// A page watched is going back into its picture over it, which hides what's under it.
@@ -4402,26 +4775,13 @@ struct Look {
 }
 
 /// What a helper's line shows of its page: its title, which a helper its task gave no name is
-/// known by, its favicon, and the word its row in the sidebar ends with.
+/// known by.
 struct HelperPage {
     tab: u64,
     title: SharedString,
-    favicon: Option<Arc<Image>>,
-    word: &'static str,
-}
-
-/// What a page's line shows of its tab: its title and favicon.
-struct PageHead {
-    tab: u64,
-    title: SharedString,
-    favicon: Option<Arc<Image>>,
 }
 
 impl Look {
-    fn page_head(&self, tab: Option<u64>) -> Option<&PageHead> {
-        tab.and_then(|tab| self.pages.iter().find(|page| page.tab == tab))
-    }
-
     fn helper_page(&self, tab: u64) -> Option<&HelperPage> {
         self.helper_pages.iter().find(|page| page.tab == tab)
     }
@@ -4451,32 +4811,16 @@ impl Shell {
             .and_then(|tab| tab.favicon.clone())
     }
 
-    /// What the lines of the pages a task acted on, `tabs`, show of the tabs still open.
-    fn page_heads(&self, tabs: Vec<u64>) -> Vec<PageHead> {
-        (tabs.into_iter())
-            .filter_map(|tab| {
-                let open = self.tabs.get(&tab)?;
-                Some(PageHead {
-                    tab,
-                    title: open.title.clone(),
-                    favicon: open.favicon.clone(),
-                })
-            })
-            .collect()
-    }
-
-    /// What `agent`'s task's helpers' lines show of their pages, `tabs`: each one's favicon and
-    /// its word, as the task's group in the sidebar has them. None for a task with no card.
+    /// What `agent`'s task's helpers' lines show of their pages, `tabs`: each one's title. None
+    /// for a task with no card.
     fn helper_pages(&self, agent: &SharedString, tabs: Vec<u64>) -> Vec<HelperPage> {
-        let Some(card) = self.task_cards.iter().find(|card| card.agent == *agent) else {
+        if !self.task_cards.iter().any(|card| card.agent == *agent) {
             return Vec::new();
-        };
+        }
         let page = |tab: u64| HelperPage {
             tab,
             title: (self.tabs.get(&tab))
                 .map_or_else(SharedString::default, |tab| tab.title.clone()),
-            favicon: self.tabs.get(&tab).and_then(|tab| tab.favicon.clone()),
-            word: self.page_word(card, tab).label(),
         };
         tabs.into_iter().map(page).collect()
     }
@@ -4597,24 +4941,6 @@ fn thread_tab(pages: &[(u64, SharedString)], url: &str) -> Option<u64> {
         .map(|(tab, _)| *tab)
 }
 
-/// The tabs the steps of `lines` acted on.
-fn page_tabs(lines: &[Line]) -> Vec<u64> {
-    let mut tabs: Vec<u64> = (lines.iter())
-        .filter_map(|line| match line {
-            Line::Trace(trace) => Some(&trace.items),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|item| match item {
-            TraceItem::Step(step) => step.page.as_ref().and_then(|page| page.tab),
-            _ => None,
-        })
-        .collect();
-    tabs.sort_unstable();
-    tabs.dedup();
-    tabs
-}
-
 /// The tabs of the helpers `lines` name.
 fn helper_tabs(lines: &[Line]) -> Vec<u64> {
     let traces = lines.iter().filter_map(|line| match line {
@@ -4642,7 +4968,6 @@ impl Render for TalkView {
             .map(|page| page.url.clone());
         let helpers =
             (self.shown.as_ref()).map_or_else(Vec::new, |shown| helper_tabs(&shown.lines));
-        let paged = (self.shown.as_ref()).map_or_else(Vec::new, |shown| page_tabs(&shown.lines));
         let thread_tabs: Vec<u64> = (self.shown.as_ref()).map_or_else(Vec::new, |shown| {
             shown.tabs.iter().map(|(tab, _)| *tab).collect()
         });
@@ -4655,7 +4980,6 @@ impl Render for TalkView {
                 still,
                 asked_favicon,
                 helper_pages: shell.helper_pages(&self.agent, helpers),
-                pages: shell.page_heads(paged),
                 thread_pages: (thread_tabs.into_iter())
                     .filter_map(|tab| Some((tab, shell.tabs.get(&tab)?.page.url.clone())))
                     .collect(),
@@ -4689,6 +5013,7 @@ impl Render for TalkView {
         self.take_over_drawn.borrow_mut().clear();
         self.hand_back_drawn.set(None);
         self.reply_drawn.set(None);
+        self.chip_drawn.set(None);
         self.sign_drawn.set(None);
         self.composer_drawn.set(None);
         self.speaker_drawn.set(None);
@@ -4855,6 +5180,9 @@ impl Render for TalkView {
             .id("conversation")
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|view, _: &SendReply, window, cx| view.send_reply(window, cx)))
+            .on_action(cx.listener(|view, _: &SendReplyOtherWay, window, cx| {
+                view.send_reply_as(true, window, cx)
+            }))
             .on_action(cx.listener(Self::ilo_press))
             .on_action(cx.listener(Self::ilo_next))
             .on_action(cx.listener(Self::ilo_back))

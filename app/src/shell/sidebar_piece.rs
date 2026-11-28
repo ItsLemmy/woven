@@ -46,6 +46,19 @@ thread_local! {
 }
 
 impl Shell {
+    /// The window's ground in `palette` as the real one lays it (`window_tint`), back to front:
+    /// the material and its tint at the Space's Transparency where the window's material blurs
+    /// what's behind it, else the opaque stand-in; then the Space's flat colour (#4402).
+    pub(super) fn glass_ground(&self, palette: &crate::palette::Palette) -> Vec<gpui::Rgba> {
+        let dark = palette.tone == crate::palette::Tone::Dark;
+        let mut ground = match self.blurred {
+            true => vec![crate::transparency::material(dark), palette.tint],
+            false => vec![palette.underlay],
+        };
+        ground.push(palette.space_tint);
+        ground
+    }
+
     /// `space`'s sidebar called `name`, in the look its window shows now, filling its parent with
     /// the plane's corners.
     pub(super) fn sidebar_piece(&self, space: u64, name: SharedString) -> gpui::Div {
@@ -53,19 +66,12 @@ impl Shell {
         let grain = (self.space_theme(space))
             .filter(|theme| theme.grain > 0.)
             .map(|theme| (theme.texture, theme.grain_opacity()));
-        // The window's ground as the real one lays it (`window_tint`): the material and its tint at
-        // the Space's Transparency where the window's material blurs what's behind it, else the
-        // opaque stand-in; the Space's flat colour (#4402); then its grain, as the window's
-        // background has them.
-        let dark = palette.tone == crate::palette::Tone::Dark;
-        let ground = match self.blurred {
-            true => vec![crate::transparency::material(dark), palette.tint],
-            false => vec![palette.underlay],
-        };
+        // The window's ground, then its grain, as the window's background has them.
+        let ground = self.glass_ground(&palette);
         #[cfg(test)]
         DRAWN.set(Some(Drawn {
             name: name.clone(),
-            ground: ground[ground.len() - 1],
+            ground: ground[ground.len() - 2],
             space_tint: palette.space_tint,
             selected: palette.shown(0.),
             grain: grain.map_or(0., |(_, opacity)| opacity),
@@ -226,7 +232,6 @@ impl Shell {
             .right_0()
             .bottom_0()
             .children(ground.into_iter().map(|fill| layer().bg(fill)))
-            .child(layer().bg(palette.space_tint))
             .children(grain.map(|(texture, opacity)| {
                 layer()
                     .overflow_hidden()

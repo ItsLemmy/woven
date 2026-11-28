@@ -1008,6 +1008,8 @@ impl Task {
             seen_tabs: Vec::new(),
             ran_boxed: Vec::new(),
             copying: false,
+            queued: Vec::new(),
+            steered: 0,
             names: crate::agents::files::Names::default(),
         }
     }

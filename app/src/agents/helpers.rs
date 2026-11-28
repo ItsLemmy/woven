@@ -107,6 +107,16 @@ struct Seen {
     started: Option<Instant>,
     /// How long the task's trace was as its CLI said it ended: a step after it isn't its own.
     ended: Option<usize>,
+    /// When it ended, where the time on its line stops.
+    ended_at: Option<Instant>,
+}
+
+impl Seen {
+    /// It ended when the task's trace was `trace` long, unless it already had.
+    fn end(&mut self, trace: usize) {
+        self.ended.get_or_insert(trace);
+        self.ended_at.get_or_insert_with(Instant::now);
+    }
 }
 
 /// A page opened while a task's helpers were at work, by the step that opened it. A helper's
@@ -189,7 +199,7 @@ impl Helpers {
                 strand.agent,
                 most.as_secs()
             );
-            self.seen[strand.helper].ended.get_or_insert(trace);
+            self.seen[strand.helper].end(trace);
             if let Some(reply) = strand.reply.take() {
                 _ = reply.send(ended_badly(why));
             }
@@ -231,6 +241,11 @@ impl Helpers {
                 at: seen.started?,
             })
         })
+    }
+
+    /// When the helper started and, once it has, ended: its line's time (screen 4c).
+    pub fn times(&self, helper: usize) -> (Option<Instant>, Option<Instant>) {
+        (self.seen.get(helper)).map_or((None, None), |seen| (seen.started, seen.ended_at))
     }
 
     /// Whether its CLI said the helper ended.
@@ -356,7 +371,7 @@ impl Helpers {
     /// ended and its call answered as stopped.
     pub(super) fn end_strands(&mut self, trace: usize) {
         for strand in std::mem::take(&mut self.strands) {
-            self.seen[strand.helper].ended.get_or_insert(trace);
+            self.seen[strand.helper].end(trace);
         }
         self.opening.clear();
     }
@@ -493,6 +508,7 @@ impl Agents {
             tabs: tab.into_iter().collect(),
             started: Some(Instant::now()),
             ended: None,
+            ended_at: None,
         });
         // Its token is the server's before its run can connect with it.
         task.helpers.strands.push(Strand {
@@ -530,7 +546,7 @@ impl Agents {
             Ok(process) => task.helpers.strands[at].process = Some(process),
             Err(why) => {
                 let mut strand = task.helpers.strands.remove(at);
-                task.helpers.seen[helper].ended = Some(trace);
+                task.helpers.seen[helper].end(trace);
                 if let Some(reply) = strand.reply.take() {
                     _ = reply.send(ended_badly(&why));
                 }
@@ -665,7 +681,7 @@ impl Agents {
             _ => return,
         };
         let mut ended = task.helpers.strands.remove(at);
-        task.helpers.seen[ended.helper].ended.get_or_insert(trace);
+        task.helpers.seen[ended.helper].end(trace);
         if let Some(reply) = ended.reply.take() {
             _ = reply.send(answer);
         }
