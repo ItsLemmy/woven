@@ -451,6 +451,26 @@ Overlay g_overlays[] = {Overlay("command bar"), Overlay("icon picker"), Overlay(
 // shows over it.
 Overlay g_site_controls_overlay("site controls");
 
+// First run's grow, asked at the press that also opened an overlay, held until the last of the
+// overlays' queued shows has drawn its first frame (host_grow_first_run).
+static dispatch_block_t g_grow_after_shows;
+
+// Runs that grow once no overlay's show is queued, at the end of the show that drew last, before
+// any frame of the card's can come between them.
+struct GrowAfterShows {
+  ~GrowAfterShows() {
+    for (const Overlay& overlay : g_overlays) {
+      if (overlay.shows_queued > 0) {
+        return;
+      }
+    }
+    if (dispatch_block_t grow = g_grow_after_shows) {
+      g_grow_after_shows = nil;
+      grow();
+    }
+  }
+};
+
 Overlay* OverlayAt(int index) {
   return index >= 0 && index < int(std::size(g_overlays)) && g_overlays[index].window
              ? &g_overlays[index]
@@ -3453,6 +3473,8 @@ void host_show_overlay(int index,
   overlay->shows_queued++;
   dispatch_async(dispatch_get_main_queue(), ^{
     overlay->shows_queued--;
+    // However the block ends.
+    GrowAfterShows grow_after;
     if (!overlay->shown) {
       ReleaseKeys(overlay->window);
     }
@@ -6607,13 +6629,15 @@ bool host_grow_first_run(double reveal) {
     ShowWindow((__bridge void*)held_view, first_run, true);
     SetUnderFirstRun(held);
     if (overlay_queued) {
-      // The first block's guard again, the window no longer held but under first run's now.
-      dispatch_async(dispatch_get_main_queue(), ^{
+      // Run at the end of the overlay's block, not queued again: a frame of the card's could come
+      // first, and on a stalled runner end the exit before the window grew. The first block's
+      // guard again, the window no longer held but under first run's now.
+      g_grow_after_shows = ^{
         if (g_first_run == first_run && first_run.visible && g_under_first_run == held &&
             NSEqualRects(held.frame, to) && NSEqualRects(first_run.frame, from)) {
           grow();
         }
-      });
+      };
     }
   });
   g_first_run_reveal = reveal;
