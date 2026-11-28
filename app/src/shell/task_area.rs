@@ -1415,9 +1415,10 @@ impl Shell {
             // Esc steps back, from a page watched too, whose page has the keyboard (the menu's
             // Stop comes from elsewhere).
             Command::Stop if matches!(from, "ui" | "page") => self.task_step_back(cx),
-            // The conversation is its card's, selected, so ⌘W closes the card, dismissing the
-            // task, as it closes a tab; from a page watched it steps back to the conversation.
-            Command::CloseTab if self.watched_task_page().is_none() && self.dismiss_talk(cx) => {}
+            // ⌘W leaves the thread, which goes on and keeps its card: only ⌘. stops it and only
+            // the card's ✕ puts it away (#4412). From a page watched it steps back to the
+            // conversation.
+            Command::CloseTab if self.watched_task_page().is_none() && self.leave_talk(cx) => {}
             Command::CloseTab => self.task_step_back(cx),
             // Escape and Stop from elsewhere never stop an agent, and its loads are its own.
             Command::Stop => {}

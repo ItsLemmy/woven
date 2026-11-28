@@ -3928,8 +3928,9 @@ fn an_order_is_refused_until_the_user_gives_full_access(cx: &mut TestAppContext)
         "example.com".into(),
         "Placing an order isn't part of Work on pages.".into()
     )));
-    // Its thread's line takes the refusal's kind and the level that lifts it, never the button's
-    // words, which the card's status alone carries (words table, N1f).
+    // Its thread keeps the refusal's kind and the level that lifts it, never the button's words,
+    // which the card's status alone carries (words table, N1f). It works on: a refusal is no
+    // amber, as the agent was told and goes on (#4410).
     let waits: Vec<_> = agents.read_with(cx, |agents, cx| {
         (agents.tasks.tasks.iter())
             .map(|task| agents.card(task, cx))
@@ -3939,7 +3940,7 @@ fn an_order_is_refused_until_the_user_gives_full_access(cx: &mut TestAppContext)
     assert_eq!(
         waits,
         [(
-            task::Dot::Waiting,
+            task::Dot::Working,
             task::Wait::Refused(Why::Order, Some(Tier::Full))
         )]
     );
@@ -4391,9 +4392,9 @@ fn a_refusals_buttons_wait_and_take_over_keeps_the_access(cx: &mut TestAppContex
     assert!(agents.read_with(cx, |agents, _| agents.held.contains_key(&20)));
 }
 
-/// The live line reads what the card's word reads: a refused step waiting is Refused while the
-/// card says Needs you, the page the user took over is theirs, and a step handed to them is
-/// Handed, never Working.
+/// The live line reads what the card's word reads: a refused step waiting is Refused while the card
+/// works on, as a refusal is no amber (#4410), the page the user took over is theirs, and a step
+/// handed to them is Handed, never Working.
 #[gpui::test]
 fn the_live_line_follows_the_cards_word(cx: &mut TestAppContext) {
     use super::task::{Live, TaskAction, Word};
@@ -4428,7 +4429,7 @@ fn the_live_line_follows_the_cards_word(cx: &mut TestAppContext) {
         "click “Coupon”",
         cx,
     );
-    assert_eq!(now(cx), (Live::Refused, Word::NeedsYou));
+    assert_eq!(now(cx), (Live::Refused, Word::Working));
 
     agents.update(cx, |agents, cx| {
         agents.task_action(&key, TaskAction::TakeOver(20), cx)
@@ -8655,7 +8656,7 @@ mod tasks {
             posted,
             [
                 (format!("{title} · Needs you"), String::new()),
-                (format!("{title} · Done"), String::new()),
+                (format!("{title} · Replied"), String::new()),
             ]
         );
         for (words, body) in &posted {
@@ -9219,20 +9220,22 @@ mod tasks {
             cx,
         );
         assert!(opening.try_recv().expect("refused at once").error);
+        // A refusal isn't stuck: the agent was told and goes on, so its card stays as it was,
+        // with no amber, and the header with it (#4410).
         let card = card_of(&agents, cx);
         assert_eq!(
             (card.status.as_ref(), card.dot),
-            ("Stopped at chase.com", Dot::Waiting)
+            ("Stopped at chase.com", Dot::Working),
+            "a refusal lit the card"
         );
         assert_eq!(card.wait, Wait::Refused(Why::Sensitive, Some(Tier::Full)));
         assert!(card.question.is_none(), "a refusal asked");
-        // One state, one word: the conversation's header follows the card.
         assert_eq!(
             agents
                 .read_with(cx, |agents, cx| agents.conversation(&agent, cx))
                 .expect("its conversation")
                 .about,
-            format!("{PRODUCT} · Needs you"),
+            format!("{PRODUCT} · Working"),
             "the header and the card say different things at a refusal"
         );
         assert_eq!(shown(&agents, cx), None);
@@ -9338,6 +9341,47 @@ mod tasks {
         // Signed in since, it offers nothing more.
         set_found(&agents, Ready::SignedIn, cx);
         assert_eq!(card_of(&agents, cx).fix, None);
+    }
+
+    /// A thread whose assistant failed offers Retry, as one at its limit does, and Retry takes it
+    /// up again; a reply to one at its limit clears the limit, so ⌘T's ask says it no more
+    /// (#4419).
+    #[gpui::test]
+    fn a_failure_offers_retry_and_a_reply_clears_the_limit(cx: &mut TestAppContext) {
+        let (agents, _) = ready(None, cx);
+        let agent = start(&agents, "Find a flight", cx);
+        let state = |cx: &mut TestAppContext| {
+            agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().state.clone())
+        };
+        agents.update(cx, |agents, _| {
+            agents.task_mut(&agent).unwrap().state = State::Working
+        });
+        let quit = Failure::Other("Claude quit.".into());
+        said(&agents, &agent, Out::Ended(Some(quit)), cx);
+        assert!(card_of(&agents, cx).retry, "a failure offers no Retry");
+        agents.update(cx, |agents, cx| {
+            agents.task_action(&agent, TaskAction::Retry, cx)
+        });
+        assert_eq!(state(cx), State::Working, "Retry left it failed");
+
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        said(
+            &agents,
+            &agent,
+            Out::Ended(Some(Failure::Limit(Some(at)))),
+            cx,
+        );
+        let resets = |cx: &mut TestAppContext| {
+            agents.read_with(cx, |agents, _| agents.ask_agents()[0].resets.clone())
+        };
+        assert!(resets(cx).is_some());
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Try again", cx));
+        assert_eq!(state(cx), State::Working);
+        assert_eq!(resets(cx), None, "the reply left the limit");
     }
 
     #[gpui::test]
@@ -12399,6 +12443,17 @@ mod tasks {
         assert_eq!(*browser.deleted.borrow(), vec![102]);
     }
 
+    /// Threads never finish: a thread at rest is just at rest, so no word any place says reads
+    /// Done (#4412).
+    #[test]
+    fn no_word_reads_done() {
+        use crate::agents::task::Word;
+        for word in Word::ALL {
+            assert_ne!(word.after_name(), "Done", "{word:?}");
+            assert!(!word.alone("Claude").contains("Done"), "{word:?}");
+        }
+    }
+
     /// Each state has one word, which a task's card, its conversation's line and its Archive row all
     /// say: one whose assistant's program quit or broke is Interrupted, never Failed or Stopped;
     /// one waiting on the user Needs you; one at its assistant's limit says so, with the
@@ -12424,7 +12479,8 @@ mod tasks {
         let states = [
             (State::Working, Word::Working, "Working", "Working"),
             (asking, Word::NeedsYou, "Needs you", "Needs you"),
-            (done, Word::Done, "Done", "Done"),
+            // At rest there's no word (#4412).
+            (done, Word::Done, "", ""),
             (State::Stopped, Word::Stopped, "Stopped", "Stopped"),
             (failed, Word::Interrupted, "Interrupted", "Interrupted"),
             (
@@ -12456,7 +12512,7 @@ mod tasks {
             let about = agents.read_with(cx, |agents, cx| {
                 agents.conversation(&agent, cx).unwrap().about.to_string()
             });
-            assert_eq!(about, format!("{PRODUCT} · {after_name}"), "{state:?}");
+            assert_eq!(about, Word::of(&state, false).after(PRODUCT), "{state:?}");
             // Dismissing stops a task under way, so its row is read with the state put back.
             agents.update(cx, |agents, cx| agents.dismiss_task(&agent, cx));
             set(&agents, cx);
@@ -12465,10 +12521,27 @@ mod tasks {
                 rows.find(|row| row.agent.as_ref() == agent).unwrap()
             });
             // The row has when it left the foot to go on with.
-            assert_eq!(row.about, format!("{PRODUCT} · {after_name}"), "{state:?}");
+            assert_eq!(row.about, word.after(PRODUCT), "{state:?}");
             assert!(row.ended > 0., "{state:?}");
         }
         assert_eq!(Word::of(&State::Working, true), Word::NeedsYou);
+
+        // At rest with an end, the header says when, with no word: "{PRODUCT} · 14:02" (AL4).
+        let agent = start(&agents, "Find two seats", cx);
+        agents.update(cx, |agents, _| {
+            let task = agents.task_mut(&agent).unwrap();
+            task.state = State::Done {
+                result: "Did it.".into(),
+                summary: None,
+                tabs: Vec::new(),
+            };
+            task.ended = Some(std::time::SystemTime::now());
+        });
+        let about = agents.read_with(cx, |agents, cx| {
+            agents.conversation(&agent, cx).unwrap().about.to_string()
+        });
+        assert!(about.starts_with(&format!("{PRODUCT} · ")), "{about}");
+        assert!(about.contains(':') && !about.contains("Done"), "{about}");
 
         // With its reset time, the line says when, and the card's own status keeps the longer line.
         let agent = start(&agents, "Find two seats", cx);
@@ -12559,7 +12632,7 @@ mod tasks {
         );
         assert_eq!(
             now[1],
-            (first.clone(), format!("{PRODUCT} · Done then"), Dot::Done)
+            (first.clone(), format!("{PRODUCT} · then"), Dot::Done)
         );
         // Dismissed while it worked, it stopped then.
         assert_eq!(now[0].1, format!("{PRODUCT} · Stopped then"));
@@ -13679,7 +13752,12 @@ mod sessions {
         closed(&agents, 1, cx);
         let ended = card(&agents, &first, cx);
         assert_eq!(ended.dot, Dot::Done);
-        assert!(ended.status.starts_with("Done "), "{}", ended.status);
+        // At rest it says when, with no word (#4412).
+        assert!(
+            !ended.status.is_empty() && !ended.status.contains("Done"),
+            "{}",
+            ended.status
+        );
         assert_eq!(ended.open, vec![(20, "example.com".into())]);
         assert_eq!(card(&agents, &second, cx).dot, Dot::Working);
 
@@ -13711,7 +13789,8 @@ mod sessions {
         answered(&agents, 2, cx);
         closed(&agents, 1, cx);
         let about = conversation(&agents, &session, cx).about;
-        assert!(about.starts_with("Claude Code · done"), "{about}");
+        assert!(about.starts_with("Claude Code · "), "{about}");
+        assert!(!about.contains("done"), "{about}");
         assert!(!about.contains(PRODUCT), "{about}");
 
         agents.update(cx, |agents, cx| agents.dismiss_task(&session, cx));
@@ -13721,9 +13800,9 @@ mod sessions {
             let task = agents.task(&session).expect("the session's task");
             (row.expect("the session's row"), agents.about(task, cx))
         });
-        assert_eq!(row.about, "Claude Code · Done");
+        assert_eq!(row.about, "Claude Code");
         assert!(
-            kept.starts_with("Claude Code · Done "),
+            kept.starts_with("Claude Code · "),
             "Settings' kept row named another: {kept}"
         );
     }
@@ -14030,12 +14109,12 @@ mod sessions {
         assert!(!page_done(&agents, &browser, clicked, shop_tree(), cx).error);
     }
 
-    /// A task the user lowered is lowered for everyone who can reach its pages. From Full access
-    /// to Work on pages while a second connection of its client is at work, itself at Full access:
-    /// an order that connection sends on the first task's page is refused. The refusal is the
-    /// first task's line and its card says Needs you, where its page's tile says Paused
-    /// (`Shell::page_mark`); the second's has none and works on. The answer is the refusal's own
-    /// form, with nothing of the first task's name.
+    /// A task the user lowered is lowered for everyone who can reach its pages. From Full access to
+    /// Work on pages while a second connection of its client is at work, itself at Full access: an
+    /// order that connection sends on the first task's page is refused. The refusal is the first
+    /// task's line and its card works on, as a refusal is no amber (#4410), where its page's tile
+    /// says Paused (`Shell::page_mark`); the second's has none and works on. The answer is the
+    /// refusal's own form, with nothing of the first task's name.
     #[gpui::test]
     fn a_task_lowered_is_lowered_for_a_second_connection(cx: &mut TestAppContext) {
         let (agents, browser) = at_work(cx);
@@ -14095,7 +14174,7 @@ mod sessions {
         assert_eq!(held.len(), 1, "{held:?}");
         assert_eq!((held[0].why, held[0].tier), (Why::Order, Tier::Work));
         assert_eq!(lines(&first, cx), 1, "the line isn't the page's task's");
-        assert_eq!(card(&agents, &first, cx).word, Word::NeedsYou);
+        assert_eq!(card(&agents, &first, cx).word, Word::Working);
         assert_eq!(lines(&second, cx), 0, "the line is the caller's");
         assert_eq!(card(&agents, &second, cx).word, Word::Working);
         let tier = |key: &str, cx: &mut TestAppContext| {
@@ -15349,7 +15428,7 @@ mod sessions {
         answered(&agents, 5, cx);
         bye(&agents, cx);
         let card = cards(&agents, cx).remove(0);
-        assert!(card.status.starts_with("Done · "), "{}", card.status);
+        assert!(!card.status.contains("Done"), "{}", card.status);
         assert!(
             !card.status.contains("placed") && !card.status.contains("sent"),
             "a session that only looked has a receipt: {}",
@@ -15410,7 +15489,7 @@ mod sessions {
         cx.executor().advance_clock(Duration::from_secs(1));
         let card = cards(&agents, cx).remove(0);
         assert_eq!(card.dot, Dot::Done, "{}", card.status);
-        assert!(card.status.starts_with("Done · "), "{}", card.status);
+        assert!(!card.status.contains("Done"), "{}", card.status);
         assert!(card.open.is_empty());
     }
 
@@ -15737,6 +15816,32 @@ mod sessions {
         agents.update(cx, |agents, cx| agents.drop_task(&second, cx));
         assert_eq!(space(30), None);
         assert_eq!(space(31), Some(2));
+    }
+
+    /// A session that worked in 14 pages offers all 14 when it's done: none is dropped (#4412).
+    #[gpui::test]
+    fn a_session_keeps_every_page_it_worked_in(cx: &mut TestAppContext) {
+        let (agents, browser, _) = connected(cx);
+        hello(&agents, "claude-code", "claude-code", cx);
+        // A session's card comes with its first act on a page.
+        let answer = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+        page_done(&agents, &browser, answer, shop_tree(), cx);
+        let key = session_key(&agents, "claude-code", cx);
+        let space = agents.read_with(cx, |agents, _| agents.task(&key).unwrap().space);
+        let pages: Vec<u64> = (40..54).collect();
+        let mut tabs = browser.tabs.borrow_mut();
+        tabs.extend((pages.iter()).map(|&tab| (tab, space, "Museum", "https://museum.example/")));
+        drop(tabs);
+        agents.update(cx, |agents, _| {
+            let task = agents.task_mut(&key).unwrap();
+            task.session.as_mut().unwrap().tabs = pages.clone();
+            task.state = crate::agents::task::State::Working;
+        });
+        bye(&agents, cx);
+        let open: Vec<u64> = (card(&agents, &key, cx).open.iter())
+            .map(|(tab, _)| *tab)
+            .collect();
+        assert_eq!(open, pages);
     }
 
     /// The `ilo` command's connection closes after each command, which isn't its end: its card

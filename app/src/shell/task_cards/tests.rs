@@ -386,7 +386,7 @@ fn an_outside_apps_line_comes_from_its_connection_alone() {
                 ..session.clone()
             };
             for form in forms {
-                let (theirs, ours) = (look(&task, form, true), look(&session, form, true));
+                let (theirs, ours) = (look(&task, form), look(&session, form));
                 assert!(!theirs.from && ours.from, "{name:?} {form:?}");
                 assert_eq!(
                     Look {
@@ -406,7 +406,7 @@ fn an_outside_apps_line_comes_from_its_connection_alone() {
 
 /// A card's mark and its second line come from its task's state alone. Whatever the assistant
 /// writes, even ilo's own words for another state, the line at work has the ring, the waiting one
-/// the pause and the line that says it needs you, page or none, the done one the check, and the
+/// the pause and the line that says it needs you, page or none, the one at rest none, and the
 /// ended one today's glyph.
 #[test]
 fn a_cards_look_is_its_tasks_state_alone() {
@@ -425,7 +425,7 @@ fn a_cards_look_is_its_tasks_state_alone() {
             ..paged(1, dot, pages)
         };
         assert_eq!(
-            look(&with(Dot::Working, &[30]), Form::Working, false),
+            look(&with(Dot::Working, &[30]), Form::Working),
             Look {
                 mark: Some(Mark::Ring { turns: 0. }),
                 needs: false,
@@ -435,7 +435,7 @@ fn a_cards_look_is_its_tasks_state_alone() {
             "{status}"
         );
         assert_eq!(
-            look(&with(Dot::Waiting, &[30]), Form::Waits, false),
+            look(&with(Dot::Waiting, &[30]), Form::Waits),
             Look {
                 mark: Some(Mark::Pause),
                 needs: true,
@@ -444,23 +444,21 @@ fn a_cards_look_is_its_tasks_state_alone() {
             },
             "{status}"
         );
-        assert!(look(&with(Dot::Waiting, &[]), Form::Waits, false).needs);
+        assert!(look(&with(Dot::Waiting, &[]), Form::Waits).needs);
         let done = with(Dot::Done, &[30]);
         assert_eq!(
-            look(&done, Form::Unseen, true),
+            look(&done, Form::Unseen),
             Look {
-                mark: Some(Mark::Check { unseen: true }),
+                mark: None,
                 needs: false,
                 dot: true,
                 from: false,
             },
             "{status}"
         );
-        assert_eq!(
-            look(&done, Form::Rest, false).mark,
-            Some(Mark::Check { unseen: false })
-        );
-        let ended = look(&with(Dot::Ended, &[30]), Form::Unseen, true);
+        // At rest it has no mark: a thread at rest is just at rest (#4412).
+        assert_eq!(look(&done, Form::Rest).mark, None);
+        let ended = look(&with(Dot::Ended, &[30]), Form::Unseen);
         assert_eq!((ended.mark, ended.needs, ended.dot), (None, false, true));
     }
     // The form follows the state too: one line, a second under it while it waits, the dot while
@@ -1110,15 +1108,16 @@ fn clear_leaves_the_cards(cx: &mut TestAppContext) {
     });
 }
 
-/// ⌘W in a task's conversation dismisses it, a finished one's included, as ⌘Z brings it back and
-/// ⌘⇧Z dismisses it again, and ⇧⌘T brings back the task dismissed last.
+/// A task's ✕ dismisses it, a finished one's included, as ⌘Z brings it back and ⌘⇧Z dismisses it
+/// again, and ⇧⌘T brings back the task dismissed last.
 #[gpui::test]
 fn a_dismissed_task_comes_back(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![paged(1, Dot::Done, &[1010])]);
     shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
     host.take();
     shell.update(cx, |shell, cx| {
-        assert!(shell.dismiss_talk(cx));
+        shell.dismiss_task("task-1".into(), cx);
+        shell.close_task(cx);
         assert!(shell.undo(cx));
         assert!(shell.redo(cx));
     });
@@ -1682,7 +1681,7 @@ fn a_pages_word_and_outline_are_one_answer(cx: &mut TestAppContext) {
             PageWord::Driving
         ]
         .map(PageWord::label),
-        ["Working", "Done", "Paused", "Stopped", "You're driving"]
+        ["Working", "", "Paused", "Stopped", "You're driving"]
     );
     assert_eq!(PageWord::NeedsYou.label(), Word::NeedsYou.after_name());
 }
