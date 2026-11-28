@@ -287,14 +287,15 @@ done
 # The framework's alert helpers post a site's alert-style notifications, so macOS names them when it
 # asks whether the app may notify, and in System Settings › Notifications and on each alert: as the
 # engine builds them they're "Chromium", with Chromium's icon and ungoogled-chromium's bundle id,
-# which a Chromium on the same Mac shares (#2126). They're the app's, by its name, icon and id, as
-# Chrome's are Chrome's; nothing in Chromium looks for the id, which its signing names the same way.
+# which a Chromium on the same Mac shares (#2126). They're the app's, by the name it shows, its icon
+# and its id, as Chrome's are Chrome's, so macOS asks for both by one name (#4475); nothing in
+# Chromium looks for the id, which its signing names the same way.
 for helper in "$framework"/Helpers/*" Helper ("*"Alerts).app"; do
   [ -d "$helper" ] || continue
   helper_plist=$helper/Contents/Info.plist
   plutil -replace CFBundleIdentifier -string "$id.framework.AlertNotificationService" "$helper_plist"
-  plutil -replace CFBundleName -string "$name" "$helper_plist"
-  plutil -replace CFBundleDisplayName -string "$name" "$helper_plist"
+  plutil -replace CFBundleName -string "$shown" "$helper_plist"
+  plutil -replace CFBundleDisplayName -string "$shown" "$helper_plist"
   for strings in "$helper"/Contents/Resources/*.lproj/InfoPlist.strings; do
     plutil -create binary1 "$strings"
   done
