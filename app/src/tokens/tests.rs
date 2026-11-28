@@ -168,6 +168,8 @@ const NOT_ONE_OF_FOUR: &[&str] = &[
     // The downloads plate in the same drawing: a row at 9 and its tile at 7.
     "shell.recent-downloads.row-radius",
     "shell.recent-downloads.tile-radius",
+    // A floating Linux window's outer corners, concentric outside the card (#4164).
+    "shell.window-radius",
 ];
 
 #[test]
@@ -210,6 +212,7 @@ fn a_corner_inside_another_is_concentric() {
         site_controls, toast,
     };
     // outer = inner + inset, where the inset is a token (or two).
+    assert_eq!(shell::WINDOW_RADIUS, shell::CARD_RADIUS + shell::CARD_INSET);
     assert_eq!(foot_bar::RADIUS, foot_bar::BUTTON_RADIUS + foot_bar::RIGHT);
     assert_eq!(
         foot_bar::TALL_RADIUS,
