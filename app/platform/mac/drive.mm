@@ -143,6 +143,9 @@
 //                                         T3 Code's window capture takes. Each is "driven",
 //                                         "window <n>" for another browser window, "none", or
 //                                         "<class> <width>x<height> <accessibility role>"
+//   onscreen                              logs the sizes of the app's windows the window server
+//                                         lists on screen and not clear, as "browser: onscreen
+//                                         <width>x<height> …"
 //   stack                                 logs the windows on screen at the normal level over
 //                                         the driven one and overlapping it, front first, down
 //                                         to it, as Windows' driver does, as "browser: stack
@@ -2347,6 +2350,27 @@ bool Run(const std::string& line, void (^done)(void)) {
       }
     }
     fprintf(stderr, "browser: stack %s\n", [stack componentsJoinedByString:@", "].UTF8String);
+    done();
+    return true;
+  }
+  if (action == "onscreen") {
+    // Every window of the app's own the window server lists on screen, as another app sees them:
+    // an ordered-out window that still shows (#4506) is in it, which AppKit's own list denies.
+    NSArray* windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    NSMutableArray<NSString*>* shown = [NSMutableArray array];
+    for (NSDictionary* info in windows) {
+      if ([info[(id)kCGWindowOwnerPID] intValue] != getpid() ||
+          [info[(id)kCGWindowAlpha] doubleValue] == 0) {
+        continue;
+      }
+      CGRect rect = CGRectNull;
+      CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds],
+                                             &rect);
+      [shown addObject:[NSString stringWithFormat:@"%.0fx%.0f", rect.size.width,
+                                                  rect.size.height]];
+    }
+    fprintf(stderr, "browser: onscreen %s\n", [shown componentsJoinedByString:@" "].UTF8String);
     done();
     return true;
   }

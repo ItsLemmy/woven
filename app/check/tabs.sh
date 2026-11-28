@@ -446,6 +446,17 @@ fi
 send click $page_point
 expect '^browser: menu closed$' "a click outside didn't close the menu"
 expect '^browser: menu window hidden$' "a click outside left the menu's window up"
+if [ "$(uname)" = Darwin ]; then
+  # Hidden as far as the app says is not gone: the window server must list nothing of the menu's
+  # size on screen, an empty panel over other apps until the app quit (#4506).
+  menu_size=$(sed -n 's/^browser: menu window at [0-9-]*,[0-9-]* \([0-9]*x[0-9]*\)$/\1/p' "$log" | tail -1)
+  [ -n "$menu_size" ] || fail "the menu window didn't log its size"
+  send onscreen
+  listed=$(since | sed -n 's/^browser: onscreen //p' | tail -1)
+  case " $listed " in
+    *" $menu_size "*) fail "a click outside closed the menu, and a window of its size, $menu_size, is still on screen: $listed" ;;
+  esac
+fi
 if [ "$(uname)" = Linux ]; then
   echo "skip: the click that closes a menu going no further, to the page or the row under it, and" \
     "a scroll outside it scrolling nothing, on Linux: its host lets them land (#4165)."
