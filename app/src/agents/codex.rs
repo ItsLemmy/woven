@@ -15,6 +15,8 @@ use super::runner::{Failure, Launch, Out, SERVER, write_line};
 
 const INITIALIZE: u64 = 1;
 const THREAD: u64 = 2;
+/// The search for a kept thread by its task's folder, which a reply's run goes on with.
+const LIST: u64 = 3;
 /// Turns' requests count up from here.
 const TURNS: u64 = 100;
 /// A message steered into the turn under way.
@@ -61,6 +63,11 @@ struct Inner {
 }
 
 impl State {
+    /// The state of a run that keeps what `keep` says.
+    pub fn kept(_keep: &super::kept::Keep) -> State {
+        State::default()
+    }
+
     /// The profile's name its thread was asked to start under, for a test to answer with.
     #[cfg(test)]
     pub fn profile(&self) -> Option<String> {
@@ -577,7 +584,7 @@ pub fn servers_in(text: &str) -> Vec<String> {
 mod tests {
     use std::sync::Mutex;
 
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     /// The lines `say` would send through a pipe, written by `send` and read back.
     fn sent(send: impl FnOnce(&Mutex<Option<std::process::ChildStdin>>)) -> Vec<Value> {
@@ -651,5 +658,113 @@ mod tests {
         let picked = super::turn_params("t1", "Go on", Some("gpt-b"));
         assert_eq!(picked["model"], "gpt-b");
         assert_eq!(picked["input"][0]["text"], "Go on");
+    }
+
+    /// A test's Launch, in a kept task's folder.
+    fn launch() -> super::Launch {
+        super::Launch {
+            cli: super::super::runner::Cli::Codex,
+            program: "/usr/local/bin/codex".into(),
+            path: None,
+            dir: "/tmp/Kept tasks/made-up".into(),
+            config: "/tmp/Tasks/task-1.json".into(),
+            server: super::super::runner::Server {
+                command: "/app/mcp-bridge".into(),
+                args: vec!["/profile/agents.sock".into()],
+                token: "secret".into(),
+            },
+            model: None,
+            effort: None,
+            instructions: "Work in the browser.".into(),
+            tools: vec!["open_tab".into()],
+            wall: None,
+            reads: Vec::new(),
+        }
+    }
+
+    fn methods(lines: &[Value]) -> Vec<&str> {
+        (lines.iter())
+            .map(|line| line["method"].as_str().unwrap_or_default())
+            .collect()
+    }
+
+    /// A kept Codex thread is Codex's to keep, run in its task's own folder, and a reply's run
+    /// goes on with it: it finds the thread by that folder and resumes it, starting none (#4507).
+    /// One Codex no longer has is said as a kept conversation gone is, and none starts.
+    #[test]
+    fn a_reply_goes_on_with_the_kept_thread_and_starts_none() {
+        use super::super::kept::{self, Id, Keep};
+        use super::super::runner::Out;
+        let (launch, id) = (launch(), Id::new());
+        let initialized =
+            json!({ "id": 1, "result": { "userAgent": "ilo/0.172.0 (Mac OS 26.1.0; arm64)" } });
+
+        let new = super::State::kept(&Keep::New(id.clone()));
+        let lines = sent(|stdin| {
+            super::begin(stdin, &new, "Find flights to Porto").unwrap();
+            super::read(&initialized, &new, stdin, &launch);
+        });
+        assert_eq!(
+            methods(&lines),
+            ["initialize", "initialized", "thread/start"]
+        );
+        assert_eq!(lines[2]["params"]["ephemeral"], false, "Codex keeps it");
+        assert_eq!(lines[2]["params"]["cwd"], "/tmp/Kept tasks/made-up");
+
+        let reply = super::State::kept(&Keep::Resume(id));
+        let mut outs = Vec::new();
+        let lines = sent(|stdin| {
+            super::begin(stdin, &reply, "And back on Sunday?").unwrap();
+            outs.extend(super::read(&initialized, &reply, stdin, &launch));
+            let listed = json!({ "id": super::LIST, "result": { "data": [{ "id": "thread-1" }] } });
+            outs.extend(super::read(&listed, &reply, stdin, &launch));
+            let resumed = json!({ "id": super::THREAD, "result": {
+                "thread": { "id": "thread-1" },
+                "activePermissionProfile": { "id": reply.profile() },
+            } });
+            outs.extend(super::read(&resumed, &reply, stdin, &launch));
+        });
+        assert_eq!(outs, vec![]);
+        assert_eq!(
+            methods(&lines),
+            [
+                "initialize",
+                "initialized",
+                "thread/list",
+                "thread/resume",
+                "turn/start"
+            ],
+            "the reply goes on with the thread and starts none"
+        );
+        assert_eq!(lines[2]["params"]["cwd"], "/tmp/Kept tasks/made-up");
+        let resume = &lines[3]["params"];
+        assert_eq!(resume["threadId"], "thread-1");
+        assert_eq!(resume["cwd"], "/tmp/Kept tasks/made-up");
+        // Codex restores none of the run's settings itself: they're this run's own again.
+        assert_eq!(resume["permissions"], json!(reply.profile()));
+        assert_eq!(resume["developerInstructions"], "Work in the browser.");
+        assert_eq!(resume["approvalPolicy"], "never");
+        assert_eq!(lines[4]["params"]["threadId"], "thread-1");
+        assert_eq!(
+            lines[4]["params"]["input"][0]["text"],
+            "And back on Sunday?"
+        );
+
+        let gone = super::State::kept(&Keep::Resume(Id::new()));
+        let mut outs = Vec::new();
+        let lines = sent(|stdin| {
+            super::begin(stdin, &gone, "Still there?").unwrap();
+            outs.extend(super::read(&initialized, &gone, stdin, &launch));
+            let listed = json!({ "id": super::LIST, "result": { "data": [] } });
+            outs.extend(super::read(&listed, &gone, stdin, &launch));
+        });
+        assert!(
+            matches!(&outs[..], [Out::Gone(said)] if kept::gone(said)),
+            "{outs:?}"
+        );
+        assert_eq!(
+            methods(&lines),
+            ["initialize", "initialized", "thread/list"]
+        );
     }
 }
