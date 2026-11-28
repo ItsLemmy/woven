@@ -110,7 +110,7 @@ impl std::fmt::Debug for Signed {
 }
 
 /// One entry of a conversation, in the order it happened, whichever maker is asked next.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Item {
     User(Vec<Part>),
     /// What the model said.
@@ -127,6 +127,32 @@ pub enum Item {
         parts: Vec<Part>,
         error: bool,
     },
+}
+
+/// Its kind and lengths alone: what the user said, a page's words and a picture never reach a
+/// log or a crash report through a value printed by mistake.
+impl std::fmt::Debug for Item {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let parts = |parts: &[Part]| -> Vec<usize> {
+            (parts.iter())
+                .map(|part| match part {
+                    Part::Text(text) => text.len(),
+                    Part::Image { base64, .. } => base64.len(),
+                })
+                .collect()
+        };
+        match self {
+            Item::User(it) => write!(f, "User({:?})", parts(it)),
+            Item::Said(text) => write!(f, "Said({})", text.len()),
+            Item::Thought(signed) => write!(f, "Thought({})", signed.text.len()),
+            Item::Call { args, .. } => write!(f, "Call({})", args.to_string().len()),
+            Item::Result {
+                parts: it, error, ..
+            } => {
+                write!(f, "Result({:?}, error: {error})", parts(it))
+            }
+        }
+    }
 }
 
 /// One call of a model.

@@ -640,6 +640,9 @@ pub struct Task {
     pub queued: Vec<String>,
     /// The ends of turns that a steer interrupted, still to come, which aren't the task's own.
     pub(super) steered: u32,
+    /// A thread in ilo's own loop's conversation as its last turn ended (`Out::Kept`), which a
+    /// run started again goes on from: in memory alone in a private window.
+    pub(super) transcript: Option<Vec<super::model::Item>>,
     /// The user's tabs its last your_tabs listed, by their numbers there less one, which
     /// open_your_tab reads (#4403). Kept in memory only, and dropped as it ends.
     pub(super) seen_tabs: Vec<u64>,
@@ -2415,6 +2418,7 @@ impl Agents {
             copying: false,
             queued: Vec::new(),
             steered: 0,
+            transcript: None,
         };
         self.tasks.tasks.push(task);
         self.tokens_changed();
@@ -2684,6 +2688,7 @@ impl Agents {
                     (&account, &model),
                     instructions,
                     effort,
+                    (Vec::new(), false),
                     first,
                     cx,
                 ))
@@ -2813,7 +2818,7 @@ impl Agents {
                     }
                     task.process = Some(runner::Running::Program(process));
                 }
-                self.kept_started(agent, cli, &keep);
+                self.kept_started(agent, cli.into(), &keep);
                 true
             }
             Err(error) => {
@@ -2884,6 +2889,10 @@ impl Agents {
         if out == Out::Walled(Ok(())) {
             return log!("browser: task {agent} is boxed in");
         }
+        // Its conversation, for its card, which is no answer either (looped.rs).
+        if let Out::Kept(items) = out {
+            return self.kept_transcript(&agent, items, cx);
+        }
         // Whatever it said, it answered; a strand of it still unheard keeps its watch.
         if let Some(task) = self.task_mut(&agent) {
             task.waiting = None;
@@ -2949,7 +2958,7 @@ impl Agents {
                     notes: None,
                 });
             }
-            Out::Swept(_) => {}
+            Out::Swept(_) | Out::Kept(_) => {}
             Out::Refused(why) => self.not_our_tools(&agent, &why, cx),
             // The turn ilo interrupted at the helpers' limit ends, however its CLI says so. The
             // first since the user wrote, the task goes on in a new turn that starts with what
@@ -4290,6 +4299,7 @@ impl Agents {
             copying: false,
             queued: Vec::new(),
             steered: 0,
+            transcript: None,
         });
         cx.notify();
         Some(key)

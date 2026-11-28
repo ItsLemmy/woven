@@ -12,7 +12,7 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::SharedString;
 
 use super::super::model::http::{Endpoint, Remote};
-use super::super::model::{Delta, Failure, Listed, Model, Part, Tool, Wire};
+use super::super::model::{Delta, Failure, Item, Listed, Model, Part, Tool, Wire};
 use super::super::runner::{self, Event, Out};
 use super::super::{Call, ToolResult};
 use super::{Step, Turns};
@@ -50,14 +50,33 @@ pub struct Start {
     pub instructions: String,
     pub tools: Vec<Tool>,
     pub effort: Option<String>,
+    /// The conversation it goes on from, kept before, or none for a new one.
+    pub history: Vec<Item>,
+    /// Whether its conversation is kept, so each turn's end hands it on (`Out::Kept`): never a
+    /// private window's thread's, nor a strand's.
+    pub keeps: bool,
 }
 
 enum Cmd {
     Say(Vec<Part>, bool),
     Stop,
     Delta(u32, Delta),
-    Answer(String, ToolResult),
+    /// A call's answer, and whether its words are never kept.
+    Answer(String, ToolResult, bool),
     End,
+}
+
+/// Where a call's answer goes on to its thread in the loop, once the UI has heard it.
+pub struct Answer {
+    inbox: UnboundedSender<Cmd>,
+    id: String,
+}
+
+impl Answer {
+    /// The answer, `withheld` where its words are never to be kept (`Turns::withhold`).
+    pub fn give(self, result: ToolResult, withheld: bool) {
+        _ = (self.inbox).unbounded_send(Cmd::Answer(self.id, result, withheld));
+    }
 }
 
 /// A running thread in the loop, as its task holds it in place of a program.
@@ -81,13 +100,14 @@ impl Looped {
         let (deltas, streamed) = unbounded::<(u32, Delta)>();
         let effort = start.effort.clone();
         let max_out = MAX_OUT.min(start.model.caps.context / 4);
-        let turns = Turns::new(
+        let mut turns = Turns::new(
             start.model.caps.clone(),
             start.instructions,
             start.tools,
             start.effort,
             max_out,
         );
+        turns.resume(start.history);
         let name = start.model.name.clone();
         let model = Remote::new(start.wire, start.endpoint, start.model);
         let answers = inbox.clone();
@@ -96,6 +116,7 @@ impl Looped {
             maker: start.maker,
             name,
             run,
+            keeps: start.keeps,
             turns,
             model,
             deltas,
@@ -157,6 +178,7 @@ struct Thread {
     /// Its model's name, as its maker lists it.
     name: String,
     run: u32,
+    keeps: bool,
     turns: Turns,
     model: Remote,
     deltas: UnboundedSender<(u32, Delta)>,
@@ -172,7 +194,10 @@ impl Thread {
                 Cmd::Say(parts, now) => self.turns.say(parts, now),
                 Cmd::Stop => self.turns.stop(),
                 Cmd::Delta(turn, delta) => self.turns.delta(turn, delta, Instant::now()),
-                Cmd::Answer(id, result) => {
+                Cmd::Answer(id, result, withheld) => {
+                    if withheld {
+                        self.turns.withhold(&id);
+                    }
                     let parts = parts(&result);
                     self.turns.result(&id, parts, result.error)
                 }
@@ -191,6 +216,10 @@ impl Thread {
             Step::Run { id, name, args } => self.call(id, name, args),
             Step::Out(out) => self.say(out),
             Step::Ended(failure) => {
+                // Before its end, so the card that keeps it has it by the Done.
+                if self.keeps {
+                    self.say(Out::Kept(self.turns.kept()));
+                }
                 let failure = (failure).map(|failure| failure_of(&self.maker, &self.name, failure));
                 self.say(Out::Ended(failure))
             }
@@ -226,7 +255,7 @@ impl Thread {
             .unbounded_send(super::super::Event::Call(call))
             .is_err()
         {
-            _ = answers.unbounded_send(Cmd::Answer(id, stopped()));
+            _ = answers.unbounded_send(Cmd::Answer(id, stopped(), false));
             return;
         }
         let unwaited = id.clone();
@@ -234,21 +263,26 @@ impl Thread {
             .name("model call".into())
             .spawn(move || {
                 let result = answer.recv().unwrap_or_else(|_| stopped());
-                _ = calls.unbounded_send(super::super::Event::Answered {
+                let answer = Answer {
+                    inbox: answers.clone(),
+                    id: id.clone(),
+                };
+                let event = super::super::Event::LoopAnswered {
                     agent,
                     id: number,
                     at: Instant::now(),
-                    error: result.error.then(|| result.text.clone()),
-                    kind: result.kind,
-                    image: result.image.clone(),
-                    notes: result.notes.map(|note| note.name),
-                });
-                _ = answers.unbounded_send(Cmd::Answer(id, result));
+                    result,
+                    answer,
+                };
+                // With the UI gone, nothing keeps it, and the loop goes on to its end.
+                if let Err(unsent) = calls.unbounded_send(event)
+                    && let super::super::Event::LoopAnswered { result, .. } = unsent.into_inner()
+                {
+                    _ = answers.unbounded_send(Cmd::Answer(id, result, true));
+                }
             });
         if waited.is_err() {
-            _ = self
-                .answers
-                .unbounded_send(Cmd::Answer(unwaited, stopped()));
+            _ = (self.answers).unbounded_send(Cmd::Answer(unwaited, stopped(), false));
         }
     }
 }

@@ -158,6 +158,9 @@ pub enum Out {
     /// ended the run there, before anything else of it was handed on, and Gone follows. Why, in
     /// the dev log's words alone.
     Refused(String),
+    /// A thread in ilo's own loop's conversation as its next call would send it, at a turn's end
+    /// and before its `Ended`, for its kept card to hold (kept/transcript.rs).
+    Kept(Vec<super::model::Item>),
     /// What the sweep after a walled run's end found: everything its assistant started was
     /// ended, or not. The run has ended, so this is the last of it and never its task's next.
     Swept(Result<leftovers::Swept, leftovers::SweepFailed>),

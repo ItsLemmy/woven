@@ -343,3 +343,75 @@ fn a_conversation_still_too_long_is_summed_up_before_the_users_latest_turn() {
         ]
     );
 }
+
+/// What a kept file holds is what the next call sends: a result made room for is its stub there
+/// too, never the words it dropped.
+#[test]
+fn the_kept_conversation_holds_a_dropped_results_stub_and_never_its_words() {
+    let mut turns = turns(1000);
+    let now = Instant::now();
+    let pages = ["a".repeat(1200), "b".repeat(1200), "c".repeat(1200)];
+    let (mut turn, _) = model(&turns.say(text("Read three"), false));
+    for (id, page) in ["a", "b", "c"].into_iter().zip(&pages) {
+        turns.delta(turn, call(id, "read"), now);
+        turns.delta(turn, Delta::Ended(Stop::Calls), now);
+        turn = model(&turns.result(id, text(page), false)).0;
+    }
+    let file = crate::agents::kept::transcript::write(&turns.kept());
+    assert!(!file.contains(&pages[0]), "the dropped result's words");
+    assert!(file.contains("[read result from step 1 dropped to save room]"));
+    assert!(file.contains(&pages[2]));
+}
+
+/// A result from a page whose words are never kept is read by the model as it came, and kept as
+/// `WITHHELD` with its call's id, so the conversation is still one a maker takes.
+#[test]
+fn a_withheld_result_goes_to_the_model_and_is_kept_as_its_stub() {
+    let mut turns = turns(100_000);
+    let now = Instant::now();
+    let (turn, _) = model(&turns.say(text("Sign me in"), false));
+    turns.delta(turn, call("u1", "read_page"), now);
+    turns.delta(turn, Delta::Ended(Stop::Calls), now);
+    turns.withhold("u1");
+    let steps = turns.result("u1", text("password: hunter2"), false);
+    let (_, request) = model(&steps);
+    assert!(request.items.contains(&Item::Result {
+        id: "u1".into(),
+        parts: text("password: hunter2"),
+        error: false,
+    }));
+    let kept = turns.kept();
+    assert!(kept.contains(&Item::Result {
+        id: "u1".into(),
+        parts: text(WITHHELD),
+        error: false,
+    }));
+    let file = crate::agents::kept::transcript::write(&kept);
+    assert!(!file.contains("hunter2"));
+}
+
+/// A conversation printed by mistake, as in a log line or a crash report, says its items' kinds
+/// and lengths alone.
+#[test]
+fn an_item_prints_its_kind_and_lengths_alone() {
+    let items = [
+        Item::User(text("my card is 4242")),
+        Item::Said("4242 it is".into()),
+        Item::Call {
+            id: "u1".into(),
+            name: "type".into(),
+            args: json!({ "text": "4242" }),
+        },
+        Item::Result {
+            id: "u1".into(),
+            parts: text("typed 4242"),
+            error: false,
+        },
+    ];
+    let printed = format!("{items:?}");
+    assert!(!printed.contains("4242"), "{printed}");
+    assert!(
+        printed.contains("User") && printed.contains("Result"),
+        "{printed}"
+    );
+}

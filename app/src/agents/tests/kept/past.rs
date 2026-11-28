@@ -1140,7 +1140,8 @@ fn delete_remove_and_remove_all_take_a_row_out_at_once(cx: &mut TestAppContext) 
     let folder = run.folder(&porto.1);
     assert_eq!(run.purged(cx), ["purge", folder.to_str().unwrap(), "--yes"]);
     assert_eq!(row(&run, &porto.1), Value::Null);
-    assert_eq!(run.ilo_lines(&porto.0, cx).last(), Some(&IloKind::Gone));
+    // A thread of this run takes a reply with its conversation removed (#4465).
+    assert_eq!(run.ilo_lines(&porto.0, cx).last(), None);
     assert_eq!(rows(&run).len(), 2);
 
     quit(&run, cx);
@@ -1379,7 +1380,7 @@ fn a_profiles_deletion_removes_its_kept_tasks(cx: &mut TestAppContext) {
     }
     assert_eq!(rows(&next), [row(&next, &staying)]);
     assert_eq!(listed(&next, cx).len(), 1);
-    assert_eq!(next.ilo_lines(&new, cx).last(), Some(&IloKind::Gone));
+    assert_eq!(next.ilo_lines(&new, cx).last(), None);
 }
 
 /// With the inside switch off at launch, the tasks a run before left are listed as ever and have

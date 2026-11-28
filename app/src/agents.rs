@@ -408,6 +408,15 @@ pub enum Event {
         /// The site whose notes the answer carried, by its note's name.
         notes: Option<&'static str>,
     },
+    /// A call of a thread in ilo's own loop was answered: as `Answered`, then its answer goes
+    /// on to the loop with whether its thread's kept conversation may hold it (turns/run.rs).
+    LoopAnswered {
+        agent: String,
+        id: u64,
+        at: Instant,
+        result: ToolResult,
+        answer: turns::run::Answer,
+    },
 }
 
 /// A tool call, which the server's thread waits on until `reply` has the answer.
@@ -2205,6 +2214,22 @@ impl Agents {
                 image,
                 notes,
             } => self.answered(&agent, id, at, error, kind, image, notes, cx),
+            Event::LoopAnswered {
+                agent,
+                id,
+                at,
+                result,
+                answer,
+            } => {
+                // Decided as the answer comes, as a page held or typed into later can't take back
+                // what the model already read.
+                let withheld = !self.thread_keeps(&agent, cx);
+                let error = result.error.then(|| result.text.clone());
+                let (kind, image) = (result.kind, result.image.clone());
+                let notes = result.notes.map(|note| note.name);
+                self.answered(&agent, id, at, error, kind, image, notes, cx);
+                answer.give(result, withheld);
+            }
         }
     }
 

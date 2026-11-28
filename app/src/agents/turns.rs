@@ -9,7 +9,7 @@
 //! conversation whole: each call still out gets a result saying it was stopped. A model's deltas
 //! carry its turn's number, so one stopped or replaced is never heard.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
 
 use serde_json::Value;
@@ -33,6 +33,9 @@ const SUMMARIZE: &str = "Summarize the conversation so far for yourself to go on
      exactly. Write only the summary.";
 /// What the summary is headed by in the conversation it stands in for.
 const SUMMARY: &str = "The conversation before this point, summarized:";
+/// What a kept conversation holds in place of a result from a page the user held, or one an agent
+/// typed into what may not be shown (kept/unkept.rs): the model read it live, the file never.
+pub const WITHHELD: &str = "[page not kept]";
 
 /// What the caller does next.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +87,8 @@ pub struct Turns {
     waiting: Vec<Waiting>,
     writing: String,
     thinking: Option<(String, Instant)>,
+    /// The calls whose results are never kept (`withhold`).
+    withheld: HashSet<String>,
 }
 
 impl Turns {
@@ -110,7 +115,35 @@ impl Turns {
             waiting: Vec::new(),
             writing: String::new(),
             thinking: None,
+            withheld: HashSet::new(),
         }
+    }
+
+    /// Goes on from `items`, a conversation kept before (kept/transcript.rs), as if it had
+    /// happened here.
+    pub fn resume(&mut self, items: Vec<Item>) {
+        self.items = items;
+    }
+
+    /// The result of call `id` is from a page whose words are never kept: the model reads it,
+    /// and `kept` holds `WITHHELD` in its place.
+    pub fn withhold(&mut self, id: &str) {
+        self.withheld.insert(id.to_string());
+    }
+
+    /// The conversation as a kept file holds it: as the next call would send it, older results
+    /// made room for and earlier turns summed up, with each withheld result's words left out.
+    pub fn kept(&self) -> Vec<Item> {
+        (self.items.iter())
+            .map(|item| match item {
+                Item::Result { id, error, .. } if self.withheld.contains(id) => Item::Result {
+                    id: id.clone(),
+                    parts: vec![Part::Text(WITHHELD.into())],
+                    error: *error,
+                },
+                item => item.clone(),
+            })
+            .collect()
     }
 
     /// Whether a turn is under way.

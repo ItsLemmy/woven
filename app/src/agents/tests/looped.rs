@@ -157,3 +157,131 @@ fn a_thread_on_a_makers_model_runs_its_tool_steps_through_the_one_gate(cx: &mut 
     let trace = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().trace.len());
     assert!(trace > 0, "no step in its trace");
 }
+
+/// The browser on `profile`, its threads on, with the user's account at the stand-in.
+fn on_profile(
+    profile: &std::path::Path,
+    account: Account,
+    cx: &mut TestAppContext,
+) -> (Rc<Made>, Entity<Agents>) {
+    let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+    let agents = agents(&browser, &configs, Some(profile.join("agents.json")), cx);
+    agents.update(cx, |agents, cx| {
+        agents.set_threads(true, cx);
+        agents.tasks.accounts.push(account);
+    });
+    (browser, agents)
+}
+
+fn profile(name: &str) -> std::path::PathBuf {
+    let profile = std::env::temp_dir().join(format!("looped-{name}-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&profile);
+    std::fs::create_dir_all(&profile).unwrap();
+    profile
+}
+
+fn transcript(
+    profile: &std::path::Path,
+    agents: &Entity<Agents>,
+    agent: &str,
+    cx: &mut TestAppContext,
+) -> String {
+    cx.run_until_parked();
+    let card = agents.read_with(cx, |agents, _| {
+        agents.tasks.kept.of(agent).unwrap().card.clone()
+    });
+    let root = profile.join(crate::agents::kept::cards::FOLDER);
+    std::fs::read_to_string(root.join(card.as_str()).join("transcript.jsonl")).expect("its file")
+}
+
+/// A thread in the loop keeps its conversation in its card's folder, but never what came from a
+/// page the user held: the model reads it live, the file holds the stub in its place with the
+/// call's id. After a quit the thread is listed again, and a reply goes on from the file.
+#[gpui::test]
+fn a_kept_thread_holds_no_held_pages_words_and_goes_on_from_its_file_after_a_quit(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    const SECRET: &str = "stand-in-vault-secret-7731";
+    let stand = stand(vec![
+        listing(),
+        events(&[
+            json!({ "use": { "id": "u1", "tool": "list_tabs", "with": {} } }),
+            json!({ "done": "calls" }),
+        ]),
+        events(&[
+            json!({ "say": "Your vault is open." }),
+            json!({ "done": "stop" }),
+        ]),
+        listing(),
+        events(&[json!({ "say": "Still there." }), json!({ "done": "stop" })]),
+    ]);
+    let profile = profile("held");
+    let (browser, agents) = on_profile(&profile, account(&stand), cx);
+    let road = agents
+        .read_with(cx, |agents, _| agents.loop_road("fake-key", None))
+        .unwrap();
+    let agent = agents
+        .update(cx, |agents, cx| {
+            let agent = agents.start_task(road, "What's open?", None, 1, Tier::default(), cx)?;
+            // A page of the thread's the user holds, whose title is the stand-in secret.
+            let space = agents.task(&agent).unwrap().space;
+            browser
+                .tabs
+                .borrow_mut()
+                .push((900, space, SECRET, "https://vault.example/"));
+            agents.unkept.mark(900);
+            Some(agent)
+        })
+        .expect("started");
+    until(cx, |cx| {
+        agents.read_with(cx, |agents, _| {
+            matches!(agents.task(&agent).unwrap().state, State::Done { .. })
+        })
+    });
+    // The model read the page's words live.
+    let live = stand.seen.lock().unwrap()[2].body.clone();
+    assert!(live.contains(SECRET), "{live}");
+    let file = transcript(&profile, &agents, &agent, cx);
+    assert!(!file.contains(SECRET), "{file}");
+    assert!(
+        file.contains(crate::agents::turns::WITHHELD) && file.contains("\"u1\""),
+        "{file}"
+    );
+    assert!(file.contains("Your vault is open."));
+    drop(agents);
+
+    // The next launch, on the same profile and account.
+    let again = account(&stand);
+    let (_, next) = on_profile(&profile, again, cx);
+    next.update(cx, |agents, cx| agents.take_old_kept(cx));
+    cx.run_until_parked();
+    let past = next.read_with(cx, |agents, _| {
+        let listed: Vec<_> = agents.tasks.kept.listed().map(String::from).collect();
+        listed
+    });
+    let [past] = past.as_slice() else {
+        panic!("{past:?}")
+    };
+    next.update(cx, |agents, cx| {
+        agents.restore_task(Some(past), cx);
+        agents.reply(past, "Is it still open?", cx)
+    });
+    until(cx, |cx| {
+        next.read_with(cx, |agents, _| {
+            matches!(agents.task(past).unwrap().state, State::Done { .. })
+        })
+    });
+    let resumed: Value = serde_json::from_str(&stand.seen.lock().unwrap()[4].body).unwrap();
+    let log = resumed["log"].to_string();
+    // What the file held, then the reply alone, as the conversation goes on from it.
+    assert!(
+        log.contains("What's open?") && log.contains("Your vault is open."),
+        "{log}"
+    );
+    assert!(
+        log.contains("Is it still open?") && !log.contains(SECRET),
+        "{log}"
+    );
+    _ = std::fs::remove_dir_all(&profile);
+}
