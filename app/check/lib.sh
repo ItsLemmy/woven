@@ -1283,8 +1283,25 @@ expect_page() {
   case $1 in http://*) url=$1 ;; esac
   expect "^browser: page $tab back $2 forward $3 loading 0 $url\$" "$4: the tab isn't at $1 with back $2 and forward $3: $(grep "^browser: page $tab" "$log" | tail -1)"
 }
+# await_active <what failed>: on the Mac, ilo is the active app, from the Dock (`open`) if need be.
+# Another app can take the front at any moment, such as the system's own question for Local Network Access
+# (#4503): the keys typed then went nowhere, "key none" in the driver's report, so a Little ilo
+# window's command bar took no address and no page opened.
+await_active() {
+  for try in 1 2; do
+    for _ in $(seq 50); do
+      send state
+      [ "$active" = 1 ] && return 0
+      sleep 0.1
+    done
+    [ "$try" = 2 ] || open -a "$app"
+  done
+  fail "$1: $(grep '^browser: app activated ' "$log" | tail -1)"
+}
 # Loads https://$1 in the tab from the command bar.
 go_from_bar() {
+  # Another app can take the front between two commands, and the keys typed then go nowhere (#4503).
+  [ "$(uname)" != Darwin ] || await_active "ilo wasn't the active app to type $1 in the command bar"
   send key l cmd
   expect '^browser: command bar shown$' "⌘L didn't open the command bar"
   send type "$1"

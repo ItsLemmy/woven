@@ -330,22 +330,6 @@ back_from_standin() {
   await_active "ilo didn't become the active app again once the stand-in app had taken the URL and quit, nor from the Dock"
 }
 
-# await_active <what failed>: ilo is the active app, from the Dock (`open`) if need be. Another app
-# can take the front at any moment, such as the system's own question for Local Network Access
-# (#4503): the keys typed then went nowhere, "key none" in the driver's report, so a Little ilo
-# window's command bar took no address and no page opened.
-await_active() {
-  for try in 1 2; do
-    for _ in $(seq 50); do
-      send state
-      [ "$active" = 1 ] && return 0
-      sleep 0.1
-    done
-    [ "$try" = 2 ] || open -a "$app"
-  done
-  fail "$1: $(grep '^browser: app activated ' "$log" | tail -1)"
-}
-
 # by_scheme <context> <case>: the case's page hands back by the scheme, and the run follows it
 # from the core's question to the stand-in's file.
 by_scheme() {
