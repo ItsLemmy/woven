@@ -2341,6 +2341,8 @@ impl TalkView {
                     |_, _, _, _| {},
                 )
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full(),
             )
             .child(
@@ -2370,6 +2372,8 @@ impl TalkView {
                             |_, _, _, _| {},
                         )
                         .absolute()
+                        .top_0()
+                        .left_0()
                         .size_full(),
                     )
                     .when(landing, |plate| {
