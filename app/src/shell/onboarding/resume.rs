@@ -45,6 +45,40 @@ pub fn waiting(dir: &str) -> bool {
     std::path::Path::new(dir).join(FILE).exists()
 }
 
+/// The file that says which first run the profile has had, `new` or `moved`, written as it first
+/// shows, and never again. ilo never wrote it, so a profile with Spaces and none is one ilo last
+/// opened, which the update brought over (#4510).
+const FLOW: &str = "first-run";
+
+/// The first run a launch plays on the profile at `dir`, if any, its Spaces `restored` or not: a
+/// new profile's, the move's on a profile ilo last opened, or either left under way by ⌘Q. A new
+/// profile is marked as one here, whatever the launch opens, so no later launch takes it for ilo's.
+pub fn due(dir: &str, restored: bool) -> Option<super::Flow> {
+    use super::Flow;
+    let file = std::path::Path::new(dir).join(FLOW);
+    let had = std::fs::read_to_string(&file).ok();
+    if !restored {
+        if had.is_none() {
+            _ = std::fs::write(&file, "new");
+        }
+        return Some(Flow::New);
+    }
+    match had.as_deref().map(str::trim) {
+        None => Some(Flow::Moved),
+        Some(had) => waiting(dir).then_some(match had {
+            "moved" => Flow::Moved,
+            _ => Flow::New,
+        }),
+    }
+}
+
+/// The move's card has shown on the profile, so no later launch plays it but to resume it.
+pub(super) fn moved(cx: &App) {
+    if let Some(path) = path(cx) {
+        _ = std::fs::write(path.with_file_name(FLOW), "moved");
+    }
+}
+
 /// The step's place kept, if one is and it's a number: at the launch's first card alone.
 pub(super) fn read(cx: &mut App) -> Option<u8> {
     if cx.has_global::<Read>() {
