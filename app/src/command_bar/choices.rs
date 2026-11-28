@@ -408,10 +408,10 @@ pub fn drawn_at(id: &'static str, at: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl 
         },
         |_, _, _, _| {},
     )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// The glyph at `path`, `size` square, in `color`.
