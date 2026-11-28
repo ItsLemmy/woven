@@ -989,14 +989,20 @@ NSWindow* KeyWindowAfter(Overlay& overlay, Browser* browser) {
 }
 
 // Gives the keyboard back as |overlay| over |browser| is put away, hidden or folded. Not when
-// another browser window has the keyboard: the user went there, and taking it back would leave
-// that window main with the keys going to this one.
+// another window has the keyboard, another browser window or one of its own such as Settings: the
+// user went there, and taking it back would leave that window in front with the keys going to this
+// one (#4502). A menu, a tab's dialog or another window over a browser window is over it, not
+// elsewhere.
 void GiveKeyboardBackAfter(Overlay& overlay, Browser* browser) {
   NSWindow* back = KeyWindowAfter(overlay, browser);
-  Browser* key_browser = BrowserOf(NSApp.keyWindow);
-  if (!key_browser || key_browser == browser) {
-    [back makeKeyWindow];
+  NSWindow* key = NSApp.keyWindow;
+  Browser* key_browser = BrowserOf(key);
+  const bool own_window = key && !key_browser && !key.parentWindow && key != overlay.window &&
+                          !HostIsMenuWindow(key);
+  if ((key_browser && key_browser != browser) || own_window) {
+    return;
   }
+  [back makeKeyWindow];
 }
 
 // The dialog's frame over |browser|'s window, by its insets.
