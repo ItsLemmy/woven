@@ -1547,6 +1547,7 @@ fn the_preview_opens_the_card_at_a_step_by_number(cx: &mut TestAppContext) {
     };
     assert_eq!(at("4", cx), Some(Step::Space));
     assert_eq!(at("6", cx), Some(Step::Done));
+    assert_eq!(at("m1", cx), Some(Step::Moved), "the move's card");
 }
 
 /// The keyboard comes with each step: on its choice where the choice is the step, on its main
@@ -3852,3 +3853,63 @@ fn a_signed_in_row_has_its_disc_alone(cx: &mut TestAppContext) {
 }
 
 mod exit;
+
+/// The move's Welcome counts the user's own: an agent's Space, a folder and the browser's own ad
+/// blocker aren't, and an extension in two profiles is one.
+#[gpui::test]
+fn the_moves_welcome_counts_only_what_the_user_kept(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    let extension = |id: &str, removable: bool| crate::shell::Extension {
+        id: id.to_string().into(),
+        name: id.to_string().into(),
+        enabled: true,
+        pinned: false,
+        options: "".into(),
+        commands: Vec::new(),
+        removable,
+        incognito: false,
+        crashed: false,
+    };
+    shell.update(cx, |shell, cx| {
+        let space = |id: u64, agent: &str| {
+            let name = format!("Space {id}");
+            (
+                id,
+                name.into(),
+                None,
+                0,
+                "".into(),
+                agent.to_string().into(),
+                "".into(),
+            )
+        };
+        shell.set_spaces(
+            vec![space(1, ""), space(2, ""), space(3, "Claude Code")],
+            cx,
+        );
+        let mut folders = Folders::default();
+        folders.folders.insert(20, ("Work".into(), true));
+        folders.parents.insert(11, 20);
+        shell.set_tabs(1, vec![10, 20, 11], vec![1], Vec::new(), folders, cx);
+        shell.set_tabs(2, vec![12], Vec::new(), Vec::new(), Folders::default(), cx);
+        shell.set_tabs(3, vec![13], Vec::new(), Vec::new(), Folders::default(), cx);
+        let profile = vec![extension("a", true), extension("blocker", false)];
+        shell.set_extensions(0, profile, cx);
+        shell.set_extensions(1, vec![extension("a", true)], cx);
+    });
+    let kept = shell.update(cx, |shell, cx| shell.kept(cx));
+    let words = super::moved::chips(kept);
+    assert_eq!(
+        words,
+        ["2 Spaces", "3 pinned tabs", "1 extension", "History"],
+        "signed out, so no Sync; {kept:?}"
+    );
+    cx.update(|_, cx| {
+        cx.set_global(account::Synced(State {
+            status: Status::On,
+            ..State::default()
+        }))
+    });
+    let kept = shell.update(cx, |shell, cx| shell.kept(cx));
+    assert!(kept.sync, "sync is on, so its chip shows");
+}

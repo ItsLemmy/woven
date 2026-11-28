@@ -33,6 +33,7 @@ use card::Inks;
 mod bring;
 mod card;
 mod exit;
+mod moved;
 mod other_apps;
 mod reconnect;
 mod resume;
@@ -1033,7 +1034,13 @@ impl Shell {
         if step == Step::Space.number() {
             self.blurred = true;
         }
-        self.start_onboarding(appearance, cx);
+        // The move's own steps are numbered with an m, so "m1" opens its card.
+        let flow = if step.starts_with('m') {
+            Flow::Moved
+        } else {
+            Flow::New
+        };
+        self.start_first_run(flow, appearance, cx);
         if let Some(onboarding) = self.onboarding.as_mut() {
             onboarding.end_entry();
         }
@@ -1896,6 +1903,7 @@ impl Shell {
             Step::Favorites => self.bring_tiles(bring, inks, cx),
             Step::Space => self.space_controls(inks).into_any_element(),
             Step::OtherApps => self.other_apps_ways(ways, inks, cx),
+            Step::Moved => self.moved_chips(inks, cx),
             Step::Reconnect => self.reconnect_rows(inks, cx),
             _ => div().into_any_element(),
         };
