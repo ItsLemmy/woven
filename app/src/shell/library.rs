@@ -3313,11 +3313,9 @@ impl Shell {
             target: each.target.clone(),
             ..Default::default()
         };
-        let tense = match each.refused.is_empty() {
-            true => crate::agents::tools::Tense::Done,
-            false => crate::agents::tools::Tense::Failed,
-        };
-        Some(crate::agents::tools::step_title(&did, tense))
+        let refused = !each.refused.is_empty();
+        let failed = each.failed.as_deref();
+        Some(crate::agents::tools::entry_title(&did, refused, failed))
     }
 
     fn past_step_item(&mut self, index: usize, step: usize, cx: &mut Context<Self>) -> AnyElement {

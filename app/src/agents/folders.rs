@@ -209,6 +209,8 @@ impl Agents {
             tier: SharedString::default(),
             notes: SharedString::default(),
             strand: SharedString::default(),
+            call: 0,
+            failed: None,
         };
         if self.log.len() >= LOG_LENGTH {
             self.log.remove(0);

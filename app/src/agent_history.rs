@@ -2,7 +2,7 @@
 //! agents, as their receipts showed them. Only what a receipt shows is kept: the task's title, its
 //! agent, when it ran, its pages' titles and addresses, the orders and messages the user allowed
 //! it, and its activity log's entries, each what it did, on which site, when, and why it was
-//! refused, and for a request where it went and what it sent, without its secrets (#2326, which
+//! refused or failed, and for a request where it went and what it sent, without its secrets (#2326, which
 //! the owner approved). Never what a page said, what else on it the agent acted on, what was
 //! typed, a cookie or the conversation. Kept on this
 //! computer only, in the profile's own folder as `FILE` (the owner, 2026-11-04), never synced, and
@@ -41,6 +41,9 @@ pub struct Step {
     pub sent: Vec<Sent>,
     /// The access its task had as it was judged, by its name, or empty for a step kept before.
     pub tier: String,
+    /// Why its call failed, in a step's few words, empty with no known reason; None if it didn't,
+    /// or for a step kept before failures were (#3823). Never what the call was given.
+    pub failed: Option<String>,
 }
 
 /// A past task or session, as its receipt showed it.
@@ -199,6 +202,9 @@ impl Past {
                 if !step.tier.is_empty() {
                     kept["tier"] = json!(step.tier);
                 }
+                if let Some(failed) = &step.failed {
+                    kept["failed"] = json!(failed);
+                }
                 kept
             })
             .collect();
@@ -272,6 +278,7 @@ impl Past {
                 url: field("url").unwrap_or_default(),
                 sent,
                 tier: field("tier").unwrap_or_default(),
+                failed: field("failed"),
             })
         })
         .collect();

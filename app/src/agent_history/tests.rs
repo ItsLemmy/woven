@@ -20,6 +20,15 @@ fn past(id: &str, ended: u64) -> Past {
         steps: vec![
             step(ended - 50, "open_tab", "taberna.example", ""),
             step(ended - 40, "click", "taberna.example", ""),
+            // A call that failed, with why and with no known reason (#3823).
+            Step {
+                failed: Some("not found".into()),
+                ..step(ended - 38, "type", "taberna.example", "")
+            },
+            Step {
+                failed: Some(String::new()),
+                ..step(ended - 36, "read_page", "taberna.example", "")
+            },
             step(
                 ended - 30,
                 "navigate",
