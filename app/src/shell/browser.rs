@@ -1081,11 +1081,6 @@ pub trait Browser {
     /// Opens Chrome's autofill dropdown at the field of `tab`'s page that has the keyboard, with
     /// every login the profile has if `logins`. False while no field of its page has it.
     fn show_autofill(&self, tab: u64, logins: bool) -> bool;
-    /// The user takes over `tab`, where the agent with the id `agent` is at work: it may not act
-    /// there until they hand it back.
-    fn take_over(&self, agent: SharedString, tab: u64, cx: &mut App);
-    /// The user hands `tab` back to its agent.
-    fn hand_back(&self, tab: u64, cx: &mut App);
     /// The user does `action` to the task whose agent is `agent` (Agent task).
     fn task(&self, agent: SharedString, action: crate::agents::task::TaskAction, cx: &mut App);
     /// The page area shows the conversation of `agent`'s task: the Agents send it now, and as it

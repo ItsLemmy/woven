@@ -195,8 +195,7 @@ pub struct Status {
     pub space: u64,
     /// What it did last, as the log says it, such as "Clicked · example.com".
     pub doing: SharedString,
-    /// The tabs the user holds from it, each with what it asked of the user, or empty if the user
-    /// took it over.
+    /// The tabs the user holds from it, each with what it asked of the user.
     pub held: Vec<(u64, SharedString)>,
 }
 
@@ -269,9 +268,6 @@ pub trait Browser {
     /// The agent hands the tab to the user, who holds it from agents until they hand it back
     /// (bc_agent_hand_off). Whether it did.
     fn hand_off(&self, agent: &str, tab: u64) -> bool;
-    /// The user takes the tab over, which ends its agent's session there and holds it
-    /// (bc_tab_take_back).
-    fn take_back(&self, tab: u64, cx: &mut App);
     /// The user hands the tab back to agents. Whether they held it.
     fn hand_back(&self, tab: u64) -> bool;
     /// Closes the agent's `tab` without a dialog (bc_agent_close_tab): a page with a beforeunload
@@ -806,12 +802,6 @@ pub struct Agent {
     stale: bool,
 }
 
-/// Whether a press of the X server's `button` in an agent's page takes it over: a click of any of
-/// the mouse's buttons, 1 to 3 and the side ones, but never the wheel's 4 to 7, which scroll (#1080).
-pub fn press_takes_over(button: u32) -> bool {
-    !(4..=7).contains(&button)
-}
-
 /// The key a ⌘T task on `cli` keeps its answers for good under, the CLI's for its tasks, apart
 /// from the app of the same name that connects, whose answers are its own: "claude-tasks".
 pub fn task_answers(cli: runner::Cli) -> String {
@@ -1064,7 +1054,7 @@ enum Waiter {
     Thread,
 }
 
-/// A tab the user holds from its agent: handed to them, or taken over.
+/// A tab the user holds from its agent: handed to them, or held for its page's passkey.
 struct Held {
     agent: String,
     /// The connection of the call that asked for it, else the one whose card has the tab
@@ -1072,7 +1062,7 @@ struct Held {
     connection: u64,
     /// The handoff's or ask_for_tab's call, whose session's card says it waits for the user, or 0.
     call: u64,
-    /// What the agent asked the user to do, or empty if they took it over.
+    /// What the agent asked the user to do.
     why: String,
     /// The handoff's question, or the agent's asking for the tab back, for its card.
     question: u64,
@@ -1086,9 +1076,6 @@ struct Held {
     /// Whether the browser handed the tab off for its page's sign-in, which the agent's call
     /// that met it waits on (`sign_in_hand_off`), so its answer says why.
     sign_in: bool,
-    /// Whether the user took the tab over (`take_over`), never handed it by the agent or held for
-    /// a page's passkey.
-    taken: bool,
 }
 
 impl Held {
@@ -1999,7 +1986,6 @@ impl Agents {
                 reply: None,
                 timer: None,
                 sign_in: false,
-                taken: false,
             };
             self.hold(tab, held);
             self.carry(tab, held::Event::Passkey, life, actions, cx);
@@ -2583,7 +2569,6 @@ impl Agents {
                     reply: Some(wait),
                     timer: None,
                     sign_in: false,
-                    taken: false,
                 };
                 self.hold(tab, held);
                 self.carry(tab, held::Event::HandOff, life, actions, cx);
@@ -3371,7 +3356,6 @@ impl Agents {
             reply: Some(Waiter::Call(reply)),
             timer: None,
             sign_in: true,
-            taken: false,
         };
         self.hold(tab, held);
         self.carry(tab, held::Event::HandOff, life, actions, cx);
@@ -3432,66 +3416,6 @@ impl Agents {
             || withheld
             || sign_in
             || self.came_to_at(tab, url).is_some())
-    }
-
-    /// The user takes the tab the agent is at work in over: the agent may not act in it until
-    /// they hand it back. A press in its page does, as Take Over did (Shell::page_pressed).
-    pub fn take_over(&mut self, agent: &str, tab: u64, cx: &mut Context<Self>) {
-        let (life, actions) = self.held_step(tab, held::Event::TakeOver);
-        if !actions.has(held::Actions::TAKE_BACK) {
-            return;
-        }
-        // check.sh reads this line.
-        log!("browser: agent {agent} taken over in {tab}");
-        let question = self.next_request;
-        self.next_request += 1;
-        let why = String::new();
-        let held = Held {
-            agent: agent.into(),
-            connection: self.holder(agent, tab),
-            call: 0,
-            why,
-            question,
-            back: None,
-            reply: None,
-            timer: None,
-            sign_in: false,
-            taken: true,
-        };
-        self.hold(tab, held);
-        // The core ends the agent's session there, which logs it.
-        self.carry(tab, held::Event::TakeOver, life, actions, cx);
-        cx.notify();
-    }
-
-    /// Whether the user took `tab` over and nothing of its agent's waits on it: a page whose row
-    /// in the panel says it's theirs, with Hand Back. A hand-off's, a passkey's or an ask for the
-    /// tab back has its own line with its own button.
-    pub(crate) fn taken_over(&self, tab: u64) -> bool {
-        (self.held.get(&tab)).is_some_and(|held| held.taken && held.life() == held::Life::Held)
-    }
-
-    /// The tabs of the agent's Space the user doesn't hold.
-    pub fn tabs_to_take(&self, agent: &str, cx: &App) -> Vec<u64> {
-        let space = self.browser.agent_space(agent);
-        if space == 0 {
-            return Vec::new();
-        }
-        let tabs = self.browser.space_tab_ids(space, cx).into_iter();
-        tabs.filter(|tab| !self.held.contains_key(tab)).collect()
-    }
-
-    /// The user takes each tab of the agent's Space they don't hold over, from its Space's menu.
-    pub fn take_back_all(&mut self, agent: &str, cx: &mut Context<Self>) {
-        for tab in self.tabs_to_take(agent, cx) {
-            self.take_over(agent, tab, cx);
-        }
-    }
-
-    /// The user hands the tab back to its agent, whose handoff, if it waits, carries on.
-    pub fn hand_back(&mut self, tab: u64, cx: &mut Context<Self>) {
-        self.let_go(tab, held::Event::HandBack, cx);
-        cx.notify();
     }
 
     /// The core read the held `tab`'s page as it or a frame of it loaded (bc_held_page), which it
@@ -3668,9 +3592,6 @@ impl Agents {
                 held.timer = Some(timer);
             }
         }
-        if actions.has(A::TAKE_BACK) {
-            self.browser.take_back(tab, cx);
-        }
         if actions.has(A::HAND_BACK) {
             self.browser.hand_back(tab);
         }
@@ -3746,8 +3667,8 @@ impl Agents {
         held.map(|(&tab, _)| tab).collect()
     }
 
-    /// What each agent did last, and the tabs the user holds from it, for the bar in its Space and
-    /// for a press in its pages (Shell::page_pressed). An agent whose session has ended has none:
+    /// What each agent did last, and the tabs the user holds from it, for the bar in its Space. An
+    /// agent whose session has ended has none:
     /// its tabs are the user's, with nothing to hand back to (#3503).
     pub fn status(&self) -> Vec<Status> {
         let mut agents: Vec<&str> = (self.doing.keys().map(String::as_str))
@@ -4281,7 +4202,6 @@ impl Agents {
             reply: Some(Waiter::Call(reply)),
             timer: None,
             sign_in: false,
-            taken: false,
         };
         self.hold(tab, held);
         self.carry(tab, held::Event::HandOff, life, actions, cx);

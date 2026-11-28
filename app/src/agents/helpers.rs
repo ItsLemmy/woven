@@ -320,13 +320,8 @@ impl Helpers {
         self.opening.clear();
         self.started = 0;
         self.stopping = None;
-        self.settle(None);
-    }
-
-    /// The limit's lines are acted on: those about `tab`, or all of them.
-    pub(super) fn settle(&mut self, tab: Option<u64>) {
         for over in &mut self.over {
-            over.settled |= tab.is_none_or(|tab| over.tab == tab);
+            over.settled = true;
         }
     }
 

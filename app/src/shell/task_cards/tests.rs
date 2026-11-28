@@ -1538,8 +1538,8 @@ fn a_card_that_turns_to_wait_leaves_the_hidden_sidebar_in(cx: &mut TestAppContex
 /// A page's word and its outline are one answer (`page_mark`), which the rail's tile and the card
 /// read. While its task works every page says Working and the outline alone marks the page it's
 /// in; Done only once the task is done; Paused where it waits or broke off; Stopped on every page
-/// of a task the user stopped; at a handoff the outline is on the page that needs the user; a page
-/// they took over says they drive it; a stopped or done task has no outline.
+/// of a task the user stopped; at a handoff the outline is on the page that needs the user; a
+/// stopped or done task has no outline.
 #[gpui::test]
 fn a_pages_word_and_outline_are_one_answer(cx: &mut TestAppContext) {
     let (shell, _, cx) = shell(cx);
@@ -1576,36 +1576,34 @@ fn a_pages_word_and_outline_are_one_answer(cx: &mut TestAppContext) {
         stopped.pages = vec![60];
         assert_eq!(marks(&stopped), [mark(PageWord::Stopped, false)]);
     });
-    // The page the task handed the user needs them there and has the outline; one they took over
-    // says they drive it; its others are Paused. Once it works again, the page it handed them is
-    // Paused, and the one they took is still theirs.
+    // The page the task handed the user needs them there and has the outline; its others are
+    // Paused. Once it works again, the page it handed them is Paused.
     shell.update(cx, |shell, cx| {
         let status = crate::agents::Status {
             agent: "task-2".into(),
             name: "Claude".into(),
             space: 102,
             doing: SharedString::default(),
-            held: vec![(40, "Sign in".into()), (41, SharedString::default())],
+            held: vec![(40, "Sign in".into())],
         };
         shell.set_agent_status(vec![status], cx);
     });
     shell.read_with(cx, |shell, _| {
         let marks = |card: &Card| [40, 41, 42].map(|tab| shell.page_mark(card, tab));
-        let driving = mark(PageWord::Driving, false);
         let mut waits = card(2, Dot::Waiting);
         waits.pages = vec![40, 41, 42];
         assert_eq!(
             marks(&waits),
-            [mark(PageWord::NeedsYou, true), driving, paused]
+            [mark(PageWord::NeedsYou, true), paused, paused]
         );
         let mut working_again = card(2, Dot::Working);
         working_again.pages = vec![40, 41, 42];
         working_again.page_steps = vec![(42, "Opening maat.pt".into())];
-        assert_eq!(marks(&working_again), [paused, driving, working_in]);
+        assert_eq!(marks(&working_again), [paused, working, working_in]);
         for dot in [Dot::Done, Dot::Ended] {
             let mut over = card(2, dot);
             over.pages = vec![40, 41, 42];
-            assert_eq!(shell.page_mark(&over, 41), driving);
+            assert_eq!(shell.page_mark(&over, 40), paused);
             assert!(
                 !marks(&over).iter().any(|mark| mark.outline),
                 "{dot:?} has an outline"
@@ -1617,11 +1615,10 @@ fn a_pages_word_and_outline_are_one_answer(cx: &mut TestAppContext) {
             PageWord::Working,
             PageWord::Done,
             PageWord::Paused,
-            PageWord::Stopped,
-            PageWord::Driving
+            PageWord::Stopped
         ]
         .map(PageWord::label),
-        ["Working", "", "Paused", "Stopped", "You're driving"]
+        ["Working", "", "Paused", "Stopped"]
     );
     assert_eq!(PageWord::NeedsYou.label(), Word::NeedsYou.after_name());
 }

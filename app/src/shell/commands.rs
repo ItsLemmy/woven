@@ -1609,10 +1609,6 @@ impl Shell {
                 return self.focus_agent_question(from, cx);
             }
             Command::FocusMenu => return self.focus_menu(from == "page", cx),
-            // In an agent's Space ⌘↩ is the bar's Take Over or Hand Back.
-            Command::BackToPinnedUrl if self.agent_bar().is_some() => {
-                return self.agent_bar_primary(cx);
-            }
             Command::BackToPinnedUrl => return self.back_to_pinned_url(vec![self.selected], cx),
             Command::ResetSpaceTabs => return self.back_to_pinned_url(self.tabs_to_reset(), cx),
             Command::ToggleMute => return self.toggle_mute(self.selected, cx),
@@ -2263,7 +2259,7 @@ impl Shell {
                 page.url.starts_with("http://") || page.url.starts_with("https://")
             }
             Command::ToggleDeveloperMode => self.developer_mode(self.selected).is_some(),
-            Command::BackToPinnedUrl => page.away_from_pinned_url || self.agent_bar().is_some(),
+            Command::BackToPinnedUrl => page.away_from_pinned_url,
             Command::CloseSplitPane
             | Command::SeparatePane
             | Command::SeparateSplit
@@ -2658,19 +2654,19 @@ mod tests {
         assert_eq!(keys.label(Command::SelectSpace(9)), None);
     }
 
-    /// Each key chip that spells a chord after its words spells it as a menu does: Stop's and Take
-    /// Over's in the conversation and under a task's page, and the command bar's Run and Ask at its
-    /// input's end. Off the Mac they read Ctrl+. and Ctrl+Enter, not Ctrl. and CtrlEnter, and Enter
-    /// and Tab in the words the UI's font has.
+    /// Each key chip that spells a chord after its words spells it as a menu does: Stop's in the
+    /// conversation and under a task's page, and the command bar's Run and Ask at its input's end.
+    /// Off the Mac they read Ctrl+. and Ctrl+Enter, not Ctrl. and CtrlEnter, and Enter and Tab in
+    /// the words the UI's font has.
     #[test]
     fn key_chips_spell_their_chords_as_the_menus_do() {
         let stop = "cmd-.";
-        let take_over = "cmd-enter";
-        assert!(SHORTCUTS.contains(&(take_over, Command::BackToPinnedUrl, false)));
+        let run = "cmd-enter";
+        assert!(SHORTCUTS.contains(&(run, Command::BackToPinnedUrl, false)));
         assert_eq!(keystroke_label_on(stop, true), "Ctrl+.");
-        assert_eq!(keystroke_label_on(take_over, true), "Ctrl+Enter");
+        assert_eq!(keystroke_label_on(run, true), "Ctrl+Enter");
         assert_eq!(keystroke_label_on(stop, false), "⌘.");
-        assert_eq!(keystroke_label_on(take_over, false), "⌘↩");
+        assert_eq!(keystroke_label_on(run, false), "⌘↩");
         assert_eq!(super::super::agent_bar::stop_keys(), keystroke_label(stop));
         for (key, mac, off) in [("enter", "↩", "Enter"), ("tab", "⇥", "Tab")] {
             assert_eq!(key_name(key, false), mac);

@@ -2108,14 +2108,6 @@ impl Browser for Recorder {
         self.field_focused.get()
     }
 
-    fn take_over(&self, agent: SharedString, tab: u64, _: &mut App) {
-        self.record(format!("take over {agent} {tab}"));
-    }
-
-    fn hand_back(&self, tab: u64, _: &mut App) {
-        self.record(format!("hand back {tab}"));
-    }
-
     fn stop_agent(&self, agent: SharedString, _: &mut App) {
         self.record(format!("stop agent {agent}"));
     }

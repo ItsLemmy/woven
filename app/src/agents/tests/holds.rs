@@ -56,12 +56,12 @@ fn a_held_tab_in_no_space_closed(cx: &mut TestAppContext) {
     assert_eq!(log(&agents, "claude-code", cx)[0].0, "closed");
 }
 
-/// A tab the user took over and moved to their own Space is theirs: the agent's ask for it is
-/// answered, the bar stops listing it, and the log says it moved.
+/// A tab the user kept after a handoff and moved to their own Space is theirs: the agent's ask
+/// for it is answered, the bar stops listing it, and the log says it moved.
 #[gpui::test]
-fn a_taken_tab_moved_to_the_users_space_answers_the_agents_ask(cx: &mut TestAppContext) {
+fn a_kept_tab_moved_to_the_users_space_answers_the_agents_ask(cx: &mut TestAppContext) {
     let (agents, browser, _) = connected(cx);
-    agents.update(cx, |agents, cx| agents.take_over("claude-code", 20, cx));
+    put_off(&agents, "claude-code", 20, cx);
     let reason = json!({ "tab": 20, "reason": "To finish the order" });
     let asked = call(&agents, "claude-code", "ask_for_tab", reason, cx);
     assert!(
@@ -102,7 +102,7 @@ fn another_spaces_change_leaves_a_hold(cx: &mut TestAppContext) {
 }
 
 /// The agent's client going lets go of its handoff's call, and takes the card away, but the tab
-/// stays the user's until they hand it back.
+/// stays the user's.
 #[gpui::test]
 fn an_agent_gone_during_a_handoff_leaves_the_tab_the_users(cx: &mut TestAppContext) {
     let (agents, browser, handed) = handed_off(cx);
@@ -114,10 +114,6 @@ fn an_agent_gone_during_a_handoff_leaves_the_tab_the_users(cx: &mut TestAppConte
     );
     assert!(browser.held.borrow().contains(&20));
     assert_eq!(held_tabs(&agents, cx), [20]);
-
-    agents.update(cx, |agents, cx| agents.hand_back(20, cx));
-    assert!(browser.held.borrow().is_empty());
-    assert!(held_tabs(&agents, cx).is_empty());
 }
 
 /// The page the core read on held tab 20, with the steps of the user's it has.
@@ -182,12 +178,12 @@ fn a_captcha_keeps_a_handoff(cx: &mut TestAppContext) {
     assert_eq!(held_tabs(&agents, cx), [20]);
 }
 
-/// A tab the user took over stays theirs however its page moves on: only the agent's own
-/// hand-off ends by itself.
+/// A tab the user kept after a handoff stays theirs however its page moves on: only the agent's
+/// own hand-off ends by itself.
 #[gpui::test]
-fn a_taken_tab_stays_the_users_as_its_page_moves_on(cx: &mut TestAppContext) {
+fn a_kept_tab_stays_the_users_as_its_page_moves_on(cx: &mut TestAppContext) {
     let (agents, browser, _) = connected(cx);
-    agents.update(cx, |agents, cx| agents.take_over("claude-code", 20, cx));
+    put_off(&agents, "claude-code", 20, cx);
     let entries = log(&agents, "claude-code", cx).len();
     read(&agents, HeldPage::default(), cx);
     assert!(browser.held.borrow().contains(&20));

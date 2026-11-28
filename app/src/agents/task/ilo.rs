@@ -194,16 +194,13 @@ pub enum SignedInWith {
 /// What a press on an ilo line's button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IloButton {
-    /// The page is the user's.
-    TakeOver,
     /// The task's access goes up to this one.
     Raise(Tier),
-    /// The tab goes back to the agent.
-    HandBack,
     /// The pages of an outside agent's task the user stopped are its client's again.
     PagesBack,
-    /// The page is shown beside the conversation, and nothing else changes: a step's first
-    /// button while its page isn't the one shown.
+    /// The page is shown beside the conversation, and nothing else changes: a refusal's, for the
+    /// user to do it there, and a step's while its page isn't the one shown. The page stays the
+    /// thread's (#4462).
     ShowPage,
     /// The user leaves the step for now.
     NotNow,
@@ -231,9 +228,9 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
         IloKind::Stopped {
             why: Why::Fenced | Why::Never,
             ..
-        } => vec![IloButton::TakeOver],
+        } => vec![IloButton::ShowPage],
         // A step up only where it would let the act through.
-        IloKind::Stopped { tier, why, .. } => std::iter::once(IloButton::TakeOver)
+        IloKind::Stopped { tier, why, .. } => std::iter::once(IloButton::ShowPage)
             .chain(tier.lifting(*why).map(IloButton::Raise))
             .collect(),
         // No level lifts the limit, so no step up stands under its line; with no page to take,
@@ -243,10 +240,10 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
             limit: HelpersLimit::Depth | HelpersLimit::Kind,
             ..
         } => Vec::new(),
-        IloKind::Helpers { .. } => vec![IloButton::TakeOver],
-        IloKind::Yours { .. } => vec![IloButton::HandBack, IloButton::NotNow],
-        // Not Now keeps the tab, as the user's own.
-        IloKind::TabBack { .. } => vec![IloButton::HandBack, IloButton::NotNow],
+        IloKind::Helpers { .. } => vec![IloButton::ShowPage],
+        // The step ends as its page moves past it or the user replies, so nothing hands it back
+        // (#4462).
+        IloKind::Yours { .. } | IloKind::TabBack { .. } => vec![IloButton::NotNow],
         IloKind::SignedIn { .. } | IloKind::TierChanged { .. } => Vec::new(),
         // Its one button, on an outside agent's task only, until pressed: the line of a task ilo
         // runs is settled from the start.
@@ -275,20 +272,17 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
 }
 
 /// A line's buttons as drawn with `shown`, the page in the area: a step's page opens by itself as
-/// it turns to Needs you, so its line offers Hand Back at once, and Show Page only while the user
-/// has put another of the task's pages there (O2).
+/// it turns to Needs you, so its line offers Show Page only while the user has put another of the
+/// task's pages there (O2).
 pub fn drawn(line: &IloLine, shown: Option<u64>) -> Vec<IloButton> {
     let away = matches!(&line.kind, IloKind::Yours { tab, site: Some(_) }
         if shown.is_some_and(|shown| shown != *tab));
-    (buttons(line).into_iter())
-        .map(|button| match button {
-            IloButton::HandBack if away => IloButton::ShowPage,
-            button => button,
-        })
-        .collect()
+    let buttons = buttons(line);
+    let show = (away && !buttons.is_empty()).then_some(IloButton::ShowPage);
+    show.into_iter().chain(buttons).collect()
 }
 
-/// The tab a line is about, which Take over and Hand back act on.
+/// The tab a line is about, which Show Page shows.
 pub fn tab(kind: &IloKind) -> Option<u64> {
     match kind {
         IloKind::Stopped { tab, .. }
