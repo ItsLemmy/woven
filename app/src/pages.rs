@@ -297,7 +297,7 @@ pub(crate) unsafe extern "C" fn tab_dialog(
                 dialog.kind,
                 dialog.title
             );
-            close_trace::dialog_shown(tab);
+            browser::close_trace::dialog_shown(tab);
         }
         None => log!("browser: page {tab} dialog none"),
     }

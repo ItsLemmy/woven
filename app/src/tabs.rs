@@ -534,7 +534,7 @@ pub(crate) unsafe extern "C" fn tab_opened(
 // the shell hears of it from space_changed instead, and Site Controls once that update is over.
 pub(crate) unsafe extern "C" fn tab_closed(_: *mut c_void, tab: bc::bc_id) {
     log!("browser: tab {tab} closed");
-    close_trace::tab_closed(tab);
+    browser::close_trace::tab_closed(tab);
     browser::title_log::closed(tab);
     find_bar::forget(tab);
     offer::forget(tab);
