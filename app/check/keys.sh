@@ -823,6 +823,15 @@ if [ "$(uname)" = Darwin ]; then
     fi
     expect '^browser: menu window hidden$' "$leaving left the model menu's window up" "$menu_opened"
     menu_window_gone "$leaving closed the model menu"
+    if [ "$leaving" = "a press outside" ]; then
+      # Something ordered the hidden window in again on the owner's Mac, over other apps' windows
+      # too; whatever does, it goes again (#4506).
+      send menuback
+      expect '^browser: menu window ordered back in$' "the driver found no hidden menu window to order in"
+      expect '^browser: menu window back on screen while hidden, taken off$' \
+        "the menu's window, ordered in again after its hide, stayed on screen"
+      menu_window_gone "the menu's window ordered in again after its hide"
+    fi
     if [ "$leaving" != "a press outside" ]; then
       echo "back $pid" >&7
       for _ in $(seq 50); do grep -q "^yielded to $pid\$" "$out/other-window.log" && break; sleep 0.1; done

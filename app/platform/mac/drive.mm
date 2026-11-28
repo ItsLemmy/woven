@@ -146,6 +146,10 @@
 //   onscreen                              logs the sizes of the app's windows the window server
 //                                         lists on screen and not clear, as "browser: onscreen
 //                                         <width>x<height> …"
+//   menuback                              orders ilo's menu's window in, hidden, at the level it
+//                                         went over the page at, as something did after its hide
+//                                         on the owner's Mac (#4506), and logs "browser: menu
+//                                         window ordered back in"
 //   stack                                 logs the windows on screen at the normal level over
 //                                         the driven one and overlapping it, front first, down
 //                                         to it, as Windows' driver does, as "browser: stack
@@ -355,6 +359,8 @@ extern NSPoint g_driven_pointer;
 extern bool g_driven_pointer_known;
 // host.mm's, for makekey.
 bool HostMakeOverlayKey(const char* name);
+// menu_window.mm's.
+bool HostIsMenuWindow(NSWindow* window);
 
 namespace {
 
@@ -2371,6 +2377,18 @@ bool Run(const std::string& line, void (^done)(void)) {
                                                   rect.size.height]];
     }
     fprintf(stderr, "browser: onscreen %s\n", [shown componentsJoinedByString:@" "].UTF8String);
+    done();
+    return true;
+  }
+  if (action == "menuback") {
+    for (NSWindow* window in NSApp.windows) {
+      if (HostIsMenuWindow(window) && !window.visible) {
+        // As it was at the hide on the owner's Mac: a level over the browser window's.
+        window.level = NSNormalWindowLevel + 1;
+        [window orderFront:nil];
+        fprintf(stderr, "browser: menu window ordered back in\n");
+      }
+    }
     done();
     return true;
   }
