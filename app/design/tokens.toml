@@ -615,8 +615,8 @@ light-label = 0x1d1d1f
 light-segments-fill = 0x0000_0014
 light-chosen = 0x0000_0024
 light-hovered = 0x0000_0014
-# About 5.6:1 on the light fill.
-light-hint = 0x0000_0099
+# In 25ths, as the dark one: 0.6 reads 4.45:1 over the light material's worst at Less.
+light-hint = 0x0000_00b8
 light-caret = 0x000000
 
 [icon-picker.emoji]
