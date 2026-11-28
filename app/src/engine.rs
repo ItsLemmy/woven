@@ -65,7 +65,7 @@ impl Browser for Engine {
     }
 
     fn close(&self, tab: u64, split: bool, address: &dyn Fn(u64) -> SharedString, cx: &mut App) {
-        crate::close_trace::asked("the UI's tab close");
+        browser::close_trace::asked("the UI's tab close");
         // A tab of the user's a thread holds never closes while it's the thread's: their close
         // of it returns it to their own tabs, which the activity log then says. Each pane of a
         // split is asked, and the rest close.
@@ -86,7 +86,7 @@ impl Browser for Engine {
     }
 
     fn close_below(&self, tab: u64, _: &mut App) {
-        crate::close_trace::asked("the UI's close tabs below");
+        browser::close_trace::asked("the UI's close tabs below");
         unsafe { bc::bc_tab_close_below(tab) };
     }
 
