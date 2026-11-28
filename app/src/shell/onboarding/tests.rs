@@ -292,6 +292,84 @@ fn the_steps_are_those_with_something_to_ask(cx: &mut TestAppContext) {
     assert_eq!(shown.last(), Some(&Step::Done));
 }
 
+/// The move's card started, past its entry, as a launch on a profile ilo last opened starts it.
+fn moved(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    shell.update(cx, |shell, cx| {
+        shell.start_first_run(super::Flow::Moved, None, cx)
+    });
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| {
+        shell.onboarding.as_mut().unwrap().end_entry();
+        cx.notify();
+    });
+    settle(shell, cx);
+}
+
+/// A profile ilo last opened is asked only what's new to it (#4510): the move's Welcome, Your
+/// assistants as a new profile has them, and Other apps only for an app connected under ilo's
+/// name, to connect again. What ilo settled is never asked again, though here a new profile would
+/// be asked all of it: a sync server signed out of, a browser to import from, an agent program
+/// found, not the default browser.
+#[gpui::test]
+fn a_moved_profile_is_asked_only_whats_new_to_it(cx: &mut TestAppContext) {
+    use crate::agents::Client;
+    let under_ilo =
+        |client: Client| format!(r#"{{ "client": "{}", "token": "before" }}"#, client.id());
+    let under_ours = |client: Client| {
+        format!(
+            r#"{{ "client": "{}", "token": "now", "name": "{}" }}"#,
+            client.id(),
+            crate::product::PRODUCT
+        )
+    };
+    for (saved, threads, shown) in [
+        (vec![], true, vec![Step::Moved, Step::Assistant]),
+        (
+            vec![under_ilo(Client::Codex)],
+            true,
+            vec![Step::Moved, Step::Assistant, Step::Reconnect],
+        ),
+        (
+            vec![under_ilo(Client::Command)],
+            true,
+            vec![Step::Moved, Step::Assistant, Step::Reconnect],
+        ),
+        (
+            vec![under_ours(Client::ClaudeCode), under_ours(Client::Command)],
+            true,
+            vec![Step::Moved, Step::Assistant],
+        ),
+        (vec![], false, vec![Step::Moved]),
+        (
+            vec![under_ilo(Client::ClaudeCode)],
+            false,
+            vec![Step::Moved, Step::Reconnect],
+        ),
+    ] {
+        let (shell, cx, host) = first_window(cx);
+        host.sync_server.set(true);
+        synced(cx, Status::SignedOut);
+        host.threads.set(threads.then_some(false));
+        host.default_browser.set(false);
+        let (agents, _) = cx.update(|_, cx| {
+            crate::agents::tests::stand_in_with(Vec::new(), vec![Client::ClaudeCode], cx)
+        });
+        let file = format!(r#"{{ "agents": [{}] }}"#, saved.join(", "));
+        agents.update(cx, |agents, cx| agents.load(&file, cx));
+        moved(&shell, cx);
+        assert_eq!(
+            steps(&shell, cx),
+            shown,
+            "saved {saved:?}, threads {threads}"
+        );
+        assert_eq!(
+            step(&shell, cx),
+            Some(Step::Moved),
+            "it starts at the move's Welcome"
+        );
+    }
+}
+
 /// The card's steps are numbered as the design and its stderr lines name them.
 #[test]
 fn each_step_is_named_by_its_number() {

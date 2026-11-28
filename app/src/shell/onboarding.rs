@@ -48,6 +48,10 @@ pub(super) enum Step {
     /// The Welcome, which is the account: Settings › Sync's view (crate::account) behind its
     /// Continue. Left out in a build that names no sync server, and once the browser is signed in.
     Account,
+    /// The move's Welcome (#4510), on a profile ilo last opened: ilo is this browser now, and
+    /// everything the user had is here, with their own sidebar. No account is asked: ilo's carries
+    /// on.
+    Moved,
     /// Your assistants: the rows Settings › Models has, each signing in with its maker's own
     /// sign-in; `Just the Browser` for neither. Left out, as the threads' switch is, in a build
     /// without the agents' server.
@@ -62,9 +66,26 @@ pub(super) enum Step {
     /// Other apps: two ways in, the command with its skill and MCP, each with Settings › Other
     /// apps' own switch, only when Claude Code or Codex is found here.
     OtherApps,
+    /// The move's Other apps: each app connected under ilo's name, which no longer reaches the
+    /// browser, with its Connect Again. Only when there is one, and nothing reconnects by itself.
+    Reconnect,
     /// You're woven in: the default browser and Help improve.
     Done,
 }
+
+/// Which first run the card plays.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Flow {
+    /// A new profile's: STEPS (#4093).
+    New,
+    /// A profile ilo last opened, which the update brought over whole: MOVED, only what's new to
+    /// it (#4510). Ending, it grows into the user's own window as they left it.
+    Moved,
+}
+
+/// The move's steps (#4510). What ilo settled (the account, an import, the first Space, the
+/// default browser, Help improve) is never asked again.
+const MOVED: [Step; 3] = [Step::Moved, Step::Assistant, Step::Reconnect];
 
 const STEPS: [Step; 7] = [
     Step::Account,
@@ -81,11 +102,13 @@ impl Step {
     fn number(self) -> &'static str {
         match self {
             Step::Account => "1",
+            Step::Moved => "m1",
             Step::Assistant => "2",
             Step::Import => "3",
             Step::Favorites => "3b",
             Step::Space => "4",
             Step::OtherApps => "5",
+            Step::Reconnect => "m3",
             Step::Done => "6",
         }
     }
@@ -93,11 +116,11 @@ impl Step {
     /// The step's place in the design, 1 to 6, the favorites in the import's: what ⌘Q keeps.
     fn place(self) -> u8 {
         match self {
-            Step::Account => 1,
+            Step::Account | Step::Moved => 1,
             Step::Assistant => 2,
             Step::Import | Step::Favorites => 3,
             Step::Space => 4,
-            Step::OtherApps => 5,
+            Step::OtherApps | Step::Reconnect => 5,
             Step::Done => 6,
         }
     }
@@ -119,9 +142,21 @@ impl Step {
             ),
             Step::Favorites => ("Your favorites".into(), "Click one to leave it out.".into()),
             Step::Space => ("Your first Space".into(), "".into()),
+            // ilo is the old name as a fact, so it's spelled as it was (MV1, MV4).
+            Step::Moved => (
+                format!("ilo is now {PRODUCT}").into(),
+                "Everything you had is still here. The update didn't sign you out.".into(),
+            ),
             Step::OtherApps => (
                 "Other apps".into(),
                 "Agents you run elsewhere can browse here, in tabs of their own.".into(),
+            ),
+            Step::Reconnect => (
+                "Other apps".into(),
+                format!(
+                    "These apps still look for ilo. Connect them again so they can reach {PRODUCT}."
+                )
+                .into(),
             ),
             // The one weaving word on the card's own copy (v9 §1).
             Step::Done => ("You're woven in.".into(), "".into()),
@@ -287,8 +322,10 @@ struct Signing {
 
 /// The card while it shows.
 pub(super) struct Onboarding {
-    /// The steps this run shows, in order: those of STEPS with something to ask.
+    /// The steps this run shows, in order: those of its flow's with something to ask.
     steps: Vec<Step>,
+    /// The first run it plays.
+    flow: Flow,
     pub(super) step: Step,
     /// Your first Space's name and look, once its step has come.
     pub(super) space: Option<space::SpaceEditor>,
@@ -460,13 +497,29 @@ impl Shell {
     /// Starts the card at its first step in first run's window, opening it unless it's open.
     /// `appearance` is check.sh's "light" or "dark", else the window's own.
     pub fn start_onboarding(&mut self, appearance: Option<&str>, cx: &mut Context<Self>) {
-        self.begin_onboarding(appearance, false, cx);
+        self.start_first_run(Flow::New, appearance, cx);
+    }
+
+    /// Starts `flow`'s card, as start_onboarding does a new profile's.
+    pub fn start_first_run(
+        &mut self,
+        flow: Flow,
+        appearance: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_onboarding(appearance, false, flow, cx);
     }
 
     /// Starts the card, as first run or, `replay`, as Help › Welcome plays it again: a replay
     /// neither resumes at a kept step nor keeps one, so one quit halfway never opens first run by
     /// itself at the next launch.
-    fn begin_onboarding(&mut self, appearance: Option<&str>, replay: bool, cx: &mut Context<Self>) {
+    fn begin_onboarding(
+        &mut self,
+        appearance: Option<&str>,
+        replay: bool,
+        flow: Flow,
+        cx: &mut Context<Self>,
+    ) {
         // Once a window, as an import under way in it goes on; played again, it lists the browsers
         // anew.
         match &mut self.importing {
@@ -513,6 +566,8 @@ impl Shell {
                 Step::Space => true,
                 Step::OtherApps => found_apps,
                 Step::Done => true,
+                // The move's own.
+                Step::Moved | Step::Reconnect => false,
             })
             .collect();
         // A run left under way resumes at its step, or the next that this launch shows; one out
@@ -535,6 +590,7 @@ impl Shell {
         let now = cx.background_executor().now();
         let mut onboarding = Onboarding {
             steps,
+            flow,
             step: first,
             space: None,
             os: self.browser.os(),
@@ -767,7 +823,7 @@ impl Shell {
 
     /// Help › Welcome: the card again from its first step, in its own window over this one.
     pub(super) fn welcome_again(&mut self, cx: &mut Context<Self>) {
-        self.begin_onboarding(None, true, cx);
+        self.begin_onboarding(None, true, Flow::New, cx);
     }
 
     /// Goes on from the step shown, to the next or out of the card after the last. Its line for
