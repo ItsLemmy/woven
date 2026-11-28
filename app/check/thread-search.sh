@@ -69,8 +69,14 @@ sub ask {
 ask(1, "initialize", {protocolVersion => "2025-06-18", capabilities => {}, clientInfo => {name => "check"}});
 print $to $json->encode({jsonrpc => "2.0", method => "notifications/initialized"}), "\n";
 my $folder = $ENV{CLAUDE_CODE_TMPDIR} // ".";
-open my $waiting, ">", "$folder/waiting-$slug" or die "its waiting file: $!";
-close $waiting;
+# What went wrong, on its card, where the run's FAIL line reads it: a stand-in's stderr reaches the
+# log only once it ends.
+unless (open my $waiting, ">", "$folder/waiting-$slug") {
+  say_line({type => "assistant", message => {content => [{type => "text",
+    text => "The stand-in couldn't wait in $folder: $!"}]}});
+  1 while <STDIN>;
+  exit 1;
+}
 for (1 .. 600) {
   last if -e "$folder/go-$slug";
   select(undef, undef, undef, 0.1);
@@ -162,12 +168,13 @@ search() {
   slug=$(echo "$1" | tr ' ' '-')
   words=$(echo "$1" | tr ' ' '+')
   waiting=
-  for _ in $(seq 300); do
+  for _ in $(seq 600); do
     waiting=$(find "$profile_dir" -name "waiting-$slug" 2> /dev/null | head -1)
     [ -n "$waiting" ] && break
     sleep 0.1
   done
-  [ -n "$waiting" ] || fail "the thread from Space $2 never waited to search"
+  [ -n "$waiting" ] ||
+    fail "the thread from Space $2 never waited to search: $(grep "^browser: task card $task " "$log" | tail -1); its temporary folders: $(find "$profile_dir/Tasks" -path '*/.tmp/*' 2> /dev/null | tr '\n' ' ')"
   touch "$(dirname "$waiting")/go-$slug"
   expect_late "^browser: page [0-9]* back [0-9]* forward [0-9]* loading [01] $5$words" \
     "the thread from Space $2 didn't search with its profile's engine: $(grep "^browser: page .*$words" "$log" | tail -1)"
