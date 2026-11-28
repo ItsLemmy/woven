@@ -119,6 +119,9 @@ pub(crate) const HELPER_PAGES: [(&str, &str); 4] = [
 /// What the bench's task says before it starts its four helpers.
 const FOUR_SHOPS: &str = "Four shops sell Saturday's stalls. I'll look at all four at once.";
 
+/// What each of the bench's helpers says it's doing, in its own words.
+const FINDING: &str = "Finding two seats together in the stalls";
+
 /// What the bench's task named each of its helpers, as an assistant does: its own words.
 const HELPER_NAMES: [&str; 4] = [
     "Stalls at Tickets",
@@ -156,27 +159,67 @@ pub(crate) fn bench_yours() -> bool {
 /// one that handed its page to the user. None is `running` once the turn is over.
 fn helper_lines(count: usize, waits: bool, running: bool) -> Vec<TraceItem> {
     let sites = helper_tabs();
-    let helper = |at: usize, tool: &str, did: &str, running| TraceItem::Helper {
-        step: TraceStep {
-            key: 10 + at,
-            glyph: browser::agents::tools::step_glyph(tool),
-            title: format!("{did} {}", sites[at].1).into(),
-            description: "".into(),
-            running,
-            failed: false,
-            opens: Opens::Nothing,
-            under: "".into(),
-            page: None,
-            says: "".into(),
-        },
-        name: HELPER_NAMES[at].into(),
-        tab: Some(sites[at].0),
+    // Each started 21 s before the bench opens, as on screen 4c, and one that's done ended then.
+    let now = std::time::Instant::now();
+    let began = now.checked_sub(std::time::Duration::from_secs(21));
+    // A helper's step leads with the assistant's own words and has the account at the right,
+    // as on sheet 45; the one handed over has only the account.
+    let step = |key: usize, tool: &str, title: String, words: &str, under_way| TraceStep {
+        kind: Default::default(),
+        key,
+        glyph: browser::agents::tools::step_glyph(tool),
+        title: title.into(),
+        description: "".into(),
+        running: under_way,
+        failed: false,
+        opens: Opens::Nothing,
+        under: "".into(),
+        page: None,
+        says: words.into(),
+    };
+    // The first one has worked a while (#4464): its done steps stay under its row, those past
+    // the newest few folded into one line over them.
+    let before = |at: usize, site: &str| -> Vec<TraceStep> {
+        let done = [
+            ("open_tab", format!("Opened {site}")),
+            ("click", "Clicked “Seating plan”".to_string()),
+            ("scroll", "Scrolled to “Stalls”".to_string()),
+            ("click", "Clicked “Saturday 14 Dec”".to_string()),
+        ];
+        let done = if at == 0 { &done[..] } else { &done[..1] };
+        (done.iter().enumerate())
+            .map(|(each, (tool, title))| {
+                step(100 * (at + 1) + each, tool, title.clone(), "", false)
+            })
+            .collect()
+    };
+    let helper = |at: usize, tool: &str, did: &str, words: &str, under_way| {
+        let on = step(
+            10 + at,
+            tool,
+            format!("{did} {}", sites[at].1),
+            words,
+            under_way,
+        );
+        let mut steps = before(at, &sites[at].1);
+        steps.push(TraceStep {
+            key: 100 * (at + 1) + 50,
+            ..on.clone()
+        });
+        TraceItem::Helper {
+            step: on,
+            name: HELPER_NAMES[at].into(),
+            tab: Some(sites[at].0),
+            began,
+            ended: (!running).then_some(now),
+            steps,
+        }
     };
     (0..count)
         .map(|at| match (at == HELPER_WAITING && waits, running) {
-            (true, _) => helper(at, "hand_off", "Handed you", false),
-            (false, true) => helper(at, "read_page", "Reading", true),
-            (false, false) => helper(at, "read_page", "Read", false),
+            (true, _) => helper(at, "hand_off", "Handed you", "", false),
+            (false, true) => helper(at, "read_page", "Reading", FINDING, true),
+            (false, false) => helper(at, "read_page", "Read", FINDING, false),
         })
         .collect()
 }
@@ -397,8 +440,14 @@ pub(crate) fn bench_ended() -> Option<&'static str> {
 /// the step under way, on four pages, so it opens on Pages.
 pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
     let (title, _, _) = TASKS[0];
-    // Every step is on the tickets page: the first went to it, so it heads the page's line.
+    // Every step is on the tickets page: the first went to it, and its kind, as the glyph says,
+    // is what the done stretch's fold counts.
     let step = |key, glyph, title: &str, description: &str, running, failed| TraceStep {
+        kind: match glyph {
+            "icons/globe.svg" => browser::agents::tools::StepKind::Opened,
+            "icons/text-align-start.svg" => browser::agents::tools::StepKind::Read,
+            _ => browser::agents::tools::StepKind::Clicked,
+        },
         key,
         glyph,
         title: title.into(),
@@ -406,7 +455,7 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         running,
         failed,
         opens: match failed {
-            true => Opens::Text("Another element would get the click: div.cookie-banner".into()),
+            true => Opens::Text("No element matches “Tickets” on the page".into()),
             false => Opens::Nothing,
         },
         under: "".into(),
@@ -432,14 +481,11 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
             false,
         )),
         TraceItem::Step(step(1, read, "Read tickets.example", "", false, false)),
-        TraceItem::Step(step(
-            2,
-            click,
-            "Couldn't click “Tickets”",
-            "A banner covers it",
-            false,
-            true,
-        )),
+        // As sheet 45 draws a failed step: the assistant's words, its account and why at the right.
+        TraceItem::Step(TraceStep {
+            says: "Opening Saturday's tickets".into(),
+            ..step(2, click, "Couldn't click: not found", "", false, true)
+        }),
         TraceItem::Said("The banner is in the way, so I'll close it first.".into()),
         TraceItem::Step(step(3, click, "Clicked “Accept”", "", false, false)),
         TraceItem::Step(step(4, click, "Clicking “Tickets”", "", true, false)),
@@ -535,6 +581,7 @@ fn group_talk(talk: &mut Conversation, items: &[TraceItem]) {
     // The first task's steps are the working conversation's; the others read their first page.
     let read = |key, glyph, did: &str| {
         TraceItem::Step(TraceStep {
+            kind: Default::default(),
             key,
             glyph,
             title: format!("{did} {}", site(pages[0].2)).into(),
@@ -591,7 +638,7 @@ fn group_talk(talk: &mut Conversation, items: &[TraceItem]) {
 
 /// PREVIEW_TASK=<state> (#4095's bench) shows the working task's conversation beside its page in
 /// one of the states ilo's own lines are made for, from made-up data: working, refused,
-/// off-limits, yours, tab-back, signed-in, raised or notes; or of a task that has ended (#4105):
+/// off-limits, yours, tab-back, signed-in, raised, notes or you-stopped; or of a task that has ended (#4105):
 /// ended, picked-up, gone, not-kept or codex-ended; or of one a run of the browser before left,
 /// brought back from the Archive: past, past-no-profile or past-no-space; or of one with helpers
 /// (#4102): helpers, helper, helpers-limit or helpers-ended; or of one started without what the
@@ -617,6 +664,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
             took: None,
             started: None,
             items: vec![TraceItem::Step(TraceStep {
+                kind: Default::default(),
                 key,
                 glyph: "icons/mouse-pointer-2.svg",
                 title: title.to_string().into(),
@@ -655,6 +703,17 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
             done(0, before),
             line(100, stopped(Why::Fenced, "seatmap.example", 1)),
         ],
+        // The user stopped it: its log ends with how far it got (Z17), and nothing is under way.
+        "you-stopped" => {
+            talk.about = format!("{} · Stopped", talk.name).into();
+            talk.stoppable = false;
+            talk.on = None;
+            // A thread ilo runs has its line settled from the start: no Hand Back under it.
+            vec![
+                done(0, before),
+                ilo(100, IloKind::YouStopped { pages: 1 }, true),
+            ]
+        }
         "yours" => {
             talk.about = format!("{PRODUCT} · {}", browser::agents::task::NEEDS_YOU).into();
             talk.on = None;
@@ -863,6 +922,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
         "notes" => {
             let github = browser::agents::notes::note_for("https://github.com/").unwrap();
             let opened = TraceStep {
+                kind: Default::default(),
                 key: 10,
                 glyph: "icons/globe.svg",
                 title: "Opened github.com".into(),
@@ -875,6 +935,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
                 says: "".into(),
             };
             let reading = TraceStep {
+                kind: Default::default(),
                 key: 11,
                 glyph: "icons/text-align-start.svg",
                 title: "Reading github.com".into(),
