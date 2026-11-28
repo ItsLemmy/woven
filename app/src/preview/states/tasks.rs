@@ -738,7 +738,14 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
             // A thread ilo runs has its line settled from the start: no Hand Back under it.
             vec![
                 done(0, before),
-                ilo(100, IloKind::YouStopped { pages: 1 }, true),
+                ilo(
+                    100,
+                    IloKind::YouStopped {
+                        pages: 1,
+                        client: None,
+                    },
+                    true,
+                ),
             ]
         }
         "yours" => {
