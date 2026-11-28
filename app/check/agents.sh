@@ -1217,6 +1217,13 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
     send key tab
     expect '^browser: command bar asks an agent$' "⇥ didn't make what was typed a task again"
   done
+  # The stand-in Codex was found signed in while Claude was still signed out, so it's the first
+  # ready and the default: the thread is put on Claude on its menu, as the user would.
+  set -- $(grep '^browser: trigger composer-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+  send clickkey $(($1 + $3 / 2)) $(($2 + $4 / 2))
+  expect '^browser: menu window at ' "a click on the model chip didn't open its menu for Claude"
+  send choose "Claude Code"
+  expect '^browser: menu window hidden$' "choosing Claude Code didn't close the menu"
   send key return
   expect '^browser: command bar runs a task on claude$' "↩ didn't run the task on claude"
   expect_late '^browser: task task-[0-9]* on claude asked from space ' "the task on claude didn't start"
