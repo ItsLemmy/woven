@@ -30,6 +30,8 @@ pub const MARK: &str = "MARK";
 pub const PROJECTS: &str = "PROJECTS";
 pub const PROJECT: &str = "PROJECT";
 pub(super) const PROJECTS_NAME: &str = "projects";
+/// Where Codex files its kept threads in its home.
+pub(super) const SESSIONS_NAME: &str = "sessions";
 /// The task's own of ilo's: its folder, its MCP config and the instructions beside it (ilo_reads).
 pub const TASK_DIR: &str = "TASK_DIR";
 pub const CONFIG: &str = "CONFIG";
@@ -61,7 +63,7 @@ const BASE: &str = include_str!("base.sb");
 /// What the assistant writes in its home to keep its sign-in: Codex replaces `auth.json` by a
 /// rename from a `.auth-` file beside it and takes the two locks; Claude Code keeps its sign-in in
 /// the Keychain and falls back to the one file. A refused sign-in save signs the user out.
-pub(crate) fn sign_in(cli: Cli) -> &'static [&'static str] {
+pub(super) fn sign_in(cli: Cli) -> &'static [&'static str] {
     match cli {
         Cli::Codex => &["auth.json", "auth.lock", "auth.json.lock"],
         Cli::Claude => &[".credentials.json"],
@@ -255,15 +257,6 @@ const TRUST: &str = "\
 (global-name \"com.apple.SystemConfiguration.configd\"))
 ";
 
-/// What a sign-in's box adds to the network, and nothing else does: a server of the program's own
-/// on this computer's own addresses, at the port it picks, which the browser's page of its sign-in
-/// comes back to with the code. Nothing outside the computer reaches it, and it reaches nothing
-/// more than any box does (#4497).
-const SIGN_IN_SERVER: &str = "\
-(allow network-bind (local ip \"localhost:*\"))
-(allow network-inbound (local ip \"localhost:*\"))
-";
-
 /// The ioctl that types into a terminal's input, `TIOCSTI` on the Mac.
 const TIOCSTI: u64 = 0x8001_7472;
 
@@ -282,7 +275,7 @@ fn hardening() -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
     pub cli: Cli,
-    /// Whether the run keeps its conversation, in its own folder under the home's `projects`.
+    /// Whether the run keeps its conversation, where its assistant files it in its home.
     pub project: bool,
     /// Whether the program's folder is named whole, or the program alone.
     pub program_folder: bool,
@@ -292,9 +285,6 @@ pub struct Shape {
     pub ancestors: usize,
     /// Whether an app's Developer folder is read, as the Command Line Tools' folder is.
     pub developer: bool,
-    /// Whether it's a sign-in's box, whose program takes its sign-in's code back on a server of
-    /// its own at a port of its own pick on this computer (#4497).
-    pub sign_in: bool,
 }
 
 /// The whole text of a boxed run's rules.
@@ -344,9 +334,6 @@ pub fn text(shape: &Shape) -> String {
          (allow network-outbound (remote unix-socket (subpath (param \"{TMP}\"))))\n",
         shape.port
     ));
-    if shape.sign_in {
-        text.push_str(SIGN_IN_SERVER);
-    }
     text.push_str(TRUST);
     text.push_str(&hardening());
     text.push_str(PROCESSES);
@@ -354,10 +341,11 @@ pub fn text(shape: &Shape) -> String {
     text
 }
 
-/// What a kept run's Claude Code reads and writes of its home's `projects`, after the home's
-/// denies, which refuse `projects` whole: its own folder there, plain files and folders alone, so
-/// no link or pipe there leads the user's own later start somewhere else; and `projects` itself
-/// made as a folder where it isn't yet, and nothing else of it.
+/// What a kept run reads and writes of where its assistant files kept conversations, after the
+/// home's denies, which refuse that whole: Claude Code's own folder in its home's `projects`, or
+/// Codex's home's `sessions`, plain files and folders alone, so no link or pipe there leads a
+/// later start somewhere else; and the folder above it made as a folder where it isn't yet, and
+/// nothing else of it.
 fn project() -> String {
     format!(
         "(allow file-read* file-test-existence file-write* (subpath (param \"{PROJECT}\")))\n\
@@ -410,8 +398,8 @@ pub struct Paths<'a> {
     pub cli_home: &'a Path,
     /// Claude Code's `~/.claude.json`, which Codex has none of.
     pub claude_config: Option<&'a Path>,
-    /// A kept run's own folder under the home's `projects`, resolved, which the rules name with
-    /// `projects`.
+    /// Where a kept run's conversation is filed, resolved, which the rules name with the folder
+    /// above it: its own under Claude Code's home's `projects`, or Codex's home's `sessions`.
     pub project: Option<&'a Path>,
     /// An app's Developer folder, as developer.rs takes it.
     pub developer: Option<&'a Path>,
@@ -420,9 +408,8 @@ pub struct Paths<'a> {
 /// Why rules weren't made for paths this deep, a sentence that names none of them.
 pub const TOO_DEEP: &str = "the task's folders are too deep for the launcher's parameters";
 
-/// The rules for a boxed run, or with `sign_in` a sign-in's box: its text and every parameter it
-/// names, each resolved.
-pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark, sign_in: bool) -> io::Result<Rules> {
+/// The rules for a boxed run: its text and every parameter it names, each resolved.
+pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark) -> io::Result<Rules> {
     let mut named = Vec::new();
     named.extend([
         (TASK_DIR, paths.task_dir.to_path_buf()),
@@ -487,7 +474,6 @@ pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark, sign_in: bool) -> 
         port,
         ancestors: ups.len(),
         developer: params.iter().any(|(key, _)| *key == DEVELOPER),
-        sign_in,
     };
     params.extend(UP.iter().copied().zip(ups));
     Ok(Rules {

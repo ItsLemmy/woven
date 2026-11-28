@@ -105,7 +105,6 @@ impl Agents {
             cli_home: &cli_home,
             claude_config: claude_config.as_deref(),
             keeps,
-            sign_in: false,
         };
         #[cfg(test)]
         let put = match &self.tasks.wall {

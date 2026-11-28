@@ -69,7 +69,6 @@ fn built_as(
         cli_home: &cli_home,
         claude_config: claude_config.as_deref(),
         keeps,
-        sign_in: false,
     })
 }
 
@@ -211,7 +210,6 @@ fn a_run_reads_none_of_another_runs_files() {
             cli_home: nowhere,
             claude_config: None,
             keeps: false,
-            sign_in: false,
         })
     };
     for (mine, theirs) in [(&one, &other), (&other, &one)] {

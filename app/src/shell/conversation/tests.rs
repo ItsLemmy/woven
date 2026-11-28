@@ -2182,7 +2182,6 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
         IloKind::KeptHere,
         IloKind::Gone,
         IloKind::NotKept,
-        IloKind::KeepsNothing,
         IloKind::NoProfile,
         IloKind::NoSpace,
         IloKind::Helpers {
@@ -2221,7 +2220,6 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             | IloKind::KeptHere
             | IloKind::Gone
             | IloKind::NotKept
-            | IloKind::KeepsNothing
             | IloKind::NoProfile
             | IloKind::NoSpace
             | IloKind::Helpers { .. }
@@ -2813,7 +2811,7 @@ fn a_task_that_takes_no_reply_offers_start_again_in_its_fields_place(cx: &mut Te
             Line::Said("Two seats at 9:05, car 4.".into()),
             Line::Ilo(IloLine {
                 key: usize::MAX,
-                kind: IloKind::KeepsNothing,
+                kind: IloKind::NotKept,
                 settled: false,
             }),
         ],
@@ -2922,7 +2920,7 @@ fn ilos_line_wraps_its_whole_sentence_in_the_narrowest_conversation(cx: &mut Tes
         });
     };
     // Words that fit are one line, as tall as a trace's.
-    show(IloKind::KeepsNothing, cx);
+    show(IloKind::NotKept, cx);
     let (short, _, _) = ilo_words(&view, cx);
     assert_eq!(f32::from(short.size.height), TRACE_LINE);
 
@@ -3385,12 +3383,6 @@ fn a_task_whose_conversation_is_gone_has_no_level_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_task_that_wasnt_kept_has_no_level_row(cx: &mut TestAppContext) {
     assert!(!level_chip_with(IloKind::NotKept, cx));
-}
-
-/// and for an assistant that keeps no finished task.
-#[gpui::test]
-fn a_task_of_an_assistant_that_keeps_nothing_has_no_level_row(cx: &mut TestAppContext) {
-    assert!(!level_chip_with(IloKind::KeepsNothing, cx));
 }
 
 /// A helper's line on `step`, which its task gave no name.

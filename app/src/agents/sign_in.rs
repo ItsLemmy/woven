@@ -1,17 +1,13 @@
 //! Signing in to a task CLI and out of it, from Settings › Agents and first run (#4100). ilo starts
 //! the CLI's own sign-in, as its maker ships it, and waits for the CLI to say it's done: it never
-//! reads, receives or keeps a password, a token or a code. Claude Code's `claude auth login` gets
-//! no input, so it can't be handed a code. Where its runs are boxed it runs in a box of its own
-//! (#4497), whose one connection in is its own server on this computer, where its page comes back
-//! with the code from the browser, and whose page comes to ilo by its opener (opener.rs); it keeps
-//! its sign-in in its home's one file a boxed run reads. Elsewhere it opens its page in the
-//! default browser itself. Codex's app-server gives the page's address. Either page opens in a tab
-//! of a private window, which keeps nothing of it, and no log names it. A failure's words show in
-//! the row only where `said` keeps them, and no line either CLI writes is kept whole or logged.
+//! reads, receives or keeps a password, a token or a code. Claude Code's `claude auth login` opens
+//! its page in the default browser itself, and gets no input, so it can't be handed a code. Codex's
+//! app-server gives the page's address, which the Agents open in a tab and never log, and keeps what
+//! the sign-in brings itself. A failure's words show in the row only where `said` keeps them, and
+//! no line either CLI writes is kept whole or logged.
 //!
 //! Each ends on its own: Claude's command as it exits, which a thread waits on, and Codex's as its
-//! app-server says the sign-in completed. The one wait with an end of its own is a boxed sign-in's
-//! for its page, once, as it starts (`OPEN_WAIT`).
+//! app-server says the sign-in completed. Nothing here runs on a timer.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -27,11 +23,7 @@ use serde_json::{Value, json};
 
 use super::Agents;
 use super::runner::Cli;
-use super::wall::Runs;
 use crate::child::command;
-
-#[cfg(unix)]
-mod opener;
 
 /// What a sign-in under way tells the Agents.
 #[derive(Debug, PartialEq)]
@@ -56,29 +48,18 @@ pub enum Ended {
 /// A sign-in under way. Dropping it ends it, as quitting does.
 pub trait Session: Send {
     fn cancel(&mut self);
-    /// Whether its page opens in a private window here, where it says it's waiting (FR19).
-    fn opens_here(&self) -> bool {
-        false
-    }
 }
 
-/// Starts `cli`'s own sign-in with `program` on `path`, where its runs start as `runs` says
-/// (wall.rs), which tells `heard` what it hears. Claude Code signs in inside a box of its own where
-/// its runs are boxed, and where they don't run it doesn't: never outside a box that could be
-/// (#4497).
+/// Starts `cli`'s own sign-in with `program` on `path`, which tells `heard` what it hears.
 pub fn start(
     cli: Cli,
     program: &Path,
     path: Option<&str>,
-    runs: Runs,
     heard: UnboundedSender<Heard>,
 ) -> std::io::Result<Box<dyn Session>> {
-    match (cli, runs) {
-        #[cfg(unix)]
-        (Cli::Claude, Runs::Boxed) => Ok(Box::new(Claude::boxed(program, path, heard)?)),
-        (Cli::Claude, Runs::Unboxed) => Ok(Box::new(Claude::start(program, path, heard)?)),
-        (Cli::Claude, _) => Err(std::io::ErrorKind::Unsupported.into()),
-        (Cli::Codex, _) => Ok(Box::new(Codex::start(program, path, heard)?)),
+    match cli {
+        Cli::Claude => Ok(Box::new(Claude::start(program, path, heard)?)),
+        Cli::Codex => Ok(Box::new(Codex::start(program, path, heard)?)),
     }
 }
 
@@ -208,38 +189,13 @@ pub(super) fn spawn(cli: &mut Command) -> std::io::Result<Child> {
 }
 
 /// Claude Code's sign-in: `claude auth login`, its input closed, its output unread, and its errors'
-/// last line kept, through `said`, for the row if it fails. Boxed, it's in a box of its own until
-/// it ends, and its page comes to ilo by its opener.
+/// last line kept, through `said`, for the row if it fails.
 struct Claude {
-    process: Arc<Process>,
+    pid: u32,
+    /// Set as the command ends, after which its id may be another program's.
+    ended: Arc<Mutex<bool>>,
     cancelled: Arc<AtomicBool>,
     end: Report,
-}
-
-/// The sign-in's program, until it's reaped.
-struct Process {
-    pid: u32,
-    /// Whether it's a box's, whose group is ended whole.
-    boxed: bool,
-    /// Set as the command ends, after which its id may be another program's.
-    ended: Mutex<bool>,
-}
-
-impl Process {
-    /// Ends it if it hasn't ended, first doing `before`, and says whether it had.
-    fn stop(&self, before: impl FnOnce()) -> bool {
-        let ended = self.ended.lock().unwrap();
-        if !*ended {
-            before();
-            #[cfg(unix)]
-            if self.boxed {
-                use super::wall::leftovers::System;
-                super::wall::leftovers::Os.end_group(self.pid);
-            }
-            end_process(self.pid);
-        }
-        *ended
-    }
 }
 
 /// Tells the Agents how a sign-in ended, once: the first to know does.
@@ -260,56 +216,7 @@ impl Report {
             _ = self.heard.unbounded_send(Heard::Ended(end));
         }
     }
-
-    /// Its page, unless it has ended.
-    fn page(&self, page: String) {
-        if !self.told.load(Ordering::SeqCst) {
-            _ = self.heard.unbounded_send(Heard::Page(page));
-        }
-    }
 }
-
-/// What a boxed sign-in holds until its program ends: its box, the folder it was made in, the
-/// system's word to come that the program rose inside it, the program's input, which the
-/// launcher's rules went into and which closes once it has, and the opener its page comes by.
-#[cfg(unix)]
-struct Boxed {
-    wall: super::wall::Wall,
-    folder: std::path::PathBuf,
-    rising: Option<super::wall::launch::Rising>,
-    input: Option<std::process::ChildStdin>,
-    opener: opener::Opener,
-}
-
-#[cfg(unix)]
-impl Boxed {
-    /// Waits for the program to rise inside the box, then closes its input, as an unboxed one's
-    /// is closed from the start.
-    fn rise(&mut self, pid: u32) -> Result<(), super::wall::WallRefused> {
-        let risen = self.rising.take().map_or(Ok(()), |rising| rising.risen());
-        risen.and_then(|()| self.wall.control(pid))?;
-        self.input.take();
-        Ok(())
-    }
-
-    /// After its program is reaped: its opener's wait ends, what it left running is ended, and
-    /// the box goes with its folder.
-    fn close(self) {
-        self.opener.close();
-        _ = self.wall.sweep_after();
-        drop(self.wall);
-        _ = std::fs::remove_dir_all(&self.folder);
-    }
-}
-
-/// What a boxed sign-in that can't open its page says on its row (#4497). Placeholder words, until
-/// the lead's.
-pub(crate) const COULDNT_OPEN: &str = "Couldn't open the sign-in page";
-
-/// How long a boxed sign-in's page may take to come by its opener before it ends with
-/// `COULDNT_OPEN`: a program that opens it another way, which the box refuses, would wait for it
-/// for good. Once, as it starts.
-const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Claude {
     fn start(
@@ -323,98 +230,8 @@ impl Claude {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        let child = spawn(&mut login)?;
-        Ok(Claude::over(child, None, heard))
-    }
-
-    /// The sign-in in its own box (#4497): `claude auth login` in a box with none of ilo's tools,
-    /// in a folder of its own that goes with it. Its server for the page's way back is the one
-    /// connection the box takes, and the page it opens comes to ilo by its opener, for a private
-    /// window. It writes its sign-in in its home as a boxed run reads it, and nothing else there.
-    #[cfg(unix)]
-    fn boxed(
-        program: &Path,
-        path: Option<&str>,
-        heard: UnboundedSender<Heard>,
-    ) -> std::io::Result<Claude> {
-        use super::runner::{CLAUDE_TMP, CLAUDE_WALLED, PROXY};
-        use super::wall;
-        static STARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let at = STARTS.fetch_add(1, Ordering::Relaxed);
-        let name = format!("ilo-sign-in-{}-{at}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        let mut builder = std::fs::DirBuilder::new();
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&folder)?;
-        let made = (|| {
-            let folder = std::fs::canonicalize(&folder)?;
-            let refused = |_| std::io::Error::other("the sign-in's box wasn't put up");
-            let wall = wall::for_sign_in(Cli::Claude, program, &folder).map_err(refused)?;
-            let tmp = (wall.tmp().map(Path::to_path_buf)).ok_or(std::io::ErrorKind::NotFound)?;
-            let (opener, page) = opener::Opener::make(&tmp)?;
-            let mut login = wall.command(program);
-            login.current_dir(&folder).env(CLAUDE_TMP, &tmp);
-            if let Some(port) = wall.port() {
-                let proxy = format!("http://127.0.0.1:{port}");
-                login.envs(PROXY.map(|name| (name, proxy.clone())));
-            }
-            login
-                .envs(CLAUDE_WALLED.map(|name| (name, "1")))
-                .env(wall::OPENER, opener.program())
-                .args(["auth", "login"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped());
-            if let Some(path) = path {
-                login.env("PATH", path);
-            }
-            let (mut child, rising) = wall.start(&mut login)?;
-            let input = child.stdin.take();
-            let boxed = Boxed {
-                wall,
-                folder: folder.clone(),
-                rising,
-                input,
-                opener,
-            };
-            Ok((child, boxed, page))
-        })();
-        let (child, boxed, page) = match made {
-            Ok(made) => made,
-            Err(error) => {
-                _ = std::fs::remove_dir_all(&folder);
-                return Err(error);
-            }
-        };
-        let claude = Claude::over(child, Some(boxed), heard);
-        // Its page, once, from its opener alone, and only where its sign-in is.
-        std::thread::spawn({
-            let (process, end) = (claude.process.clone(), claude.end.clone());
-            move || match opener::wait(page, OPEN_WAIT) {
-                opener::Waited::Page(line) if opener::page(&line) => end.page(line),
-                // Ended first, as it says.
-                opener::Waited::Closed => {}
-                _ => {
-                    end.ended(Ended::Failed(Some(COULDNT_OPEN.into())));
-                    process.stop(|| {});
-                }
-            }
-        });
-        Ok(claude)
-    }
-
-    /// The sign-in by `child`, started, whose errors are piped, and boxed in `boxed` if given.
-    fn over(
-        mut child: Child,
-        #[cfg(unix)] boxed: Option<Boxed>,
-        #[cfg(not(unix))] boxed: Option<std::convert::Infallible>,
-        heard: UnboundedSender<Heard>,
-    ) -> Claude {
-        let process = Arc::new(Process {
-            pid: child.id(),
-            boxed: boxed.is_some(),
-            ended: Mutex::new(false),
-        });
+        let mut child = spawn(&mut login)?;
+        let pid = child.id();
         let errors = child.stderr.take().expect("piped");
         // The last kept line, read as it comes, and the end of its errors, which a program the
         // command started, such as a browser, may hold open past the command's own end.
@@ -431,27 +248,14 @@ impl Claude {
                 }
             }
         });
+        let ended = Arc::new(Mutex::new(false));
         let cancelled = Arc::new(AtomicBool::new(false));
         let end = Report::new(heard);
         std::thread::spawn({
-            let (process, cancelled, end) = (process.clone(), cancelled.clone(), end.clone());
+            let (ended, cancelled, end) = (ended.clone(), cancelled.clone(), end.clone());
             move || {
-                #[cfg(unix)]
-                let boxed = boxed.map(|mut boxed| {
-                    // Not inside its box, it's ended, and fails as any that can't start.
-                    if boxed.rise(process.pid).is_err() {
-                        _ = child.kill();
-                    }
-                    boxed
-                });
                 let status = child.wait();
-                *process.ended.lock().unwrap() = true;
-                #[cfg(unix)]
-                if let Some(boxed) = boxed {
-                    boxed.close();
-                }
-                #[cfg(not(unix))]
-                drop(boxed);
+                *ended.lock().unwrap() = true;
                 match status {
                     _ if cancelled.load(Ordering::SeqCst) => end.ended(Ended::Cancelled),
                     Ok(status) if status.success() => end.ended(Ended::Done),
@@ -463,20 +267,23 @@ impl Claude {
                 }
             }
         });
-        Claude {
-            process,
+        Ok(Claude {
+            pid,
+            ended,
             cancelled,
             end,
-        }
+        })
     }
 
     fn end(&self) {
-        let ended = self
-            .process
-            .stop(|| self.cancelled.store(true, Ordering::SeqCst));
-        // It failed, and its words are still coming.
-        if ended {
-            self.end.ended(Ended::Cancelled);
+        let ended = self.ended.lock().unwrap();
+        match *ended {
+            false => {
+                self.cancelled.store(true, Ordering::SeqCst);
+                end_process(self.pid);
+            }
+            // It failed, and its words are still coming.
+            true => self.end.ended(Ended::Cancelled),
         }
     }
 }
@@ -484,10 +291,6 @@ impl Claude {
 impl Session for Claude {
     fn cancel(&mut self) {
         self.end();
-    }
-
-    fn opens_here(&self) -> bool {
-        self.process.boxed
     }
 }
 
@@ -586,11 +389,14 @@ fn initialize() -> Value {
     })
 }
 
-/// Codex's app-server with its input and output piped and its errors dropped.
+/// Codex's app-server with its input and output piped and its errors dropped, in its home of
+/// ilo's: it signs in and out there, never in the user's (codex.rs `home`).
 fn app_server(program: &Path, path: Option<&str>) -> std::io::Result<Child> {
+    let home = super::codex::made_home()?;
     let mut server = cli_command(program, path);
     server
         .arg("app-server")
+        .env(super::codex::HOME_VAR, home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -731,10 +537,6 @@ impl Codex {
 }
 
 impl Session for Codex {
-    fn opens_here(&self) -> bool {
-        true
-    }
-
     fn cancel(&mut self) {
         self.cancelled.store(true, Ordering::SeqCst);
         if let Some(login) = self.login.lock().unwrap().clone() {
@@ -831,8 +633,6 @@ pub enum Row {
 /// A sign-in under way.
 struct Running {
     session: Box<dyn Session>,
-    /// Whether its page opens in a private window here (`Session::opens_here`).
-    here: bool,
     /// Codex's page's tab and window, once open.
     page: Option<(u64, u64)>,
     _heard: gpui::Task<()>,
@@ -896,18 +696,16 @@ impl Agents {
                         }
                     }
                 });
-                let here = session.opens_here();
                 let running = Running {
                     session,
-                    here,
                     page: None,
                     _heard: listen,
                 };
                 self.tasks.sign_ins.running.insert(cli, running);
-                // Claude Code outside a box opens its page in the computer's default browser;
-                // Codex's, and Claude's from its box, open in a window of the browser's own.
+                // Claude Code opens its page in the computer's default browser; Codex's opens in
+                // a window of the browser's own either way.
                 let in_a_tab = &mut self.tasks.sign_ins.in_a_tab;
-                if cli == Cli::Claude && !here && self.browser.is_default_browser() {
+                if cli == Cli::Claude && self.browser.is_default_browser() {
                     in_a_tab.insert(cli);
                 } else {
                     in_a_tab.remove(&cli);
@@ -1155,8 +953,7 @@ pub struct Shown {
 /// Claude's line while its sign-in waits, in the computer's browser (FR19). One line in first run's
 /// column, so the row keeps its height.
 pub(crate) const CLAUDE_WAITING: &str = "Finish in your browser.";
-/// A sign-in's line while it waits in a window the browser opens (FR19): ChatGPT's, and Claude's
-/// from its box (#4497).
+/// ChatGPT's line while its sign-in waits, in a window the browser opens (FR19).
 pub(crate) const CHATGPT_WAITING: &str = "Finish in the new window.";
 /// Claude's line while its sign-in waits where the browser is the computer's default, which
 /// opens its page as a new tab (FR19).
@@ -1166,29 +963,6 @@ pub(crate) const CLAUDE_WAITING_IN_A_TAB: &str = "Finish in the new tab.";
 pub const INSTALL_AND_SIGN_IN: &str = "Install and Sign In";
 /// What Settings › Models' button beside the line of a program ilo installed says (AS6).
 pub const HOW_TO_UNINSTALL: &str = "How to Uninstall";
-
-/// Where a boxed sign-in is kept, and that Sign Out takes it away, in the ask before Sign Out
-/// (#4497). Placeholder words, until the lead's.
-pub const KEPT_IN: &str = "Its sign-in is kept in {file}.";
-pub const SIGN_OUT_REMOVES: &str = "Signing out removes that file.";
-
-impl Cli {
-    /// The file a sign-in from its box keeps, for the ask before Sign Out to name, home-relative:
-    /// Claude Code's where its runs are boxed, and None for any other.
-    pub fn kept_in(self) -> Option<String> {
-        use super::wall;
-        let boxed = wall::runs(self, wall::available()) == Runs::Boxed;
-        let name = super::wall::rules::sign_in(self)
-            .first()
-            .filter(|_| boxed)?;
-        let file = wall::cli_home(self).0.join(name);
-        let home = super::clients::home();
-        Some(match file.strip_prefix(&home) {
-            Ok(inside) => format!("~/{}", inside.display()),
-            Err(_) => file.display().to_string(),
-        })
-    }
-}
 
 /// What Claude Code's line says to run where its sign-in needs a terminal.
 pub const CLAUDE_SIGN_IN: &str = "claude auth login";
@@ -1292,10 +1066,7 @@ impl Agents {
         let plan = found.and_then(|found| found.plan.as_deref());
         let row = self.sign_in_row(cli);
         let mut shown = shown(cli, self.found(cli), plan, &row);
-        let sign_ins = &self.tasks.sign_ins;
-        if row == Row::SigningIn && sign_ins.running.get(&cli).is_some_and(|run| run.here) {
-            shown.line = CHATGPT_WAITING.into();
-        } else if row == Row::SigningIn && sign_ins.in_a_tab.contains(&cli) {
+        if row == Row::SigningIn && self.tasks.sign_ins.in_a_tab.contains(&cli) {
             shown.line = CLAUDE_WAITING_IN_A_TAB.into();
         }
         shown

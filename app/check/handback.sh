@@ -283,8 +283,16 @@ open_in() {
     expect "^browser: window opened $little\$" "the Little ilo window didn't open"
     window=$(($(grep -c '^browser: window opened ' "$log")))
     send window "$window"
+    if [ "$(uname)" = Darwin ]; then
+      # The window is asked for again once the app has the front, so it has the keyboard.
+      await_active "ilo wasn't the active app to type the Little ilo window's address in"
+      send window "$window"
+    fi
     send key l cmd
     expect '^browser: command bar shown$' "⌘L didn't open the command bar in Little ilo"
+    if [ "$(uname)" = Darwin ] && [ "$active" != 1 ]; then
+      fail "ilo lost the front as the Little ilo window's command bar opened, key $key: $(grep '^browser: app activated ' "$log" | tail -1)"
+    fi
     send insert "$2"
     send key return
     ;;
@@ -309,10 +317,24 @@ close_little() {
 # stopped being the active app (#1930).
 back_from_standin() {
   [ "$standin" = mac ] || return 0
+  # The driver logs the stand-in's coming to the front after the file has its URL, so ilo's own
+  # `active` read before that line is the front before the stand-in took it, and the next case
+  # typed into an app that had just lost it (#4503). Then it quits, and the front goes to Finder
+  # in a check VM, whose line is waited for too, or to ilo, which logs none.
+  seen '^browser: app activated app.ilo.check.handback,' 5 "$started" || true
   for _ in $(seq 100); do
     pgrep -f "$handback_applet/Contents/MacOS/" > /dev/null || break
     sleep 0.1
   done
+  seen '^browser: app activated com.apple.finder,' 3 "$started" || true
+  await_active "ilo didn't become the active app again once the stand-in app had taken the URL and quit, nor from the Dock"
+}
+
+# await_active <what failed>: ilo is the active app, from the Dock (`open`) if need be. Another app
+# can take the front at any moment, such as the system's own question for Local Network Access
+# (#4503): the keys typed then went nowhere, "key none" in the driver's report, so a Little ilo
+# window's command bar took no address and no page opened.
+await_active() {
   for try in 1 2; do
     for _ in $(seq 50); do
       send state
@@ -321,7 +343,7 @@ back_from_standin() {
     done
     [ "$try" = 2 ] || open -a "$app"
   done
-  fail "ilo didn't become the active app again once the stand-in app had taken the URL and quit, nor from the Dock: $(grep '^browser: app activated ' "$log" | tail -1)"
+  fail "$1: $(grep '^browser: app activated ' "$log" | tail -1)"
 }
 
 # by_scheme <context> <case>: the case's page hands back by the scheme, and the run follows it

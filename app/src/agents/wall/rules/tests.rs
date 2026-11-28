@@ -232,7 +232,6 @@ fn shapes() -> Vec<Shape> {
                     port: 49152,
                     ancestors: 3,
                     developer,
-                    sign_in: false,
                 });
             }
         }
@@ -599,33 +598,6 @@ fn the_network_is_the_listener_and_the_sockets_alone() {
     }
 }
 
-/// A sign-in's box adds a server of the program's own on this computer's addresses and nothing
-/// else; a run's box has none, so nothing a run starts takes a connection (#4497).
-#[test]
-fn only_a_sign_ins_box_takes_a_connection_and_only_on_this_computer() {
-    let server = [
-        "(allow network-bind (local ip \"localhost:*\"))",
-        "(allow network-inbound (local ip \"localhost:*\"))",
-    ];
-    for shape in shapes() {
-        let run = text(&shape);
-        let ours = ours(&run);
-        assert!(!ours.contains("network-inbound"));
-        assert!(!(ours.lines()).any(|line| line.contains("network-bind") && line.contains("ip")));
-        let sign_in = text(&Shape {
-            sign_in: true,
-            ..shape
-        });
-        let added: Vec<&str> = (sign_in.lines())
-            .filter(|line| !run.lines().any(|each| each == *line))
-            .collect();
-        assert_eq!(added, server);
-        let lines: Vec<&str> = sign_in.lines().collect();
-        let at = |wanted: &str| lines.iter().position(|line| *line == wanted).unwrap();
-        assert!(at("(deny network*)") < at(server[0]));
-    }
-}
-
 #[test]
 fn the_home_writes_come_after_every_other_write_allow() {
     // A kept run's own folder comes after them, as `a_kept_run_writes_its_own_folder_of_projects`
@@ -683,7 +655,7 @@ fn the_rules_name_each_path_resolved_and_fit_the_launcher() {
         project: None,
         developer: None,
     };
-    let rules = rules(Cli::Codex, 49152, &paths, place.mark(), false).unwrap();
+    let rules = rules(Cli::Codex, 49152, &paths, place.mark()).unwrap();
     let keys: Vec<&str> = rules.params.iter().map(|(key, _)| *key).collect();
     for (at, key) in keys.iter().enumerate() {
         assert!(!keys[..at].contains(key), "{key}");
@@ -791,7 +763,7 @@ fn the_bridge_is_its_own_literal_and_nothing_of_the_bundle_is_a_subpath() {
 }
 
 fn rules_for(paths: &Paths, mark: &Mark) -> io::Result<Rules> {
-    rules(Cli::Codex, 49152, paths, mark, false)
+    rules(Cli::Codex, 49152, paths, mark)
 }
 
 /// The first run of the whole text: the system takes it, and a shell started inside it makes a

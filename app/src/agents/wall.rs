@@ -167,22 +167,19 @@ pub struct WallFor<'a> {
     pub cli_home: &'a Path,
     pub claude_config: Option<&'a Path>,
     /// Whether the run keeps its conversation (kept.rs), which Claude Code files in a folder of
-    /// its home named for the run's folder: the one place in its home it may write but its sign-in.
+    /// its home named for the run's folder and Codex in its home's `sessions`: the one place in
+    /// its home it may write but its sign-in.
     pub keeps: bool,
-    /// Whether it's a sign-in's box (`for_sign_in`).
-    pub sign_in: bool,
 }
 
-/// Where `cli` keeps its own files on this computer, as it reads its variables: its home, and
-/// for Claude Code its `.claude.json`, which `CLAUDE_CONFIG_DIR` moves into its home.
+/// Where `cli` keeps its own files for a run: its home, and for Claude Code its `.claude.json`,
+/// which `CLAUDE_CONFIG_DIR` moves into its home, as it reads its variables. Codex's is ilo's
+/// own, which every start of it is given (codex.rs `home`).
 pub fn cli_home(cli: Cli) -> (PathBuf, Option<PathBuf>) {
     let home = super::clients::home();
     let from = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     match cli {
-        Cli::Codex => (
-            from("CODEX_HOME").map_or(home.join(".codex"), PathBuf::from),
-            None,
-        ),
+        Cli::Codex => (super::codex::home(), None),
         Cli::Claude => match from("CLAUDE_CONFIG_DIR").map(PathBuf::from) {
             Some(dir) => (dir.clone(), Some(dir.join(".claude.json"))),
             None => (home.join(".claude"), Some(home.join(".claude.json"))),
@@ -342,37 +339,6 @@ pub fn without_tools(cli: Cli, program: &Path, folder: &Path) -> Result<Wall, Wa
         cli_home: &cli_home,
         claude_config: claude_config.as_deref(),
         keeps: false,
-        sign_in: false,
-    })
-}
-
-/// What a sign-in's box keeps of its start's environment beside a run's names: the program that
-/// opens the sign-in's page, which `sign_in.rs` names, so the page comes to the browser and not to
-/// anything the box would have to reach (#4497).
-pub const OPENER: &str = "BROWSER";
-
-/// The box for `cli`'s own sign-in (#4497): a box with none of ilo's tools, in `folder` as
-/// `without_tools` has it, that keeps nothing and goes with the folder, whose program may also
-/// take a connection on this computer's own addresses, its sign-in's server (rules.rs), and keeps
-/// the opener it's given. It writes its sign-in in its home, as a run's box lets it, and nothing
-/// else there.
-pub fn for_sign_in(cli: Cli, program: &Path, folder: &Path) -> Result<Wall, WallRefused> {
-    let (cli_home, claude_config) = cli_home(cli);
-    let none = folder.join(NO_TOOLS);
-    put_up(&WallFor {
-        cli,
-        task_dir: folder,
-        config: &none,
-        program,
-        data: folder,
-        home: &super::clients::home(),
-        socket: &none,
-        bridge: None,
-        places: folder,
-        cli_home: &cli_home,
-        claude_config: claude_config.as_deref(),
-        keeps: false,
-        sign_in: true,
     })
 }
 
@@ -422,11 +388,14 @@ fn build(task: &WallFor) -> Result<Wall, WallRefused> {
             .ok_or_else(|| failed(NO_BRIDGE))?,
         None => task.task_dir.join(NO_TOOLS),
     };
-    // The folder its assistant files a kept conversation in, by the run's folder as the program
-    // sees it, resolved: its home's `projects/<name>` (kept.rs).
-    let project = match task.keeps {
-        false => None,
-        true => {
+    // The folder its assistant files a kept conversation in, resolved: Claude Code's home's
+    // `projects/<name>`, by the run's folder as the program sees it (kept.rs), and Codex's home's
+    // `sessions`, which it files each thread in by its day. Codex's home is ilo's, and its other
+    // threads there are tasks' of this profile's.
+    let project = match (task.keeps, task.cli) {
+        (false, _) => None,
+        (true, Cli::Codex) => Some(resolve(&cli_home.join(rules::SESSIONS_NAME))?),
+        (true, Cli::Claude) => {
             let dir = resolve(task.task_dir)?;
             let name = super::kept::project_name(&dir).ok_or_else(|| failed(NO_PROJECT))?;
             Some(resolve(&cli_home.join(rules::PROJECTS_NAME))?.join(name))
@@ -453,22 +422,13 @@ fn build(task: &WallFor) -> Result<Wall, WallRefused> {
             project: project.as_deref(),
             developer: developer.as_deref(),
         };
-        let rules = rules::rules(
-            task.cli,
-            listener.port(),
-            &paths,
-            place.mark(),
-            task.sign_in,
-        )
-        .map_err(|why| match why.to_string() == rules::TOO_DEEP {
-            true => failed(rules::TOO_DEEP),
-            false => failed(NOT_RESOLVED),
-        })?;
-        let mut kept = super::runner::kept(task.cli);
-        if task.sign_in {
-            kept.push(OPENER);
-        }
-        let wall = Wall::inside(&rules, &kept)?.starting(program.clone());
+        let rules = rules::rules(task.cli, listener.port(), &paths, place.mark()).map_err(
+            |why| match why.to_string() == rules::TOO_DEEP {
+                true => failed(rules::TOO_DEEP),
+                false => failed(NOT_RESOLVED),
+            },
+        )?;
+        let wall = Wall::inside(&rules, &super::runner::kept(task.cli))?.starting(program.clone());
         Ok((wall, listener))
     })();
     match walled {
