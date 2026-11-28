@@ -70,10 +70,7 @@ impl Cli {
 
     /// What an assistant's row calls it: the one the user signs in to, its maker's plan.
     pub fn account_name(self) -> &'static str {
-        match self {
-            Cli::Claude => "Claude",
-            Cli::Codex => "ChatGPT",
-        }
+        self.caps().provider
     }
 
     /// Its glyph, the same in Settings › Agents and ⌘T's ask: a terminal, as each is a CLI.

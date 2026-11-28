@@ -353,6 +353,12 @@ fn claudes_sign_in_from_its_box_comes_back_through_a_private_tab_that_keeps_noth
         [(CLAUDE_PAGE.to_string(), tab)]
     );
     assert!(quiet(tab));
+    // Its tab is titled for its provider, whatever the page calls itself (SI3).
+    assert_eq!(*browser.sign_in_titles.borrow(), ["Sign in to Claude"]);
+    assert_eq!(
+        sign_in::quiet_title(tab).as_deref(),
+        Some("Sign in to Claude")
+    );
     assert_eq!(line(cx), sign_in::CHATGPT_WAITING);
     // The page sends the browser back to the program with the code: the tab commits it.
     let host = Rc::new(Recorder::default());
@@ -389,11 +395,21 @@ fn claudes_sign_in_from_its_box_comes_back_through_a_private_tab_that_keeps_noth
         })
     });
     // Its program says it's done, and something else saves the settings after.
+    configs.looked.lock().unwrap()[0].1.ready = Ready::SignedIn;
     hear(&configs, 0, Heard::Ended(Ended::Done), cx);
     agents.update(cx, |agents, cx| {
         agents.set_default_task_agent(Cli::Claude, cx)
     });
     cx.run_until_parked();
+    // Signed in from its box, for woven alone (SI1); the ask before Sign Out says so (SI2).
+    assert_eq!(line(cx), sign_in::for_woven_only());
+    assert_eq!(
+        sign_in::signs_woven_out(Cli::Claude),
+        format!(
+            "This signs {} out of Claude. Your Claude account and other apps stay signed in.",
+            crate::product::PRODUCT
+        )
+    );
     let lines = crate::heard::take();
     assert!(
         lines

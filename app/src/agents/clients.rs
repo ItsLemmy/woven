@@ -138,6 +138,10 @@ pub trait Clients: Send + Sync {
     fn look_for_task_cli(&self, cli: super::runner::Cli) -> super::ready::Found {
         super::ready::look(cli)
     }
+    /// Whether `cli`'s sign-in is woven's own, from a box of its own (#4497).
+    fn signs_in_boxed(&self, cli: super::runner::Cli) -> bool {
+        cli.signs_in_boxed()
+    }
     /// Starts `cli`'s own sign-in, as `found` runs it, which tells `heard` what it hears. No
     /// default, so no test's stand-in can fall through to this computer's CLIs (#4100).
     fn start_sign_in(

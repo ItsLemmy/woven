@@ -258,10 +258,13 @@ fn a_test_cant_start_a_program_outside_its_folder() {
 
 #[test]
 fn a_tab_is_quiet_while_it_shows_a_sign_in() {
-    set_quiet(77_001, true);
+    set_quiet(77_001, Some(sign_in_title(Cli::Claude)));
     assert!(quiet(77_001) && !quiet(77_002));
-    set_quiet(77_001, false);
+    assert_eq!(quiet_title(77_001).as_deref(), Some("Sign in to Claude"));
+    assert_eq!(quiet_title(77_002), None);
+    set_quiet(77_001, None);
     assert!(!quiet(77_001));
+    assert_eq!(quiet_title(77_001), None);
 }
 
 /// Claude Code's sign-in, as a stand-in script in the test's own folder says it ends.

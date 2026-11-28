@@ -69,6 +69,8 @@ struct Made {
     /// The sign-in pages opened, each with its tab, and the tabs and windows closed; and whether
     /// none can open.
     sign_in_pages: RefCell<Vec<(String, u64)>>,
+    /// The title each sign-in page's tab was given.
+    sign_in_titles: RefCell<Vec<String>>,
     sign_in_closed: RefCell<Vec<(u64, u64)>>,
     no_sign_in_page: std::cell::Cell<bool>,
     /// The user's Spaces outside the profile the others are in, "Default", each with the name of
@@ -474,13 +476,14 @@ impl Browser for Made {
 
     /// Each page in a tab of its own, 700 on across the tests, which share which tabs are quiet, in
     /// a window numbered as the tab less 600.
-    fn open_sign_in(&self, url: &str, _: &mut App) -> Option<(u64, u64)> {
+    fn open_sign_in(&self, url: &str, title: &str, _: &mut App) -> Option<(u64, u64)> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(700);
         if self.no_sign_in_page.get() {
             return None;
         }
         let tab = NEXT.fetch_add(1, Ordering::SeqCst);
         self.sign_in_pages.borrow_mut().push((url.into(), tab));
+        self.sign_in_titles.borrow_mut().push(title.into());
         Some((tab, tab - 600))
     }
 
@@ -680,6 +683,10 @@ impl Clients for Configs {
     }
 
     /// The tests never start a CLI of this computer's: the test says what each sign-in hears.
+    fn signs_in_boxed(&self, cli: crate::agents::runner::Cli) -> bool {
+        cli == crate::agents::runner::Cli::Claude && *self.sign_ins_boxed.lock().unwrap()
+    }
+
     fn start_sign_in(
         &self,
         cli: crate::agents::runner::Cli,
@@ -11724,6 +11731,7 @@ mod tasks {
             id: "heron",
             maker: "Heron Labs",
             assistant: "Heron",
+            provider: "Heron Plus",
             mark,
             efforts: &["brisk", "thorough"],
         };

@@ -350,7 +350,7 @@ pub trait Browser {
     /// Opens a task CLI's sign-in page `url` in a tab of a new private window, of the profile of
     /// the user's window in front, which keeps nothing of it, and shows it: the tab and the
     /// window, or None if it couldn't (#4100). The user's alone: no agent opens one.
-    fn open_sign_in(&self, url: &str, cx: &mut App) -> Option<(u64, u64)>;
+    fn open_sign_in(&self, url: &str, title: &str, cx: &mut App) -> Option<(u64, u64)>;
     /// Closes the sign-in's `tab` in `window`, and the window with it if the tab is all it has.
     fn close_sign_in(&self, tab: u64, window: u64, cx: &mut App);
 }

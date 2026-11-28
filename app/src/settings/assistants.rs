@@ -242,16 +242,14 @@ impl Settings {
     ) {
         let name = cli.assistant();
         let message = format!("Sign out of {name}?");
-        let mut detail = format!(
-            "This signs {name} out everywhere you use it, not just in {}.",
-            env!("PRODUCT_NAME")
-        );
-        // Where a sign-in from its box is kept, and that this takes it away (#4497).
-        if let Some(file) = cli.kept_in() {
-            use browser::agents::sign_in::{KEPT_IN, SIGN_OUT_REMOVES};
-            let kept = KEPT_IN.replace("{file}", &file);
-            detail = format!("{detail} {kept} {SIGN_OUT_REMOVES}");
-        }
+        // A sign-in from its box is woven's alone (SI2, #4497).
+        let detail = match agents.read(cx).signs_in_boxed(cli) {
+            true => browser::agents::sign_in::signs_woven_out(cli),
+            false => format!(
+                "This signs {name} out everywhere you use it, not just in {}.",
+                env!("PRODUCT_NAME")
+            ),
+        };
         let agents = agents.clone();
         let sign_out = move |cx: &mut App| {
             log!("browser: assistant sign-out {}", cli.id());

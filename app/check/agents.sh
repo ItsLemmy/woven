@@ -1205,8 +1205,15 @@ PY
   expect '^browser: menu shown Sign Out…$' "claude's ⋯ didn't offer Sign Out…"
   expect '^browser: alert shown Sign out of ' "Sign Out… didn't ask first"
   expect '^browser: modal shown Sign out of ' "Sign Out…'s ask didn't take the keyboard"
-  grep '^browser: modal shown Sign out of ' "$log" | tail -1 | grep -qF '~/.claude/.credentials.json' ||
-    fail "Sign Out's ask doesn't say where claude's sign-in is kept: $(grep '^browser: modal shown ' "$log" | tail -1)"
+  # The ask says the sign-in is woven's alone (SI2), and names no file.
+  asked=$(grep '^browser: modal shown Sign out of ' "$log" | tail -1)
+  case $asked in
+    *' out of Claude. Your Claude account and other apps stay signed in.'*) ;;
+    *) fail "Sign Out's ask doesn't say claude's sign-in from its box is woven's alone: $asked" ;;
+  esac
+  case $asked in
+    *.credentials.json* | *'~/'*) fail "Sign Out's ask names a file: $asked" ;;
+  esac
   # Not send: the alert runs its own loop until it closes.
   post choose "Sign Out"
   until_logged 'browser: task agent claude sign-out ended' 300 || fail "Sign Out didn't sign claude out"
