@@ -13,7 +13,7 @@ use gpui::{
 use super::Fold;
 
 use crate::agents::Status;
-use crate::agents::task::ilo::{HelpersLimit, IloButton, IloKind, IloLine, LeftOut, Reach};
+use crate::agents::task::ilo::{HelpersLimit, IloButton, IloKind, IloLine, LeftOut, NotGiven};
 use crate::agents::task::{
     Card, Conversation, Dot, Line, Live, Opens, Trace, TraceItem, TraceStep, Word,
 };
@@ -1985,104 +1985,39 @@ fn the_focus_keys_press_hand_back_only_once_it_has_stood(cx: &mut TestAppContext
     assert_eq!(pressed(&host), ["task task-1 PagesBack"]);
 }
 
-/// The lines of a wall ilo couldn't put up around a task's files, and of a run it couldn't end
-/// whole (#4101), each whole: what ilo did, then why, with the folder's or the file's name quoted
-/// as the user's own and nothing else of the line drawn as a name.
+/// The lines of what a task started without, and of what ilo ended that a run left running
+/// (#4101), each whole: what ilo did, then why, with the folder's or the file's name quoted as the
+/// user's own and nothing else of the line drawn as a name.
 #[gpui::test]
-fn a_wall_that_wasnt_put_up_says_what_ilo_did_and_why(_: &mut TestAppContext) {
+fn a_line_of_what_a_task_went_without_says_what_ilo_did_and_why(_: &mut TestAppContext) {
     use super::words::{head, tail, with_name};
     let said = |kind: &IloKind| {
         let (own, name) = head(kind, "Claude");
         let own = format!("{PRODUCT} {own}");
         let Some(name) = name else {
-            assert_eq!(tail(kind, "Claude"), None);
+            assert_eq!(tail(kind), None);
             return (own, String::new());
         };
         let (mut said, at) = with_name(kind, &own, &name);
         let quoted = said[at].to_string();
-        said.extend(tail(kind, "Claude"));
+        said.extend(tail(kind));
         (said, quoted)
     };
-    let without = |left| IloKind::StartedWithout { left };
-    let stopped = |left| IloKind::NotRestarted { left };
-    let left = |reach| IloKind::LeftRunning { reach };
     let cases = [
         (
-            without(LeftOut::Folder("Trip".into())),
-            "{p} started this thread without \u{201c}Trip\u{201d}: {p} couldn't limit Claude to \
-             that folder",
-            "\u{201c}Trip\u{201d}",
-        ),
-        (
-            without(LeftOut::File("seats.pdf".into())),
-            "{p} started this thread without \u{201c}seats.pdf\u{201d}: {p} couldn't limit Claude \
-             to that file",
-            "\u{201c}seats.pdf\u{201d}",
-        ),
-        (
-            without(LeftOut::Files(3)),
-            "{p} started this thread without your 3 files: {p} couldn't limit Claude to them",
-            "",
-        ),
-        (
-            IloKind::KeptAt {
-                at: Tier::Work,
-                refused: Tier::Full,
+            IloKind::StartedWithout {
                 folder: "Trip".into(),
+                why: NotGiven::Gone,
             },
-            "{p} kept this thread at Work on pages: {p} couldn't limit Claude to \
-             \u{201c}Trip\u{201d} at Full access",
+            "{p} started this thread without \u{201c}Trip\u{201d}: {p} couldn't find it",
             "\u{201c}Trip\u{201d}",
         ),
         (
-            IloKind::SetBack {
-                at: Tier::Work,
-                refused: Tier::Full,
+            IloKind::StartedWithout {
                 folder: "Trip".into(),
+                why: NotGiven::Never,
             },
-            "{p} set this thread back to Work on pages: {p} couldn't limit Claude to \
-             \u{201c}Trip\u{201d} at Full access",
-            "\u{201c}Trip\u{201d}",
-        ),
-        (
-            stopped(LeftOut::Folder("Trip".into())),
-            "{p} stopped this thread: {p} couldn't restart Claude without \u{201c}Trip\u{201d}",
-            "\u{201c}Trip\u{201d}",
-        ),
-        (
-            stopped(LeftOut::File("seats.pdf".into())),
-            "{p} stopped this thread: {p} couldn't restart Claude without \
-             \u{201c}seats.pdf\u{201d}",
-            "\u{201c}seats.pdf\u{201d}",
-        ),
-        (
-            stopped(LeftOut::Files(3)),
-            "{p} stopped this thread: {p} couldn't restart Claude without your 3 files",
-            "",
-        ),
-        (
-            IloKind::NotRaised {
-                refused: Tier::Full,
-            },
-            "{p} stopped this thread: {p} couldn't restart Claude at Full access",
-            "",
-        ),
-        (
-            left(Reach::Folder("Trip".into())),
-            "{p} couldn't end everything Claude started: what's left can still reach \
-             \u{201c}Trip\u{201d}. Restarting this computer ends it.",
-            "\u{201c}Trip\u{201d}",
-        ),
-        (
-            left(Reach::Files),
-            "{p} couldn't end everything Claude started: what's left can still reach this \
-             thread's files. Restarting this computer ends it.",
-            "",
-        ),
-        (
-            left(Reach::Both("Trip".into())),
-            "{p} couldn't end everything Claude started: what's left can still reach \
-             \u{201c}Trip\u{201d} and this thread's files. Restarting this computer ends it.",
+            "{p} started this thread without \u{201c}Trip\u{201d}: {p} keeps it from threads",
             "\u{201c}Trip\u{201d}",
         ),
         (
@@ -2182,35 +2117,12 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
         IloKind::YouStopped { pages: 0 },
         IloKind::YouStopped { pages: 2 },
         IloKind::StartedWithout {
-            left: LeftOut::Folder("Trip".into()),
+            folder: "Trip".into(),
+            why: NotGiven::Gone,
         },
         IloKind::StartedWithout {
-            left: LeftOut::Files(3),
-        },
-        IloKind::KeptAt {
-            at: Tier::Work,
-            refused: Tier::Full,
             folder: "Trip".into(),
-        },
-        IloKind::SetBack {
-            at: Tier::Work,
-            refused: Tier::Full,
-            folder: "Trip".into(),
-        },
-        IloKind::NotRestarted {
-            left: LeftOut::Folder("Trip".into()),
-        },
-        IloKind::NotRestarted {
-            left: LeftOut::Files(3),
-        },
-        IloKind::NotRaised {
-            refused: Tier::Full,
-        },
-        IloKind::LeftRunning {
-            reach: Reach::Folder("Trip".into()),
-        },
-        IloKind::LeftRunning {
-            reach: Reach::Files,
+            why: NotGiven::Never,
         },
         IloKind::EndedLeft,
         IloKind::Revoked {
@@ -2260,11 +2172,6 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             | IloKind::TierChanged { .. }
             | IloKind::YouStopped { .. }
             | IloKind::StartedWithout { .. }
-            | IloKind::KeptAt { .. }
-            | IloKind::SetBack { .. }
-            | IloKind::NotRestarted { .. }
-            | IloKind::NotRaised { .. }
-            | IloKind::LeftRunning { .. }
             | IloKind::EndedLeft
             | IloKind::Revoked { .. }
             | IloKind::FolderGone { .. }
@@ -3089,7 +2996,7 @@ fn a_model_that_cant_change_opens_nothing(cx: &mut TestAppContext) {
     shell.update(cx, |shell, cx| {
         let talk = Conversation {
             model: Some((
-                "icons/terminal.svg",
+                Some(crate::agents::runner::Cli::Claude.caps().mark),
                 "Claude Code \u{b7} Opus".into(),
                 "Opus".into(),
                 false,
@@ -3770,53 +3677,6 @@ fn the_folder_a_task_holds_is_under_its_reply_field_with_revoke(cx: &mut TestApp
 fn a_task_without_a_folder_has_no_folder_chip(cx: &mut TestAppContext) {
     let (drawn, _, _) = folder_chip_with(conversation(0), cx);
     assert!(drawn.is_none(), "a folder chip for a task that holds none");
-}
-
-/// A conversation that closes leaves its card in Latest tasks the picture its page's tile ended
-/// on, from memory, and lets the rest go; the card has none while the rail holds it, and none
-/// once it pictures another page, or is gone.
-#[gpui::test]
-fn a_closed_conversation_leaves_its_card_the_picture_its_tile_ended_on(cx: &mut TestAppContext) {
-    let card = Card {
-        last_tab: Some(30),
-        pages: vec![30],
-        ..card()
-    };
-    let (shell, _, cx) = shown_with(card.clone(), cx);
-    shell.update(cx, |shell, cx| {
-        shell.set_conversation(Some(conversation(1)), cx)
-    });
-    let plate = |shell: &Entity<Shell>, card: &Card, cx: &mut VisualTestContext| {
-        shell.read_with(cx, |shell, _| shell.plate_of(card).map(|p| p.size()))
-    };
-    assert_eq!(plate(&shell, &card, cx), None, "a plate before any picture");
-    let request = picture_request(&shell, 30, cx);
-    let picture = PagePicture::from_bgra(vec![255; 4 * 4], 2, 2);
-    shell.update(cx, |shell, cx| shell.page_pictured(request, picture, cx));
-    assert_eq!(
-        plate(&shell, &card, cx),
-        None,
-        "the rail holds it, not the card"
-    );
-
-    shell.update(cx, |shell, cx| shell.close_task(cx));
-    assert_eq!(
-        plate(&shell, &card, cx),
-        Some((2., 2.)),
-        "the card has no picture"
-    );
-
-    // The task goes on to another page: its card no longer pictures this one.
-    let on = Card {
-        last_tab: Some(31),
-        pages: vec![30, 31],
-        ..card.clone()
-    };
-    shell.update(cx, |shell, cx| shell.set_task_cards(vec![on.clone()], cx));
-    assert_eq!(plate(&shell, &card, cx), None);
-    assert_eq!(plate(&shell, &on, cx), None, "another page's picture");
-    let held = shell.read_with(cx, |shell, _| shell.card_plates.len());
-    assert_eq!(held, 0, "a picture no card shows is still held");
 }
 
 /// While a stretch works, the page the assistant is on stands open with its steps and a page it
@@ -5008,28 +4868,6 @@ fn the_panels_speaker_is_there_while_the_page_plays_or_is_muted(cx: &mut TestApp
     assert!(speaker(cx).is_some(), "a muted page has no speaker");
 }
 
-/// After a quit, a kept card's plate in Latest tasks shows the picture its card read back; a card
-/// with none has no plate.
-#[gpui::test]
-fn a_kept_cards_plate_shows_the_picture_it_read_back(cx: &mut TestAppContext) {
-    let pixels = image::RgbaImage::from_pixel(3, 2, image::Rgba([40, 80, 120, 255]));
-    let image = std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)]));
-    let plate = crate::agents::kept::cards::Plate {
-        image,
-        size: (3, 2),
-    };
-    let kept = Card {
-        kept_picture: Some(plate),
-        ..card()
-    };
-    let (shell, _, cx) = shown_with(kept.clone(), cx);
-    let size = |card: &Card, cx: &mut VisualTestContext| {
-        shell.read_with(cx, |shell, _| shell.plate_of(card).map(|p| p.size()))
-    };
-    assert_eq!(size(&kept, cx), Some((3., 2.)));
-    assert_eq!(size(&card(), cx), None, "a plate with no picture");
-}
-
 /// A kept card's picture that came back goes to the pass that frees pictures from the window's
 /// atlas once no card holds it: when its task is replied to and runs again, or when the card is
 /// removed. Every window is given the cards, so every window that drew it lets it go.
@@ -5453,7 +5291,7 @@ fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) 
                     stoppable,
                     tier,
                     model: Some((
-                        "icons/terminal.svg",
+                        Some(crate::agents::runner::Cli::Claude.caps().mark),
                         said.clone().into(),
                         word.clone().into(),
                         true,
@@ -5550,7 +5388,7 @@ fn the_panels_model_trigger_draws_the_models_own_word(cx: &mut TestAppContext) {
     use crate::tokens::shell::conversation::panel::COMPOSER_LEVEL_X;
     let talk = Conversation {
         model: Some((
-            "icons/terminal.svg",
+            Some(crate::agents::runner::Cli::Claude.caps().mark),
             "Claude \u{b7} Sonnet".into(),
             "Sonnet".into(),
             false,
@@ -5612,6 +5450,7 @@ fn the_panels_row_cuts_the_model_only_where_it_hasnt_room(cx: &mut TestAppContex
                 .child(choices::row(choices::Row {
                     form: super::Composer::of(true).row,
                     inks: choices::Inks {
+                        light: false,
                         text: ink,
                         dim: ink,
                         plate: ink,

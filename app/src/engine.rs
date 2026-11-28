@@ -2385,8 +2385,10 @@ impl Browser for Engine {
         }
     }
 
-    fn shape_first_run(&self, width: f32, height: f32, radius: f32) {
-        unsafe { platform::host_set_first_run_frame(width.into(), height.into(), radius.into()) }
+    fn shape_first_run(&self, width: f32, height: f32, radius: f32, frame: u64) {
+        unsafe {
+            platform::host_set_first_run_frame(width.into(), height.into(), radius.into(), frame)
+        }
     }
 
     // The Mac's host grows first run's window where it can (host_grow_first_run); no other does
@@ -2394,7 +2396,9 @@ impl Browser for Engine {
     fn grows_first_run(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
-            unsafe { platform::host_grow_first_run() }
+            // The bar's overlay comes in with the window's content.
+            let reveal = browser::tokens::shell::onboarding::exit::REVEAL;
+            unsafe { platform::host_grow_first_run(reveal.into()) }
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -2402,25 +2406,18 @@ impl Browser for Engine {
         }
     }
 
-    fn reveal_first_run(&self, window: f32, glass: f32) {
-        #[cfg(target_os = "macos")]
-        unsafe {
-            platform::host_set_first_run_reveal(window.into(), glass.into())
-        };
-        #[cfg(not(target_os = "macos"))]
-        let _ = (window, glass);
-    }
-
-    fn end_first_run(&self, window: gpui::AnyWindowHandle, cx: &mut App) {
+    fn end_first_run(&self, window: Option<gpui::AnyWindowHandle>, cx: &mut App) {
         // The browser window first, then first run's off on the same turn, as the launch window
         // gives way: taken off first, it would still be leaving behind the browser window, and
         // show through its material. Where a grow put it under first run's already, the host only
         // gives it the keyboard.
         show_window_held_for_first_run(cx);
         unsafe { platform::host_close_first_run() };
-        window
-            .update(cx, |_, window, _| window.remove_window())
-            .ok();
+        if let Some(window) = window {
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+        }
     }
 
     fn new_private_window(&self, cx: &mut App) {

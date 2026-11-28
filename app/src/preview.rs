@@ -287,6 +287,8 @@ fn opening_tab(shell: &Shell) -> u64 {
 
 impl Fake {
     fn report_archive(&self, cx: &mut App) {
+        // Each closed in the first Space, so an empty window of its profile lists the latest.
+        let space = self.spaces.borrow().first().map_or(0, |space| space.0);
         let archive = self
             .archive
             .borrow()
@@ -298,6 +300,7 @@ impl Fake {
                 archived,
                 // Every fourth, so the archive's filter shows (Little ilo).
                 little: id % 4 == 0,
+                space,
             })
             .collect();
         self.later(cx, move |shell, cx| shell.set_archive(archive, cx));
@@ -2012,6 +2015,7 @@ impl Browser for Fake {
                 area,
                 look,
                 chosen,
+                reorder: None,
             },
             cx,
         );
@@ -2226,15 +2230,10 @@ impl command_bar::Host for PreviewBar {
 
     fn asking(&self, _: bool, _: &mut App) {}
 
-    fn task_page(&self, _: &App) -> Option<(SharedString, SharedString)> {
-        None
-    }
-
     fn run_task(
         &self,
         _: &str,
         _: &str,
-        _: Option<(SharedString, SharedString)>,
         _: browser::agents::tier::Tier,
         _: Option<String>,
         _: Option<&'static str>,
@@ -2956,7 +2955,7 @@ fn main() {
                     // in a Space with no tabs and no favorites, as a new user's after the onboarding.
                     // PREVIEW_WELCOME=1 shows no page with the first run's welcome, and
                     // PREVIEW_ONBOARDING=1, =light or =dark the onboarding over it first, and
-                    // PREVIEW_ONBOARDING_STEP=<a step's number, 1 to 7 or 3b> opens it at that
+                    // PREVIEW_ONBOARDING_STEP=<a step's number, 1 to 6 or 3b> opens it at that
                     // step.
                     let onboarding_step = states::var("PREVIEW_ONBOARDING_STEP").ok();
                     let onboarding = states::var("PREVIEW_ONBOARDING")
@@ -3327,7 +3326,7 @@ fn main() {
                             shell.onboarding_show_assistants(rows, cx);
                         }
                         // PREVIEW_ONBOARDING_PICK=<n> picks the nth palette at the Space step.
-                        let pick = std::env::var("PREVIEW_ONBOARDING_PICK").ok();
+                        let pick = states::var("PREVIEW_ONBOARDING_PICK").ok();
                         if let Some(index) = pick.and_then(|pick| pick.parse().ok()) {
                             shell.onboarding_pick_palette(index, cx);
                         }
@@ -3883,13 +3882,14 @@ fn preview_page_menu(
     .detach();
 }
 
-/// A CLI's Model menu as Settings › Agents opens it with Default chosen, its models as the CLI's
-/// recorded answer lists them, in the light or dark Settings.
-fn preview_model_menu(bounds: Bounds<Pixels>, cli: &str, cx: &mut App) {
+/// A CLI's Model menu as Settings › Agents opens it with its default checked, its models as the
+/// CLI's recorded answer lists them, in the light or dark Settings.
+/// The models the provider `id` lists in the answers recorded from its program, Claude's for any
+/// other id.
+fn recorded_models(id: &str) -> browser::agents::ready::Models {
     use browser::agents::ready::{claude_listed, codex_listed};
-    let (cli, chosen) = cli.split_once(',').unwrap_or((cli, ""));
     let answer = |text: &str| serde_json::from_str(text).unwrap_or_default();
-    let models = match cli {
+    match id {
         "codex" => Some(codex_listed(&answer(include_str!(
             "agents/runner/answers/codex-0.167.1-model-list.json"
         )))),
@@ -3897,11 +3897,15 @@ fn preview_model_menu(bounds: Bounds<Pixels>, cli: &str, cx: &mut App) {
             "agents/runner/answers/claude-2.1.322-initialize.json"
         ))),
     }
-    .unwrap_or_default();
-    let first = (browser::agents::runner::Cli::from_id(cli))
-        .map_or_else(String::new, browser::agents::task::model_default);
-    let (_, items) =
-        browser::agents::task::model_menu(chosen, &first, models.default.as_deref(), models.listed);
+    .unwrap_or_default()
+}
+
+fn preview_model_menu(bounds: Bounds<Pixels>, cli: &str, cx: &mut App) {
+    let (cli, chosen) = cli.split_once(',').unwrap_or((cli, ""));
+    let models = recorded_models(cli);
+    let caps =
+        browser::agents::provider::caps(cli).unwrap_or(&browser::agents::provider::PROVIDERS[0]);
+    let (_, items) = browser::agents::task::model_rows(chosen, caps, &models, 0);
     let light = preview_tone() == Some(Tone::Light);
     if menu::open_at(Rc::new(PreviewMenu), bounds, cx).is_none() {
         return;
@@ -3917,6 +3921,7 @@ fn preview_model_menu(bounds: Bounds<Pixels>, cli: &str, cx: &mut App) {
                 area: Bounds::new(point(px(0.), px(0.)), bounds.size),
                 look: menu::Look::plain(light),
                 chosen: menu::picked(|_, _| {}),
+                reorder: None,
             };
             menu::show(request, cx);
         });
@@ -3973,6 +3978,7 @@ fn preview_composer_model_menu(bounds: Bounds<Pixels>, keys: &str, cx: &mut App)
                 area: Bounds::new(point(px(0.), px(0.)), bounds.size),
                 look: menu::Look::plain(light),
                 chosen: menu::picked(|_, _| {}),
+                reorder: None,
             };
             menu::show(request, cx);
         });
