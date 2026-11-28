@@ -78,6 +78,36 @@ fn a_hand_off_the_launcher_would_refuse_is_never_written() {
     assert_eq!(handoff(&open, &names), None);
 }
 
+/// A program found by a link starts in its box by the path the box's rules were checked against,
+/// the link's target, never the link: the rules name no link, and inside the box the system won't
+/// read one to start what it points to (#4494). Its own name is that path too.
+#[cfg(unix)]
+#[test]
+fn a_program_found_by_a_link_starts_as_the_program_its_rules_name() {
+    let folder = std::env::temp_dir().join(format!("ilo-wall-found-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    for name in ["inside", "outside"] {
+        std::fs::create_dir_all(folder.join(name)).unwrap();
+    }
+    let folder = folder.canonicalize().unwrap();
+    let (real, link) = (folder.join("inside/claude"), folder.join("outside/claude"));
+    std::fs::write(&real, "").unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let launcher = Launcher {
+        program: PathBuf::from("/the/launcher"),
+        handoff: Vec::new(),
+    };
+    let wall = Wall {
+        launcher: Some(launcher),
+        ..Wall::for_test(None)
+    }
+    .starting(std::fs::canonicalize(&link).unwrap());
+    let command = wall.command(&link);
+    assert_eq!(command.get_program(), "/the/launcher");
+    assert_eq!(command.get_args().collect::<Vec<_>>(), [real.as_os_str()]);
+    _ = std::fs::remove_dir_all(&folder);
+}
+
 #[cfg(target_os = "macos")]
 mod walled {
     use std::io::{BufRead, BufReader, Write};
@@ -141,6 +171,7 @@ mod walled {
         Wall {
             started: SystemTime::now(),
             launcher: Some(Launcher { program, handoff }),
+            program: None,
             tmp: None,
             place: None,
             listener: None,
@@ -436,6 +467,36 @@ mod walled {
             assert!(!marker.exists());
             let said = format!("{:?}", ran.risen);
             assert!(!said.contains(&folder.text()) && !said.contains("OUT"));
+        }
+    }
+
+    /// Under rules that keep a folder out, a program found by a link there to one inside starts,
+    /// as the box's own program does (#4494); one found by a link inside to one kept out is the
+    /// launcher's no, as it always was. Only the path started changes: the rules are the same.
+    #[test]
+    fn a_program_found_by_a_link_starts_only_where_its_target_is_allowed() {
+        let (inside, outside) = (Folder::new("found-in"), Folder::new("found-out"));
+        let rules = format!(
+            "{OPEN}(deny file-read* (subpath (param \"OUT\")))\
+             (deny process-exec (subpath (param \"OUT\")))"
+        );
+        let ran = "#!/bin/sh\necho ran\n";
+        let (allowed, kept_out) = (inside.script("allowed", ran), outside.script("kept", ran));
+        for (link, target, said) in [
+            (outside.join("allowed"), &allowed, Ok(())),
+            (inside.join("kept"), &kept_out, refused(sentence(115))),
+        ] {
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            let wall = wall(&rules, &[("OUT", &outside.0)], &[])
+                .starting(std::fs::canonicalize(&link).unwrap());
+            let got = run(&wall, &link.display().to_string(), &[]);
+            let out = if said.is_ok() { "ran\n" } else { "" };
+            assert_eq!(
+                (got.risen, got.out.as_str()),
+                (said, out),
+                "{}",
+                link.display()
+            );
         }
     }
 

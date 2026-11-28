@@ -60,6 +60,7 @@ fn card() -> Card {
         ended_at: None,
         asks: false,
         dot: Dot::Done,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Done),
         pages: Vec::new(),
         tier: Default::default(),
@@ -68,12 +69,6 @@ fn card() -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
-        visited: Vec::new(),
-        ended_time: Default::default(),
-        fuller: false,
-        lead: 0,
-        finding: Default::default(),
-        told: Default::default(),
     }
 }
 
