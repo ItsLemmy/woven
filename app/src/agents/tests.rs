@@ -7316,7 +7316,7 @@ mod tasks {
             agents.update(cx, |agents, cx| agents.task_action(&agent, action, cx));
         };
         let run = |cx: &mut TestAppContext| agents.read_with(cx, |agents, _| agents.run_of(&agent));
-        let levels = Cli::Claude.efforts();
+        let levels = Cli::Claude.caps();
         assert_eq!(
             effort(cx),
             Some((levels, None)),
@@ -11787,6 +11787,33 @@ mod tasks {
         assert_eq!(model(&claude, cx), before);
     }
 
+    /// Claude has listed its models, as its answer to initialize names them: Opus its default.
+    fn claude_listed(configs: &Configs, agents: &Entity<Agents>, cx: &mut TestAppContext) {
+        let listed = crate::agents::ready::Models {
+            listed: [
+                ("opus", "Opus 5.5"),
+                ("sonnet", "Sonnet 5.5"),
+                ("haiku", "Haiku 5.5"),
+            ]
+            .map(|(id, name)| (id.to_string(), name.to_string()))
+            .into(),
+            default: Some("Opus 5.5".into()),
+            default_id: Some("opus".into()),
+            ..Default::default()
+        };
+        *configs.looked.lock().unwrap() = vec![(
+            Cli::Claude,
+            Found {
+                ready: Ready::SignedIn,
+                program: Some("/usr/local/bin/claude".into()),
+                models: Some(listed),
+                ..Default::default()
+            },
+        )];
+        agents.update(cx, |agents, cx| agents.look_for_task_agents(cx));
+        cx.run_until_parked();
+    }
+
     /// The Model menu as the user sees it.
     fn model_menu(agents: &Entity<Agents>, cli: Cli, cx: &mut TestAppContext) -> String {
         agents.read_with(cx, |agents, _| {
@@ -11819,10 +11846,11 @@ mod tasks {
             agents.set_threads(true, cx);
             agents.set_task_model(Cli::Claude, "haiku", cx);
         });
-        // Till Claude lists its own, ilo's names for them, with no Default row (Z54b).
+        // Till Claude lists its own, its own default alone, by the assistant's name: never names
+        // ilo keeps for them, and no model set from none.
         assert_eq!(
             model_menu(&agents, Cli::Claude, cx),
-            "Opus, Sonnet, Haiku (checked)"
+            "Claude Code (checked)"
         );
 
         *configs.looked.lock().unwrap() = vec![(Cli::Claude, listing(Some(listed)))];
@@ -11984,6 +12012,7 @@ mod tasks {
             assistant: "Heron",
             mark,
             efforts: &["brisk", "thorough"],
+            effort_default: Some("thorough"),
         };
         let named = |list: &[(&str, &str)]| -> Vec<(String, String)> {
             (list.iter())
@@ -12027,10 +12056,22 @@ mod tasks {
         assert_eq!(crate::menu::described(&items), "Heron (checked)");
         assert_eq!(items[0].spoken.as_deref(), Some("Heron Labs Heron"));
         assert_eq!(model_name(&heron, &Models::default(), ""), "Heron");
-        // Its efforts are its own, as the effort menu lists them.
-        let (levels, items) = crate::command_bar::effort_choices(heron.efforts, None);
-        assert_eq!(levels, [None, Some("brisk"), Some("thorough")]);
-        assert_eq!(items.len(), levels.len());
+        // Its efforts are its own, as the effort menu lists them, with no Default row: its own
+        // level checked before a pick, whose row picks none, and named on the trigger.
+        use crate::command_bar::{effort_choices, effort_words};
+        let (levels, items) = effort_choices(heron.efforts, heron.effort_default, None);
+        assert_eq!(levels, [Some("brisk"), None]);
+        assert_eq!(crate::menu::described(&items), "Brisk, Thorough (checked)");
+        assert_eq!(
+            effort_words(heron.efforts, heron.effort_default, None),
+            "Thorough"
+        );
+        let (_, items) = effort_choices(heron.efforts, heron.effort_default, Some("brisk"));
+        assert_eq!(crate::menu::described(&items), "Brisk (checked), Thorough");
+        assert_eq!(
+            effort_words(heron.efforts, heron.effort_default, Some("brisk")),
+            "Brisk"
+        );
     }
 
     /// The model menu opens at once from the lists last kept, with no look waited on. Its opening
@@ -12102,8 +12143,9 @@ mod tasks {
     fn a_model_is_set_only_from_the_list_its_menu_was_built_from(cx: &mut TestAppContext) {
         let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
         let agents = agents(&browser, &configs, None, cx);
+        agents.update(cx, |agents, cx| agents.set_threads(true, cx));
+        claude_listed(&configs, &agents, cx);
         agents.update(cx, |agents, cx| {
-            agents.set_threads(true, cx);
             agents.set_task_model(Cli::Claude, "sonnet", cx);
             for unlisted in ["Sonnet", "opus --verbose", "claude-sonnet", " sonnet"] {
                 agents.set_task_model(Cli::Claude, unlisted, cx);
@@ -12117,7 +12159,7 @@ mod tasks {
         });
         assert_eq!(
             model_menu(&agents, Cli::Claude, cx),
-            "Opus, Sonnet (checked), Haiku"
+            "Opus 5.5, Sonnet 5.5 (checked), Haiku 5.5"
         );
         // Its default passes no model.
         agents.update(cx, |agents, cx| agents.set_task_model(Cli::Claude, "", cx));
@@ -12170,9 +12212,10 @@ mod tasks {
             model: model.map(str::to_string),
             ..Start::default()
         };
+        agents.update(cx, |agents, cx| agents.set_threads(true, cx));
+        claude_listed(&configs, &agents, cx);
         agents.update(cx, |agents, cx| {
-            agents.set_threads(true, cx);
-            agents.set_task_model(Cli::Claude, "sonnet", cx);
+            agents.set_task_model(Cli::Claude, "sonnet", cx)
         });
         let picked = agents.update(cx, |agents, cx| {
             agents.start_task(Cli::Claude, "Pick", None, 1, start(Some("haiku")), cx)
@@ -12196,13 +12239,13 @@ mod tasks {
                 Some("haiku"),
                 "the pick runs its task"
             );
-            assert_eq!(named(&picked), "Haiku");
+            assert_eq!(named(&picked), "Haiku 5.5");
             assert_eq!(
                 run(&settings).as_deref(),
                 Some("sonnet"),
                 "the next starts on Settings'"
             );
-            assert_eq!(named(&settings), "Sonnet");
+            assert_eq!(named(&settings), "Sonnet 5.5");
             assert_eq!(
                 run(&unknown),
                 None,
@@ -12224,6 +12267,8 @@ mod tasks {
         let path = folder.join("Agents");
         let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
         let agents = agents(&browser, &configs, Some(path.clone()), cx);
+        agents.update(cx, |agents, cx| agents.set_threads(true, cx));
+        claude_listed(&configs, &agents, cx);
         agents.update(cx, |agents, cx| {
             agents.set_default_task_agent(Cli::Codex, cx);
             agents.set_task_model(Cli::Claude, "haiku", cx);

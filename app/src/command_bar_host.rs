@@ -363,8 +363,7 @@ pub(crate) fn task_agents_of(agents: &browser::agents::Agents) -> command_bar::T
         glyph: agent.cli.glyph(),
         model: agents.task_model_name(agent.cli),
         model_id: agents.task_model(agent.cli).to_string(),
-        default_row: browser::agents::task::model_default(agent.cli).into(),
-        default_model: (agents.task_default_model(agent.cli)).map(|name| name.to_string().into()),
+        default_id: agents.task_default_id(agent.cli).map(str::to_string),
         models: agents.task_models(agent.cli),
         resets: agent.resets,
     });

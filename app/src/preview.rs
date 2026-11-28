@@ -2208,8 +2208,7 @@ impl command_bar::Host for PreviewBar {
             glyph: "icons/terminal.svg",
             model: Some("Haiku".into()),
             model_id: "haiku".into(),
-            default_row: "Claude Code's default".into(),
-            default_model: Some("Sonnet".into()),
+            default_id: Some("sonnet".into()),
             models: [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")]
                 .map(|(id, name)| (id.to_string(), name.to_string()))
                 .to_vec(),
@@ -3942,7 +3941,7 @@ fn preview_composer_model_menu(bounds: Bounds<Pixels>, keys: &str, cx: &mut App)
         header: true,
         ..MenuEntry::named(name.to_string(), false)
     };
-    let (_, models) = task::model_menu("", "Default", models.default.as_deref(), models.listed);
+    let (_, models) = task::model_rows("", Cli::Claude.caps(), &models, 0);
     let mut items = vec![
         MenuEntry::search("Search models"),
         heading(browser::settings_rows::assistant_name(Cli::Claude)),

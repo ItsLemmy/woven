@@ -3085,12 +3085,28 @@ fn the_level_trigger_says_the_threads_level_and_opens_the_bars_menu(cx: &mut Tes
 }
 
 /// The thread's composer has ⌘T's effort trigger and menu where its assistant's program takes an
-/// effort: before a pick it says `Effort`, then the level; its menu is ⌘T's own, Default then the
-/// program's levels, the one picked checked; a pick is the user's press on the thread. A program
-/// that takes none has no trigger.
+/// effort: before a pick it reads the level the program runs at when given none, where its
+/// provider says, else `Effort`; then the level picked. Its menu is ⌘T's own, the program's levels
+/// with no Default row, the one picked checked, or before a pick the program's own, whose row
+/// picks none. A pick is the user's press on the thread. A program that takes none has no trigger.
+/// All of it from the provider's Caps: a third one is listed and picked with no change here.
 #[gpui::test]
 fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
+    use crate::agents::provider::Caps;
     type Shown = Rc<RefCell<Option<(Vec<MenuEntry>, crate::text_input::Chosen)>>>;
+    static HERON: Caps = Caps {
+        id: "heron",
+        maker: "Heron Labs",
+        assistant: "Heron",
+        mark: crate::shell::MakerMark {
+            path: "makers/heron.svg",
+            size: 12.0,
+            light: 0x1122_33ff,
+            dark: 0x4455_66ff,
+        },
+        efforts: &["brisk", "thorough"],
+        effort_default: Some("thorough"),
+    };
     let (shell, host, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
     let shown_menu: Shown = Rc::default();
@@ -3100,7 +3116,6 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
             move |items, _, _, _, chosen, _| *into.borrow_mut() = Some((items, chosen)),
         )))
     });
-    let levels = crate::agents::runner::Cli::Claude.efforts();
     let show = |effort, shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext| {
         shell.update(cx, |shell, cx| {
             let talk = Conversation {
@@ -3118,34 +3133,66 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
             .is_none(),
         "a program that takes no effort has a trigger"
     );
-    for picked in [None, Some("high")] {
-        show(Some((levels, picked)), &shell, cx);
+    let rows = |items: &[MenuEntry]| -> Vec<String> {
+        (items.iter())
+            .map(|item| match item.checked {
+                true => format!("✓ {}", item.title),
+                false => item.title.to_string(),
+            })
+            .collect()
+    };
+    // Opens the trigger's menu, and chooses its row `at`, which the thread is told as the user's.
+    let open_and_choose = |at: usize, cx: &mut gpui::VisualTestContext| {
         let trigger = view.read_with(cx, |view, _| view.effort_drawn.get());
-        let trigger = trigger.expect("the effort trigger drawn");
-        cx.simulate_click(trigger.center(), Modifiers::none());
+        cx.simulate_click(
+            trigger.expect("the effort trigger drawn").center(),
+            Modifiers::none(),
+        );
         cx.run_until_parked();
         let (items, chosen) = (shown_menu.borrow_mut().take()).expect("no menu showed");
-        let rows = |items: &[MenuEntry]| -> Vec<(String, bool)> {
-            (items.iter())
-                .map(|item| (item.title.to_string(), item.checked))
-                .collect()
-        };
-        let (_, expected) = crate::command_bar::effort_choices(levels, picked);
-        assert_eq!(rows(&items), rows(&expected), "⌘T's effort menu");
         assert_eq!(
             view.read_with(cx, |view, _| view.menu_open),
             Some("conversation-effort")
         );
         host.take();
-        // The row after Default is the program's first level.
-        cx.update(|window, cx| chosen(crate::menu::Closed::Chose(1), window, cx));
+        cx.update(|window, cx| chosen(crate::menu::Closed::Chose(at), window, cx));
         cx.run_until_parked();
-        assert_eq!(
-            host.take(),
-            vec![format!("task task-1 PickEffort(Some({:?}))", levels[0])],
-            "the pick is the user's press on the thread"
-        );
-    }
+        (rows(&items), host.take())
+    };
+    let said = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, _| view.effort_said().map(String::from))
+    };
+    // Claude Code names no level it runs at when given none: nothing is checked before a pick.
+    let claude = crate::agents::runner::Cli::Claude.caps();
+    show(Some((claude, None)), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some(crate::command_bar::EFFORT_NAME));
+    let (menu, told) = open_and_choose(0, cx);
+    assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "Max"]);
+    assert_eq!(told, ["task task-1 PickEffort(Some(\"low\"))"]);
+    show(Some((claude, Some("high"))), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some("High"));
+    let (menu, _) = open_and_choose(0, cx);
+    assert_eq!(menu, ["Low", "Medium", "✓ High", "Extra high", "Max"]);
+    // A third provider that says its level: checked and named before a pick, and its row goes
+    // on following it.
+    show(Some((&HERON, None)), &shell, cx);
+    assert_eq!(
+        said(cx).as_deref(),
+        Some("Thorough"),
+        "the chip names its level"
+    );
+    let (menu, told) = open_and_choose(1, cx);
+    assert_eq!(menu, ["Brisk", "✓ Thorough"]);
+    assert_eq!(
+        told,
+        ["task task-1 PickEffort(None)"],
+        "its own level is no pick"
+    );
+    show(Some((&HERON, Some("brisk"))), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some("Brisk"));
+    let (menu, told) = open_and_choose(0, cx);
+    assert_eq!(menu, ["✓ Brisk", "Thorough"]);
+    assert_eq!(told, ["task task-1 PickEffort(Some(\"brisk\"))"]);
 }
 
 /// ⇧↩ in a thread's composer starts a line, and ↩ sends the lines as one reply.
@@ -5220,18 +5267,24 @@ fn back_from_a_handed_page_a_conversation_stays_at_its_foot(cx: &mut TestAppCont
         .unwrap_or_else(|miss| panic!("back wide, a new line wasn't followed: {miss}"));
 }
 
-/// The words a thread's model trigger says for each assistant in Cli's own lists, its default
-/// first, then one longer than any of them, as a CLI can list: whole, and the model's own word, a
-/// default's being the model menu's `Default`.
+/// The words a thread's model trigger says for each assistant: its default before it lists any,
+/// by the assistant's own name, then the models Claude lists (its answer to initialize, as
+/// recorded), then one longer than any of them, as a CLI can list: whole, and the model's own word.
 fn models_in_cli_lists() -> Vec<(String, String)> {
     use crate::agents::runner::Cli;
     let mut models = Vec::new();
     for cli in Cli::ALL {
-        let default = crate::agents::task::model_default(cli);
-        models.push((default, crate::command_bar::DEFAULT_ROW.to_string()));
-        for (_, name) in cli.unlisted_models() {
-            models.push((format!("{} \u{b7} {name}", cli.name()), name.to_string()));
-        }
+        let assistant = cli.caps().assistant;
+        models.push((assistant.to_string(), assistant.to_string()));
+    }
+    let answer = serde_json::from_str(include_str!(
+        "../../agents/runner/answers/claude-2.1.322-initialize.json"
+    ))
+    .unwrap();
+    let listed = crate::agents::ready::claude_listed(&answer).expect("Claude's list");
+    for (_, name) in listed.listed {
+        let said = format!("{} \u{b7} {name}", Cli::Claude.name());
+        models.push((said, name));
     }
     let long = "Sonnet 4.5 with a context of a million";
     models.push((format!("Claude \u{b7} {long}"), long.into()));
@@ -5271,8 +5324,7 @@ fn composer_inside(panel: gpui::Bounds<gpui::Pixels>) -> (gpui::Pixels, gpui::Pi
 /// button's right edge is the row's inset inside the composer, at Stop and at Send, at every
 /// level, for every model in Cli's lists. The model trigger draws the model's own word; nothing
 /// of the row is cut but that word, which gives way at its end and is never narrower than its
-/// first word. The level's words are always whole. The one difference the lead named for now
-/// (26 Nov): Work on pages with a default's row stands exactly 1 over, at Stop and at Send.
+/// first word. The level's words are always whole.
 #[gpui::test]
 fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) {
     use crate::tokens::command_bar::{TRIGGER_CHEVRON, TRIGGER_GAP};
@@ -5282,7 +5334,6 @@ fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) 
     };
     let (_, long) = models_in_cli_lists().pop().unwrap();
     let mut cut = false;
-    let (mut fit, mut named) = (0, 0);
     for tier in Tier::ALL {
         for (said, word) in models_in_cli_lists() {
             for stoppable in [true, false] {
@@ -5316,18 +5367,11 @@ fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) 
                     "{case}: the round button"
                 );
                 let (left, right) = composer_inside(panel);
-                let over = tier == Tier::Work && word == crate::command_bar::DEFAULT_ROW;
                 assert_eq!(
                     round.right(),
-                    right - px(COMPOSER_ROW_X) + px(if over { 1. } else { 0. }),
-                    "{case}: the round button's right edge isn't the row's inset inside the composer{}",
-                    if over {
-                        ", 1 over as the lead named"
-                    } else {
-                        ""
-                    }
+                    right - px(COMPOSER_ROW_X),
+                    "{case}: the round button's right edge isn't the row's inset inside the composer"
                 );
-                *if over { &mut named } else { &mut fit } += 1;
                 let start = left + px(COMPOSER_ROW_X);
                 let end = round.left() - px(COMPOSER_ROW_GAP);
                 for (name, item) in [("plus", plus), ("level", level), ("model", model)] {
@@ -5372,12 +5416,6 @@ fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) 
     assert!(
         cut,
         "the longest model's word was never cut, so this tests no cut"
-    );
-    // Each assistant's default at Work on pages, at Stop and at Send: 1 over; every other fits.
-    assert_eq!(
-        (fit, named),
-        (32, 4),
-        "(cases that fit, Work on pages with a default 1 over)"
     );
 }
 
