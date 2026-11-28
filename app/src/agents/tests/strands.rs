@@ -88,7 +88,7 @@ fn a_strands_tools_leave_out_the_threads_own() {
     for own in tools::THE_THREADS_OWN {
         assert!(thread.contains(&own.to_string()), "{own}");
         assert!(!strand.contains(&own.to_string()), "{own}");
-        assert!(!tools::has("task-3-1", own), "{own}");
+        assert!(!tools::has("task-3-1", own, true), "{own}");
     }
     let shared: Vec<&String> = (thread.iter())
         .filter(|tool| !tools::THE_THREADS_OWN.contains(&tool.as_str()))
@@ -465,4 +465,30 @@ fn a_change_of_level_ends_no_strand(cx: &mut TestAppContext) {
     assert_eq!(boxes.borrow().len(), 2);
     assert_eq!(strands(&run, &thread, cx), [id]);
     assert_eq!(run.state(&thread, cx), State::Working);
+}
+
+/// Each strand's line has its time from its start, and it stops as that strand ends while the
+/// other's goes on (screen 4c).
+#[gpui::test]
+fn a_strands_time_runs_from_its_start_and_stops_as_it_ends(cx: &mut TestAppContext) {
+    let run = Run::new("strand-times", cx);
+    let thread = run.start(Cli::Claude, cx);
+    let _first = strand(&run, &thread, "Find the fare", cx);
+    let _second = strand(&run, &thread, "Find the seats", cx);
+    let times = |cx: &mut TestAppContext| -> Vec<(bool, bool)> {
+        (run.talk(&thread, cx).lines.into_iter())
+            .filter_map(|line| match line {
+                Line::Trace(trace) => Some(trace.items),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|item| match item {
+                TraceItem::Helper { began, ended, .. } => Some((began.is_some(), ended.is_some())),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(times(cx), [(true, false), (true, false)]);
+    said(&run, &format!("{thread}-1"), Out::Ended(None), cx);
+    assert_eq!(times(cx), [(true, true), (true, false)]);
 }

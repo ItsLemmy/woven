@@ -782,8 +782,9 @@ PY
   rm -rf "$home" "$agents_file"
   tasks_found="; on Windows the task agents find claude.exe and codex.cmd, then claude.cmd and codex.exe, off the PATH, each signed in, Codex's models listed, a task from ⌘T starts on each and its CLI gets its instructions whole and the first message, and no console window shows"
 fi
-# On the Mac a task's Claude Code runs in its box (#4101): a stand-in claude, a program of its own as
-# Claude Code's installer puts one in ~/.local/bin, started by a task from ⌘T, tries from inside
+# On the Mac a task's Claude Code runs in its box (#4101): a stand-in claude, a program of its own
+# kept in ~/.local/share and linked from ~/.local/bin as Claude Code's installer lays one out, which
+# the box starts by the link's target (#4494), is started by a task from ⌘T and tries from inside
 # what the box is for. Its proxy lets it reach Anthropic's API and nothing else, and it reaches
 # nothing past the proxy, no name lookup, and no file of the user's home but its own folders. The
 # system says the process is sandboxed, and the browser says it rose inside the box.
@@ -792,9 +793,13 @@ if [ -n "$mac" ]; then
   log="$out/agents-box.log"
   step=0
   rm -f "$saved" "$launch_frame"
-  home="$PWD/$out/box-home"
+  # Beside the build, not in this run's folder: the box names every folder above each path it
+  # names, each one of the launcher's 32 parameters, and the runner's checkout is already seven
+  # deep, where an installed browser's is four. In the run's folder it took 33 (#4494).
+  home="$PWD/build/box-home"
   rm -rf "$home"
-  mkdir -p "$home/.claude" "$home/.local/bin" "$home/Documents" "$home/Desktop"
+  versions="$home/.local/share/claude/versions"
+  mkdir -p "$home/.claude" "$home/.local/bin" "$versions" "$home/Documents" "$home/Desktop"
   # In ~/.zprofile, which the login shell a task's look asks reads: finding claude has its own
   # steps above, and this one is the box's.
   echo 'export PATH="$HOME/.local/bin:$PATH"' > "$home/.zprofile"
@@ -931,9 +936,10 @@ int main(int argc, char **argv) {
   return 0;
 }
 EOF
-  cc -O -o "$home/.local/bin/claude" "$out/box-claude.c" \
+  cc -O -o "$versions/2.1.316" "$out/box-claude.c" \
     -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" ||
     fail "cc couldn't build the box's stand-in for claude"
+  ln -s "$versions/2.1.316" "$home/.local/bin/claude"
   printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' '#include <sys/types.h>' \
     'int sandbox_check(pid_t pid, const char *operation, int type, ...);' \
     'int main(int argc, char **argv) { printf("%d\n", sandbox_check((pid_t)atoi(argv[1]), NULL, 0)); return 0; }' \
@@ -1008,7 +1014,7 @@ PY
   quit
   rm -f "$agents_file"
   rm -rf "$home"
-  boxed="; on the Mac a task's claude, a stand-in run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's"
+  boxed="; on the Mac a task's claude, a stand-in linked as the installer links it, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's"
 fi
 if [ "$driven" = 1 ]; then
   echo "ok: $made, the Space button's menu and ⌃1 to ⌃9, as a task's does, refuses an agent the user's tab, ad blocking, passwords, DevTools, a profile's settings and any action agents lack, with why in the activity log, and comes back as no Space of the user's$session_page$connected$commanded$tasks_found$boxed. The user's tab came from the run's own server."

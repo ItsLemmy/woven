@@ -583,10 +583,11 @@ in_library() {
 }
 before=$heard
 press tab
-in_library Media tab
-says "$before" "'Media', 'tab'" "NVDA didn't say the Library's Media section after Tab from History's field"
+# Its sections' column has Downloads first and History next (ba7a55490).
+in_library Downloads tab
+says "$before" "'Downloads', 'tab'" "NVDA didn't say the Library's Downloads section after Tab from History's field"
 press down
-in_library Downloads down
+in_library History down
 press tab shift
 press tab shift
 in_library "Search history" "⇧Tab twice"
@@ -594,8 +595,9 @@ judging=
 press escape
 # An agent's change that ilo refuses (#4086, #4244) asks nothing and takes no keyboard. With its
 # conversation not shown, NVDA is told the task needs the user as its sidebar line says it, once,
-# as it comes. The keyboard shows the conversation, from the ring on the task's header at the
-# sidebar's foot, where Focus Agent Question's key gives ilo's line the keyboard on its first
+# as it comes. ↩ on the ring on the task's row at the sidebar's foot shows the page the change was
+# refused on, over the conversation, and Escape steps back from it to the conversation, where
+# Focus Agent Question's key gives ilo's line the keyboard on its first
 # button, which NVDA says by its label, and Escape gives the keyboard back, pressing nothing.
 await '^browser: agents server on \\\\\.\\pipe\\.*-agents-[0-9a-f]*$' ||
   fail "the saved switch didn't start the agents' server"
@@ -631,11 +633,14 @@ case "$stopped" in
   *"$product stopped this: "*) ;;
   *) fail "the agent's change at Work on pages answered: $stopped" ;;
 esac
+expect '^browser: task [^ ]* NeedsYou told$' \
+  "ilo didn't tell a screen reader the agent's task needs the user as it refused its change"
 says "$at" "Needs you" "NVDA didn't say the agent's task needs the user as ilo refused its change"
 spoken "the agent's change refused"
 arrival=$(tail -n "+$((at + 1))" "$nvda_log" | grep '^Speaking ' | tr '\n' ' ')
 echo "note: NVDA on the agent's change refused: $arrival"
-# The task's header is at the sidebar's foot, which the Library stands in while it's open.
+# The task's card stands at the top of Today, over the tabs opened before it (task_cards/tests.rs
+# reads the ring's order), and the Library stands in the sidebar's place while it's open.
 if [ "$(grep -c '^browser: library shown$' "$log" || true)" -gt "$(grep -c '^browser: library hidden$' "$log" || true)" ]; then
   press l cmd shift
   expect '^browser: library hidden$' "the Library's key didn't put the Library away"
@@ -649,15 +654,20 @@ expect '^browser: sidebar keyed ' "F6 didn't ring a row of the sidebar"
 headers=$(grep -c '^browser: strip keyed header$' "$log" || true)
 at=$(wc -l < "$nvda_log")
 for _ in $(seq 12); do
-  press down
+  press up
   [ "$(grep -c '^browser: strip keyed header$' "$log" || true)" -gt "$headers" ] && break
 done
 [ "$(grep -c '^browser: strip keyed header$' "$log" || true)" -gt "$headers" ] ||
-  fail "↓ from the sidebar's rows never rang the agent's task's header at its foot"
+  fail "↑ from the sidebar's rows never rang the agent's task's header over them: $(grep -e '^browser: sidebar keyed ' -e '^browser: strip keyed ' -e '^browser: task plate ' "$log" | tail -16)"
 on_header=$(tail -n "+$((at + 1))" "$nvda_log" | grep '^Speaking ' | tail -1)
 echo "note: NVDA on the task's header: $on_header"
 press return
-expect '^browser: task session-[0-9]* shown$' "↩ on the task's header didn't show its conversation"
+expect '^browser: task session-[0-9]* shown$' "↩ on the task's row didn't show its conversation"
+expect "^browser: task page $agent_tab watched\$" \
+  "↩ on the waiting task's row didn't show the page its refused change was on"
+press escape
+expect "^browser: task page $agent_tab back\$" \
+  "Escape didn't step back from the refused change's page to its conversation"
 expect '^browser: ilo line [0-9]* Take Over at ' "the refused change's line drew no Take Over"
 at=$(wc -l < "$nvda_log")
 press a ctrl shift

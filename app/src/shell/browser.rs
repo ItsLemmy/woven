@@ -948,6 +948,13 @@ pub trait Browser {
     /// Whether the command bar shows, which stays true through a click outside it until the app
     /// calls `Shell::command_bar_dismissed`, so a click on what opens it can tell it has closed it.
     fn command_bar_open(&self, cx: &App) -> bool;
+    /// Runs `then` once the command bar asked to open draws its first frame, if it hasn't yet: the
+    /// Mac's host draws it in a block it queues on the main thread, behind whatever is queued
+    /// there already (#4490). Whether it waits; a host that draws it as it's asked never does.
+    fn when_bar_drawn(&self, then: Box<dyn FnOnce(&mut App)>, cx: &mut App) -> bool {
+        _ = (then, cx);
+        false
+    }
     /// The tab the core shows in this window now, 0 for none. The shell hears of it only when
     /// the core's report comes, which at launch can be after the user's first keys.
     fn shown_now(&self) -> u64 {
@@ -1129,12 +1136,13 @@ pub trait Browser {
     /// as a window of its own, in front with the keyboard: until first run ends it's the only
     /// window on screen.
     fn show_first_run(&self, _window: gpui::AnyWindowHandle, _cx: &mut App) {}
-    /// Takes first run's `window` off screen and closes it, and puts the browser window it kept
-    /// waiting at launch on screen.
-    fn end_first_run(&self, _window: gpui::AnyWindowHandle, _cx: &mut App) {}
+    /// Takes first run's `window`, if it's still there, off screen and closes it, and puts the
+    /// browser window it kept waiting at launch on screen.
+    fn end_first_run(&self, _window: Option<gpui::AnyWindowHandle>, _cx: &mut App) {}
     /// Keeps the system's glass and shadow round first run's card to its size and corners now,
-    /// as its entry grows it, where the host draws them.
-    fn shape_first_run(&self, _width: f32, _height: f32, _radius: f32) {}
+    /// as its entry grows it, where the host draws them. `frame` is the count of frames the card
+    /// has drawn, which the Mac's host logs under the checks with the glass's shape.
+    fn shape_first_run(&self, _width: f32, _height: f32, _radius: f32, _frame: u64) {}
     /// Grows first run's window to the browser window's frame, in one step, and says whether it
     /// will. The host finds its own held window. A yes says it has tested that it can, and it
     /// sets the frame on the main queue's next turn, as the ask comes inside the press. On a yes

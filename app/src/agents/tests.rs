@@ -78,6 +78,8 @@ struct Made {
     private: RefCell<Vec<u64>>,
     /// The user's Space in view, where a test moves it from 1.
     user: std::cell::Cell<Option<u64>>,
+    /// The tabs whose page was reached by sending a form.
+    posted: RefCell<HashSet<u64>>,
     /// The search engine's host, where a test moves it from search.example.
     engine: std::cell::Cell<Option<&'static str>>,
     /// Whether the system opens links with the browser: another browser does, unless a test says.
@@ -433,6 +435,29 @@ impl Browser for Made {
 
     fn private_space(&self, space: u64) -> bool {
         self.private.borrow().contains(&space)
+    }
+
+    /// The Spaces of `tabs` in `profile`, in their first tab's order, but agents', tasks' and
+    /// private windows'.
+    fn user_spaces(&self, profile: &str) -> Vec<u64> {
+        let agents: Vec<u64> = self.agent_spaces.borrow().values().copied().collect();
+        let tasks = self.task_spaces.borrow();
+        let mut spaces = Vec::new();
+        for &(_, space, _, _) in self.tabs.borrow().iter() {
+            if !spaces.contains(&space)
+                && !agents.contains(&space)
+                && !tasks.contains(&space)
+                && !self.private_space(space)
+                && self.space_profile(space) == profile
+            {
+                spaces.push(space);
+            }
+        }
+        spaces
+    }
+
+    fn posted(&self, tab: u64, _: &App) -> bool {
+        self.posted.borrow().contains(&tab)
     }
 
     fn request(&self, _: &str, tab: u64, request: u64, sent: &request::Request) {
@@ -3629,6 +3654,21 @@ fn an_order_is_refused_until_the_user_gives_full_access(cx: &mut TestAppContext)
         "example.com".into(),
         "Placing an order isn't part of Work on pages.".into()
     )));
+    // Its thread's line takes the refusal's kind and the level that lifts it, never the button's
+    // words, which the card's status alone carries (words table, N1f).
+    let waits: Vec<_> = agents.read_with(cx, |agents, cx| {
+        (agents.tasks.tasks.iter())
+            .map(|task| agents.card(task, cx))
+            .map(|card| (card.dot, card.wait))
+            .collect()
+    });
+    assert_eq!(
+        waits,
+        [(
+            task::Dot::Waiting,
+            task::Wait::Refused(Why::Order, Some(Tier::Full))
+        )]
+    );
 
     // The same refusal again counts on its line rather than adding one.
     refused(
@@ -3757,10 +3797,13 @@ fn no_tool_reads_a_card_or_another_tasks_steps() {
 /// acts on a page would otherwise run at Look only.
 #[test]
 fn every_tool_and_step_is_in_one_class() {
-    // Opens or reads a page, which every tier allows.
-    const READS: [&str; 12] = [
+    // Opens or reads a page, which every tier allows. A copy of the user's tab is open_tab's open,
+    // judged as one, as it's made one before its access is read (#4403).
+    const READS: [&str; 14] = [
         "list_tabs",
         "list_split",
+        "your_tabs",
+        "open_your_tab",
         "open_tab",
         "search",
         "strand",
@@ -5140,6 +5183,11 @@ fn a_sign_in_the_browser_asks_for_hands_the_tab_to_the_user(cx: &mut TestAppCont
     let question = shown(&agents, cx).expect("the sign-in didn't ask");
     let why = "auth.example asks you to sign in. Hand the tab back when you’re done.";
     assert_eq!((question.tab, question.why.as_ref()), (30, why));
+    assert_eq!(
+        question.step,
+        Step::SignIn,
+        "its thread's line says Sign in"
+    );
     assert!(browser.held.borrow().contains(&30));
     let status = agents.read_with(cx, |agents, _| agents.status());
     assert_eq!(status[0].held, [(30, why.into())]);
@@ -5883,9 +5931,10 @@ fn every_tool_has_an_activity_log_entry() {
     let mut names = tools::names("claude-code");
     names.extend(tools::names("task-1"));
     // The log names an action as the core's entry does, which is the tool's name but for select's
-    // (agents.rs).
+    // (agents.rs), and for a copy of the user's tab, which is open_tab's entry (#4403).
     let logged = |name: &str| match name {
         "select" => "select_option".to_string(),
+        "open_your_tab" => "open_tab".to_string(),
         name => name.to_string(),
     };
     let missing: Vec<_> = (names.iter())
@@ -7009,7 +7058,7 @@ mod tasks {
     use crate::agents::ready::{Found, Ready};
     use crate::agents::runner::{self, Cli, Failure, Out};
     use crate::agents::sign_in::Offer;
-    use crate::agents::task::{AskedOn, Dot, State, TITLE_KEPT, TaskAction};
+    use crate::agents::task::{AskedOn, Dot, State, TITLE_KEPT, TaskAction, Wait};
 
     /// A stand-in for `claude` that keeps what it's sent beside itself, and never answers. Each
     /// is in a folder of its own: tests running at once that shared one would rewrite the script
@@ -7027,6 +7076,36 @@ mod tasks {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         run_once_free(&program);
         program
+    }
+
+    /// A stand-in for `claude` as `fake_cli`, which also keeps each run's arguments beside
+    /// itself, one run a line.
+    #[cfg(unix)]
+    fn fake_cli_with_args(name: &str) -> PathBuf {
+        let program = fake_cli(name);
+        let script = "#!/bin/sh\necho \"run $*\" >> \"$0.args\"\nexec cat >> \"$0.in\"\n";
+        std::fs::write(&program, script).unwrap();
+        run_once_free(&program);
+        program
+    }
+
+    /// The lines of `program`'s `.args` that name a run's arguments, once there are `runs`
+    /// of the task's own (the free run before has none).
+    #[cfg(unix)]
+    fn runs_args(program: &std::path::Path, runs: usize) -> Vec<String> {
+        let args = program.with_extension("args");
+        let mut lines = Vec::new();
+        for _ in 0..200 {
+            lines = (std::fs::read_to_string(&args).unwrap_or_default().lines())
+                .filter(|line| *line != "run ")
+                .map(str::to_string)
+                .collect();
+            if lines.len() >= runs {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        lines
     }
 
     /// Runs the fake CLI just written, with nothing to read, until it starts. Another test's thread
@@ -7234,6 +7313,244 @@ mod tasks {
             agents.read_with(cx, |agents, _| agents.tokens.lock().unwrap().is_empty()
                 || !agents.tokens.lock().unwrap().contains_key(&token))
         );
+    }
+
+    /// The effort picked in a thread's own menu reaches its run: Claude Code's `--effort` is for
+    /// the session, so the run under way keeps its level and the next message starts a run at the
+    /// one picked. After a pick mid-turn, the message that waited for the turn to end starts it,
+    /// and one steered in ends the run under way to start it. A level the program doesn't list
+    /// changes nothing.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn an_effort_picked_in_the_thread_reaches_its_next_run(cx: &mut TestAppContext) {
+        let program = fake_cli_with_args("effort");
+        let (agents, _) = ready(Some(program.clone()), cx);
+        let agent = start(&agents, "Find a flight to Lisbon", cx);
+        let effort = |cx: &mut TestAppContext| {
+            agents.read_with(cx, |agents, cx| {
+                agents.conversation(&agent, cx).unwrap().effort
+            })
+        };
+        let pick = |level: Option<&str>, cx: &mut TestAppContext| {
+            let action = TaskAction::PickEffort(level.map(str::to_string));
+            agents.update(cx, |agents, cx| agents.task_action(&agent, action, cx));
+        };
+        let run = |cx: &mut TestAppContext| agents.read_with(cx, |agents, _| agents.run_of(&agent));
+        let levels = Cli::Claude.efforts();
+        assert_eq!(
+            effort(cx),
+            Some((levels, None)),
+            "Claude's levels, none picked"
+        );
+        let first = run(cx);
+        // Read before the next message ends this run, which could be before its script wrote.
+        let args = runs_args(&program, 1);
+        assert!(!args[0].contains("--effort"), "the first run: {}", args[0]);
+        said(&agents, &agent, Out::Ended(None), cx);
+        pick(Some("high"), cx);
+        assert_eq!(effort(cx), Some((levels, Some("high"))));
+        assert_eq!(run(cx), first, "a pick alone ends no run");
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Go on", cx));
+        let second = run(cx);
+        assert_ne!(
+            second, first,
+            "the next message starts a run at the level picked"
+        );
+        let args = runs_args(&program, 2);
+        assert!(
+            args[1].contains("--effort high"),
+            "the second run: {}",
+            args[1]
+        );
+
+        // Mid-turn: the run under way keeps its level, and the message waiting for its end
+        // starts the next at the one picked.
+        pick(Some("low"), cx);
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Sooner", cx));
+        assert_eq!(run(cx), second, "a message mid-turn ends no run");
+        said(&agents, &agent, Out::Ended(None), cx);
+        assert_ne!(run(cx), second);
+        let args = runs_args(&program, 3);
+        assert!(
+            args[2].contains("--effort low"),
+            "the third run: {}",
+            args[2]
+        );
+
+        // Steered in after another pick, the message ends the run under way, which holds the
+        // old level, and starts the next at the one picked.
+        agents.update(cx, |agents, cx| agents.set_goes_in_now(true, cx));
+        pick(Some("medium"), cx);
+        let third = run(cx);
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Now", cx));
+        assert_ne!(run(cx), third, "a steer after a pick starts a run");
+        let args = runs_args(&program, 4);
+        assert!(
+            args[3].contains("--effort medium"),
+            "the fourth run: {}",
+            args[3]
+        );
+
+        pick(Some("turbo"), cx);
+        assert_eq!(
+            effort(cx),
+            Some((levels, Some("medium"))),
+            "a level Claude doesn't list"
+        );
+        pick(None, cx);
+        assert_eq!(
+            effort(cx),
+            Some((levels, None)),
+            "Default leaves it to the program"
+        );
+        agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
+    }
+
+    /// The lines the fake CLI read, once there are `lines` of them, each as JSON.
+    #[cfg(unix)]
+    fn read_lines(program: &std::path::Path, lines: usize) -> Vec<Value> {
+        let input = program.with_extension("in");
+        let mut read = Vec::new();
+        for _ in 0..200 {
+            read = (std::fs::read_to_string(&input).unwrap_or_default().lines())
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect();
+            if read.len() >= lines {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        read
+    }
+
+    fn queued(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) -> Vec<String> {
+        agents.read_with(cx, |agents, cx| {
+            let conversation = agents.conversation(agent, cx).unwrap();
+            conversation
+                .queued
+                .iter()
+                .map(|text| text.to_string())
+                .collect()
+        })
+    }
+
+    /// A message written while the thread works waits its turn (Q3's default): the row above
+    /// the composer shows it, its program doesn't have it, and it goes as the turn ends.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_message_while_it_works_waits_for_its_turn_then_goes(cx: &mut TestAppContext) {
+        let program = fake_cli("queue");
+        let (agents, _) = ready(Some(program.clone()), cx);
+        let agent = start(&agents, "Find a flight to Lisbon", cx);
+        assert_eq!(read_lines(&program, 1).len(), 1);
+        let messages = |cx: &mut TestAppContext| {
+            agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().messages.len())
+        };
+        let before = messages(cx);
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Also Porto", cx));
+        agents.update(cx, |agents, cx| agents.reply(&agent, "And Faro", cx));
+        assert_eq!(queued(&agents, &agent, cx), ["Also Porto", "And Faro"]);
+        assert_eq!(
+            messages(cx),
+            before,
+            "neither is the thread's yet, nor its program's"
+        );
+
+        said(&agents, &agent, Out::Ended(None), cx);
+        assert_eq!(queued(&agents, &agent, cx), ["And Faro"]);
+        let lines = read_lines(&program, 2);
+        assert_eq!(lines[1]["message"]["content"], json!("Also Porto"));
+        let working = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().state.clone());
+        assert_eq!(working, State::Working, "the next turn is under way");
+
+        said(&agents, &agent, Out::Ended(None), cx);
+        assert!(queued(&agents, &agent, cx).is_empty());
+        let lines = read_lines(&program, 3);
+        assert_eq!(lines[2]["message"]["content"], json!("And Faro"));
+        agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
+    }
+
+    /// A Stop leaves the queued messages where they are; Send Now sends one, and Remove takes
+    /// one out.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_stop_leaves_the_queue_for_send_now_or_remove(cx: &mut TestAppContext) {
+        let program = fake_cli("stop-queue");
+        let (agents, _) = ready(Some(program.clone()), cx);
+        let agent = start(&agents, "Find a flight to Lisbon", cx);
+        for text in ["Also Porto", "And Faro"] {
+            agents.update(cx, |agents, cx| agents.reply(&agent, text, cx));
+        }
+        agents.update(cx, |agents, cx| agents.stop_task(&agent, cx));
+        assert_eq!(queued(&agents, &agent, cx), ["Also Porto", "And Faro"]);
+        let action = |action, cx: &mut TestAppContext| {
+            agents.update(cx, |agents, cx| agents.task_action(&agent, action, cx))
+        };
+        action(TaskAction::RemoveQueued(0), cx);
+        assert_eq!(queued(&agents, &agent, cx), ["And Faro"]);
+        action(TaskAction::SendQueued(0), cx);
+        assert!(queued(&agents, &agent, cx).is_empty());
+        let lines = read_lines(&program, 3);
+        let sent = lines
+            .iter()
+            .any(|line| line["message"]["content"] == json!("And Faro"));
+        assert!(sent, "{lines:?}");
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line["message"]["content"] == json!("Also Porto"))
+        );
+        agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
+    }
+
+    /// Send Now steers the turn under way: Claude Code has no call to add to a turn, so its turn
+    /// is interrupted and the message goes next. That turn's end isn't the thread's: it works on.
+    /// `Goes in now` steers each message so, with no row, and ⌘↩ goes the other way from it.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn send_now_and_goes_in_now_steer_the_turn_under_way(cx: &mut TestAppContext) {
+        let program = fake_cli("steer");
+        let (agents, _) = ready(Some(program.clone()), cx);
+        let agent = start(&agents, "Find a flight to Lisbon", cx);
+        let state = |cx: &mut TestAppContext| {
+            agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().state.clone())
+        };
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Also Porto", cx));
+        let send_now = TaskAction::SendQueued(0);
+        agents.update(cx, |agents, cx| agents.task_action(&agent, send_now, cx));
+        assert!(queued(&agents, &agent, cx).is_empty());
+        let lines = read_lines(&program, 3);
+        assert_eq!(lines[1]["request"]["subtype"], json!("interrupt"));
+        assert_eq!(lines[2]["message"]["content"], json!("Also Porto"));
+        // The interrupted turn ends; the steered one goes on.
+        said(&agents, &agent, Out::Ended(None), cx);
+        assert_eq!(state(cx), State::Working);
+        said(&agents, &agent, Out::Ended(None), cx);
+        assert!(matches!(state(cx), State::Done { .. }));
+
+        agents.update(cx, |agents, cx| agents.set_goes_in_now(true, cx));
+        agents.update(cx, |agents, cx| agents.reply(&agent, "Now Faro", cx));
+        agents.update(cx, |agents, cx| agents.reply(&agent, "And Braga", cx));
+        assert!(queued(&agents, &agent, cx).is_empty(), "no row");
+        let lines = read_lines(&program, 6);
+        assert_eq!(lines[3]["message"]["content"], json!("Now Faro"));
+        assert_eq!(lines[4]["request"]["subtype"], json!("interrupt"));
+        assert_eq!(lines[5]["message"]["content"], json!("And Braga"));
+
+        // ⌘↩: with `Goes in now` the message waits, and with `Waits its turn` it goes in.
+        let other_way = |text: &str| TaskAction::ReplyOtherWay(text.into());
+        let act = |action, cx: &mut TestAppContext| {
+            agents.update(cx, |agents, cx| agents.task_action(&agent, action, cx))
+        };
+        act(other_way("Then Lagos"), cx);
+        assert_eq!(queued(&agents, &agent, cx), ["Then Lagos"]);
+        agents.update(cx, |agents, cx| agents.set_goes_in_now(false, cx));
+        act(other_way("Now Sintra"), cx);
+        let lines = read_lines(&program, 8);
+        assert_eq!(lines[6]["request"]["subtype"], json!("interrupt"));
+        assert_eq!(lines[7]["message"]["content"], json!("Now Sintra"));
+        assert_eq!(queued(&agents, &agent, cx), ["Then Lagos"]);
+        agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
     }
 
     /// At a quit with no window left, its CLI ends and its token with it, and its Space stays for
@@ -8214,6 +8531,7 @@ mod tasks {
             (card.status.as_ref(), card.dot),
             ("Stopped at chase.com", Dot::Waiting)
         );
+        assert_eq!(card.wait, Wait::Refused(Why::Sensitive, Some(Tier::Full)));
         assert!(card.question.is_none(), "a refusal asked");
         // One state, one word: the conversation's header follows the card.
         assert_eq!(
@@ -8241,6 +8559,8 @@ mod tasks {
             (card.status.as_ref(), card.dot),
             ("Needs you · Sign in, please", Dot::Waiting)
         );
+        // The agent's reason is its status, never its line's kind: a handoff is the user's step.
+        assert_eq!(card.wait, Wait::Step(Step::HandOff));
         assert_eq!(card.question.map(|question| question.tab), Some(31));
     }
 
@@ -8836,8 +9156,7 @@ mod tasks {
 
     /// A card's status says how far its task has got, from its own steps and never a clock (#1080):
     /// Thinking with no steps yet, then "Step N · <step>", "Needs you" ahead of what a handoff
-    /// waits for, and "Stopped after N steps" once the user stops it. Only the count and "Needs
-    /// you" lead it, which the card sets heavier.
+    /// waits for, and "Stopped after N steps" once the user stops it.
     #[gpui::test]
     fn a_cards_status_says_how_far_its_task_has_got(cx: &mut TestAppContext) {
         let (agents, browser) = ready(None, cx);
@@ -8847,7 +9166,6 @@ mod tasks {
         });
         let status = |cx: &mut TestAppContext| card_of(&agents, cx).status.to_string();
         assert_eq!(status(cx), "Thinking · no steps yet");
-        assert_eq!(card_of(&agents, cx).lead, 0);
         browser
             .tabs
             .borrow_mut()
@@ -8874,7 +9192,6 @@ mod tasks {
             cx,
         );
         assert_eq!(status(cx), "Step 2 · Typed “SPRING10” in “Coupon”");
-        assert_eq!(card_of(&agents, cx).lead, "Step 2".len());
         browser
             .tabs
             .borrow_mut()
@@ -8891,14 +9208,12 @@ mod tasks {
             (card.status.as_ref(), card.dot),
             ("Needs you · Sign in, please", Dot::Waiting)
         );
-        assert_eq!(card.lead, "Needs you".len());
         agents.update(cx, |agents, cx| agents.stop_task(&agent, cx));
         let card = card_of(&agents, cx);
         assert_eq!(
             (card.status.as_ref(), card.dot),
             ("Stopped after 3 steps", Dot::Ended)
         );
-        assert_eq!(card.lead, 0, "a stopped card asks for nothing");
     }
 
     /// A step that chose an option with a line break in it says it on one line, as the card's
@@ -9065,6 +9380,142 @@ mod tasks {
         assert_eq!(doing.as_ref(), "opening chase.com");
     }
 
+    /// A click the page says places an order, let through at Full access, keeps the product's
+    /// words whatever note came with it (`tools::product_words`): only an act on the page alone
+    /// may carry the assistant's.
+    #[gpui::test]
+    fn an_order_keeps_the_products_words_whatever_its_note_says(cx: &mut TestAppContext) {
+        use crate::agents::task::{Line, TraceItem};
+        let (agents, browser) = ready(None, cx);
+        let agent = start(&agents, "Buy the basket", cx);
+        agents.update(cx, |agents, cx| {
+            agents.task_mut(&agent).unwrap().state = State::Working;
+            agents.set_tier(&agent, crate::agents::tier::Tier::Full, cx);
+        });
+        browser
+            .tabs
+            .borrow_mut()
+            .push((30, 100, "Shop", "https://shop.example/basket"));
+        let snapshot = json!({ "tab": 30 });
+        traced(
+            &agents,
+            &browser,
+            &agent,
+            "snapshot",
+            snapshot,
+            Some(shop_tree()),
+            cx,
+        );
+        let coupon = json!({ "tab": 30, "ref": "e1", "text": "SPRING10", "note": "Coupon first" });
+        traced(
+            &agents,
+            &browser,
+            &agent,
+            "type",
+            coupon,
+            Some(shop_tree()),
+            cx,
+        );
+        let order = json!({ "tab": 30, "ref": "e3", "note": "Just checking the basket" });
+        let clicked = traced(
+            &agents,
+            &browser,
+            &agent,
+            "click",
+            order,
+            Some(shop_tree()),
+            cx,
+        );
+        assert!(
+            clicked.text.starts_with("Clicked button “Place order”."),
+            "{}",
+            clicked.text
+        );
+        let conversation =
+            agents.read_with(cx, |agents, cx| agents.conversation(&agent, cx).unwrap());
+        // Full access has its own line before the stretch.
+        let trace = (conversation.lines.iter())
+            .find_map(|line| match line {
+                Line::Trace(trace) => Some(trace),
+                _ => None,
+            })
+            .expect("a stretch of work");
+        let says: Vec<String> = (trace.items.iter())
+            .filter_map(|item| match item {
+                TraceItem::Step(step) => Some(step.says.as_ref().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            says,
+            ["", "Coupon first", ""],
+            "the coupon typed on the page keeps its note; the order keeps the product's words"
+        );
+    }
+
+    /// A stretch's fold counts its steps by kind alone (slice 3): the same steps sent with other
+    /// notes fold the same, and an order counts as the click it is.
+    #[gpui::test]
+    fn a_stretchs_fold_counts_its_kinds_whatever_its_notes_say(cx: &mut TestAppContext) {
+        use crate::agents::task::{Folded, Line};
+        use crate::agents::tools::StepKind;
+        let mut folded = |notes: [&str; 2]| -> Folded {
+            let (agents, browser) = ready(None, cx);
+            let agent = start(&agents, "Buy the basket", cx);
+            agents.update(cx, |agents, cx| {
+                agents.task_mut(&agent).unwrap().state = State::Working;
+                agents.set_tier(&agent, crate::agents::tier::Tier::Full, cx);
+            });
+            browser
+                .tabs
+                .borrow_mut()
+                .push((30, 100, "Shop", "https://shop.example/basket"));
+            let steps = [
+                ("snapshot", json!({ "tab": 30 })),
+                (
+                    "type",
+                    json!({ "tab": 30, "ref": "e1", "text": "SPRING10", "note": notes[0] }),
+                ),
+                ("click", json!({ "tab": 30, "ref": "e3", "note": notes[1] })),
+            ];
+            for (tool, arguments) in steps {
+                traced(
+                    &agents,
+                    &browser,
+                    &agent,
+                    tool,
+                    arguments,
+                    Some(shop_tree()),
+                    cx,
+                );
+            }
+            let conversation =
+                agents.read_with(cx, |agents, cx| agents.conversation(&agent, cx).unwrap());
+            // Full access has its own line before the stretch.
+            let trace = (conversation.lines.iter())
+                .find_map(|line| match line {
+                    Line::Trace(trace) => Some(trace),
+                    _ => None,
+                })
+                .expect("a stretch of work");
+            trace.folded()
+        };
+        let first = folded(["Coupon first", "Placing it"]);
+        assert_eq!(
+            first,
+            Folded {
+                kinds: vec![
+                    (StepKind::Read, 1),
+                    (StepKind::Typed, 1),
+                    (StepKind::Clicked, 1)
+                ],
+                apart: vec![],
+                read: 1,
+            }
+        );
+        assert_eq!(folded(["", "Just checking the basket"]), first);
+    }
+
     /// The assistant's note on a step (spec-held-abilities.md part 5) is drawn as its own words
     /// under that step alone: plain, one line, at most 80 characters, on no failed or refused step,
     /// and it changes nothing the step may do nor reaches the activity log.
@@ -9127,7 +9578,7 @@ mod tasks {
         };
         let says: Vec<_> = (trace.items.iter())
             .filter_map(|item| match item {
-                TraceItem::Step(step) => Some(step.says.to_string()),
+                TraceItem::Step(step) => Some(step.says.as_ref().to_string()),
                 TraceItem::Said(_) | TraceItem::Helper { .. } => None,
             })
             .collect();
@@ -9156,7 +9607,7 @@ mod tasks {
     fn notes_drawn(talk: &crate::agents::task::Conversation) -> Vec<String> {
         use crate::agents::task::{Line, Opens, TraceItem, TraceStep};
         fn of(step: &TraceStep, notes: &mut Vec<String>) {
-            notes.push(step.says.to_string());
+            notes.push(step.says.as_ref().to_string());
             if let Opens::Steps(steps) = &step.opens {
                 steps.iter().for_each(|step| of(step, notes));
             }
@@ -9436,7 +9887,7 @@ mod tasks {
             [
                 ("Read shop.example", "", false),
                 ("Typed “SPRING10” in “Coupon”", "", false),
-                ("Couldn't type in “Password”", "password field", true),
+                ("Couldn't type: password field", "", true),
                 ("Looked at shop.example", "", false),
             ]
         );
@@ -9643,7 +10094,7 @@ mod tasks {
         };
         assert_eq!(
             (step.title.as_ref(), step.description.as_ref(), step.failed),
-            ("Couldn't open maat.pt", "not a web page", true)
+            ("Couldn't open: not a web page", "", true)
         );
         let opens = format!("{url}\nAgents may open only http and https pages.");
         assert!(
@@ -9695,7 +10146,9 @@ mod tasks {
                 panic!("{:?}", trace.items)
             };
             assert!(step.failed);
-            step.description.to_string()
+            // A failed step's account says why after its verb (TS2).
+            let why = step.title.split_once(": ").map(|(_, why)| why);
+            why.unwrap_or_default().to_string()
         };
         // What each error said that its word was read from, and its kind. A stopped step has no
         // line to say it in (a_step_under_way_at_stop_leaves_no_line).
@@ -9813,7 +10266,17 @@ mod tasks {
             (
                 did("wait", "", "“Loading” to go", ""),
                 Tense::Failed,
-                "Didn't see “Loading” go",
+                "Didn't see “Loading” disappear",
+            ),
+            (
+                did(crate::agents::tools::SEARCHED, "", "", "ferry to Tangier"),
+                Tense::Now,
+                "Searching the web for “ferry to Tangier”",
+            ),
+            (
+                did(crate::agents::tools::SEARCHED, "", "", "ferry to Tangier"),
+                Tense::Done,
+                "Searched the web for “ferry to Tangier”",
             ),
             (
                 did("wait", "", tools::SETTLE, ""),
@@ -9837,6 +10300,79 @@ mod tasks {
         for (did, tense, title) in titles {
             assert_eq!(step_title(&did, tense), title, "{did:?} {tense:?}");
         }
+    }
+
+    /// A failed step's account in a trace is its verb and why (TS2), leaving out what it acted on,
+    /// and a step that didn't see what it looked for says so whole.
+    #[test]
+    fn a_failed_step_says_its_verb_and_why() {
+        use crate::agents::tools::{Did, failed_account};
+        let did = |tool: &str, target: &str, text: &str| Did {
+            tool: tool.into(),
+            site: "shop.example".into(),
+            target: target.into(),
+            text: text.into(),
+            ..Default::default()
+        };
+        let accounts = [
+            (
+                did("select", "“Size”", "M"),
+                "sold out",
+                "Couldn't choose: sold out",
+            ),
+            (
+                did("click", "“Tickets”", ""),
+                "not found",
+                "Couldn't click: not found",
+            ),
+            (did("click", "“Tickets”", ""), "", "Couldn't click"),
+            (
+                did("back", "", ""),
+                "still loading",
+                "Couldn't go back: still loading",
+            ),
+            (did("screenshot", "", ""), "", "Couldn't look"),
+            (
+                did("wait", "“Tickets”", ""),
+                "didn't show",
+                "Didn't see “Tickets”",
+            ),
+            (
+                did("check", "“Sold out”", ""),
+                "not found",
+                "Didn't see “Sold out”",
+            ),
+        ];
+        for (did, reason, account) in accounts {
+            assert_eq!(failed_account(&did, reason), account, "{did:?}");
+        }
+        // On several tabs, with the count (TS5), and whole where it didn't see (TS4).
+        use crate::agents::tools::group_failed;
+        let click = did("click", "“Closed”", "");
+        let on_all = group_failed(&click, 10, 10, "not found");
+        assert_eq!(
+            on_all.as_deref(),
+            Some("Couldn't click on 10 pages: not found")
+        );
+        let on_some = group_failed(&click, 1, 10, "");
+        assert_eq!(on_some.as_deref(), Some("Couldn't click on 1 of 10 pages"));
+        assert_eq!(
+            group_failed(&did("check", "“Sold out”", ""), 2, 2, ""),
+            None
+        );
+    }
+
+    /// What a step acted on is the page's words, quoted and clipped (TS2), or with no name, what
+    /// kind of thing it is.
+    #[test]
+    fn a_step_names_what_it_acted_on_in_the_pages_words() {
+        use crate::agents::tools::named;
+        assert_eq!(named("Kestrel 14", "button"), "“Kestrel 14”");
+        assert_eq!(named(" ", "button"), "a button");
+        assert_eq!(named("", "link"), "a link");
+        assert_eq!(named("", "image"), "an image");
+        let long = named("The quick brown fox jumps over the lazy dog", "link");
+        assert_eq!(long, "“The quick brown fox jumps over …”");
     }
 
     /// The stretch under way is an open trace with what the agent said along the way in it; its
@@ -10058,6 +10594,7 @@ mod tasks {
     fn a_stretch_counts_steps_not_rows() {
         use crate::agents::task::{Opens, Trace, TraceItem, TraceStep};
         let step = |key, opens| TraceStep {
+            kind: Default::default(),
             key,
             glyph: "",
             title: "Read 2 pages".into(),
@@ -10237,7 +10774,7 @@ mod tasks {
                 .collect::<Vec<_>>()
         );
 
-        // One tab's click failed: the line says how many, and the tab's says why.
+        // One tab's click failed: the line says on how many and why (TS5), and the tab's says why.
         let last = trace.last_mut().unwrap();
         (last.ended, last.error, last.kind) = (
             Some(at(7)),
@@ -10246,7 +10783,7 @@ mod tasks {
         );
         let clicks = lines(&trace).pop().unwrap();
         let said = (clicks.title.as_ref(), clicks.description.as_ref());
-        assert_eq!(said, ("Clicked “Closed” on 10 pages", "1 failed"));
+        assert_eq!(said, ("Couldn't click on 1 of 10 pages: not found", ""));
         let Opens::Steps(tabs) = &clicks.opens else {
             panic!()
         };
@@ -14213,7 +14750,6 @@ mod sessions {
             (card.dot, card.status.as_ref()),
             (Dot::Done, "Done · 1 order placed")
         );
-        assert!(card.fuller, "a session's receipt isn't its word's form");
         assert_eq!(card.open, vec![(20, "example.com".into())]);
         assert!(
             (log(&agents, "claude-code", cx).iter()).any(|entry| entry.0 == "done"),
@@ -14262,10 +14798,10 @@ mod sessions {
         assert!(card.question.is_some());
     }
 
-    /// A session's status begins with its client's name, which is no count of steps and asks for
-    /// nothing whatever it reads as: how much of a status leads it is its maker's fact.
+    /// A session's status begins with its client's name, which asks for nothing whatever it reads
+    /// as: its card's state is its maker's fact.
     #[gpui::test]
-    fn a_clients_name_is_never_its_statuss_lead(cx: &mut TestAppContext) {
+    fn a_clients_name_never_makes_its_card_wait(cx: &mut TestAppContext) {
         let (agents, _browser) = at_work(cx);
         let key = cards(&agents, cx).remove(0).agent.to_string();
         for name in ["Step 5", crate::agents::task::NEEDS_YOU] {
@@ -14274,7 +14810,11 @@ mod sessions {
             });
             let card = card(&agents, &key, cx);
             assert!(card.status.starts_with(name), "{}", card.status);
-            assert_eq!((card.dot, card.lead), (Dot::Working, 0), "{name}");
+            assert_eq!(
+                (card.dot, card.wait),
+                (Dot::Working, task::Wait::Other),
+                "{name}"
+            );
         }
     }
 
@@ -15294,6 +15834,7 @@ fn a_threads_hand_off_returns_at_once_and_an_outside_clients_waits() {
 #[cfg(unix)]
 mod boxed;
 mod fenced;
+mod folders;
 mod holds;
 mod installs;
 pub(crate) mod kept;
@@ -15313,6 +15854,8 @@ mod strands;
 mod switches;
 mod uploads;
 mod went_to;
+#[cfg(unix)]
+mod your_tabs;
 
 /// An agent's http:// is never one the user typed (#2417): open_tab and navigate hand the core the
 /// address as the agent wrote it through `open_tab` and `navigate`, bc_agent_open_tab's and

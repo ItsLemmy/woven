@@ -8,7 +8,12 @@
 //! as Arc's does. What it asks of the core and of its window goes through `Host`.
 
 use std::time::Instant;
-use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, Entity, Focusable, FontWeight,
@@ -121,16 +126,12 @@ use crate::tokens::command_bar::PLACEHOLDER;
 use crate::tokens::command_bar::ROW_GLYPH;
 use crate::tokens::command_bar::SELECTION as FIELD_SELECTION;
 use crate::tokens::command_bar::TITLE;
-use crate::tokens::command_bar::{
-    CHOICES_HEIGHT, CHOICES_MENU_DROP, FOOT_GAP, FOOT_HEIGHT, FOOT_LEFT, FOOT_LINE, FOOT_RIGHT,
-    FOOT_TEXT, PLUS,
-};
+use crate::tokens::command_bar::{CHOICES_HEIGHT, CHOICES_MENU_DROP, PLUS};
 use crate::tokens::command_bar::{CHOSEN_KIND, LIGHT_CHOSEN_KIND};
+use crate::tokens::shell::HAIRLINE;
 use crate::tokens::text;
 /// What the field says with nothing typed: in the bar, the sidebar's field and the composer.
 pub(crate) const PLACEHOLDER_TEXT: &str = "Search or enter address";
-/// What the bar's field says with nothing typed where the bar can start a thread (Z2).
-const THREAD_PLACEHOLDER: &str = "Search, or start a thread";
 /// What its input says for Search Tabs (ours, after the command's name).
 const TABS_PLACEHOLDER: &str = "Search Tabs…";
 const SPACES_PLACEHOLDER: &str = "Search Spaces…";
@@ -164,21 +165,19 @@ fn hint_key(key: &str, off_the_mac: bool) -> String {
     shell::key_name(key, off_the_mac)
 }
 
-/// The row that grows the bar into the composer with what's typed, second once something is
-/// typed, and the kind at its end (the words table's Z2b).
+/// The composer's round button, to a screen reader, and a thread row's kind at its end (Z2b).
 const NEW_THREAD: &str = "New Thread";
 const THREAD_KIND: &str = "Thread";
-/// The composer's foot: what ⇥ does at its left, and what ↩ does at its right (Z8).
-const BACK_TO_SEARCH: &str = "Back to Search";
-const OPENS_AS: &str = "Opens as a thread in its own tab";
-/// The switch at the input's end, wherever an assistant is ready: its halves, the one the bar is
-/// in plated, and for a screen reader its name and help, with the half as its value (Z53).
-const SWITCH: [&str; 2] = ["Search", "Thread"];
-const SWITCH_NAME: &str = "Search or Thread";
+/// The switch at the input's end, wherever an assistant is ready: the key chip and what it does
+/// before it, its halves, the one the bar is in lifted, and for a screen reader its name and help,
+/// with the half as its value; the chip and its words aren't read, so the help is heard once (Z53).
+const SWITCH_KEY: &str = "Tab";
+const TO_SWITCH: &str = "to switch";
+const SWITCH: [&str; 2] = ["Search", "Ask"];
+const SWITCH_NAME: &str = "Search or Ask";
 const SWITCH_HELP: &str = "Press Tab to switch";
-/// What the composer's field says with nothing typed, with no assistant to name (U2); with one it
-/// says `Ask {assistant} to do something`.
-const ASK_ANY_PLACEHOLDER: &str = "Ask an assistant to do something";
+/// What the composer's field says with nothing typed (Z53a, U2).
+const ASK_PLACEHOLDER: &str = "Ask anything";
 
 /// One of the core's suggestions for what's typed.
 #[derive(Default)]
@@ -298,10 +297,7 @@ fn ask_model_on(ask: Option<&Ask>, id: &SharedString) -> bool {
 /// gives it or it's gone by now: this is the one place a folder is granted (`Granted::picked`),
 /// and the start checks it again.
 fn granted(picked: &std::path::Path) -> Option<Granted> {
-    let never = Never::here(None);
-    let root = task_files::resolved(picked);
-    let root = root.filter(|root| !task_files::never_grantable(root, &never))?;
-    Granted::picked(root).ok()
+    task_files::grant(picked, &Never::here(None))
 }
 
 /// The selected row's plate, the keyboard's, and its kind's ink, text-2, each the ink at its tone's.
@@ -326,10 +322,8 @@ pub const EFFORT_DEFAULT: &str = "Default";
 /// The most settings the bar lists for what's typed, after the commands that start with it.
 const SETTINGS_SHOWN: usize = 3;
 
-/// The widest the chip before the input grows, as a page's title can be long, and its favicon's
-/// size, as the chip's text is the rows' body size.
+/// The widest the chip before the input grows.
 const CHIP_MAX: f32 = 180.;
-const CHIP_FAVICON: f32 = 12.;
 /// The tile after a row's end, as Switch to Tab's: its margin from the row's end, and its glyph's
 /// box.
 const END_TILE_RIGHT: f32 = 3.;
@@ -342,10 +336,9 @@ fn bare_end() -> f32 {
     END_TILE_RIGHT + (ICON_BOX - END_GLYPH) / 2.
 }
 
-/// A task ⇥ is making of what's typed: the page that goes with it, as its address and title, which
-/// ⌫ at the field's start takes off.
+/// A task ⇥ is making of what's typed. No page of the user's goes with it: a thread never gets
+/// the tab the user is on.
 struct Ask {
-    page: Option<(SharedString, SharedString)>,
     /// The level the thread starts at: what the composer last started one with in the profile,
     /// or the user's pick on its level menu. Only these set it.
     tier: Tier,
@@ -670,18 +663,14 @@ pub trait Host {
     /// learns again which agents are ready, in the background, which `agents_changed` then gives
     /// the page's bar.
     fn look_for_agents(&self, cx: &mut App);
-    /// The page the user is on, if it's a web page: its address and title, all of it that goes
-    /// with an ask, as the agent never gets the user's tab.
-    fn task_page(&self, cx: &App) -> Option<(SharedString, SharedString)>;
-    /// Starts `asked` as a task on the agent `agent`, with `page` and the files and folder the
-    /// user added on the plus, from the Space the bar shows over, and hides the bar by folding it
+    /// Starts `asked` as a task on the agent `agent`, with the files and folder the user added on
+    /// the plus, from the Space the bar shows over, and hides the bar by folding it
     /// into the ask's slot, which its card takes, or where the window shows no slot, as `hide`
     /// does.
     fn run_task(
         &self,
         agent: &str,
         asked: &str,
-        page: Option<(SharedString, SharedString)>,
         tier: Tier,
         model: Option<String>,
         effort: Option<&'static str>,
@@ -814,10 +803,14 @@ pub struct CommandBar {
     hovered: Option<usize>,
     /// The row whose trash was last drawn, and its page, for check.sh's line as it draws.
     remove_drawn: Option<(usize, String)>,
+    /// How much the composer's field had grown past its one row when the bar last drew.
+    grown_drawn: f32,
     /// Whether an assistive app reads the bar's window, so its rows say what they are.
     a11y: bool,
     /// Whether it shows over the URL field, from a click on it, rather than centred.
     over_field: bool,
+    /// Where the switch's halves, Search and Ask, were last drawn, for the tests' clicks.
+    switch_drawn: Rc<RefCell<[Option<Bounds<Pixels>>; 2]>>,
     /// The URL it opened on, whose favicon the input shows until it's edited, as Arc's does.
     page: String,
     /// The site search the bar is in, if any.
@@ -834,6 +827,8 @@ pub struct CommandBar {
     opened_drawn: bool,
     /// The open's first frame was drawn, on screen or off, and its time logged.
     opened_drew: bool,
+    /// What runs once the open's first frame is drawn (`when_drawn`).
+    when_drawn: Option<Box<dyn FnOnce(&mut App)>>,
     /// The agents ⇥ asks, as last learned, read as the bar opens and as they change.
     task_agents: Option<TaskAgents>,
     /// While ⇥ makes what's typed a task (Agent task).
@@ -1088,8 +1083,10 @@ fn new_bar(
             selected: 0,
             hovered: None,
             remove_drawn: None,
+            grown_drawn: 0.,
             a11y: false,
             over_field: false,
+            switch_drawn: Rc::default(),
             page: String::new(),
             site: None,
             commands: None,
@@ -1097,6 +1094,7 @@ fn new_bar(
             opened_at: None,
             opened_drawn: false,
             opened_drew: false,
+            when_drawn: None,
             task_agents: None,
             ask: None,
             plus: crate::plus::Plus::default(),
@@ -1165,6 +1163,22 @@ pub fn show(
         }
         None => host.show(true, 0., ABOVE_MIDDLE, WIDTH, RADIUS, BAR_LEVEL),
     }
+}
+
+/// Runs `then` once the window's bar draws its first frame since it was asked to open, if it's
+/// open and hasn't drawn it yet: the Mac's host draws it in a block it queues on the main thread,
+/// behind whatever is queued there already (#4490). Whether it waits.
+pub fn when_drawn(then: Box<dyn FnOnce(&mut App)>, cx: &mut App) -> bool {
+    let Some(window) = cx.try_global::<CommandBarWindow>().cloned() else {
+        return false;
+    };
+    window.bar.update(cx, |bar, _| {
+        let waits = bar.open.get() && bar.opened_at.is_some() && !bar.opened_drew;
+        if waits {
+            bar.when_drawn = Some(then);
+        }
+        waits
+    })
 }
 
 /// The bar, open for a new tab, takes `asked` as an ask, as if the user had typed it and pressed
@@ -1487,13 +1501,8 @@ pub fn page_favicon(url: &str, favicon: Option<Arc<Image>>, cx: &mut App) {
         .ok();
 }
 
-/// A chip before the input: a mode's or a page's, with the page's favicon, in `fill`.
-fn mode_chip(
-    fill: impl Into<gpui::Fill>,
-    label: Hsla,
-    favicon: Option<AnyElement>,
-    name: SharedString,
-) -> gpui::Div {
+/// A chip before the input: a mode's, in `fill`.
+fn mode_chip(fill: impl Into<gpui::Fill>, label: Hsla, name: SharedString) -> gpui::Div {
     div()
         .flex_none()
         .max_w(px(CHIP_MAX))
@@ -1506,7 +1515,6 @@ fn mode_chip(
         .bg(fill)
         .text_color(label)
         .text_size(px(text::BODY))
-        .children(favicon)
         .child(div().min_w_0().truncate().child(name))
 }
 
@@ -2208,6 +2216,10 @@ impl CommandBar {
         if self.leave_ask(window, cx) {
             return;
         }
+        // At rest with threads off there's nothing to switch to, and ⇥ means only that (#4140).
+        if self.surface == Surface::InPlace && self.task_agents.is_none() {
+            return;
+        }
         // With tasks on, ⇥ in an empty field opens the composer, as with words (#4393); with them
         // off it lists only the commands, as Arc's does.
         let empty = self.input.read(cx).text().is_empty();
@@ -2255,16 +2267,10 @@ impl CommandBar {
     }
 
     /// ⌫, ⌘⌫ or ⌥⌫ with the caret at the start of a site search's input, or the commands-only
-    /// list's, leaves it. In an ask it takes the page's chip off first, then leaves.
+    /// list's, or an ask's, leaves it.
     fn leave_at_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.input.read(cx).selection() != (0..0) {
             return;
-        }
-        if let Some(ask) = self.ask.as_mut().filter(|ask| ask.page.is_some()) {
-            log!("browser: command bar ask without its page");
-            ask.page = None;
-            cx.notify();
-            return cx.stop_propagation();
         }
         if self.leave_site(window, cx)
             || self.leave_commands(window, cx)
@@ -2303,38 +2309,22 @@ impl CommandBar {
         (self.task_agents.as_ref()).is_some_and(|agents| !agents.known || !agents.agents.is_empty())
     }
 
-    /// What the field says with nothing typed, outside a site search and the commands-only list:
-    /// Z2 where the bar can start a thread, as New Thread is offered; else E1, as with tasks off or
-    /// no assistant set up.
+    /// What the field says with nothing typed in search: E1 always, as the switch says the bar can
+    /// start a thread (Z53a).
     fn search_placeholder(&self) -> &'static str {
-        match self.lists_commands() && self.agents_ready() {
-            true => THREAD_PLACEHOLDER,
-            false => PLACEHOLDER_TEXT,
-        }
+        PLACEHOLDER_TEXT
     }
 
-    /// ⇥: what's typed becomes a thread's, with the page the user is on as a chip before it, and
-    /// the rows give way to the composer's choices, which open as it last started a thread in the
-    /// profile.
+    /// ⇥: what's typed becomes a thread's, and the rows give way to the composer's choices, which
+    /// open as it last started a thread in the profile. The page the user is on is never taken
+    /// along: a tab goes in only when the user picks it (#4094).
     fn enter_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // check.sh reads this line.
         log!("browser: command bar asks an agent");
         let typed = self.typed(cx);
-        // At rest the Space shows no page to ask over.
-        let page = match self.surface {
-            Surface::Window => self.host.task_page(cx),
-            Surface::InPlace => None,
-        };
-        if let Some((url, _)) = &page
-            && !self.favicons.contains_key(url.as_ref())
-        {
-            self.favicons.insert(url.to_string(), None);
-            self.host.page_favicon(url);
-        }
         let last = self.host.composer_last(cx);
         let picked = Picked::default();
         self.ask = Some(Ask {
-            page,
             tier: last.tier,
             model: last.model,
             effort: last.effort,
@@ -2373,14 +2363,10 @@ impl CommandBar {
         starts_on(self.task_agents.as_ref()?, picked)
     }
 
-    /// Puts what the field says with nothing typed: in the composer U2, naming the assistant the
-    /// thread starts on; in search Z2 or E1, as an assistant is ready or not.
+    /// Puts what the field says with nothing typed: `Ask anything` in the composer, E1 in search.
     fn show_placeholder(&self, cx: &mut App) {
         let placeholder: SharedString = match self.ask.is_some() {
-            true => match self.composer_assistant() {
-                Some(agent) => format!("Ask {} to do something", agent.name).into(),
-                None => ASK_ANY_PLACEHOLDER.into(),
-            },
+            true => ASK_PLACEHOLDER.into(),
             false => self.search_placeholder().into(),
         };
         self.input
@@ -2422,6 +2408,10 @@ impl CommandBar {
     /// bar folds into; at rest the thread's view takes the page's place instead, so only the
     /// agents are learned again.
     fn ask_shown(&self, shown: bool, cx: &mut App) {
+        // A composer's field takes lines (⇧↩), the bar's search field one.
+        let rows = shown.then_some(crate::tokens::command_bar::COMPOSER_ROWS as usize);
+        self.input
+            .update(cx, |input, cx| input.set_multi_line(rows, cx));
         match self.surface {
             Surface::Window => self.host.asking(shown, cx),
             Surface::InPlace if shown => self.host.look_for_agents(cx),
@@ -2433,8 +2423,7 @@ impl CommandBar {
     /// the level and on the model its menus hold. Nothing with no words or no assistant ready.
     fn run_ask(&mut self, by: By, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.ask.as_ref() else { return };
-        let (page, tier, effort, files) =
-            (ask.page.clone(), ask.tier, ask.effort, ask.picked.clone());
+        let (tier, effort, files) = (ask.tier, ask.effort, ask.picked.clone());
         let asked = self.input.read(cx).text().trim().to_string();
         if asked.is_empty() {
             return;
@@ -2453,11 +2442,13 @@ impl CommandBar {
         // The host folds the bar into the slot its card fills, so the slot doesn't close first,
         // and the bar doesn't hide on its own.
         self.ask = None;
+        self.input
+            .update(cx, |input, cx| input.set_multi_line(None, cx));
         self.closed(Close::new(Why::Chosen, by));
         if self.surface == Surface::Window {
             return self
                 .host
-                .run_task(&id, &asked, page, tier, model, effort, files, cx);
+                .run_task(&id, &asked, tier, model, effort, files, cx);
         }
         // At rest the bar stays, empty for the next, as the thread's view takes the page's place.
         self.asked.clear();
@@ -3110,7 +3101,7 @@ impl CommandBar {
         self.rows = rows;
         self.suggested = text;
         if self.surface == Surface::Window {
-            self.host.set_height(self.drawn_height());
+            self.host.set_height(self.drawn_height(cx));
         }
         self.scroll.scroll_to_item(self.selected);
         for row in self.rows.iter().filter(|row| row.icon() == Icon::Favicon) {
@@ -3123,11 +3114,12 @@ impl CommandBar {
         cx.notify();
     }
 
-    /// How tall the bar draws: its input, its rows, and the composer's choices and foot.
-    fn drawn_height(&self) -> f32 {
+    /// How tall the bar draws: its input, its rows, and the composer's choices, with the rows its
+    /// field grew to.
+    fn drawn_height(&self, cx: &App) -> f32 {
         let rows = self.rows.len();
         let foot = match self.ask.is_some() {
-            true => CHOICES_HEIGHT + LINE + FOOT_HEIGHT,
+            true => CHOICES_HEIGHT + self.input.read(cx).grown(),
             false => 0.,
         };
         foot + match (self.surface, self.over_field) {
@@ -3138,19 +3130,9 @@ impl CommandBar {
         }
     }
 
-    /// `rows` with New Thread second, where ⇥ would grow the bar into the composer with what's
-    /// typed. The first row stays the page or search for it, which ↩ takes.
-    fn with_thread_row(&self, mut rows: Vec<Suggestion>, cx: &App) -> Vec<Suggestion> {
+    /// `rows` with none that starts a thread: the switch says what ⇥ does, so no row does (#4094).
+    fn with_thread_row(&self, mut rows: Vec<Suggestion>, _: &App) -> Vec<Suggestion> {
         rows.retain(|row| !row.starts_thread());
-        // In an empty bar the switch says what ⇥ does; the row is for what's typed.
-        if !rows.is_empty() && self.offers_ask(cx) && !self.typed(cx).is_empty() {
-            let thread = Suggestion {
-                text: NEW_THREAD.into(),
-                task: Some(TaskRow::Thread),
-                ..Suggestion::default()
-            };
-            rows.insert(1, thread);
-        }
         rows
     }
 
@@ -3829,17 +3811,11 @@ impl CommandBar {
         }
     }
 
-    /// What the chip before the input names: the site search's engine, the commands-only list, or
-    /// in an ask, the page that goes with it.
+    /// What the chip before the input names: the site search's engine or the commands-only list.
+    /// An ask has none.
     fn mode_name(&self) -> Option<SharedString> {
-        if let Some(ask) = &self.ask {
-            return ask
-                .page
-                .as_ref()
-                .map(|(url, title)| match title.is_empty() {
-                    true => SharedString::from(crate::agents::site(url)),
-                    false => title.clone(),
-                });
+        if self.ask.is_some() {
+            return None;
         }
         match (&self.site, self.commands) {
             (Some(site), _) => Some(site.name.clone()),
@@ -3867,16 +3843,21 @@ impl CommandBar {
         (self.chosen()).is_some_and(|row| self.site.is_none() && !row.keyword.is_empty())
     }
 
-    /// A click on the switch: what ⇥ does, between the search and the composer.
-    fn switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// A click on a half of the switch: it picks that half, Search or Ask, as ⇥ would get there.
+    fn pick_half(&mut self, ask: bool, window: &mut Window, cx: &mut Context<Self>) {
         log!("browser: command bar switch clicked");
-        if !self.leave_ask(window, cx) && self.may_ask(cx) {
-            self.enter_ask(window, cx);
+        match ask {
+            false => {
+                self.leave_ask(window, cx);
+            }
+            true if self.may_ask(cx) => self.enter_ask(window, cx),
+            true => {}
         }
     }
 
-    /// The switch at the input's end (Z53): Search and Thread, the one the bar is in plated, and
-    /// ⇥'s chip. One control to a screen reader, its value the half it's in.
+    /// The switch at the input's end (Z53): the `Tab` chip and `to switch`, then Search and Ask on
+    /// a flat plate with the half the bar is in lifted, as the open tab's pane is (#4398). One
+    /// control to a screen reader, its value the half it's in.
     fn mode_switch(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         use crate::tokens::settings::{
             CONTROL_RADIUS, SEGMENT_HEIGHT, SEGMENT_INSET, SEGMENT_LINE, SEGMENT_RADIUS,
@@ -3888,8 +3869,12 @@ impl CommandBar {
         let palette = palette::current(cx);
         let on = usize::from(self.ask.is_some());
         let (plate, _) = chosen(&palette);
+        let drawn = self.switch_drawn.clone();
         let halves = SWITCH.iter().enumerate().map(|(index, words)| {
+            let drawn = drawn.clone();
             div()
+                .id(("switch-half", index))
+                .relative()
                 .flex_none()
                 .h(px(SEGMENT_HEIGHT))
                 .px(px(SEGMENT_X))
@@ -3898,11 +3883,25 @@ impl CommandBar {
                 .rounded(px(CONTROL_RADIUS))
                 .when(index == on, |half| {
                     half.bg(plate)
+                        .shadow(Level::Resting.shadow())
+                        .border(px(HAIRLINE))
+                        .border_color(Level::Resting.rim_in(&palette))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.on_overlay(TITLE))
                 })
                 .when(index != on, |half| half.text_color(palette.on_overlay(DIM)))
+                .on_click(
+                    cx.listener(move |bar, _, window, cx| bar.pick_half(index == 1, window, cx)),
+                )
                 .child(*words)
+                .child(
+                    canvas(
+                        move |bounds, _, _| drawn.borrow_mut()[index] = Some(bounds),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
         });
         let track = div()
             .flex_none()
@@ -3917,7 +3916,7 @@ impl CommandBar {
             .children(halves);
         Some(
             div()
-                .id("search-or-thread")
+                .id("search-or-ask")
                 .when(self.a11y, |switch| {
                     switch
                         .role(Role::Button)
@@ -3933,9 +3932,14 @@ impl CommandBar {
                 // The key chip at the size of every hint's at the input's end.
                 .text_size(px(text::BODY))
                 .cursor_pointer()
-                .on_click(cx.listener(|bar, _, window, cx| bar.switch(window, cx)))
-                .child(track)
-                .child(key_chip(hint_key("tab", shell::OFF_THE_MAC), &palette)),
+                .child(key_chip(SWITCH_KEY.into(), &palette))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(palette.on_overlay(DIM))
+                        .child(TO_SWITCH),
+                )
+                .child(div().flex_none().ml(px(HINT_GAP)).child(track)),
         )
     }
 
@@ -4068,44 +4072,6 @@ impl CommandBar {
             ),
             round_at: None,
         })
-    }
-
-    /// The composer's foot: ⇥ and Back to Search, which a click does too, then what ↩ does.
-    fn foot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let palette = palette::current(cx);
-        let words = |said: &'static str| {
-            div()
-                .flex_none()
-                .text_size(px(FOOT_TEXT))
-                .line_height(px(FOOT_LINE))
-                .text_color(palette.on_overlay(DIM))
-                .child(said)
-        };
-        let back = div()
-            .id("back-to-search")
-            .when(self.a11y, |back| {
-                back.role(Role::Button).aria_label(BACK_TO_SEARCH)
-            })
-            .flex()
-            .items_center()
-            .gap(px(FOOT_GAP))
-            .on_click(cx.listener(|bar, _, window, cx| {
-                bar.leave_ask(window, cx);
-            }))
-            .child(key_chip(hint_key("tab", shell::OFF_THE_MAC), &palette))
-            .child(words(BACK_TO_SEARCH));
-        div()
-            .h(px(FOOT_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .pl(px(FOOT_LEFT))
-            .pr(px(FOOT_RIGHT))
-            .gap(px(FOOT_GAP))
-            .child(back)
-            .child(div().flex_1())
-            .child(words(OPENS_AS))
-            .child(key_chip(hint_key("enter", shell::OFF_THE_MAC), &palette))
     }
 
     /// What VoiceOver reads for a row: what it says, then what ↩ does on it when that isn't to
@@ -4368,7 +4334,13 @@ impl CommandBar {
                     bar.leave_at_start(window, cx)
                 }),
             )
-            .on_action(cx.listener(|bar, _: &Next, window, cx| bar.select_next(true, window, cx)))
+            .on_action(cx.listener(|bar, _: &Next, window, cx| {
+                // At rest with no rows, ↓ goes on to the recents under the bar (#4140).
+                if bar.surface == Surface::InPlace && bar.rows.is_empty() && bar.ask.is_none() {
+                    return cx.propagate();
+                }
+                bar.select_next(true, window, cx)
+            }))
             .on_action(
                 cx.listener(|bar, _: &Previous, window, cx| bar.select_next(false, window, cx)),
             )
@@ -4381,14 +4353,7 @@ impl CommandBar {
     /// The chip before the input that names the mode it's in, if it's in one (`mode_name`).
     fn mode_chip(&self, palette: &palette::Palette) -> Option<gpui::Div> {
         let name = self.mode_name()?;
-        let page = self.ask.as_ref().and_then(|ask| ask.page.as_ref());
-        let favicon = page.map(|(url, _)| self.favicon(url, CHIP_FAVICON, palette.ink.into()));
-        Some(mode_chip(
-            palette.plate(CHIP),
-            palette.ink.into(),
-            favicon,
-            name,
-        ))
+        Some(mode_chip(palette.plate(CHIP), palette.ink.into(), name))
     }
 
     /// The rows, `top` under the input's row, as many as show before the list scrolls.
@@ -4428,7 +4393,6 @@ impl CommandBar {
     }
 
     /// Whether ⇥ grew it into the composer.
-    #[cfg(test)]
     pub fn composing_thread(&self) -> bool {
         self.ask.is_some()
     }
@@ -4482,13 +4446,16 @@ impl CommandBar {
 impl CommandBar {
     /// Logs the time from ⌘T to the bar's first frame drawn, on screen or off, once an open: the
     /// point before its window shows it, which the first frame's line follows.
-    fn log_drawn(&mut self) {
+    fn log_drawn(&mut self, cx: &mut Context<Self>) {
         if let Some(opened) = self.opened_at.filter(|_| !self.opened_drew) {
             self.opened_drew = true;
             log!(
                 "browser: command bar frame drawn in {:.1} ms",
                 opened.elapsed().as_secs_f64() * 1000.
             );
+            if let Some(then) = self.when_drawn.take() {
+                cx.defer(then);
+            }
         }
     }
 
@@ -4514,7 +4481,7 @@ impl Render for CommandBar {
                 self.input.read(cx).text()
             );
         }
-        self.log_drawn();
+        self.log_drawn(cx);
         if window.is_visible() {
             self.log_first_frame();
         } else {
@@ -4531,6 +4498,14 @@ impl Render for CommandBar {
             self.remove_drawn = remove;
         }
         self.a11y = window.is_a11y_active();
+        // The composer's field grew or shrank a row last frame: the window follows.
+        let grown = self.input.read(cx).grown();
+        if grown != self.grown_drawn {
+            self.grown_drawn = grown;
+            if !in_place {
+                self.host.set_height(self.drawn_height(cx));
+            }
+        }
         let rows: Vec<_> = self
             .rows
             .iter()
@@ -4608,7 +4583,7 @@ impl Render for CommandBar {
                 .text_size(px(text::BODY))
                 .child(
                     div()
-                        .h(px(input_height))
+                        .h(px(input_height + self.grown_drawn))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -4633,17 +4608,7 @@ impl Render for CommandBar {
                     )
                 })
                 .when(!rows.is_empty(), |bar| bar.child(self.list(rows, list_top)))
-                .when(self.ask.is_some(), |bar| {
-                    bar.child(self.choices(cx))
-                        .child(
-                            div()
-                                .h(px(hairline))
-                                .mx(px(LINE_INSET))
-                                .flex_none()
-                                .bg(palette.faint(LINE_COLOR)),
-                        )
-                        .child(self.foot(cx))
-                })
+                .when(self.ask.is_some(), |bar| bar.child(self.choices(cx)))
                 .children(self.a11y.then(|| self.announcer()))
                 // The floating level's rim in the palette's ink; its outline and shadow are the host's,
                 // round the window, or on Windows round it in the window.
@@ -4660,7 +4625,7 @@ impl Render for CommandBar {
         if in_place {
             return div()
                 .w_full()
-                .h(px(self.drawn_height()))
+                .h(px(self.drawn_height(cx)))
                 .font_family(crate::face::UI)
                 .child(panel.when(!bare, |panel| panel.shadow(BAR_LEVEL.shadow())))
                 .into_any_element();

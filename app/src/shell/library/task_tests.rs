@@ -25,6 +25,7 @@ fn tab(id: u64, archived: f64, little: bool) -> Archived {
         title: format!("Tab {id}").into(),
         archived,
         little,
+        space: 0,
     }
 }
 
@@ -37,6 +38,7 @@ fn task(n: u64, ended: f64) -> ArchivedTask {
         about: format!("{PRODUCT} · Done").into(),
         ended,
         pages: "1 page".into(),
+        home: 0,
     }
 }
 
@@ -57,6 +59,7 @@ fn card() -> Card {
         ended_at: None,
         asks: false,
         dot: Dot::Done,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Done),
         pages: Vec::new(),
         tier: Default::default(),
@@ -65,12 +68,6 @@ fn card() -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
-        visited: Vec::new(),
-        ended_time: Default::default(),
-        fuller: false,
-        lead: 0,
-        finding: Default::default(),
-        told: Default::default(),
     }
 }
 

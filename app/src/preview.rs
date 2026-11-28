@@ -287,6 +287,8 @@ fn opening_tab(shell: &Shell) -> u64 {
 
 impl Fake {
     fn report_archive(&self, cx: &mut App) {
+        // Each closed in the first Space, so an empty window of its profile lists the latest.
+        let space = self.spaces.borrow().first().map_or(0, |space| space.0);
         let archive = self
             .archive
             .borrow()
@@ -298,6 +300,7 @@ impl Fake {
                 archived,
                 // Every fourth, so the archive's filter shows (Little ilo).
                 little: id % 4 == 0,
+                space,
             })
             .collect();
         self.later(cx, move |shell, cx| shell.set_archive(archive, cx));
@@ -2012,6 +2015,7 @@ impl Browser for Fake {
                 area,
                 look,
                 chosen,
+                reorder: None,
             },
             cx,
         );
@@ -2226,15 +2230,10 @@ impl command_bar::Host for PreviewBar {
 
     fn asking(&self, _: bool, _: &mut App) {}
 
-    fn task_page(&self, _: &App) -> Option<(SharedString, SharedString)> {
-        None
-    }
-
     fn run_task(
         &self,
         _: &str,
         _: &str,
-        _: Option<(SharedString, SharedString)>,
         _: browser::agents::tier::Tier,
         _: Option<String>,
         _: Option<&'static str>,
@@ -2956,7 +2955,7 @@ fn main() {
                     // in a Space with no tabs and no favorites, as a new user's after the onboarding.
                     // PREVIEW_WELCOME=1 shows no page with the first run's welcome, and
                     // PREVIEW_ONBOARDING=1, =light or =dark the onboarding over it first, and
-                    // PREVIEW_ONBOARDING_STEP=<a step's number, 1 to 7 or 3b> opens it at that
+                    // PREVIEW_ONBOARDING_STEP=<a step's number, 1 to 6 or 3b> opens it at that
                     // step.
                     let onboarding_step = states::var("PREVIEW_ONBOARDING_STEP").ok();
                     let onboarding = states::var("PREVIEW_ONBOARDING")
@@ -3327,7 +3326,7 @@ fn main() {
                             shell.onboarding_show_assistants(rows, cx);
                         }
                         // PREVIEW_ONBOARDING_PICK=<n> picks the nth palette at the Space step.
-                        let pick = std::env::var("PREVIEW_ONBOARDING_PICK").ok();
+                        let pick = states::var("PREVIEW_ONBOARDING_PICK").ok();
                         if let Some(index) = pick.and_then(|pick| pick.parse().ok()) {
                             shell.onboarding_pick_palette(index, cx);
                         }
@@ -3922,6 +3921,7 @@ fn preview_model_menu(bounds: Bounds<Pixels>, cli: &str, cx: &mut App) {
                 area: Bounds::new(point(px(0.), px(0.)), bounds.size),
                 look: menu::Look::plain(light),
                 chosen: menu::picked(|_, _| {}),
+                reorder: None,
             };
             menu::show(request, cx);
         });
@@ -3978,6 +3978,7 @@ fn preview_composer_model_menu(bounds: Bounds<Pixels>, keys: &str, cx: &mut App)
                 area: Bounds::new(point(px(0.), px(0.)), bounds.size),
                 look: menu::Look::plain(light),
                 chosen: menu::picked(|_, _| {}),
+                reorder: None,
             };
             menu::show(request, cx);
         });

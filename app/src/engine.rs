@@ -1926,6 +1926,10 @@ impl Browser for Engine {
         with_overlays(move |cx| command_bar::show_tabs(tabs, cx), cx);
     }
 
+    fn when_bar_drawn(&self, then: Box<dyn FnOnce(&mut App)>, cx: &mut App) -> bool {
+        command_bar::when_drawn(then, cx)
+    }
+
     fn command_bar_open(&self, cx: &App) -> bool {
         command_bar::is_open(cx)
     }
@@ -2385,8 +2389,10 @@ impl Browser for Engine {
         }
     }
 
-    fn shape_first_run(&self, width: f32, height: f32, radius: f32) {
-        unsafe { platform::host_set_first_run_frame(width.into(), height.into(), radius.into()) }
+    fn shape_first_run(&self, width: f32, height: f32, radius: f32, frame: u64) {
+        unsafe {
+            platform::host_set_first_run_frame(width.into(), height.into(), radius.into(), frame)
+        }
     }
 
     // The Mac's host grows first run's window where it can (host_grow_first_run); no other does
@@ -2404,16 +2410,18 @@ impl Browser for Engine {
         }
     }
 
-    fn end_first_run(&self, window: gpui::AnyWindowHandle, cx: &mut App) {
+    fn end_first_run(&self, window: Option<gpui::AnyWindowHandle>, cx: &mut App) {
         // The browser window first, then first run's off on the same turn, as the launch window
         // gives way: taken off first, it would still be leaving behind the browser window, and
         // show through its material. Where a grow put it under first run's already, the host only
         // gives it the keyboard.
         show_window_held_for_first_run(cx);
         unsafe { platform::host_close_first_run() };
-        window
-            .update(cx, |_, window, _| window.remove_window())
-            .ok();
+        if let Some(window) = window {
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+        }
     }
 
     fn new_private_window(&self, cx: &mut App) {

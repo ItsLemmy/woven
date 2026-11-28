@@ -21,6 +21,7 @@ mod codex;
 pub mod command;
 pub mod fence;
 pub mod files;
+pub mod folders;
 mod held;
 pub use held::HeldPage;
 mod helpers;
@@ -47,6 +48,7 @@ pub mod tier;
 pub mod tools;
 pub mod turns;
 pub mod wall;
+mod your_tabs;
 
 pub use server::address;
 
@@ -186,6 +188,24 @@ pub struct Question {
     pub tab: u64,
     /// Whether the agent asks for the tab back (ask_for_tab), rather than handing it to the user.
     pub back: bool,
+    /// What the step is, by the browser's own facts, for its thread's line.
+    pub step: Step,
+}
+
+/// What a step handed to the user is, by what the browser knows of it and never by the agent's or
+/// the page's words, which its thread's line in the sidebar says (words table, N1).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Step {
+    /// The agent handed the tab over (hand_off), or the user took it, or its page asked for a
+    /// passkey.
+    #[default]
+    HandOff,
+    /// The page's sign-in, which the browser handed over itself (`sign_in_hand_off`).
+    SignIn,
+    /// A file field's, for one file or several (upload).
+    Files { many: bool },
+    /// The agent asks for the tab back (ask_for_tab).
+    Back,
 }
 
 /// What an agent is doing, and what the user holds from it, for the bar in its Space.
@@ -335,6 +355,11 @@ pub trait Browser {
     /// Whether `space` is a private window's own Space. No task starts from one, as agents get
     /// no path into private windows.
     fn private_space(&self, space: u64) -> bool;
+    /// The user's Spaces in the profile whose folder is named `profile`, in the core's order:
+    /// none an agent's or a task's, and never a private window's.
+    fn user_spaces(&self, profile: &str) -> Vec<u64>;
+    /// Whether `tab`'s page was reached by sending a form, so its address alone doesn't give it.
+    fn posted(&self, tab: u64, cx: &App) -> bool;
     /// Sends `sent` from the page in the agent's `tab`, as the page's own script could, to its own
     /// site (bc_agent_request). Its answer comes to `Agents::request_done` with `request`.
     fn request(&self, agent: &str, tab: u64, request: u64, sent: &request::Request);
@@ -922,6 +947,13 @@ pub struct Agents {
     notes_off: bool,
     /// When a task's notification is posted, from Settings › Agents › Notifications.
     notify: crate::needs_you::Notify,
+    /// Settings › Threads' `While a thread works, a message` (Q3): it goes into the turn under way
+    /// (`Goes in now`), or, as it does unless the user says so, waits for that turn to end.
+    goes_in_now: bool,
+    /// Settings › Agents › Sound, the app's own: off until the user turns it on.
+    sound: bool,
+    /// Settings › Agents › Folders (folders.rs).
+    folders: folders::Folders,
     /// The log's last entry, by its id.
     logged: u64,
     /// The uploads waiting on the core's description of their file field, by request.
@@ -1086,9 +1118,10 @@ struct Held {
     reply: Option<Waiter>,
     /// Answers a handoff's call once HANDOFF_WAIT passes with the tab still the user's.
     timer: Option<Task<()>>,
-    /// Whether the browser handed the tab off for its page's sign-in, which the agent's call
-    /// that met it waits on (`sign_in_hand_off`), so its answer says why.
-    sign_in: bool,
+    /// What it was handed over for: `Step::SignIn` where the browser handed it off for its page's
+    /// sign-in, which the agent's call that met it waits on (`sign_in_hand_off`), so its answer
+    /// says why. Never `Step::Back`, which `back` says.
+    step: Step,
     /// Whether the user took the tab over (`take_over`), never handed it by the agent or held for
     /// a page's passkey.
     taken: bool,
@@ -1166,6 +1199,9 @@ impl Agents {
             noted: notes::Given::default(),
             notes_off: false,
             notify: Default::default(),
+            goes_in_now: false,
+            sound: false,
+            folders: folders::Folders::default(),
             logged: 0,
             downloading: HashMap::new(),
             grants: HashMap::new(),
@@ -1299,6 +1335,10 @@ impl Agents {
         self.notify = (tasks.get("notify").and_then(Value::as_str))
             .and_then(crate::needs_you::Notify::from_id)
             .unwrap_or_default();
+        self.goes_in_now = tasks.get("mid_turn").and_then(Value::as_str) == Some("goes_in");
+        self.sound = tasks.get("sound").and_then(Value::as_bool) == Some(true);
+        let never = files::Never::here(Some(self.tasks_dir()));
+        self.folders = folders::Folders::read(saved.get("folders"), &never);
         // Settings saved before the two switches had one for every agent, and under it one for
         // the command bar's tasks. Once, the inside switch is on only where both were, and other
         // apps' agents only where agents were and they weren't turned off, so nothing comes on
@@ -1312,6 +1352,10 @@ impl Agents {
         };
         self.switches.threads.store(threads_on, SeqCst);
         self.switches.others.store(others_on, SeqCst);
+        let your_tabs = saved.get("your_tabs").and_then(Value::as_bool);
+        self.switches
+            .your_tabs
+            .store(your_tabs != Some(false), SeqCst);
         self.scripts = saved
             .get("scripts")
             .and_then(Value::as_bool)
@@ -1397,11 +1441,37 @@ impl Agents {
         self.notify
     }
 
+    /// Whether a message written while a thread works goes into its turn under way (Q3).
+    pub fn goes_in_now(&self) -> bool {
+        self.goes_in_now
+    }
+
+    /// Settings › Threads' `While a thread works, a message`: `Goes in now` or `Waits its turn`.
+    pub fn set_goes_in_now(&mut self, now: bool, cx: &mut Context<Self>) {
+        self.goes_in_now = now;
+        self.save();
+        cx.notify();
+    }
+
     /// Settings › Agents' Notify.
     pub fn set_notify(&mut self, notify: crate::needs_you::Notify, cx: &mut Context<Self>) {
         self.notify = notify;
         self.save();
         cx.notify();
+    }
+
+    /// Settings › Agents › Sound.
+    pub fn sound(&self) -> bool {
+        self.sound
+    }
+
+    /// Settings › Agents › Sound.
+    pub fn set_sound(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on != self.sound {
+            self.sound = on;
+            self.save();
+            cx.notify();
+        }
     }
 
     /// Settings › Agents' Site notes. Off, no answer carries a site's notes from then on.
@@ -1410,6 +1480,29 @@ impl Agents {
             return;
         }
         self.notes_off = !on;
+        self.save();
+        cx.notify();
+    }
+
+    /// Whether threads may list the user's open tabs and copy one: Threads' switch under the inside
+    /// one, on until the user turns it off (#4403).
+    pub fn your_tabs(&self) -> bool {
+        self.switches.your_tabs.load(SeqCst)
+    }
+
+    /// Sets whether threads may see the user's open tabs, the user's click alone. Off, a thread's
+    /// next tools/list has neither tool and a call to either is refused as one it doesn't have;
+    /// what a thread already looked at is forgotten, so nothing of it can be opened after.
+    pub fn set_your_tabs(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on == self.your_tabs() {
+            return;
+        }
+        self.switches.your_tabs.store(on, SeqCst);
+        if !on {
+            for task in &mut self.tasks.tasks {
+                task.seen_tabs.clear();
+            }
+        }
         self.save();
         cx.notify();
     }
@@ -2001,7 +2094,7 @@ impl Agents {
                 back: None,
                 reply: None,
                 timer: None,
-                sign_in: false,
+                step: Step::HandOff,
                 taken: false,
             };
             self.hold(tab, held);
@@ -2132,7 +2225,8 @@ impl Agents {
         // an entry from its action. So one that names no tool of the agent's ends here, before
         // anything is run, shown or kept by that word: no call can leave an entry that reads as
         // the browser's own or the user's.
-        if !tools::has(&call.agent, &call.tool) {
+        let your_tabs = self.your_tabs();
+        if !tools::has(&call.agent, &call.tool, your_tabs) {
             let none = format!("There's no tool {}.", call.tool);
             _ = call.reply.send(ToolResult::error(none));
             // A strand that calls one of its thread's own stops the thread, as it isn't allowed.
@@ -2169,7 +2263,7 @@ impl Agents {
     }
 
     /// `call`, once it's known to be the agent's to make and in its thread's name if a strand's.
-    fn called(&mut self, call: Call, says: String, cx: &mut Context<Self>) {
+    fn called(&mut self, mut call: Call, says: tools::Note, cx: &mut Context<Self>) {
         // A task the user stopped keeps its connection for their next message, so its calls still
         // come: one that waited its turn in the server behind a slow page, or one its assistant
         // made as it was interrupted. Each is answered as stopped, and nothing of it is run,
@@ -2203,7 +2297,21 @@ impl Agents {
             _ = call.reply.send(stopped);
             return;
         }
+        // A copy of the user's tab is open_tab's open of the page it's at, by open_tab's checks,
+        // step and entry, in a tab of the thread's own (#4403). One it can't copy opens nothing.
+        let copy = call.tool == tools::YOUR_TABS[1];
+        if copy {
+            let Some(url) = self.your_tab_url(&call.agent, &call.arguments, cx) else {
+                _ = call.reply.send(ToolResult::error(your_tabs::STALE));
+                return;
+            };
+            call.tool = "open_tab".into();
+            call.arguments = json!({ "url": url });
+        }
         self.trace_call(&call, says, cx);
+        if copy {
+            self.mark_copy(&call.agent, call.id);
+        }
         // check.sh reads this line.
         log!("browser: agent {} calls {}", call.agent, call.tool);
         self.live.insert(call.agent.clone());
@@ -2342,6 +2450,13 @@ impl Agents {
                 let current = (self.current.get(&(agent.clone(), connection)).copied())
                     .filter(|tab| !self.withheld(&agent, *tab));
                 _ = reply.send(ToolResult::text(tools::tab_list(&tabs, current, &mine)));
+            }
+            // Each look is in the log, with no title or site of the user's (#4403).
+            "your_tabs" => {
+                let (listed, count) = self.look_at_your_tabs(&agent, cx);
+                self.note_on(&agent, connection, "your_tabs", "", &count.to_string(), "");
+                cx.notify();
+                _ = reply.send(ToolResult::text(listed));
             }
             "read_page" => {
                 let tab = match tools::tab_argument(&arguments) {
@@ -2585,7 +2700,7 @@ impl Agents {
                     back: None,
                     reply: Some(wait),
                     timer: None,
-                    sign_in: false,
+                    step: Step::HandOff,
                     taken: false,
                 };
                 self.hold(tab, held);
@@ -3370,7 +3485,7 @@ impl Agents {
             back: None,
             reply: Some(Waiter::Call(reply)),
             timer: None,
-            sign_in: true,
+            step: Step::SignIn,
             taken: false,
         };
         self.hold(tab, held);
@@ -3425,7 +3540,10 @@ impl Agents {
             .filter_map(|task| task.session.as_ref())
             .any(|session| session.withheld && session.tabs.contains(&tab));
         let sign_in = matches!(self.dialogs.get(&tab), Some((DialogKind::SignIn, _)))
-            || self.held.get(&tab).is_some_and(|held| held.sign_in)
+            || self
+                .held
+                .get(&tab)
+                .is_some_and(|held| held.step == Step::SignIn)
             || sign_in::quiet(tab);
         !(self.held.contains_key(&tab)
             || self.unkept.marked(tab)
@@ -3455,7 +3573,7 @@ impl Agents {
             back: None,
             reply: None,
             timer: None,
-            sign_in: false,
+            step: Step::HandOff,
             taken: true,
         };
         self.hold(tab, held);
@@ -3645,7 +3763,7 @@ impl Agents {
             {
                 let mut answer = answer_of(tab, event);
                 // The call that met the sign-in asked for no handoff, so it hears why it waited.
-                if held.sign_in {
+                if held.step == Step::SignIn {
                     answer.text = format!("{SIGNED_IN} {}", answer.text);
                 }
                 match reply {
@@ -4160,6 +4278,7 @@ impl Agents {
             _ if self.said_never(&act.agent, &site) => tier::Why::Never,
             _ => why,
         });
+        self.judged(&act.agent, act.connection, act.call, why);
         match why {
             Some(why) if !tier.allows(why) => self.stopped(act, site, why, tier, cx),
             // What the tier allowed has its answer: a request's changes go with it.
@@ -4242,9 +4361,10 @@ impl Agents {
         self.browser.file_field_drop(id);
         let label = field.get("label").and_then(Value::as_str).unwrap_or("");
         let label = page::clip(&request::plain(label), 60);
-        let files = match field.get("many").and_then(Value::as_bool) {
-            Some(true) => "files",
-            _ => "a file",
+        let many = field.get("many").and_then(Value::as_bool) == Some(true);
+        let files = match many {
+            true => "files",
+            false => "a file",
         };
         let why = match label.is_empty() {
             true => format!("Choose {files}."),
@@ -4280,7 +4400,7 @@ impl Agents {
             back: None,
             reply: Some(Waiter::Call(reply)),
             timer: None,
-            sign_in: false,
+            step: Step::Files { many },
             taken: false,
         };
         self.hold(tab, held);
@@ -4477,6 +4597,10 @@ impl Agents {
             why: held.back.as_ref().unwrap_or(&held.why).clone().into(),
             tab,
             back: held.back.is_some(),
+            step: match held.back {
+                Some(_) => Step::Back,
+                None => held.step,
+            },
         })
     }
 
@@ -4611,7 +4735,12 @@ impl Agents {
                 _ = reply.send(ToolResult::error("The tab couldn't open."));
                 return;
             }
-            self.note(&agent, connection, action, &site, "");
+            // A copy of the user's tab says so in the log (YT4).
+            let from = match self.is_copy(&agent, call) {
+                true => tools::FROM_YOUR_TABS,
+                false => "",
+            };
+            self.note_on(&agent, connection, action, &site, from, "");
             cx.notify();
             self.current.insert((agent.clone(), connection), tab);
             self.opened(&agent, call, tab);
@@ -6045,6 +6174,8 @@ impl Agents {
             "last": last,
             "others_level": self.tasks.others_start.id(),
             "notify": self.notify.id(),
+            "mid_turn": if self.goes_in_now { "goes_in" } else { "waits" },
+            "sound": self.sound,
             "installed": (self.tasks.sign_ins.installed.iter())
                 .map(|cli| cli.id())
                 .collect::<Vec<_>>(),
@@ -6052,6 +6183,7 @@ impl Agents {
         let saved = json!({
             "threads": self.threads(),
             "other_apps": self.other_apps(),
+            "your_tabs": self.your_tabs(),
             "agents": agents,
             "grants": grants,
             "fenced": self.fenced,
@@ -6059,6 +6191,7 @@ impl Agents {
             "tasks": tasks,
             "scripts": self.scripts,
             "notes": !self.notes_off,
+            "folders": self.folders.saved(),
         });
         if let Err(error) = clients::write_private(path, saved.to_string().as_bytes()) {
             log!("couldn't save the agents' settings: {error}");
