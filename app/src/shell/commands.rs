@@ -1074,6 +1074,7 @@ impl Command {
     /// its name, with the number of a Space's, as each of ⌃1–⌃9 has keys of its own.
     pub fn key_name(self) -> String {
         match self {
+            Command::SelectTab(index) => format!("select-tab-{}", index + 1),
             Command::SelectSpace(index) => format!("select-space-{}", index + 1),
             Command::FocusPane(index) => format!("focus-pane-{}", index + 1),
             _ => self.name().to_string(),
