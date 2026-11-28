@@ -222,7 +222,6 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
         IloKind::KeptHere => (format!("· {agent} still has this conversation."), None),
         IloKind::Gone => (format!("· {}", kept::gone_words(agent)), None),
         IloKind::NotKept => (format!("· {agent} didn't keep this conversation."), None),
-        IloKind::KeepsNothing => (format!("· {agent} doesn't keep conversations."), None),
         IloKind::NoProfile => ("· This thread's profile was deleted.".into(), None),
         IloKind::NoSpace => ("· This thread's profile has no Space left.".into(), None),
         IloKind::Kept { words } => (words.to_string(), None),
@@ -342,7 +341,6 @@ pub fn body(kind: &IloKind, at: &str) -> Option<String> {
         IloKind::KeptHere
         | IloKind::Gone
         | IloKind::NotKept
-        | IloKind::KeepsNothing
         | IloKind::NoProfile
         | IloKind::NoSpace => None,
         IloKind::Kept { .. } => None,

@@ -167,20 +167,19 @@ pub struct WallFor<'a> {
     pub cli_home: &'a Path,
     pub claude_config: Option<&'a Path>,
     /// Whether the run keeps its conversation (kept.rs), which Claude Code files in a folder of
-    /// its home named for the run's folder: the one place in its home it may write but its sign-in.
+    /// its home named for the run's folder and Codex in its home's `sessions`: the one place in
+    /// its home it may write but its sign-in.
     pub keeps: bool,
 }
 
-/// Where `cli` keeps its own files on this computer, as it reads its variables: its home, and
-/// for Claude Code its `.claude.json`, which `CLAUDE_CONFIG_DIR` moves into its home.
+/// Where `cli` keeps its own files for a run: its home, and for Claude Code its `.claude.json`,
+/// which `CLAUDE_CONFIG_DIR` moves into its home, as it reads its variables. Codex's is ilo's
+/// own, which every start of it is given (codex.rs `home`).
 pub fn cli_home(cli: Cli) -> (PathBuf, Option<PathBuf>) {
     let home = super::clients::home();
     let from = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     match cli {
-        Cli::Codex => (
-            from("CODEX_HOME").map_or(home.join(".codex"), PathBuf::from),
-            None,
-        ),
+        Cli::Codex => (super::codex::home(), None),
         Cli::Claude => match from("CLAUDE_CONFIG_DIR").map(PathBuf::from) {
             Some(dir) => (dir.clone(), Some(dir.join(".claude.json"))),
             None => (home.join(".claude"), Some(home.join(".claude.json"))),
@@ -389,11 +388,14 @@ fn build(task: &WallFor) -> Result<Wall, WallRefused> {
             .ok_or_else(|| failed(NO_BRIDGE))?,
         None => task.task_dir.join(NO_TOOLS),
     };
-    // The folder its assistant files a kept conversation in, by the run's folder as the program
-    // sees it, resolved: its home's `projects/<name>` (kept.rs).
-    let project = match task.keeps {
-        false => None,
-        true => {
+    // The folder its assistant files a kept conversation in, resolved: Claude Code's home's
+    // `projects/<name>`, by the run's folder as the program sees it (kept.rs), and Codex's home's
+    // `sessions`, which it files each thread in by its day. Codex's home is ilo's, and its other
+    // threads there are tasks' of this profile's.
+    let project = match (task.keeps, task.cli) {
+        (false, _) => None,
+        (true, Cli::Codex) => Some(resolve(&cli_home.join(rules::SESSIONS_NAME))?),
+        (true, Cli::Claude) => {
             let dir = resolve(task.task_dir)?;
             let name = super::kept::project_name(&dir).ok_or_else(|| failed(NO_PROJECT))?;
             Some(resolve(&cli_home.join(rules::PROJECTS_NAME))?.join(name))

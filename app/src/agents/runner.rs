@@ -250,7 +250,10 @@ impl Process {
                 )?;
                 command.args(super::kept::claude_args(claude_args(launch), keep));
             }
-            Cli::Codex => _ = command.arg("app-server"),
+            Cli::Codex => {
+                super::codex::made_home()?;
+                command.arg("app-server");
+            }
         }
         command
             .current_dir(&launch.dir)
@@ -268,7 +271,7 @@ impl Process {
         let stdin = Arc::new(Mutex::new(child.stdin.take()));
         let stdout = child.stdout.take().expect("piped");
         let stderr = child.stderr.take().expect("piped");
-        let codex = (launch.cli == Cli::Codex).then(|| Arc::new(super::codex::State::default()));
+        let codex = (launch.cli == Cli::Codex).then(|| Arc::new(super::codex::State::kept(keep)));
         let id = child.id();
         let child = Arc::new(Mutex::new(Some(child)));
         let process = Process {
@@ -550,8 +553,10 @@ pub fn sets(launch: &Launch) -> Vec<(&'static str, OsString)> {
         sets.push((PATH, path.into()));
     }
     // The token reaches the bridge through Codex's environment, and through Claude's config.
+    // Codex runs in its home of ilo's, never the user's (codex.rs `home`).
     if launch.cli == Cli::Codex {
         sets.push((super::bridge::TOKEN, (&launch.server.token).into()));
+        sets.push((super::codex::HOME_VAR, super::codex::home().into()));
     }
     // Inside a wall Claude Code keeps nothing of its own in the user's folders, which the wall
     // denies it: no history of what it was asked, no memory, no copies of the files it changes,
@@ -609,7 +614,11 @@ pub fn kept(cli: Cli) -> Vec<&'static str> {
             &PROXY[..],
         ]
         .concat(),
-        Cli::Codex => [&[PATH, super::bridge::TOKEN][..], &PROXY[..]].concat(),
+        Cli::Codex => [
+            &[PATH, super::bridge::TOKEN, super::codex::HOME_VAR][..],
+            &PROXY[..],
+        ]
+        .concat(),
     }
 }
 

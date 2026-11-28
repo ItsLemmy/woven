@@ -628,11 +628,138 @@ fn remove_all_leaves_no_kept_file(cx: &mut TestAppContext) {
     }
 }
 
-/// Codex keeps nothing: its task, stopped, says so where its reply
-/// field was, with Start Again, and ilo holds nothing for it.
+/// A stand-in for Codex's app-server, in the home it's given: it writes that home beside itself,
+/// keeps a thread it starts by the folder it runs in and the first message it's sent, finds it by
+/// that folder, and once it goes on with it, answers with the first message. Run with nothing, it
+/// ends at once.
+#[cfg(unix)]
+const CODEX_STAND_IN: &str = r#"#!/bin/sh
+[ "$1" = app-server ] || exit 0
+printf '%s\n' "$CODEX_HOME" > "$0.home"
+kept="$CODEX_HOME/sessions"
+mkdir -p "$kept"
+field() { printf '%s' "$line" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
+resumed=
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"id":%s,"result":{"userAgent":"codex_cli_rs/0.172.0 (Made Up OS)"}}\n' "$id" ;;
+    *'"method":"thread/start"'*)
+      field cwd > "$kept/thread-1.cwd"
+      printf '{"id":%s,"result":{"thread":{"id":"thread-1"},"activePermissionProfile":{"id":"%s"}}}\n' "$id" "$(field permissions)" ;;
+    *'"method":"thread/list"'*)
+      data='[]'
+      [ "$(cat "$kept/thread-1.cwd" 2>/dev/null)" = "$(field cwd)" ] && data='[{"id":"thread-1"}]'
+      printf '{"id":%s,"result":{"data":%s}}\n' "$id" "$data" ;;
+    *'"method":"thread/resume"'*)
+      resumed=$(field threadId)
+      printf '{"id":%s,"result":{"thread":{"id":"%s"},"activePermissionProfile":{"id":"%s"}}}\n' "$id" "$resumed" "$(field permissions)" ;;
+    *'"method":"turn/start"'*)
+      if [ -n "$resumed" ]; then
+        said="You first asked: $(cat "$kept/$resumed.first")"
+      else
+        field text > "$kept/thread-1.first"
+        said="Two seats at 9:05, car 4."
+      fi
+      printf '{"id":%s,"result":{"turn":{"id":"turn-1"}}}\n' "$id"
+      printf '{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-1","text":"%s"}}}\n' "$said"
+      printf '{"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"completed"}}}\n' ;;
+  esac
+done
+"#;
+
+/// A Codex task is kept as Claude Code's is (#4507), driven through its app-server's stand-in: its
+/// run keeps the thread in Codex's home of ilo's, and a reply after that run went goes on with the
+/// same thread, whose answer knows the first message. Codex is never given another home.
 #[cfg(unix)]
 #[gpui::test]
-fn an_ended_codex_task_says_codex_keeps_none(cx: &mut TestAppContext) {
+fn a_reply_to_a_codex_task_goes_on_with_the_thread_it_kept(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let run = Run::new("codex-reply", cx);
+    let codex = run.profile.join("bin/codex");
+    std::fs::write(&codex, CODEX_STAND_IN).unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for _ in 0..200 {
+        let ran = crate::child::command(&codex)
+            .stdin(std::process::Stdio::null())
+            .status();
+        match ran {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            ran => {
+                ran.expect("the stand-in didn't run");
+                break;
+            }
+        }
+    }
+    run.agents.update(cx, |agents, _| {
+        let found = Found {
+            ready: Ready::SignedIn,
+            program: Some(codex.clone()),
+            ..Default::default()
+        };
+        agents.tasks.found.insert(Cli::Codex, found);
+    });
+    // What the task's conversation says, once it says `said`.
+    let says = |agent: &str, said: &str, cx: &mut TestAppContext| {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            let lines = run.talk(agent, cx).lines;
+            if lines
+                .iter()
+                .any(|line| matches!(line, Line::Said(text) if text.contains(said)))
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!(
+            "the task never said {said:?}: {:?}",
+            run.talk(agent, cx).lines
+        );
+    };
+
+    let agent = run.start(Cli::Codex, cx);
+    says(&agent, "Two seats at 9:05", cx);
+    assert!(matches!(run.state(&agent, cx), State::Done { .. }));
+    let id = run.id(&agent, cx);
+    let home = wait_for(&beside(&codex, "home"));
+    assert_eq!(
+        home.trim_end(),
+        crate::agents::codex::home().to_str().unwrap()
+    );
+    assert_ne!(
+        PathBuf::from(home.trim_end()),
+        crate::agents::clients::home().join(".codex")
+    );
+    // Its run went, as at a quit.
+    run.said(&agent, Out::Gone(String::new()), cx);
+    assert!(matches!(run.state(&agent, cx), State::Done { .. }));
+
+    (run.agents).update(cx, |agents, cx| {
+        agents.reply(&agent, "And back on Sunday?", cx)
+    });
+    says(
+        &agent,
+        "You first asked: Find two seats to Lisbon for Saturday",
+        cx,
+    );
+    assert_eq!(run.id(&agent, cx), id, "the same conversation");
+    assert!(
+        run.ilo_lines(&agent, cx)
+            .iter()
+            .all(|kind| !ilo::in_field(kind))
+    );
+}
+
+/// A Codex task is kept as Claude Code's is (#4507): no line names Codex as keeping nothing. One
+/// whose run never started has nothing kept, and says so where its reply field was, as any
+/// assistant's does, with Start Again.
+#[cfg(unix)]
+#[gpui::test]
+fn an_ended_codex_task_that_never_ran_says_it_kept_nothing(cx: &mut TestAppContext) {
     let run = Run::new("codex", cx);
     let agent = run.start(Cli::Codex, cx);
     // Codex isn't installed here, so its task couldn't go on, and keeps its field for the fix.
@@ -642,7 +769,7 @@ fn an_ended_codex_task_says_codex_keeps_none(cx: &mut TestAppContext) {
     (run.agents).update(cx, |agents, _| {
         agents.task_mut(&agent).unwrap().state = State::Stopped
     });
-    assert_eq!(run.ilo_lines(&agent, cx), [IloKind::KeepsNothing]);
+    assert_eq!(run.ilo_lines(&agent, cx), [IloKind::NotKept]);
     let talk = run.talk(&agent, cx);
     let Some(Line::Ilo(last)) = talk.lines.last() else {
         panic!("ilo's line isn't last");
