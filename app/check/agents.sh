@@ -1130,10 +1130,10 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
   line="browser: task agent claude is SignedIn at $home/.local/bin/claude"
   until_logged "$line" 300 ||
     fail "the stand-in claude wasn't found signed in: $(grep '^browser: task agent claude ' "$log" | tail -1)"
-  # It lands in woven's home for it, the profile's Agents/Claude, and never the user's ~/.claude.
-  kept="${BROWSER_PROFILE_DIR:-$profile_dir}/Agents/Claude/.credentials.json"
+  # It lands in woven's home for it, the profile's Assistants/Claude, and never the user's ~/.claude.
+  kept="${BROWSER_PROFILE_DIR:-$profile_dir}/Assistants/Claude/.credentials.json"
   [ "$(stat -f %Lp "$kept" 2>/dev/null)" = 600 ] ||
-    fail "claude's sign-in from its box kept no file in the profile's Agents/Claude only its user reads"
+    fail "claude's sign-in from its box kept no file in the profile's Assistants/Claude only its user reads"
   [ -e "$home/.claude/.credentials.json" ] &&
     fail "claude's sign-in from its box landed in the user's ~/.claude"
   # Its page came from the run's server, and its way back is the stand-in's: it ends signed in

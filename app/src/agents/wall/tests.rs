@@ -342,3 +342,18 @@ fn only_the_folder_panel_grants_a_folder() {
     makers.sort();
     assert_eq!(makers, ["files.rs", "tests.rs"]);
 }
+
+/// A profile that already keeps the Agents' settings, as every one that has used them does, still
+/// takes Claude Code's home: under that file no folder can be made, and its box would never go up.
+#[test]
+fn claude_has_a_home_beside_the_agents_settings_file() {
+    let profile = std::env::temp_dir().join(format!("ilo-claude-home-in-{}", std::process::id()));
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::write(profile.join("Agents"), "the Agents' settings").unwrap();
+    let home = super::claude_home_in(&profile);
+    let made = std::fs::create_dir_all(&home);
+    _ = std::fs::remove_dir_all(&profile);
+    made.unwrap();
+    assert!(home.starts_with(&profile));
+    assert!(!home.starts_with(profile.join("Agents")));
+}

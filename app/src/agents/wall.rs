@@ -201,9 +201,13 @@ pub fn claude_home() -> PathBuf {
     #[cfg(test)]
     return std::env::temp_dir().join(format!("ilo-claude-home-{}", std::process::id()));
     #[cfg(not(test))]
-    PathBuf::from(crate::profile_dir())
-        .join("Agents")
-        .join("Claude")
+    claude_home_in(std::path::Path::new(&crate::profile_dir()))
+}
+
+/// Claude Code's home in `profile`, beside Codex's: not under its `Agents`, which is the Agents'
+/// settings file, so no folder can be made there.
+fn claude_home_in(profile: &std::path::Path) -> PathBuf {
+    profile.join("Assistants").join("Claude")
 }
 
 /// What each boxed start of Claude Code is given, so it takes `claude_home` for its own.
