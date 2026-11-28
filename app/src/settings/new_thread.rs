@@ -5,7 +5,7 @@
 use super::*;
 use browser::agents::task::MODEL;
 use browser::agents::tier::{ACCESS, Tier};
-use browser::command_bar::{self, EFFORT_DEFAULT, EFFORT_NAME, ModelPick};
+use browser::command_bar::{self, EFFORT_NAME, ModelPick};
 
 /// The group's heading, as drawn (S8), and the line under it, as the table has it (ST1).
 const NEW_THREAD: &str = "A new thread starts with";
@@ -51,10 +51,11 @@ impl Settings {
             let levels = command_bar::efforts_of(&agent.id);
             if !levels.is_empty() {
                 let effort = last.effort.filter(|level| levels.contains(level));
-                let words = effort.map_or(EFFORT_DEFAULT.into(), command_bar::effort_name);
+                let default = command_bar::effort_default_of(&agent.id);
+                let words = command_bar::effort_words(levels, default, effort);
                 let agents = agents.clone();
                 let choose = cx.listener(move |settings, _, window, cx| {
-                    settings.choose_effort(&agents, levels, effort, window, cx)
+                    settings.choose_effort(&agents, (levels, default), effort, window, cx)
                 });
                 let effort = self
                     .popup(Popup::NewThreadEffort, words.into(), POPUP_WIDTH, choose)
@@ -101,12 +102,12 @@ impl Settings {
     fn choose_effort(
         &mut self,
         agents: &Entity<Agents>,
-        levels: &'static [&'static str],
+        (levels, default): (&'static [&'static str], Option<&'static str>),
         current: Option<&'static str>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let (picks, items) = command_bar::effort_choices(levels, current);
+        let (picks, items) = command_bar::effort_choices(levels, default, current);
         let (settings, agents) = (cx.weak_entity(), agents.clone());
         let picked = Box::new(move |picked: Option<usize>, cx: &mut App| {
             if let Some(&effort) = picked.and_then(|at| picks.get(at)) {

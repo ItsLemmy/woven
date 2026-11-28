@@ -33,8 +33,7 @@ use crate::{
 
 use crate::model_menu::SIGN_IN;
 pub use crate::model_menu::{
-    DEFAULT_ROW, ModelPick, TaskAgent, TaskAgents, model_choices, model_words, next_model,
-    starts_on,
+    ModelPick, TaskAgent, TaskAgents, model_choices, model_words, next_model, starts_on,
 };
 
 mod calculator;
@@ -265,27 +264,41 @@ pub fn level_choices(current: Tier) -> (Vec<Tier>, Vec<MenuEntry>) {
     (tiers, items)
 }
 
-/// The effort menu, as what each row picks and its items: Default, which leaves the level to the
-/// program, then `levels`, each by `effort_name`, `picked` checked, Default with none. Nothing for
-/// a program that takes no effort. The composer and Settings' `A new thread starts with` both
+/// The effort menu, as what each row picks and its items: `levels`, each by `effort_name`, `picked`
+/// checked, or with none the level the program runs at when given none (`default`), whose row
+/// picks None, so the thread goes on following the program's own. There's no Default row. Nothing
+/// for a program that takes no effort. The composer and Settings' `A new thread starts with` both
 /// open it.
 pub fn effort_choices(
     levels: &'static [&'static str],
+    default: Option<&'static str>,
     picked: Option<&'static str>,
 ) -> (Vec<Option<&'static str>>, Vec<MenuEntry>) {
-    if levels.is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-    let picks: Vec<Option<&'static str>> = std::iter::once(None)
-        .chain(levels.iter().map(|level| Some(*level)))
+    let default = default.filter(|level| levels.contains(level));
+    let checked = picked.filter(|level| levels.contains(level)).or(default);
+    let picks = (levels.iter())
+        .map(|&level| Some(level).filter(|_| Some(level) != default))
         .collect();
-    let items = (picks.iter())
+    let items = (levels.iter())
         .map(|&level| MenuEntry {
-            checked: picked.filter(|each| levels.contains(each)) == level,
-            ..MenuEntry::named(level.map_or(EFFORT_DEFAULT.into(), effort_name), true)
+            checked: checked == Some(level),
+            ..MenuEntry::named(effort_name(level), true)
         })
         .collect();
     (picks, items)
+}
+
+/// What an effort trigger reads: the level `picked`, else the one the program runs at when given
+/// none (`default`), else its name.
+pub fn effort_words(
+    levels: &[&'static str],
+    default: Option<&'static str>,
+    picked: Option<&'static str>,
+) -> String {
+    match (picked.or(default)).filter(|level| levels.contains(level)) {
+        Some(level) => effort_name(level),
+        None => EFFORT_NAME.into(),
+    }
 }
 
 /// Whether the composer's model pick is for the assistant `id`.
@@ -315,10 +328,9 @@ const EFFORT: &str = "composer-effort";
 const PLUS_ID: &str = "composer-plus";
 const FILES: &str = "composer-files";
 const FOLDER: &str = "composer-folder";
-/// What the effort trigger reads before a pick, and the menu's row that leaves the level to the
-/// program (words table, D6).
+/// What the effort trigger reads before a pick where the program names no default (words table,
+/// D6).
 pub const EFFORT_NAME: &str = "Effort";
-pub const EFFORT_DEFAULT: &str = "Default";
 
 /// The most settings the bar lists for what's typed, after the commands that start with it.
 const SETTINGS_SHOWN: usize = 3;
@@ -375,6 +387,11 @@ pub struct Opens {
 /// (provider.rs); none for an assistant ilo doesn't run, or one that takes none.
 pub fn efforts_of(id: &str) -> &'static [&'static str] {
     crate::agents::provider::caps(id).map_or(&[], |caps| caps.efforts)
+}
+
+/// The level the program of the assistant `id` runs at when given none, where its provider says.
+pub fn effort_default_of(id: &str) -> Option<&'static str> {
+    crate::agents::provider::caps(id).and_then(|caps| caps.effort_default)
 }
 
 /// A level's name on the effort menu and its trigger: the words table's for those it names (D6),
@@ -2513,15 +2530,19 @@ impl CommandBar {
         }
     }
 
-    /// The effort trigger's menu, under it: Default, then the levels the composer's assistant's
-    /// own program takes, by `effort_name`, the one picked checked, Default before a pick. No menu
-    /// for an assistant whose program takes none. A pick holds for this thread only.
+    /// The effort trigger's menu, under it: the levels the composer's assistant's own program
+    /// takes, by `effort_name`, the one picked checked, or its program's own before a pick. No
+    /// menu for an assistant whose program takes none. A pick holds for this thread only.
     fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = &self.ask else { return };
         let Some(agent) = self.composer_assistant() else {
             return;
         };
-        let (levels, items) = effort_choices(efforts_of(&agent.id), ask.effort);
+        let (levels, items) = effort_choices(
+            efforts_of(&agent.id),
+            effort_default_of(&agent.id),
+            ask.effort,
+        );
         if levels.is_empty() {
             return;
         }
@@ -2539,7 +2560,7 @@ impl CommandBar {
         self.show_choices(EFFORT, items, chosen, window, cx);
     }
 
-    /// The user's pick on the composer's effort menu: a level, or None for Default.
+    /// The user's pick on the composer's effort menu: a level, or None for its program's own.
     fn pick_effort(&mut self, level: Option<&'static str>, cx: &mut Context<Self>) {
         let Some(ask) = &mut self.ask else { return };
         ask.effort = level;
@@ -2547,18 +2568,16 @@ impl CommandBar {
         cx.notify();
     }
 
-    /// What the effort trigger reads: its name before a pick, then the level picked; None where
-    /// the composer's assistant's program takes no effort, which leaves the trigger out.
+    /// What the effort trigger reads (`effort_words`); None where the composer's assistant's
+    /// program takes no effort, which leaves the trigger out.
     fn effort_words(&self) -> Option<SharedString> {
         let ask = self.ask.as_ref()?;
-        let levels = efforts_of(&self.composer_assistant()?.id);
+        let id = &self.composer_assistant()?.id;
+        let levels = efforts_of(id);
         if levels.is_empty() {
             return None;
         }
-        Some(match ask.effort.filter(|level| levels.contains(level)) {
-            Some(level) => effort_name(level).into(),
-            None => EFFORT_NAME.into(),
-        })
+        Some(effort_words(levels, effort_default_of(id), ask.effort).into())
     }
 
     /// The plus's rows in the composer, each a `crate::plus::Row`: File or Folder where this

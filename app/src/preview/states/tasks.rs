@@ -524,7 +524,7 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         finished: Vec::new(),
         folder: None,
         model: Some(model(Cli::Claude, Some("Opus"))),
-        effort: Some((Cli::Claude.efforts(), None)),
+        effort: Some((Cli::Claude.caps(), None)),
         queued: Vec::new(),
     };
     group_talk(&mut talk, &items);

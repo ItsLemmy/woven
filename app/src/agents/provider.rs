@@ -23,6 +23,10 @@ pub struct Caps {
     /// The effort levels its program takes at start, under the names its help gives them, in
     /// order; none where it takes no effort setting (#4140).
     pub efforts: &'static [&'static str],
+    /// The one of `efforts` its program runs at when given none, where the provider says it: the
+    /// effort menu's check and its trigger's name until the user picks another. None where it
+    /// doesn't, and the trigger reads `Effort`.
+    pub effort_default: Option<&'static str>,
 }
 
 /// The providers ilo has, in Settings' order.
@@ -39,6 +43,9 @@ pub const PROVIDERS: &[Caps] = &[
         },
         // Claude Code's `--effort` lists these.
         efforts: &["low", "medium", "high", "xhigh", "max"],
+        // Claude Code names its default level nowhere it tells: not its help, not initialize's
+        // models (`supportedEffortLevels` alone), not a run's init.
+        effort_default: None,
     },
     Caps {
         id: "codex",
@@ -52,6 +59,7 @@ pub const PROVIDERS: &[Caps] = &[
         },
         // Codex's help names no effort option.
         efforts: &[],
+        effort_default: None,
     },
 ];
 
