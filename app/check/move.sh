@@ -30,13 +30,17 @@ else
   hdiutil detach "$dir/mount" > /dev/null || fail "couldn't eject $released's DMG"
   old_plist="$dir/old.app/Contents/Info.plist"
   old_id=$(plutil -extract CFBundleIdentifier raw "$old_plist")
-  # The cookie key's Keychain item and the profile's folder are named by these.
-  for key in CFBundleName CrProductDirName; do
-    was=$(plutil -extract "$key" raw "$old_plist")
-    now=$(plutil -extract "$key" raw "$app/Contents/Info.plist")
-    [ "$was" = "$now" ] ||
-      fail "$key is '$now', not $released's '$was', so the update would find no cookie key or no profile"
-  done
+  # The cookie key's Keychain item is named by the app's name, and the prod profile's folder by
+  # CrProductDirName, which 0.3.0 predates: it named the folder by branding/name, its app's name.
+  new_plist="$app/Contents/Info.plist"
+  was=$(plutil -extract CFBundleName raw "$old_plist")
+  now=$(plutil -extract CFBundleName raw "$new_plist")
+  [ "$was" = "$now" ] ||
+    fail "CFBundleName is '$now', not $released's '$was', so the update would find no cookie key"
+  folder=$(plutil -extract CrProductDirName raw "$old_plist" 2> /dev/null) || folder=$was
+  now=$(plutil -extract CrProductDirName raw "$new_plist")
+  [ "$folder" = "$now" ] ||
+    fail "CrProductDirName is '$now', not $released's folder '$folder', so the update would find no profile"
   [ "$(cat branding/id)" = "$old_id" ] ||
     fail "branding/id is '$(cat branding/id)', not $released's '$old_id', so the update wouldn't replace it"
   profile="$dir/profile"
