@@ -357,7 +357,7 @@ void UseProfile(Profile* profile) {
   ObserveExtensions(profile);
   ObserveHistoryDeletions(profile);
   FollowProxy(profile);
-  ApplyAutoPictureInPicture(/*changed=*/false);
+  ApplyAutoPictureInPicture();
   ApplyEveryday(std::nullopt);
 }
 
@@ -380,13 +380,14 @@ void ReleaseProfiles() {
   Used().clear();
 }
 
-void ApplyAutoPictureInPicture(bool changed) {
+void ApplyAutoPictureInPicture() {
   ProfileManager* manager = g_browser_process->profile_manager();
-  const bool on = UserSettings().auto_picture_in_picture;
-  if (!manager || (on && !changed)) {
+  if (!manager) {
     return;
   }
-  // A private window's profile takes its profile's default.
+  const bool on = UserSettings().auto_picture_in_picture;
+  // A private window's profile takes its profile's block, and its allow as Chrome's Ask, which
+  // floats nothing in a private window.
   for (Profile* profile : manager->GetLoadedProfiles()) {
     SetMiniPlayerDefault(*HostContentSettingsMapFactory::GetForProfile(profile), on);
   }

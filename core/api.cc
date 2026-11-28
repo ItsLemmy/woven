@@ -2327,7 +2327,7 @@ bool bc_auto_picture_in_picture(void) {
 
 void bc_set_auto_picture_in_picture(bool on) {
   browser_core::UserSettings().auto_picture_in_picture = on;
-  browser_core::ApplyAutoPictureInPicture(/*changed=*/true);
+  browser_core::ApplyAutoPictureInPicture();
   browser_core::SessionChanged();
 }
 

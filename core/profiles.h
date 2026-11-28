@@ -56,11 +56,10 @@ void UseProfile(Profile* profile);
 Profile* ProfileOrLoad(bc_id profile);
 // Lets the profiles go, at quit.
 void ReleaseProfiles();
-// Blocks automatic Picture in Picture by default in every profile loaded while the user has it off
-// in Settings, as Chrome's own default does, so a site the user allows in its Site Controls still
-// may. Turned on again, the default goes back to Chrome's, but only when it |changed|, so a
-// default chosen in Chrome's settings stays.
-void ApplyAutoPictureInPicture(bool changed);
+// Gives every profile loaded the default for automatic Picture in Picture that the Mini Player's
+// switch in Settings says (SetMiniPlayerDefault): on allows it, off blocks it, and a site the user
+// answered in its Site Controls keeps its own.
+void ApplyAutoPictureInPicture();
 // Chromium's settings Settings shows, browser-wide (session.h's Settings): one the user changed.
 enum class Everyday {
   kAskWhereToSave,

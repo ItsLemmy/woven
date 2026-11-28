@@ -158,7 +158,7 @@ void Apply(const std::vector<Entity>& entities) {
     ApplyWebRtc();
   }
   if (changed("auto_picture_in_picture")) {
-    ApplyAutoPictureInPicture(/*changed=*/true);
+    ApplyAutoPictureInPicture();
   }
   if (changed("ask_where_to_save")) {
     ApplyEveryday(Everyday::kAskWhereToSave);

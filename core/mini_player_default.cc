@@ -8,7 +8,7 @@ namespace browser_core {
 
 void SetMiniPlayerDefault(HostContentSettingsMap& map, bool on) {
   map.SetDefaultContentSetting(ContentSettingsType::AUTO_PICTURE_IN_PICTURE,
-                               on ? CONTENT_SETTING_DEFAULT : CONTENT_SETTING_BLOCK);
+                               on ? CONTENT_SETTING_ALLOW : CONTENT_SETTING_BLOCK);
 }
 
 }  // namespace browser_core

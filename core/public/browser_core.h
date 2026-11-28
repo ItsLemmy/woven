@@ -3308,9 +3308,10 @@ BC_EXPORT void bc_set_notification_prompts(bool on);
 BC_EXPORT bool bc_relay_calls(void);
 BC_EXPORT void bc_set_relay_calls(bool on);
 // Whether a page may take its video or call into Picture in Picture as its tab is hidden, the
-// Mini Player, in every profile: on unless the user turned it off. Off blocks it by default, as
-// Chrome's settings do, and a site the user allows in its Site Controls still may. The core keeps
-// it with the Spaces. The user's: agents get none.
+// Mini Player, in every profile: on unless the user turned it off. On allows it by default, so
+// Chrome asks no site in the Mini Player, and a site the user blocks in its Site Controls doesn't
+// float; off blocks it by default, and a site the user allows there still may. The core keeps it
+// with the Spaces. The user's: agents get none.
 BC_EXPORT bool bc_auto_picture_in_picture(void);
 BC_EXPORT void bc_set_auto_picture_in_picture(bool on);
 // Security & Privacy › Third-party cookies: Block All blocks them in every window, and Allow, the
