@@ -12661,7 +12661,10 @@ mod tasks {
         list(Some(models(Some("opus"))), cx);
         let about = at_rest(&agents, cx);
         assert_eq!(about.len(), 3, "{about:?}");
-        assert_eq!((about[0].as_str(), about[1].as_str()), (PRODUCT, "Opus 5.5"));
+        assert_eq!(
+            (about[0].as_str(), about[1].as_str()),
+            (PRODUCT, "Opus 5.5")
+        );
         assert!(about[2].contains(':'), "{about:?}");
 
         // The one the thread was picked with, whatever the default is.

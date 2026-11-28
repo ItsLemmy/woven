@@ -388,7 +388,9 @@ impl Shell {
         }
         // What a screen reader is told of a task that came to need the user or to be done.
         let (mut told, mut answered) = (None, false);
-        let read = self.a11y && self.window_active;
+        // The window the user is in, as its host says: on Windows GPUI never hears the UI's window
+        // inside the browser window's activate (#4244).
+        let read = self.a11y && self.window_main;
         let drawn = (read.then(|| self.talk_agent()).flatten())
             .filter(|_| self.watched_task_page().is_none());
         let now = self.clock.now();
@@ -397,15 +399,25 @@ impl Shell {
         for card in &cards {
             let was = self.task_cards.iter().find(|old| old.agent == card.agent);
             // The window in front tells it, and nothing where its notification was posted.
-            if read
-                && was.is_none_or(|was| was.dot != card.dot)
+            if was.is_none_or(|was| was.dot != card.dot)
                 && let Some((came, false)) = crate::needs_you::came(&card.agent, cx)
             {
-                match drawn.as_ref() == Some(&card.agent) {
+                // check.sh reads this line: whether a screen reader is told, and by what, or why
+                // not.
+                let how = match (read, drawn.as_ref() == Some(&card.agent)) {
+                    (false, _) if !self.a11y => "not told, no screen reader",
+                    (false, _) => "not told, the user isn't in the window",
                     // Its conversation is drawn: its own line says a need, and the answer a finish.
-                    true => answered |= came == Told::Done && card.replies,
-                    false => told = Some(crate::needs_you::said(card, came)),
-                }
+                    (true, true) => {
+                        answered |= came == Told::Done && card.replies;
+                        "told by its conversation"
+                    }
+                    (true, false) => {
+                        told = Some(crate::needs_you::said(card, came));
+                        "told"
+                    }
+                };
+                log!("browser: task {} {:?} {how}", card.agent, came);
             }
             if was.is_none_or(|was| (&was.status, was.dot) != (&card.status, card.dot)) {
                 // check.sh reads this line.
@@ -691,7 +703,7 @@ impl Shell {
         }
     }
 
-    /// The glyph's colours: a title's ink and a state line's, and the stopped ring's, the ink at
+    /// The glyph's colours: a title's ink and the stopped ring's, the ink at
     /// `stopped`, under the floor text keeps, as it's a mark beside words that say the task
     /// stopped.
     fn glyph_inks(&self) -> glyph::Inks {
@@ -701,8 +713,8 @@ impl Shell {
         }
     }
 
-    /// A task's mark at rest, as the Library shows it: nothing at rest, or the grey ring of one stopped
-    /// or failed, in the glyph's box; at work the card's ring, held at the top.
+    /// A task's mark at rest, as the Library shows it: nothing at rest, or the grey ring of one
+    /// stopped or failed, in the glyph's box; at work the card's ring, held at the top.
     pub(super) fn status_mark(&self, dot: Dot) -> AnyElement {
         if let Some(mark) = glyph::at_rest(State::from(dot)) {
             return div()
