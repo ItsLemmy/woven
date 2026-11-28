@@ -1122,6 +1122,11 @@ impl Agents {
                 };
                 log!("browser: task agent {} sign-in {ended}", cli.id());
                 self.tasks.sign_ins.rows.insert(cli, row);
+                // check.sh reads a failure's words as the row shows them, said's plain ones alone.
+                if ended == "failed" {
+                    let says = self.assistant_row(cli).line;
+                    log!("browser: task agent {} sign-in row says {says}", cli.id());
+                }
                 self.look_after_click(cli, cx);
                 cx.notify();
             }
