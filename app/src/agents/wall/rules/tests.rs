@@ -41,14 +41,24 @@ fn codex_writes_in_its_home_its_four_sign_in_names_alone_each_directly_in_it() {
             "(allow file-write* (literal (string-append (param \"CLI_HOME\") \"/auth.json.lock\")))",
         ]
     );
-    // Claude Code's one fallback file, and nothing else of its home.
+    // Claude Code's fallback file, made new beside it and renamed into place, and the lock it
+    // takes as a folder alone, and nothing else of its home (#4497).
     let text = home(Cli::Claude);
+    let lock = "(literal (string-append (param \"CLI_HOME\") \"/.storage-write.lock\"))";
     assert_eq!(
         write_allows(&text),
         [
-            "(allow file-write* (literal (string-append (param \"CLI_HOME\") \"/.credentials.json\")))"
+            "(allow file-write* (regex (string-append \"^\" (regex-quote (param \"CLI_HOME\")) \
+             \"/\\\\.credentials\\\\.json\\\\.tmp\\\\.[^/]+$\")))",
+            "(allow file-write* (literal (string-append (param \"CLI_HOME\") \"/.credentials.json\")))",
+            &format!("(allow file-write* {lock})"),
         ]
     );
+    let folder_alone = format!(
+        "(deny file-write-create (require-all {lock} (require-not (vnode-type DIRECTORY))))"
+    );
+    assert!(text.lines().any(|line| line == folder_alone));
+    assert!(!home(Cli::Codex).contains("storage-write"));
 }
 
 #[test]
@@ -1110,6 +1120,68 @@ fn a_shell_starts_inside_the_whole_text_and_reaches_no_folder_of_the_users() {
         "refused\nrefused\nrefused\nmade\n",
         "{err}"
     );
+}
+
+/// A sign-in's box lets Claude Code save its sign-in as its file store does when the Keychain
+/// refuses it (2.1.332): its lock taken as a folder, the file made new beside it, renamed into
+/// place, and the lock let go. Nothing goes inside the lock, and neither is made as anything else
+/// (#4497).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sign_ins_box_saves_claudes_sign_in_as_its_file_store_does() {
+    use std::process::Stdio;
+    let folder = Folder::new("claude-save");
+    let made = |name: &str| {
+        let path = folder.0.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let (task, tmp, home) = (made("task"), made("tmp/0123456789abcdef"), made("home"));
+    let place = Places::make(&folder.0.join("places")).unwrap();
+    let none = task.join("none");
+    let paths = Paths {
+        task_dir: &task,
+        config: &none,
+        tmp: &tmp,
+        socket: &none,
+        program: Program::Folder(Path::new("/bin")),
+        bridge: Path::new("/bin/sh"),
+        cli_home: &home,
+        claude_config: Some(&home.join(".claude.json")),
+        project: None,
+        developer: None,
+    };
+    let rules = rules(Cli::Claude, 49152, &paths, place.mark(), true).unwrap();
+    let wall = super::super::Wall::inside(&rules, &[]).unwrap();
+    let mut command = wall.command(Path::new("/bin/sh"));
+    let script = r#"set -C; home="$0"; lock="$home/.storage-write.lock"
+        temp="$home/.credentials.json.tmp.0123abcd"
+        /bin/mkdir "$lock" || echo no-lock
+        /bin/mkdir "$lock/inside" 2>/dev/null && echo inside
+        printf '{}' > "$temp" || echo no-temp
+        /bin/chmod 600 "$temp" || echo no-mode
+        /bin/mv "$temp" "$home/.credentials.json" || echo no-rename
+        /bin/rmdir "$lock" || echo no-unlock
+        /bin/ln -s /tmp "$lock" 2>/dev/null && echo linked
+        /bin/mkdir "$home/.credentials.json.tmp.made" 2>/dev/null && echo temp-folder
+        echo ended"#;
+    command
+        .args(["-c", script])
+        .arg(&home)
+        .current_dir(&task)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let (mut child, rising) = wall.start(&mut command).unwrap();
+    drop(child.stdin.take());
+    let risen = rising.expect("a walled start").risen();
+    let output = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(risen, Ok(()), "{err}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ended\n", "{err}");
+    let saved = std::fs::read_to_string(home.join(".credentials.json"));
+    assert_eq!(saved.ok().as_deref(), Some("{}"));
+    assert!(!home.join(".storage-write.lock").exists());
 }
 
 /// The whole text with the program named alone, as a program kept loose in a folder of the

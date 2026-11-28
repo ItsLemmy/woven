@@ -60,7 +60,8 @@ const BASE: &str = include_str!("base.sb");
 
 /// What the assistant writes in its home to keep its sign-in: Codex replaces `auth.json` by a
 /// rename from a `.auth-` file beside it and takes the two locks; Claude Code keeps its sign-in in
-/// the Keychain and falls back to the one file. A refused sign-in save signs the user out.
+/// the Keychain, which no box reaches, and falls back to the one file, which it replaces by a
+/// rename too. A refused sign-in save signs the user out.
 pub(crate) fn sign_in(cli: Cli) -> &'static [&'static str] {
     match cli {
         Cli::Codex => &["auth.json", "auth.lock", "auth.json.lock"],
@@ -68,12 +69,24 @@ pub(crate) fn sign_in(cli: Cli) -> &'static [&'static str] {
     }
 }
 
-/// The start of the temporary file a sign-in save renames into place, if the assistant has one.
+/// The start of the temporary file a sign-in save renames into place, if the assistant has one:
+/// Codex's, and Claude Code's file store's, made new each save (2.1.332, #4497).
 fn sign_in_temp(cli: Cli) -> Option<&'static str> {
     match cli {
         Cli::Codex => Some(".auth-"),
-        Cli::Claude => None,
+        Cli::Claude => Some(".credentials.json.tmp."),
     }
+}
+
+/// The folder an assistant makes in its home as the lock of each sign-in save, if it has one:
+/// Claude Code's file store makes it, keeps its times fresh while it saves and removes it, and
+/// saves nothing without it (2.1.332, #4497). Nothing is ever made inside it.
+fn sign_in_lock(cli: Cli) -> Option<String> {
+    let name = match cli {
+        Cli::Codex => return None,
+        Cli::Claude => ".storage-write.lock",
+    };
+    Some(format!("(literal {})", under_home(name)))
 }
 
 /// What a later start reads or runs, refused by name after every allow, so no allow added later
@@ -175,13 +188,15 @@ fn kept_out_filter(name: &str) -> String {
     }
 }
 
-/// What `cli` may write in its own home, in order: the sign-in's allows, the names a later start
-/// reads denied, then nothing but a plain file made under an allowed name, so no link, folder or
-/// pipe there leads the user's own later start somewhere else.
+/// What `cli` may write in its own home, in order: the sign-in's allows and its lock's, the names a
+/// later start reads denied, then nothing but a folder made as the lock and a plain file under
+/// every other allowed name, so no link or pipe there leads the user's own later start somewhere
+/// else.
 pub fn home(cli: Cli) -> String {
     let allows = sign_in_filters(cli);
+    let lock = sign_in_lock(cli);
     let mut text = String::new();
-    for filter in &allows {
+    for filter in allows.iter().chain(&lock) {
         text.push_str(&format!("(allow file-write* {filter})\n"));
     }
     let denied: Vec<String> = kept_out(cli)
@@ -192,6 +207,11 @@ pub fn home(cli: Cli) -> String {
     if cli == Cli::Claude {
         text.push_str(&format!(
             "(deny file-write* (literal (param \"{CLAUDE_CONFIG}\")))\n"
+        ));
+    }
+    if let Some(lock) = &lock {
+        text.push_str(&format!(
+            "(deny file-write-create (require-all {lock} (require-not (vnode-type DIRECTORY))))\n"
         ));
     }
     text.push_str(&format!(
@@ -318,7 +338,10 @@ pub fn text(shape: &Shape) -> String {
          (literal (param \"{BRIDGE}\")))\n\
          (allow file-read* file-test-existence {})\n",
         program(shape.program_folder),
-        sign_in_filters(shape.cli).join(" ")
+        (sign_in_filters(shape.cli).into_iter())
+            .chain(sign_in_lock(shape.cli))
+            .collect::<Vec<_>>()
+            .join(" ")
     ));
     if shape.cli == Cli::Claude {
         text.push_str(&format!(
