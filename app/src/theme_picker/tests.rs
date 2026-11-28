@@ -1115,3 +1115,19 @@ fn the_panels_pad_keeps_its_own_ink_on_either_sheet() {
         dark.on_overlay(dark.secondary())
     );
 }
+
+/// The panel over the window is drawn in the window's look, light in a light window and dark in
+/// a dark one (#4237).
+#[gpui::test]
+fn the_panel_follows_the_windows_look(cx: &mut TestAppContext) {
+    for tone in [Tone::Light, Tone::Dark] {
+        cx.update(|cx| crate::palette::set_current(Palette::of(None, tone), cx));
+        let panel = Panel::new(None, cx);
+        let drawn = (panel.window)
+            .read_with(&panel.cx.cx, |picker, _| {
+                picker.editing.as_ref().map(|editing| editing.palette.tone)
+            })
+            .unwrap();
+        assert_eq!(drawn, Some(tone));
+    }
+}

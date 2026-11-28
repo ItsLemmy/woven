@@ -2694,3 +2694,18 @@ fn a_waiting_threads_amber_reads_as_words_on_the_sidebar() {
         }
     }
 }
+
+/// The pickers' card is the floating fill of the window's own look, light in a light window and
+/// dark in a dark one (#4237).
+#[test]
+fn the_pickers_card_follows_the_windows_look() {
+    use crate::tokens::floating::{FILL, LIGHT_FILL};
+    for (tone, fill) in [(Tone::Dark, FILL), (Tone::Light, LIGHT_FILL)] {
+        let (card, fill) = (Palette::of(None, tone).card, rgba(fill));
+        assert_eq!(
+            (card.r, card.g, card.b),
+            (fill.r, fill.g, fill.b),
+            "{tone:?}"
+        );
+    }
+}
