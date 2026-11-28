@@ -288,15 +288,15 @@ pub fn inline(
     })
 }
 
-/// The ink of what's on the pad, its chips' plus and the value field: the panel's own second ink,
-/// and drawn inline on a light sheet, where the pad stays dark, the dark sheet's.
-fn pad_ink(palette: &Palette, theme: Option<&Theme>, inline: bool) -> Hsla {
-    match inline {
-        true => {
+/// The ink of what's on the pad, its chips' plus and the value field: the dark sheet's second ink,
+/// as the pad stays dark on a light sheet too.
+fn pad_ink(palette: &Palette, theme: Option<&Theme>) -> Hsla {
+    match palette.tone {
+        Tone::Light => {
             let dark = Palette::of(theme, Tone::Dark);
             dark.on_overlay(dark.secondary())
         }
-        false => palette.on_overlay(palette.secondary()),
+        Tone::Dark => palette.on_overlay(palette.secondary()),
     }
 }
 
@@ -451,8 +451,8 @@ pub fn show(
                 keyed: None,
                 drawn: false,
                 drawn_handles: None,
-                // The panel is a dark sheet over a dark or a light window, as the icon picker is.
-                palette: Palette::of(theme.as_ref(), Tone::Dark),
+                // The panel is drawn in the window's look, as the icon picker is.
+                palette: Palette::of(theme.as_ref(), palette::current(cx).tone),
             });
             window.focus(&picker.focus, cx);
             picker.host.show(over, x, top, &corners(left));
@@ -1475,7 +1475,7 @@ impl Render for ThemePicker {
         let text = palette.on_overlay(1.);
         let text_2 = palette.on_overlay(palette.secondary());
         let text_3 = palette.on_overlay(palette.tertiary());
-        let pad_text = pad_ink(&palette, theme.as_ref(), inline);
+        let pad_text = pad_ink(&palette, theme.as_ref());
         let ring_color = palette.plate(KEYED);
         // The keyboard's ring, as Focus Sidebar's, `RING_GAP` round what it rings, `width` by
         // `height` about `x`, `y`.

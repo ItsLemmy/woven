@@ -20,9 +20,6 @@ use gpui::{
 use crate::space_transparency::solid_share;
 use crate::theme::{self, DEFAULT_INTENSITY, GRAIN_STRENGTH, Theme};
 
-use crate::tokens::icon_picker::{
-    HINT as CARD_HINT, LABEL as CARD_LABEL, SEGMENTS_FILL as CARD_SEGMENTS,
-};
 use crate::tokens::palette::LIGHT_PLATE_GRAY;
 use crate::tokens::palette::NEEDS_YOU;
 pub use crate::tokens::palette::SECOND_AT;
@@ -551,18 +548,18 @@ impl Float {
         Rgba { a, ..colour }
     }
 
-    /// The look it's drawn in: the find bar, tooltips and the pickers are dark in both, so their
-    /// white text holds on any page.
+    /// The look it's drawn in: the find bar and tooltips are dark in both, so their white text
+    /// holds on any page.
     fn tone(self, tone: Tone) -> Tone {
         match self {
-            Float::FindBar | Float::Tooltip | Float::Picker => Tone::Dark,
+            Float::FindBar | Float::Tooltip => Tone::Dark,
             _ => tone,
         }
     }
 
-    /// The pickers' card's fill over what blurs behind it: the floating fill, dark in both looks.
-    fn card(self) -> Rgba {
-        self.floating(Tone::Dark).unwrap_or(rgb(OVERLAY_DARK))
+    /// The pickers' card's fill over what blurs behind it: the floating fill of the window's look.
+    fn card(self, tone: Tone) -> Rgba {
+        self.floating(tone).unwrap_or(self.colour(tone))
     }
 
     /// Its colour, opaque.
@@ -784,7 +781,7 @@ impl Palette {
             overlay_glyph_floor: 0.,
             float_shades: [0.; 3],
             page: tone.page(),
-            card: Float::Picker.card(),
+            card: Float::Picker.card(tone),
             swatch: Swatch::of(None, window),
             ground_shades: [0.; Ground::ALL.len()],
             pointed_shade: 0.,
@@ -1103,12 +1100,21 @@ impl Palette {
     }
 
     /// The accent and its label on a fill that's dark in either look, as the find bar's material
-    /// and the pickers' card are: the Space's, or without a theme the dark look's ink, as a light
-    /// window's own ink is such a fill's colour.
+    /// is: the Space's, or without a theme the dark look's ink, as a light window's own ink is such
+    /// a fill's colour.
     pub fn accent_on_dark(&self) -> (Rgba, Rgba) {
         match self.shown {
             Some(_) => (self.accent, self.accent_label),
             None => (Tone::Dark.ink(), label_on(Tone::Dark.ink())),
+        }
+    }
+
+    /// The accent and its label on the pickers' card, which is the window's own look: the Space's,
+    /// or without a theme the window's ink.
+    pub fn accent_on_card(&self) -> (Rgba, Rgba) {
+        match self.shown {
+            Some(_) => (self.accent, self.accent_label),
+            None => (self.tone.ink(), label_on(self.tone.ink())),
         }
     }
 
@@ -1396,7 +1402,11 @@ impl Palette {
     /// The pickers' card: the floating fill, then a step at a time toward its colour, opaque,
     /// until its hint and its segments' labels read on it over every point of the window.
     fn solve_card(&self, window: &Window) -> Rgba {
-        let (measured, opaque) = (Float::Picker.card(), Float::Picker.colour(self.tone));
+        let (measured, opaque) = (
+            Float::Picker.card(self.tone),
+            Float::Picker.colour(self.tone),
+        );
+        let look = crate::icon_picker::Look::of(self.tone);
         let behind = window.samples(self.layer_alpha);
         let steps = (1. / SHADE_STEP).round() as i32;
         let toward = |t: f32| Rgba {
@@ -1410,9 +1420,9 @@ impl Palette {
             .find(|&fill| {
                 behind.iter().all(|&at| {
                     let card = over(at, fill, fill.a);
-                    let segments = over(card, WHITE, rgba(CARD_SEGMENTS).a);
-                    contrast(over(card, WHITE, rgba(CARD_HINT).a), card) >= TEXT + BETWEEN
-                        && contrast(rgb(CARD_LABEL), segments) >= TEXT + BETWEEN
+                    let segments = over(card, look.ink, look.segments.a);
+                    contrast(over(card, look.ink, look.hint.a), card) >= TEXT + BETWEEN
+                        && contrast(look.label, segments) >= TEXT + BETWEEN
                 })
             })
             .unwrap_or(opaque)

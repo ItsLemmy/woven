@@ -259,7 +259,7 @@ pub fn open_at(
 }
 
 /// Shows the editor for `site`'s Boost, with its `icon`, `style` and `on`, `at` its place in browser window
-/// `over`, to its left if `left`, `height` tall, drawn in `palette`, the Space's on a dark sheet as the theme picker's.
+/// `over`, to its left if `left`, `height` tall, drawn in `palette`, the Space's on a dark sheet in either look.
 /// `requested` gets what the user asks of the Boost.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -1102,7 +1102,8 @@ impl Render for BoostEditor {
         let (arrow_y, left) = (editing.arrow_y, editing.left);
         let card_left = theme_picker::card_x(left);
         let card_x = |x: f32| px(card_left + x);
-        let card_fill = palette::current(cx).card_drawn();
+        // The editor stays a dark sheet in either look, so its card is its own dark palette's.
+        let card_fill = palette.card_drawn();
         // One card, one shape and one fill, at the height Advanced gives it.
         let card_height = height_of(style);
         let below = below(style);

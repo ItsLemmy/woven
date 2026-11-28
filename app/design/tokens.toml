@@ -609,6 +609,15 @@ hovered = 0xffff_ff1f
 hint = 0xffff_ff99
 # The search field's caret.
 caret = 0xffffff
+# In a light window the card is [floating]'s light fill, so its words are ink and its tracks and
+# plates are ink at the dark card's alphas (#4237).
+light-label = 0x1d1d1f
+light-segments-fill = 0x0000_0014
+light-chosen = 0x0000_0024
+light-hovered = 0x0000_0014
+# About 5.6:1 on the light fill.
+light-hint = 0x0000_0099
+light-caret = 0x000000
 
 [icon-picker.emoji]
 # The search field, 44 under the card's top, a segment control's height and the grid's width.

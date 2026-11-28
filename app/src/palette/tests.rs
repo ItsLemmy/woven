@@ -184,19 +184,19 @@ fn failures_over(
         .iter()
         .map(|&at| over(at, palette.card, palette.card.a))
         .collect();
-    let white = Hsla::from(WHITE);
+    let look = crate::icon_picker::Look::of(tone);
     check(
         "picker hint",
-        on(white.opacity(rgba(CARD_HINT).a), &cards),
+        on(Hsla::from(look.ink).opacity(look.hint.a), &cards),
         TEXT,
     );
     let segments: Vec<Rgba> = cards
         .iter()
-        .map(|&at| over(at, WHITE, rgba(CARD_SEGMENTS).a))
+        .map(|&at| over(at, look.ink, look.segments.a))
         .collect();
     let label = segments
         .iter()
-        .map(|&at| contrast(rgb(CARD_LABEL), at))
+        .map(|&at| contrast(look.label, at))
         .fold(f32::MAX, f32::min);
     check("picker segment label", label, TEXT);
     // A Library card is its Space's window, drawn in its palette, split segments too.
@@ -206,9 +206,9 @@ fn failures_over(
         on(palette.text(0.78), &card),
         TEXT,
     );
-    // The theme picker's panel is the pickers' card over the window, with plates of the dark
-    // palette's ink on it, as the picker is dark on either window; and the site controls the
-    // overlay, with plates of the ink.
+    // The theme picker's panel is the pickers' card over the window, with plates of the ink on
+    // it, as the picker is in the window's look; and the site controls the overlay, with plates of
+    // the ink.
     let overlay = palette.overlay;
     let on_overlay = |plates: &[f32]| -> Vec<Rgba> {
         plates
@@ -216,7 +216,7 @@ fn failures_over(
             .map(|&plate| over(overlay, ink, plate))
             .collect()
     };
-    let picker = Palette::of(theme, Tone::Dark);
+    let picker = Palette::of(theme, tone);
     let on_card = |plates: &[f32]| -> Vec<Rgba> {
         cards
             .iter()
@@ -481,19 +481,20 @@ fn states(palette: &Palette, window: &[Rgba], gray: f32) -> Vec<(String, Hsla, f
             ),
         ),
     ];
-    // Dark on any theme: the find bar, and the icon picker, on the pickers' card over the window,
-    // its segments on their track.
-    use crate::tokens::{find_bar, icon_picker};
+    // Dark on any theme: the find bar. In the window's look: the icon picker, on the pickers' card
+    // over the window, its segments on their track.
+    use crate::tokens::find_bar;
+    let look = crate::icon_picker::Look::of(palette.tone);
     let cards: Vec<Rgba> = window
         .iter()
         .map(|&at| over(at, palette.card, palette.card.a))
         .collect();
     let track: Vec<Rgba> = cards
         .iter()
-        .map(|&at| over(at, WHITE, rgba(CARD_SEGMENTS).a))
+        .map(|&at| over(at, look.ink, look.segments.a))
         .collect();
-    let label = Hsla::from(rgb(icon_picker::LABEL));
-    let chosen = Rgba::from(gpui::rgba(icon_picker::CHOSEN)).a;
+    let label = Hsla::from(look.label);
+    let chosen = look.chosen.a;
     states.extend([
         (
             "find bar button",
@@ -516,7 +517,9 @@ fn states(palette: &Palette, window: &[Rgba], gray: f32) -> Vec<(String, Hsla, f
             GLYPH,
             cards
                 .iter()
-                .flat_map(|&at| lay_dark(at, 0., &[STATE_PRESSED, STATE_HOVERED, chosen]))
+                .flat_map(|&at| {
+                    [STATE_PRESSED, STATE_HOVERED, chosen].map(|state| over(at, look.ink, state))
+                })
                 .collect(),
         ),
     ]);
@@ -2351,17 +2354,18 @@ fn the_worst_ground_under_a_float_is_the_panel_the_check_vm_measured() {
     }
 }
 
-/// The pickers' card is what floats' fill over the material (#4090), dark in both looks: its hint
-/// and its segments' labels read on it at every level, over the material's worst.
+/// The pickers' card is what floats' fill over the material (#4090), in the window's look: its
+/// hint and its segments' labels read on it at every level, over the material's worst.
 #[test]
 fn the_pickers_hint_and_labels_read_on_their_card_at_every_level() {
     for level in FLOAT_LEVELS {
         for tone in [Tone::Dark, Tone::Light] {
             let fill = Float::Picker.fill_at(tone, level);
-            let card = over(float_worst(Tone::Dark, level), fill, fill.a);
-            let segments = over(card, WHITE, rgba(CARD_SEGMENTS).a);
-            let hint = contrast(over(card, WHITE, rgba(CARD_HINT).a), card);
-            let label = contrast(rgb(CARD_LABEL), segments);
+            let look = crate::icon_picker::Look::of(tone);
+            let card = over(float_worst(tone, level), fill, fill.a);
+            let segments = over(card, look.ink, look.segments.a);
+            let hint = contrast(over(card, look.ink, look.hint.a), card);
+            let label = contrast(look.label, segments);
             assert!(
                 hint >= TEXT && label >= TEXT,
                 "{tone:?} at {level:?}: hint {hint:.2}, label {label:.2}"

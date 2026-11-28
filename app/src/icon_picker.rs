@@ -21,7 +21,7 @@ use gpui::{
 use crate::{
     dismissal::{By, Close, Why},
     elevation::Level,
-    palette::{Palette, STATE_HOVERED, STATE_PRESSED},
+    palette::{self, STATE_HOVERED, STATE_PRESSED, Tone},
     shell::KEY_CONTEXT,
     space_icon::{self, GLYPHS, SpaceIcon, has_icon},
     text_input::{self, Colors, TextInput},
@@ -46,9 +46,7 @@ use crate::tokens::icon_picker::ARROW_TIP_RADIUS;
 use crate::tokens::icon_picker::RADIUS;
 pub const HEIGHT: f32 = ARROW + CARD;
 use crate::tokens::icon_picker::BELOW_ICON;
-use crate::tokens::icon_picker::LABEL;
 use crate::tokens::icon_picker::SEGMENT_WIDTH;
-use crate::tokens::icon_picker::SEGMENTS_FILL;
 use crate::tokens::icon_picker::SEGMENTS_HEIGHT;
 use crate::tokens::icon_picker::SEGMENTS_RADIUS;
 use crate::tokens::icon_picker::SEGMENTS_TOP;
@@ -56,17 +54,63 @@ use crate::tokens::icon_picker::TRASH_GAP;
 use crate::tokens::icon_picker::TRASH_GLYPH;
 /// The glyphs, eight to a row on a 31 pt pitch, the first 12.25 in and 47.75 under the card's top.
 const COLUMNS: usize = 8;
-use crate::tokens::icon_picker::CARET;
-use crate::tokens::icon_picker::CHOSEN;
 use crate::tokens::icon_picker::GLYPH_SIZE;
 use crate::tokens::icon_picker::GRID_TOP;
 use crate::tokens::icon_picker::GRID_X;
-use crate::tokens::icon_picker::HINT;
-use crate::tokens::icon_picker::HOVERED;
 use crate::tokens::icon_picker::PITCH;
 use crate::tokens::icon_picker::PLATE;
 use crate::tokens::icon_picker::PLATE_RADIUS;
 use crate::tokens::text;
+
+/// The card's inks in a window's look: white on the dark card, ink on the light one, at the same
+/// alphas (#4237).
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub label: Rgba,
+    pub segments: Rgba,
+    pub chosen: Rgba,
+    pub hovered: Rgba,
+    pub hint: Rgba,
+    pub caret: Rgba,
+    /// What its plates under the pointer are drawn in.
+    pub ink: Rgba,
+}
+
+impl Look {
+    pub fn of(tone: Tone) -> Look {
+        use crate::tokens::icon_picker::*;
+        let [label, segments, chosen, hovered, hint, caret] = match tone {
+            Tone::Dark => [LABEL, SEGMENTS_FILL, CHOSEN, HOVERED, HINT, CARET],
+            Tone::Light => [
+                LIGHT_LABEL,
+                LIGHT_SEGMENTS_FILL,
+                LIGHT_CHOSEN,
+                LIGHT_HOVERED,
+                LIGHT_HINT,
+                LIGHT_CARET,
+            ],
+        };
+        Look {
+            label: rgb(label),
+            segments: rgba(segments),
+            chosen: rgba(chosen),
+            hovered: rgba(hovered),
+            hint: rgba(hint),
+            caret: rgb(caret),
+            ink: tone.ink(),
+        }
+    }
+
+    /// The window's look's, as drawn now.
+    pub fn now(cx: &App) -> Look {
+        Look::of(palette::current(cx).tone)
+    }
+
+    /// A plate under the pointer, at `state`.
+    fn plate(self, state: f32) -> gpui::Hsla {
+        gpui::Hsla::from(self.ink).opacity(state)
+    }
+}
 
 /// What the picker asks of its window.
 pub trait Host {
@@ -241,11 +285,14 @@ pub fn open_at(
     };
     let window = cx.open_window(options, |_, cx| {
         let search = cx.new(|cx| {
-            // The card is dark in every look, so the field's colours are the card's own.
-            TextInput::new("Search", cx).follows(|_| Colors {
-                placeholder: rgba(HINT).into(),
-                caret: Some(rgb(CARET).into()),
-                selection: Some(rgba(HOVERED).into()),
+            // The card is in the window's look, so the field's colours are the card's own.
+            TextInput::new("Search", cx).follows(|cx| {
+                let look = Look::now(cx);
+                Colors {
+                    placeholder: look.hint.into(),
+                    caret: Some(look.caret.into()),
+                    selection: Some(look.hovered.into()),
+                }
             })
         });
         cx.new(|cx| IconPicker {
@@ -530,7 +577,7 @@ impl IconPicker {
 
     /// The tone button at the search's right end, or the six tones along it once it's clicked.
     fn tone_button(&self, picking: &Picking, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let a11y = self.a11y;
+        let (a11y, look) = (self.a11y, Look::now(cx));
         let plate = |id: (&'static str, usize), tone: SkinTone| {
             div()
                 .id(id)
@@ -540,8 +587,8 @@ impl IconPicker {
                 .items_center()
                 .justify_center()
                 .rounded(px(SEGMENTS_RADIUS))
-                .hover(|plate| plate.bg(Palette::on_dark(STATE_HOVERED)))
-                .active(|plate| plate.bg(Palette::on_dark(STATE_PRESSED)))
+                .hover(move |plate| plate.bg(look.plate(STATE_HOVERED)))
+                .active(move |plate| plate.bg(look.plate(STATE_PRESSED)))
                 .text_size(px(emoji::TONE_EMOJI))
                 .child(emoji::hand(tone))
         };
@@ -557,7 +604,7 @@ impl IconPicker {
                             .aria_label(name)
                             .aria_selected(tone == shown)
                     })
-                    .when(tone == shown, |plate| plate.bg(rgba(CHOSEN)))
+                    .when(tone == shown, |plate| plate.bg(look.chosen))
                     .on_click(cx.listener(move |picker, _, window, cx| {
                         picker.pick_tone(tone, cx);
                         window.focus(&picker.search.focus_handle(cx), cx);
@@ -669,7 +716,8 @@ impl IconPicker {
             Tab::Emoji => "Emoji",
             Tab::Icon => "Icon",
         };
-        let (fill, ink) = crate::palette::current(cx).accent_on_dark();
+        let (fill, ink) = palette::current(cx).accent_on_card();
+        let look = Look::now(cx);
         let segment = div()
             .id(label)
             .when(a11y, |segment| {
@@ -703,13 +751,13 @@ impl IconPicker {
                 .items_center()
                 .justify_center()
                 .rounded(px(SEGMENTS_RADIUS))
-                .hover(|trash| trash.bg(Palette::on_dark(STATE_HOVERED)))
-                .active(|trash| trash.bg(Palette::on_dark(STATE_PRESSED)))
+                .hover(move |trash| trash.bg(look.plate(STATE_HOVERED)))
+                .active(move |trash| trash.bg(look.plate(STATE_PRESSED)))
                 .child(
                     svg()
                         .path("icons/trash.svg")
                         .size(px(TRASH_GLYPH))
-                        .text_color(rgb(LABEL)),
+                        .text_color(look.label),
                 )
                 .child(placed(&picking.placed, "trash".to_string()))
                 .on_click(cx.listener(|picker, _, _, cx| picker.pick("", cx)))
@@ -732,7 +780,7 @@ impl IconPicker {
                     .h_full()
                     .flex()
                     .rounded(px(SEGMENTS_RADIUS))
-                    .bg(rgba(SEGMENTS_FILL))
+                    .bg(look.segments)
                     .child(segment),
             )
             .children(trash)
@@ -744,11 +792,11 @@ impl IconPicker {
             SpaceIcon::Glyph(index) => Some(index),
             _ => None,
         };
-        let a11y = self.a11y;
+        let (a11y, look) = (self.a11y, Look::now(cx));
         let cells = GLYPHS.iter().enumerate().map(|(index, &(name, path))| {
-            let glyph = svg().path(path).size(px(GLYPH_SIZE)).text_color(rgb(LABEL));
+            let glyph = svg().path(path).size(px(GLYPH_SIZE)).text_color(look.label);
             let chosen = chosen == Some(index);
-            cell(("glyph", index), chosen, glyph)
+            cell(("glyph", index), chosen, look, glyph)
                 .when(a11y, |cell| {
                     cell.role(Role::ListBoxOption)
                         .aria_label(name)
@@ -773,13 +821,14 @@ impl IconPicker {
     /// The search, and under it the emoji in rows that scroll, of which only those in view are laid
     /// out.
     fn emoji_grid(&self, picking: &Picking, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = Look::now(cx);
         let list = if picking.grid.items.is_empty() {
             div()
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(rgba(HINT))
+                .text_color(look.hint)
                 .child("No emoji found")
                 .into_any_element()
         } else {
@@ -810,7 +859,7 @@ impl IconPicker {
                     .flex()
                     .items_center()
                     .rounded(px(emoji::SEARCH_RADIUS))
-                    .bg(rgba(SEGMENTS_FILL))
+                    .bg(look.segments)
                     .child(div().flex_1().min_w_0().child(self.search.clone()))
                     .child(self.tone_button(picking, cx)),
             )
@@ -841,6 +890,7 @@ impl IconPicker {
         let Some(picking) = &self.picking else {
             return Vec::new();
         };
+        let look = Look::now(cx);
         rows.filter_map(|index| picking.grid.rows.get(index))
             .map(|row| match row {
                 Row::Header(title) => div()
@@ -850,7 +900,7 @@ impl IconPicker {
                     .pl(px(emoji::HEADER_LEFT))
                     .pb(px(emoji::HEADER_BOTTOM))
                     .text_size(px(emoji::HEADER_TEXT))
-                    .text_color(rgba(HINT))
+                    .text_color(look.hint)
                     .child(*title)
                     .into_any_element(),
                 Row::Cells(items) => div()
@@ -861,7 +911,7 @@ impl IconPicker {
                         let glyph = div().text_size(px(emoji::EMOJI_SIZE)).child(emoji);
                         let selected = picking.selected == Some(item);
                         // The system says an emoji by its name, as its own picker does.
-                        cell(("emoji", item), selected, glyph)
+                        cell(("emoji", item), selected, look, glyph)
                             .when(self.a11y, |cell| {
                                 cell.role(Role::ListBoxOption)
                                     .aria_label(emoji)
@@ -877,8 +927,13 @@ impl IconPicker {
     }
 }
 
-/// A grid cell: `content` centred on a plate that's chosen, or lights under the pointer.
-fn cell(id: (&'static str, usize), chosen: bool, content: impl IntoElement) -> Stateful<Div> {
+/// A grid cell: `content` centred on a plate that's chosen, or lights under the pointer, in `look`.
+fn cell(
+    id: (&'static str, usize),
+    chosen: bool,
+    look: Look,
+    content: impl IntoElement,
+) -> Stateful<Div> {
     div()
         .id(id)
         .size(px(PITCH))
@@ -893,11 +948,11 @@ fn cell(id: (&'static str, usize), chosen: bool, content: impl IntoElement) -> S
                 .items_center()
                 .justify_center()
                 .rounded(px(PLATE_RADIUS))
-                .when(chosen, |plate| plate.bg(rgba(CHOSEN)))
+                .when(chosen, |plate| plate.bg(look.chosen))
                 .when(!chosen, |plate| {
                     plate
-                        .hover(|plate| plate.bg(Palette::on_dark(STATE_HOVERED)))
-                        .active(|plate| plate.bg(Palette::on_dark(STATE_PRESSED)))
+                        .hover(move |plate| plate.bg(look.plate(STATE_HOVERED)))
+                        .active(move |plate| plate.bg(look.plate(STATE_PRESSED)))
                 })
                 .child(content),
         )
@@ -1084,7 +1139,7 @@ impl Render for IconPicker {
         let Some(picking) = &self.picking else {
             return root;
         };
-        let card_fill = crate::palette::current(cx).card_drawn();
+        let card_fill = palette::current(cx).card_drawn();
         let card = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| paint_card(bounds.origin, &corners(), card_fill, window),
@@ -1117,7 +1172,7 @@ impl Render for IconPicker {
                 .capture_action(cx.listener(Self::right))
                 .relative()
                 .size_full()
-                .text_color(rgb(LABEL))
+                .text_color(Look::now(cx).label)
                 .text_size(px(text::BODY))
                 .font_weight(FontWeight::MEDIUM)
                 .child(card)
