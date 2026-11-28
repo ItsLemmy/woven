@@ -2941,6 +2941,7 @@ fn clear_lists_clear_today_first_and_collapse_last(cx: &mut TestAppContext) {
         "Clear Cache and Refresh".into(),
         "Clear Cookies and Refresh".into(),
         "Clear Archive".into(),
+        "Clear History…".into(),
         "Clear Browsing Data… ⇧⌘⌫".into(),
         "https://clearhaus.com/".into(),
         "Collapse All Folders".into(),

@@ -246,6 +246,7 @@ pub fn menus(
                 named(Command::ViewHistory),
                 named(Command::ViewArchive),
                 named(Command::ClearArchive),
+                named(Command::ClearHistory),
                 MenuItem::separator(),
                 named(Command::ClearBrowsingData),
             ],

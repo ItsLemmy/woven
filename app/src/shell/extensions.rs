@@ -676,6 +676,7 @@ impl Shell {
             (SharedString::from("Remove…"), remove)
         });
         let question = crate::dialog::Question {
+            choice: None,
             icon: None,
             message: format!("“{name}” was turned off").into(),
             detail: "It crashed twice, so the browser turned it off. It stays off until you turn \
@@ -930,6 +931,7 @@ mod tests {
         let ask = |rests: bool, cx: &mut TestAppContext| {
             cx.update(|cx| {
                 let question = crate::dialog::Question {
+                    choice: None,
                     icon: None,
                     message: "example.org says".into(),
                     detail: "Go on?".into(),

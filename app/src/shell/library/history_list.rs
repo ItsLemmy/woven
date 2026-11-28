@@ -4,7 +4,9 @@
 //! visit an agent's tab made is told by the past tasks Library › Agents keeps (crate::agent_history).
 
 use std::{
+    cell::Cell,
     collections::HashSet,
+    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -20,7 +22,9 @@ use super::{
     SECONDARY, STATE_PRESSED, Section, Shell, UNSELECTED_TITLE, favicon, text, text_line,
 };
 use crate::agent_history::{self, Past};
+use crate::dialog::{Choice, Question, Return, Tone};
 use crate::shell::access::Accessible;
+use crate::shell::keystroke_label;
 use crate::tokens::shell::library::{
     HISTORY_GAP, HISTORY_PAD, HISTORY_PITCH, HISTORY_POINTED_RIGHT, HISTORY_TIME_LINE,
     HISTORY_TIME_SIZE, HISTORY_TITLE_LINE, HISTORY_TITLE_SIZE, SEARCH_RIGHT, SEARCH_X,
@@ -116,6 +120,25 @@ impl History {
             true => self.pages.last().map(|visit| visit.page.visited),
             false => None,
         }
+    }
+}
+
+/// How far back Clear History goes, as its pop-up lists them (#4084).
+pub(super) const CLEAR_SPANS: [&str; 4] =
+    ["Last hour", "Today", "Today and yesterday", "All history"];
+
+/// Where the span Clear History's pop-up names by `chosen` starts, at `now`, in microseconds since
+/// the Unix epoch: an hour ago, today's midnight, yesterday's, or the start of it all.
+pub(super) fn clear_since(chosen: usize, now: chrono::DateTime<Local>) -> Option<i64> {
+    let midnight = |days| {
+        let day = now.date_naive().checked_sub_days(chrono::Days::new(days))?;
+        day_span(day).map(|(begin, _)| begin)
+    };
+    match chosen {
+        0 => Some((now - chrono::TimeDelta::hours(1)).timestamp_micros()),
+        1 => midnight(0),
+        2 => midnight(1),
+        _ => Some(0),
     }
 }
 
@@ -643,6 +666,55 @@ impl Shell {
             }),
             cx,
         );
+    }
+
+    /// Whether Clear History has something to clear: the Space shown's profile keeps history, and
+    /// History hasn't found it has none.
+    pub(super) fn history_to_clear(&self) -> bool {
+        let none = (self.library.as_ref())
+            .is_some_and(|library| library.history.found("") && library.history.pages.is_empty());
+        self.learning_profile().is_some() && !none
+    }
+
+    /// Clear History…: asks how far back, then deletes what the Space shown's profile visited
+    /// since, as one removal ⌘Z puts back while the window is open (#4084). It's the user's alone,
+    /// as the core's call is: no agent path runs it.
+    pub(in crate::shell) fn ask_clear_history(&mut self, cx: &mut Context<Self>) {
+        let Some(profile) = self.learning_profile() else {
+            return;
+        };
+        let chosen = Rc::new(Cell::new(0));
+        let undo = keystroke_label("cmd-z");
+        let question = Question {
+            icon: None,
+            message: "Clear history?".into(),
+            detail: format!(
+                "Pages you visited in this profile are removed from History and address bar \
+                 suggestions. Cookies, passwords, open tabs and the Archive stay. You can undo with \
+                 {undo} until this window closes."
+            )
+            .into(),
+            list: Vec::new(),
+            action: "Clear History".into(),
+            cancel: "Cancel".into(),
+            tone: Tone::Destructive,
+            also: None,
+            fields: Vec::new(),
+            check: None,
+            choice: Some(Choice {
+                label: "Clear:".into(),
+                options: CLEAR_SPANS.map(Into::into).to_vec(),
+                chosen: chosen.clone(),
+            }),
+            on_return: Return::Action,
+        };
+        let shell = cx.weak_entity();
+        let cleared = Box::new(move |_: Vec<String>, cx: &mut gpui::App| {
+            if let Some(begin) = clear_since(chosen.get(), Local::now()) {
+                (shell.update(cx, |shell, cx| shell.clear_history(profile, begin, cx))).ok();
+            }
+        });
+        self.browser.tell(question, cleared, cx);
     }
 
     /// Deletes the profile's visits to `url` on `day`, the row's, and the row goes at once.

@@ -811,6 +811,7 @@ impl Shell {
             return;
         }
         let question = Question {
+            choice: None,
             icon: None,
             message: "New Profile".into(),
             detail: "A profile keeps its own logins, cookies, history and extensions.".into(),

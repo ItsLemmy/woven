@@ -229,6 +229,8 @@ pub enum Command {
     /// Opens the Library on the archive.
     ViewArchive,
     ClearArchive,
+    /// Asks how far back, then deletes the pages the window's profile visited since (#4084).
+    ClearHistory,
     /// Opens the Library on the downloads, or closes it there.
     ViewDownloads,
     /// Opens the Library on its media, or closes it there.
@@ -492,6 +494,10 @@ pub(super) const BAR_COMMANDS: &[(&str, Command, &[&str])] = &[
     row(Command::ClearCacheAndRefresh, &[]),
     row(Command::ClearCookiesAndRefresh, &[]),
     row(Command::ClearArchive, &[]),
+    row(
+        Command::ClearHistory,
+        &["delete history", "browsing history"],
+    ),
     row(Command::FavoriteTab, &["add to favorites"]),
     row(Command::CollapseFolders, &[]),
     row(Command::CollapsePinned, &["hide pinned"]),
@@ -1184,6 +1190,7 @@ impl Command {
             Command::ViewLibrary => "view-library",
             Command::ViewArchive => "view-archive",
             Command::ClearArchive => "clear-archive",
+            Command::ClearHistory => "clear-history",
             Command::ViewDownloads => "view-downloads",
             Command::ViewMedia => "view-media",
             Command::ViewAgents => "view-agents",
@@ -1839,6 +1846,7 @@ impl Shell {
                 });
             }
             Command::ClearArchive => return self.clear_archive(cx),
+            Command::ClearHistory => return self.ask_clear_history(cx),
             Command::NewSpace => return self.new_space(cx),
             Command::RenameSpace => return self.rename_space(self.space, cx),
             Command::EditTheme => return self.edit_space_theme(self.space, cx),
@@ -2340,6 +2348,7 @@ impl Shell {
             // Only full screen, the page's too, has something to leave.
             Command::Exit => self.full_screen,
             Command::CheckForUpdates => self.browser.updates(),
+            Command::ClearHistory => self.learning_profile().is_some(),
             Command::RestoreEarlierSidebar => !self.shown_backups().is_empty(),
             Command::PreviousSpace => space.is_some_and(|index| index > 0),
             Command::NextTab | Command::PreviousTab => self.sidebar_rows().len() > 1,
@@ -2598,6 +2607,7 @@ pub(super) fn private_runs(command: Command) -> bool {
             | Command::PreviousSpace
             | Command::ViewArchive
             | Command::ClearArchive
+            | Command::ClearHistory
             | Command::SortIntoFolders
             | Command::ViewAgents
             // It keeps nothing, so it makes no Boost, though it shows its profile's.

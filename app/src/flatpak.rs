@@ -408,6 +408,7 @@ pub fn question(state: Option<&State>, retries: bool) -> Question {
     let (message, detail) = match state {
         Some(State::Ready) => {
             return Question {
+                choice: None,
                 action: "Restart".into(),
                 cancel: "Later".into(),
                 ..notice(
@@ -429,6 +430,7 @@ pub fn question(state: Option<&State>, retries: bool) -> Question {
                 return failed;
             }
             return Question {
+                choice: None,
                 action: "Try Again".into(),
                 cancel: "Later".into(),
                 ..failed
@@ -449,6 +451,7 @@ pub fn question(state: Option<&State>, retries: bool) -> Question {
 /// A dialog that only tells, with OK.
 fn notice(message: &str, detail: String) -> Question {
     Question {
+        choice: None,
         icon: None,
         message: message.to_string().into(),
         detail: detail.into(),

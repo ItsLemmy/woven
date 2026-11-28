@@ -285,6 +285,7 @@ fn asking_to_quit(cx: &mut TestAppContext) -> Asking {
     let (quit, always) = (host.clone(), host.clone());
     cx.update(|cx| {
         let question = Question {
+            choice: None,
             icon: None,
             message: "Quit Browser?".into(),
             detail: "".into(),
@@ -337,6 +338,7 @@ fn the_left_button_gives_the_other_answer(cx: &mut TestAppContext) {
 /// Chrome's question whether to add an extension, which records the answer on `host`.
 fn add_extension(action: &str, host: &Rc<Recorder>, cx: &mut App) {
     let question = Question {
+        choice: None,
         icon: None,
         message: "Add \"Check\"?".into(),
         detail: "It can:".into(),
@@ -444,6 +446,7 @@ fn asking_about_downloads(cx: &mut TestAppContext) -> Asking {
     let answers = host.clone();
     cx.cx.update(|cx| {
         let question = Question {
+            choice: None,
             icon: None,
             message: "Download is in progress".into(),
             detail: "Quit Browser anyway?".into(),
@@ -619,6 +622,7 @@ fn ask_from_pane(
 /// What a page asks: a confirm(), or with `fields` such as a prompt's, and a checkbox.
 fn page_question(fields: Vec<Field>, check: Option<&'static str>) -> Question {
     Question {
+        choice: None,
         icon: None,
         message: "example.org says".into(),
         detail: "Go on?".into(),
