@@ -51,6 +51,12 @@ struct Inner {
     model: Option<String>,
     /// The name of the profile its thread was asked to start under, once it was asked.
     profile: Option<String>,
+    /// The turn's last message, by its item's id, said once nothing can take its place: a call
+    /// after it, or the turn's end. Codex completes a message again under its id to correct it,
+    /// and says it again under a new one in a sampling it retries (#4508).
+    held: Option<(String, String)>,
+    /// The turn's sampling is being tried again, so the next message is the held one's.
+    retried: bool,
 }
 
 impl State {
@@ -228,18 +234,30 @@ pub fn read(
                 .map(String::from);
             Vec::new()
         }
-        "item/started" => {
-            if params.pointer("/item/type").and_then(Value::as_str) == Some("reasoning") {
+        "item/started" => match params.pointer("/item/type").and_then(Value::as_str) {
+            Some("reasoning") => {
                 inner.thinking = Some(Instant::now());
+                Vec::new()
             }
-            Vec::new()
-        }
+            Some("agentMessage" | "userMessage") => Vec::new(),
+            // A call: what it said before it is said along the way.
+            _ => said(&mut inner),
+        },
         "item/completed" => {
             let item = params.get("item").unwrap_or(&Value::Null);
             let text = item.get("text").and_then(Value::as_str).map(str::trim);
             match (item.get("type").and_then(Value::as_str), text) {
                 (Some("agentMessage"), Some(text)) if !text.is_empty() => {
-                    vec![Out::Said(text.to_string())]
+                    let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+                    let replaces = std::mem::take(&mut inner.retried)
+                        || (inner.held.as_ref())
+                            .is_some_and(|(held, _)| !id.is_empty() && held == id);
+                    let before = match replaces {
+                        true => Vec::new(),
+                        false => said(&mut inner),
+                    };
+                    inner.held = Some((id.to_string(), text.to_string()));
+                    before
                 }
                 (Some("reasoning"), _) => {
                     let took = inner
@@ -283,6 +301,7 @@ pub fn read(
         }
         "error" => {
             if params.get("willRetry").and_then(Value::as_bool) == Some(true) {
+                inner.retried = inner.held.is_some();
                 return Vec::new();
             }
             let error = params.get("error").unwrap_or(&Value::Null);
@@ -290,6 +309,7 @@ pub fn read(
             Vec::new()
         }
         "turn/completed" => {
+            let mut outs = said(&mut inner);
             inner.turn = None;
             inner.starting = false;
             let failed = params.pointer("/turn/status").and_then(Value::as_str) == Some("failed");
@@ -301,13 +321,22 @@ pub fn read(
             let interrupted =
                 params.pointer("/turn/status").and_then(Value::as_str) == Some("interrupted");
             _ = next_turn(stdin, &mut inner);
-            match interrupted {
-                true => vec![Out::Ended(None)],
-                false => vec![Out::Ended(failure)],
-            }
+            outs.push(match interrupted {
+                true => Out::Ended(None),
+                false => Out::Ended(failure),
+            });
+            outs
         }
         _ => Vec::new(),
     }
+}
+
+/// The held message, said, and no other takes its place.
+fn said(inner: &mut Inner) -> Vec<Out> {
+    inner.retried = false;
+    (inner.held.take().into_iter())
+        .map(|(_, text)| Out::Said(text))
+        .collect()
 }
 
 /// Why a Codex turn failed, from its error.

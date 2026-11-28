@@ -701,7 +701,7 @@ fn codexs_messages_limits_and_failures() {
         read(
             json!({ "method": "item/completed", "params": { "item": { "type": "agentMessage", "text": "On it." } } })
         ),
-        vec![Out::Said("On it.".into())]
+        vec![]
     );
     read(
         json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": {
@@ -721,7 +721,10 @@ fn codexs_messages_limits_and_failures() {
         read(
             json!({ "method": "turn/completed", "params": { "turn": { "id": "u1", "status": "failed" } } })
         ),
-        vec![Out::Ended(Some(Failure::Limit(Some(1_800_000_000))))]
+        vec![
+            Out::Said("On it.".into()),
+            Out::Ended(Some(Failure::Limit(Some(1_800_000_000))))
+        ]
     );
     assert_eq!(
         read(
