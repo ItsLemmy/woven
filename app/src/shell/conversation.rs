@@ -196,6 +196,10 @@ pub fn send_agents(
     }
 }
 
+/// How long a press on the round button does nothing once it turned from Send to Stop or back,
+/// about a double-click's interval.
+const ROUND_SWAP_GUARD: Duration = Duration::from_millis(500);
+
 /// The key context of the conversation, whose Return sends the reply ahead of the browser's
 /// keys. Esc, ⌘W and ⌘. are the task area's, wherever the keyboard is.
 const KEY_CONTEXT: &str = "Conversation";
@@ -246,6 +250,9 @@ pub struct TalkView {
     stop_logged: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the composer's round button was drawn last, Stop or Send, for a test.
     round_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Whether the round button was Stop when last drawn, and since when, if it changed after
+    /// it was first drawn.
+    round_was: Cell<Option<(bool, Option<Instant>)>>,
     /// Its pages changed while one was watched over it, so they're pictured again once it shows.
     stale: bool,
     /// Whether its step under way shimmered as it last drew, which check.sh hears of.
@@ -487,14 +494,23 @@ impl Shell {
             }
             old => {
                 if let Some(old) = old {
+                    // What's typed in it waits for it to show again.
+                    let typed: SharedString =
+                        old.view.read(cx).reply.read(cx).text().to_string().into();
+                    match typed.trim().is_empty() {
+                        true => self.drafts.remove(&old.agent),
+                        false => self.drafts.insert(old.agent.clone(), typed),
+                    };
                     self.talk_let_go(&old.agent, &old.view, cx);
                 }
                 // The reply's placeholder follows the appearance, as the lines do (#1659).
                 let colors = Self::form_colors(cx);
+                let draft = self.drafts.remove(&agent).unwrap_or_default();
                 let reply = cx.new(|cx| {
                     (TextInput::new(words::REPLY, cx).follows(colors))
                         .placeholder_after_caret()
                         .multi_line(crate::tokens::command_bar::COMPOSER_ROWS as usize)
+                        .with_draft(draft)
                 });
                 let shell = cx.weak_entity();
                 let ilo_stops = std::array::from_fn(|_| cx.focus_handle());
@@ -513,6 +529,7 @@ impl Shell {
                     visited: HashSet::new(),
                     stop_logged: Rc::default(),
                     round_drawn: Rc::default(),
+                    round_was: Cell::new(None),
                     stale: false,
                     shimmering: false,
                     scroll: ScrollHandle::new(),
@@ -3348,6 +3365,14 @@ impl TalkView {
         window.focus(&self.reply.focus_handle(cx), cx);
     }
 
+    /// Whether the round button just turned from Send to Stop or back, under the press that
+    /// turned it: a double-click's second press, which would stop what the first sent.
+    fn round_just_swapped(&self) -> bool {
+        (self.round_was.get())
+            .and_then(|(_, since)| since)
+            .is_some_and(|since| since.elapsed() < ROUND_SWAP_GUARD)
+    }
+
     /// The composer's row under its field, the bar's own (choices.rs): the plus, disabled where a
     /// reply has nothing to add, the thread's level, which opens its menu (#4094), the folder it
     /// holds (#4101), its model, which opens its assistant's models where its program takes
@@ -3363,6 +3388,14 @@ impl TalkView {
             (true, false) => choices::Round::Stop,
             _ => choices::Round::Go { ready: typed },
         };
+        let stops = round == choices::Round::Stop;
+        match self.round_was.get() {
+            Some((was, _)) if was != stops => {
+                self.round_was.set(Some((stops, Some(Instant::now()))))
+            }
+            None => self.round_was.set(Some((stops, None))),
+            Some(_) => {}
+        }
         let (said, go): (
             SharedString,
             Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)>,
@@ -3370,12 +3403,18 @@ impl TalkView {
             choices::Round::Stop => (
                 words::STOP.into(),
                 Box::new(cx.listener(|view, _, _, cx| {
-                    view.shell.update(cx, |shell, cx| shell.stop_talk(cx)).ok();
+                    if !view.round_just_swapped() {
+                        view.shell.update(cx, |shell, cx| shell.stop_talk(cx)).ok();
+                    }
                 })),
             ),
             choices::Round::Go { .. } => (
                 words::REPLY.into(),
-                Box::new(cx.listener(|view, _, window, cx| view.send_reply(window, cx))),
+                Box::new(cx.listener(|view, _, window, cx| {
+                    if !view.round_just_swapped() {
+                        view.send_reply(window, cx)
+                    }
+                })),
             ),
         };
         let stop = (round == choices::Round::Stop).then(|| stop_told(self.stop_logged.clone()));
