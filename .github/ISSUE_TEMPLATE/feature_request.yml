@@ -1,5 +1,5 @@
 name: Feature request
-description: Something ilo should do, or do differently.
+description: Something woven should do, or do differently.
 labels:
   - enhancement
   - needs-triage
@@ -7,17 +7,20 @@ body:
   - type: markdown
     attributes:
       value: |
-        ilo copies Arc's structure and Dia's polish, measured, and then takes the next step.
+        woven is its own browser. Proposals are judged on the problem they solve and how cleanly
+        they fit woven rather than on matching another browser.
+
         Before asking, read:
 
         - [docs/decisions.md](https://github.com/MartinPTielemans/ilo/blob/main/docs/decisions.md):
           settled choices. What's off the table stays off: Electron as the product, WebKit or
-          Gecko as ilo's engine, and closed source; so do paid features, ads and license checks.
+          Gecko as the desktop engine, closed source, paid features, ads and license checks.
           A decision reopens only with the evidence its "Revisit" line names.
         - [docs/ux-principles.md](https://github.com/MartinPTielemans/ilo/blob/main/docs/ux-principles.md):
-          why Arc's design works, which is what decides anything Arc never did.
+          woven's design principles for layout, motion and interaction.
 
-        Asking for something isn't asking for a PR. Agree on direction here first (CONTRIBUTING.md).
+        Asking for something isn't asking for a PR. Agree on direction here first
+        ([CONTRIBUTING.md](https://github.com/MartinPTielemans/ilo/blob/main/CONTRIBUTING.md)).
 
   - type: checkboxes
     id: checks
@@ -26,28 +29,22 @@ body:
       options:
         - label: I searched existing issues and found no duplicate.
           required: true
-        - label: I read docs/decisions.md, and this doesn't reopen a settled decision without the evidence it asks for.
+        - label: I read docs/decisions.md and this doesn't reopen a settled decision without the evidence it asks for.
           required: true
 
   - type: textarea
     id: problem
     attributes:
       label: Problem
-      description: What you're trying to do and what gets in the way. The problem, not the solution yet.
+      description: What you're trying to do and what gets in the way. Describe the problem first, not the solution.
     validations:
       required: true
-
-  - type: textarea
-    id: arc
-    attributes:
-      label: What Arc does
-      description: How Arc (or Dia) handles this, if it does. A public video or recording of Arc beats a description, since motion and timing are part of the spec.
 
   - type: textarea
     id: proposal
     attributes:
       label: Proposal
-      description: What ilo should do, and which of ux-principles.md's principles it follows.
+      description: What woven should do.
 
   - type: textarea
     id: alternatives
