@@ -245,28 +245,27 @@ fn shapes() -> Vec<Shape> {
     shapes
 }
 
-/// The folders `ABOVE` matches, read back from its regex.
+/// The folders `ABOVE` matches of every folder the parameters name or are in, as the system's
+/// regexes match: each path the parameters name and every folder above one, tried.
 fn aboves(rules: &Rules) -> Vec<PathBuf> {
     let Some((_, regex)) = rules.params.iter().find(|(key, _)| *key == ABOVE) else {
         return Vec::new();
     };
-    let regex = regex.to_str().unwrap();
-    let inner = (regex.strip_prefix("^("))
-        .and_then(|inner| inner.strip_suffix(")$"))
-        .unwrap();
-    let (mut folders, mut one, mut quoted) = (Vec::new(), String::new(), false);
-    for c in inner.chars() {
-        match (quoted, c) {
-            (false, '\\') => quoted = true,
-            (false, '|') => folders.push(PathBuf::from(std::mem::take(&mut one))),
-            (_, c) => {
-                one.push(c);
-                quoted = false;
+    let regex = fancy_regex::Regex::new(regex.to_str().unwrap()).unwrap();
+    let mut tried: Vec<PathBuf> = Vec::new();
+    for (key, path) in &rules.params {
+        if *key == ABOVE {
+            continue;
+        }
+        for each in path.ancestors() {
+            if !tried.iter().any(|known| known == each) {
+                tried.push(each.to_path_buf());
             }
         }
     }
-    folders.push(PathBuf::from(one));
-    folders
+    (tried.into_iter())
+        .filter(|path| regex.is_match(path.to_str().unwrap()).unwrap())
+        .collect()
 }
 
 /// `ABOVE`'s regex matches each folder whole and nothing else, whatever its name holds: no
@@ -294,6 +293,40 @@ fn the_regex_above_matches_each_folder_alone() {
     }
     let root_alone = matching(&[PathBuf::from("/a")]).unwrap();
     assert_eq!(root_alone, "^(/a)$");
+}
+
+/// The folders are written as their tree, each name once, and match as each whole did: a folder
+/// they're in that isn't one of them, one inside the deepest, one a letter off, none matches.
+#[test]
+fn the_folders_above_are_one_tree_that_matches_each_alone() {
+    let folders: Vec<PathBuf> = ["/a/b", "/a/b/c", "/a/d", "/x/y.z", "/x/y.z/w"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let written = matching(&folders).unwrap();
+    assert_eq!(written, "^(/a(/b(/c)?|/d)|/x(/y\\.z(/w)?))$");
+    let regex = fancy_regex::Regex::new(&written).unwrap();
+    for folder in &folders {
+        assert!(
+            regex.is_match(folder.to_str().unwrap()).unwrap(),
+            "{folder:?}"
+        );
+    }
+    for other in [
+        "/a",
+        "/x",
+        "/a/b/c/e",
+        "/a/bc",
+        "/a/b/",
+        "/a/d/c",
+        "/x/yaz",
+        "/x/y.z/w/v",
+        "/b",
+        "/",
+        "",
+    ] {
+        assert!(!regex.is_match(other).unwrap(), "{other:?}");
+    }
 }
 
 /// A folder named with the regexes' marks and a letter past ASCII, as a user may name one, is
@@ -324,12 +357,7 @@ fn a_folder_named_with_marks_and_an_accent_matches_only_itself() {
 #[test]
 fn the_folders_above_fit_to_the_last_byte_the_launcher_has() {
     // A folder of `bytes`, which the regex takes with its four marks: "^(" and ")$".
-    let folder = |bytes: usize| {
-        let name: String = (1..bytes)
-            .map(|at| if at % 100 == 0 { '/' } else { 'a' })
-            .collect();
-        PathBuf::from(format!("/{name}"))
-    };
+    let folder = |bytes: usize| PathBuf::from(format!("/{}", "a".repeat(bytes - 1)));
     let fits = above_of(&[folder(ABOVE_MAX - 4)]).unwrap();
     assert_eq!(fits.len(), ABOVE_MAX);
     let why = above_of(&[folder(ABOVE_MAX - 3)]).unwrap_err().to_string();

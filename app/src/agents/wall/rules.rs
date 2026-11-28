@@ -512,20 +512,51 @@ pub fn above_of(folders: &[PathBuf]) -> io::Result<String> {
 
 /// The regex `ABOVE` holds: each of `folders` whole, from start to end, every character the
 /// system's regexes read as more than itself quoted, so none of them matches anything but itself.
-/// None if a name isn't UTF-8, which the Mac's disks never hold: the box isn't put up.
+/// The folders are written as the tree they make, each name once with the names inside it after
+/// it, so a folder deeper costs its own name and not again every name above it, as each folder
+/// whole did (#4509): `/a/b` and `/a/b/c` are `/a/b(/c)?`, where `/a` alone, not one of them,
+/// doesn't match. None if a name isn't UTF-8, which the Mac's disks never hold: the box isn't put
+/// up.
 pub(super) fn matching(folders: &[PathBuf]) -> Option<String> {
-    let mut quoted = Vec::new();
-    for folder in folders {
-        let mut one = String::new();
-        for c in folder.to_str()?.chars() {
-            if ".[]()*+?{}|^$\\".contains(c) {
-                one.push('\\');
-            }
-            one.push(c);
-        }
-        quoted.push(one);
+    #[derive(Default)]
+    struct Name {
+        named: bool,
+        inside: Vec<(String, Name)>,
     }
-    Some(format!("^({})$", quoted.join("|")))
+    let mut tree = Name::default();
+    for folder in folders {
+        let mut at = &mut tree;
+        for part in folder.components() {
+            let std::path::Component::Normal(name) = part else {
+                continue;
+            };
+            let mut one = String::new();
+            for c in name.to_str()?.chars() {
+                if ".[]()*+?{}|^$\\".contains(c) {
+                    one.push('\\');
+                }
+                one.push(c);
+            }
+            let found = at.inside.iter().position(|(known, _)| *known == one);
+            let index = found.unwrap_or_else(|| {
+                at.inside.push((one, Name::default()));
+                at.inside.len() - 1
+            });
+            at = &mut at.inside[index].1;
+        }
+        at.named = true;
+    }
+    fn written(inside: &[(String, Name)]) -> String {
+        let each = inside
+            .iter()
+            .map(|(name, at)| match (at.inside.is_empty(), at.named) {
+                (true, _) => format!("/{name}"),
+                (false, true) => format!("/{name}({})?", written(&at.inside)),
+                (false, false) => format!("/{name}({})", written(&at.inside)),
+            });
+        each.collect::<Vec<_>>().join("|")
+    }
+    Some(format!("^({})$", written(&tree.inside)))
 }
 
 /// Every folder above `paths`, each once and in the order met, but the root, which the system's
