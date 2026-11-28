@@ -3928,6 +3928,21 @@ fn an_order_is_refused_until_the_user_gives_full_access(cx: &mut TestAppContext)
         "example.com".into(),
         "Placing an order isn't part of Work on pages.".into()
     )));
+    // Its thread's line takes the refusal's kind and the level that lifts it, never the button's
+    // words, which the card's status alone carries (words table, N1f).
+    let waits: Vec<_> = agents.read_with(cx, |agents, cx| {
+        (agents.tasks.tasks.iter())
+            .map(|task| agents.card(task, cx))
+            .map(|card| (card.dot, card.wait))
+            .collect()
+    });
+    assert_eq!(
+        waits,
+        [(
+            task::Dot::Waiting,
+            task::Wait::Refused(Why::Order, Some(Tier::Full))
+        )]
+    );
 
     // The same refusal again counts on its line rather than adding one.
     refused(
@@ -5854,6 +5869,11 @@ fn a_sign_in_the_browser_asks_for_hands_the_tab_to_the_user(cx: &mut TestAppCont
     let question = shown(&agents, cx).expect("the sign-in didn't ask");
     let why = "auth.example asks you to sign in. Hand the tab back when you’re done.";
     assert_eq!((question.tab, question.why.as_ref()), (30, why));
+    assert_eq!(
+        question.step,
+        Step::SignIn,
+        "its thread's line says Sign in"
+    );
     assert!(browser.held.borrow().contains(&30));
     let status = agents.read_with(cx, |agents, _| agents.status());
     assert_eq!(status[0].held, [(30, why.into())]);
@@ -7726,7 +7746,7 @@ mod tasks {
     use crate::agents::ready::{Found, Ready};
     use crate::agents::runner::{self, Cli, Failure, Out};
     use crate::agents::sign_in::Offer;
-    use crate::agents::task::{AskedOn, Dot, State, TITLE_KEPT, TaskAction};
+    use crate::agents::task::{AskedOn, Dot, State, TITLE_KEPT, TaskAction, Wait};
 
     /// A stand-in for `claude` that keeps what it's sent beside itself, and never answers. Each
     /// is in a folder of its own: tests running at once that shared one would rewrite the script
@@ -8936,6 +8956,7 @@ mod tasks {
             (card.status.as_ref(), card.dot),
             ("Stopped at chase.com", Dot::Waiting)
         );
+        assert_eq!(card.wait, Wait::Refused(Why::Sensitive, Some(Tier::Full)));
         assert!(card.question.is_none(), "a refusal asked");
         // One state, one word: the conversation's header follows the card.
         assert_eq!(
@@ -8963,6 +8984,8 @@ mod tasks {
             (card.status.as_ref(), card.dot),
             ("Needs you · Sign in, please", Dot::Waiting)
         );
+        // The agent's reason is its status, never its line's kind: a handoff is the user's step.
+        assert_eq!(card.wait, Wait::Step(Step::HandOff));
         assert_eq!(card.question.map(|question| question.tab), Some(31));
     }
 
@@ -9558,8 +9581,7 @@ mod tasks {
 
     /// A card's status says how far its task has got, from its own steps and never a clock (#1080):
     /// Thinking with no steps yet, then "Step N · <step>", "Needs you" ahead of what a handoff
-    /// waits for, and "Stopped after N steps" once the user stops it. Only the count and "Needs
-    /// you" lead it, which the card sets heavier.
+    /// waits for, and "Stopped after N steps" once the user stops it.
     #[gpui::test]
     fn a_cards_status_says_how_far_its_task_has_got(cx: &mut TestAppContext) {
         let (agents, browser) = ready(None, cx);
@@ -9569,7 +9591,6 @@ mod tasks {
         });
         let status = |cx: &mut TestAppContext| card_of(&agents, cx).status.to_string();
         assert_eq!(status(cx), "Thinking · no steps yet");
-        assert_eq!(card_of(&agents, cx).lead, 0);
         browser
             .tabs
             .borrow_mut()
@@ -9596,7 +9617,6 @@ mod tasks {
             cx,
         );
         assert_eq!(status(cx), "Step 2 · Typed “SPRING10” in “Coupon”");
-        assert_eq!(card_of(&agents, cx).lead, "Step 2".len());
         browser
             .tabs
             .borrow_mut()
@@ -9613,14 +9633,12 @@ mod tasks {
             (card.status.as_ref(), card.dot),
             ("Needs you · Sign in, please", Dot::Waiting)
         );
-        assert_eq!(card.lead, "Needs you".len());
         agents.update(cx, |agents, cx| agents.stop_task(&agent, cx));
         let card = card_of(&agents, cx);
         assert_eq!(
             (card.status.as_ref(), card.dot),
             ("Stopped after 3 steps", Dot::Ended)
         );
-        assert_eq!(card.lead, 0, "a stopped card asks for nothing");
     }
 
     /// A step that chose an option with a line break in it says it on one line, as the card's
@@ -14942,7 +14960,6 @@ mod sessions {
             (card.dot, card.status.as_ref()),
             (Dot::Done, "Done · 1 order placed")
         );
-        assert!(card.fuller, "a session's receipt isn't its word's form");
         assert_eq!(card.open, vec![(20, "example.com".into())]);
         assert!(
             (log(&agents, "claude-code", cx).iter()).any(|entry| entry.0 == "done"),
@@ -14991,10 +15008,10 @@ mod sessions {
         assert!(card.question.is_some());
     }
 
-    /// A session's status begins with its client's name, which is no count of steps and asks for
-    /// nothing whatever it reads as: how much of a status leads it is its maker's fact.
+    /// A session's status begins with its client's name, which asks for nothing whatever it reads
+    /// as: its card's state is its maker's fact.
     #[gpui::test]
-    fn a_clients_name_is_never_its_statuss_lead(cx: &mut TestAppContext) {
+    fn a_clients_name_never_makes_its_card_wait(cx: &mut TestAppContext) {
         let (agents, _browser) = at_work(cx);
         let key = cards(&agents, cx).remove(0).agent.to_string();
         for name in ["Step 5", crate::agents::task::NEEDS_YOU] {
@@ -15003,7 +15020,11 @@ mod sessions {
             });
             let card = card(&agents, &key, cx);
             assert!(card.status.starts_with(name), "{}", card.status);
-            assert_eq!((card.dot, card.lead), (Dot::Working, 0), "{name}");
+            assert_eq!(
+                (card.dot, card.wait),
+                (Dot::Working, task::Wait::Other),
+                "{name}"
+            );
         }
     }
 

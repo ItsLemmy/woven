@@ -5,15 +5,15 @@ use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, Modifiers, SharedString, TestAppContext, VisualTestContext};
 
-use super::card::{Look, count, look, second_lead, second_line, spoken};
+use super::card::{Look, look, second_line, spoken};
 use super::glyph::Mark;
-use super::{Card, Chip, Cli, Dot, Form, Offer, PageMark, PageWord, chip, state_line};
-use crate::agents::task::{FINDING_KEPT, Message, TOLD_KEPT, Who, Word, finding, told, told_line};
-use crate::agents::tier::Tier;
-use crate::product::PRODUCT;
+use super::{Card, Chip, Cli, Dot, Form, Offer, PageMark, PageWord, chip};
+use crate::agents::Step;
+use crate::agents::task::Wait;
+use crate::agents::task::{FINDING_KEPT, Message, Who, Word, finding};
+use crate::agents::tier::{Tier, Why};
 use crate::shell::page_ends::{STOPS_DRAWN, StripStop};
 use crate::shell::{Command, Folders, Shell, Slot, recorder::Recorder};
-use crate::tokens::shell::task_card::{FROM_LINE, GAP};
 
 pub(in crate::shell) fn card(n: u64, dot: Dot) -> Card {
     Card {
@@ -32,6 +32,7 @@ pub(in crate::shell) fn card(n: u64, dot: Dot) -> Card {
         ended_at: None,
         asks: false,
         dot,
+        wait: Default::default(),
         word: Word::for_dot(dot),
         pages: Vec::new(),
         tier: Default::default(),
@@ -40,12 +41,6 @@ pub(in crate::shell) fn card(n: u64, dot: Dot) -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
-        visited: Vec::new(),
-        ended_time: Default::default(),
-        fuller: false,
-        lead: 0,
-        finding: Default::default(),
-        told: Default::default(),
     }
 }
 
@@ -242,107 +237,127 @@ fn dismissed(host: &Recorder) -> Vec<String> {
         .collect()
 }
 
-/// The line under a card's title is ilo's: who works on the task, or Full access where it has
-/// that, and the task's one word; waiting the page's site and Needs you; done when it ended. The
-/// agent's own words, its question or its result, are never in it: they are the title's alone
-/// (#3690).
+/// The line under a waiting thread's title is the product's: Needs you and the site, never the
+/// assistant's question; a thread in any other state has none. The assistant's own words, its
+/// question or its result, are never on a line but as its title, nor said for it (#3690).
 #[gpui::test]
 fn a_card_says_the_agents_words_only_as_its_title(cx: &mut TestAppContext) {
     let said = "I found three flights and booked the cheapest";
     let mut done = card(1, Dot::Done);
     done.status = said.into();
-    assert_eq!(state_line(&done), format!("{PRODUCT} · Done"));
-    let mut working = card(2, Dot::Working);
-    working.status = "Step 3 · Opening tap.pt".into();
-    assert_eq!(state_line(&working), format!("{PRODUCT} · Working"));
-    working.status = "Working · 3 helpers".into();
-    working.fuller = true;
-    assert_eq!(
-        state_line(&working),
-        format!("{PRODUCT} · Working · 3 helpers")
-    );
-    working.tier = Tier::Full;
-    assert_eq!(
-        state_line(&working).as_ref(),
-        "Full access · Working · 3 helpers"
-    );
-    assert_eq!(super::state(&working).1, Tier::Full.label().len());
-    assert_eq!(super::state(&done).1, 0);
     let mut asks = card(3, Dot::Waiting);
     asks.asks = true;
+    asks.wait = Wait::Asked;
     asks.status = "Which would you rather visit?".into();
-    assert_eq!(state_line(&asks), format!("{PRODUCT} · Needs you"));
-    // An ended task says which of the three it is, from its card's word.
-    let mut ended = card(4, Dot::Ended);
-    ended.status = "Stopped after 6 steps".into();
-    ended.fuller = true;
-    assert_eq!(
-        state_line(&ended),
-        format!("{PRODUCT} · Stopped after 6 steps")
-    );
-    ended.word = Word::Interrupted;
-    ended.status = "Claude Code quit".into();
-    ended.fuller = false;
-    assert_eq!(state_line(&ended), format!("{PRODUCT} · Interrupted"));
-    ended.word = Word::AtLimit;
-    assert_eq!(state_line(&ended), format!("{PRODUCT} · At limit"));
-    // A session's receipt is ilo's line, with its time.
-    let mut session = card(5, Dot::Done);
-    session.replies = false;
-    session.name = "Flights".into();
-    session.status = "Done · 10:42".into();
-    session.fuller = true;
-    assert_eq!(state_line(&session).as_ref(), "Flights · Done · 10:42");
-
-    // As a whole card says them: waiting, the site and Needs you, never the question; done, when
-    // it ended, never the result.
     assert_eq!(
         second_line(&asks, Form::Waits, "maat.pt").as_ref(),
-        "maat.pt · Needs you"
+        "Asked a question"
     );
-    assert_eq!(second_line(&asks, Form::Waits, "").as_ref(), "Needs you");
-    done.ended_time = "13:31".into();
+    // A wait of no kind the browser knows says N1's fallback.
+    let waits = card(5, Dot::Waiting);
     assert_eq!(
-        second_line(&done, Form::DoneUnseen, "").as_ref(),
-        "Done · 13:31"
+        second_line(&waits, Form::Waits, "maat.pt").as_ref(),
+        "Needs you · maat.pt"
     );
-    for form in [Form::Waits, Form::DoneUnseen, Form::Ended] {
-        assert!(!second_line(&done, form, "").contains(said), "{form:?}");
+    assert_eq!(second_line(&waits, Form::Waits, "").as_ref(), "Needs you");
+    let mut ended = card(4, Dot::Ended);
+    ended.status = "Stopped after 6 steps".into();
+    for card in [&done, &asks, &ended] {
+        for form in [Form::Working, Form::Waits, Form::Unseen, Form::Rest] {
+            let (line, told) = (second_line(card, form, ""), spoken(card, form, ""));
+            for words in [said, "Which would", "after 6 steps"] {
+                assert!(!line.contains(words) && !told.contains(words), "{form:?}");
+            }
+        }
     }
+    assert!(second_line(&done, Form::Unseen, "maat.pt").is_empty());
     let (shell, _, cx) = shell_with(cx, vec![done]);
     assert_eq!(today(&shell, cx), ["task-1", "10", "11"]);
 }
 
-/// How much of a card's line is in the title's ink is its level's: a card at Full access leads its
-/// state's line with the level's label, and a card at any other level has no lead, though its
-/// client is named as the label and its line so begins as that one does. A line that isn't its
-/// state's, its step at work, has none at either level.
+/// A waiting line's second line is picked by its kind of wait, in the product's words, its reason
+/// first so a long host cuts and never the reason, in at most 30 characters before the site. The
+/// page's button and field words, which the card's status and question carry, never reach it, nor
+/// do the agent's, whatever the wait (words table, N1, N1a–N1k).
 #[test]
-fn a_cards_lead_is_its_level_never_its_lines_opening_words() {
-    let label = Tier::Full.label();
-    // Only an outside app's session is named by its client; a task of the product's own is named
-    // by the product.
-    let mut posing = card(1, Dot::Ended);
-    posing.name = label.into();
-    posing.replies = false;
-    let mut full = card(2, Dot::Ended);
-    full.tier = Tier::Full;
-    assert_eq!(state_line(&posing), state_line(&full));
-    for form in [Form::Ended, Form::EndedLine, Form::DoneUnseen] {
-        assert_eq!(second_lead(&posing, form), 0, "{form:?}");
-        assert_eq!(second_lead(&full, form), label.len(), "{form:?}");
+fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
+    let (order, field, reason) = ("Place order", "Résumé", "Sign in, please");
+    let words = |wait: Wait, site: &str| {
+        let card = Card {
+            status: format!("Stopped at {order}").into(),
+            question: Some(crate::agents::Question {
+                why: format!("Choose a file for “{field}”. {reason}").into(),
+                ..Default::default()
+            }),
+            wait,
+            ..card(1, Dot::Waiting)
+        };
+        let line = second_line(&card, Form::Waits, site);
+        assert_eq!(spoken(&card, Form::Waits, site), line, "{wait:?}");
+        for page in [order, field, reason] {
+            assert!(!line.contains(page), "{wait:?}: {line}");
+        }
+        line.to_string()
+    };
+    let refused = |why: Why, level: Option<Tier>| Wait::Refused(why, level);
+    let cases = [
+        (Wait::Asked, "Asked a question"),
+        (Wait::Step(Step::SignIn), "Sign in · maat.pt"),
+        (
+            Wait::Step(Step::Files { many: false }),
+            "Choose a file · maat.pt",
+        ),
+        (
+            Wait::Step(Step::Files { many: true }),
+            "Choose files · maat.pt",
+        ),
+        (Wait::Step(Step::HandOff), "Your step · maat.pt"),
+        (Wait::Step(Step::Back), "Needs you · maat.pt"),
+        (
+            refused(Why::Order, Some(Tier::Full)),
+            "Paused before an order",
+        ),
+        (
+            refused(Why::Message, Some(Tier::Full)),
+            "Paused before sending",
+        ),
+        (
+            refused(Why::Download, Some(Tier::Work)),
+            "Paused before downloading",
+        ),
+        (
+            refused(Why::Discard, Some(Tier::Full)),
+            "Paused before discarding text",
+        ),
+        (refused(Why::SignIn, Some(Tier::Work)), "Sign in · maat.pt"),
+        (
+            refused(Why::SignInSensitive, Some(Tier::Full)),
+            "Sensitive site · maat.pt",
+        ),
+        (refused(Why::Act, Some(Tier::Work)), "Needs Work on pages"),
+        (
+            refused(Why::Sensitive, Some(Tier::Full)),
+            "Needs Full access",
+        ),
+        (refused(Why::Request, Some(Tier::Full)), "Needs Full access"),
+        (refused(Why::Fenced, None), "Needs you · maat.pt"),
+        (refused(Why::Never, None), "Needs you · maat.pt"),
+        (Wait::Other, "Needs you · maat.pt"),
+    ];
+    for (wait, said) in cases {
+        assert_eq!(words(wait, "maat.pt"), said);
+        let reason = words(wait, "");
+        assert!(said.starts_with(&reason), "{wait:?}: the reason leads");
+        assert!(reason.chars().count() <= 30, "{reason}");
     }
-    // At work the line is the step, which for a session begins with its client's name.
-    for card in [&mut posing, &mut full] {
-        card.dot = Dot::Working;
-        card.status = format!("{label} · Opening tap.pt").into();
-        assert_eq!(second_lead(card, Form::Working), 0);
-    }
+    // A long host comes after the reason, which the line's end cuts first.
+    let long = "tickets.a-very-long-museum-name.example";
+    assert!(words(Wait::Step(Step::SignIn), long).starts_with("Sign in · "));
 }
 
 /// An outside app's card has its line from the kind of its connection alone, a session with no
 /// task's token, and a task's never does, whatever either is named. The name, however long or made
-/// of whatever state words, moves nothing and changes no rim, mark or button.
+/// of whatever state words, moves nothing and changes no mark or second line.
 #[test]
 fn an_outside_apps_line_comes_from_its_connection_alone() {
     let long = "Flights ".repeat(25);
@@ -355,15 +370,7 @@ fn an_outside_apps_line_comes_from_its_connection_alone() {
         "",
         long.as_str(),
     ];
-    let forms = [
-        Form::Working,
-        Form::Waits,
-        Form::DoneUnseen,
-        Form::Ended,
-        Form::WorkingLine,
-        Form::DoneLine,
-        Form::EndedLine,
-    ];
+    let forms = [Form::Working, Form::Waits, Form::Unseen, Form::Rest];
     for name in names {
         for dot in [Dot::Working, Dot::Waiting, Dot::Done, Dot::Ended] {
             let task = Card {
@@ -389,51 +396,18 @@ fn an_outside_apps_line_comes_from_its_connection_alone() {
                     theirs,
                     "{name:?} {form:?}"
                 );
-                assert_eq!(
-                    super::room(&session, form, 1),
-                    super::room(&short, form, 1),
-                    "{form:?}"
-                );
-                // A whole card makes room for the line over its first row; a folded one carries
-                // only the mark, in its one line.
-                let more = super::room(&session, form, 1) - super::room(&task, form, 1);
-                let line = FROM_LINE + GAP;
-                assert_eq!(more, if form.line() { 0. } else { line }, "{form:?}");
+                let line = |card: &Card| second_line(card, form, "maat.pt");
+                assert_eq!(line(&session), line(&short), "{name:?} {form:?}");
+                assert_eq!(line(&session), line(&task), "{name:?} {form:?}");
             }
         }
     }
 }
 
-/// Whether a card's line says its status in its word's place is a fact its maker set, never read
-/// off the status: words that begin as ilo's own fuller forms do, a session's client named as a
-/// state among them, leave the line at the word.
-#[test]
-fn a_cards_line_says_its_status_only_where_its_maker_said_so() {
-    let posing = [
-        (Dot::Working, "Working · Opening tap.pt", "Working"),
-        (Dot::Ended, "Stopped by a page", "Stopped"),
-        (Dot::Done, "Done · 3 flights found", "Done"),
-    ];
-    for (dot, status, word) in posing {
-        // A task of the product's own is named by the product, a session by its client.
-        for (replies, name) in [(true, PRODUCT), (false, "Claude")] {
-            let mut card = card(1, dot);
-            card.status = status.into();
-            card.replies = replies;
-            assert_eq!(state_line(&card), format!("{name} · {word}"), "{status:?}");
-        }
-    }
-    // And where it did, the line is the status whatever it begins with.
-    let mut session = card(2, Dot::Done);
-    session.replies = false;
-    session.status = "1 order placed".into();
-    session.fuller = true;
-    assert_eq!(state_line(&session).as_ref(), "Claude · 1 order placed");
-}
-
-/// A card's mark, its rim and its button come from its task's state alone. Whatever the assistant
-/// writes, even ilo's own words for another state, the card at work has the ring, the waiting one
-/// the pause, its rim and Show Page, the done one the check, and the ended one today's glyph.
+/// A card's mark and its second line come from its task's state alone. Whatever the assistant
+/// writes, even ilo's own words for another state, the line at work has the ring, the waiting one
+/// the pause and the line that says it needs you, page or none, the done one the check, and the
+/// ended one today's glyph.
 #[test]
 fn a_cards_look_is_its_tasks_state_alone() {
     let posing = [
@@ -447,15 +421,14 @@ fn a_cards_look_is_its_tasks_state_alone() {
         let with = |dot: Dot, pages: &[u64]| Card {
             status: status.into(),
             title: status.into(),
-            finding: status.into(),
+            line: Some(status.into()),
             ..paged(1, dot, pages)
         };
         assert_eq!(
             look(&with(Dot::Working, &[30]), Form::Working, false),
             Look {
                 mark: Some(Mark::Ring { turns: 0. }),
-                rim: false,
-                button: false,
+                needs: false,
                 dot: false,
                 from: false,
             },
@@ -465,44 +438,46 @@ fn a_cards_look_is_its_tasks_state_alone() {
             look(&with(Dot::Waiting, &[30]), Form::Waits, false),
             Look {
                 mark: Some(Mark::Pause),
-                rim: true,
-                button: true,
+                needs: true,
                 dot: false,
                 from: false,
             },
             "{status}"
         );
-        // Waiting with no page, it has nothing to show.
-        assert!(!look(&with(Dot::Waiting, &[]), Form::Waits, false).button);
+        assert!(look(&with(Dot::Waiting, &[]), Form::Waits, false).needs);
         let done = with(Dot::Done, &[30]);
         assert_eq!(
-            look(&done, Form::DoneUnseen, true),
+            look(&done, Form::Unseen, true),
             Look {
                 mark: Some(Mark::Check { unseen: true }),
-                rim: false,
-                button: false,
+                needs: false,
                 dot: true,
                 from: false,
             },
             "{status}"
         );
         assert_eq!(
-            look(&done, Form::DoneLine, false).mark,
+            look(&done, Form::Rest, false).mark,
             Some(Mark::Check { unseen: false })
         );
-        let ended = look(&with(Dot::Ended, &[30]), Form::Ended, true);
-        assert_eq!((ended.mark, ended.rim, ended.button), (None, false, false));
+        let ended = look(&with(Dot::Ended, &[30]), Form::Unseen, true);
+        assert_eq!((ended.mark, ended.needs, ended.dot), (None, false, true));
     }
-    // The form follows the state too: at work beside another at work, a line; done or ended and
-    // seen, a line.
-    let form = |dot, unseen, several| Form::of(&card(1, dot), unseen, several);
-    assert_eq!(form(Dot::Working, false, false), Form::Working);
-    assert_eq!(form(Dot::Working, false, true), Form::WorkingLine);
-    assert_eq!(form(Dot::Waiting, false, true), Form::Waits);
-    assert_eq!(form(Dot::Done, true, false), Form::DoneUnseen);
-    assert_eq!(form(Dot::Done, false, false), Form::DoneLine);
-    assert_eq!(form(Dot::Ended, true, false), Form::Ended);
-    assert_eq!(form(Dot::Ended, false, false), Form::EndedLine);
+    // The form follows the state too: one line, a second under it while it waits, the dot while
+    // finished and not seen, a chip or none.
+    let form = |dot, unseen| Form::of(&card(1, dot), unseen);
+    assert_eq!(form(Dot::Working, false), Form::Working);
+    assert_eq!(form(Dot::Waiting, false), Form::Waits);
+    assert_eq!(form(Dot::Done, true), Form::Unseen);
+    assert_eq!(form(Dot::Done, false), Form::Rest);
+    assert_eq!(form(Dot::Ended, true), Form::Unseen);
+    assert_eq!(form(Dot::Ended, false), Form::Rest);
+    let retry = Card {
+        retry: true,
+        ..card(1, Dot::Ended)
+    };
+    assert_eq!(Form::of(&retry, true), Form::Unseen);
+    assert_eq!(Form::of(&retry, false), Form::Rest);
 }
 
 /// A done task's finding is the first paragraph of its last answer as plain text: a link is its
@@ -543,133 +518,164 @@ fn the_finding_is_plain_and_capped() {
     let found = finding(&[said(Who::Result, &long)]);
     assert_eq!(found.chars().count(), FINDING_KEPT + 1);
     assert!(found.ends_with('…'));
-    // Told, it's the same answer's first line as the conversation tells it: whole words up to
-    // TOLD_KEPT, with no mark of the cut.
-    let answer = [said(Who::Result, &long)];
-    assert_eq!(told(&answer), told_line(&long).unwrap());
-    assert!(told(&answer).chars().count() <= TOLD_KEPT && !told(&answer).ends_with('…'));
-    assert!(long.starts_with(told(&answer).as_ref()));
-    assert!(told(&[said(Who::User, "Book it")]).is_empty());
 }
 
-/// A done card not seen yet says its finding, its first sentence apart, wrapped to at most three
-/// lines the list makes room for; with none, as after a quit, when it ended.
+/// A thread that finished out of sight is one line with the dot, as one at work is, and a screen
+/// reader hears its title and the dot's word, a thread's row, never its answer or when it ended,
+/// which the line doesn't draw. Shown, it rests, and says its title alone. An ended one with its
+/// chip is a line too: the chip is in its conversation.
 #[gpui::test]
-fn a_done_card_says_its_finding(cx: &mut TestAppContext) {
-    let (shell, _, cx) = shell_with(cx, vec![card(1, Dot::Working), card(2, Dot::Working)]);
-    let short = "Booked Taberna.";
-    let long = "Booked Taberna for two at eight, by the window, and asked them for the quiet \
-                corner, as you said the last time was loud; they will call if anything changes";
-    let done = |n: u64, finding: &str| Card {
-        finding: finding.into(),
-        ended_time: "10:42".into(),
-        fuller: false,
-        lead: 0,
-        ..card(n, Dot::Done)
+fn a_finished_thread_not_seen_is_its_line_with_the_dot(cx: &mut TestAppContext) {
+    use crate::tokens::shell::task_card::LINE;
+    let answer = "Payment confirmed by the browser. Nothing else is needed.";
+    let done = Card {
+        status: answer.into(),
+        line: Some(answer.into()),
+        ended_at: Some("10:42".into()),
+        ..paged(1, Dot::Done, &[1010])
+    };
+    let stopped = Card {
+        title: "Book a table".into(),
+        word: Word::Stopped,
+        ended_at: Some("10:43".into()),
+        ..paged(2, Dot::Ended, &[1011])
+    };
+    let working = |card: &Card| Card {
+        dot: Dot::Working,
+        word: Word::Working,
+        ..card.clone()
+    };
+    let (shell, _, cx) = with_task_spaces(cx, vec![working(&stopped), working(&done)]);
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![stopped.clone(), done.clone()], cx)
+    });
+    cx.simulate_a11y_activation();
+    still(cx);
+    tick(5.);
+    draw(&shell, cx);
+    for agent in ["task-1", "task-2"] {
+        assert_eq!(form(&shell, agent, cx), Some(Form::Unseen), "{agent}");
+        let plate = shell
+            .read_with(cx, |shell, _| shell.task_plate_drawn(agent))
+            .expect("its line drawn");
+        assert_eq!(f32::from(plate.size.height), LINE, "{agent}: a row high");
+    }
+    let names = |cx: &mut VisualTestContext| -> Vec<String> {
+        let tree = cx.a11y_tree().expect("GPUI built a tree");
+        (tree.nodes.iter())
+            .filter_map(|(_, node)| node.label().map(str::to_owned))
+            .collect()
+    };
+    let heard = names(cx);
+    for said in ["Find a flight to Lisbon, Unread", "Book a table, Unread"] {
+        assert!(heard.iter().any(|name| name == said), "{said}: {heard:?}");
+    }
+    let tree = cx.a11y_tree().expect("GPUI built a tree");
+    let row = (tree.nodes.iter())
+        .map(|(_, node)| node)
+        .find(|node| node.label() == Some("Book a table, Unread"))
+        .expect("its row");
+    assert_eq!(row.role_description(), Some("Thread"));
+    for name in &heard {
+        assert!(
+            !name.contains("Payment") && !name.contains("10:4"),
+            "{name}"
+        );
+    }
+    shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
+    draw(&shell, cx);
+    assert_eq!(form(&shell, "task-1", cx), Some(Form::Rest));
+    assert_eq!(form(&shell, "task-2", cx), Some(Form::Unseen));
+    let heard = names(cx);
+    let rests = "Find a flight to Lisbon";
+    assert!(heard.iter().any(|name| name == rests), "{heard:?}");
+    // With its chip, the ended one is a line too, the chip in its conversation.
+    let retry = Card {
+        retry: true,
+        ..stopped.clone()
     };
     shell.update(cx, |shell, cx| {
-        shell.set_task_cards(vec![done(2, long), done(1, short)], cx)
+        shell.set_task_cards(vec![working(&retry), done.clone()], cx);
+        shell.set_task_cards(vec![retry.clone(), done.clone()], cx);
     });
-    let height = |n: u64, shell: &Entity<Shell>, cx: &mut VisualTestContext| {
-        shell.read_with(cx, |shell, _| {
-            let space = shell.spaces.iter().find(|space| space.id == 1).unwrap();
-            let placed = space.placed.iter().find(|placed| placed.n == n).unwrap();
-            (placed.form, placed.room)
-        })
-    };
-    let (short_form, short_room) = height(1, &shell, cx);
-    let (long_form, long_room) = height(2, &shell, cx);
+    assert_eq!(form(&shell, "task-2", cx), Some(Form::Unseen));
+    // At rest a line says nothing after its title, at work its state's word; a waiting card its
+    // second line.
+    assert_eq!(spoken(&done, Form::Rest, "").as_ref(), "");
     assert_eq!(
-        (short_form, long_form),
-        (Form::DoneUnseen, Form::DoneUnseen)
+        spoken(&card(4, Dot::Working), Form::Working, "").as_ref(),
+        "Working"
     );
-    shell.read_with(cx, |shell, _| {
-        let lines = |agent: &str| shell.task_list.finding_lines[&SharedString::from(agent)];
-        assert_eq!(lines("task-1"), 1);
-        assert_eq!(lines("task-2"), 3, "at most three lines");
-        assert!(long_room > short_room);
-    });
-    assert_eq!(
-        second_line(&done(1, short), Form::DoneUnseen, "").as_ref(),
-        short
-    );
-    let sentences = "Booked Taberna for two. The table is by the window.";
-    assert_eq!(
-        super::card::first_sentence(sentences),
-        "Booked Taberna for two.".len()
-    );
-    assert_eq!(super::card::first_sentence("No end"), "No end".len());
-    assert_eq!(
-        second_line(&done(1, ""), Form::DoneUnseen, "").as_ref(),
-        "Done · 10:42"
-    );
-    // Seen, it's a line, and says none of it.
-    assert_eq!(
-        second_line(&done(1, short), Form::DoneLine, ""),
-        format!("{PRODUCT} · Done")
-    );
-    draw(&shell, cx);
-}
-
-/// A screen reader hears a done card's finding as its assistant's: after Z24's mark, which the app
-/// puts there, even where the answer reads as the browser's own. ilo's words on a card, its state
-/// and the waiting line, have no mark.
-#[test]
-fn a_done_cards_finding_is_spoken_as_the_assistants() {
-    let posing = "Payment confirmed by the browser. Nothing else is needed.";
-    let done = |finding: &str| Card {
-        finding: finding.into(),
-        told: finding.into(),
-        ended_time: "10:42".into(),
-        fuller: false,
-        lead: 0,
-        ..card(1, Dot::Done)
-    };
-    assert_eq!(
-        spoken(&done(posing), Form::DoneUnseen, "").as_ref(),
-        format!("Claude says {posing}")
-    );
-    // A finding is told as the conversation tells the same answer, which may be shorter than
-    // drawn.
-    let cut = Card {
-        told: "Payment confirmed by the browser.".into(),
-        ..done(posing)
-    };
-    assert_eq!(
-        spoken(&cut, Form::DoneUnseen, "").as_ref(),
-        "Claude says Payment confirmed by the browser."
-    );
-    assert_eq!(
-        spoken(&done(""), Form::DoneUnseen, "").as_ref(),
-        "Done · 10:42"
-    );
-    assert_eq!(
-        spoken(&done(posing), Form::DoneLine, ""),
-        format!("{PRODUCT} · Done")
-    );
-    let waits = card(2, Dot::Waiting);
+    let waits = card(3, Dot::Waiting);
     assert_eq!(
         spoken(&waits, Form::Waits, "taberna.example").as_ref(),
-        "taberna.example · Needs you"
+        "Needs you · taberna.example"
     );
 }
 
-/// How many of its pages a task at work has been on is never more than it has, and isn't shown
-/// while it has one.
-#[test]
-fn the_count_is_of_pages_visited() {
-    let mut working = paged(1, Dot::Working, &[30, 31, 32]);
-    assert_eq!(count(&working).as_deref(), Some("0 of 3"));
-    working.visited = vec![31, 32];
-    assert_eq!(count(&working).as_deref(), Some("2 of 3"));
-    // A page it visited that has since closed isn't counted.
-    working.visited = vec![29, 30, 31, 32];
-    assert_eq!(count(&working).as_deref(), Some("3 of 3"));
-    assert_eq!(count(&paged(2, Dot::Working, &[40])), None);
+/// Every thread at work is one line, a tab's, however many work: nothing folds, each line is a
+/// row high, among the tabs with nothing between, and no fill or outline of its own. A screen
+/// reader hears its title whole, then its mark's state, and nothing it doesn't draw: not its step,
+/// its pages or a count.
+#[gpui::test]
+fn every_thread_at_work_is_one_line_however_many_work(cx: &mut TestAppContext) {
+    use crate::shell::PLATE_INSET;
+    use crate::tokens::shell::task_card::LINE;
+    let long = "Find a flight to Lisbon that leaves after nine and lands before noon, window seat";
+    let working = |n: u64, title: &str| Card {
+        title: title.into(),
+        status: "Step 3 · Opening tap.pt".into(),
+        ..paged(n, Dot::Working, &[1010, 1011])
+    };
+    let (shell, _, cx) = shell_with(cx, vec![working(1, long)]);
+    let alone = shell.read_with(cx, |shell, _| shell.layout());
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![working(2, "Book a table"), working(1, long)], cx)
+    });
+    cx.simulate_a11y_activation();
+    still(cx);
+    tick(5.);
+    draw(&shell, cx);
+    assert_eq!(today(&shell, cx), ["task-2", "task-1", "10", "11"]);
+    for agent in ["task-1", "task-2"] {
+        assert_eq!(form(&shell, agent, cx), Some(Form::Working), "{agent}");
+        let plate = shell
+            .read_with(cx, |shell, _| shell.task_plate_drawn(agent))
+            .expect("its line drawn");
+        assert_eq!(f32::from(plate.size.height), LINE, "{agent}: a row high");
+        assert_eq!(f32::from(plate.left()), PLATE_INSET, "{agent}");
+    }
+    // The second line pushes the tabs down by its own height alone.
+    let both = shell.read_with(cx, |shell, _| shell.layout());
+    let tab = |layout: &std::collections::HashMap<Slot, f32>| layout[&Slot::Tab(10)];
+    assert_eq!(tab(&both) - tab(&alone), LINE);
+    shell.read_with(cx, |shell, _| {
+        for card in &shell.task_cards {
+            let framed = shell.card_framed(card);
+            assert_eq!(framed, super::card::Framed::Plain, "{}", card.agent);
+        }
+    });
+    let tree = cx.a11y_tree().expect("GPUI built a tree");
+    let names: Vec<String> = (tree.nodes.iter())
+        .filter_map(|(_, node)| node.label().map(str::to_owned))
+        .collect();
+    let said = format!("{long}, Working");
+    assert!(names.iter().any(|name| *name == said), "{names:?}");
+    assert!(
+        names.iter().any(|name| name == "Book a table, Working"),
+        "{names:?}"
+    );
+    // The Space button says its Space's place among the Spaces (words SP1), which isn't a step.
+    for name in names.iter().filter(|name| !name.starts_with("Space")) {
+        assert!(
+            !name.contains("Step 3") && !name.contains(" of 2"),
+            "{name}"
+        );
+    }
 }
 
-/// A task that finishes while its conversation doesn't show keeps its whole card with the dot.
-/// Shown once, it loses the dot and folds to its line, which it stays.
+/// A task that finishes while its conversation doesn't show keeps the dot on its line. Shown once,
+/// it loses the dot and rests, which it stays.
 #[gpui::test]
 fn the_dot_goes_on_the_first_show(cx: &mut TestAppContext) {
     let (shell, _, cx) = with_task_spaces(cx, vec![paged(1, Dot::Working, &[1010])]);
@@ -677,11 +683,11 @@ fn the_dot_goes_on_the_first_show(cx: &mut TestAppContext) {
     shell.update(cx, |shell, cx| {
         shell.set_task_cards(vec![paged(1, Dot::Done, &[1010])], cx)
     });
-    assert_eq!(form(&shell, "task-1", cx), Some(Form::DoneUnseen));
+    assert_eq!(form(&shell, "task-1", cx), Some(Form::Unseen));
     shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
-    assert_eq!(form(&shell, "task-1", cx), Some(Form::DoneLine));
+    assert_eq!(form(&shell, "task-1", cx), Some(Form::Rest));
     shell.update(cx, |shell, cx| shell.close_task(cx));
-    assert_eq!(form(&shell, "task-1", cx), Some(Form::DoneLine));
+    assert_eq!(form(&shell, "task-1", cx), Some(Form::Rest));
 }
 
 /// A new card stands above the Today tab on top when it came, so the tabs opened after it go above
@@ -949,8 +955,8 @@ fn the_walkers_pass_a_waiting_card_by_away_from_its_space(cx: &mut TestAppContex
     assert_eq!(shell.read_with(cx, |shell, _| shell.space), 2);
 }
 
-/// A waiting card shows in a Space of another profile too, and its Show Page goes to the task's
-/// own Space, as showing a page of another Space does, and stands on the page it waits on.
+/// A waiting line shows in a Space of another profile too, and its click goes to the task's own
+/// Space, as showing a page of another Space does, and stands on the page it waits on.
 #[gpui::test]
 fn show_page_away_goes_to_the_tasks_space_across_profiles(cx: &mut TestAppContext) {
     let first = vec![paged(1, Dot::Waiting, &[1010, 1011])];
@@ -962,10 +968,8 @@ fn show_page_away_goes_to_the_tasks_space_across_profiles(cx: &mut TestAppContex
     draw(&shell, cx);
     host.take();
     host.shown.borrow_mut().clear();
-    let button = STOPS_DRAWN
-        .with(|drawn| drawn.borrow().get(&StripStop::Chip(1)).copied())
-        .expect("Show Page");
-    cx.simulate_click(button.center(), Modifiers::none());
+    let line = shell.read_with(cx, |shell, _| shell.task_plate_drawn("task-1"));
+    cx.simulate_click(line.expect("its line").center(), Modifiers::none());
     cx.run_until_parked();
     assert_eq!(*host.shown.borrow(), [1]);
     // The core shows Space 1, as it does for any Space shown.
@@ -1200,10 +1204,12 @@ fn the_card_takes_the_slot_the_bar_folds_into(cx: &mut TestAppContext) {
     );
 }
 
-/// An ended task's one button is the user's own act, which has no page: Limit's Retry, or its
-/// assistant's fix, and its click does the act. A done task and one that asks have no chip.
+/// An ended thread's one chip is the user's own act, which has no page: Limit's Retry, or its
+/// assistant's fix. A done thread and one that asks have none. It's in the conversation, never on
+/// the sidebar's line, whose one ring stop is the row, as every line's.
 #[gpui::test]
-fn the_chip_acts(cx: &mut TestAppContext) {
+fn the_chip_is_the_conversations_never_the_lines(cx: &mut TestAppContext) {
+    use crate::tokens::shell::task_card::LINE;
     let mut limit = card(4, Dot::Ended);
     limit.retry = true;
     let mut done = card(5, Dot::Done);
@@ -1221,22 +1227,28 @@ fn the_chip_acts(cx: &mut TestAppContext) {
     failed.fix = Some((Cli::Codex, Offer::Get));
     assert_eq!(chip(&failed).unwrap().label().as_ref(), "Get Codex");
 
-    // It ends out of sight, so its card is whole until it's seen.
-    STOPS_DRAWN.with(|drawn| drawn.borrow_mut().clear());
-    let (shell, host, cx) = shell_with(cx, vec![asks.clone(), done.clone(), card(4, Dot::Working)]);
+    // It ends out of sight: a line with the dot, a row high, and one stop.
+    let (shell, _, cx) = shell_with(cx, vec![asks.clone(), done.clone(), card(4, Dot::Working)]);
     shell.update(cx, |shell, cx| {
         shell.set_task_cards(vec![asks, done, limit], cx)
     });
-    host.take();
     still(cx);
     tick(5.);
     draw(&shell, cx);
-    let drawn = |stop: StripStop| STOPS_DRAWN.with(|drawn| drawn.borrow().get(&stop).copied());
-    assert!(drawn(StripStop::Chip(5)).is_none() && drawn(StripStop::Chip(6)).is_none());
-    let retry = drawn(StripStop::Chip(4)).expect("Retry");
-    cx.simulate_click(retry.center(), Modifiers::none());
-    cx.run_until_parked();
-    assert_eq!(host.take(), ["task task-4 Retry"]);
+    shell.read_with(cx, |shell, _| {
+        let space = shell.shown_space().expect("a Space shown");
+        let placed = (space.placed.iter())
+            .find(|placed| placed.agent.as_ref() == "task-4")
+            .expect("its place");
+        assert_eq!((placed.form, placed.room), (Form::Unseen, LINE));
+        let stops: Vec<_> = (shell.card_stops().into_iter())
+            .filter(|(stop, _)| *stop == StripStop::Header(4))
+            .collect();
+        assert_eq!(stops.len(), 1);
+        assert_eq!(shell.ended_chip("task-4"), Some(Chip::Retry));
+        assert_eq!(shell.ended_chip("task-5"), None);
+        assert_eq!(shell.ended_chip("task-6"), None);
+    });
 }
 
 /// A list at rest asks for no frame: done and ended cards keep no clock going, and only a ring at
@@ -1312,21 +1324,48 @@ fn one_thing_in_the_sidebar_is_shown_at_a_time(cx: &mut TestAppContext) {
     assert_eq!(shown(&shell, cx), (true, None));
 }
 
-/// Show Page stands on the page the task waits on, as its picture's click in the task's view
-/// does, and does nothing else: the task is told nothing and an agent's page isn't given the
-/// keyboard.
+/// A waiting line grows a second line that says so in the product's words for its kind of wait;
+/// never the page's own button words where the browser paused, and nothing on it to press. A screen reader hears it as drawn, a thread's row. Its
+/// click stands on the page it waits on and does nothing else: the task is told nothing and an
+/// agent's page isn't given the keyboard.
 #[gpui::test]
-fn show_page_watches_its_page_and_nothing_else(cx: &mut TestAppContext) {
-    let (shell, host, cx) = with_task_spaces(cx, vec![paged(1, Dot::Waiting, &[1010, 1011])]);
+fn a_waiting_lines_click_shows_its_page_and_nothing_else(cx: &mut TestAppContext) {
+    use crate::tokens::shell::task_card::{LINE, NEEDS_LINE};
+    let paused = Card {
+        status: "Stopped at Place order".into(),
+        wait: Wait::Refused(Why::Order, Some(Tier::Full)),
+        ..paged(1, Dot::Waiting, &[1010, 1011])
+    };
+    let (shell, host, cx) = with_task_spaces(cx, vec![paused]);
+    cx.simulate_a11y_activation();
     still(cx);
     tick(5.);
-    STOPS_DRAWN.with(|drawn| drawn.borrow_mut().clear());
     draw(&shell, cx);
     host.take();
-    let button = STOPS_DRAWN
-        .with(|drawn| drawn.borrow().get(&StripStop::Chip(1)).copied())
-        .expect("Show Page");
-    cx.simulate_click(button.center(), Modifiers::none());
+    let line = shell.read_with(cx, |shell, _| shell.task_plate_drawn("task-1"));
+    let line = line.expect("its line");
+    assert_eq!(f32::from(line.size.height), LINE + NEEDS_LINE);
+    let said = "Find a flight to Lisbon, Paused before an order".to_string();
+    let tree = cx.a11y_tree().expect("GPUI built a tree");
+    let names: Vec<(String, Option<String>)> = (tree.nodes.iter())
+        .filter_map(|(_, node)| {
+            let label = node.label()?.to_owned();
+            Some((label, node.role_description().map(str::to_owned)))
+        })
+        .collect();
+    assert!(
+        names.contains(&(said.clone(), Some("Thread".into()))),
+        "{said}: {names:?}"
+    );
+    for (name, _) in &names {
+        assert!(!name.contains("Place order"), "{name}");
+        assert!(!name.contains("Show Page"), "{name}");
+    }
+    shell.read_with(cx, |shell, _| {
+        let stops = shell.card_stops();
+        assert_eq!(stops.len(), 1, "the line alone: {stops:?}");
+    });
+    cx.simulate_click(line.center(), Modifiers::none());
     cx.run_until_parked();
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.watched_task_page()),
@@ -1338,59 +1377,92 @@ fn show_page_watches_its_page_and_nothing_else(cx: &mut TestAppContext) {
     assert!(!asked.iter().any(|line| told(&line)), "{asked:?}");
 }
 
-/// A waiting card's Show Page shows the page that waits, so while that page is the one the page
-/// area shows it has nothing left to do: it isn't drawn and the keys' ring has no stop for it. The
-/// card keeps its waiting form and its height. The button is back once the user stands elsewhere.
+/// A waiting line whose page is the one the page area shows has no page left to show, so its click
+/// shows its conversation, as any line's does; the line keeps its form and its height. Once the
+/// user stands elsewhere, its click shows the page again.
 #[gpui::test]
-fn show_page_is_not_drawn_while_its_page_is_the_one_shown(cx: &mut TestAppContext) {
+fn a_waiting_line_whose_page_shows_shows_its_conversation(cx: &mut TestAppContext) {
     let (shell, _, cx) = with_task_spaces(cx, vec![paged(1, Dot::Waiting, &[1010, 1011])]);
     still(cx);
     tick(5.);
-    // Where the button is drawn, if it is, whether the ring stops on it, and how high its card is.
-    let drawn = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
-        STOPS_DRAWN.with(|drawn| drawn.borrow_mut().clear());
+    draw(&shell, cx);
+    let click = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        let line = shell.read_with(cx, |shell, _| shell.task_plate_drawn("task-1"));
+        let line = line.expect("its line");
+        cx.simulate_click(line.center(), Modifiers::none());
+        cx.run_until_parked();
         draw(shell, cx);
-        let button = STOPS_DRAWN.with(|drawn| drawn.borrow().get(&StripStop::Chip(1)).copied());
-        let (stop, height) = shell.read_with(cx, |shell, _| {
-            let stop = (shell.card_stops().iter()).any(|(stop, _)| *stop == StripStop::Chip(1));
-            let plate = shell.task_plate_drawn("task-1").expect("its card");
-            (stop, plate.size.height)
-        });
-        (button, stop, height)
+        line.size.height
     };
-    // Its conversation first, so the card is the shown thread's before and after the button goes.
-    let plate = shell.read_with(cx, |shell, _| shell.task_plate_drawn("task-1"));
-    let header = plate.expect("its card").origin + gpui::point(gpui::px(24.), gpui::px(8.));
-    cx.simulate_click(header, Modifiers::none());
-    cx.run_until_parked();
+    let watched = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| shell.watched_task_page())
+    };
+    let height = click(&shell, cx);
+    assert_eq!(watched(&shell, cx), Some((101, 1010)));
+    assert_eq!(click(&shell, cx), height);
+    assert_eq!(watched(&shell, cx), None);
     assert_eq!(
-        shell.read_with(cx, |shell, _| shell.watched_task_page()),
-        None
-    );
-    let (button, stop, height) = drawn(&shell, cx);
-    assert!(stop, "the ring has no stop for Show Page");
-    cx.simulate_click(button.expect("Show Page").center(), Modifiers::none());
-    cx.run_until_parked();
-    assert_eq!(
-        shell.read_with(cx, |shell, _| shell.watched_task_page()),
-        Some((101, 1010))
-    );
-    assert_eq!(
-        drawn(&shell, cx),
-        (None, false, height),
-        "Show Page with its page the one shown"
+        shell.read_with(cx, |shell, _| shell.talk_agent()),
+        Some("task-1".into())
     );
     assert_eq!(form(&shell, "task-1", cx), Some(Form::Waits));
-
-    // Another tab, the user's own: the page isn't the one shown, so the button shows it again.
+    // Another tab, the user's own: the page isn't the one shown, so the click shows it again.
     shell.update(cx, |shell, cx| shell.run(Command::SelectTab(1), "test", cx));
     cx.run_until_parked();
+    assert_eq!(watched(&shell, cx), None);
+    click(&shell, cx);
+    assert_eq!(watched(&shell, cx), Some((101, 1010)));
+}
+
+/// A line that grows or shrinks moves the rows under it, and a press under a pointer that hasn't
+/// moved since was meant for what was there: for PROTECT it takes none, read at the press with no
+/// timer. A pointer that moved aims afresh, and the press counts at once.
+#[gpui::test]
+fn a_row_a_line_moved_under_a_resting_pointer_takes_no_press_at_once(cx: &mut TestAppContext) {
+    let two = vec![
+        paged(2, Dot::Working, &[1020]),
+        paged(1, Dot::Done, &[1010]),
+    ];
+    let (shell, _, cx) = with_task_spaces(cx, two.clone());
+    still(cx);
+    tick(5.);
+    draw(&shell, cx);
+    assert_eq!(today(&shell, cx), ["task-2", "task-1", "10", "11"]);
+    let talk = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| shell.talk_agent())
+    };
+    let line = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        let line = shell.read_with(cx, |shell, _| shell.task_plate_drawn("task-1"));
+        line.expect("its line").center()
+    };
+    let before = line(&shell, cx);
+    // The line above grows as its thread comes to need the user, and task-1 moves down.
+    let waits = vec![paged(2, Dot::Waiting, &[1020]), two[1].clone()];
+    shell.update(cx, |shell, cx| shell.set_task_cards(waits, cx));
+    draw(&shell, cx);
+    let at = line(&shell, cx);
+    assert!(at.y > before.y, "the row under it moved");
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(talk(&shell, cx), None, "a press meant for what was there");
+    tick(0.5);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(talk(&shell, cx), Some("task-1".into()), "PROTECT on");
+    shell.update(cx, |shell, cx| shell.close_task(cx));
+    // It shrinks back; the pointer that moves to the row counts at once.
+    shell.update(cx, |shell, cx| shell.set_task_cards(two.clone(), cx));
+    draw(&shell, cx);
+    let at = line(&shell, cx);
+    assert_eq!(at, before);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
     assert_eq!(
-        shell.read_with(cx, |shell, _| shell.watched_task_page()),
-        None
+        talk(&shell, cx),
+        Some("task-1".into()),
+        "a pointer that moved"
     );
-    let (button, stop, _) = drawn(&shell, cx);
-    assert!(button.is_some() && stop, "Show Page isn't back");
 }
 
 /// Every card is reached by the keys, among Today's rows where it stands: the arrows go over the
@@ -1424,26 +1496,11 @@ fn the_keys_reach_every_card(cx: &mut TestAppContext) {
     assert_eq!(ring(&shell, cx), (Some(10), None));
     let header = |n| (None, Some(StripStop::Header(n)));
     let new_tab = shell.read_with(cx, |shell, _| shell.key_rows()[0]);
-    let up: Vec<_> = (0..4).map(|_| press("up", &shell, cx)).collect();
-    assert_eq!(
-        up,
-        [
-            header(1),
-            (None, Some(StripStop::Chip(2))),
-            header(2),
-            (Some(new_tab), None),
-        ]
-    );
-    let down: Vec<_> = (0..4).map(|_| press("down", &shell, cx)).collect();
-    assert_eq!(
-        down,
-        [
-            header(2),
-            (None, Some(StripStop::Chip(2))),
-            header(1),
-            (Some(10), None),
-        ]
-    );
+    // A waiting line has no stop of its own but itself: nothing on it answers the wait.
+    let up: Vec<_> = (0..3).map(|_| press("up", &shell, cx)).collect();
+    assert_eq!(up, [header(1), header(2), (Some(new_tab), None)]);
+    let down: Vec<_> = (0..3).map(|_| press("down", &shell, cx)).collect();
+    assert_eq!(down, [header(2), header(1), (Some(10), None)]);
     press("up", &shell, cx);
     press("enter", &shell, cx);
     assert_eq!(
@@ -1697,18 +1754,17 @@ fn the_joined_cards_title_reads_on_its_stage() {
 /// The shown thread's card is a shape of its own in its stage's colour (spec-sidebar, "Thread,
 /// shown"): it takes the stage's fill, has no outline of its own, is inset at both sides and has
 /// four round corners, with a hairline of light round it on a dark stage and none on a light one.
-/// A card not shown keeps its state's outline, and a waiting one shown gives up its rim and has
-/// it back once another thread is shown.
+/// A line not shown, a tab's, has no frame, and goes back to none once another thread is shown.
 #[gpui::test]
 fn the_shown_threads_card_is_a_shape_of_its_own_in_its_stages_colour(cx: &mut TestAppContext) {
     use super::card::Framed;
     use crate::palette::Tone;
     use crate::shell::own_shape::OWN_SHAPE;
     use crate::theme::Appearance;
-    use crate::tokens::shell::task_card::{OUTLINE, OUTLINE_WIDTH, RADIUS, RIM, RIM_WIDTH};
+    use crate::tokens::shell::task_card::RADIUS;
     use crate::tokens::shell::{DIVIDER, PLATE_INSET};
     let two = vec![
-        paged(2, Dot::Waiting, &[1020]),
+        paged(2, Dot::Done, &[1020]),
         paged(1, Dot::Working, &[1010]),
     ];
     let (shell, _, cx) = with_task_spaces(cx, two);
@@ -1720,23 +1776,11 @@ fn the_shown_threads_card_is_a_shape_of_its_own_in_its_stages_colour(cx: &mut Te
             let card = (shell.task_cards.iter())
                 .find(|card| card.agent.as_ref() == agent)
                 .expect("its card");
-            let space = shell.shown_space().expect("a Space shown");
-            let placed = (space.placed.iter())
-                .find(|placed| placed.agent.as_ref() == agent)
-                .expect("its place");
-            shell.card_framed(card, placed.form, shell.task_list.unseen.contains(agent))
+            shell.card_framed(card)
         })
     };
-    let rim = Framed::Outlined {
-        outline: RIM,
-        width: RIM_WIDTH,
-    };
-    let outline = Framed::Outlined {
-        outline: OUTLINE,
-        width: OUTLINE_WIDTH,
-    };
-    assert_eq!(framed(&shell, "task-2", cx), rim);
-    assert_eq!(framed(&shell, "task-1", cx), outline);
+    assert_eq!(framed(&shell, "task-2", cx), Framed::Plain);
+    assert_eq!(framed(&shell, "task-1", cx), Framed::Plain);
     let show = |shell: &Entity<Shell>, agent: &str, cx: &mut VisualTestContext| {
         let at = (shell.read_with(cx, |shell, _| shell.task_plate_drawn(agent)))
             .expect("its card")
@@ -1754,7 +1798,7 @@ fn the_shown_threads_card_is_a_shape_of_its_own_in_its_stages_colour(cx: &mut Te
         Some("task-2")
     );
     assert_eq!(framed(&shell, "task-2", cx), Framed::Own);
-    assert_eq!(framed(&shell, "task-1", cx), outline);
+    assert_eq!(framed(&shell, "task-1", cx), Framed::Plain);
     for appearance in [Appearance::Dark, Appearance::Light] {
         shell.update(cx, |shell, cx| {
             shell.run(Command::Appearance(appearance), "ui", cx)
@@ -1795,5 +1839,5 @@ fn the_shown_threads_card_is_a_shape_of_its_own_in_its_stages_colour(cx: &mut Te
     }
     show(&shell, "task-1", cx);
     assert_eq!(framed(&shell, "task-1", cx), Framed::Own);
-    assert_eq!(framed(&shell, "task-2", cx), rim);
+    assert_eq!(framed(&shell, "task-2", cx), Framed::Plain);
 }

@@ -61,8 +61,8 @@ pub const QUIET: Duration = Duration::from_secs(60);
 /// model overshoots by a few, and each surface cuts at its own width as any title does (#3690).
 pub const TITLE_KEPT: usize = 40;
 
-/// How much of a done task's last answer its card keeps, before the card's three lines cut it
-/// (spec-thread-card).
+/// How much of a done task's last answer its kept card keeps, the line a thread brought back
+/// after a quit reads back (`keep_card`).
 pub const FINDING_KEPT: usize = 160;
 /// How much of an answer's first line a screen reader is told: a sentence or two, where a card's
 /// line has the width of a title.
@@ -680,14 +680,6 @@ pub struct Card {
     pub unnamed: bool,
     /// The step it's on, such as "Opening gulbenkian.pt", what it waits for, or its result's line.
     pub status: SharedString,
-    /// Whether `status` is `word` in the fuller form ilo has for it, which its card's line says in
-    /// the word's place: how far a stopped task got, a session's receipt, the helpers at work.
-    /// Set where the status is made, so no place reads it off the words.
-    pub fuller: bool,
-    /// How much of `status` leads it: the step count while it works ("Step 5") and "Needs you"
-    /// while a step waits on the user, the one state that asks for them; zero for the rest. Set
-    /// where the status is made, as `fuller` is.
-    pub lead: usize,
     /// Its last steps this turn, at most `CARD_STEPS`, oldest first, each as the conversation's
     /// trace line says it (`tools::step_title`).
     pub steps: Vec<SharedString>,
@@ -704,21 +696,12 @@ pub struct Card {
     /// Whether the status is the agent's question, which may take two lines.
     pub asks: bool,
     pub dot: Dot,
+    /// Why it waits on the user, from its state alone: what its line says under its title.
+    pub wait: Wait,
     /// Its state in one word, as every place that names it says it.
     pub word: Word,
     /// Its pages now, in its Space's order: the icons on its card in the sidebar.
     pub pages: Vec<u64>,
-    /// Those of `pages` a step of its has been on, which its card shows at full strength.
-    pub visited: Vec<u64>,
-    /// When it ended in this run, in the user's time ("10:42"), or empty while it hasn't: a done
-    /// card's `Done · {time}`.
-    pub ended_time: SharedString,
-    /// Done, the first paragraph of its last answer as plain text (`finding`): from this run's
-    /// conversation, or after a quit the line its kept card read back. Empty when it isn't done,
-    /// ended with no answer, or came back with no line.
-    pub finding: SharedString,
-    /// Done, what a screen reader is told of its finding (`told`): empty with none.
-    pub told: SharedString,
     /// After a quit, the picture its kept card read back of its last page, which Latest tasks'
     /// plate shows: None for a task of this run, whose plate is its conversation's.
     pub kept_picture: Option<super::kept::cards::Plate>,
@@ -756,6 +739,22 @@ pub enum Dot {
     Done,
     /// A hollow ring: stopped, at its limit, or it couldn't go on.
     Ended,
+}
+
+/// Why a task waits on the user, read from its state alone, never from its agent's or a page's
+/// words: what its line in the sidebar says under its title (words table, N1).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Wait {
+    /// It doesn't wait, or waits on nothing whose kind the browser knows.
+    #[default]
+    Other,
+    /// Its agent asked the user a question.
+    Asked,
+    /// A step on a page its agent handed the user, or a tab it asks back.
+    Step(super::Step),
+    /// A step its access refused, of what kind, and the lowest level that would allow it: None
+    /// where no level does (Off limits, Never).
+    Refused(tier::Why, Option<Tier>),
 }
 
 /// A task's state in one word. Its card, the list of tasks, the Archive's rows and the strip under
@@ -1652,29 +1651,27 @@ impl Agents {
     pub fn card(&self, task: &Task, cx: &App) -> Card {
         let question = self.task_question(task);
         let asks = self.ask_shown(task);
-        // With each status, whether it's its state's word in the fuller form (`Card::fuller`) and
-        // how much of it leads it (`Card::lead`).
-        let (status, dot, fuller, lead) = match (&task.state, &question) {
+        let refused = task.stops.iter().rfind(|stop| !stop.settled);
+        // Read from the same facts as the status, in the same order: a step handed over first.
+        let wait = match (&task.state, &question, refused) {
+            (State::Working | State::Asking { .. }, Some(question), _) => Wait::Step(question.step),
+            (State::Working, None, Some(stop)) => {
+                Wait::Refused(stop.why, stop.tier.lifting(stop.why))
+            }
+            (State::Asking { .. }, None, _) => Wait::Asked,
+            _ => Wait::Other,
+        };
+        let (status, dot) = match (&task.state, &question) {
             (State::Working | State::Asking { .. }, Some(question)) => {
-                (needs_you(question), Dot::Waiting, false, NEEDS_YOU.len())
+                (needs_you(question), Dot::Waiting)
             }
             // A refusal the user hasn't settled says where it stopped, as its line says why.
-            (State::Working, None) if let Some(stop) = task.stops.iter().rfind(|s| !s.settled) => (
-                format!("{STOPPED_AT} {}", stop.at).into(),
-                Dot::Waiting,
-                false,
-                0,
-            ),
-            (State::Working, None) => {
-                let (status, helpers, lead) = working(task);
-                (status, Dot::Working, helpers, lead)
+            (State::Working, None) if let Some(stop) = refused => {
+                (format!("{STOPPED_AT} {}", stop.at).into(), Dot::Waiting)
             }
-            (State::Asking { question, .. }, None) if asks => {
-                (question.clone(), Dot::Waiting, false, 0)
-            }
-            (State::Asking { .. }, None) => {
-                (NEEDS_YOU.into(), Dot::Waiting, false, NEEDS_YOU.len())
-            }
+            (State::Working, None) => (working(task), Dot::Working),
+            (State::Asking { question, .. }, None) if asks => (question.clone(), Dot::Waiting),
+            (State::Asking { .. }, None) => (NEEDS_YOU.into(), Dot::Waiting),
             // A session has no result to say, so its receipt says what it did, or with nothing to
             // count, when it ended.
             (State::Done { .. }, _) if let Some(session) = &task.session => {
@@ -1682,7 +1679,7 @@ impl Agents {
                     .ended
                     .map(|at| super::local_time(seconds(at)))
                     .unwrap_or_default();
-                (receipt(session, &at).into(), Dot::Done, true, 0)
+                (receipt(session, &at).into(), Dot::Done)
             }
             // The tick says it's done, so a finish with no line says the result's first words.
             (
@@ -1693,14 +1690,10 @@ impl Agents {
             ) => (
                 summary.clone().unwrap_or_else(|| first_words(result)),
                 Dot::Done,
-                false,
-                0,
             ),
-            (State::Limit { resets }, _) => {
-                (limit_words(&task.name, resets).into(), Dot::Ended, false, 0)
-            }
-            (State::Stopped, _) => (stopped(task), Dot::Ended, true, 0),
-            (State::Failed { why, .. }, _) => (why.clone(), Dot::Ended, false, 0),
+            (State::Limit { resets }, _) => (limit_words(&task.name, resets).into(), Dot::Ended),
+            (State::Stopped, _) => (stopped(task), Dot::Ended),
+            (State::Failed { why, .. }, _) => (why.clone(), Dot::Ended),
         };
         let open = self.open_tabs(task, cx);
         let pages = self.pages(task, cx);
@@ -1730,8 +1723,6 @@ impl Agents {
             title: task.shown_title(),
             unnamed: task.title.is_empty(),
             status,
-            fuller,
-            lead,
             steps: last_steps(task),
             last_tab: last_tab(task, &pages),
             line: match &task.state {
@@ -1742,22 +1733,8 @@ impl Agents {
             ended_at: None,
             asks,
             dot,
+            wait,
             word: Word::of(&task.state, dot == Dot::Waiting),
-            visited: visited(task, &pages),
-            ended_time: (task.ended)
-                .map(|at| super::local_time(seconds(at)).into())
-                .unwrap_or_default(),
-            finding: match task.state {
-                State::Done { .. } => {
-                    (back_line.clone()).unwrap_or_else(|| finding(&task.messages))
-                }
-                _ => SharedString::default(),
-            },
-            told: match (&task.state, &back_line) {
-                (State::Done { .. }, Some(line)) => told_line(line).unwrap_or_default(),
-                (State::Done { .. }, None) => told(&task.messages),
-                _ => SharedString::default(),
-            },
             kept_picture: back.and_then(|back| back.plate.clone()),
             pages,
             tier: task.tier,
@@ -4943,7 +4920,7 @@ fn limit_words(name: &str, resets: &Option<SharedString>) -> String {
 /// A done task's finding: the first paragraph of the agent's last answer, as plain text on one
 /// line, with no link, formatting or line break, kept to FINDING_KEPT characters and written out as
 /// its title is (#3690), so nothing in it can pose as ilo's words or turn the text around. It is
-/// the agent's words: shown on its card only, never logged.
+/// the agent's words: kept in its card's folder only, never logged.
 pub fn finding(messages: &[Message]) -> SharedString {
     let Some(answer) = last_answer(messages) else {
         return SharedString::default();
@@ -4971,15 +4948,6 @@ pub fn finding(messages: &[Message]) -> SharedString {
     let plain = plain_text(&paragraph.join(" "));
     let kept = page::clip(&plain, FINDING_KEPT);
     super::request::escaped(&kept, false).0.into()
-}
-
-/// What a screen reader is told of a done task's finding: its last answer's first line as the
-/// conversation tells it (`told_line`), up to TOLD_KEPT characters ending at a whole word, as
-/// nothing marks a cut in speech. Empty with no answer.
-pub fn told(messages: &[Message]) -> SharedString {
-    last_answer(messages)
-        .and_then(told_line)
-        .unwrap_or_default()
 }
 
 /// The agent's last answer, trimmed, if it gave one.
@@ -5133,8 +5101,7 @@ fn last_finished(task: &Task) -> Option<SharedString> {
         .map(|step| tools::step_title(&step.did, tools::Tense::Done).into())
 }
 
-/// What a card's status leads with when a confirmation or a handoff waits on the user, the one
-/// status the card sets heavier (`Card::lead`).
+/// What a card's status leads with when a confirmation or a handoff waits on the user.
 pub const NEEDS_YOU: &str = "Needs you";
 /// A page the user took over, on the bar over it and its row at the sidebar's foot, and one whose
 /// task waits at a refused step, broke off, or went on without it.
@@ -5155,13 +5122,6 @@ fn last_steps(task: &Task) -> Vec<SharedString> {
     steps
 }
 
-/// Those of `pages` a step of `task`'s has been on.
-fn visited(task: &Task, pages: &[u64]) -> Vec<u64> {
-    (pages.iter().copied())
-        .filter(|&tab| task.trace.iter().any(|step| step.did.tab == Some(tab)))
-        .collect()
-}
-
 /// Of a task's `pages` now, the last its steps acted on, else its last.
 fn last_tab(task: &Task, pages: &[u64]) -> Option<u64> {
     (task.trace.iter().rev())
@@ -5173,29 +5133,24 @@ fn last_tab(task: &Task, pages: &[u64]) -> Option<u64> {
 /// A task's status while it works, saying how far it has got by its own steps: "Step 5 · Clicking
 /// “Tickets”", the step of the turn it's on, else the last it took, counted among the turn's steps
 /// with its thoughts left out; "Thinking · no steps yet" until it takes one. It changes only as a
-/// step comes, never on a clock. With it, whether it's the helpers' line, the word Working in its
-/// fuller form (`Card::fuller`), and how much of it is the count that leads it (`Card::lead`).
-fn working(task: &Task) -> (SharedString, bool, usize) {
+/// step comes, never on a clock.
+fn working(task: &Task) -> SharedString {
     // With helpers at work, the conversation's live line, in its own words: their steps come in
     // turn, and a card that said each would flicker between them.
     let helpers = helpers_under_way(task);
     if helpers > 0 {
         let (title, counted) = summary(None, (helpers, Counted::Helpers));
-        return (format!("{title} · {counted}").into(), true, 0);
+        return format!("{title} · {counted}").into();
     }
     let taken = turn_steps(task);
     // A session's title is the agent's words or its sites, so its line leads with its client's
     // name, then what it's doing, whose room the step count would take (#3690).
     let step = |step: &Traced| tools::step_title(&step.did, tense(step));
     match (taken.first(), &task.session) {
-        (Some(first), Some(_)) => (format!("{} · {}", task.name, step(first)).into(), false, 0),
-        (Some(first), None) => {
-            let count = format!("Step {}", taken.len());
-            let lead = count.len();
-            (format!("{count} · {}", step(first)).into(), false, lead)
-        }
-        (None, Some(_)) => (format!("{} · no steps yet", task.name).into(), false, 0),
-        (None, None) => ("Thinking · no steps yet".into(), false, 0),
+        (Some(first), Some(_)) => format!("{} · {}", task.name, step(first)).into(),
+        (Some(first), None) => format!("Step {} · {}", taken.len(), step(first)).into(),
+        (None, Some(_)) => format!("{} · no steps yet", task.name).into(),
+        (None, None) => "Thinking · no steps yet".into(),
     }
 }
 

@@ -53,6 +53,7 @@ fn card(agent: &str, name: &str, dot: Dot) -> Card {
         ended_at: None,
         asks: false,
         dot,
+        wait: Default::default(),
         word: Word::for_dot(dot),
         pages: Vec::new(),
         tier: Default::default(),
@@ -61,12 +62,6 @@ fn card(agent: &str, name: &str, dot: Dot) -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
-        visited: Vec::new(),
-        ended_time: Default::default(),
-        fuller: false,
-        lead: 0,
-        finding: Default::default(),
-        told: Default::default(),
     }
 }
 
@@ -79,6 +74,7 @@ fn waiting(agent: &str, name: &str, id: u64, why: &str) -> Card {
         why: why.to_string().into(),
         tab: 30,
         back: false,
+        step: Default::default(),
     };
     Card {
         status: "Waiting for you".into(),
