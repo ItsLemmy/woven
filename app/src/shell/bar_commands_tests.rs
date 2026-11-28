@@ -142,3 +142,71 @@ fn new_profile_asks_its_name_in_an_empty_space(cx: &mut TestAppContext) {
         "New Profile didn't ask for the name"
     );
 }
+
+/// Whether File › Reopen Closed Tab is dimmed in the menus the window gave the menu bar last.
+fn reopen_dimmed(host: &Recorder) -> bool {
+    let bar = host.menu_bar.borrow().clone();
+    let file = crate::menu_bar_items::menus(&bar, None, None, false, true)
+        .into_iter()
+        .find(|menu| menu.name == "File")
+        .expect("no File menu");
+    (file.items.iter())
+        .find_map(|item| match item {
+            gpui::MenuItem::Action {
+                action, disabled, ..
+            } => (action
+                .as_any()
+                .downcast_ref::<crate::shell::commands::Run>())
+            .filter(|run| run.0 == Command::ReopenClosedTab)
+            .map(|_| *disabled),
+            _ => None,
+        })
+        .expect("File has no Reopen Closed Tab")
+}
+
+const REOPEN: [Command; 1] = [Command::ReopenClosedTab];
+
+/// With a tab or window the core can bring back, File › Reopen Closed Tab takes a click (#4408).
+#[gpui::test]
+fn reopen_closed_tab_is_in_file_while_something_is_closed(cx: &mut TestAppContext) {
+    let (shell, host) = window(cx, &[1]);
+    shell.update(cx, |shell, cx| shell.refresh_menus(cx));
+    assert!(!reopen_dimmed(&host), "dimmed with a tab to reopen");
+}
+
+/// With nothing closed, File keeps Reopen Closed Tab, dimmed, until there's something it would
+/// bring back, here a task the user dismissed (#4408).
+#[gpui::test]
+fn reopen_closed_tab_is_dimmed_in_file_while_nothing_is(cx: &mut TestAppContext) {
+    let (shell, host) = window(cx, &[1]);
+    host.nothing_closed.set(true);
+    shell.update(cx, |shell, cx| shell.refresh_menus(cx));
+    assert!(reopen_dimmed(&host), "not dimmed with nothing to reopen");
+    shell.update(cx, |shell, cx| shell.dismiss_task("agent".into(), cx));
+    assert!(
+        !reopen_dimmed(&host),
+        "still dimmed after a task was dismissed"
+    );
+}
+
+/// The command bar lists Reopen Closed Tab while ⇧⌘T would bring something back (#4408).
+#[gpui::test]
+fn reopen_closed_tab_is_listed_while_something_is_closed(cx: &mut TestAppContext) {
+    // Held, as the bar finds the window by a weak handle.
+    let (_shell, _) = window(cx, &[1]);
+    assert_eq!(listed(cx, "reopen", &REOPEN).len(), 1);
+}
+
+/// With nothing to bring back the bar leaves the row out entirely, not dimmed, and lists it again
+/// once there is (#4408).
+#[gpui::test]
+fn reopen_closed_tab_leaves_the_bar_while_nothing_is_closed(cx: &mut TestAppContext) {
+    let (_shell, host) = window(cx, &[1]);
+    host.nothing_closed.set(true);
+    assert!(
+        listed(cx, "reopen", &REOPEN).is_empty(),
+        "listed with nothing to reopen"
+    );
+    host.nothing_closed.set(false);
+    assert_eq!(listed(cx, "reopen", &REOPEN).len(), 1);
+}

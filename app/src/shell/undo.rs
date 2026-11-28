@@ -977,6 +977,8 @@ impl Shell {
         if !undone {
             self.keep(What::CLOSE_PREVIEW, Some(Edit::ReopenPreview(closed)), cx);
         }
+        // No tab changes, so the menu's item learns it here.
+        self.update_menus(cx);
     }
 
     /// Opens the link preview the user closed again over its tab, showing the tab first if another
@@ -1002,9 +1004,26 @@ impl Shell {
         true
     }
 
-    /// ⇧⌘T: the link preview the user closed, if no tab has closed since, else the tab closed
-    /// last. ⌘Z then has nothing of the preview's to reopen.
+    /// Whether ⇧⌘T would bring something back now, of what `reopen_closed` goes through: the File
+    /// menu dims its item without, and the command bar leaves its row out (#4408).
+    pub(super) fn reopens_closed(&self) -> bool {
+        let pinned = (self.closed_pinned.as_ref())
+            .is_some_and(|back| self.history.undo.iter().any(|entry| entry.edit == *back));
+        self.closed_task.is_some()
+            || (self.closed_preview.as_ref()).is_some_and(|closed| self.has_tab(closed.over))
+            || pinned
+            || self.browser.reopens_closed()
+    }
+
+    /// ⇧⌘T, then the menu's item as what's left to reopen has it.
     pub(super) fn reopen_closed(&mut self, cx: &mut Context<Self>) {
+        self.reopen_last_closed(cx);
+        self.update_menus(cx);
+    }
+
+    /// The link preview the user closed, if no tab has closed since, else the tab closed last.
+    /// ⌘Z then has nothing of the preview's to reopen.
+    fn reopen_last_closed(&mut self, cx: &mut Context<Self>) {
         // The task dismissed last, unless a tab has closed since (Agent task).
         if let Some((agent, _)) = self.closed_task.take() {
             return self.bring_back_task(agent, cx);
