@@ -4,7 +4,7 @@
 //! refused fails the run, where there's no box at all, and the sweep after a boxed run's end.
 
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::kept::{Run, after, beside};
@@ -27,12 +27,15 @@ const ASKED: &str = "Find two seats to Lisbon for Saturday";
 #[derive(Default)]
 struct Boxes {
     asked: Rc<RefCell<Vec<(String, String, bool)>>>,
+    /// The assistant's home and `.claude.json` each box names.
+    homes: Rc<RefCell<Vec<(PathBuf, Option<PathBuf>)>>>,
     refuses: Rc<Cell<bool>>,
 }
 
 impl Boxes {
     fn maker(&self) -> PutUp {
         let (asked, refuses) = (self.asked.clone(), self.refuses.clone());
+        let homes = self.homes.clone();
         Rc::new(move |wall: &WallFor| {
             // The system's box resolves every path its rules name, so the run's folder and its
             // config's are there before it's asked for, in a profile no run has used yet too.
@@ -47,6 +50,11 @@ impl Boxes {
             let name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
             let each = (name(wall.task_dir), name(wall.config), wall.keeps);
             asked.borrow_mut().push(each);
+            let home = (
+                wall.cli_home.to_path_buf(),
+                wall.claude_config.map(Path::to_path_buf),
+            );
+            homes.borrow_mut().push(home);
             match refuses.get() {
                 true => Err(WallRefused::Failed("refused in a test".into())),
                 false => Ok(Wall::for_test(None)),
@@ -166,6 +174,21 @@ fn every_claude_code_run_starts_in_its_box_and_keeps_its_conversation(cx: &mut T
         let config = format!("{agent}.json");
         assert_eq!(boxes.asked(), [(id.as_str().into(), config, true)]);
     }
+}
+
+/// A boxed run's Claude Code has woven's home, the profile's folder, never the user's own: its
+/// kept conversation is filed under it, in its `projects`, and a reply's run resumes it from there
+/// (#4497).
+#[gpui::test]
+fn a_boxed_runs_home_is_wovens_and_its_conversation_is_kept_there(cx: &mut TestAppContext) {
+    let (run, boxes, _) = started("home", Given::default(), cx);
+    let (args, _) = run.ran(1);
+    assert!(boxed(&args), "{args:?}");
+    let ours = crate::agents::wall::claude_home();
+    let user = crate::agents::clients::home().join(".claude");
+    let homes = boxes.homes.borrow().clone();
+    assert_eq!(homes, [(ours.clone(), Some(ours.join(".claude.json")))]);
+    assert!(!ours.starts_with(&user));
 }
 
 /// A run's box that rose says so in the dev log, which the checks wait for, and is no answer.

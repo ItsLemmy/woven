@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -83,7 +83,23 @@ pub fn start(
 }
 
 /// Signs `cli` out, everywhere it's used, as its own command does. Blocks: runs the CLI.
-pub fn sign_out(cli: Cli, program: &Path, path: Option<&str>) -> Result<(), Option<String>> {
+///
+/// A sign-in from its box (`kept`, its file) is woven's alone: Sign Out removes that file and runs
+/// no program, so a sign-in of the user's own elsewhere stays (AP6, #4497).
+pub fn sign_out(
+    cli: Cli,
+    program: &Path,
+    path: Option<&str>,
+    kept: Option<&Path>,
+) -> Result<(), Option<String>> {
+    if let Some(file) = kept {
+        return match std::fs::remove_file(file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(said(&error.to_string()))
+            }
+            _ => Ok(()),
+        };
+    }
     match cli {
         Cli::Claude => {
             let mut logout = cli_command(program, path);
@@ -308,9 +324,8 @@ impl Boxed {
     }
 }
 
-/// What a boxed sign-in that can't open its page says on its row (#4497). Placeholder words, until
-/// the lead's.
-pub(crate) const COULDNT_OPEN: &str = "Couldn't open the sign-in page";
+/// What a boxed sign-in that can't open its page says on its row, beside Try Again (SI4, #4497).
+pub(crate) const COULDNT_OPEN: &str = "Sign-in page didn't load";
 
 /// How long a boxed sign-in's page may take to come by its opener before it ends with
 /// `COULDNT_OPEN`: a program that opens it another way, which the box refuses, would wait for it
@@ -366,6 +381,7 @@ impl Claude {
             }
             login
                 .envs(CLAUDE_WALLED.map(|name| (name, "1")))
+                .envs(wall::claude_sets())
                 .env(wall::OPENER, opener.program())
                 .args(["auth", "login"])
                 .stdin(Stdio::piped())
@@ -1179,6 +1195,15 @@ pub fn for_woven_only() -> String {
     format!("Signed in for {} only", crate::product::PRODUCT)
 }
 
+/// The title of the ask before Sign Out of a sign-in from its box (SI5).
+pub fn sign_woven_out(cli: Cli) -> String {
+    format!(
+        "Sign {} out of {}?",
+        crate::product::PRODUCT,
+        cli.caps().provider
+    )
+}
+
 /// The ask before Sign Out of a sign-in from its box (SI2, as AP6).
 pub fn signs_woven_out(cli: Cli) -> String {
     let provider = cli.caps().provider;
@@ -1192,6 +1217,13 @@ pub fn signs_woven_out(cli: Cli) -> String {
 /// (SI3, as AP11b).
 pub fn sign_in_title(cli: Cli) -> String {
     format!("Sign in to {}", cli.caps().provider)
+}
+
+/// The file a sign-in from `cli`'s box keeps in its home, where its sign-in is woven's own.
+pub fn box_file(cli: Cli) -> Option<PathBuf> {
+    let name = super::wall::rules::sign_in(cli).first()?;
+    cli.signs_in_boxed()
+        .then(|| super::wall::cli_home(cli).0.join(name))
 }
 
 impl Cli {

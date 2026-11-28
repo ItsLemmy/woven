@@ -241,13 +241,19 @@ impl Settings {
         cx: &mut Context<Self>,
     ) {
         let name = cli.assistant();
-        let message = format!("Sign out of {name}?");
-        // A sign-in from its box is woven's alone (SI2, #4497).
-        let detail = match agents.read(cx).signs_in_boxed(cli) {
-            true => browser::agents::sign_in::signs_woven_out(cli),
-            false => format!(
-                "This signs {name} out everywhere you use it, not just in {}.",
-                env!("PRODUCT_NAME")
+        // A sign-in from its box is woven's alone (SI5, SI2, #4497); any other is the program's
+        // own, everywhere it's used.
+        let (message, detail) = match agents.read(cx).signs_in_boxed(cli) {
+            true => {
+                use browser::agents::sign_in::{sign_woven_out, signs_woven_out};
+                (sign_woven_out(cli), signs_woven_out(cli))
+            }
+            false => (
+                format!("Sign out of {name}?"),
+                format!(
+                    "This signs {name} out everywhere you use it, not just in {}.",
+                    env!("PRODUCT_NAME")
+                ),
             ),
         };
         let agents = agents.clone();

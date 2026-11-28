@@ -1012,8 +1012,13 @@ int main(int argc, char **argv) {
     return say(access(path, F_OK) ? "{\"loggedIn\":false}"
                                   : "{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}"), 0;
   if (argc == 3 && !strcmp(argv[1], "auth") && !strcmp(argv[2], "login")) return login();
-  if (argc == 3 && !strcmp(argv[1], "auth") && !strcmp(argv[2], "logout"))
+  /* It leaves a mark beside its file, so the run sees whether woven ran it. */
+  if (argc == 3 && !strcmp(argv[1], "auth") && !strcmp(argv[2], "logout")) {
+    char ran[1100];
+    snprintf(ran, sizeof ran, "%s.logout-ran", path);
+    close(open(ran, O_WRONLY | O_CREAT, 0600));
     return unlink(path) && errno != ENOENT;
+  }
   int task = 0;
   for (int at = 1; at < argc; at++) task |= !strcmp(argv[at], "--mcp-config");
   /* The models ask and the broom get no answer. */
@@ -1085,12 +1090,9 @@ EOF
 const asked = new URLSearchParams(location.search), back = asked.get("redirect_uri");
 if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(asked.get("state")));
 </script>' claude.com platform.claude.com
-  # The PATH the Dock and Finder give an app, and zsh's files from the run's home. A box keeps no
-  # HOME, so a program in one finds its home in the system's record of the user, which is the
-  # user's real home and not the run's: Claude Code's files are moved to the run's home by the name
-  # it reads for that, which its box keeps and its rules follow.
+  # The PATH the Dock and Finder give an app, and zsh's files from the run's home. A boxed Claude
+  # Code's home is woven's, in the profile, which woven gives each of its boxed starts (#4497).
   HOME="$home" ZDOTDIR="$home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-    CLAUDE_CONFIG_DIR="$home/.claude" \
     BROWSER_PROFILE_DIR="${BROWSER_PROFILE_DIR:-$profile_dir}" BROWSER_DRIVE=1 \
     "$browser" --host-resolver-rules="$tls_rules" --ignore-certificate-errors-spki-list="$tls_key" \
     < "$out/drive" > "$log" 2>&1 &
@@ -1128,9 +1130,12 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
   line="browser: task agent claude is SignedIn at $home/.local/bin/claude"
   until_logged "$line" 300 ||
     fail "the stand-in claude wasn't found signed in: $(grep '^browser: task agent claude ' "$log" | tail -1)"
-  kept="$home/.claude/.credentials.json"
+  # It lands in woven's home for it, the profile's Agents/Claude, and never the user's ~/.claude.
+  kept="${BROWSER_PROFILE_DIR:-$profile_dir}/Agents/Claude/.credentials.json"
   [ "$(stat -f %Lp "$kept" 2>/dev/null)" = 600 ] ||
-    fail "claude's sign-in from its box kept no file in its home only its user reads"
+    fail "claude's sign-in from its box kept no file in the profile's Agents/Claude only its user reads"
+  [ -e "$home/.claude/.credentials.json" ] &&
+    fail "claude's sign-in from its box landed in the user's ~/.claude"
   # Its page came from the run's server, and its way back is the stand-in's: it ends signed in
   # only once its server took the code with its own state. The browser closes the window as the
   # program ends, so the page the program's answer sends it on to may never load.
@@ -1203,10 +1208,10 @@ PY
     fail "Settings didn't draw claude's ⋯"
   post dragkey $at ${at% *} $((${at#* } + 30))
   expect '^browser: menu shown Sign Out…$' "claude's ⋯ didn't offer Sign Out…"
-  expect '^browser: alert shown Sign out of ' "Sign Out… didn't ask first"
-  expect '^browser: modal shown Sign out of ' "Sign Out…'s ask didn't take the keyboard"
-  # The ask says the sign-in is woven's alone (SI2), and names no file.
-  asked=$(grep '^browser: modal shown Sign out of ' "$log" | tail -1)
+  # Its ask is titled for woven's own sign-in (SI5) and says it's woven's alone (SI2), naming no file.
+  expect "^browser: alert shown Sign $product out of Claude?" "Sign Out… didn't ask first"
+  expect "^browser: modal shown Sign $product out of Claude?" "Sign Out…'s ask didn't take the keyboard"
+  asked=$(grep "^browser: modal shown Sign $product out of Claude?" "$log" | tail -1)
   case $asked in
     *' out of Claude. Your Claude account and other apps stay signed in.'*) ;;
     *) fail "Sign Out's ask doesn't say claude's sign-in from its box is woven's alone: $asked" ;;
@@ -1218,10 +1223,13 @@ PY
   post choose "Sign Out"
   until_logged 'browser: task agent claude sign-out ended' 300 || fail "Sign Out didn't sign claude out"
   [ -e "$kept" ] && fail "Sign Out left claude's sign-in in $kept"
+  # The box's file goes by woven's hand: no auth logout ran, which could sign out a sign-in of
+  # the user's own elsewhere.
+  [ -e "$kept.logout-ran" ] && fail "Sign Out of claude's sign-in from its box ran its auth logout"
   quit
   rm -f "$agents_file"
   rm -rf "$home"
-  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own through its server on localhost, its page in a private window that logs and keeps none of it, its sign-in in its home's file, which Sign Out takes away; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's"
+  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own through its server on localhost, its page in a private window that logs and keeps none of it, its sign-in in its home's file, which Sign Out takes away with no auth logout; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's"
 fi
 if [ "$driven" = 1 ]; then
   echo "ok: $made, the Space button's menu and ⌃1 to ⌃9, as a task's does, refuses an agent the user's tab, ad blocking, passwords, DevTools, a profile's settings and any action agents lack, with why in the activity log, and comes back as no Space of the user's$session_page$connected$commanded$tasks_found$boxed. The user's tab came from the run's own server."

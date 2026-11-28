@@ -401,7 +401,11 @@ fn claudes_sign_in_from_its_box_comes_back_through_a_private_tab_that_keeps_noth
         agents.set_default_task_agent(Cli::Claude, cx)
     });
     cx.run_until_parked();
-    // Signed in from its box, for woven alone (SI1); the ask before Sign Out says so (SI2).
+    // Signed in from its box, for woven alone (SI1); the ask before Sign Out says so (SI5, SI2).
+    assert_eq!(
+        sign_in::sign_woven_out(Cli::Claude),
+        format!("Sign {} out of Claude?", crate::product::PRODUCT)
+    );
     assert_eq!(line(cx), sign_in::for_woven_only());
     assert_eq!(
         sign_in::signs_woven_out(Cli::Claude),
