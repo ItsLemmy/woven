@@ -56,6 +56,24 @@ const UP: [&str; PARAMETERS_MAX] = [
     "UP_31",
 ];
 
+/// Every parameter that names a path, in the order the text allows a name to those of them above
+/// another.
+const NAMED: [&str; 13] = [
+    TASK_DIR,
+    CONFIG,
+    CONFIG_MD,
+    TMP,
+    SOCKET,
+    PROGRAM_DIR,
+    PROGRAM,
+    BRIDGE,
+    CLI_HOME,
+    CLAUDE_CONFIG,
+    PROJECTS,
+    PROJECT,
+    DEVELOPER,
+];
+
 const BASE: &str = include_str!("base.sb");
 
 /// What the assistant writes in its home to keep its sign-in: Codex replaces `auth.json` by a
@@ -290,6 +308,9 @@ pub struct Shape {
     pub port: u16,
     /// How many folders above the named paths have a parameter.
     pub ancestors: usize,
+    /// Which of the named paths, a bit each in `NAMED`'s order, are folders above another: each
+    /// has its name allowed by its own parameter, as a folder above with none has by its own.
+    pub named_above: u16,
     /// Whether an app's Developer folder is read, as the Command Line Tools' folder is.
     pub developer: bool,
     /// Whether it's a sign-in's box, whose program takes its sign-in's code back on a server of
@@ -325,7 +346,10 @@ pub fn text(shape: &Shape) -> String {
             "(allow file-read* file-test-existence (literal (param \"{CLAUDE_CONFIG}\")))\n"
         ));
     }
-    for up in &UP[..shape.ancestors] {
+    let named_above = (NAMED.iter().enumerate())
+        .filter(|(at, _)| shape.named_above & (1 << at) != 0)
+        .map(|(_, key)| key);
+    for up in named_above.chain(&UP[..shape.ancestors]) {
         text.push_str(&format!(
             "(allow file-read-metadata file-test-existence (literal (param \"{up}\")))\n"
         ));
@@ -451,34 +475,24 @@ pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark, sign_in: bool) -> 
         let project = resolved(project).unwrap_or_else(|_| projects.join(name));
         params.extend([(PROJECTS, projects), (PROJECT, project)]);
     }
-    let ups = ancestors(
-        (params.iter())
-            .filter(|(key, _)| *key != MARK)
-            .map(|(_, path)| path.as_path()),
-    );
+    let (ups, named_above) = above(&params);
     if params.len() + ups.len() > PARAMETERS_MAX {
         return Err(io::Error::other(TOO_DEEP));
     }
     // The Developer folder joins only if it still fits, so it never makes a task that fits
     // without it too deep; one that doesn't fit starts without the app's tools.
-    let named = || (params.iter()).filter(|(key, _)| *key != MARK);
     let developer = (paths.developer)
         .and_then(|folder| resolved(folder).ok())
         .map(|folder| {
-            let ups = ancestors(
-                named()
-                    .map(|(_, path)| path.as_path())
-                    .chain([folder.as_path()]),
-            );
-            (folder, ups)
+            let mut with = params.clone();
+            with.push((DEVELOPER, folder));
+            let above = above(&with);
+            (with, above)
         })
-        .filter(|(_, ups)| params.len() + 1 + ups.len() <= PARAMETERS_MAX);
-    let ups = match developer {
-        Some((folder, more)) => {
-            params.push((DEVELOPER, folder));
-            more
-        }
-        None => ups,
+        .filter(|(with, (ups, _))| with.len() + ups.len() <= PARAMETERS_MAX);
+    let (params, ups, named_above) = match developer {
+        Some((with, (ups, named_above))) => (with, ups, named_above),
+        None => (params, ups, named_above),
     };
     let shape = Shape {
         cli,
@@ -486,14 +500,37 @@ pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark, sign_in: bool) -> 
         program_folder: matches!(paths.program, Program::Folder(_)),
         port,
         ancestors: ups.len(),
+        named_above,
         developer: params.iter().any(|(key, _)| *key == DEVELOPER),
         sign_in,
     };
+    let mut params = params;
     params.extend(UP.iter().copied().zip(ups));
     Ok(Rules {
         text: text(&shape),
         params,
     })
+}
+
+/// The folders above the named `params` that need a parameter of their own, and which of the named
+/// are themselves above another, whose own parameter names them: no folder takes two (#4509).
+fn above(params: &[(&'static str, PathBuf)]) -> (Vec<PathBuf>, u16) {
+    let named: Vec<&(&str, PathBuf)> = params.iter().filter(|(key, _)| *key != MARK).collect();
+    let mut ups = ancestors(named.iter().map(|(_, path)| path.as_path()));
+    ups.retain(|up| !named.iter().any(|(_, path)| path == up));
+    let mut bits = 0;
+    for (at, key) in NAMED.iter().enumerate() {
+        let Some((_, path)) = named.iter().find(|(named, _)| named == key) else {
+            continue;
+        };
+        if named
+            .iter()
+            .any(|(_, other)| other != path && other.starts_with(path))
+        {
+            bits |= 1 << at;
+        }
+    }
+    (ups, bits)
 }
 
 /// Every folder above `paths`, each once and in the order met, but the root, which the system's
