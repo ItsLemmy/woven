@@ -397,7 +397,7 @@ pub fn drawn_at(id: &'static str, at: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl 
             // check.sh clicks the trigger where it says it is.
             if at.get() != Some(bounds) {
                 log!(
-                    "browser: command bar trigger {id} at {} {} {} {}",
+                    "browser: trigger {id} at {} {} {} {}",
                     f32::from(bounds.origin.x).round(),
                     f32::from(bounds.origin.y).round(),
                     f32::from(bounds.size.width).round(),

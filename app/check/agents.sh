@@ -1005,6 +1005,26 @@ PY
   [ "$("$out/sandboxed" "$boxed_pid")" = 1 ] ||
     fail "the system doesn't say the task's claude ($boxed_pid) is sandboxed"
   ../tools/window-screenshot.sh "$pid" "$out/task-boxed.png" || fail "no window to capture"
+  # The thread's own model menu, over the browser window, closed by a press in the window outside
+  # it: on the page, then on the sidebar. No window of its size stays on screen over the others
+  # (#4506).
+  for _ in $(seq 100); do
+    grep -q '^browser: trigger conversation-model at ' "$log" && break
+    sleep 0.1
+  done
+  if grep -q '^browser: trigger conversation-model at ' "$log"; then
+    for press in "$page_point" "100 500"; do
+      set -- $(grep '^browser: trigger conversation-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+      send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+      expect '^browser: menu window at ' "a click on the thread's model chip didn't open its menu"
+      opened=$step
+      send click $press
+      expect '^browser: menu window hidden$' "a press at $press left the thread's model menu's window up" "$opened"
+      menu_window_gone "a press at $press closed the thread's model menu"
+    done
+  else
+    echo "skip: the thread's model menu: the box's task showed no thread with a model chip."
+  fi
   quit
   rm -f "$agents_file"
   rm -rf "$home"

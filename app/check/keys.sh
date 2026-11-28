@@ -808,11 +808,11 @@ if [ "$(uname)" = Darwin ]; then
     expect '^browser: command bar asks an agent$' "⇥ didn't open the composer for the model menu"
     # Logged as it moves, so the second time it's where the first left it.
     for _ in $(seq 50); do
-      grep -q '^browser: command bar trigger composer-model at ' "$log" && break
+      grep -q '^browser: trigger composer-model at ' "$log" && break
       sleep 0.1
     done
-    grep -q '^browser: command bar trigger composer-model at ' "$log" || fail "the composer drew no model chip"
-    set -- $(grep '^browser: command bar trigger composer-model at ' "$log" | tail -1 | cut -d' ' -f7-10)
+    grep -q '^browser: trigger composer-model at ' "$log" || fail "the composer drew no model chip"
+    set -- $(grep '^browser: trigger composer-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
     send clickkey $(($1 + $3 / 2)) $(($2 + $4 / 2))
     expect '^browser: menu window at ' "a click on the model chip didn't open its menu"
     menu_opened=$step
