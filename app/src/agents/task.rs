@@ -180,10 +180,14 @@ pub struct Conversation {
     /// beside a page draws it; and whether its program takes another for the next message, so the
     /// trigger opens its menu. None for an outside agent's session.
     pub model: Option<(Option<MakerMark>, SharedString, SharedString, bool)>,
-    /// The effort levels its assistant's program takes and the one picked, None for its own,
-    /// which the composer's effort trigger reads and its menu changes. None for a program that
-    /// takes none, and for an outside agent's session.
-    pub effort: Option<(Vec<&'static str>, Option<&'static str>)>,
+    /// The effort levels its model takes, the one it runs at when given none where its provider
+    /// says, and the level picked, None for its own, which the composer's effort trigger reads and
+    /// its menu changes. None for a model that takes none, and for an outside agent's session.
+    pub effort: Option<(
+        Vec<&'static str>,
+        Option<&'static str>,
+        Option<&'static str>,
+    )>,
     /// The messages that wait for its turn to end, oldest first, as the row above its composer
     /// shows them.
     pub queued: Vec<SharedString>,
@@ -1661,11 +1665,11 @@ impl Agents {
             // The model's own name, its version with it (Z54).
             model: self.task_model_chip(task),
             effort: (self.task_efforts(task))
-                .filter(|levels| !levels.is_empty() && task.session.is_none())
-                .map(|levels| {
+                .filter(|(levels, _)| !levels.is_empty() && task.session.is_none())
+                .map(|(levels, default)| {
                     let picked = (task.effort.as_deref())
                         .and_then(|level| levels.iter().copied().find(|each| *each == level));
-                    (levels, picked)
+                    (levels, default, picked)
                 }),
             queued: (task.queued.iter())
                 .map(|text| text.clone().into())
@@ -1698,20 +1702,20 @@ impl Agents {
         }
     }
 
-    /// The effort levels the thread's model takes: its program's, or in the loop its model's Caps.
-    fn task_efforts(&self, task: &Task) -> Option<Vec<&'static str>> {
+    /// The effort levels the thread's model takes, with the one it runs at when given none where
+    /// that's known: its program's and its provider's, or in the loop its model's Caps, which name
+    /// no default.
+    fn task_efforts(&self, task: &Task) -> Option<(Vec<&'static str>, Option<&'static str>)> {
         match task.road.as_ref()? {
-            Road::Program(cli) => Some(cli.efforts().to_vec()),
+            Road::Program(cli) => {
+                let caps = cli.caps();
+                let (_, word, ..) = self.task_model_chip(task)?;
+                Some((caps.efforts.to_vec(), caps.effort_default(&word)))
+            }
             Road::Loop { account, model } => {
                 let listed = self.loop_model(account, model)?;
-                Some(
-                    listed
-                        .caps
-                        .efforts
-                        .iter()
-                        .filter_map(|each| level(each))
-                        .collect(),
-                )
+                let levels = listed.caps.efforts.iter().filter_map(|each| level(each));
+                Some((levels.collect(), None))
             }
         }
     }
@@ -2116,28 +2120,19 @@ impl Agents {
         (found.ready == Ready::SignedIn && found.program.is_some()).then_some(found)
     }
 
-    /// The models `cli`'s Model pop-up offers after its own default, which is the empty id, as id
-    /// and name in the CLI's order: those it listed when last looked for. ilo runs the CLI without
-    /// the user's settings files, so the default is the CLI's, not theirs.
+    /// The models `cli`'s Model pop-up offers, as id and name in the CLI's order: those it listed
+    /// when last looked for, its own names alone. One that listed none offers its own default
+    /// alone, by the assistant's name (`model_rows`). ilo runs the CLI without the user's settings
+    /// files, so the default is the CLI's, not theirs.
     pub fn task_models(&self, cli: Cli) -> Vec<(String, String)> {
-        match self.cli_models(cli) {
-            Some(models) => models.listed.clone(),
-            None => (cli.unlisted_models().iter())
-                .map(|(id, name)| (id.to_string(), name.to_string()))
-                .collect(),
-        }
+        self.cli_models(cli)
+            .map_or_else(Vec::new, |models| models.listed.clone())
     }
 
     /// What `cli` last listed: its models, which its default is and those it keeps out of its
-    /// picker, or ilo's names for them from a CLI too old to list them, with no default.
+    /// picker, or nothing from one that listed none.
     pub fn task_listing(&self, cli: Cli) -> super::ready::Models {
-        match self.cli_models(cli) {
-            Some(models) => models.clone(),
-            None => super::ready::Models {
-                listed: self.task_models(cli),
-                ..Default::default()
-            },
-        }
+        self.cli_models(cli).cloned().unwrap_or_default()
     }
 
     /// `cli`'s Model menu, as what each row picks and its items (`model_rows`), as the CLI last
@@ -2146,9 +2141,9 @@ impl Agents {
         model_rows(self.task_model(cli), cli.caps(), &self.task_listing(cli), 0)
     }
 
-    /// Which model `cli`'s own default is, by name, where it said when last looked for.
-    pub fn task_default_model(&self, cli: Cli) -> Option<&str> {
-        self.cli_models(cli)?.default.as_deref()
+    /// That model by id, where it said.
+    pub fn task_default_id(&self, cli: Cli) -> Option<&str> {
+        self.cli_models(cli)?.default_id.as_deref()
     }
 
     fn cli_models(&self, cli: Cli) -> Option<&super::ready::Models> {
@@ -6301,12 +6296,13 @@ pub type ModelRow = Option<String>;
 /// There's no Default row (Z54b): with nothing chosen, the model the assistant defaults to is
 /// checked, and its row picks nothing, so a thread goes on following the assistant's own default.
 /// Then the models it keeps out of its picker, under More Models.
-pub fn model_rows(
+pub fn model_rows<'a>(
     chosen: &str,
-    caps: &super::provider::Caps,
+    group: impl Into<super::provider::Group<'a>>,
     models: &super::ready::Models,
     start: usize,
 ) -> (Vec<ModelRow>, Vec<MenuEntry>) {
+    let caps = group.into();
     let default = models.default_id.as_deref();
     let checked = match chosen.is_empty() {
         true => default,
@@ -6318,7 +6314,7 @@ pub fn model_rows(
             checked: on,
             over: on && parent.is_none(),
             parent,
-            maker_mark: Some(caps.mark),
+            maker_mark: caps.mark,
             spoken: Some(format!("{} {name}", caps.maker).into()),
             ..MenuEntry::named(name.to_string(), true)
         };
@@ -6333,7 +6329,7 @@ pub fn model_rows(
         let entry = MenuEntry {
             checked: chosen.is_empty(),
             over: chosen.is_empty(),
-            maker_mark: Some(caps.mark),
+            maker_mark: caps.mark,
             spoken: Some(format!("{} {}", caps.maker, caps.assistant).into()),
             ..MenuEntry::named(caps.assistant, true)
         };
@@ -6369,31 +6365,6 @@ pub fn model_name(caps: &super::provider::Caps, models: &super::ready::Models, i
     (models.listed.iter().chain(&models.more))
         .find(|(each, _)| each == id)
         .map_or_else(|| caps.assistant.to_string(), |(_, name)| name.clone())
-}
-
-/// A CLI's Model menu, as its ids and items, with `chosen` checked: its own default first, as
-/// `first` says it, followed by the name of the model it is where the CLI says, then `models`.
-pub fn model_menu(
-    chosen: &str,
-    first: &str,
-    default: Option<&str>,
-    models: Vec<(String, String)>,
-) -> (Vec<(String, String)>, Vec<MenuEntry>) {
-    let default = default.map(|name| SharedString::from(name.to_string()));
-    let mut all = vec![(String::new(), first.to_string())];
-    all.extend(models);
-    let items = (all.iter().enumerate())
-        .map(|(at, (id, name))| {
-            let on = id == chosen;
-            MenuEntry {
-                checked: on,
-                over: on,
-                detail: default.clone().filter(|_| at == 0),
-                ..MenuEntry::named(name.clone(), true)
-            }
-        })
-        .collect();
-    (all, items)
 }
 
 /// A name as it reads: compatibility forms as the letters they show, each letter as the one it

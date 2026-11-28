@@ -335,7 +335,6 @@ fn agents(listed: &[(&str, Option<&str>)]) -> Option<TaskAgents> {
             efforts: vec![(String::new(), efforts_of(id).to_vec())],
             model: (id == "claude").then(|| "Haiku".into()),
             model_id: if id == "claude" { "haiku" } else { "" }.into(),
-            default_row: format!("{id}'s default").into(),
             models: match id {
                 "claude" => vec![
                     ("haiku".into(), "Haiku".into()),
@@ -3794,20 +3793,17 @@ fn the_composers_menus_pick_its_level_and_model(cx: &mut TestAppContext) {
         [
             "? Search models",
             &settings_heading(Cli::Claude),
-            "Default",
             "✓ Haiku",
             "Sonnet",
             &settings_heading(Cli::Codex),
-            "Default",
+            // Codex has listed none: its own default alone, by its assistant's name.
+            "Codex",
             "- ",
             "Settings ↗",
         ]
     );
-    bar.pick(chosen, 6);
-    assert_eq!(
-        bar.choices(),
-        ("Full access".into(), "codex's default".into())
-    );
+    bar.pick(chosen, 5);
+    assert_eq!(bar.choices(), ("Full access".into(), "Codex".into()));
     bar.calls();
     bar.keys("enter");
     assert_eq!(
@@ -3908,29 +3904,83 @@ fn the_model_menus_search_picks_only_from_its_list(cx: &mut TestAppContext) {
     assert!(!bar.calls().iter().any(|call| call.contains("opus")));
 }
 
-/// Claude's effort trigger reads Effort and its menu has Default ticked before a pick; a level
-/// picked is what the trigger reads and goes with the start, and Default takes it back to none.
+/// Claude's effort trigger reads Effort and its menu, the levels alone with no Default row, has
+/// none checked before a pick, where its model's default isn't known (these test models carry no
+/// version); a level picked is what the trigger reads, checked, and goes with the start, and its
+/// checked row unpicks it.
 #[gpui::test]
-fn the_effort_trigger_reads_its_pick_and_default_clears_it(cx: &mut TestAppContext) {
+fn the_effort_trigger_reads_its_pick(cx: &mut TestAppContext) {
     let mut bar = Bar::with_agents(cx, &[("claude", None)]);
     bar.type_text("plan the week");
     bar.keys("tab");
     assert_eq!(bar.effort_said().as_deref(), Some("Effort"));
     let (rows, chosen) = bar.effort_menu().expect("no effort menu for Claude");
-    let all = ["Low", "Medium", "High", "Extra high", "Max"];
-    assert_eq!(rows, [&["✓ Default"][..], &all].concat());
-    bar.pick(chosen, 3);
+    assert_eq!(rows, ["Low", "Medium", "High", "Extra high", "Max"]);
+    bar.pick(chosen, 2);
     assert_eq!(bar.effort_said().as_deref(), Some("High"));
     let (rows, chosen) = bar.effort_menu().unwrap();
-    assert_eq!(
-        rows,
-        ["Default", "Low", "Medium", "✓ High", "Extra high", "Max"]
-    );
-    bar.pick(chosen, 0);
+    assert_eq!(rows, ["Low", "Medium", "✓ High", "Extra high", "Max"]);
+    // With its model's default unknown, the checked row unpicks the level: the way back.
+    bar.pick(chosen, 2);
     assert_eq!(bar.effort_said().as_deref(), Some("Effort"));
+    let (rows, chosen) = bar.effort_menu().unwrap();
+    assert_eq!(rows, ["Low", "Medium", "High", "Extra high", "Max"]);
+    bar.pick(chosen, 2);
     bar.calls();
     bar.keys("enter");
-    assert_eq!(bar.calls(), ["task claude plan the week"]);
+    assert_eq!(bar.calls(), ["task claude plan the week effort high"]);
+}
+
+/// Claude listing Opus 5.5 as its default: the composer's effort reads Medium, its documented
+/// level, checked; a level picked goes with the start, and picking Medium again clears it, so the
+/// start passes no level and Claude Code runs its own. Another model reads its own default, and
+/// one with none documented reads Effort.
+#[gpui::test]
+fn the_effort_menu_checks_the_models_own_default_and_passes_none_for_it(cx: &mut TestAppContext) {
+    let claude = TaskAgent {
+        id: "claude".into(),
+        name: "claude".into(),
+        default_id: Some("opus".into()),
+        efforts: vec![(String::new(), efforts_of("claude").to_vec())],
+        models: [
+            ("opus", "Opus 5.5"),
+            ("legacy", "Opus 4.7"),
+            ("old", "Haiku 4.5"),
+        ]
+        .map(|(id, name)| (id.to_string(), name.to_string()))
+        .to_vec(),
+        ..TaskAgent::default()
+    };
+    assert_eq!(effort_default_on(&claude, ""), Some("medium"));
+    assert_eq!(effort_default_on(&claude, "legacy"), Some("xhigh"));
+    assert_eq!(effort_default_on(&claude, "old"), None);
+    let host = Recorder {
+        agents: RefCell::new(Some(TaskAgents {
+            agents: vec![claude],
+            known: true,
+            signed_out: Vec::new(),
+        })),
+        ..Recorder::default()
+    };
+    let mut bar = Bar::open(cx, Vec::new(), host);
+    bar.type_text("plan the week");
+    bar.keys("tab");
+    assert_eq!(bar.effort_said().as_deref(), Some("Medium"));
+    let (rows, chosen) = bar.effort_menu().unwrap();
+    assert_eq!(rows, ["Low", "✓ Medium", "High", "Extra high", "Max"]);
+    bar.pick(chosen, 2);
+    assert_eq!(bar.effort_said().as_deref(), Some("High"));
+    let (rows, chosen) = bar.effort_menu().unwrap();
+    assert_eq!(rows, ["Low", "Medium", "✓ High", "Extra high", "Max"]);
+    bar.pick(chosen, 1);
+    assert_eq!(bar.effort_said().as_deref(), Some("Medium"));
+    bar.calls();
+    bar.keys("enter");
+    assert_eq!(
+        bar.calls(),
+        ["task claude plan the week"],
+        "the default row passes no level"
+    );
 }
 
 /// The composer opens on the effort Settings' `A new thread starts with` set, checked on its menu
@@ -3944,10 +3994,7 @@ fn the_composer_opens_on_settings_effort(cx: &mut TestAppContext) {
     bar.keys("tab");
     assert_eq!(bar.effort_said().as_deref(), Some("High"));
     let (rows, _) = bar.effort_menu().unwrap();
-    assert_eq!(
-        rows,
-        ["Default", "Low", "Medium", "✓ High", "Extra high", "Max"]
-    );
+    assert_eq!(rows, ["Low", "Medium", "✓ High", "Extra high", "Max"]);
     bar.calls();
     bar.keys("enter");
     assert_eq!(bar.calls(), ["task claude plan the week effort high"]);
@@ -3958,38 +4005,45 @@ fn the_composer_opens_on_settings_effort(cx: &mut TestAppContext) {
 #[test]
 fn settings_effort_is_the_composers_effort_menu() {
     let levels = Cli::Claude.efforts();
-    let (picks, items) = effort_choices(levels, Some("max"));
-    assert_eq!(picks.len(), levels.len() + 1);
-    assert_eq!(picks[0], None);
-    assert_eq!(items[0].title.as_ref(), EFFORT_DEFAULT);
+    let (picks, items) = effort_choices(levels, None, Some("max"));
+    // No Default row: a row a level, the checked one unpicking it where no default is known.
+    assert_eq!(
+        picks,
+        levels
+            .iter()
+            .map(|level| Some(*level).filter(|level| *level != "max"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(items[0].title.as_ref(), "Low");
     let checked: Vec<_> = (picks.iter().zip(&items))
         .filter(|(_, item)| item.checked)
         .map(|(pick, _)| *pick)
         .collect();
-    assert_eq!(checked, [Some("max")]);
+    assert_eq!(checked, [None]);
+    // Where the default is known, its row clears what Settings keeps: none stored, its own runs.
+    let (picks, items) = effort_choices(levels, Some("medium"), Some("max"));
+    assert_eq!(picks[1], None);
+    assert!(items[4].checked && !items[1].checked);
+    assert_eq!(picks[4], Some("max"));
     assert!(
-        effort_choices(Cli::Codex.efforts(), Some("max"))
+        effort_choices(Cli::Codex.efforts(), None, Some("max"))
             .0
             .is_empty()
     );
 }
 
 /// The floor: every row on the effort menu gives the program a level from its own list, each a
-/// different one, and Default gives it none.
+/// different one, and there's no row besides.
 #[gpui::test]
 fn every_effort_row_passes_a_level_from_the_programs_list(cx: &mut TestAppContext) {
     let listed = crate::agents::runner::Cli::Claude.efforts();
     let mut passed = Vec::new();
-    for row in 0..=listed.len() {
+    for row in 0..listed.len() {
         let mut bar = Bar::with_agents(cx, &[("claude", None)]);
         bar.type_text("plan the week");
         bar.keys("tab");
         let (rows, chosen) = bar.effort_menu().unwrap();
-        assert_eq!(
-            rows.len(),
-            listed.len() + 1,
-            "a row with no level: {rows:?}"
-        );
+        assert_eq!(rows.len(), listed.len(), "a row with no level: {rows:?}");
         bar.pick(chosen, row);
         bar.calls();
         bar.keys("enter");
@@ -3999,8 +4053,7 @@ fn every_effort_row_passes_a_level_from_the_programs_list(cx: &mut TestAppContex
                 .map(|(_, level)| level.to_string()),
         );
     }
-    assert_eq!(passed[0], None, "Default passed a level");
-    let levels: Vec<_> = passed[1..].iter().flatten().map(String::as_str).collect();
+    let levels: Vec<_> = passed.iter().flatten().map(String::as_str).collect();
     assert_eq!(levels, listed);
 }
 
@@ -4327,15 +4380,15 @@ fn agents_at_their_limit_or_none_ready(cx: &mut TestAppContext) {
     let mut bar = Bar::with_agents(cx, &[("claude", Some("18:00")), ("codex", None)]);
     bar.type_text("summarise this");
     bar.keys("tab");
-    assert_eq!(bar.choices().1, "codex's default");
+    assert_eq!(bar.choices().1, "Codex");
     let (rows, _) = bar.choice_menu(true);
     assert_eq!(
         rows[1..5],
         [
             &settings_heading(Cli::Claude),
-            "- Default (Limit resets 18:00)",
             "- Haiku (Limit resets 18:00)",
             "- Sonnet (Limit resets 18:00)",
+            &settings_heading(Cli::Codex),
         ]
     );
 
@@ -4452,7 +4505,7 @@ fn the_ask_lists_the_agents_as_the_browser_learns(cx: &mut TestAppContext) {
     *bar.host.agents.borrow_mut() = agents(&[("codex", None)]);
     bar.cx.cx.update(task_agents_changed);
     bar.cx.run_until_parked();
-    assert_eq!(bar.choices().1, "codex's default");
+    assert_eq!(bar.choices().1, "Codex");
     bar.keys("enter");
     assert!(bar.calls().contains(&"task codex book a table".to_string()));
 }
@@ -5292,7 +5345,7 @@ fn a_composer_at_rest_doesnt_carry_into_another_space(cx: &mut TestAppContext) {
     rest.type_text("book a table");
     rest.keys("tab");
     rest.pick_level(2);
-    rest.pick_model(4);
+    rest.pick_model(3);
     assert_eq!(
         rest.picks(),
         Some((Tier::Full, true)),
@@ -5312,25 +5365,19 @@ fn a_composer_at_rest_doesnt_carry_into_another_space(cx: &mut TestAppContext) {
 }
 
 /// A thread started from the composer at rest goes with the effort picked on its menu, as ⌘T's
-/// does, and with none where Default is picked.
+/// does.
 #[gpui::test]
 fn the_composer_at_rest_starts_the_thread_with_its_effort(cx: &mut TestAppContext) {
     let mut rest = Resting::with_claude(cx);
     rest.type_text("book a table");
     rest.keys("tab");
-    rest.pick_effort(3);
+    rest.pick_effort(2);
     rest.host.calls.take();
     rest.keys("enter");
     assert_eq!(
         rest.host.calls.take(),
         ["task claude book a table effort high", "at rest"]
     );
-    rest.type_text("next");
-    rest.keys("tab");
-    rest.pick_effort(0);
-    rest.host.calls.take();
-    rest.keys("enter");
-    assert_eq!(rest.host.calls.take(), ["task claude next", "at rest"]);
 }
 
 /// A Space's first frame reads nothing for its field but what the browser knows of the assistants,

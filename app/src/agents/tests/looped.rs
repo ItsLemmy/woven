@@ -70,15 +70,27 @@ fn a_makers_account_is_a_group_of_the_model_menu_with_its_listings_levels() {
     let heading = names.iter().position(|name| name == "Fake Maker");
     let heading = heading.unwrap_or_else(|| panic!("no group: {names:?}"));
     assert!(items[heading].header);
-    let models: Vec<&ModelPick> = picks.iter().skip(heading + 1).collect();
-    assert!(
-        models.contains(&&ModelPick::Model("fake-key".into(), "fake-1".into())),
-        "{models:?}"
+    // Its first model is the one a thread starts on: checked, its row picking none, as a
+    // program's default's does.
+    let rows: Vec<(&str, bool, &ModelPick)> = (items.iter().zip(&picks).skip(heading + 1))
+        .map(|(item, pick)| (item.title.as_ref(), item.checked, pick))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "Fake One",
+                true,
+                &ModelPick::Model("fake-key".into(), String::new())
+            ),
+            (
+                "Fake Two",
+                false,
+                &ModelPick::Model("fake-key".into(), "fake-2".into())
+            ),
+        ]
     );
-    assert!(
-        models.contains(&&ModelPick::Model("fake-key".into(), "fake-2".into())),
-        "{models:?}"
-    );
+    assert_eq!(agent.efforts(""), ["quick", "deep"], "its first model's");
 }
 
 #[gpui::test]

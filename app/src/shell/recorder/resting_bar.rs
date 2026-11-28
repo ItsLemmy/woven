@@ -119,8 +119,7 @@ impl command_bar::Host for RestingBar {
             )],
             model: Some("Opus".into()),
             model_id: "opus".into(),
-            default_row: "Claude Code's default".into(),
-            default_model: Some("Sonnet".into()),
+            default_id: Some("sonnet".into()),
             models: [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")]
                 .map(|(id, name)| (id.to_string(), name.to_string()))
                 .to_vec(),
