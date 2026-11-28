@@ -2680,6 +2680,48 @@ fn a_finished_way_ties_its_cord_and_brings_the_sidebar_card(cx: &mut TestAppCont
     assert_eq!(picture(cx), ([Cord::Faint; 2], Arrival::Outline));
 }
 
+/// Other apps' sample is the sidebar's own line for an outside app's session, not a copy of it:
+/// `card_line` draws it, the program's name its title, at work while it comes and done and unseen
+/// once it's here, a sidebar line wide and tall on a patch of glass as wide as the sidebar.
+#[gpui::test]
+fn the_other_apps_sample_is_the_sidebars_own_line(cx: &mut TestAppContext) {
+    use crate::agents::Client;
+    use crate::shell::task_cards::{Form, LINES};
+    use crate::tokens::shell::{PLATE_INSET, SIDEBAR_WIDTH, task_card};
+    let (shell, cx, _host) = first_window(cx);
+    let (_agents, _, _) = cx
+        .update(|_, cx| crate::agents::tests::stand_in_failing(vec![Client::ClaudeCode], None, cx));
+    started(&shell, cx);
+    on_to(&shell, cx, Step::OtherApps);
+    let drawn = |cx: &mut VisualTestContext| {
+        LINES.take();
+        shell.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        LINES.take()
+    };
+    let name = gpui::SharedString::from(crate::agents::named(&[Client::ClaudeCode]));
+    assert_eq!(
+        drawn(cx),
+        vec![(name.clone(), Form::Working)],
+        "the line to come is the sidebar's, at work"
+    );
+    let line = placed("ways-card", cx).expect("the line");
+    assert_eq!(f32::from(line.size.width), SIDEBAR_WIDTH - 2. * PLATE_INSET);
+    assert_eq!(f32::from(line.size.height), task_card::LINE);
+
+    shell.update(cx, |shell, cx| shell.onboarding_switch(Switch::Command, cx));
+    cx.run_until_parked();
+    for _ in 0..3 {
+        waited(cx, 3.);
+        drawn(cx);
+    }
+    assert_eq!(
+        drawn(cx),
+        vec![(name, Form::Unseen)],
+        "come, it's the sidebar's line for a session done and not yet seen"
+    );
+}
+
 /// A way done before the step comes, as after a quit, draws its cord tied and the card here at
 /// once, with nothing to play.
 #[gpui::test]

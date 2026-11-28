@@ -6517,8 +6517,9 @@ static double g_first_run_radius;
 // The last frame the UI said it drew the card in (host_set_first_run_frame), for the checks' log.
 static uint64_t g_first_run_drawn;
 
-// Keeps the glass and the shadow to the card as last shaped, centred in first run's window.
-static void PlaceFirstRunGlass() {
+// Keeps the glass and the shadow to the card as last shaped, centred in first run's window, and
+// commits it at once if |commit|.
+static void PlaceFirstRunGlass(bool commit) {
   NSView* content = g_first_run.contentView;
   const NSRect bounds = content.bounds;
   const NSRect card = NSMakeRect(round(NSMidX(bounds) - g_first_run_card.width / 2),
@@ -6536,12 +6537,15 @@ static void PlaceFirstRunGlass() {
   // Committed now, with the frame the UI is drawing the card in: left to the run loop, a frame
   // that keeps the main thread busy holds every shape set meanwhile, and the card grows past a
   // glass still at its old size.
-  [CATransaction flush];
-  // Under the checks, each shape is logged once it's committed, with the frame the UI is drawing,
-  // which onboarding.sh reads against the frame that draws the card in it. Nothing in use.
-  if (Checked()) {
-    fprintf(stderr, "browser: first run glass %.1f %.1f committed at frame %llu\n", card.size.width,
-            card.size.height, (unsigned long long)g_first_run_drawn);
+  if (commit) {
+    [CATransaction flush];
+    // Under the checks, each shape is logged once it's committed, with the frame the UI is
+    // drawing, which onboarding.sh reads against the frame that draws the card in it. Nothing in
+    // use.
+    if (Checked()) {
+      fprintf(stderr, "browser: first run glass %.1f %.1f committed at frame %llu\n",
+              card.size.width, card.size.height, (unsigned long long)g_first_run_drawn);
+    }
   }
   // The shadow is the window's drawn shape, read once this frame is on screen.
   dispatch_async(dispatch_get_main_queue(), ^{
@@ -6556,7 +6560,7 @@ void host_set_first_run_frame(double width, double height, double radius, uint64
   g_first_run_drawn = frame;
   g_first_run_card = NSMakeSize(width, height);
   g_first_run_radius = radius;
-  PlaceFirstRunGlass();
+  PlaceFirstRunGlass(true);
 }
 
 // Whether Stage Manager, which places the windows on its stage itself, is on, read from the setting
@@ -6604,7 +6608,10 @@ bool host_grow_first_run(double reveal) {
   NSWindow* first_run = g_first_run;
   void (^grow)(void) = ^{
     [first_run setFrame:to display:NO];
-    PlaceFirstRunGlass();
+    // Not committed here: a commit would draw the UI's frame inside it, which sets and commits the
+    // card's own shape first, and this one, the steps', would then go out over the grown window
+    // with the old picture. The frame, the glass and the picture go out with the UI's frame next.
+    PlaceFirstRunGlass(false);
     [g_first_run_view.layer setNeedsDisplay];
     [g_first_run_view.layer displayIfNeeded];
   };
@@ -6614,8 +6621,8 @@ bool host_grow_first_run(double reveal) {
       return;
     }
     // The bar first run's end opens at the press draws its first frame in its own queued block.
-    // Behind the grow's, it waited for the card drawn and committed at the new size (#4490), so
-    // that frame goes behind it, the held window shown first for the bar to go over.
+    // Behind the grow's, it waited for the card drawn at the new size (#4490), so that frame
+    // goes behind it, the held window shown first for the bar to go over.
     const bool overlay_queued =
         std::any_of(std::begin(g_overlays), std::end(g_overlays),
                     [](const Overlay& overlay) { return overlay.shows_queued > 0; });

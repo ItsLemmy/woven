@@ -40,7 +40,13 @@ unpack)
   $copy "$engine" "$app"
   tar -xf "$out" -C "$app"
   if [ -f "$app/$gone" ]; then
-    (cd "$app" && while IFS= read -r file; do rm -f "$file"; done <"$gone" && rm "$gone")
+    # A bundle build.sh renamed leaves its directories behind once its files are gone, and a
+    # framework's seal reads them as files added (#4505): the ones left empty go too.
+    (cd "$app" && while IFS= read -r file; do
+      rm -f "$file"
+      dir=$(dirname "$file")
+      while [ "$dir" != . ] && rmdir "$dir" 2>/dev/null; do dir=$(dirname "$dir"); done
+    done <"$gone" && rm "$gone")
   fi
   ;;
 *) echo "usage: app-artifact.sh find <name> | pack <engine> <tar> | unpack <engine> <tar>" >&2 && exit 2 ;;
