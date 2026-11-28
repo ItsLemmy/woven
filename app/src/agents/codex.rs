@@ -35,9 +35,13 @@ pub fn home() -> PathBuf {
     #[cfg(test)]
     return std::env::temp_dir().join(format!("ilo-codex-home-{}", std::process::id()));
     #[cfg(not(test))]
-    PathBuf::from(crate::profile_dir())
-        .join("Agents")
-        .join("Codex")
+    home_in(std::path::Path::new(&crate::profile_dir()))
+}
+
+/// Codex's home in `profile`: not under its `Agents`, which is the Agents' settings file, so no
+/// folder can be made there.
+fn home_in(profile: &std::path::Path) -> PathBuf {
+    profile.join("Assistants").join("Codex")
 }
 
 /// `home`, made if it isn't there yet, the user's alone, as Codex starts in no home that's missing.
@@ -831,5 +835,24 @@ mod tests {
             methods(&lines),
             ["initialize", "initialized", "thread/list"]
         );
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    /// A profile that already keeps the Agents' settings, as every one that has used them does,
+    /// still takes Codex's home (#4507): it was under that file, so Codex always read signed out.
+    #[test]
+    fn codex_has_a_home_beside_the_agents_settings_file() {
+        let profile =
+            std::env::temp_dir().join(format!("ilo-codex-home-in-{}", std::process::id()));
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join("Agents"), "the Agents' settings").unwrap();
+        let home = super::home_in(&profile);
+        let made = std::fs::create_dir_all(&home);
+        _ = std::fs::remove_dir_all(&profile);
+        made.unwrap();
+        assert!(home.starts_with(&profile));
+        assert!(!home.starts_with(profile.join("Agents")));
     }
 }
