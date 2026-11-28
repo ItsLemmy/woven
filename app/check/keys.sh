@@ -787,6 +787,66 @@ send key tab
 expect '^browser: command bar asks an agent$' "⇥ didn't make a task with threads on"
 send key escape
 expect '^browser: command bar hidden$' "escape didn't close the command bar from the composer"
+if [ "$(uname)" = Darwin ]; then
+  # The composer's model menu, opened by a click on its chip, closed by a press outside, and by the
+  # app giving way to another: no window of its size stays on screen over the others (#4506).
+  clang++ -fobjc-arc -framework Cocoa -o "$out/other-app" check/other-app.mm \
+    2> "$out/other-app-build.log" || fail "check/other-app.mm didn't build: $(cat "$out/other-app-build.log")"
+  rm -f "$out/other-in"
+  mkfifo "$out/other-in"
+  "$out/other-app" < "$out/other-in" > "$out/other-window.log" 2>&1 &
+  other=$!
+  exec 7> "$out/other-in"
+  for _ in $(seq 50); do grep -q '^ready ' "$out/other-window.log" && break; sleep 0.1; done
+  grep -q "^ready $other\$" "$out/other-window.log" ||
+    fail "another app's window didn't open: $(cat "$out/other-window.log")"
+  for leaving in "a press outside" "the app giving way to another"; do
+    send key t cmd
+    expect '^browser: command bar shown$' "⌘T didn't open the command bar before the model menu"
+    send type summarise this
+    send key tab
+    expect '^browser: command bar asks an agent$' "⇥ didn't open the composer for the model menu"
+    # Logged as it moves, so the second time it's where the first left it.
+    for _ in $(seq 50); do
+      grep -q '^browser: trigger composer-model at ' "$log" && break
+      sleep 0.1
+    done
+    grep -q '^browser: trigger composer-model at ' "$log" || fail "the composer drew no model chip"
+    set -- $(grep '^browser: trigger composer-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+    send clickkey $(($1 + $3 / 2)) $(($2 + $4 / 2))
+    expect '^browser: menu window at ' "a click on the model chip didn't open its menu"
+    menu_opened=$step
+    if [ "$leaving" = "a press outside" ]; then
+      send click $page_point
+    else
+      send yield "$other"
+    fi
+    expect '^browser: menu window hidden$' "$leaving left the model menu's window up" "$menu_opened"
+    menu_window_gone "$leaving closed the model menu"
+    if [ "$leaving" = "a press outside" ]; then
+      # Something ordered the hidden window in again on the owner's Mac, over other apps' windows
+      # too; whatever does, it goes again (#4506).
+      send menuback
+      expect '^browser: menu window ordered back in$' "the driver found no hidden menu window to order in"
+      expect '^browser: menu window back on screen while hidden, taken off$' \
+        "the menu's window, ordered in again after its hide, stayed on screen"
+      menu_window_gone "the menu's window ordered in again after its hide"
+    fi
+    if [ "$leaving" != "a press outside" ]; then
+      echo "back $pid" >&7
+      for _ in $(seq 50); do grep -q "^yielded to $pid\$" "$out/other-window.log" && break; sleep 0.1; done
+      grep -q "^yielded to $pid\$" "$out/other-window.log" || fail "the other app didn't give the activation back"
+    fi
+    if logged '^browser: command bar hidden$' "$menu_opened"; then
+      :
+    else
+      send key escape
+      expect '^browser: command bar hidden$' "escape didn't close the command bar after the model menu"
+    fi
+  done
+  exec 7>&-
+  wait "$other" 2> /dev/null || true
+fi
 # With nothing typed ⇥ opens the composer too, and ⇥ again goes back to search (#4393).
 send key t cmd
 expect '^browser: command bar shown$' "⌘T didn't open the command bar"

@@ -1070,6 +1070,39 @@ EOF
   cc -O -o "$versions/2.1.316" "$out/box-claude.c" \
     -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" ||
     fail "cc couldn't build the box's stand-in for claude"
+  # A stand-in for codex beside it, as the CLI's installer puts one in ~/.local/bin, that answers the
+  # app-server calls: signed in, models of its own, a turn that ends with an answer. Never the real
+  # codex, or an account.
+  cat > "$out/codex-standin.py" << 'PYEOF'
+import json, sys
+args = sys.argv[1:]
+def say(message):
+    print(json.dumps(message), flush=True)
+# Of the version the browser runs with, as it asks before it starts a thread.
+if args == ["--version"]:
+    print("codex-cli 0.172.0")
+    sys.exit(0)
+if args != ["app-server"]:
+    sys.exit(2)
+for line in sys.stdin:
+    message = json.loads(line)
+    method, id = message.get("method"), message.get("id")
+    if method == "initialize":
+        say({"id": id, "result": {"userAgent": "codex_cli/0.172.0 (check)"}})
+    elif method == "account/read":
+        say({"id": id, "result": {"account": {"type": "chatgpt", "planType": "plus"}, "requiresOpenaiAuth": True}})
+    elif method == "model/list":
+        say({"id": id, "result": {"data": [{"id": "check-mac", "displayName": "Check mac"}, {"id": "check-more", "displayName": "Check more"}]}})
+    elif method == "thread/start":
+        say({"id": id, "result": {"thread": {"id": "check-thread"}, "activePermissionProfile": {"id": message["params"].get("permissions")}}})
+    elif method == "turn/start":
+        # Left running: an ended task's conversation has Start Again where its field and model
+        # chip were.
+        say({"id": id, "result": {"turn": {"id": "check-turn"}}})
+PYEOF
+  standin_python=$(python3 -I -c 'import sys; print(sys.executable)')
+  printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$standin_python" "$PWD/$out/codex-standin.py" > "$home/.local/bin/codex"
+  chmod +x "$home/.local/bin/codex"
   ln -s "$versions/2.1.316" "$home/.local/bin/claude"
   printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' '#include <sys/types.h>' \
     'int sandbox_check(pid_t pid, const char *operation, int type, ...);' \
@@ -1153,6 +1186,32 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
   send type "Find a flight in the box"
   send key tab
   expect '^browser: command bar asks an agent$' "⇥ didn't make what was typed a task"
+  # The composer's model menu with the signed-in Claude in it, opened by a click on its chip and
+  # closed by a press in the window outside it: on the page, then on the sidebar. No window of its
+  # size stays on screen over the others (#4506).
+  for press in "$page_point" "100 500"; do
+    for _ in $(seq 100); do
+      grep -q '^browser: trigger composer-model at ' "$log" && break
+      sleep 0.1
+    done
+    set -- $(grep '^browser: trigger composer-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+    send clickkey $(($1 + $3 / 2)) $(($2 + $4 / 2))
+    expect '^browser: menu window at ' "a click on the model chip didn't open its menu"
+    opened=$step
+    send click $press
+    expect '^browser: menu window hidden$' "a press at $press left the model menu's window up" "$opened"
+    menu_window_gone "a press at $press closed the model menu"
+    # A press outside closes the bar too, or the next round closes it first.
+    if ! logged '^browser: command bar hidden$' "$opened"; then
+      send key escape
+      expect '^browser: command bar hidden$' "escape didn't close the command bar after the model menu"
+    fi
+    send key t cmd
+    expect '^browser: command bar shown$' "⌘T didn't open the command bar again"
+    send type "Find a flight in the box"
+    send key tab
+    expect '^browser: command bar asks an agent$' "⇥ didn't make what was typed a task again"
+  done
   send key return
   expect '^browser: command bar runs a task on claude$' "↩ didn't run the task on claude"
   expect_late '^browser: task task-[0-9]* on claude asked from space ' "the task on claude didn't start"
@@ -1191,6 +1250,64 @@ PY
   [ "$("$out/sandboxed" "$boxed_pid")" = 1 ] ||
     fail "the system doesn't say the task's claude ($boxed_pid) is sandboxed"
   ../tools/window-screenshot.sh "$pid" "$out/task-boxed.png" || fail "no window to capture"
+  # A thread on Codex, whose conversation's model chip opens a menu over the browser window: picked
+  # in the composer's own menu, then the chip clicked in the conversation and the menu closed by a
+  # press in the window outside it, on the page and on the sidebar. No window of the menu's size
+  # stays on screen over the others (#4506).
+  send key t cmd
+  expect '^browser: command bar shown$' "⌘T didn't open the command bar for Codex"
+  send type "Find a flight with codex"
+  send key tab
+  expect '^browser: command bar asks an agent$' "⇥ didn't make what was typed a task for Codex"
+  for _ in $(seq 100); do
+    grep -q '^browser: trigger composer-model at ' "$log" && break
+    sleep 0.1
+  done
+  set -- $(grep '^browser: trigger composer-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+  send clickkey $(($1 + $3 / 2)) $(($2 + $4 / 2))
+  expect '^browser: menu window at ' "a click on the model chip didn't open its menu for Codex"
+  send choose "Check mac"
+  expect '^browser: menu window hidden$' "choosing Codex's model didn't close the menu"
+  send key return
+  expect '^browser: command bar runs a task on codex$' "↩ didn't run the task on codex"
+  expect_late '^browser: task task-[0-9]* on codex asked from space ' "the task on codex didn't start"
+  codex_task=$(sed -n 's/^browser: task \(task-[0-9]*\) on codex asked from space .*/\1/p' "$log" | tail -1)
+  # Its card in the sidebar shows its conversation, whose model chip is the Codex thread's.
+  for _ in $(seq 100); do
+    grep -q "^browser: task plate $codex_task at " "$log" && break
+    sleep 0.1
+  done
+  set -- $(grep "^browser: task plate $codex_task at " "$log" | tail -1 | cut -d' ' -f6-9)
+  send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+  expect "^browser: task $codex_task shown\$" "a click on the Codex task's card didn't show its conversation"
+  # Its own chip, drawn once its conversation shows, not the Claude task's before it.
+  expect '^browser: trigger conversation-model at ' "the Codex task's conversation drew no model chip"
+  shown_step=$step
+  codex_chip() {
+    sed -n "/^browser: drive $shown_step: /,\$p" "$log" | grep '^browser: trigger conversation-model at ' |
+      tail -1 | cut -d' ' -f5-8
+  }
+  for press in "$page_point" "100 500"; do
+    set -- $(codex_chip)
+    send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+    expect '^browser: menu window at ' "a click on the thread's model chip didn't open its menu"
+    opened=$step
+    send click $press
+    expect '^browser: menu window hidden$' "a press at $press left the thread's model menu's window up" "$opened"
+    menu_window_gone "a press at $press closed the thread's model menu"
+  done
+  # The window pushed toward the display's bottom and right edges, where the menu has to give way
+  # to the screen's, as a window on the owner's lower display had it.
+  send place 700 500 1280 800
+  for press in "$page_point" "100 500"; do
+    set -- $(codex_chip)
+    send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+    expect '^browser: menu window at ' "a click on the thread's model chip near the screen's edge didn't open its menu"
+    opened=$step
+    send click $press
+    expect '^browser: menu window hidden$' "a press at $press left the menu near the screen's edge up" "$opened"
+    menu_window_gone "a press at $press closed the thread's model menu near the screen's edge"
+  done
   # Sign Out, from its ⋯, asks first, and claude's own sign-out takes the file away.
   send menu Settings…
   expect '^browser: settings shown ' "Settings… didn't show Settings for Sign Out"

@@ -715,6 +715,18 @@ send() {
   active=$(echo "$done" | sed 's/.*active \([01]\).*/\1/')
   marked=$(echo "$done" | sed 's/.*marked //')
 }
+# Hidden as far as the app says is not gone: the window server must list nothing of the last menu's
+# size on screen, an empty panel over other apps until the app quit (#4506). Only the Mac's has one.
+menu_window_gone() {
+  [ "$(uname)" = Darwin ] || return 0
+  menu_size=$(sed -n 's/^browser: menu window at [0-9-]*,[0-9-]* \([0-9]*x[0-9]*\)$/\1/p' "$log" | tail -1)
+  [ -n "$menu_size" ] || fail "the menu window didn't log its size"
+  send onscreen
+  listed=$(since | sed -n 's/^browser: onscreen //p' | tail -1)
+  case " $listed " in
+    *" $menu_size "*) fail "$1, and a window of the menu's size, $menu_size, is still on screen: $listed" ;;
+  esac
+}
 # Sends a command without waiting for it: a menu or an alert it opens keeps the driver's events
 # until it closes.
 post() {

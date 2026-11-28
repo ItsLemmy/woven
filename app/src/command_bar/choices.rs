@@ -199,7 +199,7 @@ pub fn row(row: Row) -> gpui::Div {
             .rounded(px(CHIP_RADIUS))
             // A trigger has no fill at rest, only while its menu is open.
             .when(open == Some(id), |shown| shown.bg(inks.plate))
-            .child(drawn_at(at))
+            .child(drawn_at(id, at))
             .when_some(click, |trigger, click| trigger.on_click(click))
             .when(!opens, |trigger| trigger.cursor_default())
     };
@@ -391,8 +391,23 @@ pub fn level_entries(current: Tier) -> Vec<MenuEntry> {
 }
 
 /// Records where the element it's put in is drawn, for a menu to hang from it.
-pub fn drawn_at(at: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
-    canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
+pub fn drawn_at(id: &'static str, at: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+    canvas(
+        move |bounds, _, _| {
+            // check.sh clicks the trigger where it says it is.
+            if at.get() != Some(bounds) {
+                log!(
+                    "browser: trigger {id} at {} {} {} {}",
+                    f32::from(bounds.origin.x).round(),
+                    f32::from(bounds.origin.y).round(),
+                    f32::from(bounds.size.width).round(),
+                    f32::from(bounds.size.height).round()
+                );
+            }
+            at.set(Some(bounds))
+        },
+        |_, _, _, _| {},
+    )
         .absolute()
         .top_0()
         .left_0()
