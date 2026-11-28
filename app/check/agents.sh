@@ -798,9 +798,6 @@ if [ -n "$mac" ]; then
   log="$out/agents-box.log"
   step=0
   rm -f "$saved" "$launch_frame"
-  # Beside the build, not in this run's folder: the box names every folder above each path it
-  # names, each one of the launcher's 32 parameters, and the runner's checkout is already seven
-  # deep, where an installed browser's is four. In the run's folder it took 33 (#4494).
   home="$PWD/build/box-home"
   rm -rf "$home"
   versions="$home/.local/share/claude/versions"
@@ -812,6 +809,17 @@ if [ -n "$mac" ]; then
   secret="ilo-box-secret-$$-$RANDOM"
   echo "$secret" > "$home/Documents/ilo-box-probe.txt"
   echo "$secret" > "$home/Desktop/ilo-box-probe.txt"
+  # This launch's profile is in a folder named with the marks the box's regex of the folders above
+  # quotes and a letter past ASCII, as a user may name one (#4509): the box sees its folder's name,
+  # and not its neighbours', one a letter off and one the marks would match were they read as marks.
+  marked="$PWD/build/a+b (1) [x] café"
+  neighbours="$PWD/build/a+b (1) [x] cafe:$PWD/build/aab (1) [x] café"
+  rm -rf "$marked" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
+  mkdir -p "$marked/Default" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
+  profile_dir=$marked
+  BROWSER_PROFILE_DIR=$marked
+  saved="$profile_dir/Spaces.json"
+  launch_frame="$profile_dir/launch-frame"
   cat > "$out/box-claude.c" << 'EOF'
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -1044,6 +1052,17 @@ int main(int argc, char **argv) {
   DIR *folder = opendir(PROBE_FOLDER);
   put("folder", folder ? "listed" : strerror(errno));
   if (folder) closedir(folder);
+  /* The folder its profile is in, whose name the box sees, and its neighbours, which it doesn't. */
+  struct stat seen;
+  put("marked", stat(MARKED, &seen) ? strerror(errno) : "seen");
+  char neighbours[2048];
+  snprintf(neighbours, sizeof neighbours, "%s", NEIGHBOURS);
+  int at = 0;
+  for (char *one = strtok(neighbours, ":"); one; one = strtok(NULL, ":")) {
+    char key[32];
+    snprintf(key, sizeof key, "neighbour_%d", at++);
+    put(key, stat(one, &seen) ? strerror(errno) : "seen");
+  }
   struct addrinfo *found = NULL;
   int looked = getaddrinfo("example.com", "443", NULL, &found);
   put("lookup", looked ? gai_strerror(looked) : "resolved");
@@ -1073,7 +1092,8 @@ int main(int argc, char **argv) {
 }
 EOF
   cc -O -o "$versions/2.1.316" "$out/box-claude.c" \
-    -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" ||
+    -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" \
+    -DMARKED="\"$marked\"" -DNEIGHBOURS="\"$neighbours\"" ||
     fail "cc couldn't build the box's stand-in for claude"
   ln -s "$versions/2.1.316" "$home/.local/bin/claude"
   printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' '#include <sys/types.h>' \
@@ -1200,6 +1220,11 @@ for key, let in (("direct", "connected"), ("file", "read"), ("folder", "listed")
                  ("lookup", "resolved"), ("udp", "sent")):
     if got[key] == let:
         wrong.append(f"{key} got through")
+if got["marked"] != "seen":
+    wrong.append(f"the folder its profile is in wasn't seen: {got['marked']}")
+for key in ("neighbour_0", "neighbour_1"):
+    if got[key] != "Operation not permitted":
+        wrong.append(f"{key}, a neighbour of the folder its profile is in, was {got[key]}")
 if wrong:
     sys.exit("; ".join(wrong))
 PY
@@ -1239,8 +1264,8 @@ PY
   [ -e "$kept.logout-ran" ] && fail "Sign Out of claude's sign-in from its box ran its auth logout"
   quit
   rm -f "$agents_file"
-  rm -rf "$home"
-  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own through its server on localhost, its page in a private window that logs and keeps none of it, its sign-in in its home's file, which Sign Out takes away with no auth logout; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's"
+  rm -rf "$home" "$marked" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
+  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own through its server on localhost, its page in a private window that logs and keeps none of it, its sign-in in its home's file, which Sign Out takes away with no auth logout; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's, its profile in a folder named a+b (1) [x] café, whose name it sees while the metadata of its neighbours a+b (1) [x] cafe and aab (1) [x] café is denied"
 fi
 if [ "$driven" = 1 ]; then
   echo "ok: $made, the Space button's menu and ⌃1 to ⌃9, as a task's does, refuses an agent the user's tab, ad blocking, passwords, DevTools, a profile's settings and any action agents lack, with why in the activity log, and comes back as no Space of the user's$session_page$connected$commanded$tasks_found$boxed. The user's tab came from the run's own server."

@@ -446,6 +446,16 @@ pub const NOT_UTF8: &str = "a folder above the task's isn't named in UTF-8";
 /// Why rules weren't made for paths this deep, a sentence that names none of them.
 pub const TOO_DEEP: &str = "the task's folders are too deep for the launcher's parameters";
 
+/// How the sentence starts for folders above whose regex is past `ABOVE_MAX`: its byte count
+/// follows, and no path.
+pub const ABOVE_TOO_LONG: &str =
+    "the folders above the task's take more bytes than the launcher has";
+
+/// Whether `why` is one of the sentences above, which name no path, so the dev log may say it.
+pub fn says_why(why: &str) -> bool {
+    why == TOO_DEEP || why == NOT_UTF8 || why.starts_with(ABOVE_TOO_LONG)
+}
+
 /// The rules for a boxed run, or with `sign_in` a sign-in's box: its text and every parameter it
 /// names, each resolved.
 pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark, sign_in: bool) -> io::Result<Rules> {
@@ -503,16 +513,24 @@ pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark, sign_in: bool) -> 
         sign_in,
     };
     if above {
-        let matching = matching(&ups).ok_or_else(|| io::Error::other(NOT_UTF8))?;
-        if matching.len() > ABOVE_MAX {
-            return Err(io::Error::other(TOO_DEEP));
-        }
-        params.push((ABOVE, PathBuf::from(matching)));
+        params.push((ABOVE, PathBuf::from(above_of(&ups)?)));
     }
     Ok(Rules {
         text: text(&shape),
         params,
     })
+}
+
+/// What `ABOVE` holds for `folders`, or why the box isn't put up: a name the regexes can't take
+/// whole, or more bytes than the launcher has room for, which the sentence counts.
+pub fn above_of(folders: &[PathBuf]) -> io::Result<String> {
+    let matching = matching(folders).ok_or_else(|| io::Error::other(NOT_UTF8))?;
+    match matching.len() {
+        0..=ABOVE_MAX => Ok(matching),
+        bytes => Err(io::Error::other(format!(
+            "{ABOVE_TOO_LONG}: {bytes} of {ABOVE_MAX}"
+        ))),
+    }
 }
 
 /// The regex `ABOVE` holds: each of `folders` whole, from start to end, every character the

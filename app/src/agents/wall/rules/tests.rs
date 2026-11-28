@@ -306,6 +306,60 @@ fn the_regex_above_matches_each_folder_alone() {
     assert_eq!(root_alone, "^(/a)$");
 }
 
+/// A folder named with the regexes' marks and a letter past ASCII, as a user may name one, is
+/// matched whole and alone: not by a neighbour a letter off, one its marks would match were they
+/// read as marks, nor a folder inside it.
+#[test]
+fn a_folder_named_with_marks_and_an_accent_matches_only_itself() {
+    let folder = PathBuf::from("/Users/someone/a+b (1) [x] café");
+    let regex = fancy_regex::Regex::new(&above_of(std::slice::from_ref(&folder)).unwrap()).unwrap();
+    assert!(regex.is_match(folder.to_str().unwrap()).unwrap());
+    for other in [
+        "a+b (1) [x] cafe",
+        "aab (1) [x] café",
+        "a+b (1) [x] café/x",
+        "ab (1) [x] café",
+        "a+b 1 [x] café",
+        "a+b (1) x café",
+        "a+b (1) [x] caf",
+    ] {
+        let other = format!("/Users/someone/{other}");
+        assert!(!regex.is_match(&other).unwrap(), "{other:?}");
+    }
+    assert!(!regex.is_match("/Users/someone").unwrap());
+}
+
+/// `ABOVE` takes up to `ABOVE_MAX` bytes and not one more: past it the box isn't put up, and the
+/// sentence says how many bytes it would have taken, with no path in it (#4509).
+#[test]
+fn the_folders_above_fit_to_the_last_byte_the_launcher_has() {
+    // A folder of `bytes`, which the regex takes with its four marks: "^(" and ")$".
+    let folder = |bytes: usize| {
+        let name: String = (1..bytes)
+            .map(|at| if at % 100 == 0 { '/' } else { 'a' })
+            .collect();
+        PathBuf::from(format!("/{name}"))
+    };
+    let fits = above_of(&[folder(ABOVE_MAX - 4)]).unwrap();
+    assert_eq!(fits.len(), ABOVE_MAX);
+    let why = above_of(&[folder(ABOVE_MAX - 3)]).unwrap_err().to_string();
+    assert_eq!(
+        why,
+        format!("{ABOVE_TOO_LONG}: {} of {ABOVE_MAX}", ABOVE_MAX + 1)
+    );
+    assert!(says_why(&why));
+    assert!(!why.contains('/') && !why.contains("aa"), "{why}");
+    // As every name past UTF-8 is refused, in a sentence of its own.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let not_utf8 = PathBuf::from(std::ffi::OsStr::from_bytes(b"/a\xff"));
+        let why = above_of(&[not_utf8]).unwrap_err().to_string();
+        assert_eq!(why, NOT_UTF8);
+        assert!(says_why(&why));
+    }
+}
+
 /// A program named alone is one literal, read and mapped as the bridge is, with nothing of its
 /// folder; named by its folder, it's that folder's subpath and no literal.
 #[test]
