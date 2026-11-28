@@ -1129,22 +1129,22 @@ pub trait Browser {
     /// as a window of its own, in front with the keyboard: until first run ends it's the only
     /// window on screen.
     fn show_first_run(&self, _window: gpui::AnyWindowHandle, _cx: &mut App) {}
-    /// Takes first run's `window` off screen and closes it, and puts the browser window it kept
-    /// waiting at launch on screen.
-    fn end_first_run(&self, _window: gpui::AnyWindowHandle, _cx: &mut App) {}
+    /// Takes first run's `window`, if it's still there, off screen and closes it, and puts the
+    /// browser window it kept waiting at launch on screen.
+    fn end_first_run(&self, _window: Option<gpui::AnyWindowHandle>, _cx: &mut App) {}
     /// Keeps the system's glass and shadow round first run's card to its size and corners now,
-    /// as its entry grows it, where the host draws them.
-    fn shape_first_run(&self, _width: f32, _height: f32, _radius: f32) {}
+    /// as its entry grows it, where the host draws them. `frame` is the count of frames the card
+    /// has drawn, which the Mac's host logs under the checks with the glass's shape.
+    fn shape_first_run(&self, _width: f32, _height: f32, _radius: f32, _frame: u64) {}
     /// Grows first run's window to the browser window's frame, in one step, and says whether it
     /// will. The host finds its own held window. A yes says it has tested that it can, and it
     /// sets the frame on the main queue's next turn, as the ask comes inside the press. On a yes
     /// the UI draws the card growing in the window as it is on each frame (first-run v9 §10),
     /// shaped by `shape_first_run`; on a no nothing changes and the exit is the cross-fade.
-    /// On a yes the host also puts the browser window under first run's then, unseen.
+    /// On a yes the host also puts the browser window under first run's then, unseen, and an
+    /// overlay shown over it there waits under the card, unseen, coming in with the window's
+    /// content once the window takes the card's place.
     fn grows_first_run(&self) -> bool;
-    /// How far the browser window under a grown first run's window has come in, its opacity,
-    /// and the card's glass's, both 0 to 1, said on each frame of a grown exit.
-    fn reveal_first_run(&self, _window: f32, _glass: f32) {}
     /// First run's window opens on screen at once, for a host with no call that shows it.
     fn shows_first_run_at_open(&self) -> bool {
         false

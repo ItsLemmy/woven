@@ -434,32 +434,6 @@ impl Shell {
         }
     }
 
-    /// The composer's Latest tasks, at most `most`: the tasks the user talks to whose home is the
-    /// Space in front, the newest first, then those a run before left there, never another
-    /// Space's. A card's home is the browser's own record of where it was asked, and a run
-    /// before's is its profile's Space of the user's (`Agents::kept_cards`).
-    pub(super) fn latest_tasks(&self, most: usize) -> Vec<Card> {
-        let Some(here) = self.shown_space().map(|space| space.id) else {
-            return Vec::new();
-        };
-        (self.task_cards.iter())
-            .filter(|card| card.replies)
-            .chain(&self.kept_cards)
-            .filter(|card| card.home == here)
-            .take(most)
-            .cloned()
-            .collect()
-    }
-
-    /// A click on a card of Latest tasks: one a run before left comes back from the Archive with
-    /// its conversation open, as its row there brings it; any other shows its conversation.
-    pub(super) fn open_latest(&mut self, agent: SharedString, cx: &mut Context<Self>) {
-        match self.kept_cards.iter().any(|card| card.agent == agent) {
-            true => self.restore_archived_task(agent, cx),
-            false => self.show_task(agent, cx),
-        }
-    }
-
     pub fn show_task(&mut self, agent: SharedString, cx: &mut Context<Self>) {
         // A view set aside for a close's question is left for the one asked for now.
         self.forget_closing(cx);
@@ -486,7 +460,7 @@ impl Shell {
             }
             old => {
                 if let Some(old) = old {
-                    self.talk_let_go(&old.agent, &old.view, cx);
+                    self.talk_let_go(&old.view, cx);
                 }
                 // The reply's placeholder follows the appearance, as the lines do (#1659).
                 let colors = Self::form_colors(cx);
@@ -555,8 +529,6 @@ impl Shell {
                 })
             }
         };
-        // Its rail pictures its pages again, so its plate's goes.
-        self.drop_plate(&agent);
         // check.sh reads this line.
         log!("browser: task {agent} shown");
         self.talk = Some(Talk {
@@ -627,44 +599,18 @@ impl Shell {
     /// again.
     pub(super) fn talk_closed(&mut self, cx: &mut Context<Self>) {
         let Some(talk) = &self.talk else { return };
-        let (agent, view) = (talk.agent.clone(), talk.view.clone());
-        self.talk_let_go(&agent, &view, cx);
+        let view = talk.view.clone();
+        self.talk_let_go(&view, cx);
     }
 
-    /// `agent`'s conversation lets its pictures go, but for its card's page's, which its plate in
-    /// Latest tasks shows from then on.
-    fn talk_let_go(
-        &mut self,
-        agent: &SharedString,
-        view: &Entity<TalkView>,
-        cx: &mut Context<Self>,
-    ) {
-        let card = self.task_cards.iter().find(|card| card.agent == *agent);
-        let tab = card.and_then(|card| card.last_tab);
-        let (kept, stale) = view.update(cx, |view, _| {
-            let kept = tab.and_then(|tab| view.take_picture(tab));
-            (kept, view.let_go())
-        });
+    /// `agent`'s conversation lets its pictures go.
+    fn talk_let_go(&mut self, view: &Entity<TalkView>, cx: &mut Context<Self>) {
+        let stale = view.update(cx, |view, _| view.let_go());
         self.stale_pictures.extend(stale);
-        if let (Some(tab), Some(picture)) = (tab, kept) {
-            self.drop_plate(agent);
-            self.card_plates.push((agent.clone(), tab, picture));
-        }
     }
 
-    /// `agent`'s card's plate lets its picture go.
-    fn drop_plate(&mut self, agent: &SharedString) {
-        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.card_plates)
-            .into_iter()
-            .partition(|(each, ..)| each == agent);
-        self.card_plates = kept;
-        self.stale_pictures
-            .extend(gone.into_iter().map(|(.., picture)| picture.image()));
-    }
-
-    /// The plates' pictures of cards that no longer picture that page, or are gone, go; and so does
-    /// a kept card's picture, read back after a quit, that no card of `was`'s successors holds now
-    /// (Remove, Remove All, a reply), from this window's atlas if it drew it.
+    /// A kept card's picture, read back after a quit, that no card of `was`'s successors holds now
+    /// (Remove, Remove All, a reply) goes, from this window's atlas if it drew it.
     pub(super) fn keep_plates(&mut self, was: &[Card]) {
         let held = |plate: &&Plate| {
             (self.task_cards.iter()).any(|card| card.kept_picture.as_ref() == Some(*plate))
@@ -674,24 +620,6 @@ impl Shell {
             .map(|plate| plate.image.clone())
             .collect();
         self.stale_pictures.extend(gone);
-        let cards = &self.task_cards;
-        let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.card_plates)
-            .into_iter()
-            .partition(|(agent, tab, _)| {
-                (cards.iter()).any(|card| card.agent == *agent && card.last_tab == Some(*tab))
-            });
-        self.card_plates = kept;
-        self.stale_pictures
-            .extend(gone.into_iter().map(|(.., picture)| picture.image()));
-    }
-
-    /// The picture a card of Latest tasks shows on its plate, if its conversation left one, or
-    /// after a quit, its kept card's.
-    pub(super) fn plate_of(&self, card: &Card) -> Option<PagePicture> {
-        (self.card_plates.iter())
-            .find(|(agent, tab, _)| *agent == card.agent && card.last_tab == Some(*tab))
-            .map(|(.., picture)| picture.clone())
-            .or_else(|| card.kept_picture.as_ref().map(PagePicture::kept))
     }
 
     /// A picture the conversation asked for came, or the core had none: whether it was one of its
@@ -1004,12 +932,6 @@ impl TalkView {
         Some((*tab, self.keeps_asked.contains(&request)))
     }
 
-    /// `tab`'s picture, which it no longer holds.
-    fn take_picture(&mut self, tab: u64) -> Option<PagePicture> {
-        let at = self.pictures.iter().position(|(each, ..)| *each == tab)?;
-        self.pictures.remove(at).2
-    }
-
     /// Its pictures go, as it no longer shows, and are taken again when it does.
     fn let_go(&mut self) -> Vec<Arc<RenderImage>> {
         self.ilo_keys_undrawn("area");
@@ -1157,16 +1079,19 @@ impl TalkView {
         };
         let menu = menu.0.clone();
         let agent = self.agent.to_string();
-        let Some((ids, items)) =
-            crate::agents::global(cx).and_then(|agents| agents.read(cx).thread_model_menu(&agent))
-        else {
+        let Some(agents) = crate::agents::global(cx) else {
             return;
         };
+        let Some((ids, items)) = agents.read(cx).thread_model_menu(&agent) else {
+            return;
+        };
+        agents.update(cx, |agents, cx| agents.model_menu_opened(cx));
         let view = cx.entity().downgrade();
         let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
-            let action = (closed.chosen())
-                .and_then(|item| ids.get(item))
-                .map(|(id, _)| TaskAction::PickModel(id.clone()));
+            let action = (closed.chosen()).and_then(|item| match ids.get(item) {
+                Some(Some(id)) => Some(TaskAction::PickModel(id.clone())),
+                _ => None,
+            });
             let closed = |view: &mut Self, cx: &mut Context<Self>| {
                 view.menu_open = None;
                 cx.notify();
@@ -1831,6 +1756,7 @@ impl TalkView {
     fn inks(&self, look: &Look) -> choices::Inks {
         let palette = look.palette;
         choices::Inks {
+            light: palette.tone == Tone::Light,
             text: palette.text(TITLE),
             dim: palette.gray(SECONDARY),
             plate: palette.plate(BAR_CHIP),
@@ -3042,7 +2968,7 @@ impl TalkView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let sign = (self.shown.as_ref()).and_then(|shown| Knot::of(shown.stoppable, &shown.live));
-        let mark = knot::knot(SIGN_SIZE, &look.palette, gap);
+        let mark = knot::knot(SIGN_SIZE, &look.palette, sign, gap);
         let (drawn, composer) = (self.sign_drawn.clone(), self.composer_drawn.clone());
         div()
             .relative()
@@ -3201,12 +3127,7 @@ impl TalkView {
                     at: self.model_drawn.clone(),
                     click,
                 };
-                // The panel speaks a default by its own word, as it draws it; a named model whole.
-                let said = match form.row.model_word && word == crate::command_bar::DEFAULT_ROW {
-                    true => word.clone(),
-                    false => said,
-                };
-                (Some(mark), said, word, trigger)
+                (mark, said, word, trigger)
             });
         // Where the model's own word gives way, never under its first word's width.
         let model_least = match (&model, form.row.model_word) {
@@ -4975,7 +4896,7 @@ fn ilo_head(kind: &IloKind, agent: &str) -> IloHead {
         Some(name) => {
             let (mut said, quoted) = words::with_name(kind, &own, name);
             // What its sentence says after the name.
-            said.extend(words::tail(kind, agent));
+            said.extend(words::tail(kind));
             (said, Some(quoted))
         }
         None => (own, None),

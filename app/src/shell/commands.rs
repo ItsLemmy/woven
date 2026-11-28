@@ -1341,6 +1341,7 @@ pub fn bind_keys(cx: &mut App) {
     translate::bind(cx);
     boost::bind(cx);
     sidebar_keys::bind(cx);
+    super::empty::recents::bind(cx);
     super::library::keys::bind(cx);
 }
 
@@ -1629,7 +1630,7 @@ impl Shell {
             // What the browser says now, as the broom's click reads it.
             Command::SortIntoFolders => {
                 if self.browser.broom().is_some_and(super::Broom::sorts) {
-                    self.browser.start_broom(cx);
+                    self.start_broom(cx);
                 }
                 return;
             }

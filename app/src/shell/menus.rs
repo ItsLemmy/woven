@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use std::rc::Rc;
+
 use gpui::{App, Context, Hsla, Image, Pixels, Point, Rgba, SharedString, rgb};
 
 use super::{
@@ -46,6 +48,24 @@ fn sentence_case(title: &str) -> String {
 
 /// What an item of a menu does once chosen.
 pub(super) type MenuAction = Box<dyn FnOnce(&mut Shell, &mut Context<Shell>)>;
+
+/// A maker's mark: its own asset, drawn unaltered in its own ink, in a box that holds whatever
+/// clear space the asset keeps round it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MakerMark {
+    pub path: &'static str,
+    pub size: f32,
+    /// Its ink, 0xRRGGBBAA, in the light look and the dark.
+    pub light: u32,
+    pub dark: u32,
+}
+
+impl MakerMark {
+    /// Its ink in the light look or the dark.
+    pub fn ink(self, light: bool) -> gpui::Rgba {
+        gpui::rgba(if light { self.light } else { self.dark })
+    }
+}
 
 /// An item in a menu the host shows. A line between items has no title.
 #[derive(Clone)]
@@ -93,9 +113,17 @@ pub struct MenuEntry {
     pub icon: Option<&'static str>,
     /// The letter in the icon's place, for a Space with no glyph of its own.
     pub mark: Option<SharedString>,
+    /// Its maker's mark in the icon's place, as a model's row has.
+    pub maker_mark: Option<MakerMark>,
+    /// What a screen reader says for it in place of its title, where the title leans on something
+    /// only seen, as a model's row says its maker, whose mark isn't read.
+    pub spoken: Option<SharedString>,
     /// One of a run of rows that scrolls once it's longer than [menu] `scroll-rows`, as the Space
     /// button's menu's Spaces do.
     pub scrolls: bool,
+    /// One of a run of rows that a press on and a drag along the run reorders (#4440), as the
+    /// Space button's menu's Spaces do: the others make room as its middle passes theirs.
+    pub reorders: bool,
 }
 
 impl MenuEntry {
@@ -136,7 +164,10 @@ impl MenuEntry {
             stays: None,
             icon: None,
             mark: None,
+            maker_mark: None,
+            spoken: None,
             scrolls: false,
+            reorders: false,
         }
     }
 
@@ -1846,6 +1877,30 @@ impl Shell {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        // Its Spaces reorder by a drag along them (#4440): the menu tells of each move by the rows'
+        // places, which are these Spaces' as it opened, and ⌘Z in it is the window's.
+        let ids: Vec<u64> = (self.spaces.iter())
+            .filter(|space| space.agent.is_empty())
+            .map(|space| space.id)
+            .collect();
+        let shell = cx.weak_entity();
+        let moved = {
+            let shell = shell.clone();
+            Rc::new(move |item: usize, after: Option<usize>, cx: &mut App| {
+                let (Some(&space), after) = (ids.get(item), after.and_then(|at| ids.get(at)))
+                else {
+                    return;
+                };
+                let after = after.copied().unwrap_or(0);
+                shell
+                    .update(cx, |shell, cx| shell.reorder_space(space, after, cx))
+                    .ok();
+            })
+        };
+        let undo = Rc::new(move |cx: &mut App| {
+            shell.update(cx, |shell, cx| shell.undo(cx)).ok();
+        });
+        crate::menu::reorder_next(crate::menu::Reorder { moved, undo }, cx);
         self.show_menu(items, at, None, cx);
         self.space_switcher_up = self.menu_open;
         cx.notify();
@@ -1866,6 +1921,7 @@ impl Shell {
             let id = space.id;
             let mut entry = MenuEntry::named(space.name.clone(), true).checked(id == self.space);
             entry.scrolls = true;
+            entry.reorders = true;
             match SpaceIcon::parse(&space.icon).glyph_path() {
                 Some(path) => entry.icon = Some(path),
                 None => entry.mark = Some(crate::space_icon::letter(&space.name).into()),

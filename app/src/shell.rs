@@ -73,6 +73,8 @@ mod copy_tests;
 mod display_face;
 mod drag;
 mod drm_note;
+#[cfg(test)]
+mod edge_cursor_tests;
 mod edge_knot;
 #[cfg(test)]
 mod edge_knot_tests;
@@ -159,6 +161,7 @@ mod side_panel;
 mod sidebar;
 mod sidebar_backups;
 mod sidebar_keys;
+mod sidebar_piece;
 mod space_form;
 mod space_order;
 mod space_transparency;
@@ -222,7 +225,7 @@ pub use live_folders::{LiveAnswer, LiveItem, LiveList, LiveSource, PullState};
 pub use menu_bar::{MenuBar, ProfileChoice, SidebarBackup};
 use menus::MenuAction;
 pub use menus::profile_goes_with;
-pub use menus::{MenuEntry, new_profile_name, profile_kept};
+pub use menus::{MakerMark, MenuEntry, new_profile_name, profile_kept};
 pub use onboarding::first_run_waiting;
 pub use page_dialog::{DialogKind, PageDialog, PageReply, ShownPageDialog};
 pub use page_menu::{PageMenuItem, made_up as made_up_page_menu};
@@ -494,7 +497,6 @@ const COPIED_TIME: Duration = Duration::from_secs(2);
 const DELETED_TIME: Duration = Duration::from_secs(5);
 use crate::tokens::shell::FOOTER_HEIGHT;
 use crate::tokens::shell::PLUS_INSET;
-use crate::tokens::shell::SPACE_DRAGGED;
 // The Create a Space form, in Arc's places and type, without its illustration and subtitle, which
 // are Arc's art and copy. The field moves up into the subtitle's place, Arc's 35 pt under the text
 // above it. Distances to the buttons are from the window's bottom.
@@ -594,6 +596,7 @@ use crate::tokens::shell::WINDOW_BUTTON_Y;
 use crate::tokens::shell::WINDOW_BUTTON_ZOOM;
 use crate::tokens::shell::WINDOWS_BUTTON_GLYPH;
 use crate::tokens::shell::WINDOWS_BUTTON_PLATE;
+use crate::tokens::shell::WINDOWS_CLOSE_GLYPH;
 use crate::tokens::shell::WINDOWS_CLOSE_HOVERED;
 use crate::tokens::text;
 
@@ -1490,6 +1493,8 @@ pub struct Shell {
     card_press_closes: bool,
     /// Whether each Space card's field was last drawn with its plate, for its log lines.
     fields_drawn: Rc<RefCell<HashMap<u64, bool>>>,
+    /// Where each part of each Space card was last drawn at rest, for its log line.
+    card_places: library::Places,
     /// Where the Library's empty line was last laid out, for its log line.
     empty_drawn: Rc<RefCell<String>>,
     /// Where each of the Library's section buttons was last drawn, for its log line.
@@ -1587,6 +1592,9 @@ pub struct Shell {
     in_hint: bool,
     /// While the hint shows, what takes it away at the first key.
     hint_keys: Option<gpui::Subscription>,
+    /// When the window took the place of first run's grown card, while its content comes in
+    /// (`content_shown`).
+    content_since: Option<Instant>,
     /// The press under way was on a target that opens the command bar while it was open, so the
     /// click that follows only closes it.
     press_closed_bar: bool,
@@ -1608,8 +1616,12 @@ pub struct Shell {
     /// to their places after the Spaces' order changed, and where the one let go was along its
     /// row, which glides from there.
     space_drag: Option<space_order::SpaceDrag>,
-    space_slides: space_order::SpaceSlides,
-    space_landing: Option<(u64, f32)>,
+    space_sent: crate::sortable::Sent<u64>,
+    /// The card drawn over the others: the one dragged, and while it settles.
+    space_lifted: Option<u64>,
+    /// Where a Space card's handle was last pressed, across the window: a drag that starts with its
+    /// first move holds the card where it was pressed, not where that move is.
+    space_press: Option<f32>,
     /// Escape put a dragged tab back, and the frame that shows it all put back isn't drawn yet.
     putting_back: bool,
     swipe: Option<Swipe>,
@@ -1823,10 +1835,6 @@ pub struct Shell {
     /// The picture of the page another window shows, in place of it, and the pictures to let go of.
     picture: Option<picture::Picture>,
     stale_pictures: Vec<Arc<gpui::RenderImage>>,
-    /// The picture each card of Latest tasks shows on its plate, by its task and the page: that
-    /// page's tile's as its conversation's rail left it, in memory only, till the conversation
-    /// shows again or the card no longer pictures that page (`keep_plate`).
-    card_plates: Vec<(SharedString, u64, PagePicture)>,
     /// Each profile's extensions.
     extensions: HashMap<u64, Vec<Extension>>,
     /// Each profile's sidebar backups, as the core last listed them (`set_sidebar_backups`).
@@ -2209,6 +2217,7 @@ impl Shell {
             brush_frames: Rc::default(),
             card_press_closes: false,
             fields_drawn: Rc::default(),
+            card_places: Rc::default(),
             empty_drawn: Rc::default(),
             buttons_drawn: Rc::default(),
             top_edge: Default::default(),
@@ -2254,6 +2263,7 @@ impl Shell {
             importing: None,
             in_hint: false,
             hint_keys: None,
+            content_since: None,
             press_closed_bar: false,
             bar_follows: false,
             edit_url_waits: None,
@@ -2262,8 +2272,9 @@ impl Shell {
             window_drag: None,
             dragged: false,
             space_drag: None,
-            space_slides: HashMap::new(),
-            space_landing: None,
+            space_sent: Default::default(),
+            space_lifted: None,
+            space_press: None,
             putting_back: false,
             swipe: None,
             settle: None,
@@ -2363,7 +2374,6 @@ impl Shell {
             flight: None,
             picture: None,
             stale_pictures: Vec::new(),
-            card_plates: Vec::new(),
             extensions: HashMap::new(),
             sidebar_backups: HashMap::new(),
             menus: MenuBar::default(),
@@ -3405,6 +3415,13 @@ impl Shell {
             if entry.folders.icons.get(folder) != Some(icon) {
                 // check.sh waits for this line.
                 log!("browser: iconed folder {folder} {icon}");
+            }
+        }
+        // A folder without an icon isn't in `icons`, so one taken away is said as none.
+        for folder in entry.folders.icons.keys() {
+            if folders.folders.contains_key(folder) && !folders.icons.contains_key(folder) {
+                // check.sh waits for this line.
+                log!("browser: iconed folder {folder} none");
             }
         }
         let dotted = |space: &Space| {
@@ -4548,7 +4565,7 @@ impl Shell {
         let reveal = self.sidebar_hidden
             && !self.page_fullscreen
             && self.little.is_none()
-            && self.from_side(x) < EDGE_STRIP;
+            && self.at_edge(x);
         let band = cfg!(target_os = "linux")
             && !self.maximized
             && !self.full_screen
@@ -4942,7 +4959,7 @@ impl Render for Shell {
         self.step_drag_shape(window, cx);
         self.step_held_row(window);
         self.step_held_nav(window, cx);
-        self.step_space_slides(window);
+        self.step_space_slides(window, cx);
         self.step_space_button(window);
         self.step_form_going(cx);
         // The window that draws the list measures it: with the sidebar hidden that's the reveal's,
@@ -5090,7 +5107,15 @@ impl Render for Shell {
             .then(|| self.window_buttons(self.viewport.width, cx));
         let normal = self.task_area.is_none();
         let task_area = self.task_area_element(cx);
-        let empty_card = self.empty_card(cx);
+        let empty_card = self.empty_card(window, cx);
+        let shown = self.content_shown();
+        // Drawn each frame while it comes in, and then never again.
+        if self.content_since.is_some() {
+            match shown < 1. {
+                true => window.request_animation_frame(),
+                false => self.content_since = None,
+            }
+        }
         self.breath.arm(cx);
         div()
             .id("shell")
@@ -5158,39 +5183,46 @@ impl Render for Shell {
                     }
                 }),
             )
-            .child(self.window_background())
-            .child(self.leave_listener(cx))
-            .child(self.ui_press_listener(cx))
-            // The page views go over the cards, as native views. A task the page area shows takes
-            // the card's place, the Space's page pushed out of the window (task_area.rs).
-            .when(normal, |shell| {
-                shell
-                    .children(self.cards())
-                    .children(self.little_bar(cx))
-                    .children(
-                        self.little
-                            .is_some()
-                            .then(|| self.question_card(cx))
-                            .flatten(),
-                    )
-                    .children(self.picture_element(cx))
-                    .children(empty_card)
-                    .children(self.crash_cards(self.page_frame(self.viewport).0, cx))
-                    .children(self.pane_gaps(cx))
-                    .children(self.pane_handles(cx))
-            })
-            .children(task_area)
-            .children(self.side_panel(cx))
-            .children(under)
-            .children(sidebar)
-            .children(over)
-            .children(edge)
-            .children(own_buttons)
-            .child(self.scroll_listener(true, cx))
-            .child(self.navigate_listener(cx))
-            .children(self.reveal_edge(cx))
-            .children(self.resize_bands(cx))
-            .children(self.task_announcer())
+            // All it draws over its tint, which comes in after first run's grown card.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when(shown < 1., |content| content.opacity(shown))
+                    .child(self.window_background())
+                    .child(self.leave_listener(cx))
+                    .child(self.ui_press_listener(cx))
+                    // The page views go over the cards, as native views. A task the page area shows takes
+                    // the card's place, the Space's page pushed out of the window (task_area.rs).
+                    .when(normal, |shell| {
+                        shell
+                            .children(self.cards())
+                            .children(self.little_bar(cx))
+                            .children(
+                                self.little
+                                    .is_some()
+                                    .then(|| self.question_card(cx))
+                                    .flatten(),
+                            )
+                            .children(self.picture_element(cx))
+                            .children(empty_card)
+                            .children(self.crash_cards(self.page_frame(self.viewport).0, cx))
+                            .children(self.pane_gaps(cx))
+                            .children(self.pane_handles(cx))
+                    })
+                    .children(task_area)
+                    .children(self.side_panel(cx))
+                    .children(under)
+                    .children(sidebar)
+                    .children(over)
+                    .children(edge)
+                    .children(own_buttons)
+                    .child(self.scroll_listener(true, cx))
+                    .child(self.navigate_listener(cx))
+                    .children(self.reveal_edge(cx))
+                    .children(self.resize_bands(cx))
+                    .children(self.task_announcer()),
+            )
     }
 }
 
@@ -5746,7 +5778,7 @@ impl Shell {
         self.step_drag_shape(window, cx);
         self.step_held_row(window);
         self.step_held_nav(window, cx);
-        self.step_space_slides(window);
+        self.step_space_slides(window, cx);
         self.step_space_button(window);
         self.step_form_going(cx);
         self.step_scroll_edge(window, cx);
@@ -5802,24 +5834,15 @@ impl Shell {
                     .w(px(self.width()))
                     .rounded(px(REVEAL_RADIUS))
                     .border(px(HAIRLINE))
-                    .border_color(gpui::black().opacity(REVEAL_BORDER))
+                    .border_color(rgba(REVEAL_BORDER))
                     .shadow(vec![BoxShadow {
-                        color: gpui::white().opacity(crate::tokens::shell::REVEAL_RIM),
+                        color: rgba(crate::tokens::shell::REVEAL_RIM).into(),
                         offset: point(px(0.), px(0.)),
                         blur_radius: px(0.),
                         spread_radius: px(crate::tokens::shell::REVEAL_RIM_WIDTH),
                         inset: true,
                     }])
-                    .bg(self.palette.underlay)
-                    .children(self.paged_weights().into_iter().map(|(space, weight)| {
-                        self.foot_glow(
-                            space,
-                            self.width(),
-                            f32::from(window.viewport_size().height) - 2. * REVEAL_INSET,
-                            REVEAL_RADIUS,
-                        )
-                        .opacity(weight)
-                    }))
+                    .bg(self.window_fill())
                     .child(self.window_buttons(px(self.width()), cx))
                     .child(self.sidebar(cx).left_0())
                     .children(edge)
@@ -5968,7 +5991,9 @@ impl Shell {
                             .size(px(WINDOWS_BUTTON_GLYPH))
                             .text_color(ink)
                             .when(close, |svg| {
-                                svg.group_hover(glyph, |style| style.text_color(gpui::white()))
+                                svg.group_hover(glyph, |style| {
+                                    style.text_color(rgb(WINDOWS_CLOSE_GLYPH))
+                                })
                             }),
                     )
             }))
@@ -6053,7 +6078,7 @@ fn settle_progress(start: Instant) -> Option<f32> {
 }
 
 /// How far the list's motion is `t` seconds in, or None once it's done.
-fn row_spring(t: f32) -> Option<f32> {
+pub(crate) fn row_spring(t: f32) -> Option<f32> {
     spring(t, ROW_RESPONSE, ROW_DAMPING)
 }
 
