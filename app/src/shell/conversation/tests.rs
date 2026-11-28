@@ -4437,22 +4437,17 @@ fn a_still_step_under_way_holds_at_the_titles_ink() {
     }
 }
 
-/// The user's message wraps inside the panel's column beside a page, never wider than it, so none
-/// of it leaves the panel; the stage's measure wouldn't fit there.
+/// The user's message wraps inside the panel's column beside a page, a share of it, so none of it
+/// leaves the panel, in the panel's smaller type.
 #[test]
 fn a_users_message_in_the_panel_fits_its_column() {
-    use crate::tokens::shell::conversation::panel::BODY_X;
-    use crate::tokens::shell::task_area::BESIDE;
-    let column = BESIDE - 2. * BODY_X;
     let (panel, stage) = (super::Bubble::of(true), super::Bubble::of(false));
-    assert!(
-        panel.most <= column,
-        "{panel:?} is wider than the panel's {column}"
-    );
-    assert!(
-        stage.most > column,
-        "the stage's {stage:?} would fit the panel"
-    );
+    for bubble in [panel, stage] {
+        assert!(
+            0. < bubble.share && bubble.share <= 1.,
+            "{bubble:?} isn't a share of its column"
+        );
+    }
     assert!(panel.text < stage.text && panel.line < stage.line);
 }
 
@@ -6051,6 +6046,64 @@ fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut Te
         sign_drawn(&view, cx),
         None,
         "an ended thread draws the sign"
+    );
+}
+
+/// The user's message is as wide as its words, up to 0.8 of the column, at the column's right, in
+/// a wide window's 832 pt column and in a narrow one's (#4463).
+#[gpui::test]
+fn the_users_message_takes_its_share_of_the_column(cx: &mut TestAppContext) {
+    use crate::tokens::shell::conversation::{BUBBLE_SHARE, COLUMN};
+    let (shell, _, cx) = shown(cx);
+    let mut talk = conversation(1);
+    talk.asked = "A smart-casual winter outfit for dinner in Lisbon: a coat that isn't too heavy, \
+        trousers that aren't jeans, shoes I can walk in on cobbles, and a knit to go under the coat \
+        on a cold evening by the river."
+        .into();
+    talk.lines.push(Line::You("Menswear".into()));
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let drawn = |wide: f32, cx: &mut VisualTestContext| {
+        cx.simulate_resize(gpui::size(px(wide), px(900.)));
+        for _ in 0..2 {
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        view.read_with(cx, |view, _| view.plates_drawn.borrow().clone())
+    };
+    let asked = gpui::ElementId::from("conversation-asked");
+    let short: gpui::ElementId = ("conversation-you", 1usize).into();
+    let (mut columns, mut shorts) = (Vec::new(), Vec::new());
+    for wide in [2400., 640.] {
+        let plates = drawn(wide, cx);
+        let (row, plate) = plates[&asked];
+        columns.push(f32::from(row.size.width));
+        assert!(
+            (f32::from(plate.size.width) - BUBBLE_SHARE * f32::from(row.size.width)).abs() < 1.,
+            "at {wide}: {plate:?} in {row:?}"
+        );
+        assert_eq!(
+            plate.right(),
+            row.right(),
+            "at {wide}: not at the column's right"
+        );
+        let long = plate.size.width;
+        let (row, plate) = plates[&short];
+        assert!(
+            plate.size.width < long,
+            "at {wide}: a short message's plate is as wide as a long one's: {plate:?}"
+        );
+        assert_eq!(plate.right(), row.right());
+        shorts.push(plate.size.width);
+    }
+    assert_eq!(
+        shorts[0], shorts[1],
+        "a short message's plate is as wide as its words"
+    );
+    assert_eq!(columns[0], COLUMN, "the wide window's column");
+    assert!(
+        columns[1] < COLUMN,
+        "the narrow window's column: {columns:?}"
     );
 }
 
