@@ -270,7 +270,8 @@ impl Clients for System {
         heard: futures::channel::mpsc::UnboundedSender<super::sign_in::Heard>,
     ) -> std::io::Result<Box<dyn super::sign_in::Session>> {
         let program = (found.program.as_deref()).ok_or(std::io::ErrorKind::NotFound)?;
-        super::sign_in::start(cli, program, found.path.as_deref(), heard)
+        let runs = super::wall::runs(cli, super::wall::available());
+        super::sign_in::start(cli, program, found.path.as_deref(), runs, heard)
     }
 
     fn start_install(

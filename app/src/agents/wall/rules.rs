@@ -63,7 +63,7 @@ const BASE: &str = include_str!("base.sb");
 /// What the assistant writes in its home to keep its sign-in: Codex replaces `auth.json` by a
 /// rename from a `.auth-` file beside it and takes the two locks; Claude Code keeps its sign-in in
 /// the Keychain and falls back to the one file. A refused sign-in save signs the user out.
-pub(super) fn sign_in(cli: Cli) -> &'static [&'static str] {
+pub(crate) fn sign_in(cli: Cli) -> &'static [&'static str] {
     match cli {
         Cli::Codex => &["auth.json", "auth.lock", "auth.json.lock"],
         Cli::Claude => &[".credentials.json"],
@@ -257,6 +257,15 @@ const TRUST: &str = "\
 (global-name \"com.apple.SystemConfiguration.configd\"))
 ";
 
+/// What a sign-in's box adds to the network, and nothing else does: a server of the program's own
+/// on this computer's own addresses, at the port it picks, which the browser's page of its sign-in
+/// comes back to with the code. Nothing outside the computer reaches it, and it reaches nothing
+/// more than any box does (#4497).
+const SIGN_IN_SERVER: &str = "\
+(allow network-bind (local ip \"localhost:*\"))
+(allow network-inbound (local ip \"localhost:*\"))
+";
+
 /// The ioctl that types into a terminal's input, `TIOCSTI` on the Mac.
 const TIOCSTI: u64 = 0x8001_7472;
 
@@ -285,6 +294,9 @@ pub struct Shape {
     pub ancestors: usize,
     /// Whether an app's Developer folder is read, as the Command Line Tools' folder is.
     pub developer: bool,
+    /// Whether it's a sign-in's box, whose program takes its sign-in's code back on a server of
+    /// its own at a port of its own pick on this computer (#4497).
+    pub sign_in: bool,
 }
 
 /// The whole text of a boxed run's rules.
@@ -334,6 +346,9 @@ pub fn text(shape: &Shape) -> String {
          (allow network-outbound (remote unix-socket (subpath (param \"{TMP}\"))))\n",
         shape.port
     ));
+    if shape.sign_in {
+        text.push_str(SIGN_IN_SERVER);
+    }
     text.push_str(TRUST);
     text.push_str(&hardening());
     text.push_str(PROCESSES);
@@ -408,8 +423,9 @@ pub struct Paths<'a> {
 /// Why rules weren't made for paths this deep, a sentence that names none of them.
 pub const TOO_DEEP: &str = "the task's folders are too deep for the launcher's parameters";
 
-/// The rules for a boxed run: its text and every parameter it names, each resolved.
-pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark) -> io::Result<Rules> {
+/// The rules for a boxed run, or with `sign_in` a sign-in's box: its text and every parameter it
+/// names, each resolved.
+pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark, sign_in: bool) -> io::Result<Rules> {
     let mut named = Vec::new();
     named.extend([
         (TASK_DIR, paths.task_dir.to_path_buf()),
@@ -474,6 +490,7 @@ pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark) -> io::Result<Rule
         port,
         ancestors: ups.len(),
         developer: params.iter().any(|(key, _)| *key == DEVELOPER),
+        sign_in,
     };
     params.extend(UP.iter().copied().zip(ups));
     Ok(Rules {

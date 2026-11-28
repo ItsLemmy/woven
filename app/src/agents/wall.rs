@@ -170,6 +170,8 @@ pub struct WallFor<'a> {
     /// its home named for the run's folder and Codex in its home's `sessions`: the one place in
     /// its home it may write but its sign-in.
     pub keeps: bool,
+    /// Whether it's a sign-in's box (`for_sign_in`).
+    pub sign_in: bool,
 }
 
 /// Where `cli` keeps its own files for a run: its home, and for Claude Code its `.claude.json`,
@@ -339,6 +341,37 @@ pub fn without_tools(cli: Cli, program: &Path, folder: &Path) -> Result<Wall, Wa
         cli_home: &cli_home,
         claude_config: claude_config.as_deref(),
         keeps: false,
+        sign_in: false,
+    })
+}
+
+/// What a sign-in's box keeps of its start's environment beside a run's names: the program that
+/// opens the sign-in's page, which `sign_in.rs` names, so the page comes to the browser and not to
+/// anything the box would have to reach (#4497).
+pub const OPENER: &str = "BROWSER";
+
+/// The box for `cli`'s own sign-in (#4497): a box with none of ilo's tools, in `folder` as
+/// `without_tools` has it, that keeps nothing and goes with the folder, whose program may also
+/// take a connection on this computer's own addresses, its sign-in's server (rules.rs), and keeps
+/// the opener it's given. It writes its sign-in in its home, as a run's box lets it, and nothing
+/// else there.
+pub fn for_sign_in(cli: Cli, program: &Path, folder: &Path) -> Result<Wall, WallRefused> {
+    let (cli_home, claude_config) = cli_home(cli);
+    let none = folder.join(NO_TOOLS);
+    put_up(&WallFor {
+        cli,
+        task_dir: folder,
+        config: &none,
+        program,
+        data: folder,
+        home: &super::clients::home(),
+        socket: &none,
+        bridge: None,
+        places: folder,
+        cli_home: &cli_home,
+        claude_config: claude_config.as_deref(),
+        keeps: false,
+        sign_in: true,
     })
 }
 
@@ -422,13 +455,22 @@ fn build(task: &WallFor) -> Result<Wall, WallRefused> {
             project: project.as_deref(),
             developer: developer.as_deref(),
         };
-        let rules = rules::rules(task.cli, listener.port(), &paths, place.mark()).map_err(
-            |why| match why.to_string() == rules::TOO_DEEP {
-                true => failed(rules::TOO_DEEP),
-                false => failed(NOT_RESOLVED),
-            },
-        )?;
-        let wall = Wall::inside(&rules, &super::runner::kept(task.cli))?.starting(program.clone());
+        let rules = rules::rules(
+            task.cli,
+            listener.port(),
+            &paths,
+            place.mark(),
+            task.sign_in,
+        )
+        .map_err(|why| match why.to_string() == rules::TOO_DEEP {
+            true => failed(rules::TOO_DEEP),
+            false => failed(NOT_RESOLVED),
+        })?;
+        let mut kept = super::runner::kept(task.cli);
+        if task.sign_in {
+            kept.push(OPENER);
+        }
+        let wall = Wall::inside(&rules, &kept)?.starting(program.clone());
         Ok((wall, listener))
     })();
     match walled {

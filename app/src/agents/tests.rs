@@ -795,6 +795,8 @@ struct Configs {
     sign_out_answers: Mutex<Option<Result<(), Option<String>>>>,
     /// Whether the next sign-in can't start.
     sign_in_fails: Mutex<bool>,
+    /// Whether Claude's sign-in is in its box, its page opening here (#4497).
+    sign_ins_boxed: Mutex<bool>,
     /// Each install started, as a stand-in the test ends; the CLIs whose install was cancelled;
     /// and whether the next can't start. No installer runs.
     installs: Mutex<Vec<(crate::agents::runner::Cli, InstallEnded)>>,
@@ -816,11 +818,17 @@ type SignInHeard = futures::channel::mpsc::UnboundedSender<crate::agents::sign_i
 /// A sign-in in the tests: a cancel is recorded, and ends it as a CLI's does.
 struct StandInSignIn {
     cli: crate::agents::runner::Cli,
+    /// Whether its page opens here: Codex's, and Claude's where `Configs::sign_ins_boxed` says.
+    here: bool,
     heard: SignInHeard,
     cancelled: Arc<Mutex<Vec<crate::agents::runner::Cli>>>,
 }
 
 impl crate::agents::sign_in::Session for StandInSignIn {
+    fn opens_here(&self) -> bool {
+        self.here
+    }
+
     fn cancel(&mut self) {
         use crate::agents::sign_in::{Ended, Heard};
         self.cancelled.lock().unwrap().push(self.cli);
@@ -956,8 +964,10 @@ impl Clients for Configs {
         }
         self.sign_ins.lock().unwrap().push((cli, heard.clone()));
         let cancelled = self.sign_ins_cancelled.clone();
+        let boxed = *self.sign_ins_boxed.lock().unwrap();
         Ok(Box::new(StandInSignIn {
             cli,
+            here: cli == crate::agents::runner::Cli::Codex || boxed,
             heard,
             cancelled,
         }))
