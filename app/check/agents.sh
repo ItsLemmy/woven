@@ -952,13 +952,13 @@ for line in sys.stdin:
     message = json.loads(line)
     method, id = message.get("method"), message.get("id")
     if method == "initialize":
-        say({"id": id, "result": {}})
+        say({"id": id, "result": {"userAgent": "codex_cli/0.172.0 (check)"}})
     elif method == "account/read":
         say({"id": id, "result": {"account": {"type": "chatgpt", "planType": "plus"}, "requiresOpenaiAuth": True}})
     elif method == "model/list":
         say({"id": id, "result": {"data": [{"id": "check-mac", "displayName": "Check mac"}, {"id": "check-more", "displayName": "Check more"}]}})
     elif method == "thread/start":
-        say({"id": id, "result": {"thread": {"id": "check-thread"}}})
+        say({"id": id, "result": {"thread": {"id": "check-thread"}, "activePermissionProfile": {"id": message["params"].get("permissions")}}})
     elif method == "turn/start":
         say({"id": id, "result": {"turn": {"id": "check-turn"}}})
         say({"method": "item/completed", "params": {"item": {"type": "agentMessage", "text": "Done, from the Mac stand-in."}}})
@@ -1097,6 +1097,18 @@ PY
     send click $press
     expect '^browser: menu window hidden$' "a press at $press left the thread's model menu's window up" "$opened"
     menu_window_gone "a press at $press closed the thread's model menu"
+  done
+  # The window pushed toward the display's bottom and right edges, where the menu has to give way
+  # to the screen's, as a window on the owner's lower display had it.
+  send place 700 500 1280 800
+  for press in "$page_point" "100 500"; do
+    set -- $(grep '^browser: trigger conversation-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+    send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+    expect '^browser: menu window at ' "a click on the thread's model chip near the screen's edge didn't open its menu"
+    opened=$step
+    send click $press
+    expect '^browser: menu window hidden$' "a press at $press left the menu near the screen's edge up" "$opened"
+    menu_window_gone "a press at $press closed the thread's model menu near the screen's edge"
   done
   quit
   rm -f "$agents_file"
