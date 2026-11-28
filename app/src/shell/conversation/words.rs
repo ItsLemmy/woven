@@ -13,8 +13,6 @@ use crate::product::PRODUCT;
 
 /// The product's name, before each of its lines' words.
 pub const MARK: &str = PRODUCT;
-/// The live line's button, and a Stopped line's first.
-pub const TAKE_OVER: &str = "Take Over";
 pub const STOP: &str = "Stop";
 
 /// The assistant's own words as a screen reader is told them, the first line of its answer: the
@@ -103,25 +101,6 @@ pub fn fold(took: Option<u64>, so_far: u64) -> (String, String) {
     match took {
         Some(took) => (format!("Woven in {}", duration(took)), String::new()),
         None => ("Weaving".to_string(), duration(so_far)),
-    }
-}
-
-/// The live line's button while the user has the task's page.
-pub const HAND_BACK: &str = "Hand Back";
-
-/// The live line's words in a state other than working, one entry each, or None for no line:
-/// waiting at a refused or a handed step, ilo's line with its own buttons is the last over the
-/// field (the lead, 20:22Z).
-pub fn live(live: &Live) -> Option<String> {
-    match live {
-        Live::Working => None,
-        Live::Refused | Live::Handed => None,
-        Live::Yours { site: None, .. } => Some(crate::agents::task::DRIVING.into()),
-        Live::Yours {
-            site: Some(site), ..
-        } => Some(format!("You're driving {site}")),
-        // The question's own line says it, with its answers.
-        Live::Asked => None,
     }
 }
 
@@ -350,11 +329,10 @@ pub fn count(count: u32) -> Option<String> {
 /// A button's words.
 pub fn button(button: IloButton) -> &'static str {
     match button {
-        IloButton::TakeOver => TAKE_OVER,
         IloButton::Raise(Tier::Look) => "Look only",
         IloButton::Raise(Tier::Work) => "Give Work on pages",
         IloButton::Raise(Tier::Full) => "Give Full access",
-        IloButton::HandBack | IloButton::PagesBack => "Hand Back",
+        IloButton::PagesBack => "Hand Back",
         IloButton::ShowPage => "Show Page",
         IloButton::NotNow => "Not Now",
         IloButton::StartAgain => "Start Again",

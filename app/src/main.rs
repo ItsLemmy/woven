@@ -1169,7 +1169,8 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         tab_press_before_page: Some(tab_press_before_page),
         tab_press_moved: Some(tab_press_moved),
         tab_press_released: Some(tab_press_released),
-        tab_page_pressed: Some(tab_page_pressed),
+        // A press in a thread's page is using it, not taking it (#4462).
+        tab_page_pressed: None,
         tab_boost_zapped: Some(tab_boost_zapped),
         tab_boost_zap_ended: Some(tab_boost_zap_ended),
         tab_arrange_state: Some(boosts_host::tab_arrange_state),

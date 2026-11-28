@@ -4725,31 +4725,10 @@ impl Settings {
     }
 
     /// The sites where the user answered the agent for good, each with Revoke, and Revoke All
-    /// for several, then the tabs of its Space the user doesn't hold, with Take Back All; None
-    /// for none.
+    /// for several; None for none.
     fn grants(&self, agents: &Entity<Agents>, client: Client, cx: &App) -> Option<gpui::Div> {
-        let look = &self.look;
-        let mut rows = self.answers(agents, client.id(), cx);
-        let tabs = agents.read(cx).tabs_to_take(client.id(), cx).len();
-        if tabs > 0 {
-            let agents = agents.clone();
-            let take = self
-                .button(("take-back-agent-tabs", client as usize), "Take Back All")
-                .on_click(move |_, _, cx| {
-                    agents.update(cx, |agents, cx| agents.take_back_all(client.id(), cx))
-                });
-            let open = match tabs {
-                1 => "1 tab it may act in".into(),
-                _ => format!("{tabs} tabs it may act in"),
-            };
-            rows.push(line_row(
-                look,
-                "Its tabs",
-                Some(open.into()),
-                vec![take.into_any_element()],
-            ));
-        }
-        (!rows.is_empty()).then(|| group(look, rows))
+        let rows = self.answers(agents, client.id(), cx);
+        (!rows.is_empty()).then(|| group(&self.look, rows))
     }
 
     /// The sites where the user answered for good, by `key`, the answers' keeper: a connected

@@ -31,7 +31,6 @@ use gpui::{
     div, point, prelude::*, px,
 };
 
-use super::agent_bar;
 use super::page_ends::StripStop;
 use super::{
     Curve as RowCurve, Edit, FAVICON_X, HOVERED, PLATE_HEIGHT, PLATE_INSET, PLATE_RADIUS,
@@ -132,8 +131,6 @@ pub(super) enum PageWord {
     Done,
     /// Its task waits for the user here: the page it handed them.
     NeedsYou,
-    /// The user took it over: the bar's title on that page.
-    Driving,
     /// Its task waits at a refused step or broke off, or the user holds it for a task that went
     /// on.
     Paused,
@@ -148,7 +145,6 @@ impl PageWord {
             // A page of a thread at rest says nothing of it (#4412).
             PageWord::Done => "",
             PageWord::NeedsYou => NEEDS_YOU,
-            PageWord::Driving => agent_bar::DRIVING,
             PageWord::Paused => crate::agents::task::PAUSED,
             PageWord::Stopped => "Stopped",
         }
@@ -930,19 +926,17 @@ impl Shell {
         }
     }
 
-    /// What `tab` is to `card`'s task now: its word, of the six a task's page has, and whether
+    /// What `tab` is to `card`'s task now: its word, of the five a task's page has, and whether
     /// it has the outline. A tile in the rail and the card read this one answer, so a page's word
     /// and its outline never disagree. While the task works, each of its pages says Working and the
     /// outline alone marks the one it's in; Done is a page's word only once the task is done, as a
     /// page it left may be come back to. At a handoff the outline is on the page that needs the
-    /// user. A page the user took over is theirs, one it handed them and went on from is Paused, as
-    /// is one where it waits at a refused step or broke off; every page of a task the user stopped
-    /// says Stopped. A stopped or done task has no outline.
+    /// user. One it handed them and went on from is Paused, as is one where it waits at a refused
+    /// step or broke off; every page of a task the user stopped says Stopped. A stopped or done
+    /// task has no outline.
     pub(super) fn page_mark(&self, card: &Card, tab: u64) -> PageMark {
         let mark = |word, outline| PageMark { word, outline };
         match self.held_why(tab) {
-            // What the task asked of them there: a page they took over has none.
-            Some(asked) if asked.is_empty() => return mark(PageWord::Driving, false),
             Some(_) if card.word == Word::NeedsYou => return mark(PageWord::NeedsYou, true),
             Some(_) => return mark(PageWord::Paused, false),
             None => {}

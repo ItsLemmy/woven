@@ -156,7 +156,7 @@ fn an_upload_hands_the_tab_to_the_user_naming_the_field(cx: &mut TestAppContext)
 #[gpui::test]
 fn hand_back_answers_the_upload_naming_no_file(cx: &mut TestAppContext) {
     let (agents, browser, answer) = resume(cx);
-    agents.update(cx, |agents, cx| agents.hand_back(20, cx));
+    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
     let back = answer.recv().unwrap();
     assert!(!back.error, "{back:?}");
     assert!(back.text.contains("handed tab 20 back"), "{}", back.text);
