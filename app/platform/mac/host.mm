@@ -1958,17 +1958,54 @@ static void ToActiveSpaceOnceShown(NSWindow* window) {
 // to that desktop. A window joins another's full-screen desktop only as its auxiliary, as
 // Chromium's SetCanAppearInExistingFullscreenSpaces makes one, which can't go full screen itself;
 // without it, bringing one back over full screen took the user to the desktop it was left on.
+//
+// A browser window that has just entered full screen isn't on the active Space until macOS has
+// finished sliding to it, which is after AppKit's "did enter full screen", so a ⌥⌘N right then
+// found none on the active Space and the window went to the desktop it was left on, taking the
+// user there (#4513). The window is an auxiliary for any full-screen browser window, which costs
+// it nothing on an ordinary desktop, and the line check.sh reads waits for the Space to change,
+// or a second, whichever is first.
 static void ToShownDesktop(Browser* browser, NSWindow* window) {
+  NSWindow* full_screen = nil;
   for (auto& each : g_browsers) {
-    if (each.get() != browser && each->window.onActiveSpace &&
-        (each->window.styleMask & NSWindowStyleMaskFullScreen)) {
-      window.collectionBehavior =
-          (window.collectionBehavior & ~(NSWindowCollectionBehaviorPrimary |
-                                         NSWindowCollectionBehaviorFullScreenPrimary)) |
-          NSWindowCollectionBehaviorFullScreenAuxiliary;
+    if (each.get() != browser && (each->window.styleMask & NSWindowStyleMaskFullScreen)) {
+      full_screen = each->window;
+      if (full_screen.onActiveSpace) {
+        break;
+      }
+    }
+  }
+  if (full_screen) {
+    window.collectionBehavior =
+        (window.collectionBehavior & ~(NSWindowCollectionBehaviorPrimary |
+                                       NSWindowCollectionBehaviorFullScreenPrimary)) |
+        NSWindowCollectionBehaviorFullScreenAuxiliary;
+    if (full_screen.onActiveSpace) {
       // check.sh reads this line.
       fprintf(stderr, "browser: little window over full screen\n");
-      break;
+    } else {
+      __block bool said = false;
+      __weak NSWindow* weak = full_screen;
+      void (^say)(void) = ^{
+        if (!said && weak.onActiveSpace) {
+          said = true;
+          fprintf(stderr, "browser: little window over full screen\n");
+        }
+      };
+      NSNotificationCenter* center = NSWorkspace.sharedWorkspace.notificationCenter;
+      __block id watch = nil;
+      watch = [center addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
+                                  object:nil
+                                   queue:NSOperationQueue.mainQueue
+                              usingBlock:^(NSNotification*) {
+                                say();
+                                if (said) {
+                                  [center removeObserver:watch];
+                                }
+                              }];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        [center removeObserver:watch];
+      });
     }
   }
   ToActiveSpaceOnceShown(window);
