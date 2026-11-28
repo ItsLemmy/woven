@@ -2,6 +2,11 @@
 //! "jsonrpc" member. initialize, then a thread started with the lockdown as its config, then a turn
 //! for each of the user's messages. Every approval it asks for is declined, as it has nothing it
 //! may run.
+//!
+//! Every start of Codex ilo makes, a task's or its sign-in's or its models', runs in a home of
+//! ilo's own (`home`). A kept task's thread is Codex's to keep there, as it keeps one started in a
+//! terminal, filed by the task's own folder; a reply's run finds it by that folder and goes on
+//! with it (#4507).
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -17,6 +22,34 @@ const INITIALIZE: u64 = 1;
 const THREAD: u64 = 2;
 /// The search for a kept thread by its task's folder, which a reply's run goes on with.
 const LIST: u64 = 3;
+
+/// The variable Codex finds its home by.
+pub const HOME_VAR: &str = "CODEX_HOME";
+
+/// Codex's home for every start of ilo's: a folder of the profile's beside its kept tasks, never
+/// the user's own, so no thread of ilo's shows in their history in a terminal and nothing they set
+/// for Codex there reaches a task. Codex signs in there of its own and keeps its threads there;
+/// ilo reads nothing in it.
+pub fn home() -> PathBuf {
+    // A test never makes a folder in the profile of the build that runs it.
+    #[cfg(test)]
+    return std::env::temp_dir().join(format!("ilo-codex-home-{}", std::process::id()));
+    #[cfg(not(test))]
+    PathBuf::from(crate::profile_dir())
+        .join("Agents")
+        .join("Codex")
+}
+
+/// `home`, made if it isn't there yet, the user's alone, as Codex starts in no home that's missing.
+pub fn made_home() -> std::io::Result<PathBuf> {
+    let home = home();
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder.create(&home)?;
+    Ok(home)
+}
 /// Turns' requests count up from here.
 const TURNS: u64 = 100;
 /// A message steered into the turn under way.
@@ -60,12 +93,23 @@ struct Inner {
     /// A message steered into the turn under way that Codex hasn't taken yet, which becomes a
     /// turn of its own if the turn ended first.
     steering: Option<String>,
+    /// Whether Codex keeps the thread, and whether this run goes on with the one it kept.
+    kept: bool,
+    resuming: bool,
 }
 
 impl State {
     /// The state of a run that keeps what `keep` says.
-    pub fn kept(_keep: &super::kept::Keep) -> State {
-        State::default()
+    pub fn kept(keep: &super::kept::Keep) -> State {
+        use super::kept::Keep;
+        let inner = Inner {
+            kept: !matches!(keep, Keep::Nothing),
+            resuming: matches!(keep, Keep::Resume(_)),
+            ..Inner::default()
+        };
+        State {
+            inner: Mutex::new(inner),
+        }
     }
 
     /// The profile's name its thread was asked to start under, for a test to answer with.
@@ -230,7 +274,7 @@ pub fn read(
                 .unwrap_or_default();
             inner.starting = false;
             return vec![match id {
-                INITIALIZE | THREAD => Out::Gone(text.to_string()),
+                INITIALIZE | THREAD | LIST => Out::Gone(text.to_string()),
                 _ => Out::Ended(Some(Failure::Other(super::runner::plain_failure(
                     "Codex", text,
                 )))),
@@ -250,13 +294,42 @@ pub fn read(
                 return vec![Out::Gone("Codex didn't take the thread's profile".into())];
             }
             INITIALIZE => {
-                let profile = profile_name();
-                let params = thread_params(launch, &profile);
-                inner.profile = Some(profile);
                 _ = write_line(stdin, &json!({ "method": "initialized" }));
+                if inner.resuming {
+                    // The newest thread run in the task's folder, which is its own.
+                    let cwd = launch.dir.to_string_lossy();
+                    let params = json!({ "cwd": cwd, "limit": 1 });
+                    _ = write_line(
+                        stdin,
+                        &json!({ "id": LIST, "method": "thread/list", "params": params }),
+                    );
+                    return Vec::new();
+                }
+                let profile = profile_name();
+                let mut params = thread_params(launch, &profile);
+                params["ephemeral"] = json!(!inner.kept);
+                inner.profile = Some(profile);
                 _ = write_line(
                     stdin,
                     &json!({ "id": THREAD, "method": "thread/start", "params": params }),
+                );
+            }
+            LIST => {
+                let thread = message.pointer("/result/data/0/id").and_then(Value::as_str);
+                // Codex no longer has it: the run goes as Claude Code's does finding none.
+                let Some(thread) = thread else {
+                    inner.starting = false;
+                    return vec![Out::Gone(super::kept::NO_CONVERSATION.into())];
+                };
+                // Codex restores none of the run's settings itself: they're this run's own.
+                let profile = profile_name();
+                let mut params = thread_params(launch, &profile);
+                params["threadId"] = json!(thread);
+                params["excludeTurns"] = json!(true);
+                inner.profile = Some(profile);
+                _ = write_line(
+                    stdin,
+                    &json!({ "id": THREAD, "method": "thread/resume", "params": params }),
                 );
             }
             THREAD => {
@@ -405,8 +478,9 @@ fn decline(method: &str) -> Value {
     }
 }
 
-/// The thread's settings: the browser's server as its tools, every feature of Codex's own off,
-/// and none of the user's MCP servers, each turned off by name as config.toml lists them. A model
+/// The thread's settings, which a thread it goes on with takes again: the browser's server as its
+/// tools, and every feature of Codex's own off. Its home is ilo's, where nobody names another
+/// MCP server. A model
 /// whose catalog entry asks for code mode keeps `exec` and `wait`, a JavaScript isolate with no
 /// files, network or shell, from which only a patch tool the profile refuses and the browser
 /// server's resources are reachable; Codex has no setting that removes it.
@@ -424,19 +498,8 @@ pub fn thread_params(launch: &Launch, profile_name: &str) -> Value {
     // The model catalog gives some models sub-agents whatever the multi_agent feature says; a
     // depth of 0 drops their tools.
     config.insert("agents.max_depth".into(), json!(0));
-    // Otherwise the prompt lists the skills in the user's Codex home.
+    // Otherwise the prompt lists the skills in its home.
     config.insert("skills.include_instructions".into(), json!(false));
-    for server in user_servers() {
-        let bare = server
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-        let key = if bare {
-            server
-        } else {
-            format!("\"{server}\"")
-        };
-        config.insert(format!("mcp_servers.{key}.enabled"), json!(false));
-    }
     config.insert(
         format!("permissions.{profile_name}"),
         profile(&launch.reads),
@@ -478,7 +541,6 @@ pub fn thread_params(launch: &Launch, profile_name: &str) -> Value {
         // In place of the read-only sandbox, which lets a command read the whole disk; Codex
         // takes a profile or a sandbox, never both.
         "permissions": profile_name,
-        "ephemeral": true,
         "developerInstructions": launch.instructions,
     });
     if let Some(model) = launch.model.as_ref().filter(|model| !model.is_empty()) {
@@ -553,32 +615,6 @@ const FEATURES_OFF: [&str; 19] = [
     "shell_snapshot",
     "sleep_tool",
 ];
-
-/// The MCP servers the user's config.toml names, which the thread turns off.
-fn user_servers() -> Vec<String> {
-    servers_in(&std::fs::read_to_string(super::clients::codex_config()).unwrap_or_default())
-}
-
-/// The names of the `[mcp_servers.<name>]` tables in a config.toml.
-pub fn servers_in(text: &str) -> Vec<String> {
-    let mut names: Vec<String> = (text.lines())
-        .filter_map(|line| {
-            let table = line
-                .trim()
-                .strip_prefix("[mcp_servers.")?
-                .strip_suffix(']')?;
-            let name = match table.strip_prefix('"') {
-                Some(quoted) => quoted.split('"').next()?,
-                None => table.split('.').next()?,
-            };
-            Some(name.to_string())
-        })
-        .filter(|name| name != SERVER)
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
 
 #[cfg(test)]
 mod tests {

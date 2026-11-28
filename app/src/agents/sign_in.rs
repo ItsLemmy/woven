@@ -389,11 +389,14 @@ fn initialize() -> Value {
     })
 }
 
-/// Codex's app-server with its input and output piped and its errors dropped.
+/// Codex's app-server with its input and output piped and its errors dropped, in its home of
+/// ilo's: it signs in and out there, never in the user's (codex.rs `home`).
 fn app_server(program: &Path, path: Option<&str>) -> std::io::Result<Child> {
+    let home = super::codex::made_home()?;
     let mut server = cli_command(program, path);
     server
         .arg("app-server")
+        .env(super::codex::HOME_VAR, home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

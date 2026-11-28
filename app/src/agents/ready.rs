@@ -451,9 +451,15 @@ fn codex_look(program: &Path, path: Option<&str>) -> (Ready, Option<String>, Opt
         }
         Ok(_) => {}
     }
+    // In its home of ilo's, where it signs in for ilo, never the user's (codex.rs `home`).
+    let Ok(home) = super::codex::made_home() else {
+        log!("browser: codex's home couldn't be made");
+        return (Ready::SignedOut, None, None);
+    };
     let mut command = command(program);
     command
         .arg("app-server")
+        .env(super::codex::HOME_VAR, home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

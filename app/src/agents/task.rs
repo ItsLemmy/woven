@@ -2627,7 +2627,7 @@ impl Agents {
         }
         let dir = self.tasks_dir();
         // A kept run's folder is its conversation's own, which outlives the run (kept.rs).
-        let (keep, kept_in) = self.keep_for(agent, cli);
+        let (keep, kept_in) = self.keep_for(agent);
         let run_dir = kept_in.unwrap_or_else(|| dir.join(agent));
         let keeps = !matches!(keep, super::kept::Keep::Nothing);
         let Ok(wall) = self.box_for(agent, agent, &run_dir, keeps) else {

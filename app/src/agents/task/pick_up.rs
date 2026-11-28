@@ -18,7 +18,7 @@ use super::{Card, KEPT, Line, State, Task, Who, finding, last_tab, seconds};
 use crate::agents::Agents;
 use crate::agents::helpers::Helpers;
 use crate::agents::kept::cards::{self, Picture};
-use crate::agents::kept::{self, Keep, Keeps, Nowhere};
+use crate::agents::kept::{self, Keep, Nowhere};
 use crate::agents::runner::Cli;
 use crate::agents::tier::Tier;
 use crate::tokens::shell::composer::CARDS;
@@ -140,14 +140,14 @@ impl Agents {
 
     /// What `agent`'s run that's about to start keeps, and the folder it runs in if it's kept. A
     /// task with a conversation kept goes on with it; a new one keeps what kept.rs decides.
-    pub(super) fn keep_for(&self, agent: &str, cli: Cli) -> (Keep, Option<PathBuf>) {
+    pub(super) fn keep_for(&self, agent: &str) -> (Keep, Option<PathBuf>) {
         let Some(root) = self.kept_root() else {
             return (Keep::Nothing, None);
         };
         let keep = match self.tasks.kept.of(agent) {
             Some(record) if record.gone => Keep::Nothing,
             Some(record) => Keep::Resume(record.id.clone()),
-            None => kept::decide(cli),
+            None => kept::decide(),
         };
         let folder = match &keep {
             Keep::Nothing => None,
@@ -306,13 +306,13 @@ impl Agents {
     /// that its assistant still has them, and over a reply that took a task up at another access
     /// or after a quit (`pick_up`), the access it came back at. Then, last, the line that stands in
     /// the reply field's place once a task is done, stopped, or failed as its conversation went,
-    /// and can't take a reply: its assistant keeps none, didn't keep this one as it has files, or
-    /// no longer has it. One that ended in this run with its conversation kept has no
+    /// and can't take a reply: its assistant didn't keep this one as it has files, or no longer
+    /// has it. One that ended in this run with its conversation kept has no
     /// line: its messages are there, over its reply field. An outside agent's session has none.
     pub(super) fn kept_lines(&self, task: &Task, lines: &mut Vec<Line>, kept: usize) {
-        let Some(cli) = task.cli.filter(|_| task.session.is_none()) else {
+        if task.cli.is_none() || task.session.is_some() {
             return;
-        };
+        }
         let line = |key, kind| {
             Line::Ilo(IloLine {
                 key,
@@ -369,12 +369,11 @@ impl Agents {
             Some(_) => lines.push(line(IN_FIELD, IloKind::Gone)),
             None => lines.push(line(
                 IN_FIELD,
-                match kept::keeps(cli) {
-                    Keeps::Never => IloKind::KeepsNothing,
+                match self.tasks.kept.had(&task.agent) {
                     // Remove All took it from under the task.
-                    Keeps::Always if self.tasks.kept.had(&task.agent) => IloKind::Gone,
+                    true => IloKind::Gone,
                     // The task has files, so its assistant kept none (wall.rs).
-                    Keeps::Always => IloKind::NotKept,
+                    false => IloKind::NotKept,
                 },
             )),
         }
@@ -844,7 +843,7 @@ impl Agents {
         let removing: Vec<_> = (self.tasks.kept.removing(which).into_iter())
             .map(|(id, cli)| {
                 let found = self.tasks.found.get(&cli).cloned().unwrap_or_default();
-                (id, found.program, found.path)
+                (id, cli, found.program, found.path)
             })
             .collect();
         if removing.is_empty() {
@@ -865,9 +864,10 @@ impl Agents {
         let folder = root.clone();
         // A few of the assistant's runs at once, as a launch may leave hundreds (#4446).
         let removed = cx.background_spawn(async move {
-            let removed = kept::remove_each(removing, kept::AT_ONCE, |(id, program, path)| {
-                (program.as_ref())
-                    .is_some_and(|program| kept::remove(program, path.as_deref(), &folder, id))
+            let removed = kept::remove_each(removing, kept::AT_ONCE, |(id, cli, program, path)| {
+                (program.as_ref()).is_some_and(|program| {
+                    kept::remove(*cli, program, path.as_deref(), &folder, id)
+                })
             });
             (removed.into_iter())
                 .map(|((id, ..), removed)| (id, removed))

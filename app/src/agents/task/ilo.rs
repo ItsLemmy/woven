@@ -108,8 +108,6 @@ pub enum IloKind {
     /// The assistant kept no conversation of the task, which ended while Settings' switch was
     /// off. In the reply field's place.
     NotKept,
-    /// The assistant keeps no finished task's conversation. In the reply field's place.
-    KeepsNothing,
     /// The profile the task was asked in was deleted, so it has nowhere to work: a task a run of
     /// the browser before left. In the reply field's place.
     NoProfile,
@@ -147,11 +145,7 @@ pub enum LeftOut {
 pub fn in_field(kind: &IloKind) -> bool {
     matches!(
         kind,
-        IloKind::Gone
-            | IloKind::NotKept
-            | IloKind::KeepsNothing
-            | IloKind::NoProfile
-            | IloKind::NoSpace
+        IloKind::Gone | IloKind::NotKept | IloKind::NoProfile | IloKind::NoSpace
     )
 }
 
@@ -232,11 +226,7 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => Vec::new(),
         IloKind::Resumed { .. } | IloKind::KeptHere | IloKind::Kept { .. } => Vec::new(),
-        IloKind::Gone
-        | IloKind::NotKept
-        | IloKind::KeepsNothing
-        | IloKind::NoProfile
-        | IloKind::NoSpace => {
+        IloKind::Gone | IloKind::NotKept | IloKind::NoProfile | IloKind::NoSpace => {
             vec![IloButton::StartAgain]
         }
     }
@@ -272,11 +262,7 @@ pub fn tab(kind: &IloKind) -> Option<u64> {
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => None,
         IloKind::Resumed { .. } | IloKind::KeptHere | IloKind::Kept { .. } => None,
-        IloKind::Gone
-        | IloKind::NotKept
-        | IloKind::KeepsNothing
-        | IloKind::NoProfile
-        | IloKind::NoSpace => None,
+        IloKind::Gone | IloKind::NotKept | IloKind::NoProfile | IloKind::NoSpace => None,
     }
 }
 

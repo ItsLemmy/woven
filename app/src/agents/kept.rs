@@ -16,10 +16,11 @@
 //!
 //! A kept task runs in a folder of its own, `Kept tasks/<id>` under the profile's, which the
 //! assistant files the conversation by. Nothing is ever put in it: it outlives the task's run only
-//! so the conversation can be found again, and removed. Removing is the assistant's own
-//! `purge <folder> --yes`, which takes out what its run in that folder left: the conversation, the
-//! folder's lines in the assistant's prompt history and its entry in the assistant's config. ilo
-//! itself reads and writes nothing of the assistant's.
+//! so the conversation can be found again, and removed. Removing is the assistant's own: Claude
+//! Code's `purge <folder> --yes`, which takes out what its run in that folder left (the
+//! conversation, the folder's lines in its prompt history and its entry in its config), and
+//! Codex's app-server deleting each thread it ran in that folder, in the home it has of ilo's
+//! (codex.rs). ilo itself reads and writes nothing of the assistant's.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -122,33 +123,10 @@ pub enum Nowhere {
     NoSpace,
 }
 
-/// Whether an assistant's runs can be kept.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Keeps {
-    /// Never: each run keeps nothing.
-    Never,
-    /// Each run.
-    Always,
-}
-
-/// The table: one row for each assistant.
-pub const fn keeps(cli: Cli) -> Keeps {
-    match cli {
-        // Its print-mode conversations stay out of its own history in a terminal, in a folder of
-        // ilo's that no terminal is in.
-        Cli::Claude => Keeps::Always,
-        // Until a run shows its app-server's threads stay out of its own history in a terminal.
-        Cli::Codex => Keeps::Never,
-    }
-}
-
-/// What a new run of `cli` keeps: nothing the user sets decides it. The runner is told only
-/// what comes of it, never the reason.
-pub fn decide(cli: Cli) -> Keep {
-    match keeps(cli) {
-        Keeps::Always => Keep::New(Id::new()),
-        Keeps::Never => Keep::Nothing,
-    }
+/// What a new run keeps: its conversation, whichever assistant it's on, under an id of its own.
+/// Nothing the user sets decides it. The runner is told only what comes of it, never the reason.
+pub fn decide() -> Keep {
+    Keep::New(Id::new())
 }
 
 /// The longest name Claude Code files a folder's conversations under as it is: a longer one it
@@ -194,10 +172,14 @@ pub fn comes_back(ended: Tier) -> Tier {
     ended
 }
 
-/// Whether what a run that went said, on its way out, is Claude Code finding no conversation
-/// under the id it was to go on with: the assistant cleared it, was signed out or reinstalled.
+/// What Claude Code says finding no conversation under the id it was to go on with, and what a
+/// Codex run says in its place finding no thread in the task's folder (codex.rs).
+pub const NO_CONVERSATION: &str = "No conversation found";
+
+/// Whether what a run that went said, on its way out, is its assistant finding no conversation
+/// to go on with: the assistant cleared it, was signed out or reinstalled.
 pub fn gone(said: &str) -> bool {
-    said.contains("No conversation found")
+    said.contains(NO_CONVERSATION)
 }
 
 /// `said` without `id`, for a log line: a run's last words may name the conversation.
@@ -561,20 +543,30 @@ fn own_folder(root: &Path, id: &Id) -> Option<PathBuf> {
     (folder.parent() == Some(root.as_path()) && folder.is_dir()).then_some(folder)
 }
 
-/// Removes the conversation kept under `id` in `root`: the assistant `program` removes what its
-/// run in the task's folder left, then the folder goes. True once it's gone, or was already;
-/// false if it may still be there, when nothing of ilo's is removed either, so it can be tried
-/// again. Only a folder ilo made is ever named to the assistant, checked right before it's asked.
-/// It waits on the assistant, so it's never run on the UI's thread.
-pub fn remove(program: &Path, path: Option<&str>, root: &Path, id: &Id) -> bool {
+/// Removes the conversation kept under `id` in `root`: `cli`'s program removes what its run in
+/// the task's folder left, then the folder goes. True once it's gone, or was already; false if it
+/// may still be there, when nothing of ilo's is removed either, so it can be tried again. Only a
+/// folder ilo made is ever named to the assistant, checked right before it's asked. It waits on
+/// the assistant, so it's never run on the UI's thread.
+pub fn remove(cli: Cli, program: &Path, path: Option<&str>, root: &Path, id: &Id) -> bool {
     let Some(folder) = own_folder(root, id) else {
         return false;
     };
+    let removed = match cli {
+        Cli::Claude => claude_remove(program, path, root, &folder),
+        // Codex files a thread by its folder as the run was given it: that, and its real path.
+        Cli::Codex => codex_remove(program, path, &[self::folder(root, id), folder.clone()]),
+    };
+    removed && (std::fs::remove_dir_all(&folder).is_ok() || !folder.exists())
+}
+
+/// Claude Code's `purge` of what its run in `folder` left.
+fn claude_remove(program: &Path, path: Option<&str>, root: &Path, folder: &Path) -> bool {
     let mut command = crate::child::command(program);
     // The whole command: remove what's kept for this one folder, without asking.
     command
         .arg("purge")
-        .arg(&folder)
+        .arg(folder)
         .arg("--yes")
         .current_dir(root)
         .stdin(Stdio::null())
@@ -603,10 +595,106 @@ pub fn remove(program: &Path, path: Option<&str>, root: &Path, id: &Id) -> bool 
         }
     };
     // Removed, or 1: it had nothing for the folder, which is as good as removed.
-    if !matches!(status.code(), Some(0 | 1)) {
+    matches!(status.code(), Some(0 | 1))
+}
+
+/// Codex's app-server, in its home of ilo's, deleting each thread run in one of `folders`: true
+/// once it has deleted them all, or found none. Its time is REMOVING, as Claude Code's is.
+fn codex_remove(program: &Path, path: Option<&str>, folders: &[PathBuf]) -> bool {
+    use std::io::{BufRead, Write};
+    let Ok(home) = super::codex::made_home() else {
         return false;
+    };
+    let mut command = crate::child::command(program);
+    command
+        .arg("app-server")
+        .env(super::codex::HOME_VAR, &home)
+        .current_dir(&home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(path) = path {
+        command.env("PATH", path);
     }
-    std::fs::remove_dir_all(&folder).is_ok() || !folder.exists()
+    let Ok(mut child) = crate::child::spawn_low(&mut command) else {
+        return false;
+    };
+    let mut input = child.stdin.take().expect("piped");
+    let output = child.stdout.take().expect("piped");
+    let (send, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(output)
+            .lines()
+            .map_while(Result::ok)
+        {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + REMOVING;
+    let cwd: Vec<String> = (folders.iter())
+        .map(|f| f.to_string_lossy().into_owned())
+        .collect();
+    const LIST: u64 = 2;
+    const DELETE: u64 = 100;
+    let removed = (|| {
+        let mut say = |message: Value| writeln!(input, "{message}").and_then(|_| input.flush());
+        say(json!({
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "clientInfo": { "name": env!("APP_NAME").to_lowercase(), "title": env!("APP_NAME"), "version": env!("CARGO_PKG_VERSION") },
+                "capabilities": { "experimentalApi": true },
+            },
+        }))
+        .ok()?;
+        let mut deleting = 0;
+        loop {
+            let line = lines.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+            let Ok(message) = serde_json::from_str::<Value>(&line.ok()?) else {
+                continue;
+            };
+            let Some(id) = message.get("id").and_then(Value::as_u64) else {
+                continue;
+            };
+            if message.get("error").is_some() {
+                return Some(false);
+            }
+            match id {
+                1 => {
+                    say(json!({ "method": "initialized" })).ok()?;
+                    let params = json!({ "cwd": cwd, "limit": 100 });
+                    say(json!({ "id": LIST, "method": "thread/list", "params": params })).ok()?;
+                }
+                LIST => {
+                    let threads = message.pointer("/result/data").and_then(Value::as_array);
+                    let threads = threads.into_iter().flatten();
+                    for thread in threads.filter_map(|thread| thread.get("id")?.as_str()) {
+                        let params = json!({ "threadId": thread });
+                        let delete = json!({ "id": DELETE + deleting, "method": "thread/delete", "params": params });
+                        say(delete).ok()?;
+                        deleting += 1;
+                    }
+                    if deleting == 0 {
+                        return Some(true);
+                    }
+                }
+                id if id >= DELETE => {
+                    deleting -= 1;
+                    if deleting == 0 {
+                        return Some(true);
+                    }
+                }
+                _ => {}
+            }
+        }
+    })();
+    // Its input closes first, as an npm shim's node ends with it.
+    drop(input);
+    _ = child.kill();
+    _ = child.wait();
+    removed == Some(true)
 }
 
 /// Runs `remove` on each of `all`, no more than `at_once` at a time, on threads of the removal's

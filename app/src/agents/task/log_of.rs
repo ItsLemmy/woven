@@ -287,7 +287,6 @@ fn logged(kind: &IloKind) -> bool {
         | IloKind::KeptHere { .. }
         | IloKind::Gone { .. }
         | IloKind::NotKept { .. }
-        | IloKind::KeepsNothing { .. }
         | IloKind::NoProfile { .. }
         | IloKind::NoSpace { .. }
         | IloKind::Kept { .. } => true,
