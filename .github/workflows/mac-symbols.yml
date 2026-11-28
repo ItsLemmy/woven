@@ -129,9 +129,10 @@ jobs:
         run: |
           [ -n "$SENTRY_AUTH_TOKEN" ] || { echo "::error::No SENTRY_AUTH_TOKEN, so there's no collector to send them to."; exit 1; }
           cp this/engine/fetch.sh shipped/engine/fetch.sh
-          commit=$(shipped/engine/fetch.sh commit)
-          [ "engine-mac-${commit:0:12}" = "$ENGINE" ] ||
-            { echo "::error::v$VERSION's engine is engine-mac-${commit:0:12}, not $ENGINE."; exit 1; }
+          cp this/tools/engine-key.sh this/tools/core-strip.pl this/tools/core-same.sh shipped/tools/
+          tag=$(shipped/engine/fetch.sh tag)
+          [ "$tag" = "$ENGINE" ] ||
+            { echo "::error::v$VERSION's engine is $tag, not $ENGINE."; exit 1; }
           # The dSYMs, and the engine's binaries beside them, whose unwind tables the collector
           # walks a stack with.
           dir=$(shipped/engine/fetch.sh symbols)

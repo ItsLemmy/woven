@@ -12,7 +12,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 header=core/public/browser_core.h
 mkdir -p "$scratch/tools" "$scratch/core/public"
-cp "$here/tools/core-same.sh" "$scratch/tools/"
+cp "$here/tools/core-same.sh" "$here/tools/core-strip.pl" "$scratch/tools/"
 cp "$here/$header" "$scratch/$header"
 cd "$scratch" || exit 1
 git init -q

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Packs the Release engine's dSYMs as Chromium-mac-arm64-dSYMs.tar.xz, with its SHA-256, for the
-# engine's engine-mac-<commit> release: the framework and helpers ship stripped, so a crash report's
+# engine's engine-mac release: the framework and helpers ship stripped, so a crash report's
 # frames in them get names only from these (#2951). A dSYM names only the build it came from, so the
 # framework's must have the UUID of the framework it's for, or nothing is packed and both UUIDs are
 # said. Engine on macOS and tools/mac-engine-publish.sh pack with it.

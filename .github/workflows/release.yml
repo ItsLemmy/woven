@@ -14,12 +14,13 @@
 # (the Store's identity, the Developer ID, notarization, the appcast) and makes no release, leaving
 # its packages as the run's artifact release-try. Each job builds on
 # its OS's prebuilt engine for the commit, which engine/fetch.sh finds or fails on; a release never
-# builds an engine. The Linux and Windows engines are built nightly, not for each core change, so
-# before pushing the tag, dispatch Engine on Linux and Engine on Windows (cross-compiled) on its
-# commit (gh workflow run engine-linux.yml --ref main, and engine-windows-cross.yml, with main at
-# that commit) and wait for their releases engine-linux-<commit> and engine-windows-<commit>;
-# otherwise the Windows job stops at "No Windows engine release for this commit", or either packs an
-# older core. The owner publishes
+# builds an engine, and takes only the one with the commit's engine key (ENGINE_EXACT, below,
+# tools/engine-key.sh, #4136), never an older core's. The Linux and Windows engines are built
+# nightly, not for each core change, so before pushing the tag, see that each OS has a release
+# with the commit's key (engine/fetch.sh tag, or tools/engine-key.sh find <os>), and if one hasn't,
+# dispatch Engine on Linux or Engine on Windows (cross-compiled) on main at that commit (gh workflow
+# run engine-linux.yml --ref main, and engine-windows-cross.yml) and wait for its release; otherwise
+# its job stops at "no ... engine has this commit's engine key". The owner publishes
 # the draft, which puts its Linux build in the Flatpak repository (the publish job) and the release
 # on ilobrowser.com (the site job), and tells the bot that announces releases (the announce job).
 # docs/releasing.md names the secrets it needs. GitHub's hosted runners only.
@@ -49,6 +50,11 @@ on:
 
 permissions:
   contents: read
+
+# Every job's engine/fetch.sh, the Mac's through app/setup.sh, takes only the engine with the
+# commit's key, and fails without one; flatpak.yml does the same for a release.
+env:
+  ENGINE_EXACT: 1
 
 # A nightly is apart from the releases, so it never replaces a release's pending run.
 concurrency:
@@ -189,7 +195,7 @@ jobs:
       - name: Engine
         run: |
           ../engine/fetch.sh || {
-            echo "::error::No Windows engine release for this commit (engine-windows-cross.yml publishes them), so there are no Windows packages."
+            echo "::error::No Windows engine release has this commit's engine key (engine-windows-cross.yml publishes them), so there are no Windows packages."
             exit 1
           }
 

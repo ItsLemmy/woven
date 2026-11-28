@@ -171,15 +171,18 @@ jobs:
           compression-level: 0
       - name: Package
         run: engine/linux/package.sh "$ILO_ENGINE_ROOT/linux" "$RUNNER_TEMP/Chromium-linux-x64.tar.xz"
-      # A release in prebuilt.ini's repository, named after the commit, which holds the engine's
-      # source. fetch.sh takes the newest one in the checkout's history whose core API matches.
+      # A release in prebuilt.ini's repository, named for the engine key and the commit, which holds
+      # the engine's source (tools/engine-key.sh). fetch.sh takes the one with a checkout's key from
+      # any history. A key that has a release already gets this build in it, as one of its commit's
+      # would.
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.ENGINE_RELEASE_TOKEN }}
         run: |
           repo=$(git config -f engine/prebuilt.ini prebuilt.repository)
           repo=${repo#https://github.com/}
-          tag=engine-linux-${GITHUB_SHA::12}
+          tag=$(tools/engine-key.sh tag linux)
+          key=$(tools/engine-key.sh)
           # With ilo's rebase of its patches, it names the ungoogled-chromium tag it's on too.
           tag_ucl=$(. engine/tree.sh && platform_stamp ungoogled-chromium-portablelinux \
             "$(git config -f engine/pins.ini ungoogled-chromium-portablelinux.tag)")
@@ -188,6 +191,6 @@ jobs:
           # commit: the name carries it.
           gh release view "$tag" -R "$repo" >/dev/null 2>&1 ||
             gh release create "$tag" -R "$repo" --target main --title "Linux engine ${GITHUB_SHA::12}" --latest=false \
-              --notes "The Linux engine (ungoogled-chromium-portablelinux $tag_ucl, x64) built from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, which holds its source."
+              --notes "The Linux engine (ungoogled-chromium-portablelinux $tag_ucl, x64) built from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, which holds its source. Its engine key is $key (tools/engine-key.sh)."
           gh release upload "$tag" -R "$repo" --clobber "$RUNNER_TEMP/Chromium-linux-x64.tar.xz" "$RUNNER_TEMP/Chromium-linux-x64.tar.xz.sha256"
           rm "$RUNNER_TEMP"/Chromium-linux-x64.tar.xz*

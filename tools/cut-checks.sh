@@ -93,35 +93,18 @@ git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q "https://github.c
 [ "$(git -C "$root" rev-parse --is-shallow-repository)" = false ] ||
   fail "this clone is shallow, so the engines in ${sha:0:12}'s history can't be found. git fetch --unshallow first."
 
-# The engine-mac release engine/fetch.sh takes on the Mac for the cut, when it has the cut's core:
-# the nearest in its history whose core is the cut's.
+# The engine-mac release engine/fetch.sh takes on the Mac for the cut, when it has the cut's engine
+# key (tools/engine-key.sh), and its release has the engine itself, not only the tag.
 fitting() {
-  local ref tagged
-  git ls-remote --tags "https://github.com/$engines.git" 'refs/tags/engine-mac-*' |
-    while read -r _ ref; do
-      case $ref in *"^{}") continue ;; esac
-      tagged=$(git -C "$root" rev-parse -q --verify "${ref#refs/tags/engine-mac-}^{commit}" 2>/dev/null) || continue
-      git -C "$root" merge-base --is-ancestor "$tagged" "$sha" 2>/dev/null || continue
-      echo "$(git -C "$root" rev-list --count "$tagged..$sha") $tagged"
-    done | sort -n | {
-      nearest=
-      while read -r _ tagged; do
-        # As fetch.sh: only the nearest, and engines off its history, can have the cut's core.
-        if [ -z "$nearest" ]; then
-          nearest=$tagged
-        elif git -C "$root" merge-base --is-ancestor "$tagged" "$nearest"; then
-          continue
-        fi
-        if (cd "$root" && tools/core-same.sh "$tagged" "$sha" core engine/series engine/patches ':(exclude)*.md') 2>/dev/null; then
-          # Its release has the engine itself, not only the tag.
-          curl -fsSL --retry 5 -o /dev/null \
-            "https://github.com/$engines/releases/download/engine-mac-${tagged:0:12}/Chromium-mac-arm64.tar.xz.sha256" &&
-            echo "$tagged"
-          break
-        fi
-      done
-    }
+  local found
+  found=$(ENGINE_TAGS=$(git ls-remote --tags "https://github.com/$engines.git" 'refs/tags/engine-mac-*') \
+    "$root/tools/engine-key.sh" find mac "$sha" 2>/dev/null) || return 0
+  case $found in *" exact") ;; *) return 0 ;; esac
+  curl -fsSL --retry 5 -o /dev/null \
+    "https://github.com/$engines/releases/download/${found%% *}/Chromium-mac-arm64.tar.xz.sha256" &&
+    echo "${found%% *}"
 }
+key=$("$root/tools/engine-key.sh" "$sha")
 
 engine=$(fitting)
 while [ -z "$engine" ]; do
@@ -129,20 +112,19 @@ while [ -z "$engine" ]; do
     echo "cut-checks: no engine has ${sha:0:12}'s core, so this Mac publishes its build of it."
     "$root/tools/mac-engine-publish.sh"
   else
-    # An Engine on macOS run building the cut, or a commit before it with its core.
+    # An Engine on macOS run building the cut, or any commit with its key.
     building=
     while read -r id head; do
       [ "$head" = "$sha" ] || {
         git -C "$root" -c gc.auto=0 fetch -q "https://github.com/$repo.git" "$head" 2>/dev/null &&
-          git -C "$root" merge-base --is-ancestor "$head" "$sha" &&
-          (cd "$root" && tools/core-same.sh "$head" "$sha" core engine/series engine/patches ':(exclude)*.md') 2>/dev/null
+          [ "$("$root/tools/engine-key.sh" "$head" 2>/dev/null)" = "$key" ]
       } || continue
       building=$id
       break
     done < <(gh run list -R "$repo" -w engine-mac.yml -L 30 --json databaseId,headSha,status \
       --jq '.[] | select(.status != "completed") | "\(.databaseId) \(.headSha)"')
     [ -n "$building" ] ||
-      fail "no engine-mac release has ${sha:0:12}'s core, and no Engine on macOS run is building it. Publish one with tools/mac-engine-publish.sh on the Mac with the checkout on it, or dispatch engine-mac.yml on $branch."
+      fail "no engine-mac release has ${sha:0:12}'s engine key, and no Engine on macOS run is building it. Publish one with tools/mac-engine-publish.sh on the Mac with the checkout on it, or dispatch engine-mac.yml on $branch."
     [ -n "$wait" ] || {
       echo "cut-checks: Engine on macOS run $building is building the engine for ${sha:0:12}. Start again with --wait to dispatch the checks once it's published." >&2
       exit 2
@@ -153,10 +135,10 @@ while [ -z "$engine" ]; do
   fi
   engine=$(fitting)
   [ -n "$engine" ] || [ -z "${building:-}" ] ||
-    fail "Engine on macOS run $building passed, but no engine-mac release has ${sha:0:12}'s core."
-  [ -n "$engine" ] || fail "the publish left no engine-mac release with ${sha:0:12}'s core."
+    fail "Engine on macOS run $building passed, but no engine-mac release has ${sha:0:12}'s engine key."
+  [ -n "$engine" ] || fail "the publish left no engine-mac release with ${sha:0:12}'s engine key."
 done
-echo "cut-checks: $branch (${sha:0:12}) runs on engine-mac-${engine:0:12}."
+echo "cut-checks: $branch (${sha:0:12}) runs on $engine."
 
 # A cut from before check-mac.yml took a kind has the workflow without it, which refuses the input.
 set -- -f "runs=$runs"

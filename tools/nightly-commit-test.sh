@@ -26,8 +26,10 @@ history() {
   cd "$dir" || exit 1
   git init -q -b main
   mkdir -p tools core engine
-  cp "$here/tools/nightly-commit.sh" "$here/tools/core-same.sh" tools/
+  cp "$here/tools/nightly-commit.sh" "$here/tools/core-same.sh" "$here/tools/core-strip.pl" \
+    "$here/tools/engine-key.sh" tools/
   printf '[prebuilt]\n\trepository = %s\n' "$dir-engines" > engine/prebuilt.ini
+  printf '[chromium]\n\tversion = 157.0.1.1\n' > engine/pins.ini
   echo 'int a = 1;' > core/a.cc
   echo 'int b = 1;' > core/b.cc
 }

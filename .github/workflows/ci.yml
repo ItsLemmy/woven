@@ -53,7 +53,9 @@ jobs:
             .github/scripts/rework-head.sh
             .github/actions/ci-changes/
             tools/core-same.sh
+            tools/core-strip.pl
             tools/core-same-test.sh
+            tools/engine-key.sh
             tools/nightly-commit.sh
             tools/nightly-commit-test.sh
             tools/engine-fetch-test.sh
@@ -68,7 +70,8 @@ jobs:
       - run: tools/core-same-test.sh
       # And the night's commit, which the engines it's paired with decide (#2697).
       - run: tools/nightly-commit-test.sh
-      # And the engine a checkout takes, the batch's at its landing (#2913).
+      # And the engine a checkout takes, the batch's at its landing, by its key at a rebased one
+      # (#2913, #4136).
       - run: tools/engine-fetch-test.sh
       # And that an install of a release is offered the next by each updater's own rule (#4086).
       - run: tools/update-order-test.sh

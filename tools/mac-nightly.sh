@@ -153,7 +153,7 @@ run)
   # Hours, with the Mac idle, which would otherwise sleep halfway.
   caffeinate -i "$work/engine/build.sh"
   "$work/tools/mac-engine-publish.sh"
-  echo "mac-nightly: $(date -u +%FT%RZ) published engine-mac-${main:0:12}"
+  echo "mac-nightly: $(date -u +%FT%RZ) published $("$work/tools/engine-key.sh" tag mac) for ${main:0:12}"
   ;;
 *) echo "usage: mac-nightly.sh install|uninstall|status|run" >&2 && exit 2 ;;
 esac

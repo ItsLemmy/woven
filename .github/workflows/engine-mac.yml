@@ -8,9 +8,9 @@
 # one tree, the newest: the prune job deletes the older ones once a build has kept its own.
 # The stages run Chromium's build scripts and hold no secret. The publish job alone holds
 # ENGINE_RELEASE_TOKEN: it checks the packed engine's checksum and its dSYMs', then releases both as
-# engine-mac-<commit> in ilo-engine, as tools/mac-engine-publish.sh does from the MacBook. The first
-# engine uploaded for a commit is its engine, whichever of the two built it: neither replaces one a
-# check may already have run.
+# engine-mac-<key>-<commit> in ilo-engine (tools/engine-key.sh), as tools/mac-engine-publish.sh does
+# from the MacBook. The first engine uploaded for a key is its engine, whichever of the two built it,
+# from whichever commit: neither replaces one a check may already have run.
 # By hand only, and one at a time: it holds a Mac runner for as long as it builds.
 name: Engine on macOS
 
@@ -355,8 +355,8 @@ jobs:
     steps: *steps
 
   # On a machine that ran none of the build: the release in prebuilt.ini's repository, named for the
-  # commit, which holds the engine's source. fetch.sh on a Mac takes the newest one in a checkout's
-  # history whose core API matches.
+  # engine key and the commit, which holds the engine's source (tools/engine-key.sh). fetch.sh on a
+  # Mac takes the one with a checkout's key from any history.
   publish:
     needs: build-8
     runs-on: ubuntu-latest
@@ -366,10 +366,15 @@ jobs:
         run: |
           echo "::error::The build didn't finish in 8 stages. Dispatch Engine on macOS again with tree $GITHUB_RUN_ID, within a day, to carry on from its tree."
           exit 1
+      # With the core, which the key hashes.
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout: engine
+          sparse-checkout: |
+            engine
+            core
+            tools/engine-key.sh
+            tools/core-strip.pl
       - uses: actions/download-artifact@v4
         with:
           name: engine-mac
@@ -390,9 +395,10 @@ jobs:
           repo=$(git config -f engine/prebuilt.ini prebuilt.repository)
           repo=${repo#https://github.com/}
           version=$(git config -f engine/pins.ini chromium.version)
-          tag=engine-mac-${GITHUB_SHA::12}
-          # The first engine of a commit stays: a check may have run on it, and the MacBook may
-          # have built this commit too. Its label says which built it.
+          tag=$(tools/engine-key.sh tag mac)
+          key=$(tools/engine-key.sh)
+          # The first engine of a key stays: a check may have run on it, and the MacBook or another
+          # commit with the key may have built it too. Its label says which built it.
           there=$(gh api "repos/$repo/releases/tags/$tag" --jq \
             '.assets[] | select(.name == "Chromium-mac-arm64.tar.xz") | "\(if (.label // "") == "" then .name else .label end) uploaded \(.created_at)"' 2>/dev/null) ||
             there=
@@ -405,7 +411,7 @@ jobs:
           # commit: the name carries it.
           gh release view "$tag" -R "$repo" >/dev/null 2>&1 ||
             gh release create "$tag" -R "$repo" --target main --title "Mac engine ${GITHUB_SHA::12}" --latest=false \
-              --notes "The Mac engine (Chromium $version, Apple silicon) built from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, which holds its source."
+              --notes "The Mac engine (Chromium $version, Apple silicon) built from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, which holds its source. Its engine key is $key (tools/engine-key.sh)."
           gh release upload "$tag" -R "$repo" \
             "$RUNNER_TEMP/engine/Chromium-mac-arm64.tar.xz#Chromium-mac-arm64.tar.xz, from Engine on macOS run $GITHUB_RUN_ID" \
             "$RUNNER_TEMP/engine/Chromium-mac-arm64.tar.xz.sha256" \

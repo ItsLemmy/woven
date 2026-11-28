@@ -5,7 +5,8 @@
 # prebuilt engine stale and started an engine build on each OS. Everything that decides whether an
 # engine fits the core asks this, so they can't disagree: engine/fetch.sh and app/build.rs, which
 # take an engine or refuse it, engine-changed.sh, mac-nightly.sh and nightly-commit.sh, which build
-# and name one, and CI's ci-changes, which starts the core's build.
+# and name one, and CI's ci-changes, which starts the core's build. tools/engine-key.sh, which names
+# engines, hashes the core as core-strip.pl strips it here.
 # It compares <path>s at commit <a> with commit <b>, or with the working tree for "-", and exits 0
 # when they're the same to the compiler, 1 when they differ, and 2 when it can't tell. A file that
 # differs only in comments is named on stderr. With --strip it prints the C on stdin as this
@@ -15,20 +16,10 @@
 #        core-same.sh --strip < file
 # bash 3.2 runs it on the Mac, where perl is the system's, as on Linux and in Git Bash.
 set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 
 strip() {
-  # Lines joined by a backslash first, as the compiler does before it reads comments.
-  perl -0777 -ne '
-    s/\r\n/\n/g;
-    s/\\\n//g;
-    my $literal = qr/"(?:\\.|[^"\\\n])*"|\x27(?:\\.|[^\x27\\\n])*\x27/;
-    s{($literal)|//[^\n]*|/\*.*?\*/}{defined $1 ? $1 : " "}gse;
-    s{($literal)|[ \t\f]+}{defined $1 ? $1 : " "}ge;
-    s/^ +| +$//mg;
-    s/\n\n+/\n/g;
-    s/^\n//;
-    print;
-  '
+  perl "$here/core-strip.pl"
 }
 
 if [ "${1:-}" = --strip ]; then

@@ -1,23 +1,25 @@
 #!/bin/bash
 # Downloads the prebuilt engine, checked against its hash, into .deps/prebuilt, and prints the path
-# of its Chromium.app, or on Linux and Windows its Chromium directory. It's the nearest engine-mac,
-# engine-linux or engine-windows release built from a commit in this checkout's history with this
-# commit's core, or else the nearest, in the repository prebuilt.ini names: the owner's Mac
-# publishes the Mac's (tools/mac-engine-publish.sh), and .github/workflows/engine-linux.yml and
-# engine-windows-cross.yml the others. It exits with 2 when no engine fits this checkout, which CI
+# of its Chromium.app, or on Linux and Windows its Chromium directory. It's the engine-mac,
+# engine-linux or engine-windows release with this commit's engine key, or else the nearest built
+# from this checkout's history (tools/engine-key.sh), in the repository prebuilt.ini names: the
+# owner's Mac publishes the Mac's (tools/mac-engine-publish.sh) as engine-mac.yml does, and
+# engine-linux.yml and engine-windows-cross.yml the others. With ENGINE_EXACT=1, as release.yml runs
+# it, only the key's engine will do. It exits with 2 when no engine fits this checkout, which CI
 # takes for a reason to skip, and 1 on any other failure.
 # `fetch.sh symbols` does the same for the engine's symbols, for crash reports (tools/symbols.sh):
 # the Windows engine's PDBs, which its release has beside it, and on the Mac the engine with its
 # dSYMs unpacked beside Chromium.app, where app/build.sh looks, printing their directory. A release
-# without them exits with 2, as one without an engine does. `fetch.sh commit` only prints the
-# commit that engine was built from, without the header's check or a download
-# (tools/mac-nightly.sh).
-# Usage: fetch.sh [symbols|commit]
+# without them exits with 2, as one without an engine does. `fetch.sh commit` only prints a commit
+# whose engine key the engine has, this one when it has this commit's, and `fetch.sh tag` the
+# engine's release, both without the header's check or a download (tools/mac-nightly.sh,
+# mac-symbols.yml).
+# Usage: fetch.sh [symbols|commit|tag]
 set -euo pipefail
 symbols=
 [ "${1:-}" != symbols ] || symbols=1
-only_commit=
-[ "${1:-}" != commit ] || only_commit=1
+only=
+case ${1:-} in commit | tag) only=$1 ;; esac
 cd "$(dirname "$0")"
 
 fail() {
@@ -49,57 +51,40 @@ case $(uname -sm) in
 esac
 
 repo=$(git config -f prebuilt.ini prebuilt.repository)
-# A release is named for the commit it was built from, which is ilo's, not the engine repository's,
-# where its tag is. The nearest one in this history whose core is this commit's wins, or with none,
-# the nearest: by commit count alone, an engine built on main after a batch branched is nearer than
-# the batch's own once the batch lands, and lacks its core (#2913). tools/engine-changed.sh picks
-# the same way. An engine the nearest was built over has this commit's core, when the nearest
-# hasn't, only if a later commit reverted the core, where the nearest serves anyway, so only
-# engines off the nearest's history are compared: on a core branch, which no engine has yet, they
-# are the few a landing brought in, not every engine since the first.
-built=
-while read -r _ ref; do
-  case $ref in *"^{}") continue ;; esac
-  tagged=$(git rev-parse -q --verify "${ref#refs/tags/engine-"$platform"-}^{commit}" 2>/dev/null) ||
-    continue
-  git merge-base --is-ancestor "$tagged" HEAD 2>/dev/null || continue
-  built+="$(git rev-list --count "$tagged..HEAD") $tagged"$'\n'
-done < <(git ls-remote --tags "$repo.git" "refs/tags/engine-$platform-*")
-[ -n "$built" ] ||
-  none "no prebuilt $platform engine in $repo was built from this checkout's history. Fetch the history with git fetch --unshallow, or publish one with $publisher."
-nearest=
-commit=
-while read -r _ tagged; do
-  if [ -z "$nearest" ]; then
-    nearest=$tagged commit=$tagged
-  elif git merge-base --is-ancestor "$tagged" "$nearest"; then
-    continue
-  fi
-  if ../tools/core-same.sh "$tagged" HEAD core engine/series engine/patches ':(exclude)*.md' 2>/dev/null; then
-    commit=$tagged
-    break
-  fi
-done < <(printf '%s' "$built" | sort -n)
-if [ -n "$only_commit" ]; then
-  echo "$commit"
-  exit 0
-fi
-url=$repo/releases/download/engine-$platform-${commit:0:12}/$asset
+# The release named for this commit's engine key, or one from before keys whose commit has it, or
+# with neither, the nearest engine in this history (tools/engine-key.sh, #4136). A release asks for
+# the key itself with ENGINE_EXACT=1, which takes no other.
+status=0
+found=$(../tools/engine-key.sh find "$platform") || status=$?
+case $status in
+0) ;;
+2) none "no prebuilt $platform engine in $repo has this commit's engine key, and none was built from this checkout's history. Fetch the history with git fetch --unshallow, or publish one with $publisher." ;;
+*) fail "couldn't find the $platform engine in $repo." ;;
+esac
+tag=${found%% *} commit=${found#* } fit=${found##* }
+commit=${commit%% *}
+[ "$fit" = exact ] || [ -z "${ENGINE_EXACT:-}" ] ||
+  fail "no $platform engine in $repo has this commit's engine key ($(../tools/engine-key.sh | cut -c1-12)); the nearest is $tag. Publish one with $publisher."
+case $only in
+commit) echo "$commit" && exit 0 ;;
+tag) echo "$tag" && exit 0 ;;
+esac
+url=$repo/releases/download/$tag/$asset
 # --retry tries a host's 5xx again, as GitHub's 503 that stopped a whole Check on Linux (#2074),
 # but not a 404, a release without its engine yet.
-sha256=$(curl -fsSL --retry 5 "$url.sha256") || none "the release engine-$platform-${commit:0:12} has no $asset yet."
+sha256=$(curl -fsSL --retry 5 "$url.sha256") || none "the release $tag has no $asset yet."
 
-# The engine holds the core of the commit it was built from. A different header would bind the app
-# to functions or layouts the engine doesn't have. One that differs only in its comments is the same
-# to the compiler (tools/core-same.sh, #2195).
+# The engine holds the core of the commit it was built from, or of one with its key. A different
+# header would bind the app to functions or layouts the engine doesn't have. One that differs only
+# in its comments is the same to the compiler (tools/core-same.sh, #2195).
 git cat-file -e "$commit^{commit}" 2>/dev/null ||
   fail "the prebuilt engine's commit ${commit:0:12} isn't in this clone. Fetch the history with git fetch --unshallow."
 status=0
 ../tools/core-same.sh "$commit" - core/public/browser_core.h || status=$?
 case $status in
 0) ;;
-1) none "core/public/browser_core.h has changed since the prebuilt engine (${commit:0:12}). Build the engine with engine/build.sh." ;;
-*) fail "couldn't compare core/public/browser_core.h with the prebuilt engine's (${commit:0:12})." ;;
+1) none "core/public/browser_core.h has changed since the prebuilt engine ($tag). Build the engine with engine/build.sh." ;;
+*) fail "couldn't compare core/public/browser_core.h with the prebuilt engine's ($tag)." ;;
 esac
 
 # Off CI, the engines are in a cache every checkout shares, with app/setup.sh's GPUI (#3917), and
@@ -148,7 +133,7 @@ if [ ! -d "$dir" ]; then
   mkdir -p "$prebuilt"
   name=${url##*/}
   archive=$dir.${name#*.}
-  echo "fetch: downloading the prebuilt engine (${commit:0:12})" >&2
+  echo "fetch: downloading the prebuilt engine ($tag)" >&2
   curl -fL --retry 5 --progress-bar -o "$archive" "$url"
   echo "$sha256  $archive" | sha256sum -c --status ||
     { rm -f "$archive"; fail "the download doesn't match its sha256."; }
@@ -170,8 +155,8 @@ if [ -n "$symbols" ] && [ "$platform" = mac ]; then
   if ! [ -d "$dir/Chromium Framework.dSYM" ]; then
     url=${url%/*}/Chromium-mac-arm64-dSYMs.tar.xz
     sha256=$(curl -fsSL --retry 5 "$url.sha256") ||
-      none "the release engine-mac-${commit:0:12} has no dSYMs, so its framework's frames can't be named."
-    echo "fetch: downloading the prebuilt engine's dSYMs (${commit:0:12})" >&2
+      none "the release $tag has no dSYMs, so its framework's frames can't be named."
+    echo "fetch: downloading the prebuilt engine's dSYMs ($tag)" >&2
     archive=$dir.dSYMs.tar.xz
     curl -fL --retry 5 --progress-bar -o "$archive" "$url"
     echo "$sha256  $archive" | sha256sum -c --status ||

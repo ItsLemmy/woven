@@ -3,12 +3,13 @@
 # build.sh takes it, as the Mac's prebuilt engine: packs its Chromium.app into
 # Chromium-mac-arm64.tar.xz, and once local_dsyms below allows, its dSYMs into
 # Chromium-mac-arm64-dSYMs.tar.xz (tools/mac-dsyms.sh), and uploads them, each with its SHA-256,
-# as the release engine-mac-<commit> of the repository engine/prebuilt.ini names, named for the
-# commit of ilo's (app/branding/repository) it was built from, as engine-linux.yml publishes
-# Linux's. engine/fetch.sh on a Mac takes the one nearest a checkout's history. Runs on the Mac after
-# engine/build.sh, as tools/mac-nightly.sh does. The first engine uploaded for a commit stays,
-# whether this script or Engine on macOS (.github/workflows/engine-mac.yml) built it, since a check
-# may already have run on it: a second build of the commit is never uploaded. It reads nothing of
+# as the release engine-mac-<key>-<commit> of the repository engine/prebuilt.ini names, named for
+# the engine key (tools/engine-key.sh) and the commit of ilo's (app/branding/repository) it was built
+# from, as engine-linux.yml publishes Linux's. engine/fetch.sh on a Mac takes the one with a
+# checkout's key. Runs on the Mac after engine/build.sh, as tools/mac-nightly.sh does. The first
+# engine uploaded for a key stays, whether this script or Engine on macOS
+# (.github/workflows/engine-mac.yml) built it, since a check may already have run on it: a second
+# build of the key, from any commit, is never uploaded. It reads nothing of
 # the owner's but gh's login, which uploads the release.
 # `symbols` adds the dSYMs alone to a release that has its engine and none: the build in its out/
 # isn't rebuilt, and its framework's UUID must be the published framework's, which is all it reads
@@ -45,7 +46,9 @@ version=$(git -C "$root" config -f engine/pins.ini chromium.version)
 built=$(sed -n 's/^[A-Z]*=//p' "$engine/.deps/src/chrome/VERSION" | paste -sd. -)
 [ "$built" = "$version" ] ||
   fail "the tree has Chromium $built and pins.ini names $version. Update it with engine/setup.sh update."
-tag=engine-mac-${commit:0:12}
+# The key's release if it has one, whose first engine stays.
+tag=$("$root/tools/engine-key.sh" tag mac "$commit")
+key=$("$root/tools/engine-key.sh" "$commit")
 framework="Chromium.app/Contents/Frameworks/Chromium Framework.framework/Chromium Framework"
 # Says which engine the release has, if it has one, as "<label> uploaded <time>", or with the name
 # of an asset, which of it. Without the release, gh prints GitHub's answer, which isn't one.
@@ -101,7 +104,7 @@ fi
 # name carries it.
 gh release view "$tag" -R "$repo" >/dev/null 2>&1 ||
   gh release create "$tag" -R "$repo" --target main --title "Mac engine ${commit:0:12}" --latest=false \
-    --notes "The Mac engine (Chromium $version, Apple silicon) built from $source/commit/$commit, which holds its source."
+    --notes "The Mac engine (Chromium $version, Apple silicon) built from $source/commit/$commit, which holds its source. Its engine key is $key (tools/engine-key.sh)."
 # Engine on macOS may have uploaded one while this built.
 there=$(published)
 if [ -n "$there" ]; then
