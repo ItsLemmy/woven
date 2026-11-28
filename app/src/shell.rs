@@ -62,6 +62,8 @@ mod card_strip;
 mod cast;
 mod chooser;
 mod chosen;
+#[cfg(test)]
+mod chosen_folder_tests;
 mod clean_link;
 #[cfg(test)]
 mod close_tab;
