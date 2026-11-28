@@ -960,9 +960,9 @@ for line in sys.stdin:
     elif method == "thread/start":
         say({"id": id, "result": {"thread": {"id": "check-thread"}, "activePermissionProfile": {"id": message["params"].get("permissions")}}})
     elif method == "turn/start":
+        # Left running: an ended task's conversation has Start Again where its field and model
+        # chip were.
         say({"id": id, "result": {"turn": {"id": "check-turn"}}})
-        say({"method": "item/completed", "params": {"item": {"type": "agentMessage", "text": "Done, from the Mac stand-in."}}})
-        say({"method": "turn/completed", "params": {"turn": {"id": "check-turn", "status": "completed"}}})
 PYEOF
   standin_python=$(python3 -I -c 'import sys; print(sys.executable)')
   printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$standin_python" "$PWD/$out/codex-standin.py" > "$home/.local/bin/codex"
@@ -1094,12 +1094,15 @@ PY
   set -- $(grep "^browser: task plate $codex_task at " "$log" | tail -1 | cut -d' ' -f6-9)
   send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
   expect "^browser: task $codex_task shown\$" "a click on the Codex task's card didn't show its conversation"
+  # Its own chip, drawn once its conversation shows, not the Claude task's before it.
+  expect '^browser: trigger conversation-model at ' "the Codex task's conversation drew no model chip"
+  shown_step=$step
+  codex_chip() {
+    sed -n "/^browser: drive $shown_step: /,\$p" "$log" | grep '^browser: trigger conversation-model at ' |
+      tail -1 | cut -d' ' -f5-8
+  }
   for press in "$page_point" "100 500"; do
-    for _ in $(seq 100); do
-      grep -q '^browser: trigger conversation-model at ' "$log" && break
-      sleep 0.1
-    done
-    set -- $(grep '^browser: trigger conversation-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+    set -- $(codex_chip)
     send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
     expect '^browser: menu window at ' "a click on the thread's model chip didn't open its menu"
     opened=$step
@@ -1111,7 +1114,7 @@ PY
   # to the screen's, as a window on the owner's lower display had it.
   send place 700 500 1280 800
   for press in "$page_point" "100 500"; do
-    set -- $(grep '^browser: trigger conversation-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+    set -- $(codex_chip)
     send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
     expect '^browser: menu window at ' "a click on the thread's model chip near the screen's edge didn't open its menu"
     opened=$step
