@@ -967,6 +967,32 @@ EOF
   send type "Find a flight in the box"
   send key tab
   expect '^browser: command bar asks an agent$' "⇥ didn't make what was typed a task"
+  # The composer's model menu with the signed-in Claude in it, opened by a click on its chip and
+  # closed by a press in the window outside it: on the page, then on the sidebar. No window of its
+  # size stays on screen over the others (#4506).
+  for press in "$page_point" "100 500"; do
+    for _ in $(seq 100); do
+      grep -q '^browser: trigger composer-model at ' "$log" && break
+      sleep 0.1
+    done
+    set -- $(grep '^browser: trigger composer-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+    send clickkey $(($1 + $3 / 2)) $(($2 + $4 / 2))
+    expect '^browser: menu window at ' "a click on the model chip didn't open its menu"
+    opened=$step
+    send click $press
+    expect '^browser: menu window hidden$' "a press at $press left the model menu's window up" "$opened"
+    menu_window_gone "a press at $press closed the model menu"
+    # A press outside closes the bar too, or the next round closes it first.
+    if ! logged '^browser: command bar hidden$' "$opened"; then
+      send key escape
+      expect '^browser: command bar hidden$' "escape didn't close the command bar after the model menu"
+    fi
+    send key t cmd
+    expect '^browser: command bar shown$' "⌘T didn't open the command bar again"
+    send type "Find a flight in the box"
+    send key tab
+    expect '^browser: command bar asks an agent$' "⇥ didn't make what was typed a task again"
+  done
   send key return
   expect '^browser: command bar runs a task on claude$' "↩ didn't run the task on claude"
   expect_late '^browser: task task-[0-9]* on claude asked from space ' "the task on claude didn't start"
@@ -1005,26 +1031,6 @@ PY
   [ "$("$out/sandboxed" "$boxed_pid")" = 1 ] ||
     fail "the system doesn't say the task's claude ($boxed_pid) is sandboxed"
   ../tools/window-screenshot.sh "$pid" "$out/task-boxed.png" || fail "no window to capture"
-  # The thread's own model menu, over the browser window, closed by a press in the window outside
-  # it: on the page, then on the sidebar. No window of its size stays on screen over the others
-  # (#4506).
-  for _ in $(seq 100); do
-    grep -q '^browser: trigger conversation-model at ' "$log" && break
-    sleep 0.1
-  done
-  if grep -q '^browser: trigger conversation-model at ' "$log"; then
-    for press in "$page_point" "100 500"; do
-      set -- $(grep '^browser: trigger conversation-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
-      send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
-      expect '^browser: menu window at ' "a click on the thread's model chip didn't open its menu"
-      opened=$step
-      send click $press
-      expect '^browser: menu window hidden$' "a press at $press left the thread's model menu's window up" "$opened"
-      menu_window_gone "a press at $press closed the thread's model menu"
-    done
-  else
-    echo "skip: the thread's model menu: the box's task showed no thread with a model chip."
-  fi
   quit
   rm -f "$agents_file"
   rm -rf "$home"
