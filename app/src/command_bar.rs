@@ -266,9 +266,10 @@ pub fn level_choices(current: Tier) -> (Vec<Tier>, Vec<MenuEntry>) {
 
 /// The effort menu, as what each row picks and its items: `levels`, each by `effort_name`, `picked`
 /// checked, or with none the level the program runs at when given none (`default`), whose row
-/// picks None, so the thread goes on following the program's own. There's no Default row. Nothing
-/// for a program that takes no effort. The composer and Settings' `A new thread starts with` both
-/// open it.
+/// picks None, so the program's own runs and no level is kept: picking it again is the way back
+/// from a pick. There's no Default row. Where the model's default isn't known, the checked row
+/// picks None instead, unpicking it. Nothing for a program that takes no effort. The composer and
+/// Settings' `A new thread starts with` both open it.
 pub fn effort_choices(
     levels: &'static [&'static str],
     default: Option<&'static str>,
@@ -277,7 +278,13 @@ pub fn effort_choices(
     let default = default.filter(|level| levels.contains(level));
     let checked = picked.filter(|level| levels.contains(level)).or(default);
     let picks = (levels.iter())
-        .map(|&level| Some(level).filter(|_| Some(level) != default))
+        .map(|&level| {
+            let back = match default {
+                Some(_) => default,
+                None => checked,
+            };
+            Some(level).filter(|_| Some(level) != back)
+        })
         .collect();
     let items = (levels.iter())
         .map(|&level| MenuEntry {
@@ -389,9 +396,15 @@ pub fn efforts_of(id: &str) -> &'static [&'static str] {
     crate::agents::provider::caps(id).map_or(&[], |caps| caps.efforts)
 }
 
-/// The level the program of the assistant `id` runs at when given none, where its provider says.
-pub fn effort_default_of(id: &str) -> Option<&'static str> {
-    crate::agents::provider::caps(id).and_then(|caps| caps.effort_default)
+/// The level `agent`'s program runs `model` at when given none (by id, empty for its own
+/// default), where its provider says it for that model.
+pub fn effort_default_on(agent: &TaskAgent, model: &str) -> Option<&'static str> {
+    let id = match model.is_empty() {
+        true => agent.default_id.as_deref()?,
+        false => model,
+    };
+    let (_, name) = agent.models.iter().find(|(each, _)| each == id)?;
+    crate::agents::provider::caps(&agent.id)?.effort_default(name)
 }
 
 /// A level's name on the effort menu and its trigger: the words table's for those it names (D6),
@@ -2538,11 +2551,8 @@ impl CommandBar {
         let Some(agent) = self.composer_assistant() else {
             return;
         };
-        let (levels, items) = effort_choices(
-            efforts_of(&agent.id),
-            effort_default_of(&agent.id),
-            ask.effort,
-        );
+        let default = effort_default_on(agent, &self.composer_model().unwrap_or_default());
+        let (levels, items) = effort_choices(efforts_of(&agent.id), default, ask.effort);
         if levels.is_empty() {
             return;
         }
@@ -2572,12 +2582,13 @@ impl CommandBar {
     /// program takes no effort, which leaves the trigger out.
     fn effort_words(&self) -> Option<SharedString> {
         let ask = self.ask.as_ref()?;
-        let id = &self.composer_assistant()?.id;
-        let levels = efforts_of(id);
+        let agent = self.composer_assistant()?;
+        let levels = efforts_of(&agent.id);
         if levels.is_empty() {
             return None;
         }
-        Some(effort_words(levels, effort_default_of(id), ask.effort).into())
+        let default = effort_default_on(agent, &self.composer_model().unwrap_or_default());
+        Some(effort_words(levels, default, ask.effort).into())
     }
 
     /// The plus's rows in the composer, each a `crate::plus::Row`: File or Folder where this

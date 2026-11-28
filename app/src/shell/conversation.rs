@@ -1242,15 +1242,16 @@ impl TalkView {
     /// What the effort trigger reads, as ⌘T's does (`command_bar::effort_words`); None where the
     /// thread's program takes no effort, which leaves the trigger out.
     fn effort_said(&self) -> Option<SharedString> {
-        let (caps, picked) = self.shown.as_ref()?.effort?;
-        Some(crate::command_bar::effort_words(caps.efforts, caps.effort_default, picked).into())
+        let (caps, default, picked) = self.shown.as_ref()?.effort?;
+        Some(crate::command_bar::effort_words(caps.efforts, default, picked).into())
     }
 
     /// The effort trigger's menu, ⌘T's own (`command_bar::effort_choices`), hanging under it:
     /// the levels the thread's assistant's program takes, the one picked checked, else its own.
     /// Only the user's pick here changes it, from the next message.
     fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((caps, picked)) = self.shown.as_ref().and_then(|shown| shown.effort) else {
+        let Some((caps, default, picked)) = self.shown.as_ref().and_then(|shown| shown.effort)
+        else {
             return;
         };
         let (Some(trigger), Some(menu)) = (
@@ -1260,8 +1261,7 @@ impl TalkView {
             return;
         };
         let menu = menu.0.clone();
-        let (picks, items) =
-            crate::command_bar::effort_choices(caps.efforts, caps.effort_default, picked);
+        let (picks, items) = crate::command_bar::effort_choices(caps.efforts, default, picked);
         let view = cx.entity().downgrade();
         let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
             let action = (closed.chosen())

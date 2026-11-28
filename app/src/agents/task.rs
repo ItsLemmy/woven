@@ -194,10 +194,15 @@ pub struct Conversation {
     /// beside a page draws it; and whether its program takes another for the next message, so the
     /// trigger opens its menu. None for an outside agent's session.
     pub model: Option<(Option<MakerMark>, SharedString, SharedString, bool)>,
-    /// Its assistant's provider, whose efforts its program takes, and the level picked, None for
-    /// its program's own, which the composer's effort trigger reads and its menu changes. None for
-    /// a program that takes none, and for an outside agent's session.
-    pub effort: Option<(&'static super::provider::Caps, Option<&'static str>)>,
+    /// Its assistant's provider, whose efforts its program takes, the level its program runs its
+    /// model at when given none where the provider says, and the level picked, None for its
+    /// program's own, which the composer's effort trigger reads and its menu changes. None for a
+    /// program that takes none, and for an outside agent's session.
+    pub effort: Option<(
+        &'static super::provider::Caps,
+        Option<&'static str>,
+        Option<&'static str>,
+    )>,
     /// The messages that wait for its turn to end, oldest first, as the row above its composer
     /// shows them.
     pub queued: Vec<SharedString>,
@@ -1631,6 +1636,11 @@ impl Agents {
             .map(|(tab, _)| *tab)
             .filter(|tab| self.taken_over(*tab))
             .collect();
+        // The model's own name, its version with it (Z54).
+        let word: Option<SharedString> = task.cli.map(|cli| match task.model.is_empty() {
+            true => model_name(cli.caps(), &self.task_listing(cli), "").into(),
+            false => task.model.clone(),
+        });
         Some(Conversation {
             agent: task.agent.clone().into(),
             name: task.name.clone(),
@@ -1658,12 +1668,7 @@ impl Agents {
             folder: (task.ended.is_none() && task.files.folder.is_some())
                 .then(|| task.names.folder.clone().map(Into::into))
                 .flatten(),
-            // The model's own name, its version with it (Z54).
-            model: task.cli.map(|cli| {
-                let word: SharedString = match task.model.is_empty() {
-                    true => model_name(cli.caps(), &self.task_listing(cli), "").into(),
-                    false => task.model.clone(),
-                };
+            model: (task.cli.zip(word.clone())).map(|(cli, word)| {
                 (
                     Some(cli.caps().mark),
                     word.clone(),
@@ -1674,9 +1679,10 @@ impl Agents {
             effort: (task.cli.map(Cli::caps))
                 .filter(|caps| !caps.efforts.is_empty() && task.session.is_none())
                 .map(|caps| {
+                    let default = word.as_deref().and_then(|word| caps.effort_default(word));
                     let picked = (task.effort.as_deref())
                         .and_then(|level| caps.efforts.iter().copied().find(|each| *each == level));
-                    (caps, picked)
+                    (caps, default, picked)
                 }),
             queued: (task.queued.iter())
                 .map(|text| text.clone().into())

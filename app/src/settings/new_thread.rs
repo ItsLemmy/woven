@@ -37,8 +37,8 @@ impl Settings {
         let picked =
             (last.model.as_ref()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
         if let Some(agent) = command_bar::starts_on(&offered, picked.as_ref()) {
-            let model = command_bar::next_model(picked.as_ref(), agent);
-            let words = command_bar::model_words(agent, &model);
+            let next = command_bar::next_model(picked.as_ref(), agent);
+            let words = command_bar::model_words(agent, &next);
             let choosing = agents.clone();
             let choose = cx.listener(move |settings, _, window, cx| {
                 settings.choose_new_model(&choosing, window, cx)
@@ -51,7 +51,7 @@ impl Settings {
             let levels = command_bar::efforts_of(&agent.id);
             if !levels.is_empty() {
                 let effort = last.effort.filter(|level| levels.contains(level));
-                let default = command_bar::effort_default_of(&agent.id);
+                let default = command_bar::effort_default_on(agent, &next);
                 let words = command_bar::effort_words(levels, default, effort);
                 let agents = agents.clone();
                 let choose = cx.listener(move |settings, _, window, cx| {
