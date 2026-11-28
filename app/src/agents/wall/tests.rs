@@ -156,10 +156,13 @@ fn a_run_folder_too_deep_for_the_rules_isnt_boxed_and_leaves_no_place() {
         path.join(format!("{at:0>40}"))
     });
     std::fs::create_dir_all(&deep).unwrap();
-    assert_eq!(
-        built_as(&made, Cli::Claude, false, Some(("task_dir", &deep))).unwrap_err(),
-        WallRefused::Failed(rules::TOO_DEEP.into())
-    );
+    // Past what the launcher has room for, which the dev log counts in bytes, naming no folder.
+    let refused = built_as(&made, Cli::Claude, false, Some(("task_dir", &deep))).unwrap_err();
+    let WallRefused::Failed(why) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(why.starts_with(rules::ABOVE_TOO_LONG), "{why}");
+    assert!(!why.contains('/') && !why.contains("0000"), "{why}");
     assert_eq!(made.places(), 0);
 }
 
