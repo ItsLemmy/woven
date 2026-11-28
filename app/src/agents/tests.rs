@@ -14607,6 +14607,73 @@ mod sessions {
         assert_eq!(tier, Tier::Work);
     }
 
+    /// An outside app's first connection (#4436): with Other apps on, Connect and the app's
+    /// valid token are the user's consent, so nothing asks. It's listed in Settings › Other apps
+    /// at once, at Work on pages, its connection is in the activity log, and Disconnect takes its
+    /// token away.
+    #[gpui::test]
+    fn an_outside_apps_first_connection_asks_nothing_and_disconnect_takes_its_token(
+        cx: &mut TestAppContext,
+    ) {
+        let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+        let agents = agents(&browser, &configs, None, cx);
+        assert!(!agents.read_with(cx, |agents, _| agents.is_connected(Client::ClaudeCode)));
+        agents.update(cx, |agents, cx| agents.connect(Client::ClaudeCode, cx));
+        cx.run_until_parked();
+
+        // Listed at once, at Work on pages, logged, with a token the server takes.
+        let token = agents.read_with(cx, |agents, _| {
+            assert!(
+                agents.is_connected(Client::ClaudeCode),
+                "listed once connected"
+            );
+            assert_eq!(agents.others_start(), Tier::Work);
+            let token = (agents.agents.iter())
+                .find(|agent| agent.client == Client::ClaudeCode)
+                .map(|agent| agent.token.clone())
+                .expect("its token");
+            let tokens = agents.tokens.lock().unwrap();
+            assert_eq!(tokens.get(&token).map(String::as_str), Some("claude-code"));
+            token
+        });
+        let connected = log(&agents, "claude-code", cx);
+        assert_eq!(connected.first().map(|entry| &*entry.0), Some("connected"));
+
+        // Its first hello is taken, live in its row, and its first call goes at once, at Work on
+        // pages, with nothing to answer first.
+        hello(&agents, "claude-code", "claude-code", cx);
+        assert!(agents.read_with(cx, |agents, _| agents.is_live(Client::ClaudeCode)));
+        let pages = browser.pages.borrow().len();
+        let answer = call_as(&agents, 1, "open_tab", json!({ "url": "example.com" }), cx);
+        assert_eq!(
+            browser.pages.borrow().len(),
+            pages + 1,
+            "went to the page, unasked"
+        );
+        let opened = page_done(&agents, &browser, answer, shop_tree(), cx);
+        assert!(opened.text.starts_with("Opened tab"), "{}", opened.text);
+        let tier = agents.read_with(cx, |agents, _| {
+            (agents.tasks.tasks.iter())
+                .find(|task| task.session.is_some() && task.ended.is_none())
+                .expect("its session")
+                .tier
+        });
+        assert_eq!(tier, Tier::Work);
+
+        // Disconnect takes its config entry and token: the server refuses it from then on.
+        agents.update(cx, |agents, cx| agents.disconnect(Client::ClaudeCode, cx));
+        cx.run_until_parked();
+        agents.read_with(cx, |agents, _| {
+            assert!(!agents.is_connected(Client::ClaudeCode));
+            assert!(!agents.tokens.lock().unwrap().contains_key(&token));
+        });
+        assert_eq!(
+            *configs.disconnected.lock().unwrap(),
+            [(Client::ClaudeCode, server_name())]
+        );
+        assert_eq!(log(&agents, "claude-code", cx)[0].0, "disconnected");
+    }
+
     /// A session's card, once it ends, is its receipt (#1080): the orders it placed, done, and not
     /// the pages it worked in, which Open's button counts. An order refused, or let go and failed in
     /// the page, isn't one placed. A session with nothing of the kind says when it ended.
