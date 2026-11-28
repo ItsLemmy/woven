@@ -140,20 +140,30 @@ impl Wall {
         Ok(Wall {
             started: SystemTime::now(),
             launcher: Some(Launcher { program, handoff }),
+            program: None,
             tmp: None,
             place: None,
             listener: None,
         })
     }
 
+    /// This box, for `program`, resolved: the path its rules were checked against, which
+    /// `command` starts whatever path the program was found by (#4494).
+    pub fn starting(mut self, program: PathBuf) -> Wall {
+        self.program = Some(program);
+        self
+    }
+
     /// The command that starts `program` inside this box: ilo's launcher, told the program it's
-    /// to become by its whole path, or in a test with no launcher the program's own.
+    /// to become by its whole path, or in a test with no launcher the program's own. A box built
+    /// for a program starts the one its rules were checked against, resolved, whatever path it
+    /// was found by: the system won't read a link inside it (#4494). That path is its name too.
     pub fn command(&self, program: &Path) -> Command {
         match &self.launcher {
             None => crate::child::command(program),
             Some(launcher) => {
                 let mut command = crate::child::command(&launcher.program);
-                command.arg(program);
+                command.arg(self.program.as_deref().unwrap_or(program));
                 // A group of its own, which its end ends whole before it's reaped.
                 #[cfg(unix)]
                 std::os::unix::process::CommandExt::process_group(&mut command, 0);

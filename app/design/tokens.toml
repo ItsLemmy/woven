@@ -275,6 +275,9 @@ start-space = 6.0
 plus = 16.0
 plus-off = 0.26
 choices-menu-drop = 6.0
+# A composer's field, ⌘T's and a thread's, grows a row for each line typed or wrapped, up to 8,
+# then scrolls (#4457).
+composer-rows = 8
 # How far above the browser window's middle the panel's top is: Arc's is at y 396 of 1130 and at
 # 305.5 of 949, which no fraction of the height fits.
 above-middle = 169.0
@@ -2742,13 +2745,14 @@ way-copied = 1.2
 way-done-gap = 6.0
 # Under the cards (v9 §8), one door and one result: a cord `ways-cord`'s first wide from each
 # card's bottom centre to a knot its second across, centred at its third on the card's centre
-# line, and one from the knot to a sidebar card, a thread's card as the sidebar draws it
-# ([shell.task-card]), `ways-card` wide and tall at its third, with a line its fourth under it.
-# Everything under the cards moves down as they grow. Not done, a cord is at `ways-cord-off`, the
-# knot at `way-off` until a cord reaches it, and the card at `ways-cord-off`: its outline, a still
-# ring and the first program's name, the card to come.
+# line, and one from the knot to the sidebar's line for an outside app's session, drawn by the
+# sidebar's own code and [shell.task-card]'s tokens on a patch of the sidebar's glass as wide as the
+# sidebar, `ways-card`'s first tall at its second and the plane's corners, with a line its third
+# under it. Everything under the cards moves down as they grow. Not done, a cord is at
+# `ways-cord-off`, the knot at `way-off` until a cord reaches it, and the line at `ways-cord-off`:
+# the first program's name at work, the line to come.
 ways-cord = [2.5, 40.0, 292.0]
-ways-card = [212.0, 59.0, 328.0, 7.0]
+ways-card = [50.0, 328.0, 7.0]
 ways-cord-off = 0.12
 # As a button finishes, from the first frame the window shows: its plate types in, `ways-type`'s
 # first a character and its second between the lines; its cord draws to the knot over `ways-draw`
@@ -3280,58 +3284,30 @@ bump-glyph = 0.95
 crossfade = 0.2
 
 [shell.task-card]
-# The owner's drawing (sidebar-and-library, Notes · 36; spec-thread-card): a thread is one outlined
-# card in today's list, among the tabs, and never looks like one. Every ink is the window's ink at
-# an alpha, as a plate's is, so one card reads on a dark window and a light one (light-values: the
-# Light values are the lead's, Proposed). The frame: `padding` in, the row radius, `gap` between
-# its rows, the ink at `fill`, an outline `outline-width` inside at `outline`, and `under` under it
-# in the list. Row 1: the state's glyph, `glyph` square, `glyph-gap` before the title, which is
-# body type on `title-line`, semibold. Rows 2 and 3 start under the title.
-padding = 10.0
+# The owner's drawing (sidebar-and-library, Notes · 36; spec-sidebar, "Thread"; #4095): a thread
+# is a line in today's list, among the tabs. Every ink is the window's ink at an alpha, as a
+# plate's is, so one line reads on a dark window and a light one (light-values: the Light values
+# are the lead's, Proposed). The row radius; the state's glyph, `glyph` square, `glyph-gap` before
+# the title, which is body type on `title-line`.
 radius = 12.0
-gap = 8.0
-under = 4.0
-fill = 0.067
-outline = 0.18
-outline-width = 1.0
 glyph = 16.0
 glyph-gap = 9.0
 title-line = 16.0
-# Row 2: the live line, small type on `live-line` in text-2 (the drawing's 12 is off the scale); a
-# done card's on `done-line`. Text-2 is a step stronger on a light window, where dark ink at 60%
-# over a light glass falls under the reading floor sooner.
-live-line = 15.0
-done-line = 16.0
-# A done card not yet seen: its finding wraps to at most `finding-lines` on `done-line`, its first
-# sentence in text, the rest in text-2.
-finding-lines = 3
+# A line at rest takes text-2 for its title. Text-2 is a step stronger on a light window, where
+# dark ink at 60% over a light glass falls under the reading floor sooner.
 text-2 = 0.6
 text-2-light = 0.65
-# Row 3: its pages as icons `icon` square, `icon-gap` apart, those not yet visited at
-# `unvisited`, and at its right the count in small type on `count-line`, in text-3.
-icon = 14.0
-icon-gap = 5.0
-unvisited = 0.4
-count-line = 14.0
-text-3 = 0.42
-text-3-light = 0.5
-# Waits for you: the outline turns bright, `rim-width` at `rim`, and its one button is
-# `button-height` tall, `button-x` at each side, `button-radius` corners, filled with the ink, its
-# label small on `button-line`, semibold, in `on-primary` (`on-primary-light` on a light window).
-rim = 0.851
-rim-width = 1.5
-button-height = 24.0
-button-x = 10.0
-button-radius = 8.0
-button-line = 16.0
+# On the ink: the waiting mark's bars, in `on-primary` (`on-primary-light` on a light window).
 on-primary = 0x161618
 on-primary-light = 0xf2f2f3
-# A line: a card folded, done and seen, or one of several at work, `line` tall, `line-x` at each
-# side, `line-around` above and below it in the list.
+# A line, a tab's: `line` tall against the rows beside it, `line-x` at each side, with no fill or
+# outline but the shown thread's own shape. While it needs you it grows a second line under the
+# title, small type on `needs-line` in the needs-you amber, at the title's inset, and the pair sits
+# where the title sat, as much room above as below (the lead's 48, Proposed).
 line = 34.0
 line-x = 10.0
-line-around = 3.0
-# Not seen yet: a dot `dot` across after the title, in the ink.
+needs-line = 14.0
+# Unread: a dot `dot` across after the title, in the ink.
 dot = 6.0
 # The glyphs in their box. At work, a quarter arc in the ink on a ring at `track`, radius `ring`,
 # stroke `ring-stroke`, turning once a `turn`. Done, a check in the ink in a circle of the same
@@ -3350,16 +3326,14 @@ pause-top = 5.6
 pause-bottom = 10.4
 pause-left = 6.3
 pause-right = 9.7
-# An outside app's card (spec-thread-card, "An outside app's card, told from a thread's"): a line
-# over row 1, `from-line` tall and a `gap` above it, of the product's mark, `from-mark` square in
-# the glyph's column, stroked `from-stroke` in the ink at `from-ink`, then the app's name in small
-# type, text-3, one line, its rows' inset from the inner left edge. Folded, the mark sits
-# `from-mark-gap` before the page's icon, at the line's right.
+# An outside app's line (spec-thread-card, "An outside app's card, told from a thread's"): the
+# product's mark, `from-mark` square, stroked `from-stroke` in the ink at `from-ink`, at the line's
+# right, `glyph-gap` after the title. The conversation's head says the app's name on a line
+# `from-line` tall.
 from-line = 14.0
 from-mark = 12.0
 from-stroke = 1.2
 from-ink = 0.6
-from-mark-gap = 6.0
 
 [shell.task-card.motion]
 # Seconds: the design file has no motion, so tools/design-sync.md leaves this table out. The ring
@@ -3458,47 +3432,56 @@ page-chip-gap = 5.0
 page-chip-below = 5.0
 page-chip-fill = 0.08
 # The work between two messages (spec-thread-stage.md › The log): one flat running log, a quiet
-# line per step. A stretch is a fold: its head `fold-head` tall, at work its word in the text's
-# ink at medium, the time counting up in text-2, and a chevron down; done, one phrase in text-2,
-# the icons of the pages it visited, `fold-icons-gap` apart, and a chevron right, and it closes by
-# itself. Under the head, its lines `stretch-gap` apart: an icon slot, the words at `trace-text` on
-# `trace-text-line`, and at the right why a step failed. A step is its kind's glyph, past tense in
-# text-2; the step under way wears the ring, present tense in the text's ink. Each joins the line
-# above with a short connector in the ink at `connector-ink`, under the middle of the icon slot.
-# A failed step is as quiet as any other, a cross for its glyph: never red.
+# line per step, with no page's line over them. A stretch is a fold: its head `fold-head` tall, at
+# work its word at medium, the time counting up, and a chevron down; done, one phrase and a chevron
+# right, and it closes by itself. Under the head, its lines `stretch-gap` apart, flat at one
+# indent: an icon slot, the words at `trace-text` on `trace-text-line`. A step is its kind's glyph,
+# the assistant's words on it, and the product's account at the right; a step with no words of the
+# assistant's is its account alone. The step under way shimmers, with no ring. A failed step is as
+# quiet as any other, a cross for its glyph and its reason in its account: never red. Everything
+# the trace writes, heads, steps, accounts, helpers' names and times, and the copy row under an
+# answer, is the one grey `trace-ink`, under the user's and the assistant's words in full ink
+# (#4463). While a stretch runs its done steps stay as lines, the step under way last: the newest
+# `steps-live` show, and those before fold into one line at its top; under a helper's row, the
+# newest `helper-steps-live` (#4464).
 trace-line = 26.0
-page-line = 28.0
 fold-head = 28.0
 fold-gap = 6.0
-fold-done-gap = 8.0
-fold-icon = 14.0
-fold-icons-gap = 4.0
 stretch-gap = 4.0
 trace-text = 13.0
 trace-text-line = 16.0
 trace-glyph = 16.0
 trace-glyph-alpha = 0.55
 trace-gap = 10.0
-trace-title = 0.6
-trace-note = 0.6
+trace-ink = 0.6
+steps-live = 5
+helper-steps-live = 3
 trace-chevron = 12.0
 trace-hover = 0.06
 trace-hang = 6.0
 step-ring = 14.0
 step-ring-stroke = 1.6
-connector-width = 1.0
-connector-height = 6.0
-connector-x = 7.5
-connector-above = 3.0
-connector-ink = 0.2
+# A helper's row (screen 4c), `helper-above` under the one before it with nothing between them:
+# its knot at `trace-glyph` in the icon slot, `trace-gap` before its name at `trace-text` on
+# `helper-name-line` in `trace-ink`; under the name at its indent, `helper-quiet-top` below the
+# name's top, its steps as lines at `helper-quiet-text` on `helper-quiet-line`, the one it's on
+# last, each as a step's line says it; once it ends, the one line of what it did by kind. Done, its
+# knot stands at `knot-done`. At the name line's right, its time from the split at `helper-time`
+# in `trace-ink`, which stops as it ends.
+helper-above = 4.0
+helper-name-line = 16.0
+helper-quiet-top = 20.0
+helper-quiet-text = 12.0
+helper-quiet-line = 17.0
+helper-time = 12.0
+knot-done = 0.6
 trace-below = 12.0
-# What the assistant itself says in a trace, an opened thought and its note on a step, has one form
-# (spec-thread-stage.md, spec-held-abilities.md part 5): text-2 behind a rule `said-rule` wide at
-# the ink's `said-ink`, `said-gap` before the words; a note is `says-top` under its step's line.
+# What the assistant itself says in a trace, an opened thought, has one form (spec-thread-stage.md,
+# spec-held-abilities.md part 5): text-2 behind a rule `said-rule` wide at the ink's `said-ink`,
+# `said-gap` before the words. Its note on a step leads that step's line instead.
 said-rule = 1.0
 said-ink = 0.2
 said-gap = 8.0
-says-top = 2.0
 # What a line opens to, under its title: a thought's or an error's text, or the page it saw.
 open-top = 2.0
 open-below = 6.0
