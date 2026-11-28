@@ -927,6 +927,9 @@ pub struct Agents {
     notes_off: bool,
     /// When a task's notification is posted, from Settings › Agents › Notifications.
     notify: crate::needs_you::Notify,
+    /// Settings › Threads' `While a thread works, a message` (Q3): it goes into the turn under way
+    /// (`Goes in now`), or, as it does unless the user says so, waits for that turn to end.
+    goes_in_now: bool,
     /// Settings › Agents › Sound, the app's own: off until the user turns it on.
     sound: bool,
     /// Settings › Agents › Folders (folders.rs).
@@ -1175,6 +1178,7 @@ impl Agents {
             noted: notes::Given::default(),
             notes_off: false,
             notify: Default::default(),
+            goes_in_now: false,
             sound: false,
             folders: folders::Folders::default(),
             logged: 0,
@@ -1310,6 +1314,7 @@ impl Agents {
         self.notify = (tasks.get("notify").and_then(Value::as_str))
             .and_then(crate::needs_you::Notify::from_id)
             .unwrap_or_default();
+        self.goes_in_now = tasks.get("mid_turn").and_then(Value::as_str) == Some("goes_in");
         self.sound = tasks.get("sound").and_then(Value::as_bool) == Some(true);
         let never = files::Never::here(Some(self.tasks_dir()));
         self.folders = folders::Folders::read(saved.get("folders"), &never);
@@ -1413,6 +1418,18 @@ impl Agents {
     /// When a task's notification is posted.
     pub fn notify(&self) -> crate::needs_you::Notify {
         self.notify
+    }
+
+    /// Whether a message written while a thread works goes into its turn under way (Q3).
+    pub fn goes_in_now(&self) -> bool {
+        self.goes_in_now
+    }
+
+    /// Settings › Threads' `While a thread works, a message`: `Goes in now` or `Waits its turn`.
+    pub fn set_goes_in_now(&mut self, now: bool, cx: &mut Context<Self>) {
+        self.goes_in_now = now;
+        self.save();
+        cx.notify();
     }
 
     /// Settings › Agents' Notify.
@@ -6128,6 +6145,7 @@ impl Agents {
             "last": last,
             "others_level": self.tasks.others_start.id(),
             "notify": self.notify.id(),
+            "mid_turn": if self.goes_in_now { "goes_in" } else { "waits" },
             "sound": self.sound,
             "installed": (self.tasks.sign_ins.installed.iter())
                 .map(|cli| cli.id())

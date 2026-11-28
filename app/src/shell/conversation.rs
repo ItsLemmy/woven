@@ -92,7 +92,7 @@ use crate::tokens::shell::{HAIRLINE, ICON_INK};
 use crate::tokens::text;
 use crate::tokens::toast::{CHIP_FILL, CHIP_GAP, CHIP_HEIGHT, CHIP_RADIUS, CHIP_X, KEY_GAP};
 
-actions!(conversation, [SendReply, StopTask]);
+actions!(conversation, [SendReply, SendReplyOtherWay, StopTask]);
 
 mod ilo_keys;
 mod markdown;
@@ -202,12 +202,12 @@ const KEY_CONTEXT: &str = "Conversation";
 
 pub fn bind_keys(cx: &mut gpui::App) {
     ilo_keys::bind(cx);
-    let keys = [super::keys::view_binding(
-        "enter",
-        Box::new(SendReply),
-        KEY_CONTEXT,
-        cx,
-    )];
+    // ⌘↩ is the composer's here, the other of waiting and going in (Q3); Back to Pinned URL is
+    // the page's.
+    let keys = [
+        super::keys::view_binding("enter", Box::new(SendReply), KEY_CONTEXT, cx),
+        super::keys::view_binding("cmd-enter", Box::new(SendReplyOtherWay), KEY_CONTEXT, cx),
+    ];
     cx.bind_keys(keys);
 }
 
@@ -298,9 +298,14 @@ pub struct TalkView {
     ilo_words_drawn: WordsDrawn,
     /// Where each ilo line's link was drawn, by the line's key.
     ilo_links: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
-    /// Where the composer's level trigger was drawn, if the last frame drew it, and its model's.
+    /// Where the composer's level trigger was drawn, if the last frame drew it, its model's and
+    /// its effort's.
     level_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     model_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    effort_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where each queued row's Send Now, Edit and Remove were drawn, by its name and place in the
+    /// queue, logged as they move for check.sh to click.
+    queued_drawn: Rc<RefCell<HashMap<(&'static str, usize), Bounds<Pixels>>>>,
     /// The composer's trigger whose menu is open, which wears its plate while it is.
     menu_open: Option<&'static str>,
     /// Where the folder's chip under the reply field was drawn.
@@ -465,7 +470,9 @@ impl Shell {
                 // The reply's placeholder follows the appearance, as the lines do (#1659).
                 let colors = Self::form_colors(cx);
                 let reply = cx.new(|cx| {
-                    (TextInput::new(words::REPLY, cx).follows(colors)).placeholder_after_caret()
+                    (TextInput::new(words::REPLY, cx).follows(colors))
+                        .placeholder_after_caret()
+                        .multi_line(crate::tokens::command_bar::COMPOSER_ROWS as usize)
                 });
                 let shell = cx.weak_entity();
                 let ilo_stops = std::array::from_fn(|_| cx.focus_handle());
@@ -510,6 +517,8 @@ impl Shell {
                     ilo_links: Rc::default(),
                     level_drawn: Rc::default(),
                     model_drawn: Rc::default(),
+                    effort_drawn: Rc::default(),
+                    queued_drawn: Rc::default(),
                     menu_open: None,
                     folder_drawn: Rc::default(),
                     plus: crate::plus::Plus::default(),
@@ -836,12 +845,6 @@ impl TalkView {
                     self.tell(ilo_spoken(line, &conversation.name).into());
                 }
             }
-            // The field says what typing there does: steers the thread at work, else replies.
-            let at_work = conversation.stoppable && conversation.live == Live::Working;
-            let placeholder = words::reply_field(at_work);
-            self.reply.update(cx, |reply, cx| {
-                reply.set_placeholder(placeholder.into(), cx)
-            });
             self.shown = Some(conversation);
             cx.notify();
         }
@@ -944,6 +947,11 @@ impl TalkView {
     }
 
     fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_reply_as(false, window, cx)
+    }
+
+    /// The reply typed, the other way from Q3's setting mid-turn if `other_way` (⌘↩).
+    fn send_reply_as(&mut self, other_way: bool, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.reply.read(cx);
         if input.composing() {
             return;
@@ -955,11 +963,15 @@ impl TalkView {
         // It goes from where it was typed to its plate, the field's box around its words.
         if let Some(field) = self.reply_drawn.get().filter(|_| !crate::motion::still(cx)) {
             let style = window.text_style();
+            // Its widest line, as a line is shaped alone.
+            let widest = (text.lines())
+                .max_by_key(|line| line.len())
+                .unwrap_or_default();
             let words = (window.text_system())
                 .shape_line(
-                    text.clone().into(),
+                    widest.to_string().into(),
                     px(text::BODY),
-                    &[style.to_run(text.len())],
+                    &[style.to_run(widest.len())],
                     None,
                 )
                 .width;
@@ -999,7 +1011,14 @@ impl TalkView {
             }
             _ => self.scroll.scroll_to_bottom(),
         }
-        self.act(TaskAction::Reply(text.into()), cx);
+        let text = text.into();
+        self.act(
+            match other_way {
+                true => TaskAction::ReplyOtherWay(text),
+                false => TaskAction::Reply(text),
+            },
+            cx,
+        );
     }
 
     /// A question's answer, picked: it goes on from its chip as the user's reply, and the others
@@ -1148,6 +1167,41 @@ impl TalkView {
             view.update(cx, closed).ok();
         });
         self.menu_open = Some(LEVEL);
+        cx.notify();
+        let at = point(trigger.left(), trigger.bottom() + px(CHOICES_MENU_DROP));
+        menu(items, at, false, window, chosen, cx);
+    }
+
+    /// The effort trigger's menu, ⌘T's own (`command_bar::effort_choices`), hanging under it:
+    /// Default, then the levels the thread's assistant's program takes, the one picked checked.
+    /// Only the user's pick here changes it, from the next message.
+    fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((levels, picked)) = self.shown.as_ref().and_then(|shown| shown.effort) else {
+            return;
+        };
+        let (Some(trigger), Some(menu)) = (
+            self.effort_drawn.get(),
+            cx.try_global::<crate::menu::EntriesMenu>(),
+        ) else {
+            return;
+        };
+        let menu = menu.0.clone();
+        let (picks, items) = crate::command_bar::effort_choices(levels, picked);
+        let view = cx.entity().downgrade();
+        let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
+            let action = (closed.chosen())
+                .and_then(|item| picks.get(item).copied())
+                .map(|level| TaskAction::PickEffort(level.map(str::to_string)));
+            let closed = |view: &mut Self, cx: &mut Context<Self>| {
+                view.menu_open = None;
+                cx.notify();
+                if let Some(action) = action {
+                    view.act(action, cx);
+                }
+            };
+            view.update(cx, closed).ok();
+        });
+        self.menu_open = Some(EFFORT);
         cx.notify();
         let at = point(trigger.left(), trigger.bottom() + px(CHOICES_MENU_DROP));
         menu(items, at, false, window, chosen, cx);
@@ -3105,14 +3159,203 @@ impl TalkView {
             .bg(palette.plate(REPLY_FILL))
             .border_1()
             .border_color(palette.plate(COMPOSER_RIM))
+            .children(self.queued(&form, look, cx))
             .child(field)
             .child(self.choices(&form, look, cx))
+    }
+
+    /// The messages that wait for the thread's turn to end (Q1), each a row above the field:
+    /// its clock, which says when it goes (WR1), its words on one line, `Send Now`, which puts it
+    /// into the work at once, and Edit and Remove. A Stop leaves them as they are.
+    fn queued(
+        &self,
+        form: &Composer,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let Some(shown) = self.shown.as_ref() else {
+            return Vec::new();
+        };
+        let palette = look.palette;
+        let dim = palette.gray(SECONDARY);
+        let glyph = |path: &'static str| {
+            svg()
+                .flex_none()
+                .path(path)
+                .size(px(PAGE_CHIP_FAVICON))
+                .text_color(dim)
+        };
+        (shown.queued.iter().enumerate())
+            .map(|(at, text)| {
+                let agent = self.agent.clone();
+                let send = held_button(
+                    palette,
+                    ("conversation-queued-send", at),
+                    words::SEND_NOW,
+                    false,
+                )
+                .when(look.a11y, |button| {
+                    button.role(Role::Button).aria_label(words::SEND_NOW)
+                })
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    let agent = agent.clone();
+                    (view.shell)
+                        .update(cx, |shell, cx| {
+                            shell.browser.task(agent, TaskAction::SendQueued(at), cx)
+                        })
+                        .ok();
+                }))
+                .relative()
+                .child(self.queued_place("send", at));
+                let agent = self.agent.clone();
+                let words_queued = text.clone();
+                let edit = div()
+                    .id(("conversation-queued-edit", at))
+                    .flex_none()
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(HELD_BUTTON_HOVER))
+                    .when(look.a11y, |edit| {
+                        edit.role(Role::Button).aria_label(words::EDIT)
+                    })
+                    .relative()
+                    .child(glyph("icons/pencil.svg"))
+                    .child(self.queued_place("edit", at))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.edit_queued(at, words_queued.clone(), window, cx);
+                        let agent = agent.clone();
+                        (view.shell)
+                            .update(cx, |shell, cx| {
+                                shell.browser.task(agent, TaskAction::RemoveQueued(at), cx)
+                            })
+                            .ok();
+                    }));
+                let agent = self.agent.clone();
+                let remove = div()
+                    .id(("conversation-queued-remove", at))
+                    .flex_none()
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(HELD_BUTTON_HOVER))
+                    .when(look.a11y, |remove| {
+                        remove.role(Role::Button).aria_label(words::REMOVE)
+                    })
+                    .relative()
+                    .child(glyph("icons/x.svg"))
+                    .child(self.queued_place("remove", at))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let agent = agent.clone();
+                        (view.shell)
+                            .update(cx, |shell, cx| {
+                                shell.browser.task(agent, TaskAction::RemoveQueued(at), cx)
+                            })
+                            .ok();
+                    }));
+                let tipped = self.shell.clone();
+                let clock_at = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+                let drawn = clock_at.clone();
+                let clock = div()
+                    .id(("conversation-queued-clock", at))
+                    .flex_none()
+                    .relative()
+                    .when(look.a11y, |clock| {
+                        clock.role(Role::Label).aria_label(words::SENDS_WHEN)
+                    })
+                    .child(glyph("icons/clock.svg"))
+                    .child(
+                        canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .on_hover(move |hovered, _, cx| {
+                        let Some(shell) = tipped.upgrade() else {
+                            return;
+                        };
+                        let at = clock_at.get();
+                        shell.update(cx, |shell, cx| {
+                            let tip = at.filter(|_| *hovered).map(|at| {
+                                let tip = crate::tooltip::Tip::named(words::SENDS_WHEN.into());
+                                (tip, crate::tooltip::Anchor::under(at, shell.viewport))
+                            });
+                            shell.hover_tip(tip, cx);
+                        });
+                    });
+                div()
+                    .id(("conversation-queued", at))
+                    .flex_none()
+                    .min_h(px(form.field))
+                    .px(px(form.field_x))
+                    .flex()
+                    .items_center()
+                    .gap(px(CHIP_GAP))
+                    .text_size(px(form.text))
+                    .line_height(px(form.line))
+                    .text_color(dim)
+                    .child(clock)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(text.replace('\n', " ")),
+                    )
+                    .child(send)
+                    .child(edit)
+                    .child(remove)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// What keeps where a queued row's `what` was drawn, and logs it as it moves.
+    fn queued_place(&self, what: &'static str, at: usize) -> gpui::Canvas<()> {
+        let drawn = self.queued_drawn.clone();
+        canvas(
+            move |bounds, _, _| {
+                if drawn.borrow_mut().insert((what, at), bounds) != Some(bounds) {
+                    // check.sh reads this line, to click it.
+                    log!(
+                        "browser: queued {what} {at} at {:.0} {:.0} {:.0} {:.0}",
+                        f32::from(bounds.origin.x),
+                        f32::from(bounds.origin.y),
+                        f32::from(bounds.size.width),
+                        f32::from(bounds.size.height)
+                    );
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// A queued message's Edit: its words go back in the field, before what's typed there, for
+    /// the user to send again.
+    fn edit_queued(
+        &mut self,
+        _: usize,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = self.reply.read(cx).text().to_string();
+        let text: SharedString = match typed.trim().is_empty() {
+            true => text,
+            false => format!("{text}\n{typed}").into(),
+        };
+        let caret = text.len();
+        self.reply
+            .update(cx, |reply, cx| reply.set_text(text, caret, window, cx));
+        window.focus(&self.reply.focus_handle(cx), cx);
     }
 
     /// The composer's row under its field, the bar's own (choices.rs): the plus, disabled where a
     /// reply has nothing to add, the thread's level, which opens its menu (#4094), the folder it
     /// holds (#4101), its model, which opens its assistant's models where its program takes
-    /// another for the next message and is plain words elsewhere, and the round button: Stop while
+    /// another for the next message and is plain words elsewhere, its effort where its program
+    /// takes one, which opens ⌘T's effort menu, and the round button: Stop while
     /// it works and nothing is typed, else Send, which does nothing with nothing typed.
     fn choices(&self, form: &Composer, look: &Look, cx: &mut Context<Self>) -> gpui::Div {
         let shown = self.shown.as_ref();
@@ -3180,6 +3423,21 @@ impl TalkView {
             }
             _ => 0.,
         };
+        // The effort, as ⌘T's composer has it, where the thread's program takes one.
+        let effort = (shown.and_then(|shown| shown.effort)).map(|(_, picked)| {
+            let said: SharedString = match picked {
+                Some(level) => crate::command_bar::effort_name(level).into(),
+                None => crate::command_bar::EFFORT_NAME.into(),
+            };
+            let trigger = choices::Trigger {
+                id: EFFORT,
+                at: self.effort_drawn.clone(),
+                click: Some(Box::new(
+                    cx.listener(|view, _, window, cx| view.effort_menu(window, cx)),
+                )),
+            };
+            (said, trigger)
+        });
         let inks = self.inks(look);
         let plus = choices::plus_look(
             inks.dim,
@@ -3203,7 +3461,7 @@ impl TalkView {
             level: (tier, level),
             model,
             model_least,
-            effort: None,
+            effort,
             held: self
                 .folder_chip(look, cx)
                 .map(|chip| chip.into_any_element())
@@ -3652,6 +3910,7 @@ fn held_button(
 /// The composer's triggers, by their elements' ids.
 const LEVEL: &str = "conversation-level";
 const MODEL: &str = "conversation-model";
+const EFFORT: &str = "conversation-effort";
 
 /// Where the page row's Open for `tab` was drawn, kept in `at`, which it opens from, and logged as
 /// it moves, for check.sh to click it.
@@ -4856,6 +5115,9 @@ impl Render for TalkView {
             .id("conversation")
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|view, _: &SendReply, window, cx| view.send_reply(window, cx)))
+            .on_action(cx.listener(|view, _: &SendReplyOtherWay, window, cx| {
+                view.send_reply_as(true, window, cx)
+            }))
             .on_action(cx.listener(Self::ilo_press))
             .on_action(cx.listener(Self::ilo_next))
             .on_action(cx.listener(Self::ilo_back))
