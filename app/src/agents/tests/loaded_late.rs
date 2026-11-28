@@ -100,14 +100,14 @@ fn an_open_still_loading_says_it_opened_once_its_page_loads(cx: &mut TestAppCont
     );
     assert_eq!(
         steps(&agents, cx),
-        [("Couldn't open example.com".into(), true)]
+        [("Couldn't open: still loading".into(), true)]
     );
 
     // Still loading, and then loaded: it opened.
     state(&agents, 30, "https://example.com/", true, true, cx);
     assert_eq!(
         steps(&agents, cx),
-        [("Couldn't open example.com".into(), true)]
+        [("Couldn't open: still loading".into(), true)]
     );
     state(&agents, 30, "https://example.com/", false, true, cx);
     assert_eq!(steps(&agents, cx), [("Opened example.com".into(), false)]);
@@ -143,7 +143,7 @@ fn a_load_that_ends_badly_or_elsewhere_still_could_not_open(cx: &mut TestAppCont
     state(&agents, 30, "https://example.com/", false, false, cx);
     // The next load is another one's.
     state(&agents, 30, "https://example.com/", false, true, cx);
-    assert_eq!(steps(&agents, cx), [couldnt("Couldn't open example.com")]);
+    assert_eq!(steps(&agents, cx), [couldnt("Couldn't open: still loading")]);
 
     still_loading(
         &agents,
