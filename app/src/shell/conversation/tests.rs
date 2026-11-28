@@ -3117,7 +3117,7 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
         "a program that takes no effort has a trigger"
     );
     for picked in [None, Some("high")] {
-        show(Some((levels, picked)), &shell, cx);
+        show(Some((levels.to_vec(), picked)), &shell, cx);
         let trigger = view.read_with(cx, |view, _| view.effort_drawn.get());
         let trigger = trigger.expect("the effort trigger drawn");
         cx.simulate_click(trigger.center(), Modifiers::none());

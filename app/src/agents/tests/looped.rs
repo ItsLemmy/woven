@@ -1,0 +1,147 @@
+//! A thread in ilo's own loop (#4465) on a maker ilo has no adapter for: one Wire more, and the
+//! model menu offers its account, its levels are its listing's, and a thread on it runs a tool
+//! step through the one gate, with no other change.
+
+use std::sync::Arc;
+
+use super::*;
+use crate::agents::model::http;
+use crate::agents::model::tests::{Answer, FAKE, Stand, endpoint, events, stand};
+use crate::agents::task::{Road, Start, State};
+use crate::agents::tier::Tier;
+use crate::agents::turns::run::Account;
+use crate::model_menu::{ModelPick, TaskAgents, account_agents, model_choices};
+
+/// The stand-in maker's listing, as its own shapes say it.
+fn listing() -> Answer {
+    let listing = json!({ "models": [
+        { "key": "fake-1", "title": "Fake One", "window": 64000, "levels": ["quick", "deep"] },
+        { "key": "fake-2", "title": "Fake Two", "window": 32000 },
+    ] })
+    .to_string();
+    Answer::Send(format!(
+        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{listing}",
+        listing.len()
+    ))
+}
+
+/// The user's account at the stand-in, its models as its listing gave them.
+fn account(stand: &Stand) -> Account {
+    let endpoint = Arc::new(endpoint(stand));
+    let models = http::list(&FAKE, &endpoint).expect("its listing");
+    Account {
+        id: "fake-key".into(),
+        maker: "Fake Maker".into(),
+        wire: &FAKE,
+        endpoint,
+        models,
+    }
+}
+
+/// Runs the app until `done` holds, as the loop's threads answer from threads of their own.
+fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("it never happened");
+}
+
+#[test]
+fn a_makers_account_is_a_group_of_the_model_menu_with_its_listings_levels() {
+    let stand = stand(vec![listing()]);
+    let agents = account_agents(&[account(&stand)]);
+    let [agent] = agents.as_slice() else {
+        panic!("{agents:?}")
+    };
+    assert_eq!(agent.efforts("fake-1"), ["quick", "deep"]);
+    // A model whose listing names no levels has no trigger and sends none.
+    assert!(agent.efforts("fake-2").is_empty());
+    let offered = TaskAgents {
+        agents: agents.clone(),
+        known: true,
+        ..Default::default()
+    };
+    let (items, picks) = model_choices(&offered, None, false);
+    let names: Vec<String> = items.iter().map(|item| item.title.to_string()).collect();
+    let heading = names.iter().position(|name| name == "Fake Maker");
+    let heading = heading.unwrap_or_else(|| panic!("no group: {names:?}"));
+    assert!(items[heading].header);
+    let models: Vec<&ModelPick> = picks.iter().skip(heading + 1).collect();
+    assert!(
+        models.contains(&&ModelPick::Model("fake-key".into(), "fake-1".into())),
+        "{models:?}"
+    );
+    assert!(
+        models.contains(&&ModelPick::Model("fake-key".into(), "fake-2".into())),
+        "{models:?}"
+    );
+}
+
+#[gpui::test]
+fn a_thread_on_a_makers_model_runs_its_tool_steps_through_the_one_gate(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let stand = stand(vec![
+        listing(),
+        events(&[
+            json!({ "say": "Looking at your tabs." }),
+            json!({ "use": { "id": "u1", "tool": "list_tabs", "with": {} } }),
+            json!({ "done": "calls" }),
+        ]),
+        events(&[
+            json!({ "say": "There's one tab." }),
+            json!({ "done": "stop" }),
+        ]),
+    ]);
+    let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+    let agents = agents(&browser, &configs, None, cx);
+    let account = account(&stand);
+    agents.update(cx, |agents, cx| {
+        agents.set_threads(true, cx);
+        agents.tasks.accounts.push(account);
+    });
+    let road = agents.read_with(cx, |agents, _| agents.loop_road("fake-key", None));
+    let road = road.expect("its first model");
+    assert_eq!(
+        road,
+        Road::Loop {
+            account: "fake-key".into(),
+            model: "fake-1".into()
+        }
+    );
+    let start = Start {
+        effort: Some("deep".into()),
+        ..Start::from(Tier::default())
+    };
+    let agent = agents
+        .update(cx, |agents, cx| {
+            agents.start_task(road, "Which tabs are open?", None, 1, start, cx)
+        })
+        .expect("started");
+    until(cx, |cx| {
+        agents.read_with(cx, |agents, _| {
+            matches!(agents.task(&agent).unwrap().state, State::Done { .. })
+        })
+    });
+    let seen = stand.seen.lock().unwrap();
+    assert_eq!(seen.len(), 3, "the listing and two steps");
+    let first: Value = serde_json::from_str(&seen[1].body).unwrap();
+    // The level its listing gave, and the tools the server lists the thread.
+    assert_eq!(first["effort"], "deep");
+    assert!(first["tools"].as_u64().unwrap() > 0, "{first}");
+    // The gate answered the call, and its answer went back to the model with the call's id.
+    let second: Value = serde_json::from_str(&seen[2].body).unwrap();
+    let result = (second["log"].as_array().unwrap().iter())
+        .find_map(|item| item.get("result"))
+        .expect("the call's result");
+    assert_eq!(result["id"], "u1");
+    let text = result["text"].as_str().unwrap();
+    assert!(!text.is_empty() && text != STOPPED, "{text}");
+    drop(seen);
+    // The thread's step is its trace's, as an outside agent's call is.
+    let trace = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().trace.len());
+    assert!(trace > 0, "no step in its trace");
+}

@@ -15,7 +15,7 @@ pub mod http;
 pub mod openai;
 mod sse;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// What a model can do, as its maker's listing says, or its adapter's table where the listing
 /// doesn't.

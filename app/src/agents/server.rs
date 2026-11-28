@@ -781,6 +781,11 @@ fn initialize(shared: &Shared, number: u64, agent: &str, params: &Value) -> Valu
 /// Each call's number, for the UI to match its answer to it.
 static NEXT_CALL: AtomicU64 = AtomicU64::new(1);
 
+/// A new call's number, for a call the UI is handed by another way than the server's (turns/run.rs).
+pub(super) fn next_call() -> u64 {
+    NEXT_CALL.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Runs a tool on the UI thread, and waits for its answer, which the UI then hears too: a task's
 /// trace times each step by when its call came and was answered here.
 fn call(shared: &Shared, number: u64, agent: &str, tool: &str, arguments: Value) -> ToolResult {

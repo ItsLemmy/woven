@@ -39,6 +39,7 @@ impl Settings {
         if let Some(agent) = command_bar::starts_on(&offered, picked.as_ref()) {
             let model = command_bar::next_model(picked.as_ref(), agent);
             let words = command_bar::model_words(agent, &model);
+            let levels = agent.efforts(&model).to_vec();
             let choosing = agents.clone();
             let choose = cx.listener(move |settings, _, window, cx| {
                 settings.choose_new_model(&choosing, window, cx)
@@ -48,13 +49,12 @@ impl Settings {
                 .child(self.drawn("new thread model".into()))
                 .into_any_element();
             rows.push(setting(look, MODEL, None, vec![model]));
-            let levels = command_bar::efforts_of(&agent.id);
             if !levels.is_empty() {
                 let effort = last.effort.filter(|level| levels.contains(level));
                 let words = effort.map_or(EFFORT_DEFAULT.into(), command_bar::effort_name);
                 let agents = agents.clone();
                 let choose = cx.listener(move |settings, _, window, cx| {
-                    settings.choose_effort(&agents, levels, effort, window, cx)
+                    settings.choose_effort(&agents, &levels, effort, window, cx)
                 });
                 let effort = self
                     .popup(Popup::NewThreadEffort, words.into(), POPUP_WIDTH, choose)
@@ -101,7 +101,7 @@ impl Settings {
     fn choose_effort(
         &mut self,
         agents: &Entity<Agents>,
-        levels: &'static [&'static str],
+        levels: &[&'static str],
         current: Option<&'static str>,
         window: &Window,
         cx: &mut Context<Self>,

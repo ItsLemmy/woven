@@ -11,8 +11,6 @@ use crate::shell::{MakerMark, MenuEntry};
 pub struct TaskAgent {
     pub id: SharedString,
     pub name: SharedString,
-    /// Its glyph, Settings › Agents' own.
-    pub glyph: &'static str,
     /// The model it runs tasks on, by name, or None for its own default.
     pub model: Option<SharedString>,
     /// That model by id, empty for its own default: Settings' Model row.
@@ -24,8 +22,22 @@ pub struct TaskAgent {
     /// The models it offers after its default, as id and name: the one list Settings' Model row
     /// is built from.
     pub models: Vec<(String, String)>,
+    /// The effort levels each model takes, by id, as its Caps say: a model not named takes the
+    /// levels of the empty id, as a program's models all take its own.
+    pub efforts: Vec<(String, Vec<&'static str>)>,
     /// When its plan's limit resets, if it's at it.
     pub resets: Option<SharedString>,
+}
+
+impl TaskAgent {
+    /// The effort levels its model `model` takes, none where it takes none, which leaves the
+    /// effort trigger out and sends no level.
+    pub fn efforts(&self, model: &str) -> &[&'static str] {
+        let of = |id: &str| (self.efforts.iter()).find(|(each, _)| each == id);
+        of(model)
+            .or_else(|| of(""))
+            .map_or(&[], |(_, levels)| levels)
+    }
 }
 
 /// What ⌘T's ask offers, as the browser last learned it: the agents signed in, the default first,
@@ -37,6 +49,35 @@ pub struct TaskAgents {
     /// The assistants installed but not signed in, by id and name, which the composer's model
     /// menu offers to sign in.
     pub signed_out: Vec<(SharedString, SharedString)>,
+}
+
+/// The accounts a thread may run on in ilo's own loop as the model menu's groups, in Models'
+/// order: each under its own name, its first model the one a thread starts on, and each model
+/// with the levels its Caps list.
+pub fn account_agents(accounts: &[crate::agents::turns::run::Account]) -> Vec<TaskAgent> {
+    let agent = |account: &crate::agents::turns::run::Account| {
+        let first = account.models.first();
+        TaskAgent {
+            id: account.id.clone().into(),
+            name: account.maker.clone(),
+            model: first.map(|model| model.name.clone().into()),
+            model_id: first.map(|model| model.id.clone()).unwrap_or_default(),
+            default_row: first.map_or(account.maker.clone(), |model| model.name.clone().into()),
+            default_model: None,
+            models: (account.models.iter())
+                .map(|model| (model.id.clone(), model.name.clone()))
+                .collect(),
+            efforts: (account.models.iter())
+                .map(|model| {
+                    let levels = model.caps.efforts.iter();
+                    let levels = levels.filter_map(|each| crate::agents::task::level(each));
+                    (model.id.clone(), levels.collect())
+                })
+                .collect(),
+            resets: None,
+        }
+    };
+    accounts.iter().map(agent).collect()
 }
 
 /// The mark before the model trigger's words: the maker's of `agent`'s models, as the menu's rows

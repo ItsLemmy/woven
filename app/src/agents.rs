@@ -4550,7 +4550,7 @@ impl Agents {
     /// numbered from 1 again each run, so kept under it an answer was listed nowhere and the next
     /// run's task of that number took it (#1913).
     fn answers_of(&self, agent: &str) -> String {
-        match self.task(agent).and_then(|task| task.cli) {
+        match self.task(agent).and_then(|task| task.cli()) {
             Some(cli) => task_answers(cli),
             None => agent.to_string(),
         }

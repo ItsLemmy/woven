@@ -332,11 +332,7 @@ fn agents(listed: &[(&str, Option<&str>)]) -> Option<TaskAgents> {
         .map(|&(id, resets)| TaskAgent {
             id: id.to_string().into(),
             name: id.to_string().into(),
-            glyph: if id == "claude" {
-                "icons/terminal.svg"
-            } else {
-                "icons/square-terminal.svg"
-            },
+            efforts: vec![(String::new(), efforts_of(id).to_vec())],
             model: (id == "claude").then(|| "Haiku".into()),
             model_id: if id == "claude" { "haiku" } else { "" }.into(),
             default_row: format!("{id}'s default").into(),

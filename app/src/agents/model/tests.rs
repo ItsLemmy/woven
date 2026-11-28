@@ -22,7 +22,7 @@ use crate::agents::turns::{Step, Turns};
 
 const KEY: &str = "sk-test-secret-1234";
 
-enum Answer {
+pub(crate) enum Answer {
     /// A whole response, after which the connection closes.
     Send(String),
     /// No response for longer than any patience here.
@@ -30,18 +30,18 @@ enum Answer {
 }
 
 /// What the stand-in was sent: its request line and headers, and its body.
-struct Seen {
-    head: String,
-    body: String,
+pub(crate) struct Seen {
+    pub(crate) head: String,
+    pub(crate) body: String,
 }
 
-struct Stand {
-    base: String,
-    seen: Arc<Mutex<Vec<Seen>>>,
+pub(crate) struct Stand {
+    pub(crate) base: String,
+    pub(crate) seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 /// A maker on a local port that gives each connection the next answer.
-fn stand(answers: Vec<Answer>) -> Stand {
+pub(crate) fn stand(answers: Vec<Answer>) -> Stand {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -83,7 +83,7 @@ fn stand(answers: Vec<Answer>) -> Stand {
 }
 
 /// A stream of these events, each a JSON `data:` line.
-fn events(events: &[Value]) -> Answer {
+pub(crate) fn events(events: &[Value]) -> Answer {
     let body: String = events
         .iter()
         .map(|event| format!("data: {event}\n\n"))
@@ -100,7 +100,7 @@ fn status(code: u16, headers: &str, body: &str) -> Answer {
     ))
 }
 
-fn endpoint(stand: &Stand) -> Endpoint {
+pub(crate) fn endpoint(stand: &Stand) -> Endpoint {
     Endpoint {
         base: stand.base.clone(),
         key: Some(Key::new(KEY.into())),
@@ -136,8 +136,8 @@ fn turn(wire: &dyn Wire, stand: &Stand) -> Vec<Delta> {
 }
 
 /// A maker ilo has no adapter for, with a listing and a stream of its own shapes.
-struct Fake;
-static FAKE: Fake = Fake;
+pub(crate) struct Fake;
+pub(crate) static FAKE: Fake = Fake;
 
 impl Wire for Fake {
     fn maker(&self) -> &'static str {

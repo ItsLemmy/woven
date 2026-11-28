@@ -310,7 +310,7 @@ impl Agents {
     /// no longer has it. One that ended in this run with its conversation kept has no
     /// line: its messages are there, over its reply field. An outside agent's session has none.
     pub(super) fn kept_lines(&self, task: &Task, lines: &mut Vec<Line>, kept: usize) {
-        let Some(cli) = task.cli.filter(|_| task.session.is_none()) else {
+        let Some(cli) = task.cli().filter(|_| task.session.is_none()) else {
             return;
         };
         let line = |key, kind| {
@@ -966,7 +966,7 @@ impl Task {
         };
         Task {
             agent,
-            cli: Some(cli),
+            road: Some(super::Road::Program(cli)),
             name: cli.name().into(),
             session: None,
             home: 0,

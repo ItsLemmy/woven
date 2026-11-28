@@ -1183,7 +1183,8 @@ impl TalkView {
     /// Default, then the levels the thread's assistant's program takes, the one picked checked.
     /// Only the user's pick here changes it, from the next message.
     fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((levels, picked)) = self.shown.as_ref().and_then(|shown| shown.effort) else {
+        let Some((levels, picked)) = self.shown.as_ref().and_then(|shown| shown.effort.clone())
+        else {
             return;
         };
         let (Some(trigger), Some(menu)) = (
@@ -1193,7 +1194,7 @@ impl TalkView {
             return;
         };
         let menu = menu.0.clone();
-        let (picks, items) = crate::command_bar::effort_choices(levels, picked);
+        let (picks, items) = crate::command_bar::effort_choices(&levels, picked);
         let view = cx.entity().downgrade();
         let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
             let action = (closed.chosen())
@@ -3488,7 +3489,7 @@ impl TalkView {
             _ => 0.,
         };
         // The effort, as ⌘T's composer has it, where the thread's program takes one.
-        let effort = (shown.and_then(|shown| shown.effort)).map(|(_, picked)| {
+        let effort = (shown.and_then(|shown| shown.effort.as_ref())).map(|(_, picked)| {
             let said: SharedString = match picked {
                 Some(level) => crate::command_bar::effort_name(level).into(),
                 None => crate::command_bar::EFFORT_NAME.into(),

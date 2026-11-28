@@ -60,7 +60,7 @@ impl Agents {
         task_dir: &Path,
         keeps: bool,
     ) -> Result<Option<Arc<Wall>>, ()> {
-        let cli = self.task(agent).and_then(|task| task.cli).ok_or(())?;
+        let cli = self.task(agent).and_then(|task| task.cli()).ok_or(())?;
         match self.runs(cli) {
             Runs::Unboxed => return Ok(None),
             Runs::Not => {

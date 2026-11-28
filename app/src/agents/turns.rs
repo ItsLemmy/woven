@@ -17,6 +17,7 @@ use serde_json::Value;
 use super::model::{Caps, Delta, Failure, Item, Part, Request, Steer, Thinking, Tool};
 use super::runner::Out;
 
+pub mod run;
 #[cfg(test)]
 mod tests;
 

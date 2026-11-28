@@ -7336,10 +7336,10 @@ mod tasks {
             agents.update(cx, |agents, cx| agents.task_action(&agent, action, cx));
         };
         let run = |cx: &mut TestAppContext| agents.read_with(cx, |agents, _| agents.run_of(&agent));
-        let levels = Cli::Claude.efforts();
+        let levels = Cli::Claude.efforts().to_vec();
         assert_eq!(
             effort(cx),
-            Some((levels, None)),
+            Some((levels.clone(), None)),
             "Claude's levels, none picked"
         );
         let first = run(cx);
@@ -7348,7 +7348,7 @@ mod tasks {
         assert!(!args[0].contains("--effort"), "the first run: {}", args[0]);
         said(&agents, &agent, Out::Ended(None), cx);
         pick(Some("high"), cx);
-        assert_eq!(effort(cx), Some((levels, Some("high"))));
+        assert_eq!(effort(cx), Some((levels.clone(), Some("high"))));
         assert_eq!(run(cx), first, "a pick alone ends no run");
         agents.update(cx, |agents, cx| agents.reply(&agent, "Go on", cx));
         let second = run(cx);
@@ -7394,13 +7394,13 @@ mod tasks {
         pick(Some("turbo"), cx);
         assert_eq!(
             effort(cx),
-            Some((levels, Some("medium"))),
+            Some((levels.clone(), Some("medium"))),
             "a level Claude doesn't list"
         );
         pick(None, cx);
         assert_eq!(
             effort(cx),
-            Some((levels, None)),
+            Some((levels.clone(), None)),
             "Default leaves it to the program"
         );
         agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
@@ -15840,6 +15840,7 @@ mod installs;
 pub(crate) mod kept;
 #[cfg(unix)]
 mod lines;
+mod looped;
 #[cfg(unix)]
 mod not_our_tools;
 mod notes;
