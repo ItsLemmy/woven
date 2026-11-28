@@ -24,7 +24,7 @@ use super::helpers::{self, Helpers};
 use super::ready::{Found, Ready};
 use super::runner::{self, Cli, Failure, Launch, Out, Process};
 use super::sign_in::Offer;
-use super::tier::{self, StartedWith, Stop, Tier};
+use super::tier::{self, StartedWith, Stop, Tier, Why};
 use super::{Agents, Client, Question, ToolResult, notes, page, site, tools};
 use crate::shell::{MakerMark, MenuEntry};
 
@@ -194,6 +194,13 @@ pub struct Conversation {
     /// beside a page draws it; and whether its program takes another for the next message, so the
     /// trigger opens its menu. None for an outside agent's session.
     pub model: Option<(Option<MakerMark>, SharedString, SharedString, bool)>,
+    /// The effort levels its assistant's program takes and the one picked, None for its own,
+    /// which the composer's effort trigger reads and its menu changes. None for a program that
+    /// takes none, and for an outside agent's session.
+    pub effort: Option<(&'static [&'static str], Option<&'static str>)>,
+    /// The messages that wait for its turn to end, oldest first, as the row above its composer
+    /// shows them.
+    pub queued: Vec<SharedString>,
 }
 
 /// Where a task under way is, as the live line over its reply field says it: working only while
@@ -305,6 +312,64 @@ impl Trace {
     pub fn summary(&self) -> (SharedString, SharedString) {
         summary(self.took, self.counted())
     }
+
+    /// What its line says folded, by kinds and counts alone, never a title or the assistant's
+    /// words: each kind once, in the order it first came, with how many steps of it; a row
+    /// that's the same step on several tabs counts each. A step that failed, and a look with its
+    /// picture, is never counted in: each stands apart, by its key, as its own line. The pages
+    /// read are counted by page, and one it opened too counts once, as opened (TS1).
+    pub fn folded(&self) -> Folded {
+        folded((self.items.iter()).flat_map(|item| match item {
+            TraceItem::Step(step) => vec![step],
+            TraceItem::Said(_) | TraceItem::Helper { .. } => Vec::new(),
+        }))
+    }
+}
+
+/// What `steps` count folded, as `Trace::folded` says: a stretch's own, or a helper's once it
+/// ended (#4464). A row that's the same step on several tabs counts each.
+pub fn folded<'a>(steps: impl Iterator<Item = &'a TraceStep>) -> Folded {
+    let steps = steps.flat_map(|step| match &step.opens {
+        Opens::Steps(tabs) if !tabs.is_empty() => tabs.iter().collect(),
+        _ => vec![step],
+    });
+    let mut folded = Folded::default();
+    let (mut opened, mut read) = (Vec::new(), Vec::new());
+    for step in steps {
+        if step.failed || matches!(step.opens, Opens::Picture(_)) {
+            folded.apart.push(step.key);
+            continue;
+        }
+        match (folded.kinds.iter_mut()).find(|(kind, _)| *kind == step.kind) {
+            Some((_, count)) => *count += 1,
+            None => folded.kinds.push((step.kind, 1)),
+        }
+        let Some(page) = step.page.as_ref() else {
+            folded.read += usize::from(step.kind == tools::StepKind::Read);
+            continue;
+        };
+        match step.kind {
+            tools::StepKind::Opened => opened.push(page),
+            tools::StepKind::Read if !(opened.iter().chain(&read)).any(|was| page.same(was)) => {
+                read.push(page);
+                folded.read += 1;
+            }
+            _ => {}
+        }
+    }
+    folded
+}
+
+/// A stretch as its folded line counts it (`Trace::folded`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Folded {
+    /// Each kind of step it took, in the order it first came, with how many.
+    pub kinds: Vec<(tools::StepKind, usize)>,
+    /// The keys of its steps that stand as lines of their own: one that failed, a look with its
+    /// picture.
+    pub apart: Vec<usize>,
+    /// The pages it read that it didn't open.
+    pub read: usize,
 }
 
 /// A stretch's summary line, its title and description: one that `took` its time, or one under
@@ -345,6 +410,13 @@ pub enum TraceItem {
         name: SharedString,
         /// The page it works on, by its tab.
         tab: Option<u64>,
+        /// When its CLI said it started, and when it ended, or for a stretch that's over, that
+        /// stretch's end: its line's time stops there (screen 4c).
+        began: Option<Instant>,
+        ended: Option<Instant>,
+        /// Its steps so far, oldest first, each at its own place in the trace: the last is the
+        /// one it's on. Its row lists them as they happen (#4464).
+        steps: Vec<TraceStep>,
     },
 }
 
@@ -354,6 +426,8 @@ pub struct TraceStep {
     /// Its place in the task's trace, which keeps the user's opening of it.
     pub key: usize,
     pub glyph: &'static str,
+    /// What it did, by its tool and what ilo judged it: what its stretch's fold counts.
+    pub kind: tools::StepKind,
     pub title: SharedString,
     /// After the title: how long it took, from 1 s, or why it failed.
     pub description: SharedString,
@@ -366,9 +440,10 @@ pub struct TraceStep {
     /// The page it acted on, by which the log groups a page's steps under the page; None for a
     /// step off any one page (a thought, a question, a step on several tabs).
     pub page: Option<OnPage>,
-    /// The assistant's own word on why it took the step, made plain, or empty: under its line in
-    /// the opened trace, as the assistant's. Never on a step that failed or was refused.
-    pub says: SharedString,
+    /// The assistant's own word on why it took the step, made plain, or empty: leading its line,
+    /// as the assistant's. A failed step keeps it, its account at the right saying it failed;
+    /// never a refused one, nor any other whose line is the product's account alone (TS3).
+    pub says: tools::Note,
 }
 
 /// The page a step acted on.
@@ -384,6 +459,15 @@ pub struct OnPage {
     /// Whether the step went to it: opened it or navigated to it, which starts a page's steps
     /// and has no line of its own unless it failed or is under way.
     pub went: bool,
+}
+
+impl OnPage {
+    /// Whether it's the page `other` is: the same site, on the same tab where both name one, as
+    /// a page's steps are grouped (`pages::paged`).
+    fn same(&self, other: &OnPage) -> bool {
+        self.site == other.site
+            && (self.tab.is_none() || other.tab.is_none() || self.tab == other.tab)
+    }
 }
 
 /// What a trace's line opens to.
@@ -535,6 +619,12 @@ pub struct Task {
     pub(in crate::agents) copying: bool,
     /// What its messages of the user's carried of their tabs (handed.rs). In memory alone.
     pub(in crate::agents) sends: handed::Sends,
+    /// The user's messages written while it worked, which wait for its turn to end (Q3's
+    /// `Waits its turn`), oldest first: the row above the composer shows them, and a Stop leaves
+    /// them there.
+    pub queued: Vec<String>,
+    /// The ends of turns that a steer interrupted, still to come, which aren't the task's own.
+    pub(super) steered: u32,
     /// The user's tabs its last your_tabs listed, by their numbers there less one, which
     /// open_your_tab reads (#4403). Kept in memory only, and dropped as it ends.
     pub(super) seen_tabs: Vec<u64>,
@@ -602,6 +692,20 @@ impl Task {
         format!("{}-{}", self.agent, seconds(self.started))
     }
 
+    /// Whether a turn of a run of ilo's is under way, which a message of the user's would go
+    /// into or wait for: not while its copies hold every message for its start.
+    pub(super) fn mid_turn(&self) -> bool {
+        self.state == State::Working
+            && self.session.is_none()
+            && self.process.is_some()
+            && !self.copying
+    }
+
+    /// Whether its run holds an effort other than the one picked since it started.
+    fn effort_outgrown(&self) -> bool {
+        (self.process.as_ref()).is_some_and(|process| process.effort() != self.effort.as_deref())
+    }
+
     /// It ended `at`. Its record keeps the log's entries from before then, and none noted after,
     /// such as its agent's disconnect, which the Mac's clock, in microseconds, can give the very
     /// time it ended (#3967).
@@ -631,6 +735,8 @@ impl Task {
     /// Ends its run: the process goes, and a message to the task starts another.
     pub(super) fn end_run(&mut self) {
         self.process = None;
+        // The ends a steer counted were that run's, and won't come.
+        self.steered = 0;
     }
 
     /// Where the turn under way starts among its messages: after the user's last.
@@ -863,6 +969,9 @@ pub enum TaskAction {
     Restore,
     /// Their reply, with the tabs of theirs picked for it, if any.
     Reply(handed::Reply),
+    /// ⌘↩ in its composer: mid-turn the message goes the other way from Q3's setting, into the
+    /// turn under way where it would wait, or waiting where it would go in; else as a reply.
+    ReplyOtherWay(handed::Reply),
     Retry,
     Stop,
     /// Done's Open <site> or Open 3 pages: every tab it left the user.
@@ -886,6 +995,14 @@ pub enum TaskAction {
     /// The model the user picked in a going thread's model menu, by id, empty for its program's
     /// own default: it holds from the next message, where the program takes one.
     PickModel(String),
+    /// The effort level the user picked in a thread's effort menu, None for its program's own:
+    /// it holds from the next message, as the composer's does for a thread's start.
+    PickEffort(Option<String>),
+    /// The queued row's Send Now on the message at this place in its queue: it goes into the
+    /// turn under way, or, with none, it's the next turn.
+    SendQueued(usize),
+    /// The queued row's Remove, or its Edit, which puts it back in the composer first.
+    RemoveQueued(usize),
     /// An ilo line's Hand back: the tab goes back to the agent.
     HandBack(u64),
     /// The stopped line's Hand Back, on an outside agent's task: its pages are its client's
@@ -1325,7 +1442,7 @@ impl Agents {
         // Whether `action` asks more of the agent: a reply to its ask only lets it finish.
         let answers = self.task(agent).is_some_and(|task| task.asking.is_some());
         let asks = match action {
-            TaskAction::Reply(_) => !answers,
+            TaskAction::Reply(_) | TaskAction::ReplyOtherWay(_) => !answers,
             TaskAction::Retry => true,
             _ => false,
         };
@@ -1344,7 +1461,8 @@ impl Agents {
                 let named = Some(agent).filter(|agent| !agent.is_empty());
                 return (None, self.restore_task(named, cx));
             }
-            TaskAction::Reply(reply) => self.reply_with(agent, reply, cx),
+            TaskAction::Reply(reply) => self.reply_with(agent, reply, false, cx),
+            TaskAction::ReplyOtherWay(reply) => self.reply_with(agent, reply, true, cx),
             TaskAction::Retry => self.retry_task(agent, cx),
             TaskAction::Stop => self.stop_task(agent, cx),
             TaskAction::Open => return (self.open_result(agent, None, cx), None),
@@ -1379,6 +1497,9 @@ impl Agents {
             TaskAction::ReturnTab(tab) => _ = self.return_tab(agent, tab, handed::By::User, cx),
             TaskAction::Unhold(which) => self.unhold(agent, which, cx),
             TaskAction::PickModel(id) => self.pick_model(agent, &id, cx),
+            TaskAction::PickEffort(level) => self.pick_effort(agent, level.as_deref(), cx),
+            TaskAction::SendQueued(at) => self.send_queued(agent, at, cx),
+            TaskAction::RemoveQueued(at) => self.remove_queued(agent, at, cx),
         }
         (None, None)
     }
@@ -1551,6 +1672,16 @@ impl Agents {
                     cli.switches_model(),
                 )
             }),
+            effort: (task.cli.map(Cli::efforts))
+                .filter(|levels| !levels.is_empty() && task.session.is_none())
+                .map(|levels| {
+                    let picked = (task.effort.as_deref())
+                        .and_then(|level| levels.iter().copied().find(|each| *each == level));
+                    (levels, picked)
+                }),
+            queued: (task.queued.iter())
+                .map(|text| text.clone().into())
+                .collect(),
         })
     }
 
@@ -2065,6 +2196,42 @@ impl Agents {
         cx.notify();
     }
 
+    /// The run of `agent`'s is over, as the effort it holds isn't the one picked: whatever starts
+    /// it next starts it at the new level. Its strands end with it, each call answered as stopped,
+    /// and what it asked goes unanswered, so no answer to it is the next run's act.
+    fn end_outgrown_run(&mut self, agent: &str, cx: &mut Context<Self>) {
+        let Some(task) = self.task_mut(agent) else {
+            return;
+        };
+        task.end_run();
+        task.helpers.end_strands(task.trace.len());
+        task.asking = None;
+        self.forget_waiting(agent, None, cx);
+    }
+
+    /// The user's pick in a thread's effort menu: only a level its program lists, or None for the
+    /// program's own. Its run holds the level it started at, so the next message starts another
+    /// (`reply`).
+    fn pick_effort(&mut self, agent: &str, level: Option<&str>, cx: &mut Context<Self>) {
+        let Some(task) = self.task_mut(agent) else {
+            return;
+        };
+        let Some(cli) = task.cli else { return };
+        let level = match level {
+            Some(level) => match cli.efforts().iter().find(|each| **each == level) {
+                Some(level) => Some(level.to_string()),
+                None => return,
+            },
+            None => None,
+        };
+        task.effort = level;
+        log!(
+            "browser: task {agent} effort {}",
+            task.effort.as_deref().unwrap_or("default")
+        );
+        cx.notify();
+    }
+
     /// Run tasks with, in Settings › Agents.
     pub fn set_default_task_agent(&mut self, cli: Cli, cx: &mut Context<Self>) {
         self.tasks.default = Some(cli);
@@ -2222,6 +2389,8 @@ impl Agents {
             ran_boxed: Vec::new(),
             copying: false,
             sends: Default::default(),
+            queued: Vec::new(),
+            steered: 0,
         };
         self.tasks.tasks.push(task);
         self.tokens_changed();
@@ -2754,6 +2923,12 @@ impl Agents {
             // The turn ilo interrupted at the helpers' limit ends, however its CLI says so. The
             // first since the user wrote, the task goes on in a new turn that starts with what
             // ilo tells it; the second, the turn ends as any does and the task waits for them.
+            // The end of a turn a steer interrupted, which goes on as the steered message's.
+            Out::Ended(_)
+                if let Some(task) = self.task_mut(&agent).filter(|task| task.steered > 0) =>
+            {
+                task.steered -= 1;
+            }
             Out::Ended(_)
                 if let Some(after) = self
                     .task_mut(&agent)
@@ -2797,6 +2972,7 @@ impl Agents {
                 }
                 // However it ended, and by the name it has now (#4105).
                 self.keep_ended(&agent, cx);
+                self.send_next_queued(&agent, cx);
             }
             // The turn the user stopped ends as an error; their stop is what the card says.
             Out::Ended(Some(_))
@@ -2927,13 +3103,20 @@ impl Agents {
 
     /// The user's reply, which the agent reads once its turn under way ends.
     pub fn reply(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
-        self.reply_with(agent, text.into(), cx);
+        self.reply_with(agent, text.into(), false, cx);
     }
 
     /// The user's reply with the tabs of theirs picked for it, which are handed to the thread as
     /// its assistant is given the message, and told of in it after their words. A tab alone is a
-    /// reply; no words and no tab that goes is none.
-    fn reply_with(&mut self, agent: &str, reply: handed::Reply, cx: &mut Context<Self>) {
+    /// reply; no words and no tab that goes is none. Mid-turn it goes the other way from Q3's
+    /// setting if `other_way` (⌘↩).
+    fn reply_with(
+        &mut self,
+        agent: &str,
+        reply: handed::Reply,
+        other_way: bool,
+        cx: &mut Context<Self>,
+    ) {
         let handed::Reply { text, tabs } = reply;
         let text = text.trim();
         if text.is_empty() && tabs.is_empty() {
@@ -2960,6 +3143,13 @@ impl Agents {
             let text = text.to_string().into();
             task.sends.hold(handed::Reply { text, tabs }, titles);
             return cx.notify();
+        }
+        // Mid-turn, a message of the user's waits for the turn to end, or goes into it (Q3).
+        if tabs.is_empty() && self.task(agent).is_some_and(Task::mid_turn) {
+            return match self.goes_in_now != other_way {
+                true => self.steer(agent, text, cx),
+                false => self.queue(agent, text, cx),
+            };
         }
         self.give_reply(agent, text, tabs, titles, cx);
     }
@@ -2993,6 +3183,14 @@ impl Agents {
         // A reply to a task that has ended takes it up, if its conversation is kept (#4105).
         self.pick_up(agent, cx);
         let resumes = self.resumes(agent);
+        // A run holds the effort it started at: one picked since ends it between turns, so this
+        // message starts the next at the new level, going on as a run that went would. A message
+        // that waited for the turn to end goes so too, and one steered in ends the run under way.
+        let other_effort = (self.task(agent))
+            .is_some_and(|task| task.state != State::Working && task.effort_outgrown());
+        if other_effort {
+            self.end_outgrown_run(agent, cx);
+        }
         let Some(task) = self.task_mut(agent) else {
             return false;
         };
@@ -3030,6 +3228,91 @@ impl Agents {
         self.wait_for_answer(agent, cx);
         cx.notify();
         true
+    }
+
+    /// A message the user wrote while `agent` worked, which waits for its turn to end.
+    fn queue(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
+        let Some(task) = self.task_mut(agent) else {
+            return;
+        };
+        task.queued.push(text.to_string());
+        // A count, never the words.
+        log!("browser: task {agent} queued {}", task.queued.len());
+        cx.notify();
+    }
+
+    /// The user's message goes into `agent`'s turn under way (runner `steer`), as theirs. After
+    /// another effort is picked it ends the run under way instead, which holds the old one, and
+    /// starts the next at the new level, as a reply between turns does.
+    fn steer(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
+        if self.task(agent).is_some_and(Task::effort_outgrown) {
+            self.end_outgrown_run(agent, cx);
+        }
+        let resumes = self.resumes(agent);
+        let Some(task) = self.task_mut(agent) else {
+            return;
+        };
+        task.messages
+            .push(Message::new(Who::User, text.to_string()));
+        task.writing = None;
+        task.helpers.turned(task.trace.len());
+        let text = match task.told.take() {
+            Some(told) => format!("{told}\n\n{text}"),
+            None => text.to_string(),
+        };
+        let steered = task.process.as_mut().map(|process| process.steer(&text));
+        match steered {
+            Some(Ok(ends)) => {
+                task.steered += u32::from(ends);
+                log!("browser: task {agent} steered");
+            }
+            // Gone, or ended for its effort: a new run, which goes on with the conversation its
+            // assistant kept, or is given the conversation with this in it, as a reply's is.
+            _ => {
+                let first = match resumes {
+                    true => text,
+                    false => conversation(task),
+                };
+                self.launch(agent, &first, cx);
+            }
+        }
+        self.wait_for_answer(agent, cx);
+        cx.notify();
+    }
+
+    /// The queued row's Send Now: the message goes into the turn under way, or is the next turn
+    /// once there's none, as after a Stop.
+    fn send_queued(&mut self, agent: &str, at: usize, cx: &mut Context<Self>) {
+        let Some(task) = self.task_mut(agent).filter(|task| at < task.queued.len()) else {
+            return;
+        };
+        let text = task.queued.remove(at);
+        match task.mid_turn() {
+            true => self.steer(agent, &text, cx),
+            false => self.reply(agent, &text, cx),
+        }
+    }
+
+    fn remove_queued(&mut self, agent: &str, at: usize, cx: &mut Context<Self>) {
+        let Some(task) = self.task_mut(agent).filter(|task| at < task.queued.len()) else {
+            return;
+        };
+        task.queued.remove(at);
+        log!("browser: task {agent} queued {}", task.queued.len());
+        cx.notify();
+    }
+
+    /// The turn of `agent`'s that ended was its own, and the first message waiting goes, as the
+    /// user's reply would have then. A Stop or a failure leaves them waiting.
+    fn send_next_queued(&mut self, agent: &str, cx: &mut Context<Self>) {
+        let Some(task) = self.task_mut(agent) else {
+            return;
+        };
+        if task.queued.is_empty() || !matches!(task.state, State::Done { .. }) {
+            return;
+        }
+        let text = task.queued.remove(0);
+        self.reply(agent, &text, cx);
     }
 
     /// The user's reply to the task's ask, which answers it. The tabs of theirs picked for it are
@@ -3080,6 +3363,7 @@ impl Agents {
         task.asking = None;
         task.writing = None;
         task.waiting = None;
+        task.steered = 0;
         // A session's agent is its client's, whose calls under way the user stops, on each of its
         // connections, as the agent path always has. Its Stop is logged before each of its
         // sessions ends, this one too, so each one's record has it (session_stopped).
@@ -3420,7 +3704,12 @@ impl Agents {
     /// of its client's session, which its first call that opens or acts on a tab starts. A
     /// run's steps are steps of their own (`trace_step`); its name and its finish aren't steps of
     /// its work.
-    pub(super) fn trace_call(&mut self, call: &super::Call, says: String, cx: &mut Context<Self>) {
+    pub(super) fn trace_call(
+        &mut self,
+        call: &super::Call,
+        says: tools::Note,
+        cx: &mut Context<Self>,
+    ) {
         let tool = call.tool.as_str();
         let key = match self.task(&call.agent) {
             Some(_) => call.agent.clone(),
@@ -3491,7 +3780,7 @@ impl Agents {
         call: u64,
         tab: u64,
         step: &Value,
-        says: String,
+        says: tools::Note,
         cx: &App,
     ) {
         let Some(key) = self.tracer(agent, call) else {
@@ -3677,6 +3966,23 @@ impl Agents {
     pub(super) fn tracer(&self, agent: &str, call: u64) -> Option<String> {
         let task = self.task(agent).or_else(|| self.session_of(agent, call))?;
         Some(task.agent.clone())
+    }
+
+    /// Writes what ilo judged the act of `agent`'s call `call` does beyond its page, `why`, onto
+    /// the step it was traced as: until then that step's line keeps the product's words
+    /// (`tools::product_words`).
+    pub(super) fn judged(&mut self, agent: &str, connection: u64, call: u64, why: Option<Why>) {
+        if call == 0 {
+            return;
+        }
+        let key = (self.acting_task(agent, connection, call)).map(|task| task.agent.clone());
+        let Some(task) = key.and_then(|key| self.task_mut(&key)) else {
+            return;
+        };
+        let step = (task.trace.iter_mut()).rfind(|step| step.call == call && step.ended.is_none());
+        if let Some(step) = step {
+            step.did.judged = why.map_or(tools::Judged::Page, tools::Judged::Refusable);
+        }
     }
 
     /// The task an act of `agent`'s on `connection`, for its call `call` (0 for none), is of: a ⌘T
@@ -4096,6 +4402,8 @@ impl Agents {
             ran_boxed: Vec::new(),
             copying: false,
             sends: Default::default(),
+            queued: Vec::new(),
+            steered: 0,
         });
         cx.notify();
         Some(key)
@@ -4551,10 +4859,7 @@ impl Agents {
         let url = on_tab.url.to_string();
         let element = (arguments.get("ref").and_then(Value::as_str).zip(tab))
             .and_then(|(name, tab)| self.refs.get(&tab)?.get(name).cloned());
-        let named = |element: &page::Element| match element.name.trim().is_empty() {
-            true => format!("the {}", element.role),
-            false => page::curly(element.name.trim(), 40),
-        };
+        let named = |element: &page::Element| tools::named(&element.name, &element.role);
         let (on, page) = (site(&url), address(&url));
         let mut did = tools::Did {
             tool: tool.to_string(),
@@ -4580,7 +4885,7 @@ impl Agents {
                             did.text = url;
                         }
                         // The site is a host or a kind of page, never the assistant's words.
-                        None => (did.site, did.page) = ("page".into(), page::clip(url, 60)),
+                        None => (did.site, did.page) = ("page".into(), page::cut(url, 60)),
                     }
                     if tool == "open_tab" {
                         did.tab = None;
@@ -4624,7 +4929,7 @@ impl Agents {
                     (true, true, None) => String::new(),
                 };
             }
-            "check" => did.target = format!("“{}”", page::clip(&string("text"), 40)),
+            "check" => did.target = format!("“{}”", page::cut(&string("text"), 40)),
             "list_tabs" | "list_profiles" | "your_tabs" | "ask" => {
                 (did.site, did.tab, did.page, did.title) =
                     (String::new(), None, String::new(), String::new())
@@ -5324,7 +5629,12 @@ fn hold_waits(lines: &mut [Line], waiting: impl Fn(usize) -> bool) {
                 }
                 step.running &= tabs.iter().any(|tab| tab.running);
             }
-            _ => step.running &= !waiting(step.key),
+            _ if waiting(step.key) => {
+                step.running = false;
+                // A step waiting on the user keeps the product's words (`tools::product_words`).
+                step.says = tools::Note::default();
+            }
+            _ => {}
         }
     }
 }
@@ -5381,7 +5691,7 @@ fn tense(step: &Traced) -> tools::Tense {
 fn address(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let rest = rest.strip_prefix("www.").unwrap_or(rest);
-    page::clip(rest.strip_suffix('/').unwrap_or(rest), 60)
+    page::cut(rest.strip_suffix('/').unwrap_or(rest), 60)
 }
 
 /// A duration in whole seconds as a trace says it, in the units the app's other times have:
@@ -5521,7 +5831,7 @@ fn steps(lines: Vec<Line>) -> Vec<Line> {
             Line::Trace(trace) => (trace.items.into_iter())
                 .filter_map(|item| match item {
                     TraceItem::Step(step) => Some(Line::Step(TraceStep {
-                        says: SharedString::default(),
+                        says: tools::Note::default(),
                         opens: match step.opens {
                             Opens::Thought(_) => Opens::Nothing,
                             opens => opens,
@@ -5678,9 +5988,11 @@ impl<'a> Stretch<'a> {
                 // A helper's one line is the step it's on, where it started or in the place of
                 // its first. Its page is that step's, the one the step opened, or before it has
                 // a step, the one it opened or named.
-                Together::Helper { helper, key, on } => {
+                Together::Helper { helper, key, steps } => {
+                    let on = steps.last().copied();
                     let all = self.helpers;
                     let page = |key: usize| all.and_then(|all| all.opened_at(key));
+                    let (began, ended) = all.map_or((None, None), |all| all.times(helper));
                     TraceItem::Helper {
                         step: match on {
                             Some(on) => helper_step(key, on),
@@ -5691,6 +6003,12 @@ impl<'a> Stretch<'a> {
                             Some((at, step)) => step.did.tab.or_else(|| page(at)),
                             None => all.and_then(|all| all.page(helper)),
                         },
+                        began,
+                        ended,
+                        // Each step at its own place, so a line keeps its key as it finishes.
+                        steps: (steps.iter())
+                            .map(|&(at, step)| helper_step(at, (at, step)))
+                            .collect(),
                     }
                 }
             })
@@ -5698,7 +6016,14 @@ impl<'a> Stretch<'a> {
         // A stretch that's over has nothing under way, a helper's line neither: what its
         // assistant does with helpers once a turn ends or is interrupted isn't ilo's to show.
         if !running {
+            let over = ended.into_iter().chain(end).max();
             for item in &mut items {
+                if let TraceItem::Helper { ended, .. } = item {
+                    *ended = ended.or(over);
+                }
+                if let TraceItem::Helper { steps, .. } = item {
+                    steps.iter_mut().for_each(|step| step.running = false);
+                }
                 if let TraceItem::Step(step) | TraceItem::Helper { step, .. } = item {
                     step.running = false;
                     if let Opens::Steps(steps) = &mut step.opens {
@@ -5727,11 +6052,11 @@ enum Together<'a> {
     Steps(Vec<(usize, &'a Traced)>),
     Said(SharedString),
     /// A helper as one line (#4102): which helper, the line's key, which is its own from where
-    /// it started and else its first step's place, and the step it's on, if it has one yet.
+    /// it started and else its first step's place, and its steps so far, the last the one it's on.
     Helper {
         helper: usize,
         key: usize,
-        on: Option<(usize, &'a Traced)>,
+        steps: Vec<(usize, &'a Traced)>,
     },
 }
 
@@ -5755,16 +6080,18 @@ fn together(gathered: Vec<Gathered<'_>>) -> Vec<Together<'_>> {
             Gathered::Helper(helper, at, step) => {
                 let line = lines.iter_mut().find_map(|line| match line {
                     Together::Helper {
-                        helper: each, on, ..
-                    } if *each == helper => Some(on),
+                        helper: each,
+                        steps,
+                        ..
+                    } if *each == helper => Some(steps),
                     _ => None,
                 });
                 match line {
-                    Some(on) => *on = Some((at, step)),
+                    Some(steps) => steps.push((at, step)),
                     None => lines.push(Together::Helper {
                         helper,
                         key: at,
-                        on: Some((at, step)),
+                        steps: vec![(at, step)],
                     }),
                 }
                 continue;
@@ -5775,7 +6102,7 @@ fn together(gathered: Vec<Gathered<'_>>) -> Vec<Together<'_>> {
                     lines.push(Together::Helper {
                         helper,
                         key: helpers::BEGAN + helper,
-                        on: None,
+                        steps: Vec::new(),
                     });
                 }
                 continue;
@@ -5839,6 +6166,7 @@ fn helper_began(key: usize, running: bool) -> TraceStep {
     TraceStep {
         key,
         glyph: tools::step_glyph(""),
+        kind: tools::StepKind::Other,
         title: SharedString::default(),
         description: SharedString::default(),
         running,
@@ -5846,7 +6174,7 @@ fn helper_began(key: usize, running: bool) -> TraceStep {
         opens: Opens::Nothing,
         under: SharedString::default(),
         page: None,
-        says: "".into(),
+        says: tools::Note::default(),
     }
 }
 
@@ -5864,6 +6192,7 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
         return TraceStep {
             key,
             glyph: tools::step_glyph(&step.did.tool),
+            kind: tools::StepKind::of(&step.did),
             title: tools::close_title(&step.did, close).into(),
             description: "".into(),
             running: false,
@@ -5871,7 +6200,7 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
             opens: Opens::Nothing,
             under: SharedString::default(),
             page: on_page(&step.did),
-            says: "".into(),
+            says: tools::Note::default(),
         };
     }
     let description = match (&step.error, took) {
@@ -5900,11 +6229,17 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
             format!("Thought for {}", duration(took.as_secs().max(1))),
             String::new(),
         ),
+        // A failed step says its reason in its account (TS2).
+        (_, _, Some(_)) => (
+            tools::failed_account(&step.did, &description),
+            String::new(),
+        ),
         _ => (tools::step_title(&step.did, tense(step)), description),
     };
     TraceStep {
         key,
         glyph: tools::step_glyph(&step.did.tool),
+        kind: tools::StepKind::of(&step.did),
         title: title.into(),
         description: description.into(),
         running: step.ended.is_none(),
@@ -5918,10 +6253,15 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
         .or_else(|| step.opened_in.clone())
         .unwrap_or_default(),
         page: on_page(&step.did),
-        // The assistant's word on its step, only on one that went as it asked.
-        says: match step.error {
-            None => step.did.says.clone().into(),
-            Some(_) => SharedString::default(),
+        // The assistant's word on its step, only where the product's words needn't stand.
+        says: match tools::product_words(
+            &step.did,
+            step.ended.is_none(),
+            step.kind.is_some_and(tools::Kind::refused),
+            waits(step),
+        ) {
+            false => step.did.says.clone(),
+            true => tools::Note::default(),
         },
     }
 }
@@ -5950,10 +6290,14 @@ fn trace_group(steps: &[(usize, &Traced)]) -> TraceStep {
     let tabs: Vec<TraceStep> = (steps.iter())
         .map(|&(key, step)| {
             let line = trace_step(&[(key, step)]);
+            // A tab's line is its address, and why it failed at its right, as its own line's
+            // account would say it.
+            let why = (step.error.as_ref()).map(|_| tools::reason(step.kind).into());
             match step.did.page.is_empty() {
                 true => line,
                 false => TraceStep {
                     title: step.did.page.clone().into(),
+                    description: why.unwrap_or(line.description.clone()),
                     ..line
                 },
             }
@@ -5970,6 +6314,7 @@ fn trace_group(steps: &[(usize, &Traced)]) -> TraceStep {
         return TraceStep {
             key,
             glyph: tools::step_glyph(&did.tool),
+            kind: tools::StepKind::of(&did),
             title: tools::close_title(&did, close).into(),
             description: "".into(),
             running: false,
@@ -5977,7 +6322,7 @@ fn trace_group(steps: &[(usize, &Traced)]) -> TraceStep {
             opens: Opens::Steps(tabs),
             under: SharedString::default(),
             page: None,
-            says: "".into(),
+            says: tools::Note::default(),
         };
     }
     let failed = tabs.iter().filter(|tab| tab.failed).count();
@@ -6006,9 +6351,12 @@ fn trace_group(steps: &[(usize, &Traced)]) -> TraceStep {
         (1.., _) => format!("{} of {count}", count - running),
         // Failed on each, it says why if it's the same why.
         (0, failed) if failed == count => {
-            let why = &tabs[0].description;
-            match tabs.iter().all(|tab| tab.description == *why) {
-                true => why.to_string(),
+            let why = tools::reason(first.kind);
+            match steps
+                .iter()
+                .all(|(_, step)| tools::reason(step.kind) == why)
+            {
+                true => why,
                 false => String::new(),
             }
         }
@@ -6020,17 +6368,35 @@ fn trace_group(steps: &[(usize, &Traced)]) -> TraceStep {
             _ => String::new(),
         },
     };
+    // Done with some or all failed, it says so in TS2's shape with the count (TS5), and the why
+    // they share.
+    let failed_on = (steps.iter()).filter(|(_, step)| step.error.is_some() && step.ended.is_some());
+    let whys: Vec<String> = failed_on
+        .map(|(_, step)| tools::reason(step.kind))
+        .collect();
+    let why = match whys.iter().all(|why| *why == whys[0]) {
+        true => whys.first().cloned().unwrap_or_default(),
+        false => String::new(),
+    };
+    let account = (running == 0 && failed > 0)
+        .then(|| tools::group_failed(&did, failed, count, &why))
+        .flatten();
+    let (title, description) = match account {
+        Some(account) => (account, String::new()),
+        None => (tools::group_title(&did, count, tense), description),
+    };
     TraceStep {
         key,
         glyph: tools::step_glyph(&did.tool),
-        title: tools::group_title(&did, count, tense).into(),
+        kind: tools::StepKind::of(&did),
+        title: title.into(),
         description: description.into(),
         running: running > 0,
         failed: failed > 0,
         opens: Opens::Steps(tabs),
         under: SharedString::default(),
         page: None,
-        says: "".into(),
+        says: tools::Note::default(),
     }
 }
 
@@ -6287,11 +6653,107 @@ fn end_old_task_files(
 mod finished_tests {
     use super::*;
 
+    /// A folded stretch counts each kind once, in the order it first came, a row on several tabs
+    /// by each tab, and holds out a failed step and a look with its picture by their keys, so
+    /// neither is ever folded into a count (Q12).
+    #[test]
+    fn a_fold_counts_kinds_and_holds_out_failures_and_looks() {
+        let step = |key, kind, failed, opens| TraceStep {
+            key,
+            glyph: "icons/globe.svg",
+            kind,
+            title: "".into(),
+            description: "".into(),
+            running: false,
+            failed,
+            opens,
+            under: "".into(),
+            page: None,
+            says: tools::Note::default(),
+        };
+        use tools::StepKind::*;
+        let tabs = vec![
+            step(4, Opened, false, Opens::Nothing),
+            step(5, Opened, true, Opens::Nothing),
+            step(6, Opened, false, Opens::Nothing),
+        ];
+        let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, Vec::new());
+        let picture = Opens::Picture(Arc::new(picture));
+        let trace = Trace {
+            key: 1,
+            running: false,
+            took: Some(9),
+            started: None,
+            items: vec![
+                TraceItem::Step(step(1, Searched, false, Opens::Nothing)),
+                TraceItem::Said("Found three".into()),
+                TraceItem::Step(step(3, Opened, false, Opens::Steps(tabs))),
+                TraceItem::Step(step(7, Clicked, true, Opens::Nothing)),
+                TraceItem::Step(step(8, Looked, false, picture)),
+                TraceItem::Step(step(9, Searched, false, Opens::Nothing)),
+            ],
+        };
+        assert_eq!(
+            trace.folded(),
+            Folded {
+                kinds: vec![(Searched, 2), (Opened, 2)],
+                apart: vec![5, 7, 8],
+                read: 0,
+            }
+        );
+    }
+
+    /// A page read counts once, and one the stretch opened counts as opened alone (TS1): its
+    /// own steps on it are read, never opened twice.
+    #[test]
+    fn a_fold_counts_the_pages_read_once_and_an_opened_one_as_opened() {
+        let step = |key, kind, tab, site: &str| TraceStep {
+            key,
+            glyph: "icons/globe.svg",
+            kind,
+            title: "".into(),
+            description: "".into(),
+            running: false,
+            failed: false,
+            opens: Opens::Nothing,
+            under: "".into(),
+            page: Some(OnPage {
+                tab,
+                site: site.to_string().into(),
+                title: "".into(),
+                went: kind == tools::StepKind::Opened,
+            }),
+            says: tools::Note::default(),
+        };
+        use tools::StepKind::*;
+        let items = [
+            step(1, Opened, None, "a.example"),
+            step(2, Read, Some(30), "a.example"),
+            step(3, Read, Some(31), "b.example"),
+            step(4, Read, Some(31), "b.example"),
+            step(5, Read, Some(32), "b.example"),
+        ];
+        let trace = Trace {
+            key: 1,
+            running: false,
+            took: Some(9),
+            started: None,
+            items: items.into_iter().map(TraceItem::Step).collect(),
+        };
+        let folded = trace.folded();
+        assert_eq!(folded.kinds, [(Opened, 1), (Read, 4)]);
+        assert_eq!(
+            folded.read, 2,
+            "a.example was opened; b.example is read on two tabs"
+        );
+    }
+
     /// An outside app's session shows the product's own step lines alone: never its client's note
     /// on a step, nor a thought's text, though its title and what the step opened stay.
     #[test]
     fn a_sessions_lines_say_nothing_its_client_says() {
         let step = |key, opens| TraceStep {
+            kind: Default::default(),
             key,
             glyph: "icons/globe.svg",
             title: "Opened tickets.example".into(),

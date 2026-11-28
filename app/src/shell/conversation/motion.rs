@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use gpui::{Bounds, Pixels, SharedString};
 
-use super::{Fold, markdown};
+use super::{Fold, markdown, step_words};
 use crate::agents::task::{Conversation, Line, Opens, Trace, TraceItem, TraceStep};
 use crate::shell::cubic_bezier;
 use crate::tokens::shell::conversation::motion::{
@@ -239,9 +239,15 @@ pub(super) fn fading(
 /// Where a trace's steps are, each by its key, those of a turn's same step on several tabs too.
 fn steps(trace: &Trace) -> impl Iterator<Item = &TraceStep> {
     (trace.items.iter())
-        .filter_map(|item| match item {
-            TraceItem::Step(step) | TraceItem::Helper { step, .. } => Some(step),
-            TraceItem::Said(_) => None,
+        .flat_map(|item| match item {
+            TraceItem::Step(step) => vec![step],
+            // A helper's steps under its row (#4464), and its row's own step where that isn't
+            // one of them: the row of one that started before its first step.
+            TraceItem::Helper { step, steps, .. } => {
+                let row = (!steps.iter().any(|each| each.key == step.key)).then_some(step);
+                row.into_iter().chain(steps).collect()
+            }
+            TraceItem::Said(_) => Vec::new(),
         })
         .flat_map(and_inner)
 }
@@ -390,7 +396,7 @@ impl Motion {
                 self.came.insert(Key::Aside(trace.key, index), now);
             }
         }
-        // Its fold's words crossfade as its stretch ends, from Weaving to Woven in.
+        // Its fold's words crossfade as its stretch ends, from Weaving to what it did.
         if was.took != trace.took {
             let (title, note) = super::fold_words(was, now);
             self.swaps.insert(
@@ -411,7 +417,9 @@ impl Motion {
     }
 
     /// Steps changed from `was`: one that came rises, and one that finished says so, its title
-    /// crossfading to its past tense, then its note fading in.
+    /// crossfading to its past tense, then its note fading in. A step the assistant spoke to keeps
+    /// its words, and its account at the right fades in in its new tense. With motion reduced, a
+    /// step changes to its new words and colours at once, with no fade (TS7).
     fn steps_changed<'a>(
         &mut self,
         was: impl Iterator<Item = &'a TraceStep>,
@@ -420,24 +428,25 @@ impl Motion {
     ) {
         let before: HashMap<usize, &TraceStep> = was.map(|step| (step.key, step)).collect();
         for step in steps {
-            match before.get(&step.key) {
-                None => _ = self.came.insert(Key::Step(step.key), now),
-                Some(old) if old.title != step.title => {
-                    let was = Was {
-                        title: old.title.clone(),
-                        note: old.description.clone(),
-                        chevron: true,
-                        since: now,
-                    };
-                    self.swaps.insert(Fold::Step(step.key), was);
-                    if old.description != step.description {
-                        self.notes.insert(step.key, now);
-                    }
-                }
-                Some(old) if old.description != step.description => {
-                    _ = self.notes.insert(step.key, now)
-                }
-                _ => {}
+            let Some(old) = before.get(&step.key) else {
+                _ = self.came.insert(Key::Step(step.key), now);
+                continue;
+            };
+            if self.still {
+                continue;
+            }
+            let ((old_title, old_note), (title, note)) = (step_words(old), step_words(step));
+            if old_title != title {
+                let was = Was {
+                    title: old_title,
+                    note: old_note.clone(),
+                    chevron: true,
+                    since: now,
+                };
+                self.swaps.insert(Fold::Step(step.key), was);
+            }
+            if old_note != note {
+                self.notes.insert(step.key, now);
             }
         }
     }

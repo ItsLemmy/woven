@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 
+use super::tier::Why;
 use super::{TabInfo, page};
 use crate::product::PRODUCT;
 
@@ -647,11 +648,53 @@ pub const NOTE_MOST: usize = 80;
 /// not the guard, the core, a log or the activity file. Where it may carry one (`noted`: a tool in
 /// `NOTED`, or any step of a run) it comes back made plain (`plain_note`), else empty, whatever
 /// was sent.
-pub fn take_note(noted: bool, arguments: &mut Value) -> String {
+pub fn take_note(noted: bool, arguments: &mut Value) -> Note {
     let note = (arguments.as_object_mut()).and_then(|arguments| arguments.remove("note"));
     match (noted, note) {
-        (true, Some(Value::String(note))) => plain_note(&note),
-        _ => String::new(),
+        (true, Some(Value::String(note))) => Note(plain_note(&note).into()),
+        _ => Note::default(),
+    }
+}
+
+/// The assistant's own words on a step (`take_note`), which only the trace draws and reads out.
+/// Its Debug says how long it is and never what, so a step printed whole, in a log line or a
+/// panic's message, carries nothing of the assistant's words.
+#[derive(Clone, Default, PartialEq)]
+pub struct Note(gpui::SharedString);
+
+impl Note {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The words, for the trace's line and its spoken label alone.
+    pub fn words(&self) -> gpui::SharedString {
+        self.0.clone()
+    }
+}
+
+impl std::fmt::Debug for Note {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Note({} chars)", self.0.chars().count())
+    }
+}
+
+impl AsRef<str> for Note {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<&str> for Note {
+    fn eq(&self, other: &&str) -> bool {
+        self.0.as_ref() == *other
+    }
+}
+
+/// Made plain as `take_note` makes one: for the preview's and the tests' made-up steps.
+impl From<&str> for Note {
+    fn from(words: &str) -> Note {
+        Note(plain_note(words).into())
     }
 }
 
@@ -1199,10 +1242,12 @@ pub struct Did {
     pub title: String,
     /// The assistant's own short reason for the step (`take_note`), made plain, or empty. Only the
     /// trace draws it: never a log, the activity file, a card or the kept list.
-    pub says: String,
+    pub says: Note,
     /// A file step's line once it's done or failed, the words table's, which the app sets as it
     /// knows what the file resolved to: its title then, whatever its tool says. Else empty.
     pub line: String,
+    /// What ilo judged its act does beyond its page, once it has (`check`).
+    pub judged: Judged,
 }
 
 /// The tool that searches the web with the user's search engine, a thread's in place of its
@@ -1220,6 +1265,19 @@ pub const MOVED_ON: &str = "moved on";
 
 /// What a step typed shows up to, in characters.
 pub const TYPED_SHOWN: usize = 40;
+
+/// How many characters of what a step acted on its account names, in the page's words (TS2).
+pub const NAMED_SHOWN: usize = 32;
+
+/// What a step acted on, as its account names it (TS2): its name in the page's words, quoted and
+/// clipped, or with none, what kind of thing it is: "a button", "a link".
+pub fn named(name: &str, role: &str) -> String {
+    match (name.trim(), role.starts_with(['a', 'e', 'i', 'o', 'u'])) {
+        ("", false) => format!("a {role}"),
+        ("", true) => format!("an {role}"),
+        (name, _) => page::curly(name, NAMED_SHOWN),
+    }
+}
 
 /// Whether a step is under way, done, or failed, which its title says.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1361,6 +1419,24 @@ pub fn refusal_shown<'a>(action: &str, refused: &'a str) -> &'a str {
 /// A step's title, in one sentence: "Opening gulbenkian.pt", "Read maat.pt",
 /// "Couldn't open maat.pt/en/visit".
 pub fn step_title(did: &Did, tense: Tense) -> String {
+    words(did, tense, true)
+}
+
+/// A failed step's account in a trace (TS2): its verb and why, "Couldn't choose: sold out", or
+/// with no why, "Couldn't choose". A step that didn't see what it looked for says so whole, since
+/// a reason would say it twice, and a permission the browser refused has its one sentence.
+pub fn failed_account(did: &Did, reason: &str) -> String {
+    let verb = words(did, Tense::Failed, false);
+    let stopped = permission_stopped(&did.tool, &did.site).is_some();
+    match verb.starts_with("Couldn't ") && !reason.is_empty() && !stopped {
+        true => format!("{verb}: {reason}"),
+        false => verb,
+    }
+}
+
+/// A step's words in a tense, and with `object`, what it acted on: a failed step's account leaves
+/// that out (TS2), so each verb's words before its object stay in its `on`.
+fn words(did: &Did, tense: Tense, object: bool) -> String {
     // A permission the browser refused the page: its one sentence, whatever the tense.
     if let Some(stopped) = permission_stopped(&did.tool, &did.site) {
         return stopped;
@@ -1393,16 +1469,16 @@ pub fn step_title(did: &Did, tense: Tense) -> String {
         }
         "open_tab" | "navigate" => ("Opening", "Opened", "Couldn't open", site("a page")),
         "back" => (
-            "Going back on",
-            "Went back on",
-            "Couldn't go back on",
-            site("the page"),
+            "Going back",
+            "Went back",
+            "Couldn't go back",
+            format!("on {}", site("the page")),
         ),
         "forward" => (
-            "Going forward on",
-            "Went forward on",
-            "Couldn't go forward on",
-            site("the page"),
+            "Going forward",
+            "Went forward",
+            "Couldn't go forward",
+            format!("on {}", site("the page")),
         ),
         "read_page" | "snapshot" => ("Reading", "Read", "Couldn't read", site("the page")),
         CONSOLE => (
@@ -1418,10 +1494,10 @@ pub fn step_title(did: &Did, tense: Tense) -> String {
             site("the page"),
         ),
         "screenshot" => (
-            "Looking at",
-            "Looked at",
-            "Couldn't look at",
-            site("the page"),
+            "Looking",
+            "Looked",
+            "Couldn't look",
+            format!("at {}", site("the page")),
         ),
         "click" => (
             "Clicking",
@@ -1440,6 +1516,7 @@ pub fn step_title(did: &Did, tense: Tense) -> String {
                 (Tense::Done, false) => {
                     format!("Typed {} in {into}", page::curly(&did.text, TYPED_SHOWN))
                 }
+                (Tense::Failed, _) if !object => "Couldn't type".into(),
                 (Tense::Failed, _) => format!("Couldn't type in {into}"),
             };
         }
@@ -1454,6 +1531,7 @@ pub fn step_title(did: &Did, tense: Tense) -> String {
                 (Tense::Done, false) => {
                     format!("Chose {} in {into}", page::curly(&did.text, TYPED_SHOWN))
                 }
+                (Tense::Failed, _) if !object => "Couldn't choose".into(),
                 (Tense::Failed, true) => format!("Couldn't choose in {into}"),
                 (Tense::Failed, false) => format!(
                     "Couldn't choose {} in {into}",
@@ -1475,10 +1553,16 @@ pub fn step_title(did: &Did, tense: Tense) -> String {
             ("Scrolling", "Scrolled", "Couldn't scroll", to)
         }
         "wait" => match did.target.strip_suffix(" to go") {
-            // Text that should go: “Loading” to go.
-            Some(text) if tense == Tense::Failed => return format!("Didn't see {text} go"),
-            _ if did.target == SETTLE => {
-                ("Waiting for", "Waited for", "Couldn't wait for", target(""))
+            // Text that should go: “Loading” to go (TS4).
+            Some(text) if tense == Tense::Failed => return format!("Didn't see {text} disappear"),
+            _ if did.target == SETTLE => (
+                "Waiting",
+                "Waited",
+                "Couldn't wait",
+                format!("for {}", target("")),
+            ),
+            _ if did.target.starts_with('“') && tense == Tense::Failed => {
+                return format!("Didn't see {}", target("the page"));
             }
             _ if did.target.starts_with('“') => (
                 "Waiting for",
@@ -1488,20 +1572,22 @@ pub fn step_title(did: &Did, tense: Tense) -> String {
             ),
             _ => ("Waiting", "Waited", "Couldn't wait", target("")),
         },
+        "check" if tense == Tense::Failed => return format!("Didn't see {}", target("text")),
         "check" => ("Looking for", "Saw", "Didn't see", target("text")),
+        // The fence's sentences name the site in every tense.
         super::fence::ASKED_ACTION => {
             let (now, done, failed) = super::fence::ASKED;
-            (now, done, failed, site("a site"))
+            return format!("{} {}", in_tense(tense, now, done, failed), site("a site"));
         }
         super::fence::CAME_ACTION => {
             let (now, done, failed) = super::fence::CAME;
-            (now, done, failed, site("a site"))
+            return format!("{} {}", in_tense(tense, now, done, failed), site("a site"));
         }
         "list_tabs" => (
-            "Looking over",
-            "Looked over",
-            "Couldn't look over",
-            "its tabs".to_string(),
+            "Looking",
+            "Looked",
+            "Couldn't look",
+            "over its tabs".to_string(),
         ),
         "list_profiles" => (
             "Looking at",
@@ -1615,15 +1701,38 @@ pub fn step_title(did: &Did, tense: Tense) -> String {
         }
         action => return describe(action).to_string(),
     };
-    let verb = match tense {
-        Tense::Now => now,
-        Tense::Done => done,
-        Tense::Failed => failed,
-    };
-    match on.is_empty() {
+    let verb = in_tense(tense, now, done, failed);
+    match on.is_empty() || (tense == Tense::Failed && !object) {
         true => verb.to_string(),
         false => format!("{verb} {on}"),
     }
+}
+
+fn in_tense<'a>(tense: Tense, now: &'a str, done: &'a str, failed: &'a str) -> &'a str {
+    match tense {
+        Tense::Now => now,
+        Tense::Done => done,
+        Tense::Failed => failed,
+    }
+}
+
+/// A turn's same step on several tabs that failed on `failed` of its `pages` (TS5): "Couldn't
+/// click on 10 pages: not found", or on some, "Couldn't click on 1 of 10 pages: not found", with
+/// no reason when they share none. None for a step whose failure isn't that shape, as one that
+/// didn't see what it looked for (TS4), which keeps its line.
+pub fn group_failed(did: &Did, failed: usize, pages: usize, reason: &str) -> Option<String> {
+    let verb = words(did, Tense::Failed, false);
+    if !verb.starts_with("Couldn't ") || permission_stopped(&did.tool, &did.site).is_some() {
+        return None;
+    }
+    let on = match failed == pages {
+        true => format!("{pages} pages"),
+        false => format!("{failed} of {pages} pages"),
+    };
+    Some(match reason.is_empty() {
+        true => format!("{verb} on {on}"),
+        false => format!("{verb} on {on}: {reason}"),
+    })
 }
 
 /// A turn's same step on `pages` tabs, as one line: "Opened 10 pages", "Clicked “Closed” on 10
@@ -1673,6 +1782,122 @@ pub fn step_glyph(tool: &str) -> &'static str {
     }
 }
 
+/// What ilo judged a step's act does beyond its page (access.rs, `why_of`), once it has: a step
+/// is traced as it's called, before its page has said what the act would do.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Judged {
+    #[default]
+    Not,
+    /// Nothing a level may refuse: it opens, reads or acts on the page alone.
+    Page,
+    /// What a level may refuse, and why, whether it was allowed or not.
+    Refusable(Why),
+}
+
+/// The tools whose step keeps the product's words whatever the assistant sent: each closes a
+/// tab, or hands a file, a step or a question to the user.
+const OWN_WORDS: [&str; 6] = [
+    "close_tab",
+    "remove_tab",
+    "upload",
+    "hand_off",
+    "ask_for_tab",
+    "ask",
+];
+
+/// The tools ilo judges before they run (`Agents::check`): one under way keeps the product's
+/// words until it's judged. A run's steps are each judged as their tool is.
+const JUDGED_FIRST: [&str; 6] = [
+    "click",
+    "type",
+    "select",
+    "press_key",
+    "request",
+    "run_steps",
+];
+
+/// Whether a step's line is the product's account alone, whatever the assistant sent for it: the
+/// one list (window-and-threads.md, Whose words, limit b, as TS3 has it). That's a step that
+/// changes something beyond its page (an order or a payment, a message sent, a request that may
+/// change something, a file saved, a sign-in, a bank's site, a tab closed or thrown away, a fenced
+/// site), one a page permission stopped, one that was `refused`, and one that waits on the user
+/// with a product's button on its row (`waiting`). A failed step keeps the assistant's words,
+/// since its account at the right says so; one the user stopped with Stop leaves no line (TS3). An act under way that ilo hasn't
+/// judged yet keeps the account alone until it has, so one that turns out to be an order never
+/// showed as anything else; a step ilo never judges, such as a scroll, is the assistant's from
+/// the start.
+pub fn product_words(did: &Did, running: bool, refused: bool, waiting: bool) -> bool {
+    let beyond = match did.judged {
+        Judged::Refusable(why) => why != Why::Act,
+        Judged::Not => running && JUDGED_FIRST.contains(&did.tool.as_str()),
+        Judged::Page => false,
+    };
+    beyond
+        || refused
+        || waiting
+        || OWN_WORDS.contains(&did.tool.as_str())
+        || permission_stopped(&did.tool, &did.site).is_some()
+}
+
+/// What a step did, by its tool and what ilo judged it, never by any words: what a folded
+/// stretch counts (`Trace::folded`). The same fact `step_glyph` reads, so a step's glyph and its
+/// count agree (limit c). Waiting on the user is a fact of its own (`WAIT_ON_USER`), not a kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StepKind {
+    Searched,
+    Opened,
+    Read,
+    Looked,
+    Clicked,
+    Typed,
+    Chose,
+    Pressed,
+    Scrolled,
+    Requested,
+    Waited,
+    /// Looked for text on the page (`check`).
+    Checked,
+    Thought,
+    /// Looked over, closed, pinned, split or sorted tabs.
+    Tabs,
+    /// Handed a step, a file, a tab or a question to the user.
+    Handed,
+    /// An act ilo judged a download, whatever its tool.
+    Downloaded,
+    /// A tool no kind names, and a helper's line before its first step.
+    #[default]
+    Other,
+}
+
+impl StepKind {
+    pub fn of(did: &Did) -> StepKind {
+        if did.judged == Judged::Refusable(Why::Download) {
+            return StepKind::Downloaded;
+        }
+        match did.tool.as_str() {
+            SEARCHED => StepKind::Searched,
+            "open_tab" | "navigate" | "back" | "forward" => StepKind::Opened,
+            "read_page" | "snapshot" => StepKind::Read,
+            "screenshot" => StepKind::Looked,
+            "click" => StepKind::Clicked,
+            "type" => StepKind::Typed,
+            "select" => StepKind::Chose,
+            "press_key" => StepKind::Pressed,
+            "scroll" => StepKind::Scrolled,
+            "request" => StepKind::Requested,
+            "wait" => StepKind::Waited,
+            "check" => StepKind::Checked,
+            "thought" => StepKind::Thought,
+            "list_tabs" | "close_tab" | "remove_tab" | "pin_tab" | "unpin_tab" | "split_tabs"
+            | "add_to_split" | "separate_tab" | "list_split" | "sort_tabs_by_site" => {
+                StepKind::Tabs
+            }
+            "hand_off" | "ask_for_tab" | "ask" | "upload" => StepKind::Handed,
+            _ => StepKind::Other,
+        }
+    }
+}
+
 /// Why a step failed, of the kinds a task's card says in a few words (#3702). Each is set where
 /// its failure is known, from the core's code or the app's own reason, so no wording decides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1687,6 +1912,17 @@ pub enum Kind {
     StillLoading,
     DidntShow,
     Yours,
+}
+
+impl Kind {
+    /// Whether the step was refused, by the user, the thread's access or the browser's own
+    /// rules, rather than tried and failed: its line is the product's account alone (TS3).
+    pub fn refused(self) -> bool {
+        matches!(
+            self,
+            Kind::SaidNo | Kind::Outside | Kind::Password | Kind::NotWebPage | Kind::Yours
+        )
+    }
 }
 
 /// Why a step failed, in a few words, from its call's kind: "not found", "it's yours".
@@ -1949,5 +2185,130 @@ mod note_tests {
         let mut arguments = json!({ "tab": 3, "note": 7 });
         assert_eq!(take_note(true, &mut arguments), "");
         assert_eq!(plain_note(&"x".repeat(500)).chars().count(), NOTE_MOST);
+    }
+
+    /// The one list of steps whose line keeps the product's words whatever the assistant sent
+    /// (limit b), case by case: what ilo judged an act does beyond its page, the tools that close
+    /// a tab or hand something to the user, a page permission, and a step that failed, stopped or
+    /// waits. A plain act on the page, judged, keeps the assistant's.
+    #[test]
+    fn the_steps_that_keep_the_products_words() {
+        let did = |tool: &str, judged: Judged| Did {
+            tool: tool.into(),
+            site: "shop.example".into(),
+            judged,
+            ..Did::default()
+        };
+        let own = |did: &Did, running: bool| product_words(did, running, false, false);
+        assert!(own(&did("click", Judged::Not), true), "not judged yet");
+        assert!(
+            !own(&did("scroll", Judged::Not), true),
+            "a scroll is never judged"
+        );
+        assert!(
+            !own(&did("click", Judged::Not), false),
+            "ended with nothing to judge"
+        );
+        assert!(!own(&did("click", Judged::Page), true));
+        assert!(!own(&did("type", Judged::Refusable(Why::Act)), true));
+        for why in [
+            Why::Message,
+            Why::Order,
+            Why::Sensitive,
+            Why::Download,
+            Why::Discard,
+            Why::Request,
+            Why::Fenced,
+            Why::Never,
+            Why::SignIn,
+            Why::SignInSensitive,
+        ] {
+            let judged = did("click", Judged::Refusable(why));
+            assert!(own(&judged, true) && own(&judged, false), "{why:?}");
+        }
+        for tool in [
+            "close_tab",
+            "remove_tab",
+            "upload",
+            "hand_off",
+            "ask_for_tab",
+            "ask",
+        ] {
+            assert!(own(&did(tool, Judged::Page), false), "{tool}");
+        }
+        let camera = format!("{PERMISSION}camera");
+        assert!(own(&did(&camera, Judged::Page), false), "a page permission");
+        let plain = did("navigate", Judged::Page);
+        assert!(product_words(&plain, false, true, false), "refused");
+        assert!(
+            product_words(&plain, true, false, true),
+            "waiting on the user"
+        );
+        assert!(
+            !product_words(&plain, false, false, false),
+            "failed or stopped, it keeps the assistant's words"
+        );
+    }
+
+    /// A step's kind comes from its tool and what ilo judged it, whatever words came with it:
+    /// a search is a search, a click judged a download is a download, and the same tool with
+    /// another note or target is the same kind.
+    #[test]
+    fn a_steps_kind_is_its_tool_and_judgement_alone() {
+        let did = |tool: &str, judged: Judged, says: &str| Did {
+            tool: tool.into(),
+            target: says.into(),
+            says: says.into(),
+            judged,
+            ..Did::default()
+        };
+        assert_eq!(
+            StepKind::of(&did(SEARCHED, Judged::Not, "")),
+            StepKind::Searched
+        );
+        assert_eq!(
+            StepKind::of(&did("navigate", Judged::Page, "")),
+            StepKind::Opened
+        );
+        assert_eq!(
+            StepKind::of(&did("open_tab", Judged::Page, "")),
+            StepKind::Opened
+        );
+        assert_eq!(
+            StepKind::of(&did("pin_tab", Judged::Page, "")),
+            StepKind::Tabs
+        );
+        assert_eq!(
+            StepKind::of(&did("hand_off", Judged::Page, "")),
+            StepKind::Handed
+        );
+        let download = did("click", Judged::Refusable(Why::Download), "");
+        assert_eq!(StepKind::of(&download), StepKind::Downloaded);
+        let order = did("click", Judged::Refusable(Why::Order), "");
+        assert_eq!(StepKind::of(&order), StepKind::Clicked);
+        assert_eq!(
+            StepKind::of(&did("click", Judged::Page, "Checking the price")),
+            StepKind::of(&did("click", Judged::Page, "Opening the menu")),
+        );
+        assert_eq!(
+            StepKind::of(&did("made_up", Judged::Page, "")),
+            StepKind::Other
+        );
+    }
+
+    /// A step printed whole, as a log line or a failed assertion prints it, says how long its
+    /// note is and never what: the assistant's words are the trace's alone.
+    #[test]
+    fn a_printed_step_carries_nothing_of_its_note() {
+        let mut arguments = json!({ "tab": 3, "note": "Applying the coupon first" });
+        let did = Did {
+            tool: "click".into(),
+            says: take_note(true, &mut arguments),
+            ..Did::default()
+        };
+        let printed = format!("{did:?} {did:#?}");
+        assert!(!printed.contains("coupon"), "{printed}");
+        assert!(printed.contains("Note(25 chars)"), "{printed}");
+        assert_eq!(did.says.as_ref(), "Applying the coupon first");
     }
 }

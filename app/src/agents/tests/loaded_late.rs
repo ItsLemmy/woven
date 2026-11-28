@@ -100,14 +100,14 @@ fn an_open_still_loading_says_it_opened_once_its_page_loads(cx: &mut TestAppCont
     );
     assert_eq!(
         steps(&agents, cx),
-        [("Couldn't open example.com".into(), true)]
+        [("Couldn't open: still loading".into(), true)]
     );
 
     // Still loading, and then loaded: it opened.
     state(&agents, 30, "https://example.com/", true, true, cx);
     assert_eq!(
         steps(&agents, cx),
-        [("Couldn't open example.com".into(), true)]
+        [("Couldn't open: still loading".into(), true)]
     );
     state(&agents, 30, "https://example.com/", false, true, cx);
     assert_eq!(steps(&agents, cx), [("Opened example.com".into(), false)]);
@@ -143,7 +143,10 @@ fn a_load_that_ends_badly_or_elsewhere_still_could_not_open(cx: &mut TestAppCont
     state(&agents, 30, "https://example.com/", false, false, cx);
     // The next load is another one's.
     state(&agents, 30, "https://example.com/", false, true, cx);
-    assert_eq!(steps(&agents, cx), [couldnt("Couldn't open example.com")]);
+    assert_eq!(
+        steps(&agents, cx),
+        [couldnt("Couldn't open: still loading")]
+    );
 
     still_loading(
         &agents,
@@ -154,7 +157,10 @@ fn a_load_that_ends_badly_or_elsewhere_still_could_not_open(cx: &mut TestAppCont
         cx,
     );
     state(&agents, 31, "https://www.example.org/", false, true, cx);
-    assert_eq!(steps(&agents, cx), [couldnt("Couldn't open 2 pages")]);
+    assert_eq!(
+        steps(&agents, cx),
+        [couldnt("Couldn't open on 2 pages: still loading")]
+    );
 
     still_loading(
         &agents,
@@ -166,5 +172,8 @@ fn a_load_that_ends_badly_or_elsewhere_still_could_not_open(cx: &mut TestAppCont
     );
     agents.update(cx, |agents, cx| agents.tab_closed(32, cx));
     state(&agents, 32, "https://example.com/", false, true, cx);
-    assert_eq!(steps(&agents, cx), [couldnt("Couldn't open 3 pages")]);
+    assert_eq!(
+        steps(&agents, cx),
+        [couldnt("Couldn't open on 3 pages: still loading")]
+    );
 }

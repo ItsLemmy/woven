@@ -16,6 +16,7 @@ fn close(a: Instant, b: Instant) -> bool {
 
 fn step(key: usize, title: &str, running: bool) -> TraceStep {
     TraceStep {
+        kind: Default::default(),
         key,
         glyph: "icons/globe.svg",
         title: title.to_string().into(),
@@ -65,6 +66,8 @@ fn conversation(lines: Vec<Line>) -> Conversation {
         finished: Vec::new(),
         folder: None,
         model: None,
+        effort: None,
+        queued: Vec::new(),
     }
 }
 
@@ -352,6 +355,9 @@ fn with_helpers(helpers: usize, steps: usize) -> Line {
         step: step(100 + at, "Reading shop.example", true),
         name: "".into(),
         tab: None,
+        began: None,
+        ended: None,
+        steps: Vec::new(),
     });
     trace.items.splice(0..0, lines);
     Line::Trace(trace)
