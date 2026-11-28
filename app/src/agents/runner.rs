@@ -70,10 +70,7 @@ impl Cli {
 
     /// What an assistant's row calls it: the one the user signs in to, its maker's plan.
     pub fn account_name(self) -> &'static str {
-        match self {
-            Cli::Claude => "Claude",
-            Cli::Codex => "ChatGPT",
-        }
+        self.caps().provider
     }
 
     /// Its glyph, the same in Settings › Agents and ⌘T's ask: a terminal, as each is a CLI.
@@ -564,6 +561,10 @@ pub fn sets(launch: &Launch) -> Vec<(&'static str, OsString)> {
     // for them.
     if let (Cli::Claude, Some(wall)) = (launch.cli, &launch.wall) {
         sets.extend(CLAUDE_WALLED.map(|name| (name, "1".into())));
+        // Its home is woven's, the profile's folder, never the user's (wall.rs `claude_home`).
+        sets.extend(
+            (super::wall::claude_sets().into_iter()).map(|(name, home)| (name, home.into())),
+        );
         if let Some(tmp) = wall.tmp() {
             sets.push((CLAUDE_TMP, tmp.into()));
         }
@@ -588,7 +589,7 @@ pub(crate) const CLAUDE_WALLED: [&str; 5] = [
 ];
 /// Where a walled Claude Code keeps its temporary files: the wall's folder for them.
 pub(crate) const CLAUDE_TMP: &str = "CLAUDE_CODE_TMPDIR";
-const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
+pub(crate) const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 /// What a walled start names its listener with, for either assistant.
 pub(crate) const PROXY: [&str; 3] = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"];
 /// What a walled start clears of the browser's own environment.
@@ -606,8 +607,8 @@ const PROXY_CLEARED: [&str; 5] = [
 /// say so: `sets` answers from these alone, which a test holds.
 pub fn kept(cli: Cli) -> Vec<&'static str> {
     match cli {
-        // Where the user moved Claude Code's own files, which it's never set but read as the
-        // browser was started with it: the box's rules name the same folder (wall.rs `cli_home`).
+        // Its home, which a boxed start is given as woven's own (wall.rs `claude_home`) and an
+        // unboxed one reads as the browser was started with it.
         Cli::Claude => [
             &[PATH, CLAUDE_TMP, CLAUDE_CONFIG_DIR][..],
             &CLAUDE_WALLED[..],

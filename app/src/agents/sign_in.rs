@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -83,7 +83,23 @@ pub fn start(
 }
 
 /// Signs `cli` out, everywhere it's used, as its own command does. Blocks: runs the CLI.
-pub fn sign_out(cli: Cli, program: &Path, path: Option<&str>) -> Result<(), Option<String>> {
+///
+/// A sign-in from its box (`kept`, its file) is woven's alone: Sign Out removes that file and runs
+/// no program, so a sign-in of the user's own elsewhere stays (AP6, #4497).
+pub fn sign_out(
+    cli: Cli,
+    program: &Path,
+    path: Option<&str>,
+    kept: Option<&Path>,
+) -> Result<(), Option<String>> {
+    if let Some(file) = kept {
+        return match std::fs::remove_file(file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(said(&error.to_string()))
+            }
+            _ => Ok(()),
+        };
+    }
     match cli {
         Cli::Claude => {
             let mut logout = cli_command(program, path);
@@ -147,12 +163,17 @@ fn last_said(output: impl Read) -> Option<String> {
 }
 
 /// The tabs a sign-in's page is in, whose addresses no log line names (`quiet`).
-static QUIET: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+static QUIET: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
 
 /// Whether `tab` shows a sign-in's page: what it loads isn't logged, as a sign-in's addresses can
 /// hold its code or a token.
 pub fn quiet(tab: u64) -> bool {
-    (QUIET.lock().unwrap().as_ref()).is_some_and(|tabs| tabs.contains(&tab))
+    (QUIET.lock().unwrap().as_ref()).is_some_and(|tabs| tabs.contains_key(&tab))
+}
+
+/// The title `tab` shows while it shows a sign-in's page, in place of the page's own.
+pub fn quiet_title(tab: u64) -> Option<String> {
+    (QUIET.lock().unwrap().as_ref()).and_then(|tabs| tabs.get(&tab).cloned())
 }
 
 /// What a log line says of `text`, an address, a title or a link from `tab`'s page: nothing of it
@@ -164,12 +185,13 @@ pub fn logged(tab: u64, text: &str) -> &str {
     }
 }
 
-pub(super) fn set_quiet(tab: u64, on: bool) {
+/// Makes `tab` a sign-in's, with `title` as its title, or with None no longer one.
+pub(super) fn set_quiet(tab: u64, title: Option<String>) {
     let mut tabs = QUIET.lock().unwrap();
     let tabs = tabs.get_or_insert_default();
-    match on {
-        true => tabs.insert(tab),
-        false => tabs.remove(&tab),
+    match title {
+        Some(title) => tabs.insert(tab, title),
+        None => tabs.remove(&tab),
     };
 }
 
@@ -302,9 +324,8 @@ impl Boxed {
     }
 }
 
-/// What a boxed sign-in that can't open its page says on its row (#4497). Placeholder words, until
-/// the lead's.
-pub(crate) const COULDNT_OPEN: &str = "Couldn't open the sign-in page";
+/// What a boxed sign-in that can't open its page says on its row, beside Try Again (SI4, #4497).
+pub(crate) const COULDNT_OPEN: &str = "Sign-in page didn't load";
 
 /// How long a boxed sign-in's page may take to come by its opener before it ends with
 /// `COULDNT_OPEN`: a program that opens it another way, which the box refuses, would wait for it
@@ -360,6 +381,7 @@ impl Claude {
             }
             login
                 .envs(CLAUDE_WALLED.map(|name| (name, "1")))
+                .envs(wall::claude_sets())
                 .env(wall::OPENER, opener.program())
                 .args(["auth", "login"])
                 .stdin(Stdio::piped())
@@ -1068,9 +1090,10 @@ impl Agents {
                 if running.page.is_some() {
                     return;
                 }
-                running.page = self.browser.open_sign_in(&url, cx);
+                let title = sign_in_title(cli);
+                running.page = self.browser.open_sign_in(&url, &title, cx);
                 match running.page {
-                    Some((tab, _)) => set_quiet(tab, true),
+                    Some((tab, _)) => set_quiet(tab, Some(title)),
                     // With nowhere to finish it, it ends.
                     None => running.session.cancel(),
                 }
@@ -1080,7 +1103,7 @@ impl Agents {
                     return;
                 };
                 if let Some((tab, window)) = running.page {
-                    set_quiet(tab, false);
+                    set_quiet(tab, None);
                     self.browser.close_sign_in(tab, window, cx);
                 }
                 let (row, ended) = match end {
@@ -1102,7 +1125,7 @@ impl Agents {
         for running in running.filter(|running| running.page.is_some_and(|(at, _)| at == tab)) {
             // Closed already.
             running.page = None;
-            set_quiet(tab, false);
+            set_quiet(tab, None);
             running.session.cancel();
         }
     }
@@ -1170,26 +1193,49 @@ pub const INSTALL_AND_SIGN_IN: &str = "Install and Sign In";
 /// What Settings › Models' button beside the line of a program ilo installed says (AS6).
 pub const HOW_TO_UNINSTALL: &str = "How to Uninstall";
 
-/// Where a boxed sign-in is kept, and that Sign Out takes it away, in the ask before Sign Out
-/// (#4497). Placeholder words, until the lead's.
-pub const KEPT_IN: &str = "Its sign-in is kept in {file}.";
-pub const SIGN_OUT_REMOVES: &str = "Signing out removes that file.";
+/// The line of a row signed in through woven's own sign-in, from its box (SI1, #4497).
+pub fn for_woven_only() -> String {
+    format!("Signed in for {} only", crate::product::PRODUCT)
+}
+
+/// The title of the ask before Sign Out of a sign-in from its box (SI5).
+pub fn sign_woven_out(cli: Cli) -> String {
+    format!(
+        "Sign {} out of {}?",
+        crate::product::PRODUCT,
+        cli.caps().provider
+    )
+}
+
+/// The ask before Sign Out of a sign-in from its box (SI2, as AP6).
+pub fn signs_woven_out(cli: Cli) -> String {
+    let provider = cli.caps().provider;
+    format!(
+        "This signs {} out of {provider}. Your {provider} account and other apps stay signed in.",
+        crate::product::PRODUCT
+    )
+}
+
+/// The title of the private tab a sign-in's page opens in, whatever the page calls itself
+/// (SI3, as AP11b).
+pub fn sign_in_title(cli: Cli) -> String {
+    format!("Sign in to {}", cli.caps().provider)
+}
+
+/// The file a sign-in from `cli`'s box keeps in its home, where its sign-in is woven's own.
+pub fn box_file(cli: Cli) -> Option<PathBuf> {
+    let name = super::wall::rules::sign_in(cli).first()?;
+    cli.signs_in_boxed()
+        .then(|| super::wall::cli_home(cli).0.join(name))
+}
 
 impl Cli {
-    /// The file a sign-in from its box keeps, for the ask before Sign Out to name, home-relative:
-    /// Claude Code's where its runs are boxed, and None for any other.
-    pub fn kept_in(self) -> Option<String> {
+    /// Whether its sign-in is woven's own, from a box of its own: Claude Code's where its runs
+    /// are boxed.
+    pub fn signs_in_boxed(self) -> bool {
         use super::wall;
-        let boxed = wall::runs(self, wall::available()) == Runs::Boxed;
-        let name = super::wall::rules::sign_in(self)
-            .first()
-            .filter(|_| boxed)?;
-        let file = wall::cli_home(self).0.join(name);
-        let home = super::clients::home();
-        Some(match file.strip_prefix(&home) {
-            Ok(inside) => format!("~/{}", inside.display()),
-            Err(_) => file.display().to_string(),
-        })
+        wall::runs(self, wall::available()) == Runs::Boxed
+            && !super::wall::rules::sign_in(self).is_empty()
     }
 }
 
@@ -1300,8 +1346,15 @@ impl Agents {
             shown.line = CHATGPT_WAITING.into();
         } else if row == Row::SigningIn && sign_ins.in_a_tab.contains(&cli) {
             shown.line = CLAUDE_WAITING_IN_A_TAB.into();
+        } else if row == Row::Idle && shown.offer == Offer::SignedIn && self.signs_in_boxed(cli) {
+            shown.line = for_woven_only();
         }
         shown
+    }
+
+    /// Whether `cli`'s sign-in is woven's own, from a box of its own (#4497).
+    pub fn signs_in_boxed(&self, cli: Cli) -> bool {
+        self.clients.signs_in_boxed(cli)
     }
 
     /// Settings › Models' assistants: every one the app can run, in its state, whether agents

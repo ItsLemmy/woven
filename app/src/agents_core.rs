@@ -624,7 +624,7 @@ impl Browser for Core {
         unsafe { bc::bc_profile_read(profile, read, url.as_ptr(), max_bytes, timeout_ms) };
     }
 
-    fn open_sign_in(&self, url: &str, cx: &mut App) -> Option<(u64, u64)> {
+    fn open_sign_in(&self, url: &str, title: &str, cx: &mut App) -> Option<(u64, u64)> {
         // The user's window in front, whose profile's private session the page opens in, as
         // ⇧⌘N's window does.
         let from = WINDOWS.with_borrow(|windows| windows.iter().find(|w| w.regular()).cloned())?;
@@ -640,6 +640,11 @@ impl Browser for Core {
             return None;
         }
         unsafe { bc::bc_window_select(window, tab) };
+        // Its own title from the start, which the page's never replaces (tab_title_changed).
+        let title = gpui::SharedString::from(title.to_string());
+        crate::browser_windows::update_shells_in(cx, |shell, cx| {
+            shell.set_title(tab, title.clone(), cx)
+        });
         // It names no address: a sign-in's can hold its state.
         browser::log!("browser: sign-in page {tab} in private window {window}");
         Some((tab, window))

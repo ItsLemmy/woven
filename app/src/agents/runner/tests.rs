@@ -1198,6 +1198,21 @@ fn only_a_walled_claude_is_started_with_the_walls_knobs() {
     assert_eq!(settings, json!({ "sandbox": { "enabled": false } }));
     assert!(args.iter().any(|arg| arg == "--no-session-persistence"));
 
+    // Its home is woven's, the profile's folder, never the user's own (#4497); a start with no
+    // wall keeps the user's.
+    let home = (
+        "CLAUDE_CONFIG_DIR".to_string(),
+        crate::agents::wall::claude_home()
+            .to_string_lossy()
+            .into_owned(),
+    );
+    assert!(knobs.contains(&home), "{knobs:?}");
+    assert!(
+        !set(&plain)
+            .iter()
+            .any(|(name, _)| name == "CLAUDE_CONFIG_DIR")
+    );
+
     // A wall with no folder for them names none, and Codex's start is as it was.
     let bare = set(&walled(Cli::Claude, None));
     assert!(!bare.iter().any(|(name, _)| name == "CLAUDE_CODE_TMPDIR"));

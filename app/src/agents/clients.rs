@@ -138,6 +138,10 @@ pub trait Clients: Send + Sync {
     fn look_for_task_cli(&self, cli: super::runner::Cli) -> super::ready::Found {
         super::ready::look(cli)
     }
+    /// Whether `cli`'s sign-in is woven's own, from a box of its own (#4497).
+    fn signs_in_boxed(&self, cli: super::runner::Cli) -> bool {
+        cli.signs_in_boxed()
+    }
     /// Starts `cli`'s own sign-in, as `found` runs it, which tells `heard` what it hears. No
     /// default, so no test's stand-in can fall through to this computer's CLIs (#4100).
     fn start_sign_in(
@@ -154,7 +158,8 @@ pub trait Clients: Send + Sync {
         ended: futures::channel::mpsc::UnboundedSender<super::sign_in::Ended>,
     ) -> std::io::Result<Box<dyn super::sign_in::Session>>;
     /// Signs `cli` out as its own command does, everywhere it's used, or says why it couldn't, in
-    /// its words where `sign_in::said` keeps them. Blocks: runs the CLI.
+    /// its words where `sign_in::said` keeps them. Blocks: runs the CLI. A sign-in from its box
+    /// goes with the box's file alone (`sign_in::sign_out`).
     fn sign_out(
         &self,
         cli: super::runner::Cli,
@@ -288,7 +293,8 @@ impl Clients for System {
         found: &super::ready::Found,
     ) -> Result<(), Option<String>> {
         let program = found.program.as_deref().ok_or(None)?;
-        super::sign_in::sign_out(cli, program, found.path.as_deref())
+        let kept = super::sign_in::box_file(cli);
+        super::sign_in::sign_out(cli, program, found.path.as_deref(), kept.as_deref())
     }
 }
 

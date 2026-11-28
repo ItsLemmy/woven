@@ -258,10 +258,13 @@ fn a_test_cant_start_a_program_outside_its_folder() {
 
 #[test]
 fn a_tab_is_quiet_while_it_shows_a_sign_in() {
-    set_quiet(77_001, true);
+    set_quiet(77_001, Some(sign_in_title(Cli::Claude)));
     assert!(quiet(77_001) && !quiet(77_002));
-    set_quiet(77_001, false);
+    assert_eq!(quiet_title(77_001).as_deref(), Some("Sign in to Claude"));
+    assert_eq!(quiet_title(77_002), None);
+    set_quiet(77_001, None);
     assert!(!quiet(77_001));
+    assert_eq!(quiet_title(77_001), None);
 }
 
 /// Claude Code's sign-in, as a stand-in script in the test's own folder says it ends.
@@ -304,6 +307,84 @@ mod claude {
         (session, end)
     }
 
+    /// A boxed Claude's home is woven's, the profile's folder: its box names it, its sign-in writes
+    /// there, and the user's own `~/.claude` gains nothing (#4497).
+    #[test]
+    fn a_boxed_claudes_sign_in_lands_in_wovens_home_and_never_the_users() {
+        use crate::agents::wall;
+        let ours = wall::claude_home();
+        assert_eq!(
+            wall::cli_home(Cli::Claude),
+            (ours.clone(), Some(ours.join(".claude.json")))
+        );
+        let user = std::env::temp_dir().join(format!("ilo-user-home-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&user);
+        std::fs::create_dir_all(&user).unwrap();
+        // It finds its home as Claude Code does: CLAUDE_CONFIG_DIR, else the user's ~/.claude.
+        let program = stand_in(
+            "home",
+            r#"home="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+               mkdir -p "$home" && : > "$home/.credentials.json""#,
+        );
+        let ran = crate::child::command(&program)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env("HOME", &user)
+            .envs(wall::claude_sets())
+            .status()
+            .unwrap();
+        assert!(ran.success());
+        assert!(
+            !user.join(".claude").exists(),
+            "the user's ~/.claude gained its sign-in"
+        );
+        assert!(
+            ours.join(".credentials.json").exists(),
+            "the box's home has no sign-in"
+        );
+        _ = std::fs::remove_dir_all(&user);
+        _ = std::fs::remove_dir_all(&ours);
+    }
+
+    /// A boxed Claude that says it's signed in is signed in for woven only while its box's file is
+    /// there: a sign-in made in a terminal, which the box can't reach, reads as signed out (#4497).
+    #[test]
+    fn a_boxed_claude_is_signed_in_only_while_its_boxs_file_is_there() {
+        use crate::agents::ready::{Ready, claude_signed_in_here};
+        let folder = std::env::temp_dir().join(format!("ilo-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let kept = folder.join(".credentials.json");
+        _ = std::fs::remove_file(&kept);
+        assert_eq!(claude_signed_in_here(Some(&kept)), Ready::SignedOut);
+        std::fs::write(&kept, "").unwrap();
+        assert_eq!(claude_signed_in_here(Some(&kept)), Ready::SignedIn);
+        // Unboxed, Claude Code's own answer stands.
+        assert_eq!(claude_signed_in_here(None), Ready::SignedIn);
+        _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Sign Out of a sign-in from its box removes the box's file and runs no program, so a
+    /// sign-in the user made elsewhere stays (AP6, #4497); unboxed, Claude Code's own command runs.
+    #[test]
+    fn a_boxed_sign_out_removes_its_file_and_runs_nothing() {
+        let program = stand_in("logout", r#"touch "$0.ran""#);
+        let ran = program.with_extension("ran");
+        let kept = program.with_file_name(".credentials.json");
+        std::fs::write(&kept, "").unwrap();
+        assert_eq!(
+            super::sign_out(Cli::Claude, &program, None, Some(&kept)),
+            Ok(())
+        );
+        assert!(!kept.exists(), "the box's file is still there");
+        assert!(!ran.exists(), "Sign Out ran the program");
+        // Gone already, it's signed out all the same.
+        assert_eq!(
+            super::sign_out(Cli::Claude, &program, None, Some(&kept)),
+            Ok(())
+        );
+        assert_eq!(super::sign_out(Cli::Claude, &program, None, None), Ok(()));
+        assert!(ran.exists(), "unboxed, Sign Out didn't run claude's own");
+    }
+
     #[test]
     fn claude_signs_in_with_its_own_command_and_no_input() {
         // It reads its arguments and its input, which ilo closes, so no code can be given.
@@ -344,10 +425,10 @@ mod claude {
     #[test]
     fn sign_out_runs_claudes_own_command() {
         let program = stand_in("out", r#"[ "$1 $2" = "auth logout" ] || exit 9"#);
-        assert_eq!(sign_out(Cli::Claude, &program, None), Ok(()));
+        assert_eq!(sign_out(Cli::Claude, &program, None, None), Ok(()));
         let program = stand_in("out-failed", "echo 'Not signed in' >&2; exit 1");
         let failed = Err(Some("Not signed in".to_string()));
-        assert_eq!(sign_out(Cli::Claude, &program, None), failed);
+        assert_eq!(sign_out(Cli::Claude, &program, None, None), failed);
     }
 }
 

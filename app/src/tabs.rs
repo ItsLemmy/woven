@@ -431,6 +431,8 @@ pub(crate) unsafe extern "C" fn tab_title_changed(
     let title = unsafe { CStr::from_ptr(title) }
         .to_string_lossy()
         .into_owned();
+    // A sign-in's tab keeps the title ilo gave it: its page's can be its address (#4497).
+    let title = browser::agents::sign_in::quiet_title(tab).unwrap_or(title);
     browser::title_log::title(tab, &title);
     update_shells(|shell, cx| shell.set_title(tab, title.clone().into(), cx));
 }
