@@ -370,7 +370,9 @@ fn a_finished_task_is_there_after_a_quit_and_takes_a_reply(cx: &mut TestAppConte
     assert_eq!(archived.len(), 1);
     let (past, title, about) = archived[0].clone();
     assert_eq!(title, "Lisbon seats");
-    assert!(about.starts_with(&format!("{PRODUCT} · Done ")), "{about}");
+    // At rest no word: the time follows the name (#4412).
+    assert!(about.starts_with(&format!("{PRODUCT} · ")), "{about}");
+    assert!(!about.contains("Done"), "{about}");
     assert_eq!(listed(&next, cx), archived);
     // All there is of it: no ask, page, message or step, no Space, no run, and one line, where
     // its messages would begin, that says where they are.
@@ -649,7 +651,7 @@ fn a_past_task_whose_conversation_went_stays_as_it_ended(cx: &mut TestAppContext
     assert!(matches!(next.state(&past, cx), State::Done { .. }));
     let talk = next.talk(&past, cx);
     assert!(
-        talk.about.starts_with(&format!("{PRODUCT} · Done")),
+        talk.about.starts_with(PRODUCT) && !talk.about.contains("Done"),
         "{}",
         talk.about
     );
@@ -692,7 +694,7 @@ fn a_task_its_agent_never_named_keeps_no_title(cx: &mut TestAppContext) {
     let archived = archive(&next, cx);
     assert_eq!(archived.len(), 1);
     assert_eq!(archived[0].1, NEW_THREAD);
-    assert!(archived[0].2.starts_with(&format!("{PRODUCT} · Done ")));
+    assert!(archived[0].2.starts_with(&format!("{PRODUCT} · ")));
     // Out of the Archive and back, it has no more of a title than it had.
     act(&next, &archived[0].0, TaskAction::Delete, cx);
     act(&next, &archived[0].0, TaskAction::Undelete, cx);
@@ -764,13 +766,15 @@ fn each_end_comes_back_as_its_own_word(cx: &mut TestAppContext) {
         ("Limit", "At limit"),
         ("Stopped", "Stopped"),
         ("Working", "Stopped"),
-        ("Done", "Done"),
+        ("Done", ""),
     ] {
         let about = about(title);
-        assert!(
-            about.starts_with(&format!("{PRODUCT} · {word} ")),
-            "{about}"
-        );
+        // At rest there's no word, and the time follows the name (#4412).
+        let lead = match word {
+            "" => format!("{PRODUCT} · "),
+            word => format!("{PRODUCT} · {word} "),
+        };
+        assert!(about.starts_with(&lead), "{about}");
     }
     let limit = (archived.iter().find(|task| task.1 == "Limit").unwrap())
         .0

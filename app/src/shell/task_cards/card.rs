@@ -127,9 +127,9 @@ pub(super) fn outside(card: &Card) -> bool {
 
 /// What `card` in `form` shows of its task's state. An ended task has today's glyph, which isn't a
 /// card's mark.
-pub(super) fn look(card: &Card, form: Form, unseen: bool) -> Look {
+pub(super) fn look(card: &Card, form: Form) -> Look {
     Look {
-        mark: mark(card.dot, unseen),
+        mark: mark(card.dot),
         needs: form == Form::Waits,
         dot: form == Form::Unseen,
         from: outside(card),
@@ -144,13 +144,12 @@ pub(super) enum Framed {
 }
 
 /// The mark of a task in state `dot`, its ring at the top: none for an ended one, which has
-/// today's glyph.
-fn mark(dot: Dot, unseen: bool) -> Option<Mark> {
+/// today's glyph, nor for one at rest, which is just at rest (#4412).
+fn mark(dot: Dot) -> Option<Mark> {
     match dot {
         Dot::Working => Some(Mark::Ring { turns: 0. }),
         Dot::Waiting => Some(Mark::Pause),
-        Dot::Done => Some(Mark::Check { unseen }),
-        Dot::Ended => None,
+        Dot::Done | Dot::Ended => None,
     }
 }
 
@@ -182,8 +181,8 @@ impl Shell {
 
     /// A card's mark for its task's state, in the card's glyph box: an ended task's is today's
     /// glyph at rest.
-    pub(super) fn card_mark(&self, dot: Dot, unseen: bool) -> AnyElement {
-        let mark = match mark(dot, unseen) {
+    pub(super) fn card_mark(&self, dot: Dot) -> AnyElement {
+        let mark = match mark(dot) {
             Some(Mark::Ring { .. }) => Mark::Ring {
                 turns: self.ring_turns(),
             },
@@ -412,11 +411,11 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(GLYPH_GAP))
-            .child(self.card_mark(card.dot, unseen))
+            .child(self.card_mark(card.dot))
             .child(self.card_title(card, weight, ink))
             .children(dot)
             .children(from);
-        let needs = look(card, form, unseen).needs.then(|| {
+        let needs = look(card, form).needs.then(|| {
             let words = second_line(card, form, &self.waiting_site(card));
             div()
                 .h(px(NEEDS_LINE))
