@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Bounds, Context, Corners, ElementId, Entity, Focusable, FontStyle, FontWeight, HighlightStyle,
-    Hsla, Image, IntoElement, MouseButton, ObjectFit, Pixels, Radians, Render,
-    RenderImage, ScrollHandle, SharedString, Size, StyledText, Transformation, UnderlineStyle,
-    WeakEntity, Window, actions, canvas, div, img, point, prelude::*, px, rgba, size, svg,
+    Hsla, Image, IntoElement, MouseButton, ObjectFit, Pixels, Radians, Render, RenderImage,
+    ScrollHandle, SharedString, Size, StyledText, Transformation, UnderlineStyle, WeakEntity,
+    Window, actions, canvas, div, img, point, prelude::*, px, rgba, size, svg,
 };
 
 use gpui::{Role, accesskit::Live as Telling};
@@ -65,21 +65,22 @@ use crate::tokens::shell::conversation::sign::{
 };
 use crate::tokens::shell::conversation::{
     ANSWER_FOOT, ANSWER_FOOT_GAP, ANSWER_FOOT_TOP, ANSWER_TIME, ANSWER_TIME_LINE, BLOCK_GAP,
-    BUBBLE_BOTTOM, BUBBLE_SHARE, BUBBLE_TOP, BUBBLE_X, CHIP_KEY, CHIPS_BELOW,
-    CHIPS_TOP, CODE_FILL, COLUMN, COMPOSER_ARROW, COMPOSER_FIELD, COMPOSER_FIELD_X, COMPOSER_LINE,
-    COMPOSER_RADIUS, COMPOSER_RIM, COMPOSER_ROUND, COMPOSER_ROW, COMPOSER_ROW_GAP,
-    COMPOSER_ROW_UNDER, COMPOSER_ROW_X, COMPOSER_SQUARE, COMPOSER_SQUARE_RADIUS, COMPOSER_TEXT,
-    CONNECTOR_ABOVE, CONNECTOR_HEIGHT, CONNECTOR_INK, CONNECTOR_WIDTH, CONNECTOR_X, COPY_GLYPH,
-    FOLD_DONE_GAP, FOLD_GAP, FOLD_HEAD, FOLD_ICON, FOLD_ICONS_GAP, HEADER_BOTTOM, INSET, ITEM_GAP,
+    BUBBLE_BOTTOM, BUBBLE_SHARE, BUBBLE_TOP, BUBBLE_X, CHIP_KEY, CHIPS_BELOW, CHIPS_TOP, CODE_FILL,
+    COLUMN, COMPOSER_ARROW, COMPOSER_FIELD, COMPOSER_FIELD_X, COMPOSER_LINE, COMPOSER_RADIUS,
+    COMPOSER_RIM, COMPOSER_ROUND, COMPOSER_ROW, COMPOSER_ROW_GAP, COMPOSER_ROW_UNDER,
+    COMPOSER_ROW_X, COMPOSER_SQUARE, COMPOSER_SQUARE_RADIUS, COMPOSER_TEXT, CONNECTOR_ABOVE,
+    CONNECTOR_HEIGHT, CONNECTOR_INK, CONNECTOR_WIDTH, CONNECTOR_X, COPY_GLYPH, FOLD_DONE_GAP,
+    FOLD_GAP, FOLD_HEAD, FOLD_ICON, FOLD_ICONS_GAP, HEADER_BOTTOM, INSET, ITEM_GAP,
     LIGHT_BUBBLE_FILL, LIGHT_TEXT_3, LINES_BELOW, LINK_LINE, LINK_UNDERLINE, LIST_MARKER, META_GAP,
     META_LINE, OPEN_BELOW, OPEN_TOP, PAGE_CHIP_BELOW, PAGE_CHIP_FAVICON, PAGE_CHIP_FILL,
     PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PAGE_LINE, PARAGRAPH_GAP,
     PICTURE_EMPTY_GLYPH, PICTURE_HEIGHT, PICTURE_WIDTH, RADIUS, REPLY_BOTTOM, REPLY_FILL,
     REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SAYS_TOP, SHIMMER, SHIMMER_BAND,
-    SHIMMER_PERIOD, SITE_GAP, STEP_RING, STEP_RING_STROKE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE, TURN_GAP, WORDS,
+    SHIMMER_PERIOD, SITE_GAP, STEP_RING, STEP_RING_STROKE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE,
     TITLE_LINE, TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH,
     TRACE_GLYPH_ALPHA, TRACE_HANG, TRACE_HOVER, TRACE_LINE, TRACE_NOTE, TRACE_PICTURE_HEIGHT,
-    TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TRACE_TITLE,
+    TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TRACE_TITLE, TURN_GAP,
+    WORDS,
 };
 use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT, RAIL, RING_TURN};
 use crate::tokens::shell::task::{
@@ -2228,38 +2229,38 @@ impl TalkView {
         let text = match tips.is_empty() {
             true => text,
             false => text.on_hover(move |at, event, _, cx| {
-                    let tip = at.and_then(|at| tips.iter().find(|(range, _)| range.contains(&at)));
-                    let Some(shell) = tipped.upgrade() else {
-                        return;
-                    };
-                    shell.update(cx, |shell, cx| {
-                        let tip = tip.map(|(_, (host, rest))| {
-                            let at = Bounds::new(event.position, size(px(1.), px(1.)));
-                            let tip = crate::tooltip::Tip::detailed(host.clone(), rest.clone());
-                            (tip, crate::tooltip::Anchor::under(at, shell.viewport))
-                        });
-                        shell.hover_tip(tip, cx);
+                let tip = at.and_then(|at| tips.iter().find(|(range, _)| range.contains(&at)));
+                let Some(shell) = tipped.upgrade() else {
+                    return;
+                };
+                shell.update(cx, |shell, cx| {
+                    let tip = tip.map(|(_, (host, rest))| {
+                        let at = Bounds::new(event.position, size(px(1.), px(1.)));
+                        let tip = crate::tooltip::Tip::detailed(host.clone(), rest.clone());
+                        (tip, crate::tooltip::Anchor::under(at, shell.viewport))
                     });
+                    shell.hover_tip(tip, cx);
+                });
             }),
         };
         text.links(ranges, move |index, _, cx| {
-                let Some(target) = targets.get(index) else {
-                    return;
-                };
-                let Some(shell) = shell.upgrade() else { return };
-                match target {
-                    Linked::Page(tab) => {
-                        let view = (shell.read(cx).talk.as_ref()).map(|talk| talk.view.clone());
-                        if let Some(view) = view {
-                            view.update(cx, |view, cx| view.show_page(*tab, cx));
-                        }
-                    }
-                    Linked::Web(url) => {
-                        shell.update(cx, |shell, cx| shell.open_link(url, cx));
+            let Some(target) = targets.get(index) else {
+                return;
+            };
+            let Some(shell) = shell.upgrade() else { return };
+            match target {
+                Linked::Page(tab) => {
+                    let view = (shell.read(cx).talk.as_ref()).map(|talk| talk.view.clone());
+                    if let Some(view) = view {
+                        view.update(cx, |view, cx| view.show_page(*tab, cx));
                     }
                 }
-            })
-            .into_any_element()
+                Linked::Web(url) => {
+                    shell.update(cx, |shell, cx| shell.open_link(url, cx));
+                }
+            }
+        })
+        .into_any_element()
     }
 
     /// A message of the user's, on its plate at the column's right: the first with the page they
@@ -5051,9 +5052,9 @@ fn unpressed() -> gpui::Div {
 }
 
 #[cfg(test)]
-mod spoken_tests;
-#[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod spoken_tests;
 #[cfg(test)]
 mod tests;
 
