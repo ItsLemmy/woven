@@ -4072,9 +4072,9 @@ fn a_refusals_buttons_wait_and_take_over_keeps_the_access(cx: &mut TestAppContex
     assert!(agents.read_with(cx, |agents, _| agents.held.contains_key(&20)));
 }
 
-/// The live line reads what the card's word reads: a refused step waiting is Refused while the
-/// card says Needs you, the page the user took over is theirs, and a step handed to them is
-/// Handed, never Working.
+/// The live line reads what the card's word reads: a refused step waiting is Refused while the card
+/// works on, as a refusal is no amber (#4410), the page the user took over is theirs, and a step
+/// handed to them is Handed, never Working.
 #[gpui::test]
 fn the_live_line_follows_the_cards_word(cx: &mut TestAppContext) {
     use super::task::{Live, TaskAction, Word};
@@ -4109,7 +4109,7 @@ fn the_live_line_follows_the_cards_word(cx: &mut TestAppContext) {
         "click “Coupon”",
         cx,
     );
-    assert_eq!(now(cx), (Live::Refused, Word::NeedsYou));
+    assert_eq!(now(cx), (Live::Refused, Word::Working));
 
     agents.update(cx, |agents, cx| {
         agents.task_action(&key, TaskAction::TakeOver(20), cx)
@@ -13073,12 +13073,12 @@ mod sessions {
         assert!(!page_done(&agents, &browser, clicked, shop_tree(), cx).error);
     }
 
-    /// A task the user lowered is lowered for everyone who can reach its pages. From Full access
-    /// to Work on pages while a second connection of its client is at work, itself at Full access:
-    /// an order that connection sends on the first task's page is refused. The refusal is the
-    /// first task's line and its card says Needs you, where its page's tile says Paused
-    /// (`Shell::page_mark`); the second's has none and works on. The answer is the refusal's own
-    /// form, with nothing of the first task's name.
+    /// A task the user lowered is lowered for everyone who can reach its pages. From Full access to
+    /// Work on pages while a second connection of its client is at work, itself at Full access: an
+    /// order that connection sends on the first task's page is refused. The refusal is the first
+    /// task's line and its card works on, as a refusal is no amber (#4410), where its page's tile
+    /// says Paused (`Shell::page_mark`); the second's has none and works on. The answer is the
+    /// refusal's own form, with nothing of the first task's name.
     #[gpui::test]
     fn a_task_lowered_is_lowered_for_a_second_connection(cx: &mut TestAppContext) {
         let (agents, browser) = at_work(cx);
@@ -13138,7 +13138,7 @@ mod sessions {
         assert_eq!(held.len(), 1, "{held:?}");
         assert_eq!((held[0].why, held[0].tier), (Why::Order, Tier::Work));
         assert_eq!(lines(&first, cx), 1, "the line isn't the page's task's");
-        assert_eq!(card(&agents, &first, cx).word, Word::NeedsYou);
+        assert_eq!(card(&agents, &first, cx).word, Word::Working);
         assert_eq!(lines(&second, cx), 0, "the line is the caller's");
         assert_eq!(card(&agents, &second, cx).word, Word::Working);
         let tier = |key: &str, cx: &mut TestAppContext| {
