@@ -308,3 +308,115 @@ fn no_agent_reaches_a_sign_in() {
         }
     }
 }
+
+/// Claude's page from its box (#4497), with the challenge and state a real one carries, and its
+/// way back to the program's own server, with the code.
+const CLAUDE_PAGE: &str =
+    "https://claude.com/cai/oauth/authorize?state=made-up-state-0003&code_challenge=made-up";
+const WAY_BACK: &str =
+    "http://localhost:49999/callback?code=made-up-code-0004&state=made-up-state-0003";
+
+/// Claude Code's sign-in from its box opens in a private window here, as Codex's does, and says
+/// so; its way back, as the page commits it with the code, is kept nowhere: no log line, no title
+/// line, nothing an agent records of a tab, nothing saved.
+#[gpui::test]
+fn claudes_sign_in_from_its_box_comes_back_through_a_private_tab_that_keeps_nothing(
+    cx: &mut TestAppContext,
+) {
+    use crate::shell::recorder::Recorder;
+    use crate::shell::{Folders, Page, Shell};
+    crate::heard::listen();
+    let folder = std::env::temp_dir().join(format!("ilo-sign-ins-box-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let saved = folder.join("Agents");
+    let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+    let claude = Found {
+        ready: Ready::SignedOut,
+        program: Some("/made/up/bin/claude".into()),
+        ..Default::default()
+    };
+    configs.looked.lock().unwrap().push((Cli::Claude, claude));
+    *configs.sign_ins_boxed.lock().unwrap() = true;
+    let agents = agents(&browser, &configs, Some(saved.clone()), cx);
+    agents.update(cx, |agents, cx| agents.look_for_task_agents(cx));
+    cx.run_until_parked();
+    agents.update(cx, |agents, cx| agents.sign_in(Cli::Claude, cx));
+    cx.run_until_parked();
+    let line = |cx: &mut TestAppContext| {
+        agents.read_with(cx, |agents, _| agents.assistant_row(Cli::Claude).line)
+    };
+    assert_eq!(line(cx), sign_in::CHATGPT_WAITING);
+    hear(&configs, 0, Heard::Page(CLAUDE_PAGE.into()), cx);
+    let tab = page(&browser);
+    assert_eq!(
+        *browser.sign_in_pages.borrow(),
+        [(CLAUDE_PAGE.to_string(), tab)]
+    );
+    assert!(quiet(tab));
+    assert_eq!(line(cx), sign_in::CHATGPT_WAITING);
+    // The page sends the browser back to the program with the code: the tab commits it.
+    let host = Rc::new(Recorder::default());
+    let (shell, window) = cx.add_window_view(|_, cx| Shell::new(host, cx));
+    shell.update(window, |shell, cx| {
+        let space = (1, "Space".into(), None, 1, "".into(), "".into(), "".into());
+        shell.set_spaces(vec![space], cx);
+        shell.set_space(1, cx);
+        shell.set_tabs(1, Vec::new(), vec![tab], Vec::new(), Folders::default(), cx);
+        for url in [CLAUDE_PAGE, WAY_BACK] {
+            for loading in [true, false] {
+                let page = Page {
+                    url: url.into(),
+                    loading,
+                    ..Page::default()
+                };
+                shell.set_page(tab, page, cx);
+            }
+        }
+        shell.set_selected(tab, cx);
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    crate::title_log::page(tab, WAY_BACK);
+    crate::title_log::title(tab, WAY_BACK);
+    crate::title_log::window(tab, WAY_BACK);
+    window.update(|_, cx| {
+        agents.update(cx, |agents, cx| {
+            for loading in [true, false] {
+                agents.tab_state(tab, WAY_BACK, loading, true, cx);
+            }
+            agents.tab_at(tab, WAY_BACK);
+            agents.sensitive_at(tab, WAY_BACK, cx);
+            agents.tab_loaded(tab);
+        })
+    });
+    // Its program says it's done, and something else saves the settings after.
+    hear(&configs, 0, Heard::Ended(Ended::Done), cx);
+    agents.update(cx, |agents, cx| {
+        agents.set_default_task_agent(Cli::Claude, cx)
+    });
+    cx.run_until_parked();
+    let lines = crate::heard::take();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with(&format!("browser: page {tab} back "))),
+        "{lines:#?}"
+    );
+    let kept = std::fs::read_to_string(&saved).unwrap();
+    let parts = [
+        "code=",
+        "made-up-code-0004",
+        "made-up-state-0003",
+        "localhost:49999",
+        "/callback",
+        "claude.com",
+    ];
+    for part in parts {
+        assert!(
+            !kept.contains(part),
+            "the saved settings keep {part}: {kept}"
+        );
+        let named = lines.iter().find(|line| line.contains(part));
+        assert_eq!(named, None, "a line names {part}");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}

@@ -253,7 +253,7 @@ fn the_look_reads_codexs_plan_but_never_its_email() {
 fn a_test_cant_start_a_program_outside_its_folder() {
     let (heard, _) = unbounded();
     let program = std::env::current_dir().unwrap().join("claude");
-    _ = start(Cli::Claude, &program, None, heard);
+    _ = start(Cli::Claude, &program, None, Runs::Unboxed, heard);
 }
 
 #[test]
@@ -299,7 +299,7 @@ mod claude {
 
     fn ended(program: &std::path::Path) -> (Box<dyn Session>, Option<Heard>) {
         let (send, mut heard) = unbounded();
-        let session = start(Cli::Claude, program, None, send).unwrap();
+        let session = start(Cli::Claude, program, None, Runs::Unboxed, send).unwrap();
         let end = next(&mut heard);
         (session, end)
     }
@@ -336,7 +336,7 @@ mod claude {
         // It waits for nothing but its end.
         let program = stand_in("wait", "exec tail -f /dev/null");
         let (send, mut heard) = unbounded();
-        let mut session = start(Cli::Claude, &program, None, send).unwrap();
+        let mut session = start(Cli::Claude, &program, None, Runs::Unboxed, send).unwrap();
         session.cancel();
         assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Cancelled)));
     }

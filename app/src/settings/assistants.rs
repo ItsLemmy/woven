@@ -74,7 +74,8 @@ impl Settings {
                 marked == Some(cli),
                 self.a11y,
                 self.menu_at(Popup::Assistant(cli)),
-                // check.sh clicks it here to run tasks with this assistant.
+                // check.sh clicks them here: the row's button, Sign In or ⋯, and its mark.
+                self.drawn(format!("assistant button {}", cli.id())),
                 self.drawn(format!("assistant mark {}", cli.id())),
                 Rc::new(act),
             );
@@ -241,10 +242,16 @@ impl Settings {
     ) {
         let name = cli.assistant();
         let message = format!("Sign out of {name}?");
-        let detail = format!(
+        let mut detail = format!(
             "This signs {name} out everywhere you use it, not just in {}.",
             env!("PRODUCT_NAME")
         );
+        // Where a sign-in from its box is kept, and that this takes it away (#4497).
+        if let Some(file) = cli.kept_in() {
+            use browser::agents::sign_in::{KEPT_IN, SIGN_OUT_REMOVES};
+            let kept = KEPT_IN.replace("{file}", &file);
+            detail = format!("{detail} {kept} {SIGN_OUT_REMOVES}");
+        }
         let agents = agents.clone();
         let sign_out = move |cx: &mut App| {
             log!("browser: assistant sign-out {}", cli.id());
