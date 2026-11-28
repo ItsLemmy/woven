@@ -645,6 +645,19 @@ source_set("page_edge_strips") {
   ]
 }
 
+# The default the Mini Player's switch gives Chrome's automatic Picture in Picture setting, apart so
+# browser_core_unittests tests the rule alone (#3310).
+source_set("mini_player_default") {
+  sources = [
+    "mini_player_default.cc",
+    "mini_player_default.h",
+  ]
+  deps = [
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
+  ]
+}
+
 # Where a video's Mini Player first shows, apart so browser_core_unittests tests the rule alone.
 source_set("mini_player_place") {
   sources = [
@@ -1275,6 +1288,7 @@ source_set("browser_core") {
     ":history_removal",
     ":idle_check",
     ":agent_page_area",
+    ":mini_player_default",
     ":mini_player_place",
     ":page_edge_strips",
     ":other_tabs",
@@ -1678,6 +1692,7 @@ test("browser_core_unittests") {
     "leveldb_cache_unittest.cc",
     "link_card_rule_unittest.cc",
     "agent_page_area_unittest.cc",
+    "mini_player_default_unittest.cc",
     "mini_player_place_unittest.cc",
     "page_edge_strips_unittest.cc",
     "share_snapshot_unittest.cc",
@@ -1773,6 +1788,7 @@ test("browser_core_unittests") {
     ":history_removal",
     ":idle_check",
     ":agent_page_area",
+    ":mini_player_default",
     ":mini_player_place",
     ":page_edge_strips",
     ":other_tabs",
@@ -1805,6 +1821,8 @@ test("browser_core_unittests") {
     "//base/test:test_support",
     "//chrome/browser/browsing_data:constants",
     "//chrome/common:chrome_features",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
     "//components/history/core/browser",
     "//components/history/core/test",
     "//components/omnibox/browser",

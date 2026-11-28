@@ -27,6 +27,7 @@
 #include "browser_core/favorites.h"
 #include "browser_core/history_deletions.h"
 #include "browser_core/host.h"
+#include "browser_core/mini_player_default.h"
 #include "browser_core/search.h"
 #include "browser_core/session.h"
 #include "browser_core/space.h"
@@ -387,9 +388,7 @@ void ApplyAutoPictureInPicture(bool changed) {
   }
   // A private window's profile takes its profile's default.
   for (Profile* profile : manager->GetLoadedProfiles()) {
-    HostContentSettingsMapFactory::GetForProfile(profile)->SetDefaultContentSetting(
-        ContentSettingsType::AUTO_PICTURE_IN_PICTURE,
-        on ? CONTENT_SETTING_DEFAULT : CONTENT_SETTING_BLOCK);
+    SetMiniPlayerDefault(*HostContentSettingsMapFactory::GetForProfile(profile), on);
   }
 }
 
