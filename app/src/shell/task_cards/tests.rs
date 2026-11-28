@@ -1374,6 +1374,66 @@ fn a_waiting_lines_click_shows_its_page_and_nothing_else(cx: &mut TestAppContext
     assert!(!asked.iter().any(|line| told(&line)), "{asked:?}");
 }
 
+/// A refused step isn't a wait (#4096; D8 in #4410): the card the Agents make for it, still at
+/// work with the refusal's kind beside it, draws exactly as the line did before the refusal, with
+/// the same mark, form and height, no second line and no amber. No `Paused before` line reaches
+/// the screen or the screen reader for any kind N1f–N1i names.
+#[gpui::test]
+fn a_refused_step_leaves_its_line_as_it_was(cx: &mut TestAppContext) {
+    use crate::tokens::shell::task_card::LINE;
+    let before = paged(1, Dot::Working, &[1010]);
+    let (shell, _host, cx) = with_task_spaces(cx, vec![before.clone()]);
+    cx.simulate_a11y_activation();
+    still(cx);
+    tick(5.);
+    draw(&shell, cx);
+    let drawn = |shell: &Entity<Shell>, card: &Card, cx: &mut VisualTestContext| {
+        let form = form(shell, "task-1", cx).expect("its line");
+        let height = shell.read_with(cx, |shell, _| {
+            f32::from(
+                shell
+                    .task_plate_drawn("task-1")
+                    .expect("its plate")
+                    .size
+                    .height,
+            )
+        });
+        let tree = cx.a11y_tree().expect("GPUI built a tree");
+        let names: Vec<String> = (tree.nodes.iter())
+            .filter_map(|(_, node)| node.label().map(str::to_owned))
+            .filter(|label| label.starts_with(card.title.as_ref()))
+            .collect();
+        (form, look(card, form), height, names)
+    };
+    let was = drawn(&shell, &before, cx);
+    assert_eq!((was.0, was.2), (Form::Working, LINE), "{was:?}");
+    for why in [Why::Order, Why::Message, Why::Download, Why::Discard] {
+        // As `Agents::card` makes it: the dot stays at work, the kind rides along (#4410).
+        let refused = Card {
+            status: "Stopped at Place order".into(),
+            wait: Wait::Refused(why, Some(Tier::Full)),
+            ..before.clone()
+        };
+        shell.update(cx, |shell, cx| {
+            shell.set_task_cards(vec![refused.clone()], cx)
+        });
+        tick(5.);
+        draw(&shell, cx);
+        let is = drawn(&shell, &refused, cx);
+        assert_eq!(is, was, "a refusal of {why:?} changed the line");
+        assert!(!is.1.needs, "{why:?} grew a second line");
+        assert_eq!(
+            second_line(&refused, is.0, "maat.pt").as_ref(),
+            "",
+            "{why:?}"
+        );
+        for name in &is.3 {
+            assert!(!name.contains("Paused before"), "{why:?}: {name}");
+            assert!(!name.contains("Place order"), "{why:?}: {name}");
+        }
+    }
+}
+
 /// A waiting line whose page is the one the page area shows has no page left to show, so its click
 /// shows its conversation, as any line's does; the line keeps its form and its height. Once the
 /// user stands elsewhere, its click shows the page again.

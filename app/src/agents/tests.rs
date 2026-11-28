@@ -8570,6 +8570,64 @@ mod tasks {
         assert_eq!(card.question.map(|question| question.tab), Some(31));
     }
 
+    /// A step that is the user's keeps the card waiting, and a refusal that comes while it does
+    /// is the browser's own line in the conversation and nothing on the card: its dot, its kind of
+    /// wait, its word and its status stay the hand-off's, never the refusal's (#4096; D8 in #4410).
+    #[gpui::test]
+    fn a_refusal_while_a_step_is_the_users_leaves_the_card_as_it_was(cx: &mut TestAppContext) {
+        use crate::agents::task::{Line, ilo::IloKind};
+        let (agents, browser) = ready(None, cx);
+        let agent = start(&agents, "Check my balance", cx);
+        agents.update(cx, |agents, _| {
+            agents.task_mut(&agent).unwrap().state = State::Working
+        });
+        browser
+            .tabs
+            .borrow_mut()
+            .push((31, 100, "Sign in", "https://example.com/login"));
+        let _handed = call(
+            &agents,
+            &agent,
+            "hand_off",
+            json!({ "reason": "Sign in, please.", "tab": 31 }),
+            cx,
+        );
+        let shown = |card: &crate::agents::task::Card| {
+            (card.dot, card.wait, card.word, card.status.clone())
+        };
+        let waiting = shown(&card_of(&agents, cx));
+        assert_eq!(
+            (waiting.0, waiting.1),
+            (Dot::Waiting, Wait::Step(Step::HandOff)),
+            "the user's step didn't make the card wait"
+        );
+        let stopped = |cx: &mut TestAppContext| {
+            let talk = agents.read_with(cx, |agents, cx| agents.conversation(&agent, cx));
+            (talk.expect("its conversation").lines.iter())
+                .filter(|line| {
+                    matches!(line, Line::Ilo(line) if matches!(line.kind, IloKind::Stopped { .. }))
+                })
+                .count()
+        };
+        assert_eq!(stopped(cx), 0);
+
+        sensitive_bank(&agents, cx);
+        let opening = call(
+            &agents,
+            &agent,
+            "open_tab",
+            json!({ "url": "https://www.chase.com/" }),
+            cx,
+        );
+        assert!(opening.try_recv().expect("refused at once").error);
+        assert_eq!(stopped(cx), 1, "the refusal isn't the browser's line");
+        assert_eq!(
+            shown(&card_of(&agents, cx)),
+            waiting,
+            "a refusal changed the card of a step that is the user's"
+        );
+    }
+
     /// An agent's calls on several tabs go at once (#1476), so its prompts can come together: they
     /// show one at a time, in the order they came, the handoff after the ask waiting for it.
     #[gpui::test]
