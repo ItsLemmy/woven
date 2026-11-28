@@ -20,7 +20,7 @@ use crate::model_menu::ModelPick;
 const SECRET: &str = "stand-in-vault-secret-4410";
 
 /// A listing of two models, `{prefix}-1` and `{prefix}-2`, named `{name} One` and `{name} Two`.
-fn listing(prefix: &str, name: &str) -> Answer {
+pub(super) fn listing(prefix: &str, name: &str) -> Answer {
     let listing = json!({ "models": [
         { "key": format!("{prefix}-1"), "title": format!("{name} One"), "window": 64000 },
         { "key": format!("{prefix}-2"), "title": format!("{name} Two"), "window": 32000 },
@@ -33,7 +33,7 @@ fn listing(prefix: &str, name: &str) -> Answer {
 }
 
 /// The user's account `id` at the stand-in, made by `maker`, its models as its listing gave them.
-fn account(stand: &Stand, id: &str, maker: &str) -> Account {
+pub(super) fn account(stand: &Stand, id: &str, maker: &str) -> Account {
     let endpoint = Arc::new(endpoint(stand));
     let models = http::list(&FAKE, &endpoint).expect("its listing");
     Account {
@@ -45,7 +45,7 @@ fn account(stand: &Stand, id: &str, maker: &str) -> Account {
     }
 }
 
-fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+pub(super) fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
     for _ in 0..500 {
         cx.run_until_parked();
         if done(cx) {
@@ -56,7 +56,7 @@ fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> b
     panic!("it never happened");
 }
 
-fn done(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) {
+pub(super) fn done(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) {
     until(cx, |cx| {
         agents.read_with(cx, |agents, _| {
             matches!(agents.task(agent).unwrap().state, State::Done { .. })
@@ -65,7 +65,7 @@ fn done(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) {
 }
 
 /// The browser, on `profile` if given, its threads on, with the user's `accounts`.
-fn browser_with(
+pub(super) fn browser_with(
     profile: Option<&Path>,
     accounts: Vec<Account>,
     cx: &mut TestAppContext,
@@ -81,7 +81,7 @@ fn browser_with(
     (browser, agents)
 }
 
-fn profile(name: &str) -> PathBuf {
+pub(super) fn profile(name: &str) -> PathBuf {
     let profile = std::env::temp_dir().join(format!("switched-{name}-{}", std::process::id()));
     _ = std::fs::remove_dir_all(&profile);
     std::fs::create_dir_all(&profile).unwrap();
@@ -118,7 +118,7 @@ fn fake_program(name: &str) -> PathBuf {
 }
 
 /// Every file under `dir` that holds `text`.
-fn files_holding(dir: &Path, text: &str) -> Vec<PathBuf> {
+pub(super) fn files_holding(dir: &Path, text: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return found;

@@ -141,7 +141,8 @@ impl Agents {
     /// What `agent`'s run that's about to start keeps, and the folder it runs in if it's kept. A
     /// task with a conversation kept goes on with it; a new one keeps what kept.rs decides.
     pub(super) fn keep_for(&self, agent: &str, cli: Cli) -> (Keep, Option<PathBuf>) {
-        let Some(root) = self.kept_root() else {
+        let root = self.kept_root().filter(|_| !self.private_thread(agent));
+        let Some(root) = root else {
             return (Keep::Nothing, None);
         };
         let keep = match self.tasks.kept.of(agent) {
@@ -156,6 +157,11 @@ impl Agents {
             Keep::New(id) | Keep::Resume(id) => Some(kept::folder(&root, id)),
         };
         (keep, folder)
+    }
+
+    /// Whether `agent`'s thread was asked from a private window, so nothing of it is kept.
+    pub(super) fn private_thread(&self, agent: &str) -> bool {
+        self.task(agent).is_some_and(|task| task.private)
     }
 
     /// `agent`'s run started, keeping `keep`: a new conversation's id is held from now. A thread
@@ -1005,6 +1011,7 @@ impl Task {
             session: None,
             home: 0,
             space: 0,
+            private: false,
             asked: SharedString::default(),
             page: None,
             title,

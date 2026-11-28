@@ -76,6 +76,9 @@ struct Made {
     profiles: RefCell<Vec<(u64, &'static str)>>,
     /// The Spaces that are a private window's own, as a test says.
     private: RefCell<Vec<u64>>,
+    /// Whether a thread asked from a private window gets a Space in its off-the-record session,
+    /// as a test says: today's core makes an agent's Space only in a profile on disk, so none.
+    off_the_record: std::cell::Cell<bool>,
     /// The user's Space in view, where a test moves it from 1.
     user: std::cell::Cell<Option<u64>>,
     /// The tabs whose page was reached by sending a form.
@@ -372,8 +375,12 @@ impl Browser for Made {
         self.muted.borrow_mut().push((tab, muted));
     }
 
-    /// A task's Space is 100 and up, in the order they're made, in the profile of `like`.
+    /// A task's Space is 100 and up, in the order they're made, in the profile of `like`, and
+    /// none for a private window's unless a test says the core makes one off the record.
     fn make_task_space(&self, agent: &str, name: &str, like: u64, _: &mut App) -> u64 {
+        if self.private_space(like) && !self.off_the_record.get() {
+            return 0;
+        }
         let space = 100 + self.task_spaces.borrow().len() as u64;
         self.made
             .borrow_mut()
@@ -15967,6 +15974,7 @@ mod not_our_tools;
 mod notes;
 mod other_apps;
 mod permission_stopped;
+mod private;
 #[cfg(unix)]
 mod searches;
 mod sensitive;

@@ -556,6 +556,9 @@ pub struct Task {
     pub home: u64,
     /// Its own Space, hidden, where its tabs open.
     pub space: u64,
+    /// Asked from a private window: nothing of it is written anywhere, as nothing of the window
+    /// is. Held from its start, so the window's closing doesn't make it a kept one.
+    pub(super) private: bool,
     pub asked: SharedString,
     pub page: Option<AskedOn>,
     /// The name the agent gives it (title), else what was asked, or for a session, its sites or
@@ -2394,12 +2397,9 @@ impl Agents {
         if asked.is_empty() || !self.threads() {
             return None;
         }
-        // A private window starts no task, whichever way it was asked: agents get no path into
-        // one, and nothing of what's asked there is kept.
-        if self.browser.private_space(home) {
-            log!("browser: no task from a private window");
-            return None;
-        }
+        // A private window's thread keeps nothing of itself on disk (`Task::private`), and its
+        // agent works in a Space of its own, never the window's.
+        let private = self.browser.private_space(home);
         let (on, name, efforts, model_id, model) = match &road {
             Road::Program(cli) => {
                 let cli = *cli;
@@ -2449,6 +2449,12 @@ impl Agents {
         // check.sh reads this line.
         log!("browser: task {agent} on {on} asked from space {home}");
         let space = self.browser.make_task_space(&agent, &name, home, cx);
+        // With no Space of its own, as for a private window's where the core can't make one off
+        // the record, there's nowhere for it to work that keeps nothing.
+        if space == 0 {
+            log!("browser: no space for task {agent}");
+            return None;
+        }
         let title: SharedString = page::clip(asked, 80).into();
         let task = Task {
             agent: agent.clone(),
@@ -2457,6 +2463,7 @@ impl Agents {
             session: None,
             home,
             space,
+            private,
             asked: asked.to_string().into(),
             page,
             title,
@@ -4355,6 +4362,7 @@ impl Agents {
             session: Some(session),
             home,
             space,
+            private: false,
             asked: SharedString::default(),
             page: None,
             model: SharedString::default(),
@@ -4441,7 +4449,7 @@ impl Agents {
 
     /// Each task that has ended since Library › Agents last kept it, as its receipt shows it, with
     /// its home Space, or a session's own, whose profile keeps it. A later turn of a task ends
-    /// again, and is kept again in its earlier one's place.
+    /// again, and is kept again in its earlier one's place. A private window's is never kept.
     pub fn take_ended(&mut self, cx: &App) -> Vec<(u64, crate::agent_history::Past)> {
         let finished = |task: &Task| {
             matches!(
@@ -4451,6 +4459,7 @@ impl Agents {
         };
         let ended: Vec<String> = (self.tasks.tasks.iter())
             .filter(|task| finished(task) && task.ended.is_some() && task.ended != task.kept)
+            .filter(|task| !task.private)
             .map(|task| task.agent.clone())
             .collect();
         let mut kept = Vec::new();

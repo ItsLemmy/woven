@@ -349,6 +349,12 @@ impl Browser for Core {
     }
 
     fn make_task_space(&self, agent: &str, agent_name: &str, like: u64, cx: &mut App) -> u64 {
+        // The core makes an agent's Space only in a profile on disk, whose history and cookies a
+        // private window's thread mustn't touch, so it gets none until one can be off the record.
+        if self.private_space(like) {
+            browser::log!("browser: no off-the-record space for a task from space {like}");
+            return 0;
+        }
         let space = self.make_agent_space(agent, agent_name, cx);
         let profile = unsafe { bc::bc_space_profile(like) };
         if space != 0 && profile != 0 && !unsafe { bc::bc_space_set_profile(space, profile) } {

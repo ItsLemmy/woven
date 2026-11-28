@@ -50,8 +50,8 @@ impl Agents {
     /// Starts `agent`'s thread in the loop on `model` of `account`, with its first message, going
     /// on from its conversation so far: the one it holds, else the one its card kept, read off
     /// the UI's thread first. A new thread outside a private window is kept from its start, so
-    /// the next launch lists it if the browser goes. Whether it started, or is to once its card
-    /// is read: one that couldn't fails the task.
+    /// the next launch lists it if the browser goes; a private window's is held in memory alone.
+    /// Whether it started, or is to once its card is read: one that couldn't fails the task.
     pub(super) fn launch_loop(
         &mut self,
         agent: &str,
@@ -99,7 +99,9 @@ impl Agents {
             model: model.into(),
         };
         let other_road = (self.tasks.kept.of(agent)).map(|record| record.road != road);
-        match (self.kept_root(), other_road) {
+        // A private window's is held in memory alone: no record, so no card or transcript file.
+        let root = self.kept_root().filter(|_| !self.private_thread(agent));
+        match (root, other_road) {
             (Some(_), None) => self.kept_started(agent, road, &kept::Keep::New(kept::Id::new())),
             // Moved here from another road: its record comes back on this one after a quit.
             (Some(root), Some(true)) => {

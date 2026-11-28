@@ -177,7 +177,7 @@ impl Run {
         })
     }
 
-    fn kept(&self, cx: &mut TestAppContext) -> (usize, usize) {
+    pub(super) fn kept(&self, cx: &mut TestAppContext) -> (usize, usize) {
         self.agents.read_with(cx, |agents, _| agents.kept_tasks())
     }
 
@@ -578,29 +578,6 @@ fn nothing_turns_keeping_off_or_on(cx: &mut TestAppContext) {
     assert!(!next.exists(), "another run");
     assert_eq!(run.state(&asked, cx), State::Working);
     assert_eq!(run.kept(cx), (kept.0 + 1, 0));
-}
-
-/// A private window starts no thread, so nothing of one is kept: no run, no id, no folder and no
-/// card.
-#[cfg(unix)]
-#[gpui::test]
-fn a_private_window_keeps_nothing(cx: &mut TestAppContext) {
-    let run = Run::new("private", cx);
-    run.browser.private.borrow_mut().push(1);
-    let started = (run.agents).update(cx, |agents, cx| {
-        let asked = "Find two seats to Lisbon for Saturday";
-        agents.start_task(Cli::Claude, asked, None, 1, Tier::default(), cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(started, None);
-    assert_eq!(run.kept(cx), (0, 0));
-    assert!(!beside(&run.program, "args.1").exists(), "a run started");
-    assert!(!run.profile.join(kept::FOLDER).exists());
-    assert!(!run.profile.join(kept::cards::FOLDER).exists());
-    for (path, _) in run.files() {
-        let name = path.file_name().unwrap_or_default();
-        assert_eq!(name, "agents.json", "{} was written", path.display());
-    }
 }
 
 /// Remove All leaves no kept file: with every thread finished, each one's conversation is asked

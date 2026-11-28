@@ -331,7 +331,8 @@ pub trait Browser {
     /// Mutes or unmutes `tab`'s sound (bc_tab_set_muted).
     fn set_muted(&self, tab: u64, muted: bool);
     /// Makes the hidden Space of the task agent `agent`, named `name`, in the profile of the
-    /// user's Space `like` (bc_space_create_for_agent, bc_space_set_profile).
+    /// user's Space `like` (bc_space_create_for_agent, bc_space_set_profile), or 0 for none, as
+    /// for a private window's until the core can make one in its off-the-record session.
     fn make_task_space(&self, agent: &str, name: &str, like: u64, cx: &mut App) -> u64;
     /// Deletes a task's Space, with its tabs.
     fn delete_space(&self, space: u64, cx: &mut App);
