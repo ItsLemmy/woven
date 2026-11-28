@@ -2767,23 +2767,14 @@ way-copied = 1.2
 way-done-gap = 6.0
 # Under the cards (v9 §8), one door and one result: a cord `ways-cord`'s first wide from each
 # card's bottom centre to a knot its second across, centred at its third on the card's centre
-# line, and one from the knot to a sidebar card, a thread's card as the sidebar drew it
-# before a thread became a line there, `ways-card` wide and tall at its third, with a line its fourth under it.
-# Everything under the cards moves down as they grow. Not done, a cord is at `ways-cord-off`, the
-# knot at `way-off` until a cord reaches it, and the card at `ways-cord-off`: its outline, a still
-# ring and the first program's name, the card to come.
+# line, and one from the knot to the sidebar's line for an outside app's session, drawn by the
+# sidebar's own code and [shell.task-card]'s tokens on a patch of the sidebar's glass as wide as the
+# sidebar, `ways-card`'s first tall at its second and the plane's corners, with a line its third
+# under it. Everything under the cards moves down as they grow. Not done, a cord is at
+# `ways-cord-off`, the knot at `way-off` until a cord reaches it, and the line at `ways-cord-off`:
+# the first program's name at work, the line to come.
 ways-cord = [2.5, 40.0, 292.0]
-ways-card = [212.0, 59.0, 328.0, 7.0]
-# The card's plate, `ways-card-fill` in the ink with an outline `ways-card-outline` in it
-# `ways-card-outline-width` wide; its title and the line under it `ways-card-padding` in and
-# `ways-card-gap` apart, that line `ways-card-line` tall. Its own, as [shell.task-card] no longer
-# draws a card (#4402).
-ways-card-fill = 0.067
-ways-card-outline = 0.18
-ways-card-outline-width = 1.0
-ways-card-padding = 10.0
-ways-card-gap = 8.0
-ways-card-line = 15.0
+ways-card = [50.0, 328.0, 7.0]
 ways-cord-off = 0.12
 # As a button finishes, from the first frame the window shows: its plate types in, `ways-type`'s
 # first a character and its second between the lines; its cord draws to the knot over `ways-draw`
