@@ -7,16 +7,6 @@ use std::{fs, path::Path};
 /// The literals that stay in the code: the file, a piece of the line, and why.
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
-        "agents/wall/links.rs",
-        "0x2FC1_2FC1",
-        "ZFS's filesystem number, not a colour",
-    ),
-    (
-        "agents/wall/links.rs",
-        "0xCA45_1A4E",
-        "bcachefs's filesystem number, not a colour",
-    ),
-    (
         "theme.rs",
         "0x9e37_79b9",
         "the grain's random seed, not a colour",
@@ -158,8 +148,6 @@ const NOT_ONE_OF_FOUR: &[&str] = &[
     "transparency.menu-row-radius",
     // A card's recent rows, inside its picture's box (#3074).
     "hover-card.recent-row-radius",
-    // A resting card's page inside the card (#4140).
-    "shell.composer.page-radius",
     // A thread's stage, at the drawing's values (spec-thread-stage.md): the rail's tiles, and the
     // user's message, rounder than a row as the drawing's bubble is.
     "shell.task.tile-radius",
@@ -236,10 +224,6 @@ fn a_corner_inside_another_is_concentric() {
         hover_card::RECENT_ROW_RADIUS + hover_card::PADDING
     );
     assert_eq!(mini_bar::RADIUS, mini_bar::BUTTON_RADIUS + mini_bar::INSET);
-    assert_eq!(
-        shell::composer::CARD_RADIUS,
-        shell::composer::PAGE_RADIUS + shell::composer::PAGE_INSET
-    );
     assert_eq!(
         hover_card::RADIUS,
         hover_card::BUTTON_RADIUS + hover_card::BUTTON_INSET
