@@ -5733,7 +5733,7 @@ fn the_users_message_takes_its_share_of_the_column(cx: &mut TestAppContext) {
     };
     let asked = gpui::ElementId::from("conversation-asked");
     let short: gpui::ElementId = ("conversation-you", 1usize).into();
-    let mut columns = Vec::new();
+    let (mut columns, mut shorts) = (Vec::new(), Vec::new());
     for wide in [2400., 640.] {
         let plates = drawn(wide, cx);
         let (row, plate) = plates[&asked];
@@ -5747,13 +5747,19 @@ fn the_users_message_takes_its_share_of_the_column(cx: &mut TestAppContext) {
             row.right(),
             "at {wide}: not at the column's right"
         );
+        let long = plate.size.width;
         let (row, plate) = plates[&short];
         assert!(
-            f32::from(plate.size.width) < 0.25 * f32::from(row.size.width),
-            "at {wide}: a short message's plate is wider than its words: {plate:?}"
+            plate.size.width < long,
+            "at {wide}: a short message's plate is as wide as a long one's: {plate:?}"
         );
         assert_eq!(plate.right(), row.right());
+        shorts.push(plate.size.width);
     }
+    assert_eq!(
+        shorts[0], shorts[1],
+        "a short message's plate is as wide as its words"
+    );
     assert_eq!(columns[0], COLUMN, "the wide window's column");
     assert!(
         columns[1] < COLUMN,
