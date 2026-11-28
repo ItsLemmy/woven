@@ -812,7 +812,7 @@ if [ "$(uname)" = Darwin ]; then
       sleep 0.1
     done
     grep -q '^browser: command bar trigger composer-model at ' "$log" || fail "the composer drew no model chip"
-    set -- $(grep '^browser: command bar trigger composer-model at ' "$log" | tail -1 | cut -d' ' -f8-11)
+    set -- $(grep '^browser: command bar trigger composer-model at ' "$log" | tail -1 | cut -d' ' -f7-10)
     send clickkey $(($1 + $3 / 2)) $(($2 + $4 / 2))
     expect '^browser: menu window at ' "a click on the model chip didn't open its menu"
     menu_opened=$step
