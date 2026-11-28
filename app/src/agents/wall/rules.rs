@@ -48,31 +48,13 @@ pub const BRIDGE: &str = "BRIDGE";
 /// (developer.rs).
 pub const DEVELOPER: &str = "DEVELOPER";
 
-/// The parameters naming the folders above every path the text names, one each.
-const UP: [&str; PARAMETERS_MAX] = [
-    "UP_0", "UP_1", "UP_2", "UP_3", "UP_4", "UP_5", "UP_6", "UP_7", "UP_8", "UP_9", "UP_10",
-    "UP_11", "UP_12", "UP_13", "UP_14", "UP_15", "UP_16", "UP_17", "UP_18", "UP_19", "UP_20",
-    "UP_21", "UP_22", "UP_23", "UP_24", "UP_25", "UP_26", "UP_27", "UP_28", "UP_29", "UP_30",
-    "UP_31",
-];
-
-/// Every parameter that names a path, in the order the text allows a name to those of them above
-/// another.
-const NAMED: [&str; 13] = [
-    TASK_DIR,
-    CONFIG,
-    CONFIG_MD,
-    TMP,
-    SOCKET,
-    PROGRAM_DIR,
-    PROGRAM,
-    BRIDGE,
-    CLI_HOME,
-    CLAUDE_CONFIG,
-    PROJECTS,
-    PROJECT,
-    DEVELOPER,
-];
+/// Every folder above every path the text names, in one parameter however many there are: a
+/// regex that matches each of them exactly and nothing else (`above`), so a deeper folder costs
+/// none of the launcher's few parameters (#4509).
+pub const ABOVE: &str = "ABOVE";
+/// The longest `ABOVE` may be: the room 32 parameters of 80 bytes took in the launcher's hand-off,
+/// beside the text and every other parameter. Past it the folders are too deep, and nothing starts.
+pub const ABOVE_MAX: usize = 32 * 80;
 
 const BASE: &str = include_str!("base.sb");
 
@@ -306,11 +288,8 @@ pub struct Shape {
     pub program_folder: bool,
     /// The task's listener's port.
     pub port: u16,
-    /// How many folders above the named paths have a parameter.
-    pub ancestors: usize,
-    /// Which of the named paths, a bit each in `NAMED`'s order, are folders above another: each
-    /// has its name allowed by its own parameter, as a folder above with none has by its own.
-    pub named_above: u16,
+    /// Whether any folder is above the named paths, its name allowed by `ABOVE`.
+    pub above: bool,
     /// Whether an app's Developer folder is read, as the Command Line Tools' folder is.
     pub developer: bool,
     /// Whether it's a sign-in's box, whose program takes its sign-in's code back on a server of
@@ -346,12 +325,9 @@ pub fn text(shape: &Shape) -> String {
             "(allow file-read* file-test-existence (literal (param \"{CLAUDE_CONFIG}\")))\n"
         ));
     }
-    let named_above = (NAMED.iter().enumerate())
-        .filter(|(at, _)| shape.named_above & (1 << at) != 0)
-        .map(|(_, key)| key);
-    for up in named_above.chain(&UP[..shape.ancestors]) {
+    if shape.above {
         text.push_str(&format!(
-            "(allow file-read-metadata file-test-existence (literal (param \"{up}\")))\n"
+            "(allow file-read-metadata file-test-existence (regex (param \"{ABOVE}\")))\n"
         ));
     }
     // After every other write allow, so its denies win over any of them under the home.
@@ -441,6 +417,9 @@ pub struct Paths<'a> {
     pub developer: Option<&'a Path>,
 }
 
+/// Why rules weren't made for a folder above whose name the system's regexes can't take whole.
+pub const NOT_UTF8: &str = "a folder above the task's isn't named in UTF-8";
+
 /// Why rules weren't made for paths this deep, a sentence that names none of them.
 pub const TOO_DEEP: &str = "the task's folders are too deep for the launcher's parameters";
 
@@ -475,62 +454,60 @@ pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark, sign_in: bool) -> 
         let project = resolved(project).unwrap_or_else(|_| projects.join(name));
         params.extend([(PROJECTS, projects), (PROJECT, project)]);
     }
-    let (ups, named_above) = above(&params);
-    if params.len() + ups.len() > PARAMETERS_MAX {
-        return Err(io::Error::other(TOO_DEEP));
-    }
     // The Developer folder joins only if it still fits, so it never makes a task that fits
     // without it too deep; one that doesn't fit starts without the app's tools.
-    let developer = (paths.developer)
-        .and_then(|folder| resolved(folder).ok())
-        .map(|folder| {
-            let mut with = params.clone();
-            with.push((DEVELOPER, folder));
-            let above = above(&with);
-            (with, above)
-        })
-        .filter(|(with, (ups, _))| with.len() + ups.len() <= PARAMETERS_MAX);
-    let (params, ups, named_above) = match developer {
-        Some((with, (ups, named_above))) => (with, ups, named_above),
-        None => (params, ups, named_above),
-    };
+    if let Some(folder) = (paths.developer).and_then(|folder| resolved(folder).ok())
+        && params.len() + 2 <= PARAMETERS_MAX
+    {
+        params.push((DEVELOPER, folder));
+    }
+    let ups = ancestors(
+        (params.iter())
+            .filter(|(key, _)| *key != MARK)
+            .map(|(_, path)| path.as_path()),
+    );
+    let above = !ups.is_empty();
+    if params.len() + usize::from(above) > PARAMETERS_MAX {
+        return Err(io::Error::other(TOO_DEEP));
+    }
     let shape = Shape {
         cli,
         project: paths.project.is_some(),
         program_folder: matches!(paths.program, Program::Folder(_)),
         port,
-        ancestors: ups.len(),
-        named_above,
+        above,
         developer: params.iter().any(|(key, _)| *key == DEVELOPER),
         sign_in,
     };
-    let mut params = params;
-    params.extend(UP.iter().copied().zip(ups));
+    if above {
+        let matching = matching(&ups).ok_or_else(|| io::Error::other(NOT_UTF8))?;
+        if matching.len() > ABOVE_MAX {
+            return Err(io::Error::other(TOO_DEEP));
+        }
+        params.push((ABOVE, PathBuf::from(matching)));
+    }
     Ok(Rules {
         text: text(&shape),
         params,
     })
 }
 
-/// The folders above the named `params` that need a parameter of their own, and which of the named
-/// are themselves above another, whose own parameter names them: no folder takes two (#4509).
-fn above(params: &[(&'static str, PathBuf)]) -> (Vec<PathBuf>, u16) {
-    let named: Vec<&(&str, PathBuf)> = params.iter().filter(|(key, _)| *key != MARK).collect();
-    let mut ups = ancestors(named.iter().map(|(_, path)| path.as_path()));
-    ups.retain(|up| !named.iter().any(|(_, path)| path == up));
-    let mut bits = 0;
-    for (at, key) in NAMED.iter().enumerate() {
-        let Some((_, path)) = named.iter().find(|(named, _)| named == key) else {
-            continue;
-        };
-        if named
-            .iter()
-            .any(|(_, other)| other != path && other.starts_with(path))
-        {
-            bits |= 1 << at;
+/// The regex `ABOVE` holds: each of `folders` whole, from start to end, every character the
+/// system's regexes read as more than itself quoted, so none of them matches anything but itself.
+/// None if a name isn't UTF-8, which the Mac's disks never hold: the box isn't put up.
+pub(super) fn matching(folders: &[PathBuf]) -> Option<String> {
+    let mut quoted = Vec::new();
+    for folder in folders {
+        let mut one = String::new();
+        for c in folder.to_str()?.chars() {
+            if ".[]()*+?{}|^$\\".contains(c) {
+                one.push('\\');
+            }
+            one.push(c);
         }
+        quoted.push(one);
     }
-    (ups, bits)
+    Some(format!("^({})$", quoted.join("|")))
 }
 
 /// Every folder above `paths`, each once and in the order met, but the root, which the system's

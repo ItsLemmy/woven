@@ -147,11 +147,14 @@ fn a_sign_in_that_is_a_link_isnt_boxed_and_leaves_no_place() {
     assert_eq!(made.places(), 0);
 }
 
+/// A run folder so deep the folders above it outgrow what the rules may name isn't boxed: the
+/// count of parameters doesn't grow with depth (#4509), the length of the one they take does.
 #[test]
 fn a_run_folder_too_deep_for_the_rules_isnt_boxed_and_leaves_no_place() {
     let made = Made::new("deep");
-    let deep = (0..launch::PARAMETERS_MAX)
-        .fold(made.at("Tasks/task"), |path, at| path.join(at.to_string()));
+    let deep = (0..launch::PARAMETERS_MAX).fold(made.at("Tasks/task"), |path, at| {
+        path.join(format!("{at:0>40}"))
+    });
     std::fs::create_dir_all(&deep).unwrap();
     assert_eq!(
         built_as(&made, Cli::Claude, false, Some(("task_dir", &deep))).unwrap_err(),
