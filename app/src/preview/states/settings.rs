@@ -470,10 +470,7 @@ impl gpui::Render for PicturesPage {
                 if detail.export.is_some() {
                     controls.push(action("Copy Line"));
                 }
-                controls.push(action(match state {
-                    cli::State::Off => "Add",
-                    _ => "Remove",
-                }));
+                controls.push(action(cli::button(state)));
                 let export =
                     (detail.export.clone()).map(|export| command_export(&look, export, mono));
                 let command = frame()

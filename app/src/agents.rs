@@ -824,7 +824,7 @@ pub fn next_entry_id() -> u64 {
 
 /// An agent the user connected. One connected before the server took the product's name, whose
 /// stored entry has no name or another, is stale: its token is void, and its row says Connect
-/// Again, or for the command Add Again.
+/// Again, or for the command Install Again.
 #[derive(Clone, Debug)]
 pub struct Agent {
     pub client: Client,
