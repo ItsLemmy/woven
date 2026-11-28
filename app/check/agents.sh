@@ -819,6 +819,7 @@ if [ -n "$mac" ]; then
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -886,11 +887,14 @@ static void say(const char *line) {
   fflush(stdout);
 }
 
-/* Where Claude Code keeps its sign-in without the Keychain: the file in its config folder. */
+/* Where Claude Code keeps its sign-in without the Keychain: the file in its config folder, in its
+   home by Node's homedir, which a box that keeps no HOME answers from the user's own record. */
 static void credentials(char *path, size_t size) {
   const char *dir = getenv("CLAUDE_CONFIG_DIR"), *home = getenv("HOME");
+  struct passwd *user = home ? NULL : getpwuid(getuid());
+  if (!home && user) home = user->pw_dir;
   if (dir) snprintf(path, size, "%s/.credentials.json", dir);
-  else snprintf(path, size, "%s/.claude/.credentials.json", home ? home : ".");
+  else snprintf(path, size, "%s/.claude/.credentials.json", home ? home : "/nonexistent");
 }
 
 /* The request on a connection within 5 s, in buffer, or none. */
@@ -1081,8 +1085,12 @@ EOF
 const asked = new URLSearchParams(location.search), back = asked.get("redirect_uri");
 if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(asked.get("state")));
 </script>' claude.com platform.claude.com
-  # The PATH the Dock and Finder give an app, and zsh's files from the run's home.
+  # The PATH the Dock and Finder give an app, and zsh's files from the run's home. A box keeps no
+  # HOME, so a program in one finds its home in the system's record of the user, which is the
+  # user's real home and not the run's: Claude Code's files are moved to the run's home by the name
+  # it reads for that, which its box keeps and its rules follow.
   HOME="$home" ZDOTDIR="$home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+    CLAUDE_CONFIG_DIR="$home/.claude" \
     BROWSER_PROFILE_DIR="${BROWSER_PROFILE_DIR:-$profile_dir}" BROWSER_DRIVE=1 \
     "$browser" --host-resolver-rules="$tls_rules" --ignore-certificate-errors-spki-list="$tls_key" \
     < "$out/drive" > "$log" 2>&1 &
