@@ -179,10 +179,15 @@ pub struct Conversation {
     /// beside a page draws it; and whether its program takes another for the next message, so the
     /// trigger opens its menu. None for an outside agent's session.
     pub model: Option<(Option<MakerMark>, SharedString, SharedString, bool)>,
-    /// The effort levels its assistant's program takes and the one picked, None for its own,
-    /// which the composer's effort trigger reads and its menu changes. None for a program that
-    /// takes none, and for an outside agent's session.
-    pub effort: Option<(&'static [&'static str], Option<&'static str>)>,
+    /// Its assistant's provider, whose efforts its program takes, the level its program runs its
+    /// model at when given none where the provider says, and the level picked, None for its
+    /// program's own, which the composer's effort trigger reads and its menu changes. None for a
+    /// program that takes none, and for an outside agent's session.
+    pub effort: Option<(
+        &'static super::provider::Caps,
+        Option<&'static str>,
+        Option<&'static str>,
+    )>,
     /// The messages that wait for its turn to end, oldest first, as the row above its composer
     /// shows them.
     pub queued: Vec<SharedString>,
@@ -1568,6 +1573,11 @@ impl Agents {
             .map(|(tab, _)| *tab)
             .filter(|tab| self.taken_over(*tab))
             .collect();
+        // The model's own name, its version with it (Z54).
+        let word: Option<SharedString> = task.cli.map(|cli| match task.model.is_empty() {
+            true => model_name(cli.caps(), &self.task_listing(cli), "").into(),
+            false => task.model.clone(),
+        });
         Some(Conversation {
             agent: task.agent.clone().into(),
             name: task.name.clone(),
@@ -1593,12 +1603,7 @@ impl Agents {
             folder: (task.ended.is_none() && task.files.folder.is_some())
                 .then(|| task.names.folder.clone().map(Into::into))
                 .flatten(),
-            // The model's own name, its version with it (Z54).
-            model: task.cli.map(|cli| {
-                let word: SharedString = match task.model.is_empty() {
-                    true => model_name(cli.caps(), &self.task_listing(cli), "").into(),
-                    false => task.model.clone(),
-                };
+            model: (task.cli.zip(word.clone())).map(|(cli, word)| {
                 (
                     Some(cli.caps().mark),
                     word.clone(),
@@ -1606,12 +1611,13 @@ impl Agents {
                     cli.switches_model(),
                 )
             }),
-            effort: (task.cli.map(Cli::efforts))
-                .filter(|levels| !levels.is_empty() && task.session.is_none())
-                .map(|levels| {
+            effort: (task.cli.map(Cli::caps))
+                .filter(|caps| !caps.efforts.is_empty() && task.session.is_none())
+                .map(|caps| {
+                    let default = word.as_deref().and_then(|word| caps.effort_default(word));
                     let picked = (task.effort.as_deref())
-                        .and_then(|level| levels.iter().copied().find(|each| *each == level));
-                    (levels, picked)
+                        .and_then(|level| caps.efforts.iter().copied().find(|each| *each == level));
+                    (caps, default, picked)
                 }),
             queued: (task.queued.iter())
                 .map(|text| text.clone().into())
@@ -2019,28 +2025,19 @@ impl Agents {
         (found.ready == Ready::SignedIn && found.program.is_some()).then_some(found)
     }
 
-    /// The models `cli`'s Model pop-up offers after its own default, which is the empty id, as id
-    /// and name in the CLI's order: those it listed when last looked for. ilo runs the CLI without
-    /// the user's settings files, so the default is the CLI's, not theirs.
+    /// The models `cli`'s Model pop-up offers, as id and name in the CLI's order: those it listed
+    /// when last looked for, its own names alone. One that listed none offers its own default
+    /// alone, by the assistant's name (`model_rows`). ilo runs the CLI without the user's settings
+    /// files, so the default is the CLI's, not theirs.
     pub fn task_models(&self, cli: Cli) -> Vec<(String, String)> {
-        match self.cli_models(cli) {
-            Some(models) => models.listed.clone(),
-            None => (cli.unlisted_models().iter())
-                .map(|(id, name)| (id.to_string(), name.to_string()))
-                .collect(),
-        }
+        self.cli_models(cli)
+            .map_or_else(Vec::new, |models| models.listed.clone())
     }
 
     /// What `cli` last listed: its models, which its default is and those it keeps out of its
-    /// picker, or ilo's names for them from a CLI too old to list them, with no default.
+    /// picker, or nothing from one that listed none.
     pub fn task_listing(&self, cli: Cli) -> super::ready::Models {
-        match self.cli_models(cli) {
-            Some(models) => models.clone(),
-            None => super::ready::Models {
-                listed: self.task_models(cli),
-                ..Default::default()
-            },
-        }
+        self.cli_models(cli).cloned().unwrap_or_default()
     }
 
     /// `cli`'s Model menu, as what each row picks and its items (`model_rows`), as the CLI last
@@ -2049,9 +2046,9 @@ impl Agents {
         model_rows(self.task_model(cli), cli.caps(), &self.task_listing(cli), 0)
     }
 
-    /// Which model `cli`'s own default is, by name, where it said when last looked for.
-    pub fn task_default_model(&self, cli: Cli) -> Option<&str> {
-        self.cli_models(cli)?.default.as_deref()
+    /// That model by id, where it said.
+    pub fn task_default_id(&self, cli: Cli) -> Option<&str> {
+        self.cli_models(cli)?.default_id.as_deref()
     }
 
     fn cli_models(&self, cli: Cli) -> Option<&super::ready::Models> {
@@ -6227,31 +6224,6 @@ pub fn model_name(caps: &super::provider::Caps, models: &super::ready::Models, i
     (models.listed.iter().chain(&models.more))
         .find(|(each, _)| each == id)
         .map_or_else(|| caps.assistant.to_string(), |(_, name)| name.clone())
-}
-
-/// A CLI's Model menu, as its ids and items, with `chosen` checked: its own default first, as
-/// `first` says it, followed by the name of the model it is where the CLI says, then `models`.
-pub fn model_menu(
-    chosen: &str,
-    first: &str,
-    default: Option<&str>,
-    models: Vec<(String, String)>,
-) -> (Vec<(String, String)>, Vec<MenuEntry>) {
-    let default = default.map(|name| SharedString::from(name.to_string()));
-    let mut all = vec![(String::new(), first.to_string())];
-    all.extend(models);
-    let items = (all.iter().enumerate())
-        .map(|(at, (id, name))| {
-            let on = id == chosen;
-            MenuEntry {
-                checked: on,
-                over: on,
-                detail: default.clone().filter(|_| at == 0),
-                ..MenuEntry::named(name.clone(), true)
-            }
-        })
-        .collect();
-    (all, items)
 }
 
 /// A name as it reads: compatibility forms as the letters they show, each letter as the one it
