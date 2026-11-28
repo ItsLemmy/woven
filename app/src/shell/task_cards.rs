@@ -16,6 +16,8 @@ mod motion;
 #[cfg(test)]
 pub(super) mod tests;
 
+#[cfg(test)]
+pub(in crate::shell) use card::LINES;
 pub(in crate::shell) use card::from_mark;
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;

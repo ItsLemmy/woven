@@ -26,6 +26,13 @@ use crate::tokens::shell::task_card::{
 };
 use crate::tokens::text;
 
+// Each line `card_line` drew, its title and form, for a test to tell its own drawing from a copy.
+#[cfg(test)]
+thread_local! {
+    pub(in crate::shell) static LINES: std::cell::RefCell<Vec<(SharedString, Form)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// `words`, then the site of the page the thread waits on, the host alone, which a long one cuts
 /// and never the words (words table, N1).
 fn at_site(words: &str, site: &str) -> SharedString {
@@ -374,8 +381,11 @@ impl Shell {
 
     /// A card as one line, a tab's: its mark and its title, set heavier while its thread is the
     /// one shown, as the open tab's is; while it needs the user, the line that says so under the
-    /// title, in the text's ink, nothing in it to press.
-    fn card_line(&self, card: &Card, form: Form, shown: bool) -> AnyElement {
+    /// title, in the text's ink, nothing in it to press. First run's Other apps step draws its
+    /// sample with it too, so the sample can't drift from the sidebar's line.
+    pub(in crate::shell) fn card_line(&self, card: &Card, form: Form, shown: bool) -> AnyElement {
+        #[cfg(test)]
+        LINES.with_borrow_mut(|lines| lines.push((card.title.clone(), form)));
         let weight = match shown {
             true => FontWeight::SEMIBOLD,
             false => FontWeight::NORMAL,
