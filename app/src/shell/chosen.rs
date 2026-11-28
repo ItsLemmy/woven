@@ -34,12 +34,26 @@ impl Shell {
         match (command, shift) {
             (true, false) => self.choose_row(tab, cx),
             (false, true) => self.choose_through(tab, cx),
+            // A press on a chosen row keeps them, as it may be the start of a drag that takes them
+            // all; let go where it was, it's a click, and drop_row lets them go (#4170).
+            (false, false) if self.chosen_with(self.row_of(tab)).len() > 1 => return false,
             _ => {
                 self.unchoose(cx);
                 return false;
             }
         }
         true
+    }
+
+    /// The chosen rows, in the sidebar's order, if `row` is one of them and there are several:
+    /// the rows a drag of `row` takes. Empty otherwise.
+    pub(super) fn chosen_with(&self, row: u64) -> Vec<u64> {
+        let rows = self.chosen_in_order();
+        if rows.len() > 1 && rows.contains(&row) {
+            rows
+        } else {
+            Vec::new()
+        }
     }
 
     /// ⌘-click on `tab`'s row: chooses it, with the row shown, or lets it go if it's chosen.

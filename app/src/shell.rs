@@ -62,6 +62,7 @@ mod card_strip;
 mod cast;
 mod chooser;
 mod chosen;
+mod chosen_drag;
 mod clean_link;
 #[cfg(test)]
 mod close_tab;
