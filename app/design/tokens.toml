@@ -2805,7 +2805,10 @@ ways-still-fade = 0.15
 # card's place in one frame, so only one glass is ever on screen, and its content and the bar come
 # in over `reveal`. The last step's knot fades with the content. Where it can't, and with Reduce
 # Motion, the card cross-fades over `cross-fade`. The Mac's host grows it; no other does yet.
+# The bar opened at the press draws its first frame in a block the Mac's host queues behind the
+# card's next frames, so one frame of the content's fade waits for it, `bar-hold` at most (#4490).
 content = 0.12
+bar-hold = 0.017
 grow = 0.52
 rest = 0.5
 reveal = 0.24
@@ -3057,6 +3060,10 @@ header-icon = 16.0
 header-text = 13.0
 
 [shell.split-targets]
+# A link dragged from a page brings the targets only once the pointer is this far into the page
+# from an edge with a target, as a fraction of the page's width or height: short drags in its
+# middle stay the page's and its extensions' (#4493). A tab from the sidebar brings them at once.
+link-edge-zone = 0.15
 target-radius = 20.0
 target-dash-inset = 9.5
 # Ours: a target's fill, a step lighter than the window's in Ink or Paper (the palette's

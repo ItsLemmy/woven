@@ -1646,10 +1646,13 @@ impl Agents {
         let model = (task.session.is_none())
             .then(|| self.known_model(task))
             .flatten();
-        let about = ([name].into_iter().chain(model.as_deref()).chain([about.as_str()]))
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let about = ([name]
+            .into_iter()
+            .chain(model.as_deref())
+            .chain([about.as_str()]))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
         let mut finished = finished(&task.messages, &lines);
         finished.splice(0..0, kept_finished);
         let held = (tabs.iter())
