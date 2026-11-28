@@ -68,6 +68,30 @@ NSView* PlacedIn(void* ui_view, bool in_reveal) {
   return reveal ?: ui.window.contentView;
 }
 
+// Takes the window off screen and out of every window's children, at the normal level and with no
+// glass. A window still listing it as a child would order it in again with itself, and a window
+// ordered in after its hide showed an empty plate of glass at the raised level, over other apps'
+// windows too, until the app quit (#4506).
+void TakeOff() {
+  for (NSWindow* window in NSApp.windows) {
+    if ([window.childWindows containsObject:g_window]) {
+      [window removeChildWindow:g_window];
+    }
+  }
+  [g_window orderOut:nil];
+  g_window.level = NSNormalWindowLevel;
+  g_glass.hidden = YES;
+}
+
+// Whatever ordered the hidden window in again, it goes. check.sh reads the line.
+void TakeOffIfBack(const char* when) {
+  if (g_shown || !g_window.visible) {
+    return;
+  }
+  fprintf(stderr, "browser: menu window back on screen %s, taken off\n", when);
+  TakeOff();
+}
+
 // The user left the menu. Posted: the UI may be handling what made them leave.
 void Dismiss(bool give_back) {
   if (!g_shown) {
@@ -209,6 +233,13 @@ void host_add_menu_window(void* view,
     return Track(event);
   }];
   NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  // AppKit says when the window comes on screen, whatever put it there.
+  [center addObserverForName:NSWindowDidChangeOcclusionStateNotification
+                      object:g_window
+                       queue:nil
+                  usingBlock:^(NSNotification*) {
+                    TakeOffIfBack("while hidden");
+                  }];
   [center addObserverForName:NSApplicationDidResignActiveNotification
                       object:nil
                        queue:nil
@@ -346,8 +377,11 @@ void host_hide_menu_window(void) {
   }
   g_shown = false;
   ++g_showing;
-  [g_window.parentWindow removeChildWindow:g_window];
-  [g_window orderOut:nil];
+  TakeOff();
+  // Once what's handling the close has run, such as a parent's ordering in.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    TakeOffIfBack("after its hide");
+  });
   NSWindow* back = g_had_keyboard.visible ? g_had_keyboard : g_browser_window;
   g_had_keyboard = nil;
   if (g_give_back && NSApp.active && back.visible) {
