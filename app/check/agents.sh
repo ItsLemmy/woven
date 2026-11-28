@@ -934,6 +934,35 @@ EOF
   cc -O -o "$home/.local/bin/claude" "$out/box-claude.c" \
     -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" ||
     fail "cc couldn't build the box's stand-in for claude"
+  # A stand-in for codex beside it, as the CLI's installer puts one in ~/.local/bin, that answers the
+  # app-server calls: signed in, models of its own, a turn that ends with an answer. Never the real
+  # codex, or an account.
+  cat > "$out/codex-standin.py" << 'PYEOF'
+import json, sys
+args = sys.argv[1:]
+def say(message):
+    print(json.dumps(message), flush=True)
+if args != ["app-server"]:
+    sys.exit(2)
+for line in sys.stdin:
+    message = json.loads(line)
+    method, id = message.get("method"), message.get("id")
+    if method == "initialize":
+        say({"id": id, "result": {}})
+    elif method == "account/read":
+        say({"id": id, "result": {"account": {"type": "chatgpt", "planType": "plus"}, "requiresOpenaiAuth": True}})
+    elif method == "model/list":
+        say({"id": id, "result": {"data": [{"id": "check-mac", "displayName": "Check mac"}, {"id": "check-more", "displayName": "Check more"}]}})
+    elif method == "thread/start":
+        say({"id": id, "result": {"thread": {"id": "check-thread"}}})
+    elif method == "turn/start":
+        say({"id": id, "result": {"turn": {"id": "check-turn"}}})
+        say({"method": "item/completed", "params": {"item": {"type": "agentMessage", "text": "Done, from the Mac stand-in."}}})
+        say({"method": "turn/completed", "params": {"turn": {"id": "check-turn", "status": "completed"}}})
+PYEOF
+  standin_python=$(python3 -I -c 'import sys; print(sys.executable)')
+  printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$standin_python" "$PWD/$out/codex-standin.py" > "$home/.local/bin/codex"
+  chmod +x "$home/.local/bin/codex"
   printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' '#include <sys/types.h>' \
     'int sandbox_check(pid_t pid, const char *operation, int type, ...);' \
     'int main(int argc, char **argv) { printf("%d\n", sandbox_check((pid_t)atoi(argv[1]), NULL, 0)); return 0; }' \
@@ -1031,6 +1060,40 @@ PY
   [ "$("$out/sandboxed" "$boxed_pid")" = 1 ] ||
     fail "the system doesn't say the task's claude ($boxed_pid) is sandboxed"
   ../tools/window-screenshot.sh "$pid" "$out/task-boxed.png" || fail "no window to capture"
+  # A thread on Codex, whose conversation's model chip opens a menu over the browser window: picked
+  # in the composer's own menu, then the chip clicked in the conversation and the menu closed by a
+  # press in the window outside it, on the page and on the sidebar. No window of the menu's size
+  # stays on screen over the others (#4506).
+  send key t cmd
+  expect '^browser: command bar shown$' "⌘T didn't open the command bar for Codex"
+  send type "Find a flight with codex"
+  send key tab
+  expect '^browser: command bar asks an agent$' "⇥ didn't make what was typed a task for Codex"
+  for _ in $(seq 100); do
+    grep -q '^browser: trigger composer-model at ' "$log" && break
+    sleep 0.1
+  done
+  set -- $(grep '^browser: trigger composer-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+  send clickkey $(($1 + $3 / 2)) $(($2 + $4 / 2))
+  expect '^browser: menu window at ' "a click on the model chip didn't open its menu for Codex"
+  send choose "Check mac"
+  expect '^browser: menu window hidden$' "choosing Codex's model didn't close the menu"
+  send key return
+  expect '^browser: command bar runs a task on codex$' "↩ didn't run the task on codex"
+  expect_late '^browser: task task-[0-9]* on codex asked from space ' "the task on codex didn't start"
+  for press in "$page_point" "100 500"; do
+    for _ in $(seq 100); do
+      grep -q '^browser: trigger conversation-model at ' "$log" && break
+      sleep 0.1
+    done
+    set -- $(grep '^browser: trigger conversation-model at ' "$log" | tail -1 | cut -d' ' -f5-8)
+    send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
+    expect '^browser: menu window at ' "a click on the thread's model chip didn't open its menu"
+    opened=$step
+    send click $press
+    expect '^browser: menu window hidden$' "a press at $press left the thread's model menu's window up" "$opened"
+    menu_window_gone "a press at $press closed the thread's model menu"
+  done
   quit
   rm -f "$agents_file"
   rm -rf "$home"
