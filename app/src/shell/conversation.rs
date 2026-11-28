@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Bounds, Context, Corners, ElementId, Entity, Focusable, FontStyle, FontWeight, HighlightStyle,
-    Hsla, Image, InteractiveText, IntoElement, MouseButton, ObjectFit, Pixels, Radians, Render,
-    RenderImage, ScrollHandle, SharedString, Size, StyledText, Transformation, UnderlineStyle,
-    WeakEntity, Window, actions, canvas, div, img, point, prelude::*, px, rgba, size, svg,
+    Hsla, Image, IntoElement, MouseButton, ObjectFit, Pixels, Radians, Render, RenderImage,
+    ScrollHandle, SharedString, Size, StyledText, Transformation, UnderlineStyle, WeakEntity,
+    Window, actions, canvas, div, img, point, prelude::*, px, rgba, size, svg,
 };
 
 use gpui::{Role, accesskit::Live as Telling};
@@ -46,6 +46,7 @@ use crate::agents::task::{
 use crate::agents::tier::Tier;
 use crate::command_bar::choices;
 use crate::palette::{Ground, STATE_HOVERED, STATE_PRESSED, Tone};
+use crate::selectable::Selection;
 use crate::text_input::TextInput;
 use crate::tokens::command_bar::CHIP as BAR_CHIP;
 use crate::tokens::command_bar::CHOICES_MENU_DROP;
@@ -64,21 +65,21 @@ use crate::tokens::shell::conversation::sign::{
 };
 use crate::tokens::shell::conversation::{
     ANSWER_FOOT, ANSWER_FOOT_GAP, ANSWER_FOOT_TOP, ANSWER_TIME, ANSWER_TIME_LINE, BLOCK_GAP,
-    BUBBLE_BOTTOM, BUBBLE_FILL, BUBBLE_MOST, BUBBLE_TOP, BUBBLE_X, CHIP_KEY, CHIPS_BELOW,
-    CHIPS_TOP, CODE_FILL, COLUMN, COMPOSER_ARROW, COMPOSER_FIELD, COMPOSER_FIELD_X, COMPOSER_LINE,
-    COMPOSER_RADIUS, COMPOSER_RIM, COMPOSER_ROUND, COMPOSER_ROW, COMPOSER_ROW_GAP,
-    COMPOSER_ROW_UNDER, COMPOSER_ROW_X, COMPOSER_SQUARE, COMPOSER_SQUARE_RADIUS, COMPOSER_TEXT,
-    COPY_GLYPH, FOLD_GAP, FOLD_HEAD, HEADER_BOTTOM, HELPER_ABOVE, HELPER_NAME_LINE,
-    HELPER_QUIET_LINE, HELPER_QUIET_TEXT, HELPER_QUIET_TOP, HELPER_STEPS_LIVE, HELPER_TIME, INSET,
-    ITEM_GAP, KNOT_DONE, LIGHT_BUBBLE_FILL, LIGHT_TEXT_3, LINES_BELOW, LINK_LINE, LINK_UNDERLINE,
-    LIST_MARKER, META_GAP, META_LINE, OPEN_BELOW, OPEN_TOP, PAGE_CHIP_BELOW, PAGE_CHIP_FAVICON,
-    PAGE_CHIP_FILL, PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PARAGRAPH_GAP,
+    BUBBLE_BOTTOM, BUBBLE_SHARE, BUBBLE_TOP, BUBBLE_X, CHIP_KEY, CHIPS_BELOW, CHIPS_TOP, CODE_FILL,
+    COLUMN, COMPOSER_ARROW, COMPOSER_FIELD, COMPOSER_FIELD_X, COMPOSER_LINE, COMPOSER_RADIUS,
+    COMPOSER_RIM, COMPOSER_ROUND, COMPOSER_ROW, COMPOSER_ROW_GAP, COMPOSER_ROW_UNDER,
+    COMPOSER_ROW_X, COMPOSER_SQUARE, COMPOSER_SQUARE_RADIUS, COMPOSER_TEXT, COPY_GLYPH, FOLD_GAP,
+    FOLD_HEAD, HEADER_BOTTOM, HELPER_ABOVE, HELPER_NAME_LINE, HELPER_QUIET_LINE, HELPER_QUIET_TEXT,
+    HELPER_QUIET_TOP, HELPER_STEPS_LIVE, HELPER_TIME, INSET, ITEM_GAP, KNOT_DONE,
+    LIGHT_BUBBLE_FILL, LIGHT_TEXT_3, LINES_BELOW, LINK_LINE, LINK_UNDERLINE, LIST_MARKER, META_GAP,
+    META_LINE, OPEN_BELOW, OPEN_TOP, PAGE_CHIP_BELOW, PAGE_CHIP_FAVICON, PAGE_CHIP_FILL,
+    PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PARAGRAPH_GAP,
     PICTURE_EMPTY_GLYPH, PICTURE_HEIGHT, PICTURE_WIDTH, RADIUS, REPLY_BOTTOM, REPLY_FILL,
     REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SHIMMER, SHIMMER_BAND, SHIMMER_PERIOD,
     SITE_GAP, STEP_RING, STEP_RING_STROKE, STEPS_LIVE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE,
     TITLE_LINE, TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH,
     TRACE_GLYPH_ALPHA, TRACE_HANG, TRACE_HOVER, TRACE_INK, TRACE_LINE, TRACE_PICTURE_HEIGHT,
-    TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE,
+    TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TURN_GAP, WORDS,
 };
 use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT, RAIL, RING_TURN};
 use crate::tokens::shell::task::{
@@ -92,7 +93,7 @@ use crate::tokens::shell::{HAIRLINE, ICON_INK};
 use crate::tokens::text;
 use crate::tokens::toast::{CHIP_FILL, CHIP_GAP, CHIP_HEIGHT, CHIP_RADIUS, CHIP_X, KEY_GAP};
 
-actions!(conversation, [SendReply, StopTask]);
+actions!(conversation, [SendReply, SendReplyOtherWay, StopTask]);
 
 mod ilo_keys;
 mod markdown;
@@ -102,7 +103,7 @@ pub(crate) mod words;
 
 /// The assistant's said words, in the answer and between a stretch's steps alike: the text's ink.
 fn said_ink(palette: &super::Palette) -> Hsla {
-    palette.text(TITLE)
+    palette.text(WORDS)
 }
 
 /// The page's plate, which the shown thread's card in the sidebar takes, a shape of its own
@@ -202,12 +203,13 @@ const KEY_CONTEXT: &str = "Conversation";
 
 pub fn bind_keys(cx: &mut gpui::App) {
     ilo_keys::bind(cx);
-    let keys = [super::keys::view_binding(
-        "enter",
-        Box::new(SendReply),
-        KEY_CONTEXT,
-        cx,
-    )];
+    crate::selectable::bind_keys(cx);
+    // ⌘↩ is the composer's here, the other of waiting and going in (Q3); Back to Pinned URL is
+    // the page's.
+    let keys = [
+        super::keys::view_binding("enter", Box::new(SendReply), KEY_CONTEXT, cx),
+        super::keys::view_binding("cmd-enter", Box::new(SendReplyOtherWay), KEY_CONTEXT, cx),
+    ];
     cx.bind_keys(keys);
 }
 
@@ -282,6 +284,8 @@ pub struct TalkView {
     /// Where an outside app's line was drawn last in the panel's head, for a test.
     from_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     answers_drawn: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
+    /// Where an ended thread's chip was drawn last, for a test.
+    chip_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Each ilo line's button, by its line's key, where it was drawn last and since when it has
     /// stood there: one that widens what the agent may do takes no press until it has stood a
     /// moment (`armed`).
@@ -298,9 +302,14 @@ pub struct TalkView {
     ilo_words_drawn: WordsDrawn,
     /// Where each ilo line's link was drawn, by the line's key.
     ilo_links: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
-    /// Where the composer's level trigger was drawn, if the last frame drew it, and its model's.
+    /// Where the composer's level trigger was drawn, if the last frame drew it, its model's and
+    /// its effort's.
     level_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     model_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    effort_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where each queued row's Send Now, Edit and Remove were drawn, by its name and place in the
+    /// queue, logged as they move for check.sh to click.
+    queued_drawn: Rc<RefCell<HashMap<(&'static str, usize), Bounds<Pixels>>>>,
     /// The composer's trigger whose menu is open, which wears its plate while it is.
     menu_open: Option<&'static str>,
     /// Where the folder's chip under the reply field was drawn.
@@ -332,6 +341,17 @@ pub struct TalkView {
     spoken: Option<(usize, SharedString)>,
     /// Its task finished, so the answer is told as the conversation comes with it.
     answer_due: bool,
+    /// What the user selected of its words (#4454), and the keyboard that copies it: the user's
+    /// alone, as no agent's tool reads it.
+    selection: Selection,
+    /// Each message's Markdown as parsed, by its name and number, with the text it was parsed
+    /// from: parsed again only once that changes, never per frame.
+    parsed: RefCell<HashMap<(&'static str, usize), (SharedString, Rc<Vec<Block>>)>>,
+    /// How many times a message has been parsed, for a test.
+    parses: Cell<usize>,
+    /// Where each of the user's messages was drawn last, by its id: its row, the column's width,
+    /// and its plate in it, for a test.
+    plates_drawn: Rc<RefCell<HashMap<ElementId, (Bounds<Pixels>, Bounds<Pixels>)>>>,
 }
 
 /// What opens in a conversation: a trace, a line of one, or a turn's same step on several tabs,
@@ -465,10 +485,20 @@ impl Shell {
                 // The reply's placeholder follows the appearance, as the lines do (#1659).
                 let colors = Self::form_colors(cx);
                 let reply = cx.new(|cx| {
-                    (TextInput::new(words::REPLY, cx).follows(colors)).placeholder_after_caret()
+                    (TextInput::new(words::REPLY, cx).follows(colors))
+                        .placeholder_after_caret()
+                        .multi_line(crate::tokens::command_bar::COMPOSER_ROWS as usize)
                 });
                 let shell = cx.weak_entity();
                 let ilo_stops = std::array::from_fn(|_| cx.focus_handle());
+                // A press in its words takes the keyboard from a page that has it, for ⌘C.
+                let selection = Selection::new(cx);
+                let keys = cx.weak_entity();
+                selection.on_press(move |_, cx| {
+                    if let Some(shell) = keys.upgrade() {
+                        shell.update(cx, |shell, cx| shell.take_keyboard(cx));
+                    }
+                });
                 cx.new(|_| TalkView {
                     shell,
                     agent: agent.clone(),
@@ -501,6 +531,7 @@ impl Shell {
                     composer_drawn: Rc::default(),
                     from_drawn: Rc::default(),
                     answers_drawn: Rc::default(),
+                    chip_drawn: Rc::default(),
                     ilo_drawn: Rc::default(),
                     ilo_hovered: Rc::default(),
                     ilo_keys: None,
@@ -510,6 +541,8 @@ impl Shell {
                     ilo_links: Rc::default(),
                     level_drawn: Rc::default(),
                     model_drawn: Rc::default(),
+                    effort_drawn: Rc::default(),
+                    queued_drawn: Rc::default(),
                     menu_open: None,
                     folder_drawn: Rc::default(),
                     plus: crate::plus::Plus::default(),
@@ -525,6 +558,10 @@ impl Shell {
                     a11y: false,
                     spoken: None,
                     answer_due: false,
+                    selection,
+                    parsed: RefCell::default(),
+                    parses: Cell::default(),
+                    plates_drawn: Rc::default(),
                 })
             }
         };
@@ -835,12 +872,6 @@ impl TalkView {
                     self.tell(ilo_spoken(line, &conversation.name).into());
                 }
             }
-            // The field says what typing there does: steers the thread at work, else replies.
-            let at_work = conversation.stoppable && conversation.live == Live::Working;
-            let placeholder = words::reply_field(at_work);
-            self.reply.update(cx, |reply, cx| {
-                reply.set_placeholder(placeholder.into(), cx)
-            });
             self.shown = Some(conversation);
             cx.notify();
         }
@@ -943,6 +974,11 @@ impl TalkView {
     }
 
     fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_reply_as(false, window, cx)
+    }
+
+    /// The reply typed, the other way from Q3's setting mid-turn if `other_way` (⌘↩).
+    fn send_reply_as(&mut self, other_way: bool, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.reply.read(cx);
         if input.composing() {
             return;
@@ -954,11 +990,15 @@ impl TalkView {
         // It goes from where it was typed to its plate, the field's box around its words.
         if let Some(field) = self.reply_drawn.get().filter(|_| !crate::motion::still(cx)) {
             let style = window.text_style();
+            // Its widest line, as a line is shaped alone.
+            let widest = (text.lines())
+                .max_by_key(|line| line.len())
+                .unwrap_or_default();
             let words = (window.text_system())
                 .shape_line(
-                    text.clone().into(),
+                    widest.to_string().into(),
                     px(text::BODY),
-                    &[style.to_run(text.len())],
+                    &[style.to_run(widest.len())],
                     None,
                 )
                 .width;
@@ -998,7 +1038,14 @@ impl TalkView {
             }
             _ => self.scroll.scroll_to_bottom(),
         }
-        self.act(TaskAction::Reply(text.into()), cx);
+        let text = text.into();
+        self.act(
+            match other_way {
+                true => TaskAction::ReplyOtherWay(text),
+                false => TaskAction::Reply(text),
+            },
+            cx,
+        );
     }
 
     /// A question's answer, picked: it goes on from its chip as the user's reply, and the others
@@ -1147,6 +1194,49 @@ impl TalkView {
             view.update(cx, closed).ok();
         });
         self.menu_open = Some(LEVEL);
+        cx.notify();
+        let at = point(trigger.left(), trigger.bottom() + px(CHOICES_MENU_DROP));
+        menu(items, at, false, window, chosen, cx);
+    }
+
+    /// What the effort trigger reads, as ⌘T's does (`command_bar::effort_words`); None where the
+    /// thread's program takes no effort, which leaves the trigger out.
+    fn effort_said(&self) -> Option<SharedString> {
+        let (caps, default, picked) = self.shown.as_ref()?.effort?;
+        Some(crate::command_bar::effort_words(caps.efforts, default, picked).into())
+    }
+
+    /// The effort trigger's menu, ⌘T's own (`command_bar::effort_choices`), hanging under it:
+    /// the levels the thread's assistant's program takes, the one picked checked, else its own.
+    /// Only the user's pick here changes it, from the next message.
+    fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((caps, default, picked)) = self.shown.as_ref().and_then(|shown| shown.effort)
+        else {
+            return;
+        };
+        let (Some(trigger), Some(menu)) = (
+            self.effort_drawn.get(),
+            cx.try_global::<crate::menu::EntriesMenu>(),
+        ) else {
+            return;
+        };
+        let menu = menu.0.clone();
+        let (picks, items) = crate::command_bar::effort_choices(caps.efforts, default, picked);
+        let view = cx.entity().downgrade();
+        let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
+            let action = (closed.chosen())
+                .and_then(|item| picks.get(item).copied())
+                .map(|level| TaskAction::PickEffort(level.map(str::to_string)));
+            let closed = |view: &mut Self, cx: &mut Context<Self>| {
+                view.menu_open = None;
+                cx.notify();
+                if let Some(action) = action {
+                    view.act(action, cx);
+                }
+            };
+            view.update(cx, closed).ok();
+        });
+        self.menu_open = Some(EFFORT);
         cx.notify();
         let at = point(trigger.left(), trigger.bottom() + px(CHOICES_MENU_DROP));
         menu(items, at, false, window, chosen, cx);
@@ -1436,8 +1526,8 @@ impl TalkView {
                 .child(icon)
                 .on_click(cx.listener(move |view, _, _, cx| view.stand(tab, cx)))
         });
-        // An outside app's session, from the kind of its connection alone, has the card's line
-        // under its title: the product's mark and the name it gave.
+        // An outside app's session, from the kind of its connection alone, has a line under its
+        // title: the product's mark and the name it gave.
         let name = shown.map(|shown| shown.name.clone()).unwrap_or_default();
         let drawn = self.from_drawn.clone();
         let from = (!self.replies).then(|| {
@@ -2040,27 +2130,27 @@ impl TalkView {
         &self,
         name: &'static str,
         number: usize,
-        text: &str,
+        text: &SharedString,
         runs: &[Run],
         look: &Look,
     ) -> gpui::Div {
         let mut column = div().flex().flex_col();
         let mut items = false;
-        for (index, block) in markdown::blocks(text).into_iter().enumerate() {
-            let id = ElementId::NamedInteger(name.into(), ((number as u64) << 16) | index as u64);
+        let group = group(&(name, number));
+        for (index, block) in self.parsed(name, number, text).iter().enumerate() {
             let fading =
                 |text: &Inline| motion::fading(runs, index, text.text.chars().count(), look.now);
             let (item, block) = match block {
                 Block::Paragraph(text) => {
-                    let fading = fading(&text);
-                    (false, self.inline(id, text, &fading, look))
+                    let fading = fading(text);
+                    (false, self.inline(group, index, text, &fading, look))
                 }
                 Block::Item {
                     depth,
                     marker,
                     text,
                 } => {
-                    let fading = fading(&text);
+                    let fading = fading(text);
                     // Its marker comes with its first word.
                     let marker_opacity = fading
                         .first()
@@ -2068,19 +2158,19 @@ impl TalkView {
                         .map_or(1., |(_, alpha)| *alpha);
                     let item = div()
                         .flex()
-                        .pl(px(depth as f32 * LIST_MARKER))
+                        .pl(px(*depth as f32 * LIST_MARKER))
                         .child(
                             div()
                                 .flex_none()
                                 .w(px(LIST_MARKER))
                                 .opacity(marker_opacity)
-                                .child(marker),
+                                .child(marker.clone()),
                         )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(self.inline(id, text, &fading, look)),
+                                .child(self.inline(group, index, text, &fading, look)),
                         );
                     (true, item.into_any_element())
                 }
@@ -2096,17 +2186,46 @@ impl TalkView {
         column
     }
 
-    /// A block's text with its marks, and its links, if any, which take a click. The characters
-    /// `fading` in show at their opacity.
+    /// `text`'s blocks, as `name` and `number`'s, parsed once each time it changes, each link's
+    /// words made honest (`honest`).
+    fn parsed(&self, name: &'static str, number: usize, text: &SharedString) -> Rc<Vec<Block>> {
+        let mut parsed = self.parsed.borrow_mut();
+        if let Some((source, blocks)) = parsed.get(&(name, number))
+            && source == text
+        {
+            return blocks.clone();
+        }
+        self.parses.set(self.parses.get() + 1);
+        let blocks: Vec<Block> = (markdown::blocks(text).into_iter())
+            .map(|block| match block {
+                Block::Paragraph(text) => Block::Paragraph(honest(text)),
+                Block::Item {
+                    depth,
+                    marker,
+                    text,
+                } => Block::Item {
+                    depth,
+                    marker,
+                    text: honest(text),
+                },
+            })
+            .collect();
+        let blocks = Rc::new(blocks);
+        parsed.insert((name, number), (text.clone(), blocks.clone()));
+        blocks
+    }
+
+    /// A block's text with its marks, and its links, if any, which take a click, as `group`'s
+    /// `piece` of what the user can select. The characters `fading` in show at their opacity.
     fn inline(
         &self,
-        id: ElementId,
-        inline: Inline,
+        group: u64,
+        piece: usize,
+        inline: &Inline,
         fading: &[(std::ops::Range<usize>, f32)],
         look: &Look,
     ) -> gpui::AnyElement {
         let palette = look.palette;
-        let inline = honest(inline);
         let bytes = |char: usize| {
             inline
                 .text
@@ -2148,7 +2267,9 @@ impl TalkView {
         });
         let highlights: Vec<_> =
             gpui::combine_highlights(highlights.collect::<Vec<_>>(), fades).collect();
-        let text = StyledText::new(inline.text).with_highlights(highlights);
+        let text = (self.selection)
+            .text(group, piece, inline.text.clone())
+            .highlights(highlights);
         if links.is_empty() {
             return text.into_any_element();
         }
@@ -2163,41 +2284,41 @@ impl TalkView {
             .collect();
         let tipped = self.shell.clone();
         let shell = self.shell.clone();
-        InteractiveText::new(id, text)
-            .when(!tips.is_empty(), |text| {
-                text.on_hover(move |at, event, _, cx| {
-                    let tip = at.and_then(|at| tips.iter().find(|(range, _)| range.contains(&at)));
-                    let Some(shell) = tipped.upgrade() else {
-                        return;
-                    };
-                    shell.update(cx, |shell, cx| {
-                        let tip = tip.map(|(_, (host, rest))| {
-                            let at = Bounds::new(event.position, size(px(1.), px(1.)));
-                            let tip = crate::tooltip::Tip::detailed(host.clone(), rest.clone());
-                            (tip, crate::tooltip::Anchor::under(at, shell.viewport))
-                        });
-                        shell.hover_tip(tip, cx);
-                    });
-                })
-            })
-            .on_click(ranges, move |index, _, cx| {
-                let Some(target) = targets.get(index) else {
+        let text = match tips.is_empty() {
+            true => text,
+            false => text.on_hover(move |at, event, _, cx| {
+                let tip = at.and_then(|at| tips.iter().find(|(range, _)| range.contains(&at)));
+                let Some(shell) = tipped.upgrade() else {
                     return;
                 };
-                let Some(shell) = shell.upgrade() else { return };
-                match target {
-                    Linked::Page(tab) => {
-                        let view = (shell.read(cx).talk.as_ref()).map(|talk| talk.view.clone());
-                        if let Some(view) = view {
-                            view.update(cx, |view, cx| view.show_page(*tab, cx));
-                        }
-                    }
-                    Linked::Web(url) => {
-                        shell.update(cx, |shell, cx| shell.open_link(url, cx));
+                shell.update(cx, |shell, cx| {
+                    let tip = tip.map(|(_, (host, rest))| {
+                        let at = Bounds::new(event.position, size(px(1.), px(1.)));
+                        let tip = crate::tooltip::Tip::detailed(host.clone(), rest.clone());
+                        (tip, crate::tooltip::Anchor::under(at, shell.viewport))
+                    });
+                    shell.hover_tip(tip, cx);
+                });
+            }),
+        };
+        text.links(ranges, move |index, _, cx| {
+            let Some(target) = targets.get(index) else {
+                return;
+            };
+            let Some(shell) = shell.upgrade() else { return };
+            match target {
+                Linked::Page(tab) => {
+                    let view = (shell.read(cx).talk.as_ref()).map(|talk| talk.view.clone());
+                    if let Some(view) = view {
+                        view.update(cx, |view, cx| view.show_page(*tab, cx));
                     }
                 }
-            })
-            .into_any_element()
+                Linked::Web(url) => {
+                    shell.update(cx, |shell, cx| shell.open_link(url, cx));
+                }
+            }
+        })
+        .into_any_element()
     }
 
     /// A message of the user's, on its plate at the column's right: the first with the page they
@@ -2209,6 +2330,7 @@ impl TalkView {
         text: SharedString,
         page: Option<(SharedString, Option<Arc<Image>>)>,
         landing: bool,
+        turn: bool,
         look: &Look,
     ) -> gpui::AnyElement {
         let palette = look.palette;
@@ -2239,27 +2361,57 @@ impl TalkView {
                     .child(div().min_w_0().truncate().child(title)),
             )
         });
+        let (row_drawn, plate_drawn) = (self.plates_drawn.clone(), self.plates_drawn.clone());
+        let (row_id, plate_id) = (id.clone(), id.clone());
         div()
+            .relative()
             .flex()
             .justify_end()
+            .when(turn, |row| row.mt(px(TURN_GAP)))
             .mb(px(BLOCK_GAP))
             .child(
+                canvas(
+                    move |bounds, _, _| {
+                        (row_drawn.borrow_mut().entry(row_id).or_default()).0 = bounds
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .child(
                 div()
-                    .id(id)
+                    .id(id.clone())
+                    .relative()
                     .when(look.a11y, |plate| {
                         plate.role(Role::Label).aria_label(text.clone())
                     })
                     .min_w_0()
-                    .max_w(px(bubble.most))
+                    .max_w(gpui::relative(bubble.share))
                     .pt(px(bubble.top))
                     .pb(px(bubble.bottom))
                     .px(px(bubble.x))
                     .rounded(px(RADIUS))
                     .bg(bubble_fill(&palette))
+                    .text_color(palette.text(WORDS))
                     .text_size(px(bubble.text))
                     .line_height(px(bubble.line))
                     .children(chip)
-                    .child(text)
+                    .child(self.selection.text(group(&id), 0, text))
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                (plate_drawn.borrow_mut().entry(plate_id).or_default()).1 = bounds
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
                     .when(landing, |plate| {
                         let landed = self.landed.clone();
                         plate.relative().opacity(0.).child(
@@ -2562,9 +2714,17 @@ impl TalkView {
         line.shimmers = step.running.then(|| look.shimmer(self.made));
         self.crossfade(Fold::Step(step.key), &mut line, look);
         line.note_alpha = line.note_alpha.min(self.motion.note(step.key, look.now));
+        // Its words are one group the user can select: its title, the line under it and the text
+        // it opens to. A drag over them selects rather than opens it.
+        let words = group(&("step", step.key));
+        line.selects = Some(words);
         let mut line = trace_line(look, line);
         if opens {
-            line = line.on_click(cx.listener(move |view, _, _, cx| view.toggle(fold, false, cx)));
+            line = line.on_click(cx.listener(move |view, _, _, cx| {
+                if !view.selection.took_press() {
+                    view.toggle(fold, false, cx)
+                }
+            }));
         }
         let line = line.into_any_element();
         let line = risen(line, self.motion.came(Key::Step(step.key)), look);
@@ -2579,7 +2739,7 @@ impl TalkView {
                     .pt(px(OPEN_TOP))
                     .pb(px(OPEN_BELOW))
                     .text_color(palette.gray(SECONDARY))
-                    .child(text.clone()),
+                    .child(self.selection.text(words, 2, text.clone())),
             ),
             Opens::Thought(text) => Some(
                 div()
@@ -2616,7 +2776,7 @@ impl TalkView {
             div()
                 .pl(px(under))
                 .text_color(palette.gray(TRACE_INK))
-                .child(step.under.clone())
+                .child(self.selection.text(words, 1, step.under.clone()))
                 .into_any_element()
         });
         std::iter::once(line).chain(sub).chain(opened).collect()
@@ -2751,6 +2911,7 @@ impl TalkView {
                 shown.asked.clone(),
                 page,
                 false,
+                false,
                 look,
             ));
         }
@@ -2796,7 +2957,7 @@ impl TalkView {
             let line = match line {
                 Line::You(text) => {
                     let id = ("conversation-you", index).into();
-                    self.you(id, text.clone(), None, landing == Some(index), look)
+                    self.you(id, text.clone(), None, landing == Some(index), true, look)
                 }
                 Line::Said(text) => div()
                     .id(("conversation-said", index))
@@ -2848,7 +3009,32 @@ impl TalkView {
                 .on_click(cx.listener(|view, _, _, cx| view.act(TaskAction::Open, cx)));
             lifted(chip, self.motion.came(Key::Open), CHIPS, look)
         });
-        let chips: Vec<_> = answers.chain(open).collect();
+        // An ended thread's chip, Retry or its assistant's fix, the user's own act: under its last
+        // line, where the thread ended, as its sidebar line is the title alone.
+        let ended = (self.shell.upgrade())
+            .and_then(|shell| shell.read(cx).ended_chip(&shown.agent))
+            .map(|chip| {
+                let (agent, label) = (shown.agent.clone(), chip.label());
+                let drawn = self.chip_drawn.clone();
+                page_chip(palette, "conversation-chip", label.clone(), None)
+                    .relative()
+                    .child(
+                        canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .when(look.a11y, |button| {
+                        button.role(Role::Button).aria_label(label)
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let agent = agent.clone();
+                        log!("browser: command run-chip via conversation");
+                        (view.shell)
+                            .update(cx, |shell, cx| shell.run_chip(agent, chip, cx))
+                            .ok();
+                    }))
+            });
+        let chips: Vec<_> = answers.chain(open).chain(ended).collect();
         if !chips.is_empty() {
             lines.push(
                 div()
@@ -3104,14 +3290,203 @@ impl TalkView {
             .bg(palette.plate(REPLY_FILL))
             .border_1()
             .border_color(palette.plate(COMPOSER_RIM))
+            .children(self.queued(&form, look, cx))
             .child(field)
             .child(self.choices(&form, look, cx))
+    }
+
+    /// The messages that wait for the thread's turn to end (Q1), each a row above the field:
+    /// its clock, which says when it goes (WR1), its words on one line, `Send Now`, which puts it
+    /// into the work at once, and Edit and Remove. A Stop leaves them as they are.
+    fn queued(
+        &self,
+        form: &Composer,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let Some(shown) = self.shown.as_ref() else {
+            return Vec::new();
+        };
+        let palette = look.palette;
+        let dim = palette.gray(SECONDARY);
+        let glyph = |path: &'static str| {
+            svg()
+                .flex_none()
+                .path(path)
+                .size(px(PAGE_CHIP_FAVICON))
+                .text_color(dim)
+        };
+        (shown.queued.iter().enumerate())
+            .map(|(at, text)| {
+                let agent = self.agent.clone();
+                let send = held_button(
+                    palette,
+                    ("conversation-queued-send", at),
+                    words::SEND_NOW,
+                    false,
+                )
+                .when(look.a11y, |button| {
+                    button.role(Role::Button).aria_label(words::SEND_NOW)
+                })
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    let agent = agent.clone();
+                    (view.shell)
+                        .update(cx, |shell, cx| {
+                            shell.browser.task(agent, TaskAction::SendQueued(at), cx)
+                        })
+                        .ok();
+                }))
+                .relative()
+                .child(self.queued_place("send", at));
+                let agent = self.agent.clone();
+                let words_queued = text.clone();
+                let edit = div()
+                    .id(("conversation-queued-edit", at))
+                    .flex_none()
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(HELD_BUTTON_HOVER))
+                    .when(look.a11y, |edit| {
+                        edit.role(Role::Button).aria_label(words::EDIT)
+                    })
+                    .relative()
+                    .child(glyph("icons/pencil.svg"))
+                    .child(self.queued_place("edit", at))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.edit_queued(at, words_queued.clone(), window, cx);
+                        let agent = agent.clone();
+                        (view.shell)
+                            .update(cx, |shell, cx| {
+                                shell.browser.task(agent, TaskAction::RemoveQueued(at), cx)
+                            })
+                            .ok();
+                    }));
+                let agent = self.agent.clone();
+                let remove = div()
+                    .id(("conversation-queued-remove", at))
+                    .flex_none()
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(HELD_BUTTON_HOVER))
+                    .when(look.a11y, |remove| {
+                        remove.role(Role::Button).aria_label(words::REMOVE)
+                    })
+                    .relative()
+                    .child(glyph("icons/x.svg"))
+                    .child(self.queued_place("remove", at))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let agent = agent.clone();
+                        (view.shell)
+                            .update(cx, |shell, cx| {
+                                shell.browser.task(agent, TaskAction::RemoveQueued(at), cx)
+                            })
+                            .ok();
+                    }));
+                let tipped = self.shell.clone();
+                let clock_at = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+                let drawn = clock_at.clone();
+                let clock = div()
+                    .id(("conversation-queued-clock", at))
+                    .flex_none()
+                    .relative()
+                    .when(look.a11y, |clock| {
+                        clock.role(Role::Label).aria_label(words::SENDS_WHEN)
+                    })
+                    .child(glyph("icons/clock.svg"))
+                    .child(
+                        canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .on_hover(move |hovered, _, cx| {
+                        let Some(shell) = tipped.upgrade() else {
+                            return;
+                        };
+                        let at = clock_at.get();
+                        shell.update(cx, |shell, cx| {
+                            let tip = at.filter(|_| *hovered).map(|at| {
+                                let tip = crate::tooltip::Tip::named(words::SENDS_WHEN.into());
+                                (tip, crate::tooltip::Anchor::under(at, shell.viewport))
+                            });
+                            shell.hover_tip(tip, cx);
+                        });
+                    });
+                div()
+                    .id(("conversation-queued", at))
+                    .flex_none()
+                    .min_h(px(form.field))
+                    .px(px(form.field_x))
+                    .flex()
+                    .items_center()
+                    .gap(px(CHIP_GAP))
+                    .text_size(px(form.text))
+                    .line_height(px(form.line))
+                    .text_color(dim)
+                    .child(clock)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(text.replace('\n', " ")),
+                    )
+                    .child(send)
+                    .child(edit)
+                    .child(remove)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// What keeps where a queued row's `what` was drawn, and logs it as it moves.
+    fn queued_place(&self, what: &'static str, at: usize) -> gpui::Canvas<()> {
+        let drawn = self.queued_drawn.clone();
+        canvas(
+            move |bounds, _, _| {
+                if drawn.borrow_mut().insert((what, at), bounds) != Some(bounds) {
+                    // check.sh reads this line, to click it.
+                    log!(
+                        "browser: queued {what} {at} at {:.0} {:.0} {:.0} {:.0}",
+                        f32::from(bounds.origin.x),
+                        f32::from(bounds.origin.y),
+                        f32::from(bounds.size.width),
+                        f32::from(bounds.size.height)
+                    );
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// A queued message's Edit: its words go back in the field, before what's typed there, for
+    /// the user to send again.
+    fn edit_queued(
+        &mut self,
+        _: usize,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = self.reply.read(cx).text().to_string();
+        let text: SharedString = match typed.trim().is_empty() {
+            true => text,
+            false => format!("{text}\n{typed}").into(),
+        };
+        let caret = text.len();
+        self.reply
+            .update(cx, |reply, cx| reply.set_text(text, caret, window, cx));
+        window.focus(&self.reply.focus_handle(cx), cx);
     }
 
     /// The composer's row under its field, the bar's own (choices.rs): the plus, disabled where a
     /// reply has nothing to add, the thread's level, which opens its menu (#4094), the folder it
     /// holds (#4101), its model, which opens its assistant's models where its program takes
-    /// another for the next message and is plain words elsewhere, and the round button: Stop while
+    /// another for the next message and is plain words elsewhere, its effort where its program
+    /// takes one, which opens ⌘T's effort menu, and the round button: Stop while
     /// it works and nothing is typed, else Send, which does nothing with nothing typed.
     fn choices(&self, form: &Composer, look: &Look, cx: &mut Context<Self>) -> gpui::Div {
         let shown = self.shown.as_ref();
@@ -3179,6 +3554,17 @@ impl TalkView {
             }
             _ => 0.,
         };
+        // The effort, as ⌘T's composer has it, where the thread's program takes one.
+        let effort = self.effort_said().map(|said| {
+            let trigger = choices::Trigger {
+                id: EFFORT,
+                at: self.effort_drawn.clone(),
+                click: Some(Box::new(
+                    cx.listener(|view, _, window, cx| view.effort_menu(window, cx)),
+                )),
+            };
+            (said, trigger)
+        });
         let inks = self.inks(look);
         let plus = choices::plus_look(
             inks.dim,
@@ -3202,7 +3588,7 @@ impl TalkView {
             level: (tier, level),
             model,
             model_least,
-            effort: None,
+            effort,
             held: self
                 .folder_chip(look, cx)
                 .map(|chip| chip.into_any_element())
@@ -3651,6 +4037,7 @@ fn held_button(
 /// The composer's triggers, by their elements' ids.
 const LEVEL: &str = "conversation-level";
 const MODEL: &str = "conversation-model";
+const EFFORT: &str = "conversation-effort";
 
 /// Where the page row's Open for `tab` was drawn, kept in `at`, which it opens from, and logged as
 /// it moves, for check.sh to click it.
@@ -3772,7 +4159,8 @@ fn answer_text_3(palette: &super::Palette) -> Hsla {
 /// wraps inside the narrower column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Bubble {
-    most: f32,
+    /// Its share of the column, at most.
+    share: f32,
     top: f32,
     bottom: f32,
     x: f32,
@@ -3784,7 +4172,7 @@ impl Bubble {
     fn of(standing: bool) -> Self {
         match standing {
             true => Bubble {
-                most: panel::BUBBLE_MOST,
+                share: panel::BUBBLE_SHARE,
                 top: panel::BUBBLE_Y,
                 bottom: panel::BUBBLE_Y,
                 x: panel::BUBBLE_X,
@@ -3792,7 +4180,7 @@ impl Bubble {
                 line: panel::BUBBLE_LINE,
             },
             false => Bubble {
-                most: BUBBLE_MOST,
+                share: BUBBLE_SHARE,
                 top: BUBBLE_TOP,
                 bottom: BUBBLE_BOTTOM,
                 x: BUBBLE_X,
@@ -3804,11 +4192,10 @@ impl Bubble {
 }
 
 fn bubble_fill(palette: &super::Palette) -> Hsla {
-    rgba(match palette.tone {
-        Tone::Dark => BUBBLE_FILL,
-        Tone::Light => LIGHT_BUBBLE_FILL,
-    })
-    .into()
+    match palette.tone {
+        Tone::Dark => palette.plate(crate::tokens::group::FILL),
+        Tone::Light => rgba(LIGHT_BUBBLE_FILL).into(),
+    }
 }
 
 /// `from` mixed `done` of the way to `to`, channel by channel.
@@ -3925,6 +4312,8 @@ struct TraceLine {
     /// Its note follows its title as one string, a middle dot between them: a stretch's summary,
     /// "Worked for 40 s · 4 steps", as its task's card writes it.
     joined: bool,
+    /// The group of words the user can select its title in, as a step's line is.
+    selects: Option<u64>,
 }
 
 impl TraceLine {
@@ -3949,6 +4338,7 @@ impl TraceLine {
             chevron_alpha: 1.,
             rolled: None,
             joined: false,
+            selects: None,
         }
     }
 
@@ -4182,6 +4572,7 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
         chevron_alpha,
         rolled,
         joined,
+        selects,
     } = line;
     let [lead, count, rest] = parts;
     let space = if joined { " " } else { "" };
@@ -4314,13 +4705,21 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
             title.group_hover(hover, move |style| style.text_color(pointed))
         })
         .child(match shimmers {
-            Some(Some(phase)) => shimmering(&palette, title, phase),
+            Some(Some(phase)) => shimmering(&palette, title, phase).into_any_element(),
+            _ if mark.is_none()
+                && let Some(words) = selects =>
+            {
+                (look.selection)
+                    .text(words, 0, title)
+                    .highlights(highlights)
+                    .into_any_element()
+            }
             _ => {
                 let text = StyledText::new(title)
                     .with_highlights(highlights)
                     .with_font_family_overrides(mark);
                 laid = Some(text.layout().clone());
-                text
+                text.into_any_element()
             }
         })
         .children(words_drawn.zip(laid).map(|((key, drawn), laid)| {
@@ -4448,6 +4847,8 @@ struct Look {
     standing: bool,
     /// An assistive app reads the window (`TalkView::a11y`).
     a11y: bool,
+    /// What the user selected of its words.
+    selection: Selection,
 }
 
 /// What a helper's line shows of its page: its title, which a helper its task gave no name is
@@ -4662,10 +5063,12 @@ impl Render for TalkView {
                 behind: shell.task_page_going_back(),
                 standing: shell.task_standing(),
                 a11y: self.a11y,
+                selection: self.selection.clone(),
             }
         }) else {
             return div().into_any_element();
         };
+        self.selection.begin_frame(look.palette.selection());
         self.settle_folds(now, still);
         if look.standing
             && let Some(tab) = self.beside(cx)
@@ -4689,6 +5092,7 @@ impl Render for TalkView {
         self.take_over_drawn.borrow_mut().clear();
         self.hand_back_drawn.set(None);
         self.reply_drawn.set(None);
+        self.chip_drawn.set(None);
         self.sign_drawn.set(None);
         self.composer_drawn.set(None);
         self.speaker_drawn.set(None);
@@ -4851,10 +5255,13 @@ impl Render for TalkView {
         }
         let column = div().size_full().flex().child(column).children(rail);
         let drawn = self.drawn_at.clone();
-        div()
+        let root = div()
             .id("conversation")
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|view, _: &SendReply, window, cx| view.send_reply(window, cx)))
+            .on_action(cx.listener(|view, _: &SendReplyOtherWay, window, cx| {
+                view.send_reply_as(true, window, cx)
+            }))
             .on_action(cx.listener(Self::ilo_press))
             .on_action(cx.listener(Self::ilo_next))
             .on_action(cx.listener(Self::ilo_back))
@@ -4873,7 +5280,9 @@ impl Render for TalkView {
                     .size_full(),
             )
             .children(self.ghost(&look))
-            .children(self.announcer())
+            .children(self.announcer());
+        self.selection
+            .keys(div().size_full().child(root))
             .into_any_element()
     }
 }
@@ -4931,6 +5340,12 @@ fn ilo_spoken(line: &IloLine, agent: &str) -> String {
     said
 }
 
+/// The group of words `key` names, which a selection keeps within.
+fn group(key: &impl std::hash::Hash) -> u64 {
+    use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(key)
+}
+
 /// What an agent said as its text is drawn, without the marks that style it: each paragraph and
 /// each item of a list, with its marker, on a line, and a link's address after its words.
 fn plain(text: &str) -> String {
@@ -4967,6 +5382,8 @@ fn unpressed() -> gpui::Div {
         .block_mouse_except_scroll()
 }
 
+#[cfg(test)]
+mod selection_tests;
 #[cfg(test)]
 mod spoken_tests;
 #[cfg(test)]

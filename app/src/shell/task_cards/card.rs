@@ -1,114 +1,108 @@
-//! A task's card in Today's list, the one place the list puts it (spec-thread-card). Whole, it is
-//! an outlined card: its mark and title, a line in ilo's words under them, and its pages or its one
-//! button under that. Folded, it is one outlined line. Its rim, mark and button come from its
-//! task's state alone; the title is the only words of the assistant's on it.
+//! A task's line in Today's list, the one place the list puts it (#4095). It is a tab's line: its
+//! mark and title, with no fill or outline but the shown thread's shape, and while it needs the
+//! user a second line in the product's words. Its mark and second line come from its task's state
+//! alone; the title is the only words of the assistant's on it. An ended thread's chip is in its
+//! conversation, under its last line.
 
 use gpui::{
-    AnyElement, FontWeight, HighlightStyle, Hsla, MouseButton, SharedString, StyledText, Window,
-    canvas, div, prelude::*, px, rgb,
+    AnyElement, FontWeight, Hsla, MouseButton, SharedString, Window, canvas, div, prelude::*, px,
+    rgb,
 };
 
 use super::glyph::{self, Mark, MarkInks, State};
-use super::{Chip, Form, PageWord, SLOT, Shell, chip, clock, drawn_listener, number, state};
-use crate::agents::task::ilo::IloButton;
-use crate::agents::task::{Card, Dot, NEEDS_YOU};
+use super::{Form, SLOT, Shell, clock, drawn_listener};
+use crate::agents::Step;
+use crate::agents::task::{Card, Dot, NEEDS_YOU, Wait};
+use crate::agents::tier::Why;
 use crate::palette::Palette;
-use crate::shell::conversation::{stage_fill, words};
+use crate::shell::conversation::stage_fill;
 use crate::shell::page_ends::StripStop;
-use crate::shell::{FAVICON_SIZE, PLATE_INSET, Slot, TILE, TITLE, dashed_plate};
-use crate::tokens::shell::FAVICON_DRAWN;
-use crate::tokens::shell::task::{CHIP_HEIGHT, CHIP_X, PAGE_RADIUS, SLOT_DASH};
+use crate::shell::{PLATE_INSET, Slot, TILE, TITLE, dashed_plate};
+use crate::tokens::shell::task::SLOT_DASH;
 use crate::tokens::shell::task_card::motion::TURN;
 use crate::tokens::shell::task_card::{
-    BUTTON_HEIGHT, BUTTON_LINE, BUTTON_RADIUS, BUTTON_X, COUNT_LINE, DONE_LINE, DOT, FILL,
-    FROM_INK, FROM_LINE, FROM_MARK, FROM_MARK_GAP, GAP, GLYPH, GLYPH_GAP, ICON, ICON_GAP,
-    LINE_AROUND, LINE_X, LIVE_LINE, ON_PRIMARY, ON_PRIMARY_LIGHT, OUTLINE, OUTLINE_WIDTH, PADDING,
-    RADIUS, RIM, RIM_WIDTH, TEXT_2, TEXT_2_LIGHT, TEXT_3, TEXT_3_LIGHT, TITLE_LINE, UNDER,
-    UNVISITED,
+    DOT, FROM_INK, FROM_MARK, GLYPH, GLYPH_GAP, LINE_X, NEEDS_LINE, ON_PRIMARY, ON_PRIMARY_LIGHT,
+    RADIUS, TEXT_2, TEXT_2_LIGHT, TITLE_LINE,
 };
 use crate::tokens::text;
 
-/// A waiting card's second line: the site of the page it waits on and the state's word (words
-/// table, Z5).
-fn needs_you(site: &str) -> SharedString {
+// Each line `card_line` drew, its title and form, for a test to tell its own drawing from a copy.
+#[cfg(test)]
+thread_local! {
+    pub(in crate::shell) static LINES: std::cell::RefCell<Vec<(SharedString, Form)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `words`, then the site of the page the thread waits on, the host alone, which a long one cuts
+/// and never the words (words table, N1).
+fn at_site(words: &str, site: &str) -> SharedString {
     match site.is_empty() {
-        true => NEEDS_YOU.into(),
-        false => format!("{site} · {NEEDS_YOU}").into(),
+        true => words.into(),
+        false => format!("{words} · {site}").into(),
     }
 }
 
-/// A done card's second line, with no finding: when it ended (Z6, after the wording pass). With
-/// it, how much of it is its lead (`second`).
-fn done_at(card: &Card) -> (SharedString, usize) {
-    match card.ended_time.is_empty() {
-        true => state(card),
-        false => (card.ended_time.clone().into(), 0),
+/// A waiting line's second line for each kind of wait, in the product's words alone: nothing of
+/// the agent's or the page's, so a page's button never names itself here (words table, N1a–N1k).
+/// A kind the browser doesn't know, a tab asked back and a site no level opens say N1's
+/// `Needs you`.
+fn waiting(wait: Wait, site: &str) -> SharedString {
+    match wait {
+        Wait::Asked => "Asked a question".into(),
+        Wait::Step(Step::SignIn) | Wait::Refused(Why::SignIn, _) => at_site("Sign in", site),
+        Wait::Step(Step::Files { many: false }) => at_site("Choose a file", site),
+        Wait::Step(Step::Files { many: true }) => at_site("Choose files", site),
+        Wait::Step(Step::HandOff) => at_site("Your step", site),
+        // The browser can't tell paying from ordering (page::ORDER), so it says the order.
+        Wait::Refused(Why::Order, _) => "Paused before an order".into(),
+        Wait::Refused(Why::Message, _) => "Paused before sending".into(),
+        Wait::Refused(Why::Download, _) => "Paused before downloading".into(),
+        Wait::Refused(Why::Discard, _) => "Paused before discarding text".into(),
+        Wait::Refused(Why::SignInSensitive, _) => at_site("Sensitive site", site),
+        Wait::Refused(Why::Fenced | Why::Never, _) => at_site(NEEDS_YOU, site),
+        Wait::Refused(_, Some(level)) => format!("Needs {}", level.label()).into(),
+        Wait::Refused(_, None) => "Needs more access".into(),
+        Wait::Step(Step::Back) | Wait::Other => at_site(NEEDS_YOU, site),
     }
 }
 
-/// Where `text`'s first sentence ends: after its first `.`, `!` or `?` that ends a word, or at its
-/// end.
-pub(super) fn first_sentence(text: &str) -> usize {
-    let ends = text.char_indices().find(|&(at, c)| {
-        matches!(c, '.' | '!' | '?') && text[at + c.len_utf8()..].starts_with(' ')
-    });
-    ends.map_or(text.len(), |(at, c)| at + c.len_utf8())
-}
+/// What the dot on a finished thread's line says: its answer hasn't been looked at here (words
+/// table, N2).
+pub(super) const UNREAD: &str = "Unread";
 
-/// What a card's second line says to the screen reader: as drawn, but a finding, the assistant's
-/// words, comes after Z24's mark, so it's never heard as the browser's, and as the conversation
-/// tells the same answer: cut at a whole word, as nothing marks a cut in speech.
+/// What a thread's row is called after its name and state, as a tab's is called a tab (N3).
+pub(super) const THREAD: &str = "Thread";
+
+/// What a card says to the screen reader after its title, as drawn (N3): at work the state's
+/// word, which its mark draws; waiting its second line; finished and not seen, the dot's word
+/// alone; at rest nothing.
 pub(super) fn spoken(card: &Card, form: Form, site: &str) -> SharedString {
-    let line = second_line(card, form, site);
-    match form == Form::DoneUnseen && !card.finding.is_empty() {
-        true if !card.told.is_empty() => words::says(&card.name, &card.told).into(),
-        true => words::says(&card.name, &line).into(),
-        false => line,
-    }
-}
-
-/// How many of its pages a task at work has been on, of them all (Z1), left out while it has one.
-pub(super) fn count(card: &Card) -> Option<SharedString> {
-    let all = card.pages.len();
-    let visited = (card.pages.iter())
-        .filter(|tab| card.visited.contains(tab))
-        .count();
-    (all > 1).then(|| format!("{visited} of {all}").into())
-}
-
-/// The second line of a whole card in `form`: ilo's words alone.
-pub(super) fn second_line(card: &Card, form: Form, site: &str) -> SharedString {
-    second(card, form, site).0
-}
-
-/// How much of a whole card's second line in `form` is its lead, in the title's ink: the level's
-/// label where the line is its state's and the card is at Full access, by the card's level and
-/// never by what the line begins with.
-pub(super) fn second_lead(card: &Card, form: Form) -> usize {
-    second(card, form, "").1
-}
-
-/// A whole card's second line in `form` and how much of it is its lead: only its state's line
-/// has one.
-fn second(card: &Card, form: Form, site: &str) -> (SharedString, usize) {
     match form {
-        Form::Working if !card.status.is_empty() => (card.status.clone(), 0),
-        Form::Waits => (needs_you(site), 0),
-        Form::DoneUnseen if !card.finding.is_empty() => (card.finding.clone(), 0),
-        Form::DoneUnseen => done_at(card),
-        _ => state(card),
+        Form::Working => card.word.after_name().into(),
+        Form::Waits => second_line(card, form, site),
+        Form::Unseen => UNREAD.into(),
+        Form::Rest => SharedString::default(),
     }
 }
 
-/// What a card shows of its task's state: its mark, its rim, its button and its dot, read from
-/// the state alone, which the drawing and the tests both take.
+/// A waiting line's second line: the product's words for its kind of wait alone, never the
+/// assistant's or a page's. Empty for a line in any other `form`, which has none.
+pub(super) fn second_line(card: &Card, form: Form, site: &str) -> SharedString {
+    match form {
+        Form::Waits => waiting(card.wait, site),
+        _ => SharedString::default(),
+    }
+}
+
+/// What a card shows of its task's state: its mark, its second line and its dot, read from the
+/// state alone, which the drawing and the tests both take.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Look {
     pub(super) mark: Option<Mark>,
-    pub(super) rim: bool,
-    pub(super) button: bool,
+    /// The line under the title that says it needs the user.
+    pub(super) needs: bool,
     pub(super) dot: bool,
-    /// The outside app's line: its mark and name on a whole card, its mark on a folded one.
+    /// The outside app's mark at the line's right.
     pub(super) from: bool,
 }
 
@@ -136,27 +130,17 @@ pub(super) fn outside(card: &Card) -> bool {
 pub(super) fn look(card: &Card, form: Form) -> Look {
     Look {
         mark: mark(card.dot),
-        rim: form == Form::Waits,
-        button: form == Form::Waits && !card.pages.is_empty(),
-        dot: form == Form::DoneUnseen,
+        needs: form == Form::Waits,
+        dot: form == Form::Unseen,
         from: outside(card),
     }
 }
 
-/// A card's frame: a shape of its own in its stage's colour, or closed in its outline at `outline`
-/// of the ink, `width` wide.
+/// A line's frame: a shape of its own in its stage's colour, or none, as a tab's among the tabs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Framed {
     Own,
-    Outlined { outline: f32, width: f32 },
-}
-
-/// The room a card's outline takes, the rim's for a waiting one, kept whether it is drawn or not.
-fn rim_width(rim: bool) -> f32 {
-    match rim {
-        true => RIM_WIDTH,
-        false => OUTLINE_WIDTH,
-    }
+    Plain,
 }
 
 /// The mark of a task in state `dot`, its ring at the top: none for an ended one, which has
@@ -230,16 +214,13 @@ impl Shell {
         .into_any_element()
     }
 
-    /// Text-2 and text-3: the ink a step and two down, each a step stronger on a light window.
-    fn card_inks(&self) -> (Hsla, Hsla) {
+    /// Text-2: the ink a step down, a step stronger on a light window.
+    fn rest_ink(&self) -> Hsla {
         let palette = &self.palette;
-        (
-            palette.text(palette.toned(TEXT_2, TEXT_2_LIGHT)),
-            palette.text(palette.toned(TEXT_3, TEXT_3_LIGHT)),
-        )
+        palette.text(palette.toned(TEXT_2, TEXT_2_LIGHT))
     }
 
-    /// The card numbered `n` in the list of the Space shown, in its place: whole or a line, or ⌘T's
+    /// The card numbered `n` in the list of the Space shown, in its place: its line, or ⌘T's
     /// slot, sliding with the rows as they make room.
     pub(in crate::shell) fn task_card(&self, n: u64, cx: &mut Context<Self>) -> AnyElement {
         let placed = (self.shown_space())
@@ -266,54 +247,42 @@ impl Shell {
         else {
             return block.px(px(PLATE_INSET)).into_any_element();
         };
-        let framed = self.card_framed(card, placed.form);
+        let framed = self.card_framed(card);
         let block = block.px(px(PLATE_INSET));
         let now = clock();
         let coming = self.task_list.coming.get(&card.agent);
         let rest = self.slide(Slot::Task(n)) == 0. && coming.is_none_or(|ease| !ease.moving(now));
         let opacity = coming.map_or(1., |ease| ease.at(now));
-        let body = match placed.form.line() {
-            true => self.card_line(card, placed.form),
-            false => self.card_whole(card, placed.form, cx),
-        };
-        let width = rim_width(look(card, placed.form).rim);
-        let height = placed.room
-            - if placed.form.line() {
-                2. * LINE_AROUND
-            } else {
-                UNDER
-            };
+        let body = self.card_line(card, placed.form, framed == Framed::Own);
         let agent = card.agent.clone();
-        // An outside app's name, after the title, then what the card says of its state.
-        let from = outside(card).then(|| format!("{}, ", card.name));
-        let name: SharedString = format!(
-            "{}, {}{}",
-            card.title,
-            from.unwrap_or_default(),
-            self.said(card, placed.form)
-        )
-        .into();
-        let tip = (outside(card) && placed.form.line()).then(|| card.name.clone());
+        // An outside app's name after the title, then what the card says of its state, as drawn.
+        let mut name = card.title.to_string();
+        if outside(card) {
+            name = format!("{name}, {}", card.name);
+        }
+        let said = self.said(card, placed.form);
+        if !said.is_empty() {
+            name = format!("{name}, {said}");
+        }
+        let name = SharedString::from(name);
+        let tip = outside(card).then(|| card.name.clone());
         let frame = div()
             .id(("task-plate", n))
             .relative()
-            .h(px(height))
-            .when(placed.form.line(), |frame| frame.mt(px(LINE_AROUND)))
+            .h(px(placed.room))
             .rounded(px(RADIUS))
             .opacity(opacity)
             .cursor_pointer();
-        // In its stage's colour, the card's own outline gives way to the line a dark stage's
-        // shape has round it, in the same width of room, so nothing inside it moves.
         let frame = match framed {
             Framed::Own => {
                 let shape = self.in_own_colour(stage_fill(&self.palette), 1., RADIUS);
                 // Placed from the frame's corner: left to itself it starts inside the room.
-                (frame.p(px(width))).child(div().absolute().inset_0().child(shape))
+                frame.child(div().absolute().inset_0().child(shape))
             }
-            Framed::Outlined { outline, width } => frame
-                .border(px(width))
-                .border_color(Hsla::from(self.palette.ink).opacity(outline))
-                .bg(self.palette.plate(FILL)),
+            Framed::Plain => {
+                let hover = self.palette.hovered_row();
+                frame.hover(move |style| style.bg(hover))
+            }
         };
         let drawn = drawn_listener(
             &self.task_list.plates_drawn,
@@ -323,6 +292,11 @@ impl Shell {
         );
         let frame = self
             .strip_stop(frame, StripStop::Header(n), name, RADIUS)
+            .when(self.a11y, |frame| {
+                frame.a11y_synthetic_children(|builder| {
+                    builder.parent_node().set_role_description(THREAD)
+                })
+            })
             .child(drawn)
             .child(body)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -338,22 +312,17 @@ impl Shell {
             })
             .on_click(cx.listener(move |shell, _, _, cx| {
                 log!("browser: command show-task via task card");
-                shell.show_group(agent.clone(), cx)
+                shell.show_line(agent.clone(), cx)
             }));
         block.child(frame).into_any_element()
     }
 
-    /// How `card` in `form` is framed: in its stage's colour while its thread is the one shown
-    /// and the stage starts at the sidebar's edge, in either of the thread's forms, and otherwise
-    /// in its state's outline, the waiting one's rim.
-    pub(super) fn card_framed(&self, card: &Card, form: Form) -> Framed {
-        if self.beside_page_area() && self.talk_agent().as_ref() == Some(&card.agent) {
-            return Framed::Own;
-        }
-        let rim = look(card, form).rim;
-        Framed::Outlined {
-            outline: if rim { RIM } else { OUTLINE },
-            width: rim_width(rim),
+    /// How `card` is framed: in its stage's colour while its thread is the one shown and the
+    /// stage starts at the sidebar's edge; otherwise as a tab's line, with none.
+    pub(super) fn card_framed(&self, card: &Card) -> Framed {
+        match self.beside_page_area() && self.talk_agent().as_ref() == Some(&card.agent) {
+            true => Framed::Own,
+            false => Framed::Plain,
         }
     }
 
@@ -389,44 +358,15 @@ impl Shell {
         );
         div()
             .relative()
-            .h(px(super::slot_room() - UNDER))
+            .h(px(super::slot_room()))
             .rounded(px(RADIUS))
             .bg(self.palette.plate(TILE).opacity(fill))
             .children(dashes)
             .child(drawn)
     }
 
-    /// An outside app's line over a whole card's first row: the product's mark in the glyph's
-    /// column, then the name the app gave at the rows' inset, small, in text-3, one line, cut with
-    /// an ellipsis.
-    fn from_line(&self, card: &Card, text_3: Hsla) -> impl IntoElement + use<> {
-        div()
-            .h(px(FROM_LINE))
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(GLYPH))
-                    .flex()
-                    .justify_center()
-                    .child(from_mark(&self.palette)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .ml(px(GLYPH_GAP))
-                    .truncate()
-                    .text_size(px(text::SMALL))
-                    .line_height(px(FROM_LINE))
-                    .text_color(text_3)
-                    .child(card.name.clone()),
-            )
-    }
-
-    /// A card's title on its line: one line, cut with an ellipsis.
-    fn card_title(&self, card: &Card, weight: FontWeight) -> impl IntoElement + use<> {
+    /// A card's title on its line in `ink`: one line, cut with an ellipsis.
+    fn card_title(&self, card: &Card, weight: FontWeight, ink: Hsla) -> impl IntoElement + use<> {
         div()
             .flex_1()
             .min_w_0()
@@ -434,288 +374,69 @@ impl Shell {
             .text_size(px(text::BODY))
             .line_height(px(TITLE_LINE))
             .font_weight(weight)
-            .text_color(self.palette.text(TITLE))
+            .text_color(ink)
             .child(card.title.clone())
     }
 
-    /// A page's icon, from memory alone, at `alpha`.
-    fn card_icon(&self, tab: u64, alpha: f32) -> impl IntoElement + use<> {
-        div()
-            .flex_none()
-            .size(px(ICON))
-            .flex()
-            .items_center()
-            .justify_center()
-            .opacity(alpha)
-            .child(self.tab_icon_sized(tab, ICON * FAVICON_SIZE / FAVICON_DRAWN))
-    }
-
-    /// A whole card's rows: the mark and title, ilo's line, and its pages or its button.
-    fn card_whole(&self, card: &Card, form: Form, cx: &mut Context<Self>) -> AnyElement {
-        let (text_2, text_3) = self.card_inks();
-        let width = if form == Form::Waits {
-            RIM_WIDTH
-        } else {
-            OUTLINE_WIDTH
+    /// A card as one line, a tab's: its mark and its title, set heavier while its thread is the
+    /// one shown, as the open tab's is; while it needs the user, the line that says so under the
+    /// title, in the text's ink, nothing in it to press. First run's Other apps step draws its
+    /// sample with it too, so the sample can't drift from the sidebar's line.
+    pub(in crate::shell) fn card_line(&self, card: &Card, form: Form, shown: bool) -> AnyElement {
+        #[cfg(test)]
+        LINES.with_borrow_mut(|lines| lines.push((card.title.clone(), form)));
+        let weight = match shown {
+            true => FontWeight::SEMIBOLD,
+            false => FontWeight::NORMAL,
         };
-        let dot = look(card, form).dot.then(|| {
+        // At rest the title steps down to text-2, as a thread that needs nothing more; shown, it
+        // reads on its stage as the shown tab's does.
+        let ink = match form == Form::Rest && !shown {
+            true => self.rest_ink(),
+            false => self.palette.text(TITLE),
+        };
+        let unseen = form == Form::Unseen;
+        let dot = unseen.then(|| {
             div()
                 .flex_none()
                 .size(px(DOT))
                 .rounded_full()
                 .bg(Hsla::from(self.palette.ink))
         });
+        // An outside app's mark at the right; its name is the line's tooltip and spoken label, not
+        // drawn.
+        let from = outside(card).then(|| from_mark(&self.palette));
         let first = div()
             .h(px(TITLE_LINE))
             .flex()
             .items_center()
             .gap(px(GLYPH_GAP))
             .child(self.card_mark(card.dot))
-            .child(self.card_title(card, FontWeight::SEMIBOLD))
-            .children(dot);
-        let words = self.said(card, form);
-        let finding = form == Form::DoneUnseen && !card.finding.is_empty();
-        let second = match finding {
-            true => self.card_finding(card, text_2).into_any_element(),
-            false => {
-                let lead = second_lead(card, form);
-                let line = match form {
-                    Form::DoneUnseen => DONE_LINE,
-                    _ => LIVE_LINE,
-                };
-                let led = HighlightStyle {
-                    color: Some(self.palette.text(TITLE)),
-                    font_weight: Some(FontWeight::MEDIUM),
-                    ..HighlightStyle::default()
-                };
-                div()
-                    .h(px(line))
-                    .truncate()
-                    .text_size(px(text::SMALL))
-                    .line_height(px(line))
-                    // A waiting card's words are amber, as its mark is (#4402).
-                    .text_color(match form {
-                        Form::Waits => Hsla::from(self.palette.needs_you),
-                        _ => text_2,
-                    })
-                    .child(match lead {
-                        0 => StyledText::new(words),
-                        lead => StyledText::new(words).with_highlights([(0..lead, led)]),
-                    })
-                    .into_any_element()
-            }
-        };
-        let third = self.card_third(card, form, text_3, cx);
-        let from = outside(card).then(|| self.from_line(card, text_3));
+            .child(self.card_title(card, weight, ink))
+            .children(dot)
+            .children(from);
+        let needs = look(card, form).needs.then(|| {
+            let words = second_line(card, form, &self.waiting_site(card));
+            div()
+                .h(px(NEEDS_LINE))
+                .pl(px(GLYPH + GLYPH_GAP))
+                .truncate()
+                .text_size(px(text::SMALL))
+                .line_height(px(NEEDS_LINE))
+                // Amber, as its mark is, the one colour on the line (#4402).
+                .text_color(Hsla::from(self.palette.needs_you))
+                .child(words)
+        });
+        // The title where it sits on any line, and the second line under it, as much room above
+        // the pair as below.
         div()
             .size_full()
-            .p(px(PADDING - width))
+            .px(px(LINE_X))
             .flex()
             .flex_col()
-            .gap(px(GAP))
-            .children(from)
+            .justify_center()
             .child(first)
-            .child(div().pl(px(GLYPH + GLYPH_GAP)).child(second))
-            .children(third.map(|third| div().pl(px(GLYPH + GLYPH_GAP)).child(third)))
+            .children(needs)
             .into_any_element()
-    }
-
-    /// A done card's finding, the agent's own words: its first sentence in the title's ink and the
-    /// rest in text-2, wrapped to the lines the list made room for and cut there. No word of it is
-    /// set heavier, as ilo's lead is, so it can't pose as ilo's.
-    fn card_finding(&self, card: &Card, text_2: Hsla) -> impl IntoElement + use<> {
-        let lines = (self.task_list.finding_lines.get(&card.agent))
-            .copied()
-            .unwrap_or(1);
-        let words = card.finding.clone();
-        let first = first_sentence(&words);
-        let ink = HighlightStyle {
-            color: Some(self.palette.text(TITLE)),
-            ..HighlightStyle::default()
-        };
-        div()
-            .h(px(DONE_LINE * lines as f32))
-            .overflow_hidden()
-            .text_size(px(text::SMALL))
-            .line_height(px(DONE_LINE))
-            .text_color(text_2)
-            .line_clamp(lines)
-            .text_ellipsis()
-            .child(StyledText::new(words).with_highlights([(0..first, ink)]))
-    }
-
-    /// A whole card's third row, if it has one: at work its pages, those not yet visited faint,
-    /// and how many it has been on; waiting the page it waits on and Show Page, which isn't drawn
-    /// while that page is the one shown, the row as high without it so the list stays where it is;
-    /// done or ended the pages it visited, and an ended task's chip.
-    fn card_third(
-        &self,
-        card: &Card,
-        form: Form,
-        text_3: Hsla,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let row = || div().flex().items_center().gap(px(ICON_GAP));
-        let visited = || {
-            (card.pages.iter())
-                .filter(|tab| card.visited.contains(tab))
-                .map(|&tab| self.card_icon(tab, 1.))
-                .collect::<Vec<_>>()
-        };
-        let n = number(&card.agent);
-        match form {
-            Form::Working if !card.pages.is_empty() => {
-                let icons = card.pages.iter().map(|&tab| {
-                    let alpha = if card.visited.contains(&tab) {
-                        1.
-                    } else {
-                        UNVISITED
-                    };
-                    self.card_icon(tab, alpha)
-                });
-                let count = count(card).map(|count| {
-                    div()
-                        .flex_none()
-                        .text_size(px(text::SMALL))
-                        .line_height(px(COUNT_LINE))
-                        .text_color(text_3)
-                        .child(count)
-                });
-                let row = row()
-                    .h(px(ICON.max(COUNT_LINE)))
-                    .children(icons)
-                    .child(div().flex_1())
-                    .children(count);
-                Some(row.into_any_element())
-            }
-            Form::Waits if look(card, form).button => {
-                let tab = self.waiting_page(card)?;
-                let agent = card.agent.clone();
-                let label: SharedString = words::button(IloButton::ShowPage).into();
-                let button = self.offers_page(card).then(|| {
-                    let button = div()
-                        .id(("task-show-page", n))
-                        .flex_none()
-                        .h(px(BUTTON_HEIGHT))
-                        .px(px(BUTTON_X))
-                        .flex()
-                        .items_center()
-                        .rounded(px(BUTTON_RADIUS))
-                        .bg(Hsla::from(self.palette.ink))
-                        .text_size(px(text::SMALL))
-                        .line_height(px(BUTTON_LINE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(self.on_primary());
-                    self.strip_stop(button, StripStop::Chip(n), label.clone(), BUTTON_RADIUS)
-                        .child(label)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            cx.stop_propagation();
-                            shell.card_button(agent.clone(), cx);
-                        }))
-                });
-                let row = row()
-                    .h(px(BUTTON_HEIGHT))
-                    .child(self.card_icon(tab, 1.))
-                    .child(div().flex_1())
-                    .children(button);
-                Some(row.into_any_element())
-            }
-            Form::DoneUnseen if !card.visited.is_empty() => {
-                Some(row().h(px(ICON)).children(visited()).into_any_element())
-            }
-            Form::Ended => {
-                let chip = chip(card).map(|chip| self.card_chip(card, chip, cx));
-                if chip.is_none() && card.visited.is_empty() {
-                    return None;
-                }
-                let row = row()
-                    .h(px(if chip.is_some() {
-                        CHIP_HEIGHT.max(ICON)
-                    } else {
-                        ICON
-                    }))
-                    .children(visited())
-                    .child(div().flex_1())
-                    .children(chip);
-                Some(row.into_any_element())
-            }
-            _ => None,
-        }
-    }
-
-    /// An ended task's one chip, today's: its words on a quiet plate, not a filled button.
-    fn card_chip(&self, card: &Card, chip: Chip, cx: &mut Context<Self>) -> AnyElement {
-        let agent = card.agent.clone();
-        let n = number(&agent);
-        let hover = self.palette.plate(crate::shell::HOVERED + TILE);
-        let button = div()
-            .id(("task-chip", n))
-            .flex_none()
-            .min_w_0()
-            .h(px(CHIP_HEIGHT))
-            .px(px(CHIP_X))
-            .flex()
-            .items_center()
-            .rounded(px(PAGE_RADIUS))
-            .bg(self.palette.plate(crate::shell::HOVERED))
-            .hover(move |style| style.bg(hover))
-            .text_size(px(text::SMALL))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(self.palette.text(TITLE));
-        self.strip_stop(button, StripStop::Chip(n), chip.label(), PAGE_RADIUS)
-            .child(div().truncate().child(chip.label()))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                cx.stop_propagation();
-                shell.run_chip(agent.clone(), chip, cx);
-            }))
-            .into_any_element()
-    }
-
-    /// A card folded to one line: its mark, its title, and, at work, the icon of the page it's on.
-    fn card_line(&self, card: &Card, form: Form) -> AnyElement {
-        let weight = match form {
-            Form::WorkingLine => FontWeight::SEMIBOLD,
-            _ => FontWeight::NORMAL,
-        };
-        let on = (form == Form::WorkingLine)
-            .then(|| self.working_page(card))
-            .flatten()
-            .map(|tab| self.card_icon(tab, 1.));
-        // An outside app's mark at the right, before the page's icon; its name is the line's
-        // tooltip and spoken label, not drawn.
-        let from = outside(card).then(|| from_mark(&self.palette));
-        let end = (from.is_some() || on.is_some()).then(|| {
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(FROM_MARK_GAP))
-                .children(from)
-                .children(on)
-        });
-        div()
-            .size_full()
-            .px(px(LINE_X - OUTLINE_WIDTH))
-            .flex()
-            .items_center()
-            .gap(px(GLYPH_GAP))
-            .child(self.card_mark(card.dot))
-            .child(self.card_title(card, weight))
-            .children(end)
-            .into_any_element()
-    }
-
-    /// The page a task at work is on: the one with the outline, else its last step's.
-    fn working_page(&self, card: &Card) -> Option<u64> {
-        let outlined = |tab: &&u64| {
-            let mark = self.page_mark(card, **tab);
-            mark.outline && mark.word == PageWord::Working
-        };
-        (card.pages.iter().find(outlined))
-            .or(self.agents_at.get(&card.agent))
-            .or(card.pages.first())
-            .copied()
     }
 }

@@ -2,7 +2,8 @@
 //! of the sidebar over the page becomes a picture of a window, and one target slides in, as Arc's
 //! one region, at the card's side nearest the pointer, its top and bottom too as Arc's stacks them.
 //! Let go over it, the tab joins the page shown in a split view on that side. A link dragged over
-//! the page brings the same target, and let go on it it opens in a pane there.
+//! the page brings the same target once it's by the page's edge, and let go on it it opens in a
+//! pane there.
 //! GPUI can't draw over the page's native view, so the app draws them in a window of its own over
 //! the browser window, which the mouse goes through (`Browser::show_drop_targets`).
 
@@ -55,6 +56,7 @@ const TARGET_TRIGGER: f32 = 26.;
 const PICTURE: (f32, f32) = (209., 109.5);
 use crate::elevation::Level;
 use crate::tokens::shell::split_targets::HALF_GLYPH_RADIUS;
+use crate::tokens::shell::split_targets::LINK_EDGE_ZONE;
 use crate::tokens::shell::split_targets::PICTURE_INSET;
 use crate::tokens::shell::split_targets::PICTURE_LIGHT;
 use crate::tokens::shell::split_targets::PICTURE_LIGHTS;
@@ -402,7 +404,8 @@ impl Shell {
     }
 
     /// A link to `url` is dragged over `tab`'s page, at `point` in it. Over a page shown that has
-    /// room for another, the target slides in as for a tab, and grows once the pointer is in it.
+    /// room for another, once the pointer is in its outer LINK_EDGE_ZONE at an edge with a target,
+    /// the target slides in as for a tab, and grows once the pointer is in it.
     /// Returns whether the pointer is on one, where the drag is the app's and the page doesn't see
     /// it.
     pub fn link_over_page(
@@ -426,7 +429,14 @@ impl Shell {
             .as_ref()
             .is_none_or(|link| link.over.with != with)
         {
-            let over = OverPage::new(with, self.edges_for(with), card, position, None);
+            // A drag in the page's middle is the page's and its extensions': the targets wait
+            // until the link is by an edge they're at, then stay as a tab's do (#4493).
+            let edges = self.edges_for(with);
+            if !in_edge_zone(&edges, card, position) {
+                self.link_left_page(cx);
+                return false;
+            }
+            let over = OverPage::new(with, edges, card, position, None);
             self.link_over = Some(LinkOver {
                 url: url.to_string(),
                 over,
@@ -591,6 +601,20 @@ impl Shell {
 /// way if `under`, else none.
 /// Which of `edges` is nearest `pointer`, each as a fraction of the card's width or height, so its
 /// diagonals split it, the first of them on a tie.
+/// Whether `pointer` is in `card`'s outer LINK_EDGE_ZONE at one of `edges`.
+fn in_edge_zone(edges: &[Edge], card: Bounds<Pixels>, pointer: Point<Pixels>) -> bool {
+    let (x, y) = (
+        card.size.width * LINK_EDGE_ZONE,
+        card.size.height * LINK_EDGE_ZONE,
+    );
+    edges.iter().any(|edge| match edge {
+        Edge::Left => pointer.x < card.left() + x,
+        Edge::Right => pointer.x > card.right() - x,
+        Edge::Top => pointer.y < card.top() + y,
+        Edge::Bottom => pointer.y > card.bottom() - y,
+    })
+}
+
 fn nearest(edges: &[Edge], card: Bounds<Pixels>, pointer: Point<Pixels>) -> Edge {
     let away = |edge: &Edge| -> f32 {
         let (gap, across) = match edge {
@@ -938,7 +962,10 @@ mod tests {
     fn a_link_off_the_targets_is_the_pages(cx: &mut TestAppContext) {
         let (shell, host, card) = shown_alone(cx);
         let middle = in_page(card, card.center());
+        let near_left = point(card.size.width * 0.05, card.size.height * 0.1);
         let url = "https://example.org/";
+        // In by the left edge, which brings them, and on to the middle, off them.
+        assert!(!shell.update(cx, |shell, cx| shell.link_over_page(10, near_left, url, cx)));
         assert!(!shell.update(cx, |shell, cx| shell.link_over_page(10, middle, url, cx)));
         assert!(
             shell.read_with(cx, |shell, _| shell.link_over.is_some()),
@@ -947,7 +974,7 @@ mod tests {
         assert!(!shell.update(cx, |shell, cx| shell.link_dropped(10, middle, cx)));
         assert!(host.take().is_empty());
         shell.update(cx, |shell, cx| {
-            shell.link_over_page(10, middle, url, cx);
+            shell.link_over_page(10, near_left, url, cx);
             shell.link_left_page(cx);
         });
         assert!(shell.read_with(cx, |shell, _| shell.link_over.is_none()));
@@ -995,6 +1022,8 @@ mod tests {
                 (over.shown.0.name(), over.edge().map(Edge::name))
             })
         };
+        // In by the page's edge, off its targets, as a link's only come there (#4493).
+        shown(0.05, 0.1);
         // Off the targets grown, which reach about a quarter of the way in.
         assert_eq!(shown(0.3, 0.5), ("left", None));
         assert_eq!(shown(0.5, 0.3), ("top", None));
@@ -1013,6 +1042,58 @@ mod tests {
             ("top", Some("top")),
             "out of the left target, into the top one"
         );
+    }
+
+    /// A link dragged from the page brings no targets in the page's middle, where the drag stays
+    /// the page's and its extensions'; they come once the pointer is in the page's outer
+    /// LINK_EDGE_ZONE at an edge with a target, that edge's, and stay until the link leaves the
+    /// page. A tab dragged from the sidebar brings them at once, in the middle too (#4493).
+    #[gpui::test]
+    fn a_links_targets_wait_for_the_pages_edge_and_a_tabs_come_at_once(cx: &mut TestAppContext) {
+        use crate::tokens::shell::split_targets::LINK_EDGE_ZONE;
+        let (shell, host, card) = shown_alone(cx);
+        let url = "https://example.org/";
+        let at = |x: f32, y: f32| point(card.size.width * x, card.size.height * y);
+        let mut over = |x: f32, y: f32, cx: &mut TestAppContext| {
+            shell.update(cx, |shell, cx| {
+                shell.link_over_page(10, at(x, y), url, cx);
+                (shell.link_over.as_ref()).map(|link| link.over.shown.0.name())
+            })
+        };
+        let inside = LINK_EDGE_ZONE + 0.02;
+        for (x, y) in [(0.5, 0.5), (inside, 0.5), (1. - inside, 0.5), (0.5, inside)] {
+            assert_eq!(over(x, y, cx), None, "targets for a link at {x}, {y}");
+        }
+        assert_eq!(over(0.5, 1. - inside, cx), None);
+        let edge = LINK_EDGE_ZONE - 0.02;
+        for (x, y, name) in [
+            (edge, 0.5, "left"),
+            (1. - edge, 0.5, "right"),
+            (0.5, edge, "top"),
+            (0.5, 1. - edge, "bottom"),
+        ] {
+            shell.update(cx, |shell, cx| shell.link_left_page(cx));
+            assert_eq!(over(0.5, 0.5, cx), None);
+            assert_eq!(over(x, y, cx), Some(name), "at {x}, {y}");
+            // Back to the middle, they stay, and a drop there is the page's.
+            assert!(over(0.5, 0.5, cx).is_some(), "they went in the middle");
+        }
+        let middle = at(0.5, 0.5);
+        assert!(!shell.update(cx, |shell, cx| shell.link_dropped(10, middle, cx)));
+        assert!(
+            host.take().is_empty(),
+            "a drop in the middle wasn't the page's"
+        );
+
+        // A tab from the sidebar: in the middle at once.
+        let (shell, _host, card) = shown_alone(cx);
+        press_to_drag(&shell, cx, 11, true);
+        let middle = card.center();
+        drag_to(&shell, cx, f32::from(middle.x), f32::from(middle.y));
+        let shown = shell.read_with(cx, |shell, _| {
+            (shell.drag.as_ref()).is_some_and(|drag| drag.over_page.is_some())
+        });
+        assert!(shown, "a tab in the page's middle has no targets");
     }
 
     /// A tab's row pressed, which shows it at once, and the drag it becomes: `reported` once the

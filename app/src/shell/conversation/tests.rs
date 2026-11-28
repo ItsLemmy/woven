@@ -51,6 +51,7 @@ pub(super) fn card() -> Card {
         ended_at: None,
         asks: false,
         dot: Dot::Working,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Working),
         pages: Vec::new(),
         tier: Default::default(),
@@ -59,12 +60,6 @@ pub(super) fn card() -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
-        visited: Vec::new(),
-        ended_time: Default::default(),
-        fuller: false,
-        lead: 0,
-        finding: Default::default(),
-        told: Default::default(),
     }
 }
 
@@ -116,6 +111,8 @@ pub(super) fn conversation(steps: usize) -> Conversation {
         finished: Vec::new(),
         folder: None,
         model: None,
+        effort: None,
+        queued: Vec::new(),
     }
 }
 
@@ -1669,10 +1666,10 @@ fn the_reply_placeholder_follows_the_appearance(cx: &mut TestAppContext) {
     assert_eq!(colours[0], colours[2]);
 }
 
-/// The reply field says what typing there does (Z-who): `Steer it, or ask` while the thread is at
-/// work, `Reply` while it waits on the user and once it can't be stopped, as when it's done.
+/// The reply field says `Reply` at work and at rest alike (Q2): what typing does at work is the
+/// queued row's to show.
 #[gpui::test]
-fn the_reply_field_says_steer_while_at_work_and_reply_otherwise(cx: &mut TestAppContext) {
+fn the_reply_field_says_reply_at_work_and_at_rest(cx: &mut TestAppContext) {
     use crate::agents::task::Live;
     let (shell, _, cx) = shown(cx);
     let mut talk = conversation(1);
@@ -1694,8 +1691,8 @@ fn the_reply_field_says_steer_while_at_work_and_reply_otherwise(cx: &mut TestApp
             talk.view.read(cx).reply.read(cx).placeholder().to_string()
         }));
     }
-    let (steer, reply) = (super::words::STEER, super::words::REPLY);
-    assert_eq!(said, [steer, reply, reply, steer]);
+    let reply = super::words::REPLY;
+    assert_eq!(said, [reply, reply, reply, reply]);
 }
 
 /// The line in the reply field's place says where to reply on an outside app's session, and that
@@ -3155,6 +3152,248 @@ fn the_level_trigger_says_the_threads_level_and_opens_the_bars_menu(cx: &mut Tes
     }
 }
 
+/// The thread's composer has ⌘T's effort trigger and menu where its assistant's program takes an
+/// effort: before a pick it reads the level the program runs at when given none, where its
+/// provider says, else `Effort`; then the level picked. Its menu is ⌘T's own, the program's levels
+/// with no Default row, the one picked checked, or before a pick the program's own, whose row
+/// picks none. A pick is the user's press on the thread. A program that takes none has no trigger.
+/// All of it from the provider's Caps: a third one is listed and picked with no change here.
+#[gpui::test]
+fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
+    use crate::agents::provider::Caps;
+    type Shown = Rc<RefCell<Option<(Vec<MenuEntry>, crate::text_input::Chosen)>>>;
+    static HERON: Caps = Caps {
+        id: "heron",
+        maker: "Heron Labs",
+        assistant: "Heron",
+        mark: crate::shell::MakerMark {
+            path: "makers/heron.svg",
+            size: 12.0,
+            light: 0x1122_33ff,
+            dark: 0x4455_66ff,
+        },
+        efforts: &["brisk", "thorough"],
+        effort_defaults: &[("Glide 3", "thorough")],
+    };
+    let (shell, host, cx) = shown(cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let shown_menu: Shown = Rc::default();
+    let into = shown_menu.clone();
+    cx.update(|_, cx| {
+        cx.set_global(crate::menu::EntriesMenu(Rc::new(
+            move |items, _, _, _, chosen, _| *into.borrow_mut() = Some((items, chosen)),
+        )))
+    });
+    let show = |effort, shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext| {
+        shell.update(cx, |shell, cx| {
+            let talk = Conversation {
+                effort,
+                ..conversation(1)
+            };
+            shell.set_conversation(Some(talk), cx);
+        });
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    };
+    show(None, &shell, cx);
+    assert!(
+        view.read_with(cx, |view, _| view.effort_drawn.get())
+            .is_none(),
+        "a program that takes no effort has a trigger"
+    );
+    let rows = |items: &[MenuEntry]| -> Vec<String> {
+        (items.iter())
+            .map(|item| match item.checked {
+                true => format!("✓ {}", item.title),
+                false => item.title.to_string(),
+            })
+            .collect()
+    };
+    // Opens the trigger's menu, and chooses its row `at`, which the thread is told as the user's.
+    let open_and_choose = |at: usize, cx: &mut gpui::VisualTestContext| {
+        let trigger = view.read_with(cx, |view, _| view.effort_drawn.get());
+        cx.simulate_click(
+            trigger.expect("the effort trigger drawn").center(),
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        let (items, chosen) = (shown_menu.borrow_mut().take()).expect("no menu showed");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.menu_open),
+            Some("conversation-effort")
+        );
+        host.take();
+        cx.update(|window, cx| chosen(crate::menu::Closed::Chose(at), window, cx));
+        cx.run_until_parked();
+        (rows(&items), host.take())
+    };
+    let said = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, _| view.effort_said().map(String::from))
+    };
+    // Claude on a model whose default isn't known: nothing is checked before a pick, and the
+    // checked row after one unpicks it.
+    let claude = crate::agents::runner::Cli::Claude.caps();
+    show(Some((claude, None, None)), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some(crate::command_bar::EFFORT_NAME));
+    let (menu, told) = open_and_choose(0, cx);
+    assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "Max"]);
+    assert_eq!(told, ["task task-1 PickEffort(Some(\"low\"))"]);
+    show(Some((claude, None, Some("high"))), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some("High"));
+    let (menu, told) = open_and_choose(2, cx);
+    assert_eq!(menu, ["Low", "Medium", "✓ High", "Extra high", "Max"]);
+    assert_eq!(
+        told,
+        ["task task-1 PickEffort(None)"],
+        "the checked row unpicks"
+    );
+    // Claude on Opus 5.5, whose documented default is medium: checked and named, and picking it
+    // again after another clears the level, the program's own running.
+    let medium = claude.effort_default("Opus 5.5");
+    show(Some((claude, medium, None)), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some("Medium"));
+    show(Some((claude, medium, Some("max"))), &shell, cx);
+    let (menu, told) = open_and_choose(1, cx);
+    assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "✓ Max"]);
+    assert_eq!(
+        told,
+        ["task task-1 PickEffort(None)"],
+        "its default row clears the pick"
+    );
+    // A third provider that says its level: checked and named before a pick, and its row goes
+    // on following it.
+    show(
+        Some((&HERON, HERON.effort_default("Glide 3"), None)),
+        &shell,
+        cx,
+    );
+    assert_eq!(
+        said(cx).as_deref(),
+        Some("Thorough"),
+        "the chip names its level"
+    );
+    let (menu, told) = open_and_choose(1, cx);
+    assert_eq!(menu, ["Brisk", "✓ Thorough"]);
+    assert_eq!(
+        told,
+        ["task task-1 PickEffort(None)"],
+        "its own level is no pick"
+    );
+    show(Some((&HERON, Some("thorough"), Some("brisk"))), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some("Brisk"));
+    let (menu, told) = open_and_choose(0, cx);
+    assert_eq!(menu, ["✓ Brisk", "Thorough"]);
+    assert_eq!(told, ["task task-1 PickEffort(Some(\"brisk\"))"]);
+}
+
+/// ⇧↩ in a thread's composer starts a line, and ↩ sends the lines as one reply.
+#[gpui::test]
+fn shift_enter_in_the_threads_composer_starts_a_line(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    host.take();
+    cx.simulate_input("Ryanair");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("only");
+    assert!(host.take().is_empty(), "⇧↩ sent nothing");
+    cx.simulate_keystrokes("enter");
+    assert!(
+        host.take()
+            .contains(&r#"task task-1 Reply("Ryanair\nonly")"#.to_string())
+    );
+}
+
+/// ⌘↩ in a thread's composer sends what's typed the other way from Q3's setting, with the
+/// keyboard in the field: the composer's, not Back to Pinned URL's.
+#[gpui::test]
+fn cmd_enter_sends_the_reply_the_other_way(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    host.take();
+    cx.simulate_input("Ryanair");
+    cx.simulate_keystrokes("cmd-enter");
+    cx.run_until_parked();
+    assert_eq!(
+        host.take(),
+        [r#"task task-1 ReplyOtherWay("Ryanair")"#.to_string()]
+    );
+}
+
+/// ⌘. stops the thread at work from its composer, with words typed in the field too, where ↩
+/// would send them and ⇧↩ start a line.
+#[gpui::test]
+fn cmd_period_stops_the_thread_from_its_composer(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    cx.update(|_, cx| crate::shell::agent_bar::bind(cx));
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    cx.simulate_input("Ryanair");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("only");
+    host.take();
+    cx.simulate_keystrokes("cmd-.");
+    cx.run_until_parked();
+    assert!(host.take().contains(&"task task-1 Stop".to_string()));
+    let typed = reply.read_with(cx, |reply, _| reply.text().to_string());
+    assert_eq!(typed, "Ryanair\nonly", "⌘. leaves what's typed");
+}
+
+/// A message waiting for the thread's turn to end is a row above the field (Q1): Send Now and
+/// Remove are the user's presses on that one; Edit puts its words back in the field, before
+/// what's typed, and takes it out of the queue.
+#[gpui::test]
+fn a_queued_message_has_its_row_above_the_field(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let place = |what: &'static str, at: usize, cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            view.queued_drawn.borrow().get(&(what, at)).copied()
+        })
+    };
+    assert_eq!(place("send", 0, cx), None, "no queue, no row");
+    shell.update(cx, |shell, cx| {
+        let talk = Conversation {
+            queued: vec!["Also Porto".into(), "And Faro".into()],
+            ..conversation(1)
+        };
+        shell.set_conversation(Some(talk), cx);
+    });
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let (first, second) = (place("send", 0, cx).unwrap(), place("send", 1, cx).unwrap());
+    let field = view
+        .read_with(cx, |view, _| view.reply_drawn.get())
+        .unwrap();
+    assert!(
+        first.bottom() <= second.top() && second.bottom() <= field.top(),
+        "oldest first, over the field"
+    );
+    host.take();
+    for (what, at, pressed) in [
+        ("send", 1, "task task-1 SendQueued(1)"),
+        ("remove", 0, "task task-1 RemoveQueued(0)"),
+    ] {
+        let at = place(what, at, cx).unwrap().center();
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(host.take(), vec![pressed.to_string()], "{what}");
+    }
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    cx.simulate_input("too");
+    let edit = place("edit", 0, cx).unwrap().center();
+    cx.simulate_click(edit, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(host.take(), vec!["task task-1 RemoveQueued(0)".to_string()]);
+    let typed = reply.read_with(cx, |reply, _| reply.text().to_string());
+    assert_eq!(typed, "Also Porto\ntoo");
+}
+
 /// A task that takes a reply keeps its level under the field, ended and picked up again too.
 #[gpui::test]
 fn a_task_that_takes_a_reply_keeps_its_level_under_the_field(cx: &mut TestAppContext) {
@@ -4338,22 +4577,17 @@ fn a_still_step_under_way_holds_at_the_titles_ink() {
     }
 }
 
-/// The user's message wraps inside the panel's column beside a page, never wider than it, so none
-/// of it leaves the panel; the stage's measure wouldn't fit there.
+/// The user's message wraps inside the panel's column beside a page, a share of it, so none of it
+/// leaves the panel, in the panel's smaller type.
 #[test]
 fn a_users_message_in_the_panel_fits_its_column() {
-    use crate::tokens::shell::conversation::panel::BODY_X;
-    use crate::tokens::shell::task_area::BESIDE;
-    let column = BESIDE - 2. * BODY_X;
     let (panel, stage) = (super::Bubble::of(true), super::Bubble::of(false));
-    assert!(
-        panel.most <= column,
-        "{panel:?} is wider than the panel's {column}"
-    );
-    assert!(
-        stage.most > column,
-        "the stage's {stage:?} would fit the panel"
-    );
+    for bubble in [panel, stage] {
+        assert!(
+            0. < bubble.share && bubble.share <= 1.,
+            "{bubble:?} isn't a share of its column"
+        );
+    }
     assert!(panel.text < stage.text && panel.line < stage.line);
 }
 
@@ -4501,8 +4735,14 @@ fn the_page_row_answers_the_pointer_and_the_ring_alike_in_each_case(cx: &mut Tes
                 false => cx.simulate_click(at.center(), Modifiers::none()),
             }
             cx.run_until_parked();
+            // A click moves the pointer, which takes down a tooltip it rested under, such as an
+            // outside app's line's in the sidebar; a key doesn't.
             let calls: Vec<String> = (host.take().into_iter())
-                .filter(|call| !call.starts_with("focus") && !call.starts_with("picture"))
+                .filter(|call| {
+                    !call.starts_with("focus")
+                        && !call.starts_with("picture")
+                        && !call.starts_with("tooltip")
+                })
                 .collect();
             assert!(!calls.is_empty(), "{name}: {button:?} did nothing");
             Some(calls)
@@ -4568,11 +4808,13 @@ fn row_cases() -> Vec<RowCaseShown> {
     };
     let waits = Card {
         dot: Dot::Waiting,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Waiting),
         ..card()
     };
     let done = Card {
         dot: Dot::Done,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Done),
         open: vec![(30, "skyscanner.net".into())],
         ..card()
@@ -5278,18 +5520,24 @@ fn back_from_a_handed_page_a_conversation_stays_at_its_foot(cx: &mut TestAppCont
         .unwrap_or_else(|miss| panic!("back wide, a new line wasn't followed: {miss}"));
 }
 
-/// The words a thread's model trigger says for each assistant in Cli's own lists, its default
-/// first, then one longer than any of them, as a CLI can list: whole, and the model's own word, a
-/// default's being the model menu's `Default`.
+/// The words a thread's model trigger says for each assistant: its default before it lists any,
+/// by the assistant's own name, then the models Claude lists (its answer to initialize, as
+/// recorded), then one longer than any of them, as a CLI can list: whole, and the model's own word.
 fn models_in_cli_lists() -> Vec<(String, String)> {
     use crate::agents::runner::Cli;
     let mut models = Vec::new();
     for cli in Cli::ALL {
-        let default = crate::agents::task::model_default(cli);
-        models.push((default, crate::command_bar::DEFAULT_ROW.to_string()));
-        for (_, name) in cli.unlisted_models() {
-            models.push((format!("{} \u{b7} {name}", cli.name()), name.to_string()));
-        }
+        let assistant = cli.caps().assistant;
+        models.push((assistant.to_string(), assistant.to_string()));
+    }
+    let answer = serde_json::from_str(include_str!(
+        "../../agents/runner/answers/claude-2.1.322-initialize.json"
+    ))
+    .unwrap();
+    let listed = crate::agents::ready::claude_listed(&answer).expect("Claude's list");
+    for (_, name) in listed.listed {
+        let said = format!("{} \u{b7} {name}", Cli::Claude.name());
+        models.push((said, name));
     }
     let long = "Sonnet 4.5 with a context of a million";
     models.push((format!("Claude \u{b7} {long}"), long.into()));
@@ -5329,8 +5577,7 @@ fn composer_inside(panel: gpui::Bounds<gpui::Pixels>) -> (gpui::Pixels, gpui::Pi
 /// button's right edge is the row's inset inside the composer, at Stop and at Send, at every
 /// level, for every model in Cli's lists. The model trigger draws the model's own word; nothing
 /// of the row is cut but that word, which gives way at its end and is never narrower than its
-/// first word. The level's words are always whole. The one difference the lead named for now
-/// (26 Nov): Work on pages with a default's row stands exactly 1 over, at Stop and at Send.
+/// first word. The level's words are always whole.
 #[gpui::test]
 fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) {
     use crate::tokens::command_bar::{TRIGGER_CHEVRON, TRIGGER_GAP};
@@ -5340,7 +5587,6 @@ fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) 
     };
     let (_, long) = models_in_cli_lists().pop().unwrap();
     let mut cut = false;
-    let (mut fit, mut named) = (0, 0);
     for tier in Tier::ALL {
         for (said, word) in models_in_cli_lists() {
             for stoppable in [true, false] {
@@ -5374,18 +5620,11 @@ fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) 
                     "{case}: the round button"
                 );
                 let (left, right) = composer_inside(panel);
-                let over = tier == Tier::Work && word == crate::command_bar::DEFAULT_ROW;
                 assert_eq!(
                     round.right(),
-                    right - px(COMPOSER_ROW_X) + px(if over { 1. } else { 0. }),
-                    "{case}: the round button's right edge isn't the row's inset inside the composer{}",
-                    if over {
-                        ", 1 over as the lead named"
-                    } else {
-                        ""
-                    }
+                    right - px(COMPOSER_ROW_X),
+                    "{case}: the round button's right edge isn't the row's inset inside the composer"
                 );
-                *if over { &mut named } else { &mut fit } += 1;
                 let start = left + px(COMPOSER_ROW_X);
                 let end = round.left() - px(COMPOSER_ROW_GAP);
                 for (name, item) in [("plus", plus), ("level", level), ("model", model)] {
@@ -5430,12 +5669,6 @@ fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) 
     assert!(
         cut,
         "the longest model's word was never cut, so this tests no cut"
-    );
-    // Each assistant's default at Work on pages, at Stop and at Send: 1 over; every other fits.
-    assert_eq!(
-        (fit, named),
-        (32, 4),
-        "(cases that fit, Work on pages with a default 1 over)"
     );
 }
 
@@ -5884,6 +6117,7 @@ fn at_a_wait_the_sign_alone_moves(cx: &mut TestAppContext) {
 fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut TestAppContext) {
     let waits = Card {
         dot: Dot::Waiting,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Waiting),
         ..card()
     };
@@ -5944,6 +6178,106 @@ fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut Te
         None,
         "an ended thread draws the sign"
     );
+}
+
+/// The user's message is as wide as its words, up to 0.8 of the column, at the column's right, in
+/// a wide window's 832 pt column and in a narrow one's (#4463).
+#[gpui::test]
+fn the_users_message_takes_its_share_of_the_column(cx: &mut TestAppContext) {
+    use crate::tokens::shell::conversation::{BUBBLE_SHARE, COLUMN};
+    let (shell, _, cx) = shown(cx);
+    let mut talk = conversation(1);
+    talk.asked = "A smart-casual winter outfit for dinner in Lisbon: a coat that isn't too heavy, \
+        trousers that aren't jeans, shoes I can walk in on cobbles, and a knit to go under the coat \
+        on a cold evening by the river."
+        .into();
+    talk.lines.push(Line::You("Menswear".into()));
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let drawn = |wide: f32, cx: &mut VisualTestContext| {
+        cx.simulate_resize(gpui::size(px(wide), px(900.)));
+        for _ in 0..2 {
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        view.read_with(cx, |view, _| view.plates_drawn.borrow().clone())
+    };
+    let asked = gpui::ElementId::from("conversation-asked");
+    let short: gpui::ElementId = ("conversation-you", 1usize).into();
+    let (mut columns, mut shorts) = (Vec::new(), Vec::new());
+    for wide in [2400., 640.] {
+        let plates = drawn(wide, cx);
+        let (row, plate) = plates[&asked];
+        columns.push(f32::from(row.size.width));
+        assert!(
+            (f32::from(plate.size.width) - BUBBLE_SHARE * f32::from(row.size.width)).abs() < 1.,
+            "at {wide}: {plate:?} in {row:?}"
+        );
+        assert_eq!(
+            plate.right(),
+            row.right(),
+            "at {wide}: not at the column's right"
+        );
+        let long = plate.size.width;
+        let (row, plate) = plates[&short];
+        assert!(
+            plate.size.width < long,
+            "at {wide}: a short message's plate is as wide as a long one's: {plate:?}"
+        );
+        assert_eq!(plate.right(), row.right());
+        shorts.push(plate.size.width);
+    }
+    assert_eq!(
+        shorts[0], shorts[1],
+        "a short message's plate is as wide as its words"
+    );
+    assert_eq!(columns[0], COLUMN, "the wide window's column");
+    assert!(
+        columns[1] < COLUMN,
+        "the narrow window's column: {columns:?}"
+    );
+}
+
+/// An ended thread's chip, Limit's Retry or its assistant's fix, stands under its conversation's
+/// last line, where the sidebar's line no longer has it, and its click does the act. A thread
+/// that isn't ended has none there.
+#[gpui::test]
+fn an_ended_threads_chip_is_under_its_last_line(cx: &mut TestAppContext) {
+    let limit = Card {
+        dot: Dot::Ended,
+        word: Word::AtLimit,
+        retry: true,
+        ..card()
+    };
+    let (shell, host, cx) = shown_with(limit.clone(), cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let talk = Conversation {
+        stoppable: false,
+        live: Default::default(),
+        ..conversation(1)
+    };
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let chip = |view: &Entity<super::TalkView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.chip_drawn.get())
+    };
+    let retry = chip(&view, cx).expect("Retry wasn't drawn under the conversation's last line");
+    host.take();
+    cx.simulate_click(retry.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(host.take(), ["task task-1 Retry"]);
+
+    let done = Card {
+        dot: Dot::Done,
+        word: Word::Done,
+        retry: false,
+        ..limit
+    };
+    shell.update(cx, |shell, cx| shell.set_task_cards(vec![done], cx));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(chip(&view, cx), None);
 }
 
 /// The trace's lines as a screen reader reads them, in order, after a frame with it on.

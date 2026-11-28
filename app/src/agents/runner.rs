@@ -92,16 +92,6 @@ impl Cli {
             Cli::Codex => "codex",
         }
     }
-
-    /// The models its Model pop-up offers after its own default while the CLI hasn't listed its
-    /// own: Claude's aliases, which every Claude Code takes, for one too old to answer initialize
-    /// with its list (ready::claude_models).
-    pub fn unlisted_models(self) -> &'static [(&'static str, &'static str)] {
-        match self {
-            Cli::Claude => &[("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")],
-            Cli::Codex => &[],
-        }
-    }
 }
 
 /// The browser's MCP server as the CLI starts it: the bridge, with the task's token in its
@@ -214,6 +204,8 @@ pub struct Process {
     walled: Option<Arc<Wall>>,
     /// Where a walled start's sweep answers: its task, on the channel its lines go on.
     answer: Option<(String, UnboundedSender<Event>)>,
+    /// The effort level it started at, which its program holds for the run.
+    effort: Option<String>,
 }
 
 impl Process {
@@ -288,6 +280,7 @@ impl Process {
             rising: still_rising.clone(),
             walled: wall.clone(),
             answer: walled.then(|| (agent.to_string(), events.clone())),
+            effort: launch.effort.clone(),
         };
         let said = Arc::new(Mutex::new(String::new()));
         let err = std::thread::Builder::new()
@@ -375,6 +368,12 @@ impl Process {
         }
     }
 
+    /// The effort level it started at: Claude Code's `--effort` is for the session (its --help),
+    /// so another level takes another run.
+    pub fn effort(&self) -> Option<&str> {
+        self.effort.as_deref()
+    }
+
     /// Sends the user's message, which the agent reads once its turn under way ends.
     pub fn say(&mut self, text: &str) -> std::io::Result<()> {
         match (self.cli, &self.codex) {
@@ -385,6 +384,20 @@ impl Process {
                     "message": { "role": "user", "content": text },
                 });
                 write_line(&self.stdin, &message)
+            }
+        }
+    }
+
+    /// Puts the user's message into the turn under way (Q3's `Goes in now`, or `Send Now` on a
+    /// queued one): Codex takes it into that turn, unless its model was changed since; Claude Code
+    /// has no such call, so its turn is interrupted and the message goes next, which ends that turn
+    /// first. Says whether a turn ends for it, which its task doesn't count as its own end.
+    pub fn steer(&mut self, text: &str) -> std::io::Result<bool> {
+        match (self.cli, &self.codex) {
+            (Cli::Codex, Some(state)) => super::codex::steer(&self.stdin, state, text),
+            _ => {
+                self.interrupt();
+                self.say(text).map(|_| true)
             }
         }
     }

@@ -278,6 +278,7 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
         ended_at: None,
         asks: false,
         dot,
+        wait: Default::default(),
         word: Word::for_dot(dot),
         pages: (task_pages((at - FIRST_TASK) as usize).iter())
             .map(|&(tab, ..)| tab)
@@ -296,17 +297,6 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
-        visited: Vec::new(),
-        ended_time: Default::default(),
-        // Its ended task is the stopped one, whose status is how far it got.
-        fuller: dot == Dot::Ended,
-        // Its working task's status leads with its step's count.
-        lead: match dot {
-            Dot::Working => status.find(" · ").unwrap_or(0),
-            _ => 0,
-        },
-        finding: Default::default(),
-        told: Default::default(),
     };
     let mut cards: Vec<TaskCard> = (FIRST_TASK..).zip(TASKS).map(card).collect();
     // PREVIEW_SESSION=working, done or open shows an outside agent's card alone: at work after it
@@ -326,10 +316,8 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
             replies: false,
             title: "Claude Code".into(),
             status: status.into(),
-            // Done, its status is its receipt.
-            fuller: dot == Dot::Done,
-            lead: 0,
             dot,
+            wait: Default::default(),
             word: Word::for_dot(dot),
             pages: Vec::new(),
             tier: Default::default(),
@@ -350,14 +338,11 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
             let (_, site) = helper_tabs().swap_remove(HELPER_WAITING);
             cards[0].status =
                 format!("{} · Sign in to {site}", browser::agents::task::NEEDS_YOU).into();
-            cards[0].lead = browser::agents::task::NEEDS_YOU.len();
             cards[0].dot = Dot::Waiting;
             cards[0].word = Word::NeedsYou;
         }
         (Some(count), false) => {
             cards[0].status = helper_trace(count, false).line();
-            cards[0].fuller = true;
-            cards[0].lead = 0;
         }
         (None, _) => {}
     }
@@ -367,8 +352,6 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
             browser::agents::task::NEEDS_YOU
         )
         .into();
-        cards[0].fuller = false;
-        cards[0].lead = browser::agents::task::NEEDS_YOU.len();
         cards[0].dot = Dot::Waiting;
     }
     // Each helper's page has its own step, which the strip under it and its tile say.
@@ -386,8 +369,6 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
     if let Some(name) = bench_ended() {
         cards[0].name = name.into();
         cards[0].status = "Two seats in row 12 are in your basket".into();
-        cards[0].fuller = false;
-        cards[0].lead = 0;
         cards[0].dot = Dot::Done;
         cards[0].open = vec![(FIRST_TASK + 200, "tickets.example".into())];
     }
@@ -398,8 +379,6 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
         cards[0].status =
             format!("{PRODUCT} stopped {name}: it started with tools {PRODUCT} doesn't allow.")
                 .into();
-        cards[0].fuller = false;
-        cards[0].lead = 0;
         cards[0].dot = Dot::Ended;
         cards[0].word = Word::Interrupted;
     }
@@ -411,16 +390,12 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
                 browser::agents::task::NEEDS_YOU
             )
             .into();
-            cards[0].fuller = false;
-            cards[0].lead = browser::agents::task::NEEDS_YOU.len();
             cards[0].dot = Dot::Waiting;
             cards[0].word = Word::NeedsYou;
             cards.truncate(1);
         }
         Some("interrupted") => {
             cards[0].status = "Claude Code isn't signed in.".into();
-            cards[0].fuller = false;
-            cards[0].lead = 0;
             cards[0].dot = Dot::Ended;
             cards[0].word = Word::Interrupted;
             cards[0].fix = Some((
@@ -432,8 +407,6 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
         // Its assistant's program missing, the card's fix is its row's Install and Sign In (#4100).
         Some("not-installed") => {
             cards[0].status = "Claude isn't installed.".into();
-            cards[0].fuller = false;
-            cards[0].lead = 0;
             cards[0].dot = Dot::Ended;
             cards[0].word = Word::Interrupted;
             cards[0].fix = Some((
@@ -548,9 +521,15 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         finished: Vec::new(),
         folder: None,
         model: Some(model(Cli::Claude, Some("Opus"))),
+        effort: Some((Cli::Claude.caps(), None, None)),
+        queued: Vec::new(),
     };
     group_talk(&mut talk, &items);
     bench_task(&mut talk, items);
+    // PREVIEW_TASK_QUEUED=1 shows a message waiting for its turn to end, in its row (Q1).
+    if states::var("PREVIEW_TASK_QUEUED").is_ok() {
+        talk.queued = vec!["And check whether the circle has two together".into()];
+    }
     // PREVIEW_TASK_PAGES=<n> keeps its first n pages: 0 shows it with no rail (#4396).
     if let Some(count) = states::var("PREVIEW_TASK_PAGES")
         .ok()

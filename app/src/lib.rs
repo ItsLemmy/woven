@@ -270,6 +270,7 @@ pub mod product;
 pub mod recent;
 pub mod safe_start;
 pub mod saved_reads;
+pub mod selectable;
 pub mod settings_card;
 pub mod settings_column;
 pub mod settings_overview;

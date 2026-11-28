@@ -16,6 +16,8 @@ mod motion;
 #[cfg(test)]
 pub(super) mod tests;
 
+#[cfg(test)]
+pub(in crate::shell) use card::LINES;
 pub(in crate::shell) use card::from_mark;
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
@@ -37,18 +39,14 @@ use super::{
 };
 use crate::agents::runner::Cli;
 use crate::agents::sign_in::Offer;
-use crate::agents::task::{Card, Dot, NEEDS_YOU, TaskAction, Word, head_name};
-use crate::agents::tier::Tier;
+use crate::agents::task::{Card, Dot, NEEDS_YOU, TaskAction, Word};
 use crate::needs_you::Told;
 use crate::palette::FIELD_PLATE as URL_FIELD;
 use crate::tokens::shell::task::motion::{
     CONTENT, CROSSFADE, FADE, FOLD, GHOST, GHOST_CONTENT, GHOST_DELAY, GHOST_LAND, GHOST_STAGGER,
 };
-use crate::tokens::shell::task::{CHIP_HEIGHT, GHOST_RADIUS, GLYPH, STOPPED};
-use crate::tokens::shell::task_card::{
-    BUTTON_HEIGHT, COUNT_LINE, DONE_LINE, FINDING_LINES, FROM_LINE, GAP, GLYPH as CARD_GLYPH,
-    GLYPH_GAP, ICON, LINE, LINE_AROUND, LIVE_LINE, PADDING, TITLE_LINE, UNDER,
-};
+use crate::tokens::shell::task::{GHOST_RADIUS, GLYPH, STOPPED};
+use crate::tokens::shell::task_card::{LINE, NEEDS_LINE};
 use glyph::{Look, State};
 use motion::{Curve, Ease};
 
@@ -95,7 +93,8 @@ const SLOT: u64 = u64::MAX - 1;
 /// How long Open's pages may take to reach the list before their flight is let go.
 const OPENING_WAIT: Duration = Duration::from_secs(3);
 
-/// The one chip on an ended task's card: an act that is the user's and has no page.
+/// An ended thread's one chip, under its conversation's last line: an act that is the user's and
+/// has no page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Chip {
     Retry,
@@ -104,7 +103,7 @@ pub(super) enum Chip {
 }
 
 impl Chip {
-    fn label(self) -> SharedString {
+    pub(super) fn label(self) -> SharedString {
         match self {
             Chip::Retry => "Retry".into(),
             Chip::Assistant(cli, offer) => offer.label(cli).unwrap_or_default().into(),
@@ -112,39 +111,9 @@ impl Chip {
     }
 }
 
-/// A card's chip: a failure's fix from its assistant's row, else Limit's Retry.
+/// A thread's chip: a failure's fix from its assistant's row, else Limit's Retry.
 fn chip(card: &Card) -> Option<Chip> {
     (card.fix.map(|(cli, offer)| Chip::Assistant(cli, offer))).or(card.retry.then_some(Chip::Retry))
-}
-
-/// The line a card says its task's state on, but at work and waiting: who works on the task as a
-/// thread's rows name it (`head_name`), or Full access where it has that, and its state, in ilo's
-/// words alone. The agent's own words are the title's (#3690). The state is the task's one word,
-/// in the fuller form its card has for it where that names the same state: "Stopped after 6
-/// steps", "Working · 3 helpers".
-#[cfg(test)]
-fn state_line(card: &Card) -> SharedString {
-    state(card).0
-}
-
-/// A card's state line and how much of it is its lead, Full access, which is in the title's ink:
-/// all of the level's label on a card at that level, and none of any other card's, whatever its
-/// line begins with.
-fn state(card: &Card) -> (SharedString, usize) {
-    let state = match card.fuller {
-        true => card.status.as_ref(),
-        false => card.word.after_name(),
-    };
-    let (lead, led) = match card.tier {
-        Tier::Full => (Tier::Full.label(), Tier::Full.label().len()),
-        _ => (head_name(&card.name, !card.replies), 0),
-    };
-    let line = match state.is_empty() {
-        // At rest it has no word: the lead stands alone (#4412).
-        true => lead.to_string(),
-        false => format!("{lead} · {state}"),
-    };
-    (line.into(), led)
 }
 
 /// A task's page's word and whether it has the outline, as `Shell::page_mark` says.
@@ -186,88 +155,44 @@ impl PageWord {
     }
 }
 
-/// A card's form, from its task's state alone, whether its conversation has shown since it
-/// finished, and whether another task in the same list is at work.
+/// A card's form, from its task's state alone and whether its conversation has shown since it
+/// finished. A thread is one line, as a tab is, however many work (#4095).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Form {
+    /// At work: one line.
     Working,
+    /// Waits on the user: the line, with a second line under the title that says so.
     Waits,
-    DoneUnseen,
-    /// Stopped, interrupted or at its limit, and not yet seen.
-    Ended,
-    /// At work beside another at work.
-    WorkingLine,
-    DoneLine,
-    EndedLine,
+    /// Finished and not seen since: one line with the dot, its title in the text's ink. An ended
+    /// one's chip is in its conversation.
+    Unseen,
+    /// Done and seen, or stopped, interrupted or at its limit and seen: one line at rest.
+    Rest,
 }
 
 impl Form {
-    fn of(card: &Card, unseen: bool, several: bool) -> Self {
-        match (card.dot, unseen, several) {
-            (Dot::Working, _, false) => Form::Working,
-            (Dot::Working, _, true) => Form::WorkingLine,
-            (Dot::Waiting, ..) => Form::Waits,
-            (Dot::Done, true, _) => Form::DoneUnseen,
-            (Dot::Done, false, _) => Form::DoneLine,
-            (Dot::Ended, true, _) => Form::Ended,
-            (Dot::Ended, false, _) => Form::EndedLine,
+    fn of(card: &Card, unseen: bool) -> Self {
+        match (card.dot, unseen) {
+            (Dot::Working, _) => Form::Working,
+            (Dot::Waiting, _) => Form::Waits,
+            (Dot::Done | Dot::Ended, true) => Form::Unseen,
+            (Dot::Done | Dot::Ended, false) => Form::Rest,
         }
     }
+}
 
-    pub(super) fn line(self) -> bool {
-        matches!(self, Form::WorkingLine | Form::DoneLine | Form::EndedLine)
+/// The room a card in `form` takes in the list: a line's, a tab row's, against the rows beside it
+/// as a tab's is, and the second line's under it while it waits.
+fn room(form: Form) -> f32 {
+    match form {
+        Form::Waits => LINE + NEEDS_LINE,
+        _ => LINE,
     }
 }
 
-/// The room a card in `form` takes in the list, the room under it with it: its padding, its title's
-/// line, its second line, or a finding's `lines`, and, where it has one, its third, a gap between
-/// each.
-fn room(card: &Card, form: Form, lines: usize) -> f32 {
-    if form.line() {
-        return LINE + 2. * LINE_AROUND;
-    }
-    let second = match form {
-        Form::DoneUnseen => DONE_LINE * lines as f32,
-        _ => LIVE_LINE,
-    };
-    let pages = !card.pages.is_empty();
-    let visited = !card.visited.is_empty();
-    let third = match form {
-        Form::Waits if pages => BUTTON_HEIGHT,
-        Form::Working if pages => ICON.max(COUNT_LINE),
-        Form::DoneUnseen if visited => ICON,
-        Form::Ended if chip(card).is_some() => CHIP_HEIGHT.max(ICON),
-        Form::Ended if visited => ICON,
-        _ => 0.,
-    };
-    let third = if third > 0. { GAP + third } else { 0. };
-    let from = match card::outside(card) {
-        true => FROM_LINE + GAP,
-        false => 0.,
-    };
-    2. * PADDING + from + TITLE_LINE + GAP + second + third + UNDER
-}
-
-/// How many lines a card's `finding` takes in a list `width` wide, at most FINDING_LINES: what
-/// the card's second row has to its right, at small type.
-fn finding_lines(finding: &str, width: f32, cx: &gpui::App) -> usize {
-    if finding.is_empty() {
-        return 1;
-    }
-    let room = width - 2. * PLATE_INSET - 2. * PADDING - CARD_GLYPH - GLYPH_GAP;
-    let font = gpui::font(crate::face::UI);
-    let mut wrapper = cx
-        .text_system()
-        .line_wrapper(font, px(crate::tokens::text::SMALL));
-    let fragments = [gpui::LineFragment::text(finding)];
-    let indent = gpui::IndentAdjustment::NoIndent;
-    let breaks = wrapper.wrap_line(&fragments, px(room), indent).count();
-    (breaks + 1).min(FINDING_LINES as usize)
-}
-
-/// The room ⌘T's slot takes: a card at work's, before it has a page.
+/// The room ⌘T's slot takes: a line at work's, so nothing moves as the task's line takes it.
 fn slot_room() -> f32 {
-    2. * PADDING + TITLE_LINE + GAP + LIVE_LINE + UNDER
+    LINE
 }
 
 /// A card's place in a Space's list (`Space::placed`).
@@ -379,16 +304,19 @@ pub(super) struct TaskList {
     fill: Ease,
     content: Ease,
     /// Tasks that finished while their conversation didn't show and that it hasn't shown since,
-    /// whose cards stay whole, with the dot.
+    /// whose lines carry the dot.
     unseen: HashSet<SharedString>,
     /// When each finished task was last seen, on the shell's clock, which the Today tabs' ageing
     /// counts from.
     seen_at: HashMap<SharedString, Instant>,
     /// The next ageing's wait.
     ageing: Option<gpui::Task<()>>,
-    /// The task whose waiting card was clicked away from its home Space, whose conversation shows
-    /// once that Space does, or the page it waits on where the click was its Show Page.
+    /// The task whose line was clicked away from its home Space, whose conversation shows once
+    /// that Space does, or the page it waits on where the line waits.
     going: Option<(SharedString, bool)>,
+    /// When a line grew or shrank, and where in the list the rows under it start, which moved:
+    /// a press there under a pointer that hasn't moved since was meant for what was there.
+    moved: Option<(Instant, f32)>,
     /// Each card as it fades in.
     coming: HashMap<SharedString, Ease>,
     /// The window has drawn its list, so what changes on it from now on moves.
@@ -405,8 +333,6 @@ pub(super) struct TaskList {
     pub(super) strip_open: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// When the ring's turns began.
     epoch: Instant,
-    /// How many lines each card's finding takes at the sidebar's width at rest, by its task.
-    pub(super) finding_lines: HashMap<SharedString, usize>,
 }
 
 impl Default for TaskList {
@@ -419,6 +345,7 @@ impl Default for TaskList {
             seen_at: HashMap::new(),
             ageing: None,
             going: None,
+            moved: None,
             coming: HashMap::new(),
             primed: false,
             still: false,
@@ -428,7 +355,6 @@ impl Default for TaskList {
             rested: Rc::default(),
             strip_open: Rc::default(),
             epoch: clock(),
-            finding_lines: HashMap::new(),
         }
     }
 }
@@ -462,7 +388,9 @@ impl Shell {
         }
         // What a screen reader is told of a task that came to need the user or to be done.
         let (mut told, mut answered) = (None, false);
-        let read = self.a11y && self.window_active;
+        // The window the user is in, as its host says: on Windows GPUI never hears the UI's window
+        // inside the browser window's activate (#4244).
+        let read = self.a11y && self.window_main;
         let drawn = (read.then(|| self.talk_agent()).flatten())
             .filter(|_| self.watched_task_page().is_none());
         let now = self.clock.now();
@@ -471,15 +399,25 @@ impl Shell {
         for card in &cards {
             let was = self.task_cards.iter().find(|old| old.agent == card.agent);
             // The window in front tells it, and nothing where its notification was posted.
-            if read
-                && was.is_none_or(|was| was.dot != card.dot)
+            if was.is_none_or(|was| was.dot != card.dot)
                 && let Some((came, false)) = crate::needs_you::came(&card.agent, cx)
             {
-                match drawn.as_ref() == Some(&card.agent) {
+                // check.sh reads this line: whether a screen reader is told, and by what, or why
+                // not.
+                let how = match (read, drawn.as_ref() == Some(&card.agent)) {
+                    (false, _) if !self.a11y => "not told, no screen reader",
+                    (false, _) => "not told, the user isn't in the window",
                     // Its conversation is drawn: its own line says a need, and the answer a finish.
-                    true => answered |= came == Told::Done && card.replies,
-                    false => told = Some(crate::needs_you::said(card, came)),
-                }
+                    (true, true) => {
+                        answered |= came == Told::Done && card.replies;
+                        "told by its conversation"
+                    }
+                    (true, false) => {
+                        told = Some(crate::needs_you::said(card, came));
+                        "told"
+                    }
+                };
+                log!("browser: task {} {:?} {how}", card.agent, came);
             }
             if was.is_none_or(|was| (&was.status, was.dot) != (&card.status, card.dot)) {
                 // check.sh reads this line.
@@ -494,8 +432,8 @@ impl Shell {
                 // check.sh reads this line: a title is one line, written out (#3690).
                 log!("browser: task card {} titled {}", card.agent, card.title);
             }
-            // A task that finishes out of sight keeps its whole card until its conversation shows;
-            // one that comes finished, brought back after a quit, has been seen.
+            // A task that finishes out of sight keeps the dot until its conversation shows; one
+            // that comes finished, brought back after a quit, has been seen.
             let ended = |dot: Dot| matches!(dot, Dot::Done | Dot::Ended);
             match (was.map(|was| ended(was.dot)), ended(card.dot)) {
                 (Some(false), true) if shown.as_ref() != Some(&card.agent) => {
@@ -597,8 +535,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// The page area shows another task's view, or none: a finished card shown loses its dot and
-    /// folds to its line.
+    /// The page area shows another task's view, or none: a finished thread shown loses its dot.
     pub(super) fn reshape_cards(&mut self, cx: &mut Context<Self>) {
         self.place_cards(cx);
     }
@@ -619,30 +556,24 @@ impl Shell {
             self.task_list.unseen.remove(&agent);
         }
         let before = self.layout();
+        // Where a line of the Space shown grows or shrinks, the rows under it move.
+        let waited: HashMap<SharedString, bool> = (self.shown_space().into_iter())
+            .flat_map(|space| &space.placed)
+            .map(|placed| (placed.agent.clone(), placed.form == Form::Waits))
+            .collect();
         let homes: Vec<u64> = self.spaces.iter().map(|space| space.id).collect();
         let regular = !self.one_space();
-        let width = self.sidebar_width;
-        self.task_list.finding_lines = (self.task_cards.iter())
-            .filter(|card| !card.finding.is_empty())
-            .map(|card| (card.agent.clone(), finding_lines(&card.finding, width, cx)))
-            .collect();
         let shown = self.space;
         let list = &self.task_list;
-        let lines = |agent: &SharedString| list.finding_lines.get(agent).copied().unwrap_or(1);
         for space in &mut self.spaces {
             let listed: Vec<&Card> = (self.task_cards.iter())
                 .filter(|card| regular && lists_in(card, space.id, &homes))
                 .collect();
-            let several = listed
-                .iter()
-                .filter(|card| card.dot == Dot::Working)
-                .count()
-                > 1;
             let top = space.today.first().copied();
             let mut placed: Vec<Placed> = listed
                 .into_iter()
                 .map(|card| {
-                    let form = Form::of(card, list.unseen.contains(&card.agent), several);
+                    let form = Form::of(card, list.unseen.contains(&card.agent));
                     let away = card.home != space.id;
                     let stood = (space.placed.iter()).find(|was| was.agent == card.agent);
                     Placed {
@@ -651,7 +582,7 @@ impl Shell {
                         above: stood.map_or(top, |was| was.above),
                         lead: away.then_some(0),
                         form,
-                        room: room(card, form, lines(&card.agent)),
+                        room: room(form),
                     }
                 })
                 .collect();
@@ -668,8 +599,34 @@ impl Shell {
             space.placed = placed;
         }
         if self.task_list.primed && self.layout() != before {
+            let resized = (self.shown_space().into_iter())
+                .flat_map(|space| &space.placed)
+                .filter(|placed| {
+                    let waits = placed.form == Form::Waits;
+                    waited.get(&placed.agent).is_some_and(|&was| was != waits)
+                })
+                .filter_map(|placed| before.get(&Slot::Task(placed.n)))
+                .map(|top| top + LINE)
+                .reduce(f32::min);
+            if let Some(from) = resized {
+                self.task_list.moved = Some((clock(), from));
+            }
             self.move_rows(before, RowCurve::Slide, cx);
         }
+    }
+
+    /// Whether a press at `y` in the list lands on a row that moved under the pointer as a line
+    /// grew or shrank, less than PROTECT ago, the pointer resting since: it takes no press. Read at
+    /// the press, so nothing waits for the time to pass.
+    pub(super) fn moved_under_rest(&self, y: f32) -> bool {
+        self.task_list.moved.is_some_and(|(at, from)| {
+            y >= from && clock().saturating_duration_since(at) < crate::agents::tier::PROTECT
+        })
+    }
+
+    /// The pointer moved: what's under it now is what the user aims at.
+    pub(super) fn forget_moved(&mut self) {
+        self.task_list.moved = None;
     }
 
     /// Takes the finished cards the user has seen whose wait is up, as the profile's ageing takes a
@@ -737,14 +694,14 @@ impl Shell {
         }
         if page {
             if card.dot == Dot::Waiting {
-                self.card_button(agent, cx);
+                self.show_waiting_page(agent, cx);
             }
         } else if self.talk_agent() != Some(agent.clone()) {
             self.show_task(agent, cx);
         }
     }
 
-    /// The glyph's colours: a title's ink and a state line's, and the stopped ring's, the ink at
+    /// The glyph's colours: a title's ink and the stopped ring's, the ink at
     /// `stopped`, under the floor text keeps, as it's a mark beside words that say the task
     /// stopped.
     fn glyph_inks(&self) -> glyph::Inks {
@@ -754,8 +711,8 @@ impl Shell {
         }
     }
 
-    /// A task's mark at rest, as the Library shows it: nothing at rest, or the grey ring of one stopped
-    /// or failed, in the glyph's box; at work the card's ring, held at the top.
+    /// A task's mark at rest, as the Library shows it: nothing at rest, or the grey ring of one
+    /// stopped or failed, in the glyph's box; at work the card's ring, held at the top.
     pub(super) fn status_mark(&self, dot: Dot) -> AnyElement {
         if let Some(mark) = glyph::at_rest(State::from(dot)) {
             return div()
@@ -839,26 +796,14 @@ impl Shell {
         let layout = self.layout();
         let mut stops = Vec::new();
         for placed in self.shown_placed() {
-            let Some(card) = self
-                .task_cards
-                .iter()
-                .find(|card| card.agent == placed.agent)
-            else {
+            if !(self.task_cards.iter()).any(|card| card.agent == placed.agent) {
                 continue;
-            };
+            }
             let top = layout
                 .get(&Slot::Task(placed.n))
                 .copied()
                 .unwrap_or_default();
             stops.push((StripStop::Header(placed.n), top));
-            let button = match placed.form {
-                Form::Waits => self.offers_page(card),
-                Form::Ended => chip(card).is_some(),
-                _ => false,
-            };
-            if button {
-                stops.push((StripStop::Chip(placed.n), top));
-            }
         }
         stops
     }
@@ -870,12 +815,7 @@ impl Shell {
                 if let Some(agent) = self.card_agent(n) {
                     self.leave_strip("header", cx);
                     log!("browser: command show-task via strip keys");
-                    self.show_group(agent, cx);
-                }
-            }
-            StripStop::Chip(n) => {
-                if let Some(agent) = self.card_agent(n) {
-                    self.card_button(agent, cx);
+                    self.show_line(agent, cx);
                 }
             }
             _ => {}
@@ -900,31 +840,44 @@ impl Shell {
         self.show_task(agent, cx);
     }
 
-    /// The button on `agent`'s card: Show Page on a waiting card, the chip on an ended one.
-    fn card_button(&mut self, agent: SharedString, cx: &mut Context<Self>) {
+    /// A line's click, or Return on it: a waiting thread's shows the page it waits on and nothing
+    /// else, as a page of another Space shows there, and tells the thread nothing; an ask's, one
+    /// with no page, or one whose page is the one shown already, its conversation, as any line's.
+    fn show_line(&mut self, agent: SharedString, cx: &mut Context<Self>) {
+        let waits = (self.task_cards.iter())
+            .find(|card| card.agent == agent)
+            .filter(|card| card.dot == Dot::Waiting && !card.asks && self.offers_page(card));
+        match waits {
+            Some(_) => self.show_waiting_page(agent, cx),
+            None => self.show_group(agent, cx),
+        }
+    }
+
+    /// Stands on the page `agent`'s thread waits on, in its home Space.
+    fn show_waiting_page(&mut self, agent: SharedString, cx: &mut Context<Self>) {
         let Some(card) = self.task_cards.iter().find(|card| card.agent == agent) else {
             return;
         };
-        if card.dot == Dot::Waiting {
-            // Away from its home Space, the page shows there, as any page of another Space does.
-            if card.home != self.space {
-                let home = card.home;
-                log!("browser: task {agent} page shown in its home space {home}");
-                self.task_list.going = Some((agent, true));
-                return self.show_space(home, cx);
-            }
-            if let Some(tab) = self.waiting_page(card) {
-                log!("browser: command show-page via task card");
-                if self.talk_agent().as_ref() != Some(&agent) {
-                    self.show_task(agent, cx);
-                }
-                self.watch_row(tab, false, cx);
-            }
-            return;
+        // Away from its home Space, the page shows there, as any page of another Space does.
+        if card.home != self.space {
+            let home = card.home;
+            log!("browser: task {agent} page shown in its home space {home}");
+            self.task_list.going = Some((agent, true));
+            return self.show_space(home, cx);
         }
-        if let Some(chip) = chip(card) {
-            self.run_chip(agent, chip, cx);
+        if let Some(tab) = self.waiting_page(card) {
+            log!("browser: command show-page via task card");
+            if self.talk_agent().as_ref() != Some(&agent) {
+                self.show_task(agent, cx);
+            }
+            self.watch_row(tab, false, cx);
         }
+    }
+
+    /// The chip of `agent`'s thread, ended, which its conversation draws under its last line.
+    pub(super) fn ended_chip(&self, agent: &str) -> Option<Chip> {
+        let card = self.task_cards.iter().find(|card| card.agent == agent)?;
+        (card.dot == Dot::Ended).then(|| chip(card)).flatten()
     }
 
     /// The page a waiting task waits on the user in, else its first.
@@ -935,8 +888,8 @@ impl Shell {
             .copied()
     }
 
-    /// Whether a waiting `card`'s Show Page has a page to show: not while the page it waits on is
-    /// the one the page area shows or is on its way to, where the user stands already. The area's
+    /// Whether a waiting `card`'s line has a page to show: not while the page it waits on is the
+    /// one the page area shows or is on its way to, where the user stands already. The area's
     /// own page decides, as it does which button the conversation's line draws.
     pub(super) fn offers_page(&self, card: &Card) -> bool {
         let shown = self.watched_task_page().map(|(_, tab)| tab);
@@ -963,7 +916,7 @@ impl Shell {
     }
 
     /// A chip's click: the user's own act on the task.
-    fn run_chip(&mut self, agent: SharedString, chip: Chip, cx: &mut Context<Self>) {
+    pub(super) fn run_chip(&mut self, agent: SharedString, chip: Chip, cx: &mut Context<Self>) {
         match chip {
             Chip::Retry => self.browser.task(agent, TaskAction::Retry, cx),
             Chip::Assistant(cli, Offer::Get | Offer::Update) => {
@@ -1028,7 +981,7 @@ impl Shell {
                 origin.x + px(PLATE_INSET),
                 origin.y + px(self.drawn_list_top() + top + scrolled),
             ),
-            gpui::size(px(self.width() - 2. * PLATE_INSET), px(slot_room() - UNDER)),
+            gpui::size(px(self.width() - 2. * PLATE_INSET), px(slot_room())),
         );
         let radius = crate::tokens::shell::task_card::RADIUS;
         Some((bounds, radius, self.palette.plate(super::TILE)))
@@ -1119,9 +1072,7 @@ impl Shell {
     pub(super) fn cards_live(&self) -> bool {
         !self.task_list.still
             && self.list_drawn()
-            && (self.shown_placed().iter()).any(|card| {
-                matches!(card.form, Form::Working | Form::WorkingLine) && card.n != SLOT
-            })
+            && (self.shown_placed().iter()).any(|card| card.form == Form::Working && card.n != SLOT)
     }
 
     /// Whether `tab`'s row waits for its page's flight to land, which draws it meanwhile.
