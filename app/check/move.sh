@@ -71,7 +71,10 @@ else
   old old session?set
   sent "session?set" none || fail "$released didn't open the page that signs in"
   await_load
-  app_id=$old_id quit 30
+  # Set apart from the call, as /bin/sh keeps an assignment before a function after it.
+  app_id=$old_id
+  quit 30
+  app_id=$checked_app_id
   [ -s "$profile/Spaces.json" ] || fail "$released kept no Spaces"
   # As 0.3.0 kept Codex once Settings › Other apps set it up: its file names no app.
   printf '%s' '{"agents":[{"client":"codex","token":"move-check"}]}' > "$profile/Agents"
@@ -136,6 +139,8 @@ else
   sent session "h=$port; n=$port" ||
     fail "$released didn't send its cookies after the move: $(tail -n "+$since" "$out/site.log" | grep '/session cookie' | tail -1)"
   await_load
-  app_id=$old_id quit 30
+  app_id=$old_id
+  quit 30
+  app_id=$checked_app_id
   echo "ok: move: a profile $released last opened plays the move's card once, $steps, ends in its own tabs with no command bar, keeps its sign-in, connects nothing by itself, and opens in $released again. Captures: $out/move-*.png"
 fi
