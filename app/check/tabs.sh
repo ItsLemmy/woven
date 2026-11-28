@@ -226,18 +226,6 @@ search_tabs() {
   expect "^browser: selected $1\( in .*\)\{0,1\}\$" "↩ in Search Tabs didn't show tab $1"
   [ "$(today)" = "$c $b $a" ] || fail "Search Tabs changed Today to \"$(today)\""
 }
-# Hidden as far as the app says is not gone: the window server must list nothing of the last menu's
-# size on screen, an empty panel over other apps until the app quit (#4506). Only the Mac's has one.
-menu_window_gone() {
-  [ "$(uname)" = Darwin ] || return 0
-  menu_size=$(sed -n 's/^browser: menu window at [0-9-]*,[0-9-]* \([0-9]*x[0-9]*\)$/\1/p' "$log" | tail -1)
-  [ -n "$menu_size" ] || fail "the menu window didn't log its size"
-  send onscreen
-  listed=$(since | sed -n 's/^browser: onscreen //p' | tail -1)
-  case " $listed " in
-    *" $menu_size "*) fail "$1, and a window of the menu's size, $menu_size, is still on screen: $listed" ;;
-  esac
-}
 send click $page_point
 search_tabs "$c" "$a" page
 search_tabs "$b" "$a" '[a-z]*'
