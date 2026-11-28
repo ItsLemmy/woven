@@ -2336,7 +2336,7 @@ fn the_switch_and_the_agents_come_back(cx: &mut TestAppContext) {
 
 /// A connection saved before the server took the product's name is void: its token reaches
 /// nothing and its row asks to connect again. Connect Again takes the old name out of the
-/// client's config before it writes the new, and the command's Add Again takes its own away.
+/// client's config before it writes the new, and the command's Install Again takes its own away.
 #[gpui::test]
 fn a_connection_from_before_the_products_name_connects_again(cx: &mut TestAppContext) {
     let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
