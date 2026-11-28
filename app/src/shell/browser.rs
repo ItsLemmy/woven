@@ -697,6 +697,9 @@ pub trait Browser {
     /// On Linux, whether the browser window is full screen, as the window manager or a page can
     /// put it. False on the Mac, where AppKit says when it goes and comes back.
     fn window_full_screen(&self) -> bool;
+    /// On Linux, rounds the browser window's outer corners to `radius` points, or squares them at
+    /// 0, where the UI's drawing alone can't (Shell::window_radius).
+    fn round_window(&self, _radius: f32, _cx: &mut App) {}
     /// Shows the sidebar reveal's window over the page, `width` points wide from the browser
     /// window's left edge and as tall as it. It calls `Shell::pointer_at` as the pointer moves
     /// anywhere in the browser's windows until it's hidden.

@@ -14,6 +14,7 @@ use x11rb::{
     connection::Connection as _,
     protocol::{
         randr::ConnectionExt as _,
+        shape::{self, ConnectionExt as _},
         xproto::{self, ConnectionExt as _},
     },
     rust_connection::RustConnection,
@@ -295,4 +296,86 @@ pub extern "C" fn host_set_window_on_top(ui_view: *mut c_void, on: bool) {
     if connection.send_event(false, *root, mask, event).is_ok() {
         let _ = connection.flush();
     }
+}
+
+/// Rounds the outer corners of the browser window of `ui_view` to `radius` points, or squares
+/// them at 0 (Shell::window_radius, #4164). Chromium's toplevel is opaque on X11, so its bounding
+/// shape cuts the corners, scanline by scanline, as X has no rounded shapes. Under Wayland its
+/// surface is translucent and the UI under it draws the corners, so nothing is asked of it there.
+pub(crate) fn round_corners(ui_view: *mut c_void, radius: f32) {
+    // Under Wayland the view is a surface, which as an X id could name another client's window.
+    if on_x11() != Some(true) {
+        return;
+    }
+    let Some(x) = server() else {
+        return;
+    };
+    let (connection, _) = &*x;
+    let Some(window) = (connection.query_tree(ui_view as usize as u32).ok())
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|tree| tree.parent)
+    else {
+        return;
+    };
+    let rectangles = match radius > 0. {
+        true => {
+            let Some(geometry) =
+                (connection.get_geometry(window).ok()).and_then(|cookie| cookie.reply().ok())
+            else {
+                return;
+            };
+            let scale = unsafe { bc::bc_display_scale() };
+            let radius = (f64::from(radius) * scale).round() as u16;
+            outline(geometry.width, geometry.height, radius)
+        }
+        // No rectangles would show nothing, so a square window takes its shape away instead.
+        false => {
+            let _ = connection.shape_mask(
+                shape::SO::SET,
+                shape::SK::BOUNDING,
+                window,
+                0,
+                0,
+                x11rb::NONE,
+            );
+            let _ = connection.flush();
+            return;
+        }
+    };
+    let _ = connection.shape_rectangles(
+        shape::SO::SET,
+        shape::SK::BOUNDING,
+        xproto::ClipOrdering::Y_X_BANDED,
+        window,
+        0,
+        0,
+        &rectangles,
+    );
+    let _ = connection.flush();
+}
+
+/// A `width` by `height` rectangle with corners of `radius` pixels, as bands of rows from the
+/// top: each row of a corner as wide as the circle is at its middle.
+fn outline(width: u16, height: u16, radius: u16) -> Vec<xproto::Rectangle> {
+    let radius = radius.min(width / 2).min(height / 2);
+    let r = f64::from(radius);
+    let inset = |row: u16| {
+        let dy = r - f64::from(row) - 0.5;
+        (r - (r * r - dy * dy).max(0.).sqrt()).round() as i16
+    };
+    let row = |y: u16, inset: i16| xproto::Rectangle {
+        x: inset,
+        y: y as i16,
+        width: width.saturating_sub(2 * inset as u16),
+        height: 1,
+    };
+    let mut rectangles: Vec<_> = (0..radius).map(|y| row(y, inset(y))).collect();
+    rectangles.push(xproto::Rectangle {
+        x: 0,
+        y: radius as i16,
+        width,
+        height: height - 2 * radius,
+    });
+    rectangles.extend((0..radius).rev().map(|y| row(height - 1 - y, inset(y))));
+    rectangles
 }

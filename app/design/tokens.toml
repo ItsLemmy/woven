@@ -1666,6 +1666,10 @@ card-inset = 8.0
 # The radius of the card's corners and the page's in it, the same in every window on every OS: the
 # drawing's, whatever corner the OS gives the window.
 card-radius = 10.0
+# On Linux, where no OS rounds Chromium's frameless window, the UI rounds a floating window's outer
+# corners itself, concentric with the card's: card-inset + card-radius (#4164). A maximized, full
+# screen or tiled window keeps them square, so a tiling window manager leaves no gaps at them.
+window-radius = 18.0
 # The strip along the window's sides the UI keeps over a page that reaches them: where the pointer
 # brings out the hidden sidebar and, on Linux, resizes the window. The core leaves a page's input
 # out of it at the same width (core/page_edge_strips.h, kPageEdgeStrip).

@@ -583,6 +583,10 @@ pub const WINDOW_BUTTONS: [(f32, u32); 3] = [
 // title bar away (platform/windows/host.cc), so nothing else draws its buttons: the UI draws them
 // where AppKit's show.
 const DRAWS_WINDOW_BUTTONS: bool = cfg!(any(target_os = "linux", target_os = "windows"));
+// AppKit rounds the Mac's window and the Windows host keeps its corners square (host.cc's
+// DWMWCP_DONOTROUND), so only Linux's take the UI's radius.
+const ROUNDS_WINDOW: bool = cfg!(target_os = "linux");
+use crate::tokens::shell::WINDOW_RADIUS;
 // The third button maximizes on Linux and Windows, as their title bars' does, where on the Mac it
 // goes full screen.
 const ZOOM_GLYPH: &str = match cfg!(any(target_os = "linux", target_os = "windows")) {
@@ -1683,6 +1687,8 @@ pub struct Shell {
     escapes: full_screen_escape::EscapeToLeave,
     /// On Linux, whether the window is maximized, which its third button shows.
     maximized: bool,
+    /// The corners' radius and the window size the host was last told (`window_radius`).
+    corners_told: Option<(f32, Size<Pixels>)>,
     /// Whether the window went full screen for the page, so it comes back with it.
     window_for_page: bool,
     /// While the window goes full screen with the page, or back: its content size before. The page
@@ -2303,6 +2309,7 @@ impl Shell {
             on_top: false,
             escapes: Default::default(),
             maximized: false,
+            corners_told: None,
             window_for_page: false,
             page_held: None,
             full_screen_timing: None,
@@ -5035,6 +5042,12 @@ impl Render for Shell {
             let (left, right, top) = pane_corner;
             self.browser.set_pane_corner(left, right, top, cx);
         }
+        // On X11 the window's shape cuts its corners, which follows its size (frames.rs).
+        let corners = (self.window_radius(), viewport);
+        if self.corners_told != Some(corners) {
+            self.corners_told = Some(corners);
+            self.browser.round_window(corners.0, cx);
+        }
         let window_buttons = self.window_buttons_shown();
         if window_buttons != self.window_buttons {
             self.window_buttons = window_buttons;
@@ -5148,6 +5161,7 @@ impl Render for Shell {
             .relative()
             .font_family(crate::face::UI)
             .bg(self.window_tint())
+            .rounded(px(self.window_radius()))
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.leave_keys("press", cx)))
             // The rows, buttons and fields keep their presses. Everywhere else is the window's
             // background, which moves the window as a title bar does.
@@ -5855,6 +5869,16 @@ impl Shell {
             .into_any_element();
         self.breath.arm(cx);
         panel
+    }
+
+    /// The radius of the window's outer corners: on Linux, where nothing rounds Chromium's
+    /// frameless window, `WINDOW_RADIUS` while it floats, and square while maximized or full screen,
+    /// as a native window's are there (#4164).
+    pub fn window_radius(&self) -> f32 {
+        match ROUNDS_WINDOW && !self.maximized && !self.full_screen {
+            true => WINDOW_RADIUS,
+            false => 0.,
+        }
     }
 
     /// Whether the UI draws the window's own buttons, where nothing else does, at `WINDOW_BUTTONS`.

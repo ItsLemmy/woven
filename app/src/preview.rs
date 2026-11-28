@@ -53,6 +53,8 @@ thread_local! {
     static DIALOG_OPEN: Cell<bool> = const { Cell::new(false) };
     /// Whether the tooltip's window has opened, where the first tooltip asked for hangs.
     static TOOLTIP_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// Whether the preview's window is maximized or tiled, for its corners (`window_maximized`).
+    static PREVIEW_SQUARE: Cell<bool> = const { Cell::new(false) };
 }
 
 unsafe extern "C" {
@@ -1839,7 +1841,7 @@ impl Browser for Fake {
     fn start_window_resize(&self, _: bool, _: &mut App) {}
 
     fn window_maximized(&self) -> bool {
-        false
+        PREVIEW_SQUARE.get()
     }
 
     fn window_full_screen(&self) -> bool {
@@ -2842,6 +2844,12 @@ fn main() {
                     // Arc's: 16 pt buttons centred at (20, 24), 23 apart.
                     traffic_light_position: Some(point(px(12.), px(16.))),
                 }),
+                // Clear on Linux, where the shell rounds a floating window's corners, as the
+                // browser window is under its UI (Shell::window_radius).
+                window_background: match cfg!(target_os = "linux") {
+                    true => WindowBackgroundAppearance::Transparent,
+                    false => WindowBackgroundAppearance::Opaque,
+                },
                 ..Default::default()
             };
             let window = cx.open_window(options, |window, cx| {
@@ -3331,6 +3339,22 @@ fn main() {
                             shell.onboarding_pick_palette(index, cx);
                         }
                     }
+                    // The preview's window is GPUI's own, which knows its states: a tiled one
+                    // keeps square corners, as the browser window will once the core says it's
+                    // tiled (#4164).
+                    let square = |window: &Window| {
+                        let tiled = match window.window_decorations() {
+                            gpui::Decorations::Client { tiling } => tiling.is_tiled(),
+                            gpui::Decorations::Server => false,
+                        };
+                        window.is_maximized() || tiled
+                    };
+                    PREVIEW_SQUARE.set(square(window));
+                    cx.observe_window_bounds(window, move |shell: &mut Shell, window, cx| {
+                        PREVIEW_SQUARE.set(square(window));
+                        shell.bounds_changed(cx);
+                    })
+                    .detach();
                     shell
                 });
                 window.focus(&shell.focus_handle(cx), cx);

@@ -1571,6 +1571,11 @@ impl Browser for Engine {
             && unsafe { bc::bc_window_is_full_screen(self.window) }
     }
 
+    #[cfg(target_os = "linux")]
+    fn round_window(&self, radius: f32, _: &mut App) {
+        crate::frames::round_corners(self.ui_view, radius);
+    }
+
     fn show_reveal(&self, width: f32, _: &mut App) {
         unsafe { platform::host_show_reveal(self.ui_view, width.into()) };
     }

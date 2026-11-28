@@ -363,3 +363,37 @@ fn a_page_whose_window_comes_back_first_goes_to_the_card_with_the_resize(cx: &mu
         "the page moved before the window went full screen"
     );
 }
+
+/// On Linux a floating window's outer corners take the token's radius, and a maximized or full
+/// screen one's are square, as native windows' are there, which the window's shape follows on X11
+/// (#4164). Elsewhere the OS has the corners and the UI leaves them square.
+#[gpui::test]
+fn a_floating_window_is_round_and_a_maximized_or_full_screen_one_square(cx: &mut TestAppContext) {
+    let (shell, host, cx) = window(cx);
+    let floating = match cfg!(target_os = "linux") {
+        true => crate::tokens::shell::WINDOW_RADIUS,
+        false => 0.,
+    };
+    let told = |host: &Recorder, cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        host.window_radius.get()
+    };
+    assert_eq!(told(&host, cx), Some(floating), "floating");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.window_radius()),
+        floating
+    );
+
+    host.maximized.set(true);
+    shell.update(cx, |shell, cx| shell.bounds_changed(cx));
+    assert_eq!(told(&host, cx), Some(0.), "maximized");
+    host.maximized.set(false);
+    shell.update(cx, |shell, cx| shell.bounds_changed(cx));
+    assert_eq!(told(&host, cx), Some(floating), "restored");
+
+    window_manager_takes(true, &shell, &host, cx);
+    assert_eq!(told(&host, cx), Some(0.), "full screen");
+    window_manager_takes(false, &shell, &host, cx);
+    assert_eq!(told(&host, cx), Some(floating), "out of full screen");
+}

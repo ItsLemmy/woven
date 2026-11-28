@@ -127,6 +127,10 @@ pub(crate) struct Recorder {
     pub(super) import: RefCell<Option<std::rc::Rc<dyn crate::import::Host>>>,
     /// The window is full screen, as Linux's window manager says, for `window_full_screen`.
     pub(super) full_screen: Cell<bool>,
+    /// The window is maximized, as Linux's window manager says, for `window_maximized`.
+    pub(super) maximized: Cell<bool>,
+    /// The radius the window's corners were last given (`round_window`).
+    pub(super) window_radius: Cell<Option<f32>>,
     /// Whether the window can't stay on top, as under Wayland.
     pub(super) no_stay_on_top: Cell<bool>,
     /// The opt-ins' switches, as `crash_reports` and `agents` answer, None for one not offered.
@@ -1673,7 +1677,11 @@ impl Browser for Recorder {
     }
 
     fn window_maximized(&self) -> bool {
-        false
+        self.maximized.get()
+    }
+
+    fn round_window(&self, radius: f32, _: &mut App) {
+        self.window_radius.set(Some(radius))
     }
 
     fn window_full_screen(&self) -> bool {
