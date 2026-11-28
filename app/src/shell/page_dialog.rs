@@ -108,6 +108,7 @@ impl Shell {
         self.page_dialog_up = None;
         // check.sh reads this line, which never has what was typed.
         log!("browser: page {tab} dialog answered {reply:?}");
+        crate::close_trace::dialog_answered(tab);
         // A page that asks to stay stops a quit, and so a restart into an update, and the
         // window's close, which brings back the task's view that stood as it began.
         if stayed {

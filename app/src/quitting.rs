@@ -18,6 +18,7 @@ pub(crate) fn launch_layout_path() -> String {
 /// this, Chromium's shutdown (main_delegate.cc) and, on the Mac, a quit Apple Event (host.mm).
 pub(crate) fn quit_because(why: &str) {
     log!("browser: quit for {why}");
+    close_trace::asked(&format!("quit for {why}"));
     unsafe { bc::bc_quit() };
 }
 
@@ -35,6 +36,7 @@ pub(crate) unsafe extern "C" fn quit_going_ahead(_: *mut c_void, restarting: boo
         "browser: quit going ahead{}",
         if restarting { ", restarting" } else { "" }
     );
+    close_trace::asked("quit going ahead");
     shell::quit_goes_ahead();
     broom_host::quitting();
     // Chrome closes the core's windows as this returns (OnAppExiting), and destroys their surfaces

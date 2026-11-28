@@ -291,11 +291,14 @@ pub(crate) unsafe extern "C" fn tab_dialog(
     });
     // check.sh waits for these lines.
     match &dialog {
-        Some(dialog) => log!(
-            "browser: page {tab} dialog {:?} {}",
-            dialog.kind,
-            dialog.title
-        ),
+        Some(dialog) => {
+            log!(
+                "browser: page {tab} dialog {:?} {}",
+                dialog.kind,
+                dialog.title
+            );
+            close_trace::dialog_shown(tab);
+        }
         None => log!("browser: page {tab} dialog none"),
     }
     let kind = dialog.as_ref().map(|dialog| dialog.kind);

@@ -65,10 +65,12 @@ impl Browser for Engine {
     }
 
     fn close(&self, tab: u64, split: bool, _: &mut App) {
+        crate::close_trace::asked("the UI's tab close");
         unsafe { bc::bc_tab_close(tab, split) };
     }
 
     fn close_below(&self, tab: u64, _: &mut App) {
+        crate::close_trace::asked("the UI's close tabs below");
         unsafe { bc::bc_tab_close_below(tab) };
     }
 
