@@ -536,6 +536,9 @@ impl Browser for Core {
             unsafe { bc::bc_window_close(window) };
             return None;
         }
+        // Its addresses carry its state and, on a redirect's hop, its code: as it closes, the
+        // profile keeps none of them, in history, its cache or the archive, and its login stays.
+        unsafe { bc::bc_tab_keep_nothing(tab) };
         unsafe { bc::bc_window_select(window, tab) };
         // Its own title from the start, which the page's never replaces (tab_title_changed).
         let title = gpui::SharedString::from(title.to_string());

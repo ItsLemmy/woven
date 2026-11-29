@@ -15,6 +15,7 @@
 #include "base/task/cancelable_task_tracker.h"
 #include "base/time/time.h"
 #include "browser_core/agent_job_voter.h"
+#include "browser_core/pages_to_forget.h"
 #include "browser_core/platform/system_page.h"
 #include "browser_core/protected_move_rule.h"
 #include "browser_core/public/browser_core.h"
@@ -147,6 +148,11 @@ class Tab : public content::WebContentsObserver,
   // Keeps nothing of the page it's at (bc_tab_forget_page): its URL leaves the profile's history,
   // and it isn't archived or reopenable if it closes while still there.
   void ForgetPage();
+  // Keeps nothing of any page it has been at or goes to (bc_tab_keep_nothing): as it closes, they
+  // leave the profile's history and their origins' disk cache, and it isn't archived or
+  // reopenable.
+  void KeepNothing();
+  bool keeps_nothing() const { return forgetting_.has_value(); }
   // Its history, with its name, icon and mute, as the session keeps it.
   SavedTab Save() const;
   // The id of its page's sessionStorage in its profile, loaded or not, which the session file keeps
@@ -322,6 +328,7 @@ class Tab : public content::WebContentsObserver,
 
   // content::WebContentsObserver:
   void DidStartNavigation(content::NavigationHandle* navigation) override;
+  void DidRedirectNavigation(content::NavigationHandle* navigation) override;
   void DidOpenRequestedURL(content::WebContents* new_contents,
                            content::RenderFrameHost* source_render_frame_host,
                            const GURL& url,
@@ -464,6 +471,8 @@ class Tab : public content::WebContentsObserver,
   // the last launch saved it with.
   scoped_refptr<content::SessionStorageNamespaceHandle> storage_;
   bool unloading_ = false;
+  // The pages it asked for since KeepNothing, which go as it closes.
+  std::optional<PagesToForget> forgetting_;
   // A load the user is looking at, which an agent's job steps aside for.
   UserLoad user_load_;
   std::string name_;
