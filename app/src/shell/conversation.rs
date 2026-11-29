@@ -68,21 +68,21 @@ use crate::tokens::shell::conversation::sign::{
 };
 use crate::tokens::shell::conversation::{
     ANSWER_FOOT, ANSWER_FOOT_GAP, ANSWER_FOOT_TOP, ANSWER_TIME, ANSWER_TIME_LINE, BLOCK_GAP,
-    BUBBLE_BOTTOM, BUBBLE_SHARE, BUBBLE_TOP, BUBBLE_X, CHIP_KEY, CHIPS_BELOW, CHIPS_TOP, CODE_FILL,
-    COLUMN, COMPOSER_ARROW, COMPOSER_FIELD, COMPOSER_FIELD_X, COMPOSER_LINE, COMPOSER_RADIUS,
-    COMPOSER_RIM, COMPOSER_ROUND, COMPOSER_ROW, COMPOSER_ROW_GAP, COMPOSER_ROW_UNDER,
-    COMPOSER_ROW_X, COMPOSER_SQUARE, COMPOSER_SQUARE_RADIUS, COMPOSER_TEXT, COPY_GLYPH, FOLD_GAP,
-    FOLD_HEAD, HEADER_BOTTOM, HELPER_ABOVE, HELPER_NAME_LINE, HELPER_QUIET_LINE, HELPER_QUIET_TEXT,
-    HELPER_QUIET_TOP, HELPER_STEPS_LIVE, HELPER_TIME, INSET, ITEM_GAP, KNOT_DONE,
-    LIGHT_BUBBLE_FILL, LIGHT_TEXT_3, LINES_BELOW, LINK_LINE, LINK_UNDERLINE, LIST_MARKER, META_GAP,
-    META_LINE, OPEN_BELOW, OPEN_TOP, PAGE_CHIP_BELOW, PAGE_CHIP_FAVICON, PAGE_CHIP_FILL,
-    PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PARAGRAPH_GAP,
+    BUBBLE_BOTTOM, BUBBLE_SHARE, BUBBLE_TOP, BUBBLE_X, CELL_PAD, CHIP_KEY, CHIPS_BELOW, CHIPS_TOP,
+    CODE_FILL, CODE_PAD, COLUMN, COMPOSER_ARROW, COMPOSER_FIELD, COMPOSER_FIELD_X, COMPOSER_LINE,
+    COMPOSER_RADIUS, COMPOSER_RIM, COMPOSER_ROUND, COMPOSER_ROW, COMPOSER_ROW_GAP,
+    COMPOSER_ROW_UNDER, COMPOSER_ROW_X, COMPOSER_SQUARE, COMPOSER_SQUARE_RADIUS, COMPOSER_TEXT,
+    COPY_GLYPH, FOLD_GAP, FOLD_HEAD, HEADER_BOTTOM, HELPER_ABOVE, HELPER_NAME_LINE,
+    HELPER_QUIET_LINE, HELPER_QUIET_TEXT, HELPER_QUIET_TOP, HELPER_STEPS_LIVE, HELPER_TIME, INSET,
+    ITEM_GAP, KNOT_DONE, LIGHT_BUBBLE_FILL, LIGHT_TEXT_3, LINES_BELOW, LINK_LINE, LINK_UNDERLINE,
+    LIST_MARKER, META_GAP, META_LINE, OPEN_BELOW, OPEN_TOP, PAGE_CHIP_BELOW, PAGE_CHIP_FAVICON,
+    PAGE_CHIP_FILL, PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PARAGRAPH_GAP,
     PICTURE_EMPTY_GLYPH, PICTURE_HEIGHT, PICTURE_WIDTH, RADIUS, REPLY_BOTTOM, REPLY_FILL,
     REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SHIMMER, SHIMMER_BAND, SITE_GAP,
-    STEP_RING, STEP_RING_STROKE, STEPS_LIVE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE, TITLE_LINE,
-    TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH, TRACE_GLYPH_ALPHA,
-    TRACE_HANG, TRACE_HOVER, TRACE_INK, TRACE_LINE, TRACE_PICTURE_HEIGHT, TRACE_PICTURE_RADIUS,
-    TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TURN_GAP, WORDS,
+    STEP_RING, STEP_RING_STROKE, STEPS_LIVE, STRETCH_GAP, TABLE_RULE, TEXT, TEXT_3, TEXT_LINE,
+    TITLE_LINE, TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH,
+    TRACE_GLYPH_ALPHA, TRACE_HANG, TRACE_HOVER, TRACE_INK, TRACE_LINE, TRACE_PICTURE_HEIGHT,
+    TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TURN_GAP, WORDS,
 };
 use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT, RAIL};
 use crate::tokens::shell::task::{
@@ -374,7 +374,7 @@ pub struct TalkView {
     selection: Selection,
     /// Each message's Markdown as parsed, by its name and number, with the text it was parsed
     /// from: parsed again only once that changes, never per frame.
-    parsed: RefCell<HashMap<(&'static str, usize), (SharedString, Rc<Vec<Block>>)>>,
+    parsed: RefCell<HashMap<(&'static str, usize), (SharedString, bool, Rc<Vec<Block>>)>>,
     /// How many times a message has been parsed, for a test.
     parses: Cell<usize>,
     /// Where each of the user's messages was drawn last, by its id: its row, the column's width,
@@ -2253,35 +2253,53 @@ impl TalkView {
             .ok();
     }
 
-    /// What the agent said, as its Markdown marks it: its paragraphs and lists, with bold, italic,
-    /// code and links, a link's click opening its page as a tab of the user's. Each of its texts
-    /// is `name` and `number`'s, which tell it from the others in the lines. The `runs` of it that
-    /// came last fade in.
+    /// What the agent said, as its Markdown marks it: its paragraphs, headings and lists, code
+    /// blocks and tables, with bold, italic, code and links, a link's click opening its page as a
+    /// tab of the user's. Each of its texts is `name` and `number`'s, which tell it from the others
+    /// in the lines, a piece each in reading order. The `runs` of it that came last fade in, and
+    /// while it's `writing` it reads as it will settle (`markdown::writing`).
+    #[allow(clippy::too_many_arguments)]
     fn said(
         &self,
         name: &'static str,
         number: usize,
         text: &SharedString,
         runs: &[Run],
+        writing: bool,
         look: &Look,
+        cx: &gpui::App,
     ) -> gpui::Div {
         let mut column = div().flex().flex_col();
         let mut items = false;
         let group = group(&(name, number));
-        for (index, block) in self.parsed(name, number, text).iter().enumerate() {
-            let fading =
-                |text: &Inline| motion::fading(runs, index, text.text.chars().count(), look.now);
+        let mut piece = 0;
+        let mut next = || {
+            piece += 1;
+            piece - 1
+        };
+        for (index, block) in self.parsed(name, number, text, writing).iter().enumerate() {
+            let chars = (block.texts().into_iter()).map(|text| text.text.chars().count());
+            let fading = motion::fading(runs, index, chars.sum(), look.now);
             let (item, block) = match block {
-                Block::Paragraph(text) => {
-                    let fading = fading(text);
-                    (false, self.inline(group, index, text, &fading, look))
+                Block::Paragraph(text) => (false, self.inline(group, next(), text, &fading, look)),
+                Block::Heading { level, text } => {
+                    let (size, line) = match level {
+                        1 => (text::HEADING, TITLE_LINE),
+                        2 => (text::TITLE, TEXT_LINE),
+                        _ => (TEXT, TEXT_LINE),
+                    };
+                    let heading = div()
+                        .text_size(px(size))
+                        .line_height(px(line))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.inline(group, next(), text, &fading, look));
+                    (false, heading.into_any_element())
                 }
                 Block::Item {
                     depth,
                     marker,
                     text,
                 } => {
-                    let fading = fading(text);
                     // Its marker comes with its first word.
                     let marker_opacity = fading
                         .first()
@@ -2297,13 +2315,53 @@ impl TalkView {
                                 .opacity(marker_opacity)
                                 .child(marker.clone()),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(self.inline(group, index, text, &fading, look)),
-                        );
+                        .child(div().flex_1().min_w_0().child(self.inline(
+                            group,
+                            next(),
+                            text,
+                            &fading,
+                            look,
+                        )));
                     (true, item.into_any_element())
+                }
+                Block::Code(text) => {
+                    let code = div()
+                        .rounded(px(crate::tokens::radius::CONTROL))
+                        .bg(look.palette.plate(CODE_FILL))
+                        .py(px(CODE_PAD[0]))
+                        .px(px(CODE_PAD[1]))
+                        .font_family(mono(cx))
+                        .child(self.inline(group, next(), text, &fading, look));
+                    (false, code.into_any_element())
+                }
+                Block::Table { head, rows } => {
+                    let rule = look.palette.text(TABLE_RULE);
+                    let columns = head.len().max(1);
+                    let mut at = 0;
+                    let cells = (head.iter().map(|cell| (true, cell)))
+                        .chain(rows.iter().flatten().map(|cell| (false, cell)))
+                        .enumerate()
+                        .map(|(count, (head, cell))| {
+                            let length = cell.text.chars().count();
+                            let fading = part(&fading, at, length);
+                            at += length;
+                            let joins = match (count + 1) % columns {
+                                0 => "\n",
+                                _ => "\t",
+                            };
+                            let words =
+                                self.inline_joined(group, next(), cell, &fading, joins, look);
+                            div()
+                                .min_w_0()
+                                .py(px(CELL_PAD[0]))
+                                .px(px(CELL_PAD[1]))
+                                .border_b(px(HAIRLINE))
+                                .border_color(rule)
+                                .when(head, |cell| cell.font_weight(FontWeight::SEMIBOLD))
+                                .child(words)
+                        });
+                    let table = div().grid().grid_cols(columns as u16).children(cells);
+                    (false, table.into_any_element())
                 }
             };
             let gap = match (index, item && items) {
@@ -2319,30 +2377,30 @@ impl TalkView {
 
     /// `text`'s blocks, as `name` and `number`'s, parsed once each time it changes, each link's
     /// words made honest (`honest`).
-    fn parsed(&self, name: &'static str, number: usize, text: &SharedString) -> Rc<Vec<Block>> {
+    fn parsed(
+        &self,
+        name: &'static str,
+        number: usize,
+        text: &SharedString,
+        writing: bool,
+    ) -> Rc<Vec<Block>> {
         let mut parsed = self.parsed.borrow_mut();
-        if let Some((source, blocks)) = parsed.get(&(name, number))
+        if let Some((source, was_writing, blocks)) = parsed.get(&(name, number))
             && source == text
+            && *was_writing == writing
         {
             return blocks.clone();
         }
         self.parses.set(self.parses.get() + 1);
-        let blocks: Vec<Block> = (markdown::blocks(text).into_iter())
-            .map(|block| match block {
-                Block::Paragraph(text) => Block::Paragraph(honest(text)),
-                Block::Item {
-                    depth,
-                    marker,
-                    text,
-                } => Block::Item {
-                    depth,
-                    marker,
-                    text: honest(text),
-                },
-            })
+        let blocks = match writing {
+            true => markdown::writing(text),
+            false => markdown::blocks(text),
+        };
+        let blocks: Vec<Block> = (blocks.into_iter())
+            .map(|block| block.map(honest))
             .collect();
         let blocks = Rc::new(blocks);
-        parsed.insert((name, number), (text.clone(), blocks.clone()));
+        parsed.insert((name, number), (text.clone(), writing, blocks.clone()));
         blocks
     }
 
@@ -2354,6 +2412,19 @@ impl TalkView {
         piece: usize,
         inline: &Inline,
         fading: &[(std::ops::Range<usize>, f32)],
+        look: &Look,
+    ) -> gpui::AnyElement {
+        self.inline_joined(group, piece, inline, fading, "\n", look)
+    }
+
+    /// `inline`, with what a copy puts between it and the next of `group`'s texts.
+    fn inline_joined(
+        &self,
+        group: u64,
+        piece: usize,
+        inline: &Inline,
+        fading: &[(std::ops::Range<usize>, f32)],
+        joins: &'static str,
         look: &Look,
     ) -> gpui::AnyElement {
         let palette = look.palette;
@@ -2400,7 +2471,8 @@ impl TalkView {
             gpui::combine_highlights(highlights.collect::<Vec<_>>(), fades).collect();
         let text = (self.selection)
             .text(group, piece, inline.text.clone())
-            .highlights(highlights);
+            .highlights(highlights)
+            .joins(joins);
         if links.is_empty() {
             return text.into_any_element();
         }
@@ -2696,7 +2768,15 @@ impl TalkView {
                     let said = div()
                         .py(px((TRACE_LINE - TEXT_LINE) / 2.))
                         .text_color(said_ink(&look.palette))
-                        .child(self.said("trace-said", (trace.key << 16) | index, text, &[], look));
+                        .child(self.said(
+                            "trace-said",
+                            (trace.key << 16) | index,
+                            text,
+                            &[],
+                            false,
+                            look,
+                            cx,
+                        ));
                     nest.child(risen(
                         said.into_any_element(),
                         self.motion.came(Key::Aside(trace.key, index)),
@@ -3139,7 +3219,15 @@ impl TalkView {
                     })
                     .mb(px(BLOCK_GAP))
                     .text_color(said_ink(&palette))
-                    .child(self.said("said", index, text, self.motion.runs(index), look))
+                    .child(self.said(
+                        "said",
+                        index,
+                        text,
+                        self.motion.runs(index),
+                        shown.writing && index + 1 == shown.lines.len(),
+                        look,
+                        cx,
+                    ))
                     .children(self.answer_foot(index, &shown.finished, look, cx))
                     .into_any_element(),
                 Line::Trace(trace) => self.trace(trace, look, cx),
@@ -3266,10 +3354,11 @@ impl TalkView {
         )
     }
 
-    /// Copies the answer at `index` as plain text, its marks taken out.
+    /// Copies the answer at `index` as its Markdown, as written but for any address's sign-in
+    /// part (#4526): a selection of its words copies them plain.
     pub(super) fn copy_answer(&self, index: usize, cx: &mut Context<Self>) {
         let answer = (self.shown.as_ref()).and_then(|shown| match shown.lines.get(index) {
-            Some(Line::Said(text)) => Some(plain(text)),
+            Some(Line::Said(text)) => Some(source(text)),
             _ => None,
         });
         if let Some(answer) = answer {
@@ -5396,6 +5485,29 @@ fn without_sign_in(url: &str) -> Option<String> {
 /// The most of an address after its host a link's tooltip says, the ellipsis one of them.
 const LINK_TIP_MOST: usize = 48;
 
+/// The face a reply's code blocks are set in: the first of `face::MONO` the computer has, looked
+/// up once, the first time one draws.
+fn mono(cx: &gpui::App) -> &'static str {
+    static MONO: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    MONO.get_or_init(|| crate::face::mono(&cx.text_system().all_font_names()))
+}
+
+/// The part of a block's `fading` that falls in the `length` characters from `from`, as one of its
+/// texts', such as a table's cell, counts them.
+fn part(
+    fading: &[(std::ops::Range<usize>, f32)],
+    from: usize,
+    length: usize,
+) -> Vec<(std::ops::Range<usize>, f32)> {
+    let end = from + length;
+    (fading.iter())
+        .filter_map(|(range, alpha)| {
+            let (start, stop) = (range.start.max(from), range.end.min(end));
+            (start < stop).then(|| (start - from..stop - from, *alpha))
+        })
+        .collect()
+}
+
 /// `inline` with each link whose words are themselves an address on another host than the link's
 /// drawn with the link's real address in the words' place, so words can't pass for where it goes.
 /// A link's address loses any `user:pass@` part, and words that hold one are drawn as the address
@@ -5801,10 +5913,44 @@ fn group(key: &impl std::hash::Hash) -> u64 {
 /// each item of a list, with its marker, on a line, and a link's address after its words.
 fn plain(text: &str) -> String {
     let lines = markdown::blocks(text).into_iter().map(|block| match block {
-        Block::Paragraph(text) => addressed(text),
+        Block::Paragraph(text) | Block::Heading { text, .. } | Block::Code(text) => addressed(text),
+        Block::Item { marker, text, .. } if marker.is_empty() => addressed(text),
         Block::Item { marker, text, .. } => format!("{marker} {}", addressed(text)),
+        Block::Table { head, rows } => (std::iter::once(head).chain(rows))
+            .map(|row| {
+                row.into_iter()
+                    .map(addressed)
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
     });
     lines.collect::<Vec<_>>().join("\n")
+}
+
+/// `text`, an answer's Markdown, with each web address in it without its `user:pass@` part, so a
+/// copy carries no sign-in the answer chose.
+fn source(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = (["https://", "http://"].iter())
+        .filter_map(|scheme| rest.find(scheme))
+        .min()
+    {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let end = rest
+            .find(|char: char| char.is_whitespace() || "()<>[]\"'`".contains(char))
+            .unwrap_or(rest.len());
+        match without_sign_in(&rest[..end]) {
+            Some(bare) => out.push_str(&bare),
+            None => out.push_str(&rest[..end]),
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// An inline's text with each link's address in brackets after its words, unless the words are
@@ -5833,6 +5979,8 @@ fn unpressed() -> gpui::Div {
         .block_mouse_except_scroll()
 }
 
+#[cfg(test)]
+mod reply_tests;
 #[cfg(test)]
 mod selection_tests;
 #[cfg(test)]

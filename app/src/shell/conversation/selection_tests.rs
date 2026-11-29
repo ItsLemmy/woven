@@ -18,7 +18,7 @@ use crate::shell::{Shell, recorder::Recorder};
 const ANSWER: &str = "Both museums open at ten.\n\nThe **Gulbenkian** closes at six.";
 
 /// The conversation with `answer` as its line 1, drawn, and its view.
-fn answered<'a>(
+pub(super) fn answered<'a>(
     answer: &str,
     cx: &'a mut TestAppContext,
 ) -> (
@@ -36,17 +36,17 @@ fn answered<'a>(
     (shell, host, view, cx)
 }
 
-fn draw(view: &Entity<TalkView>, cx: &mut VisualTestContext) {
+pub(super) fn draw(view: &Entity<TalkView>, cx: &mut VisualTestContext) {
     view.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
 }
 
-fn answer_group() -> u64 {
+pub(super) fn answer_group() -> u64 {
     group(&("said", 1usize))
 }
 
 /// Where `index` of `group`'s `piece` was drawn, just inside the character there, mid-line.
-fn at(
+pub(super) fn at(
     view: &Entity<TalkView>,
     group: u64,
     piece: usize,
@@ -61,7 +61,7 @@ fn at(
 }
 
 /// A drag with the button held from `from` to `to`, drawn between, as frames come.
-fn drag(
+pub(super) fn drag(
     view: &Entity<TalkView>,
     from: Point<Pixels>,
     to: Point<Pixels>,
@@ -75,11 +75,14 @@ fn drag(
     draw(view, cx);
 }
 
-fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
     cx.read(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
 }
 
-fn selected(view: &Entity<TalkView>, cx: &mut VisualTestContext) -> Option<(u64, Spot, Spot)> {
+pub(super) fn selected(
+    view: &Entity<TalkView>,
+    cx: &mut VisualTestContext,
+) -> Option<(u64, Spot, Spot)> {
     view.read_with(cx, |view, _| view.selection.selected())
 }
 

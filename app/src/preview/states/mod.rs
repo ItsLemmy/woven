@@ -75,6 +75,7 @@ pub(crate) const STATES: &[State] = &[
     State { name: "PREVIEW_PROFILES", values: "<name>,<name>…", shows: "those profiles, the Spaces' the first" },
     State { name: "PREVIEW_PURE", values: "1", shows: "the sidebar hidden, the page the whole window" },
     State { name: "PREVIEW_RECENT", values: "rows, none, draft, signedout, failed, stale, loading, on, off", shows: "a site's Recent card with that answer, or its switch" },
+    State { name: "PREVIEW_REPLY", values: "recipe", shows: "with PREVIEW_TASKS=done, its answer a recipe: a heading, lists, a table and code" },
     State { name: "PREVIEW_REVEAL", values: "1", shows: "the sidebar hidden and brought out over the page, as ⌥ does" },
     State { name: "PREVIEW_SAFE_START", values: "1, unblocked", shows: "a safe start's card at the sidebar's foot" },
     State { name: "PREVIEW_SCROLL", values: "<points>", shows: "the account card scrolled that far" },
