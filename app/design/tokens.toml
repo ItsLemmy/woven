@@ -980,9 +980,11 @@ claude-mark-ink = 0xd977_57ff
 # The motion family (owner, #4413), in seconds: the design file has no motion, so
 # tools/design-sync.md leaves this table out, and motion.rs reads it for every surface below.
 # A small floating surface (a picker, a popover, a hover card, the Site Controls, a folder's
-# preview) comes in and goes out over `small`. Under Reduce Motion it fades over the same, at its
-# size.
+# preview) comes in and goes out over `small` on `small-ease`, ease-out cubic both ways, its fade
+# with it: one curve for them all, where each had its own. Under Reduce Motion it fades over the
+# same, at its size.
 small = 0.11
+small-ease = [0.33, 1.0, 0.68, 1.0]
 # A large one (the dialog, Peek) moves over `large` on `large-ease`, and is opaque after its first
 # `large-opaque`: the delete dialog's, ease-in-out (Arc 1.170 rec at 2×; ux-principles, Under the
 # fingers). Under Reduce Motion it fades over the same, in its place. The Library's push stays the
@@ -1232,7 +1234,7 @@ button-plate = 0.1
 # Ours (#1636): an ilo window of its own. Its sections run down a column on the window's material,
 # as the sidebar's rows do, and the section shown sits on a card, as a page does. Its colours are
 # alphas of the palette's paper in dark and its ink in light, over the stand-in and the card.
-# The owner's drawing: 940 by 740 to start (spec-settings.md), its pages' rows 30 tall.
+# The owner's drawing: 940 by 740 to start (docs/ux-spec.md › Settings), its pages' rows 30 tall.
 width = 940.0
 height = 740.0
 # The least it can be made: room for the column and a row with a sentence and a control.
@@ -1293,7 +1295,7 @@ page-width = 620.0
 text-x = 16.0
 # The page's name, in the display face as the Library's heading (shell.library title-size and
 # title-line), then one sentence under it in the rows' grey (`detail`). A group's heading, as
-# drawn (spec-settings.md › Shared controls): 42 tall with its name at its foot, 8 over its group,
+# drawn (docs/ux-spec.md › Settings): 42 tall with its name at its foot, 8 over its group,
 # so 18 under the group before, and as far under the page's name or sentence (the drawing's title
 # is 44 with 16 under it, then a heading of 26), 4 in, at 13 on 16 semibold (the scale's weight
 # nearest the drawing's 590) in the text colour.
@@ -1566,7 +1568,7 @@ share-dots = [0xea4335, 0xa259ff, 0x1ed760, 0x0061ff]
 share-squares = [0xfbbc04, 0xff9900, 0x0a66c2, 0xfa243c]
 share-rings = [0x34a853, 0xff4500, 0x4285f4, 0xf06a6a]
 
-# The owner's drawing of Settings (spec-settings.md, values-settings.md): a sidebar of pages 216
+# The owner's drawing of Settings (docs/ux-spec.md › Settings, values-settings.md): a sidebar of pages 216
 # wide down the window's glass, and the page shown on its own plane, 8 in from the window's top,
 # right and bottom. Each colour is the drawing's in dark, and light-values.md's under `light-`,
 # which the lead derived from the drawing's rule (Proposed).
@@ -1634,7 +1636,7 @@ light-page-line = 0x0000000d
 # ink. The page shown is on [selected.plate], the keyboard's.
 
 [settings.overview]
-# Overview (spec-settings.md › S1, values-settings.md › S1): the default browser's notice, a row of
+# Overview (docs/ux-spec.md › Settings, values-settings.md › S1): the default browser's notice, a row of
 # its own 60 tall; Loose ends' rows 52 tall, 14 in at the left and 10 at the right, their empty
 # ring 16 and 12 before the text, their ✕ 12 in a 26 box.
 notice = 60.0
@@ -2542,7 +2544,7 @@ shadow-y = 1.0
 shadow-blur = 4.0
 
 [shell.onboarding]
-# A new profile's first launch (spec-first-run.md): the Signal green on the import's and the
+# A new profile's first launch (docs/ux-spec.md › Onboarding): the Signal green on the import's and the
 # account's own views where the card holds them.
 signal = 0x0e9f55
 
@@ -2601,8 +2603,9 @@ plane-fill = 0x1d1d21
 plane-alpha = 0.66
 light-plane-fill = 0xfbf8f1
 light-plane-alpha = 0.72
-# The foot: its top and height, its span's side inset on a centred step, the Space step's span,
-# and the gap between its right-hand buttons.
+# The foot: its top and height; the card's padding, which its span keeps from each side of a
+# centred step, so Back's plate and the right-hand button sit the same inset from their edges;
+# the Space step's span, and the gap between its right-hand buttons.
 foot = [432.0, 32.0]
 foot-side = 30.0
 space-foot = 300.0
@@ -2704,6 +2707,31 @@ space-light-colors = [0xffffff, 0xf2c14e, 0x2f8f7a]
 # favourites', the pinned row's, then Today's three.
 space-icon = [4.0, 10.0]
 space-icons = [0x3f6fd8, 0xd0533b, 0x3a8f5b, 0x2a7fb0, 0xb7762a, 0x7a4bd6]
+# The move's Welcome (#4510): its words and chips centred down the column, and in the plane, on
+# its own ground, the user's sidebar drawn by the sidebar's parts as it lays them, a window
+# `space-piece`'s first in: their first Space with pinned tabs, the favourites over it, its pinned
+# rows with their folders, and Today's, at most `moved-rows`' first, second and third of each.
+# A second Space stands behind it, the next one's, as a sheet of one tone: the Space's colour as its
+# swatch has it, at `moved-sheet`. `moved-sheets`' first is how many Spaces the picture shows in
+# all, its second how far the sheet is in from the front window's left and right edges, its third
+# how far it stands above the front window's top. Only a strip of it shows along the top, with its
+# own corners at both ends, like a card stacked behind; the chips carry the count.
+moved-sheets = [2.0, 8.0, 8.0]
+moved-sheet = 0.55
+moved-rows = [9.0, 4.0, 4.0]
+# The Spaces, back to front, then the favourites, the pinned rows and Today's, arrive one after
+# another: each over `moved-arrive`'s first, rising its third into place as it fades in, its second
+# after the one before, on `moved-ease`, the large surfaces' curve (rework/motion-family-4413's
+# [motion] large, #4413). A chip comes up from `bring-off` as its part's first arrives, the rest
+# with the knot.
+moved-arrive = [0.275, 0.07, 8.0]
+moved-ease = [0.42, 0.0, 0.58, 1.0]
+# Then the knot, this size in the page's middle, ties them off over `moved-tie` on DRAW, and the
+# picture holds, finished, for as long as the step is open: it plays once. The front window is
+# lifted as the open tab's pane is ([elevation] resting), so the sheets read as Spaces behind it.
+# With Reduce Motion it's the finished sidebar, still.
+moved-knot = 44.0
+moved-tie = 0.9
 # Bring your stuff (v9 §5). The browsers found: their icons' top, size and cell width, the names'
 # size, line and gap under the icon, and how many show before More….
 bring-row = [102.0, 44.0, 72.0]
@@ -3219,7 +3247,7 @@ chip-end = 6.0
 # A page the strip's Open sends to Today flies there from the chip as a plate going from a chip's
 # corners and fill to a row's hover plate.
 ghost-radius = 6.0
-# The thread's stage (spec-thread-stage.md): its pages run down a rail `rail-width` wide at the page
+# The thread's stage (docs/ux-spec.md › Spaces › Threads): its pages run down a rail `rail-width` wide at the page
 # area's right, `rail-edge` from its top, foot and right, beside the conversation's column, tiles
 # `rail-gap` apart (#4396: the rail as wide as the reference's, measured). Where the area is
 # narrower than `rail-breakpoint`, the column at its least ([shell.conversation] `column-least`)
@@ -3378,7 +3406,7 @@ top = 30.0
 # 0.68 of the ink, the least that reads at 4.5:1 on the chip over the plain light window, where
 # the toast's 0.6 read 3.75:1 (#1080).
 chip-key = 0.68
-# The stage's head (spec-thread-stage.md): the thread's title at `title-size` on `title-line`,
+# The stage's head (docs/ux-spec.md › Spaces › Threads): the thread's title at `title-size` on `title-line`,
 # semibold, then `meta-gap` under it the line of who works on it at the body size on `meta-line` in
 # text-2, and the log `header-bottom` under the head.
 title-size = 20.0
@@ -3459,7 +3487,7 @@ page-chip-favicon = 12.0
 page-chip-gap = 5.0
 page-chip-below = 5.0
 page-chip-fill = 0.08
-# The work between two messages (spec-thread-stage.md › The log): one flat running log, a quiet
+# The work between two messages (docs/ux-spec.md › Spaces › Threads): one flat running log, a quiet
 # line per step, with no page's line over them. A stretch is a fold: its head `fold-head` tall, at
 # work its word at medium, the time counting up, and a chevron down; done, one phrase and a chevron
 # right, and it closes by itself. Under the head, its lines `stretch-gap` apart, flat at one
@@ -3504,7 +3532,7 @@ helper-quiet-line = 17.0
 helper-time = 12.0
 knot-done = 0.6
 trace-below = 12.0
-# What the assistant itself says in a trace, an opened thought, has one form (spec-thread-stage.md,
+# What the assistant itself says in a trace, an opened thought, has one form (docs/ux-spec.md › Spaces › Threads,
 # spec-held-abilities.md part 5): text-2 behind a rule `said-rule` wide at the ink's `said-ink`,
 # `said-gap` before the words. Its note on a step leads that step's line instead.
 said-rule = 1.0
@@ -3532,7 +3560,7 @@ reply-gap = 16.0
 # the window's material under them is the system's, so no fade's colour can match it.
 lines-below = 16.0
 
-# The composer at the column's foot (spec-thread-stage.md): in the field's fill (`reply-fill`) at
+# The composer at the column's foot (docs/ux-spec.md › Spaces › Threads): in the field's fill (`reply-fill`) at
 # `composer-radius`, with a 1 px inner line of white at `composer-rim`, no blur, no shadow. The field
 # is `composer-field` high for a line, `composer-field-x` in, its words `composer-text` on
 # `composer-line`; under it the row of choices, the bar's own (command_bar/choices.rs), `composer-row`
@@ -3558,7 +3586,7 @@ composer-square-radius = 2.0
 # Ours (#4086, no asks; the owner's dev build tunes these): what ilo itself says in a task's
 # conversation, drawn as the trace's lines are, flat and unboxed. An ilo line is the trace's line
 # with ilo's mark at `glyph` before its words, the mark in its own ink and the words at `ink` of
-# the full ink, the text's (spec-thread-stage.md, ilo's own line); what it says more is under its
+# the full ink, the text's (docs/ux-spec.md › Spaces › Threads); what it says more is under its
 # words; a held step's reason, buttons and note are set as below. A name it takes from a page,
 # the button it stopped at or a site, is cut to `quoted-chars` and drawn in the title's ink, apart
 # from ilo's words. A refusal repeated is one
@@ -3571,7 +3599,7 @@ text-line = 17.0
 note-top = 8.0
 note-ink = 0.6
 below = 12.0
-# A held step (spec-thread-stage.md, screen 6): under its line, `held-top` down, a column `held-gap`
+# A held step (docs/ux-spec.md › Spaces › Threads): under its line, `held-top` down, a column `held-gap`
 # apart: the reason at `held-reason`/`held-reason-line` in text-2, the buttons `held-buttons-gap`
 # apart, each `held-button` high, `held-button-x` at each side, at `held-button-radius`, words at
 # `held-button-text`/`held-button-text-line`, the first on `primary` with `on-primary` words, the
@@ -3602,7 +3630,7 @@ held-note-line = 16.0
 arm = 0.5
 
 [shell.conversation.panel]
-# The panel beside a page (spec-thread-stage.md, screens 5 and 6), standing in the stage's header
+# The panel beside a page (docs/ux-spec.md › Spaces › Threads), standing in the stage's header
 # and rail. Its head is `head` high, `head-left` and `head-right` in, `head-gap` apart: the
 # thread's title at the body size on `title-line`, at semibold, the scale's weight nearest the
 # drawing's 590; then the thread's pages as buttons `pages-gap` apart, each `page` square at
@@ -3673,7 +3701,7 @@ bubble-text = 13.0
 bubble-line = 18.0
 
 [shell.conversation.sign]
-# The sign above the composer (spec-thread-stage.md, "A wait on the user"): the product's mark at
+# The sign above the composer (docs/ux-spec.md › Spaces › Threads): the product's mark at
 # the brand's small form, `size` across in the mark's ink, its right edge `right` in from the
 # composer's and its foot `above` over it, in the stage and in the panel beside a page alike. While
 # the thread works, a gap `working-gap` of the cord's length travels round it, a lap in `lap` at an

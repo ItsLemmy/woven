@@ -53,9 +53,9 @@ fn waiting(wait: Wait, site: &str) -> SharedString {
         Wait::Step(Step::Files { many: false }) => at_site("Choose a file", site),
         Wait::Step(Step::Files { many: true }) => at_site("Choose files", site),
         Wait::Step(Step::HandOff) => at_site("Your step", site),
-        // A refused step the user took over, by the refusal's kind: paying only where its form
-        // asks for a card (tier::Pause).
-        Wait::Step(Step::Paused(pause)) => match pause {
+        // A refused step the thread handed the user, by the refusal's kind: paying only where its
+        // form asks for a card (tier::Pause).
+        Wait::Paused(pause) => match pause {
             Pause::Order => "Paused before an order",
             Pause::Paying => "Paused before paying",
             Pause::Message => "Paused before sending",
@@ -288,6 +288,15 @@ impl Shell {
                 let hover = self.palette.hovered_row();
                 frame.hover(move |style| style.bg(hover))
             }
+        };
+        // A tab the user kept from it, over it, would go back to it: it shows so as a hovered row.
+        let taking = self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.onto_card == Some(n));
+        let frame = match taking {
+            true => frame.bg(self.palette.hovered_row()),
+            false => frame,
         };
         let drawn = drawn_listener(
             &self.task_list.plates_drawn,

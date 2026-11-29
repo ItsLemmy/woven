@@ -1185,6 +1185,9 @@ struct Drag {
     /// left if the pointer is on the row's left half.
     resting: Option<(u64, Task<()>)>,
     onto: Option<(u64, bool)>,
+    /// The thread whose card it's over, by the card's number, which takes it back: only a tab
+    /// the user kept from that thread (Keep as My Tab), whose way back this is.
+    onto_card: Option<u64>,
     /// Let go, until the browser reports the lists it made.
     dropped: bool,
     /// Over the page, where it can join the page shown in a split view.
@@ -1945,9 +1948,9 @@ pub struct Shell {
     /// The task's conversation shown in the page's place, and whether its field takes the keyboard
     /// once drawn (Agent task).
     talk: Option<conversation::Talk>,
-    /// What was typed in the composer of each thread the window showed before another, by its
-    /// agent, back in its field as it shows again: in memory only, never written anywhere.
-    drafts: HashMap<SharedString, SharedString>,
+    /// What was typed and pasted in the composer of each thread the window showed before another,
+    /// by its agent, back in its field as it shows again: in memory only, never written anywhere.
+    drafts: HashMap<SharedString, conversation::Draft>,
     focus_talk: bool,
     /// What the agents do and what the user holds from them, for a task's page's strip
     /// (agent_bar.rs).

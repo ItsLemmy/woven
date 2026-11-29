@@ -224,20 +224,26 @@ impl std::fmt::Debug for Given {
 }
 
 /// What the user picked on the composer's `+` for the next task: files to attach, as the system's
-/// panel gave them, and a folder they granted. Never more than the start's: a reply carries none.
+/// panel gave them, a folder they granted, and the addresses of tabs, whose copies the thread
+/// opens (`Start::pages`). Never more than the start's: a reply carries none.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Picked {
     pub files: Vec<PathBuf>,
     pub folder: Option<Granted>,
+    pub pages: Vec<String>,
 }
 
 impl std::fmt::Debug for Picked {
     /// How many and never which, as a start's picks may reach a log (#3656).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Picked")
+        let mut picked = f.debug_struct("Picked");
+        picked
             .field("files", &self.files.len())
-            .field("folder", &self.folder.is_some())
-            .finish()
+            .field("folder", &self.folder.is_some());
+        if !self.pages.is_empty() {
+            picked.field("pages", &self.pages.len());
+        }
+        picked.finish()
     }
 }
 
@@ -766,15 +772,20 @@ fn plain(path: PathBuf) -> PathBuf {
 }
 
 /// ilo's copies of the files the user attached, read only to the task: each into `into`, a folder
-/// only this user may open, made for them inside the task's own. A name met twice gets a number.
-/// Off the UI thread, as a file may be large. On a failure, what was copied is removed.
-pub fn copy_attached(files: &[PathBuf], into: &Path) -> std::io::Result<()> {
+/// only this user may open, made for them inside the task's own, beside the copies already there.
+/// A name met twice gets a number. Off the UI thread, as a file may be large. On a failure, what
+/// this call copied is removed, and the folder if that leaves it empty. The copies, in order.
+pub fn copy_attached(files: &[PathBuf], into: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut made = Vec::new();
     let copied = (|| {
         let mut folder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
         folder.recursive(true).create(into)?;
-        let mut names = std::collections::HashSet::new();
+        let mut names: std::collections::HashSet<String> = (std::fs::read_dir(into)?)
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
         for file in files {
             let name = file.file_name().unwrap_or_default().to_string_lossy();
             let (stem, dot) = match name.rsplit_once('.') {
@@ -789,16 +800,21 @@ pub fn copy_attached(files: &[PathBuf], into: &Path) -> std::io::Result<()> {
                 .find(|named| names.insert(named.clone()))
                 .unwrap_or_default();
             let to = into.join(named);
+            made.push(to.clone());
             std::fs::copy(file, &to)?;
             #[cfg(unix)]
             std::fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         }
         Ok(())
     })();
-    if copied.is_err() {
-        _ = std::fs::remove_dir_all(into);
+    if let Err(error) = copied {
+        for copy in &made {
+            _ = std::fs::remove_file(copy);
+        }
+        _ = std::fs::remove_dir(into);
+        return Err(error);
     }
-    copied
+    Ok(made)
 }
 
 /// The name a folder or file is shown by: its last part, as the system's panel shows it.
@@ -1268,6 +1284,16 @@ mod tests {
             assert_eq!(mode(&into), 0o700);
             assert_eq!(mode(&into.join("notes.txt")), 0o600);
         }
+        // A later copy goes beside them, and one that fails takes only its own.
+        let again = [picked.join("notes.txt")];
+        assert_eq!(
+            copy_attached(&again, &into).unwrap(),
+            [into.join("notes 3.txt")]
+        );
+        let failing = [picked.join("b/notes.txt"), picked.join("missing.txt")];
+        assert!(copy_attached(&failing, &into).is_err());
+        assert!(into.join("notes 3.txt").is_file(), "it took one before it");
+        assert!(!into.join("notes 4.txt").exists(), "it left its own");
         let gone = [picked.join("missing.txt")];
         assert!(copy_attached(&gone, &dir.join("task-2/Attached")).is_err());
         assert!(

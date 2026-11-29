@@ -364,18 +364,14 @@ fn a_new_task_has_none_of_the_stopped_tasks_pages(cx: &mut TestAppContext) {
     assert_eq!(ids, ["30"], "{tabs}");
 }
 
-/// What the user does with a stopped task's page gives nothing back: taking it over and handing
-/// that tab back, as a click in it and its strip do, or opening it in their own Space. Only the
-/// stopped line's own Hand Back does.
+/// What the user does with a stopped task's page gives nothing back: opening it in their own
+/// Space. Only the stopped line's own Hand Back does.
 #[gpui::test]
-fn the_users_own_click_and_open_give_nothing_back(cx: &mut TestAppContext) {
+fn the_users_own_open_gives_nothing_back(cx: &mut TestAppContext) {
     let (agents, _, first) = lowered(Tier::Work, cx);
     stop(&agents, &first, cx);
     hello_on(&agents, "claude-code", 2, "claude-code", cx);
 
-    agents.update(cx, |agents, cx| agents.take_over("claude-code", 20, cx));
-    refused_as_stopped(coupon(&agents, (2, 4, 20), cx));
-    agents.update(cx, |agents, cx| agents.hand_back(20, cx));
     refused_as_stopped(coupon(&agents, (2, 5, 20), cx));
     agents.update(cx, |agents, cx| {
         agents.task_action(&first, TaskAction::OpenTab(20), cx)

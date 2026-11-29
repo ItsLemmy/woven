@@ -23,5 +23,5 @@ Name=New incognito window
 Exec=ilo --incognito
 
 [Desktop Action new-little-window]
-Name=New Little ilo Window
+Name=New Little Window
 Exec=ilo --new-little-window

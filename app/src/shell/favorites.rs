@@ -242,18 +242,7 @@ impl Shell {
     /// rather than 4 + 1. Every tile is as wide, a short last row starting on the left, and a
     /// tile's left edge is on the half point.
     pub(super) fn tile_places(&self, count: usize) -> Vec<[f32; 3]> {
-        let room = self.width() - 2. * PLATE_INSET + TILE_GAP;
-        let fit = ((room / (TILE_MIN + TILE_GAP)).floor() as usize).clamp(1, TILE_COLUMNS as usize);
-        let widest = fit.min(count).max(1);
-        let columns = count.max(1).div_ceil(count.max(1).div_ceil(widest));
-        let width = room / columns as f32 - TILE_GAP;
-        (0..count)
-            .map(|index| {
-                let (column, row) = ((index % columns) as f32, (index / columns) as f32);
-                let left = ((PLATE_INSET + column * (width + TILE_GAP)) * 2.).round() / 2.;
-                [left, row * (TILE_HEIGHT + TILE_GAP), width]
-            })
-            .collect()
+        tile_places_in(self.width(), count)
     }
 
     /// Where each tile is drawn, down from the favorites' top: at its place or on its way there,
@@ -930,6 +919,22 @@ fn centred() -> gpui::Div {
         .flex()
         .items_center()
         .justify_center()
+}
+
+/// Where `count` tiles go in a sidebar `width` wide, as `Shell::tile_places` says.
+pub(super) fn tile_places_in(width: f32, count: usize) -> Vec<[f32; 3]> {
+    let room = width - 2. * PLATE_INSET + TILE_GAP;
+    let fit = ((room / (TILE_MIN + TILE_GAP)).floor() as usize).clamp(1, TILE_COLUMNS as usize);
+    let widest = fit.min(count).max(1);
+    let columns = count.max(1).div_ceil(count.max(1).div_ceil(widest));
+    let width = room / columns as f32 - TILE_GAP;
+    (0..count)
+        .map(|index| {
+            let (column, row) = ((index % columns) as f32, (index / columns) as f32);
+            let left = ((PLATE_INSET + column * (width + TILE_GAP)) * 2.).round() / 2.;
+            [left, row * (TILE_HEIGHT + TILE_GAP), width]
+        })
+        .collect()
 }
 
 #[cfg(test)]

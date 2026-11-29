@@ -46,8 +46,8 @@ pub const INSTRUCTIONS: &str = concat!(
      with the rest. Only the user can change what a task may do. You can never type into a password field: a sign-in, a 2FA prompt or a \
      CAPTCHA is the user's to do, so hand the tab to them with hand_off, and take a snapshot \
      once they hand it back, as its page will have changed. For a file field, call upload: the \
-     user chooses the file in the page and hands the tab back. The user can take a tab over too, \
-     on purpose: it's theirs until they hand it back. Carry on in your other tabs, and only \
+     user chooses the file in the page and hands the tab back. If the user puts a step off, its \
+     tab stays theirs. Carry on in your other tabs, and only \
      when the task can't go on without that one, ask for it with ask_for_tab, saying why. Use \
      run_steps for several actions in a row.\n\n\
      Give every call its tab once you have more than one: one without acts on the tab you used \
@@ -615,7 +615,7 @@ fn shared() -> Value {
         {
             "name": "list_tabs",
             "title": "List tabs",
-            "description": "List your tabs, pinned first: each one's id, title and URL, then who pinned it if it's pinned. * marks the tab you used last. A tab the user holds, after a handoff or a take-over, is listed by its id with \"With the user until they hand it back\" and no title or URL, until they hand it back.",
+            "description": "List your tabs, pinned first: each one's id, title and URL, then who pinned it if it's pinned. * marks the tab you used last. A tab the user holds, after a handoff, is listed by its id with \"With the user until they hand it back\" and no title or URL, until they hand it back.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -919,7 +919,7 @@ fn shared() -> Value {
         {
             "name": "ask_for_tab",
             "title": "Ask for a tab back",
-            "description": "Ask the user to hand back a tab they took over, when your task can't go on without it. They took it on purpose, so say why you need it, and carry on in your other tabs if you can. They're asked in the browser, and this waits for their answer: the tab back, or that they keep it. Don't ask again for a tab they keep.",
+            "description": "Ask the user to hand back a tab they kept after a handoff, when your task can't go on without it. They kept it on purpose, so say why you need it, and carry on in your other tabs if you can. They're asked in the browser, and this waits for their answer: the tab back, or that they keep it. Don't ask again for a tab they keep.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -927,6 +927,16 @@ fn shared() -> Value {
                     "tab": tab,
                 },
                 "required": ["reason"],
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": super::keep::GIVE_TO_USER,
+            "title": "Keep as My Tab",
+            "description": "Only the user can take a tab out of your tabs and keep it as theirs, from its tile's menu, so this is always refused and moves nothing. Once they have, a call on that tab is refused: open a new tab if you still need the page.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "tab": tab },
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -1084,6 +1094,11 @@ const PROGRAM_SEARCHED: &str = "web_search";
 /// all the browser sees is that the page moved on.
 pub const MOVED_ON: &str = "moved on";
 
+/// A call held while the user's keyboard is in a field of its tab's page (#4462): its step's line
+/// while it waits (FW1), and the activity log's entry once it goes on (FW2).
+pub const TYPING: &str = "Waiting while you type";
+pub const TYPED: &str = "waited while typing";
+
 /// What a step typed shows up to, in characters.
 pub const TYPED_SHOWN: usize = 40;
 
@@ -1202,6 +1217,10 @@ pub const NO_SITE: &str = "a page";
 pub fn refusal_shown<'a>(action: &str, refused: &'a str) -> &'a str {
     match stopped_kind(action) {
         Some(_) => "",
+        // Its title is the refusal already (`words`).
+        None if action == super::keep::GIVE_TO_USER => "",
+        // A keep the core refused: its title says what was tried, and its reason is the log's.
+        None if action == super::keep::KEPT => "",
         None => refused,
     }
 }
@@ -1240,6 +1259,14 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
     // A permission the browser refused the page: its one sentence, whatever the tense.
     if let Some(stopped) = permission_stopped(&did.tool, &did.site) {
         return stopped;
+    }
+    // Always refused, so its one sentence is what it came to, whatever the tense (KT4).
+    if did.tool == super::keep::GIVE_TO_USER {
+        return super::keep::ONLY_THE_USER.into();
+    }
+    // A keep the core refused (#4465): what the user tried, by its own menu item's name (KT1).
+    if did.tool == super::keep::KEPT && tense == Tense::Failed {
+        return super::keep::KEEP_AS_MY_TAB.into();
     }
     let site = |none: &str| match did.site.is_empty() {
         true => none.to_string(),
@@ -1537,7 +1564,7 @@ pub fn step_glyph(tool: &str) -> &'static str {
         "pin_tab" | "unpin_tab" => "icons/pin.svg",
         "ask" => "icons/circle-question-mark.svg",
         "upload" => "icons/file.svg",
-        // Three dots, as the log draws a thought (spec-thread-stage.md).
+        // Three dots, as the log draws a thought (docs/ux-spec.md › Spaces › Threads).
         "thought" => "icons/ellipsis.svg",
         SEARCHED | PROGRAM_SEARCHED => "icons/search.svg",
         _ => "icons/globe.svg",
@@ -1579,7 +1606,7 @@ const JUDGED_FIRST: [&str; 6] = [
 ];
 
 /// Whether a step's line is the product's account alone, whatever the assistant sent for it: the
-/// one list (window-and-threads.md, Whose words, limit b, as TS3 has it). That's a step that
+/// one list, so a line can't promise what the account won't. That's a step that
 /// changes something beyond its page (an order or a payment, a message sent, a request that may
 /// change something, a file saved, a sign-in, a bank's site, a tab closed or thrown away, a fenced
 /// site), one a page permission stopped, one that was `refused`, and one that waits on the user
@@ -1791,7 +1818,10 @@ pub fn describe(action: &str) -> &'static str {
         "passkey" => "Handed you a tab for your passkey",
         "ask_for_tab" => "Asked for a tab back",
         "kept" => "You kept the tab",
+        // Always refused, so what it did is that it couldn't (KT4).
+        super::keep::GIVE_TO_USER => super::keep::ONLY_THE_USER,
         MOVED_ON => "Took the tab back when the page moved on",
+        TYPED => "Waited while you typed",
         "run_steps" => "Ran steps",
         "wait" => "Waited for the page",
         "check" => "Looked for text on the page",

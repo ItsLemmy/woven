@@ -56,12 +56,12 @@ fn a_held_tab_in_no_space_closed(cx: &mut TestAppContext) {
     assert_eq!(log(&agents, "claude-code", cx)[0].0, "closed");
 }
 
-/// A tab the user took over and moved to their own Space is theirs: the agent's ask for it is
-/// answered, the bar stops listing it, and the log says it moved.
+/// A tab the user kept after a handoff and moved to their own Space is theirs: the agent's ask
+/// for it is answered, the bar stops listing it, and the log says it moved.
 #[gpui::test]
-fn a_taken_tab_moved_to_the_users_space_answers_the_agents_ask(cx: &mut TestAppContext) {
+fn a_kept_tab_moved_to_the_users_space_answers_the_agents_ask(cx: &mut TestAppContext) {
     let (agents, browser, _) = connected(cx);
-    agents.update(cx, |agents, cx| agents.take_over("claude-code", 20, cx));
+    put_off(&agents, "claude-code", 20, cx);
     let reason = json!({ "tab": 20, "reason": "To finish the order" });
     let asked = call(&agents, "claude-code", "ask_for_tab", reason, cx);
     assert!(
@@ -102,7 +102,7 @@ fn another_spaces_change_leaves_a_hold(cx: &mut TestAppContext) {
 }
 
 /// The agent's client going lets go of its handoff's call, and takes the card away, but the tab
-/// stays the user's until they hand it back.
+/// stays the user's.
 #[gpui::test]
 fn an_agent_gone_during_a_handoff_leaves_the_tab_the_users(cx: &mut TestAppContext) {
     let (agents, browser, handed) = handed_off(cx);
@@ -114,10 +114,6 @@ fn an_agent_gone_during_a_handoff_leaves_the_tab_the_users(cx: &mut TestAppConte
     );
     assert!(browser.held.borrow().contains(&20));
     assert_eq!(held_tabs(&agents, cx), [20]);
-
-    agents.update(cx, |agents, cx| agents.hand_back(20, cx));
-    assert!(browser.held.borrow().is_empty());
-    assert!(held_tabs(&agents, cx).is_empty());
 }
 
 /// The page the core read on held tab 20, with the steps of the user's it has.
@@ -182,15 +178,79 @@ fn a_captcha_keeps_a_handoff(cx: &mut TestAppContext) {
     assert_eq!(held_tabs(&agents, cx), [20]);
 }
 
-/// A tab the user took over stays theirs however its page moves on: only the agent's own
-/// hand-off ends by itself.
+/// A tab the user kept after a handoff stays theirs however its page moves on: only the agent's
+/// own hand-off ends by itself.
 #[gpui::test]
-fn a_taken_tab_stays_the_users_as_its_page_moves_on(cx: &mut TestAppContext) {
+fn a_kept_tab_stays_the_users_as_its_page_moves_on(cx: &mut TestAppContext) {
     let (agents, browser, _) = connected(cx);
-    agents.update(cx, |agents, cx| agents.take_over("claude-code", 20, cx));
+    put_off(&agents, "claude-code", 20, cx);
     let entries = log(&agents, "claude-code", cx).len();
     read(&agents, HeldPage::default(), cx);
     assert!(browser.held.borrow().contains(&20));
     assert_eq!(held_tabs(&agents, cx), [20]);
     assert_eq!(log(&agents, "claude-code", cx).len(), entries);
+}
+
+/// What the core read of held `tab`'s page, given to the app's Agents as the host's held_page
+/// callback gives it (agent_events.rs), with nothing of a view's between.
+pub(super) fn core_read(
+    agents: &Entity<Agents>,
+    tab: u64,
+    page: HeldPage,
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        cx.set_global(GlobalAgents(agents.clone()));
+        crate::agents::held_page(tab, page, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// An outside app's sign-in, handed to the user, ends as they sign in (#4520): the sign-in's page
+/// and its code's keep the app's call waiting, and the page they go on to, with neither, answers it
+/// as Hand Back would, hands the tab back and logs that the page moved on.
+#[gpui::test]
+fn an_outside_apps_hand_off_ends_as_the_user_signs_in(cx: &mut TestAppContext) {
+    let (agents, browser, handed) = handed_off(cx);
+    let password = HeldPage {
+        document: 2,
+        password: true,
+        ..HeldPage::default()
+    };
+    core_read(&agents, 20, password, cx);
+    // The code's step comes on the same page, as a later form turns it true.
+    let code = HeldPage {
+        one_time_code: true,
+        ..password
+    };
+    core_read(&agents, 20, code, cx);
+    assert!(handed.try_recv().is_err(), "the sign-in's steps ended it");
+    assert!(browser.held.borrow().contains(&20));
+    assert_eq!(held_tabs(&agents, cx), [20]);
+    let moved_on = |agents: &Entity<Agents>, cx: &mut TestAppContext| {
+        (log(agents, "claude-code", cx).iter())
+            .any(|(action, ..)| action == crate::agents::tools::MOVED_ON)
+    };
+    assert!(
+        !moved_on(&agents, cx),
+        "the log says the sign-in's page moved on"
+    );
+
+    let signed_in = HeldPage {
+        document: 3,
+        ..HeldPage::default()
+    };
+    core_read(&agents, 20, signed_in, cx);
+    let answer = handed.try_recv().expect("the app's call still waits");
+    assert!(!answer.error);
+    assert_eq!(
+        answer.text,
+        "The user handed tab 20 back. Take a snapshot to see where it is now."
+    );
+    assert!(browser.held.borrow().is_empty(), "the core still holds it");
+    assert!(held_tabs(&agents, cx).is_empty(), "the bar still lists it");
+    assert_eq!(
+        log(&agents, "claude-code", cx)[0].0,
+        crate::agents::tools::MOVED_ON
+    );
 }

@@ -298,12 +298,14 @@ struct Browser {
 
   // A Little ilo window's, and whether it grows in as it first comes on screen
   // (host_set_window_little). Its opening, held small until its UI draws and then growing, the
-  // transform it grows from, and the opacity and shadow its window gets back after.
+  // transform it grows from, whether it fades in at its frame instead, under Reduce Motion, and
+  // the opacity and shadow its window gets back after.
   bool little = false;
   bool grows = false;
   enum class Opening { kNone, kHeld, kGrowing };
   Opening opening = Opening::kNone;
   CATransform3D opening_small = CATransform3DIdentity;
+  bool opening_fades = false;
   BOOL opening_opaque = YES;
   BOOL opening_shadow = YES;
 
@@ -377,6 +379,7 @@ constexpr double kOverlayShrunk = 0.05;
 constexpr double kOverlayShrink = 0.11;
 // Little ilo grows in as Little Arc does, from a small rectangle to its frame in 6 to 7 frames,
 // easing out, never faded (Arc 1.168 at 60 fps, from an outside reverse-engineering, #1407).
+// Under Reduce Motion it fades in at its frame over the same time instead.
 constexpr double kLittleGrow = 0.12;
 constexpr NSSize kLittleGrowFrom = {40, 28};
 // It's held small until its UI draws on screen, which takes a few frames; should that never come,
@@ -429,11 +432,13 @@ struct Overlay {
   // From host_set_overlay_shrink: whether it shrinks back there as it hides.
   bool shrinks = false;
   // From host_set_overlay_motion: the size it grows from, over how long, how long its fade in
-  // takes, and how long it fades out as it hides, or 0 for a popover's shrink.
+  // takes, and how long it fades out as it hides, or 0 for a popover's shrink, and the curve all
+  // of that runs on, or nil for a popover's.
   double grow_from = kOverlayShrunk;
   double grow_time = kOverlayGrow;
   double grow_fade = kOverlayGrowFade;
   double fade_out = 0;
+  CAMediaTimingFunction* curve = nil;
   // From the driver's makekey: its window is made key at its next hide, as its fade out starts.
   bool key_at_hide = false;
   // Shown over a browser window under first run's card, or held behind it, and waiting there
@@ -1942,6 +1947,10 @@ void host_set_window_little(void* ui_view, bool grows) {
   }
 }
 
+// From host_set_overlays_still: Reduce Motion, under which an overlay's growth is a fade alone, and
+// Little ilo's too.
+static bool g_overlays_still = false;
+
 // Whether the user's last press in the app was a key's rather than a click's. A key from a page
 // reaches the app only once the page has passed on it, after other events, so the event at hand
 // can't say.
@@ -1998,13 +2007,18 @@ static void HoldLittleWindow(Browser* browser, NSWindow* window) {
   const double dy = NSMinY(small) - scale_y * NSMinY(rest) - layer.position.y * (1 - scale_y);
   browser->opening_small =
       CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0), scale_x, scale_y, 1);
+  browser->opening_fades = g_overlays_still;
   browser->opening_opaque = window.opaque;
   browser->opening_shadow = window.hasShadow;
   browser->opening = Browser::Opening::kHeld;
   window.opaque = NO;
   window.hasShadow = NO;
-  CABasicAnimation* hold = [CABasicAnimation animationWithKeyPath:@"transform"];
-  hold.fromValue = [NSValue valueWithCATransform3D:browser->opening_small];
+  // Under Reduce Motion it's held unseen at its frame, to fade in there.
+  CABasicAnimation* hold = [CABasicAnimation
+      animationWithKeyPath:browser->opening_fades ? @"opacity" : @"transform"];
+  hold.fromValue = browser->opening_fades
+                       ? @0
+                       : [NSValue valueWithCATransform3D:browser->opening_small];
   hold.toValue = hold.fromValue;
   hold.duration = kLittleHold;
   void* ui_view = (__bridge void*)browser->ui_view;
@@ -2024,9 +2038,11 @@ void host_grow_little_window(void* ui_view) {
     return;
   }
   browser->opening = Browser::Opening::kGrowing;
-  CABasicAnimation* grow = [CABasicAnimation animationWithKeyPath:@"transform"];
-  grow.fromValue = [NSValue valueWithCATransform3D:browser->opening_small];
-  grow.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  const bool fades = browser->opening_fades;
+  CABasicAnimation* grow =
+      [CABasicAnimation animationWithKeyPath:fades ? @"opacity" : @"transform"];
+  grow.fromValue = fades ? @0 : [NSValue valueWithCATransform3D:browser->opening_small];
+  grow.toValue = fades ? @1 : [NSValue valueWithCATransform3D:CATransform3DIdentity];
   grow.duration = kLittleGrow;
   grow.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
   [CATransaction begin];
@@ -2900,14 +2916,14 @@ static NSMenu* DockMenu(id delegate, SEL selector, NSApplication* app) {
   // With Little ilo off (-1), none of its items.
   const int little = g_dock_little();
   if (little >= 0) {
-    add(@"New Little ilo Window", 0);
+    add(@"New Little Window", 0);
   }
   switch (little) {
     case 1:
-      add(@"Hide All Little ilo Windows", 2);
+      add(@"Hide All Little Windows", 2);
       break;
     case 2:
-      add(@"Show All Little ilo Windows", 1);
+      add(@"Show All Little Windows", 1);
       break;
   }
   return menu;
@@ -2951,7 +2967,7 @@ NSStatusBarButton* HostLittleStatusButton() {
   return g_little_status_item.button;
 }
 
-// The Dock's menu has the Mac's New Little ilo Window (host_add_dock_items).
+// The Dock's menu has the Mac's New Little Window (host_add_dock_items).
 void host_set_little_task(const char* title, const char* arguments) {}
 
 void host_set_little_status_item(void (*clicked)(void)) {
@@ -2973,13 +2989,13 @@ void host_set_little_status_item(void (*clicked)(void)) {
       [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
   // A symbol is a template image, so the menu bar tints it as it does its own.
   NSImage* image = [NSImage imageWithSystemSymbolName:@"macwindow.badge.plus"
-                             accessibilityDescription:@"New Little ilo Window"];
+                             accessibilityDescription:@"New Little Window"];
   if (image) {
     item.button.image = image;
   } else {
     item.button.title = @"ilo";
   }
-  item.button.toolTip = @"New Little ilo Window";
+  item.button.toolTip = @"New Little Window";
   item.button.target = g_little_status_target;
   item.button.action = @selector(clicked:);
   g_little_status_item = item;
@@ -3127,6 +3143,17 @@ void host_watch_active(void (*became_active)(void)) {
                                               usingBlock:^(NSNotification*) {
                                                 became_active();
                                               }];
+}
+
+bool host_caret_blink(double* on, double* off) {
+  // AppKit's text views read these defaults, which have no API of their own; unset, they're 0.
+  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+  double period = [defaults doubleForKey:@"NSTextInsertionPointBlinkPeriod"];
+  double shown = [defaults doubleForKey:@"NSTextInsertionPointBlinkPeriodOn"];
+  double hidden = [defaults doubleForKey:@"NSTextInsertionPointBlinkPeriodOff"];
+  *on = shown > 0 ? shown : period;
+  *off = hidden > 0 ? hidden : period;
+  return *on > 0 && *off > 0;
 }
 
 bool host_reduce_motion(void) {
@@ -3433,9 +3460,6 @@ void host_set_overlay_radius(int index, double radius) {
   [overlay->shadow setFrame:NSZeroRect display:NO];
 }
 
-// From host_set_overlays_still: Reduce Motion, under which an overlay's growth is a fade alone.
-static bool g_overlays_still = false;
-
 void host_set_overlays_still(bool still) {
   g_overlays_still = still;
 }
@@ -3486,7 +3510,8 @@ static void GrowOverlay(Overlay& overlay) {
     grow.fromValue = [NSValue valueWithCATransform3D:ShrunkOverlay(overlay, view, inset)];
     grow.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
     grow.duration = overlay.grow_time;
-    grow.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.15:0.75:0.35:1];
+    grow.timingFunction =
+        overlay.curve ?: [CAMediaTimingFunction functionWithControlPoints:0.15:0.75:0.35:1];
     [view.layer addAnimation:grow forKey:@"grow"];
   };
   grow(container, 0);
@@ -3495,11 +3520,16 @@ static void GrowOverlay(Overlay& overlay) {
   fade.fromValue = @0;
   fade.toValue = @1;
   fade.duration = overlay.grow_fade;
+  fade.timingFunction = overlay.curve;
   [layer addAnimation:fade forKey:@"fade"];
   overlay.shadow.alphaValue = 0;
+  CAMediaTimingFunction* curve = overlay.curve;
   [NSAnimationContext
       runAnimationGroup:^(NSAnimationContext* context) {
         context.duration = overlay.grow_time;
+        if (curve) {
+          context.timingFunction = curve;
+        }
         overlay.shadow.animator.alphaValue = 1;
       }
       completionHandler:nil];
@@ -3528,7 +3558,7 @@ static void ShrinkOverlay(Overlay& overlay, NSWindow* parent) {
     TakeOffShadow(*shrinking);
   }];
   CAMediaTimingFunction* timing =
-      [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+      overlay.curve ?: [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
   const double seconds = overlay.fade_out > 0 ? overlay.fade_out : kOverlayShrink;
   CABasicAnimation* shrink = [CABasicAnimation animationWithKeyPath:@"sublayerTransform"];
   shrink.toValue =
@@ -3555,6 +3585,7 @@ static void ShrinkOverlay(Overlay& overlay, NSWindow* parent) {
   [NSAnimationContext
       runAnimationGroup:^(NSAnimationContext* context) {
         context.duration = seconds;
+        context.timingFunction = timing;
         overlay.shadow.animator.alphaValue = 0;
       }
       completionHandler:nil];
@@ -3566,12 +3597,20 @@ void host_set_overlay_shrink(int index) {
   }
 }
 
-void host_set_overlay_motion(int index, double from, double seconds, double out) {
+void host_set_overlay_motion(int index,
+                             double from,
+                             double seconds,
+                             double out,
+                             double x1,
+                             double y1,
+                             double x2,
+                             double y2) {
   if (Overlay* overlay = OverlayAt(index)) {
     overlay->grow_from = from;
     overlay->grow_time = seconds;
     overlay->grow_fade = seconds;
     overlay->fade_out = out;
+    overlay->curve = [CAMediaTimingFunction functionWithControlPoints:x1:y1:x2:y2];
   }
 }
 

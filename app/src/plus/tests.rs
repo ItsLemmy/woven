@@ -104,3 +104,142 @@ fn a_plus_menu_closed_without_a_pick_runs_nothing(cx: &mut TestAppContext) {
     cx.update(|window, cx| chosen(Closed::Otherwise, window, cx));
     assert!(picked.borrow().is_empty(), "a row ran without a pick");
 }
+
+/// A tab of the Space's, titled `title`, at `url`.
+fn tab(title: &str, url: &str) -> crate::shell::BarTab {
+    crate::shell::BarTab {
+        tab: 1,
+        title: title.to_string().into(),
+        url: url.to_string().into(),
+        favicon: None,
+        renamed: false,
+        switched: 0.,
+    }
+}
+
+/// The add menu's rows over `tabs`, files to add, `searched` as an @'s, each pick of a tab
+/// recorded in `picked`.
+fn add_rows(
+    tabs: Vec<crate::shell::BarTab>,
+    searched: bool,
+    picked: Rc<RefCell<Vec<String>>>,
+) -> Vec<MenuEntry> {
+    let tabs = super::Tabs {
+        tabs,
+        picked: Rc::new(move |tab, _| picked.borrow_mut().push(tab.url.to_string())),
+    };
+    let added: super::Added = Rc::new(|_, _| {});
+    (super::rows(Some(tabs), Some(added), searched).into_iter())
+        .map(|row| row.entry)
+        .collect()
+}
+
+/// What the menu shows of `entries` with `typed` in its search, by title.
+fn searched(entries: &[MenuEntry], typed: &str) -> Vec<String> {
+    let left = crate::menu::narrowed(entries, typed);
+    (crate::menu::searched_for(crate::menu::kept_entries(entries, &left), typed).iter())
+        .map(|entry| entry.title.to_string())
+        .collect()
+}
+
+fn seats_and_hotel() -> Vec<crate::shell::BarTab> {
+    vec![
+        tab("Seats", "https://www.airline.test/seats"),
+        tab("Lisbon stay", "https://hotel.test/lisbon"),
+        // Only a web page goes to a thread.
+        tab("Settings", "chrome://settings/"),
+    ]
+}
+
+/// The plus's menu and an @'s are one: the Space's web pages, each its title with its site after
+/// it, said as a tab (AT2), then File… and Folder… (AT3). The @'s opens on its search (AT1).
+#[gpui::test]
+fn the_add_menu_lists_the_spaces_pages_then_file_and_folder(_: &mut TestAppContext) {
+    let plus = add_rows(seats_and_hotel(), false, Rc::default());
+    let titles: Vec<&str> = plus.iter().map(|entry| entry.title.as_ref()).collect();
+    assert_eq!(
+        titles,
+        ["Seats", "Lisbon stay", "", "File\u{2026}", "Folder\u{2026}"]
+    );
+    let seats = &plus[0];
+    assert!(seats.page && seats.enabled);
+    assert_eq!(seats.detail.as_deref(), Some("airline.test"));
+    assert_eq!(seats.spoken.as_deref(), Some("Seats, airline.test, tab"));
+    let at = add_rows(seats_and_hotel(), true, Rc::default());
+    assert!(at[0].field && at[0].title == super::ADD_TO_THREAD);
+    assert_eq!(
+        searched(&at, ""),
+        [
+            "Add to thread",
+            "Seats",
+            "Lisbon stay",
+            "",
+            "File\u{2026}",
+            "Folder\u{2026}"
+        ]
+    );
+}
+
+/// What follows the @ narrows the tabs by title and by site, File… and Folder… staying; with no
+/// tab left, AT4 says what was typed found none.
+#[gpui::test]
+fn an_at_narrows_the_tabs_by_title_and_site_and_says_when_none_match(_: &mut TestAppContext) {
+    let at = add_rows(seats_and_hotel(), true, Rc::default());
+    let (file, folder) = ("File\u{2026}", "Folder\u{2026}");
+    assert_eq!(
+        searched(&at, "sea"),
+        ["Add to thread", "Seats", "", file, folder]
+    );
+    assert_eq!(
+        searched(&at, "hotel.test"),
+        ["Add to thread", "Lisbon stay", "", file, folder]
+    );
+    assert_eq!(
+        searched(&at, "AIRLINE"),
+        ["Add to thread", "Seats", "", file, folder]
+    );
+    assert_eq!(
+        searched(&at, "porto"),
+        [
+            "Add to thread",
+            "No tabs match \u{201c}porto\u{201d}",
+            "",
+            file,
+            folder
+        ]
+    );
+}
+
+/// With no web page open, AT5 says so, whatever's typed, and File… and Folder… still add.
+#[gpui::test]
+fn with_no_tab_open_the_menu_says_so(_: &mut TestAppContext) {
+    let tabs = vec![tab("Settings", "chrome://settings/")];
+    let at = add_rows(tabs, true, Rc::default());
+    let (file, folder) = ("File\u{2026}", "Folder\u{2026}");
+    let none = ["Add to thread", "No open tabs", "", file, folder];
+    assert_eq!(searched(&at, ""), none);
+    assert_eq!(searched(&at, "seats"), none);
+    let plus = add_rows(Vec::new(), false, Rc::default());
+    assert!(!plus[0].enabled && plus[0].title == super::NO_OPEN_TABS);
+    // With no tab and nothing else to add, there's no menu, as the plus with no row.
+    let tabs = super::Tabs {
+        tabs: Vec::new(),
+        picked: Rc::new(|_, _| {}),
+    };
+    assert!(super::rows(Some(tabs), None, true).is_empty());
+}
+
+/// An @ typed at the start, or after a space or a line, opens the menu; one inside a word, as an
+/// address's, or pasted with more, doesn't.
+#[gpui::test]
+fn only_an_at_typed_alone_opens_the_menu(_: &mut TestAppContext) {
+    use super::at_typed;
+    assert_eq!(at_typed("", "@", 1), Some(0));
+    assert_eq!(at_typed("pack ", "pack @", 6), Some(5));
+    assert_eq!(at_typed("pack\n", "pack\n@", 6), Some(5));
+    assert_eq!(at_typed("pack trip", "pack @trip", 6), Some(5));
+    assert_eq!(at_typed("me", "me@", 3), None);
+    assert_eq!(at_typed("", "@a", 2), None);
+    assert_eq!(at_typed("pack @", "pack @", 6), None);
+    assert_eq!(at_typed("pack", "pack ", 5), None);
+}

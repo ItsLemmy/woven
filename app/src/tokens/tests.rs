@@ -130,7 +130,7 @@ const NOT_ONE_OF_FOUR: &[&str] = &[
     // A drawing of the window, its corners and its page card's at the drawing's scale (#2407).
     "settings.side-radius",
     "settings.side-page-radius",
-    // Settings in the owner's drawing (spec-settings.md): its pages' rows at 8, the page's plane
+    // Settings in the owner's drawing (docs/ux-spec.md › Settings): its pages' rows at 8, the page's plane
     // at 10 inside the window's 12, and the search field's ⌘F chip at 5.
     "settings.form.row-radius",
     "settings.form.panel-radius",
@@ -148,7 +148,7 @@ const NOT_ONE_OF_FOUR: &[&str] = &[
     "transparency.menu-row-radius",
     // A card's recent rows, inside its picture's box (#3074).
     "hover-card.recent-row-radius",
-    // A thread's stage, at the drawing's values (spec-thread-stage.md): the rail's tiles, and the
+    // A thread's stage, at the drawing's values (docs/ux-spec.md › Spaces › Threads): the rail's tiles, and the
     // user's message, rounder than a row as the drawing's bubble is.
     "shell.task.tile-radius",
     "shell.conversation.radius",

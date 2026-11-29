@@ -300,10 +300,6 @@ impl Browser for Core {
         call(|| unsafe { bc::bc_agent_hand_off(agent.as_ptr(), tab) })
     }
 
-    fn take_back(&self, tab: u64, _: &mut App) {
-        unsafe { bc::bc_tab_take_back(tab) };
-    }
-
     fn hand_back(&self, tab: u64) -> bool {
         unsafe { bc::bc_tab_hand_back(tab) }
     }
@@ -400,6 +396,10 @@ impl Browser for Core {
 
     fn move_tab(&self, tab: u64, space: u64, _: &mut App) {
         unsafe { bc::bc_tab_move_to_space(tab, space) }
+    }
+
+    fn give_tab(&self, tab: u64, space: u64, _: &mut App) -> bool {
+        unsafe { bc::bc_tab_give_to_agent(tab, space) }
     }
 
     fn user_space(&self, like: u64) -> u64 {
