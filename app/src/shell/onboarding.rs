@@ -169,13 +169,14 @@ impl Step {
 
     /// The split steps: controls in a column at the left, the picture's plane at the right. Only a
     /// step whose picture is in, so no blank plane is ever shown: v9 splits Assistant and Space,
-    /// and until Assistant's picture lands its own column is centred as Bring your stuff's is.
-    fn split(self) -> bool {
+    /// and until Assistant's picture lands its own column is centred as Bring your stuff's is. The
+    /// move's Welcome has the user's own sidebar (#4510).
+    pub(super) fn split(self) -> bool {
         Self::PICTURED.contains(&self)
     }
 
     /// The steps whose picture is in.
-    const PICTURED: &[Step] = &[Step::Space];
+    const PICTURED: &[Step] = &[Step::Space, Step::Moved];
 }
 
 /// The switches' rows on the card. On is the text's ink with a knob of the card's, as Settings'
@@ -1620,8 +1621,15 @@ impl Shell {
             !still && onboarding.secs_since(onboarding.progress.2) < t::PROGRESS_MOTION;
         let ending = onboarding.ending.map(|at| onboarding.secs_since(at));
         let bringing = onboarding.bring.moving || onboarding.ways.moving;
-        onboarding.drawing =
-            !came || entry.is_some() || ending.is_some() || sliding || progressing || bringing;
+        // The move's Welcome plays its picture on frames while it's on screen, and only then.
+        let picturing = step == Step::Moved && !still && window.is_visible();
+        onboarding.drawing = !came
+            || entry.is_some()
+            || ending.is_some()
+            || sliding
+            || progressing
+            || bringing
+            || picturing;
         // The new tab's bar, opened at the press under a grown card, draws its first frame in a
         // block the Mac's host queues on the main thread behind the card's next frames, which then
         // keep it waiting (#4490). So one frame of the content's fade, never the exit's last,
@@ -1753,7 +1761,7 @@ impl Shell {
                 .when(exiting.is_none(), |card| {
                     card.on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
                 })
-                .child(card::plate(plate, fill, inks.rim()))
+                .child(card::plate(plate, fill, inks.rim()).children(self.place(step, "card")))
                 .child(match exit.as_ref().map(|exit| exit.offset) {
                     // Centred in the window as the card is, however the host has grown it.
                     Some((left, top)) => card::at(left, top)
@@ -1845,15 +1853,28 @@ impl Shell {
                     true => (div().into_any_element(), Some(controls)),
                     false => (controls, None),
                 };
+                // The move's Welcome says its words in its column, over its chips.
+                let controls = match step {
+                    Step::Moved => self.moved_column(said.clone(), inks, cx),
+                    _ => controls,
+                };
                 let span = card::foot_span(step);
                 let back = back.filter(|_| !first).map(|back| back.into_any_element());
                 let mut trail_parts = Vec::new();
                 trail_parts.extend(skip);
                 trail_parts.extend(trail);
-                // Your first Space's editor starts under its heading, as the mock's does.
+                // Your first Space's editor starts under its heading, as the mock's does. The move's
+                // Welcome has its heading in its column, centred down the plane beside it.
+                let [_, plane_top, _, plane_height] = t::PLANE;
                 let top = match step {
                     Step::Space => t::SPACE_EDITOR[0],
+                    Step::Moved => plane_top,
                     _ => t::BODY_TOP,
+                };
+                let [foot_top, _] = t::FOOT;
+                let height = match step {
+                    Step::Moved => plane_height,
+                    _ => foot_top - top - t::FOOT_GAP,
                 };
                 let column = match step.split() {
                     true => span.1 - span.0,
@@ -1863,27 +1884,29 @@ impl Shell {
                     true => card::at(span.0, top).w(px(column)),
                     false => card::at((t::WIDTH - column) / 2., top).w(px(column)),
                 };
-                let [foot_top, _] = t::FOOT;
+                let picture = match step {
+                    Step::Space => self.space_picture(cx),
+                    Step::Moved => self.moved_picture(cx),
+                    _ => None,
+                };
                 div()
                     .size_full()
                     .children(step.split().then(|| {
                         // The plane is placed absolutely, out of the flow, so the heading after it
                         // keeps its place at the card's top.
                         card::plane(inks)
-                            .children(
-                                (step == Step::Space)
-                                    .then(|| self.space_picture(cx))
-                                    .flatten(),
-                            )
+                            .children(picture)
                             .children(self.place(step, "plane"))
                     }))
+                    .when(step != Step::Moved, |content| {
+                        content.child(
+                            card::heading((title, line), !step.split(), inks, cx)
+                                .size_full()
+                                .children(self.place(step, "heading")),
+                        )
+                    })
                     .child(
-                        card::heading((title, line), !step.split(), inks, cx)
-                            .size_full()
-                            .children(self.place(step, "heading")),
-                    )
-                    .child(
-                        body.h(px(foot_top - top - t::FOOT_GAP))
+                        body.h(px(height))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .flex()
                             .flex_col()
@@ -1893,7 +1916,15 @@ impl Shell {
                             .child(controls),
                     )
                     .children(over)
-                    .child(card::foot(span, back, Some(progress), trail_parts, inks))
+                    .child(card::foot(
+                        span,
+                        back,
+                        Some(progress),
+                        self.place(step, "progress")
+                            .map(IntoElement::into_any_element),
+                        trail_parts,
+                        inks,
+                    ))
             }
         };
         // A screen reader reads the step as a dialog called by its title, with its line.
@@ -1947,7 +1978,6 @@ impl Shell {
             Step::Favorites => self.bring_tiles(bring, inks, cx),
             Step::Space => self.space_controls(inks).into_any_element(),
             Step::OtherApps => self.other_apps_ways(ways, inks, cx),
-            Step::Moved => self.moved_chips(inks, cx),
             Step::Reconnect => self.reconnect_rows(inks, cx),
             _ => div().into_any_element(),
         };
@@ -2041,9 +2071,10 @@ impl Shell {
             .map(|onboarding| which(onboarding).clone())
     }
 
-    /// The foot's Back.
+    /// The foot's Back: a quiet plate as tall as the button across from it, so the foot's two ends
+    /// sit the card's padding in from its edges and read alike (#4510).
     fn back(&self, step: Step, inks: Inks, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        card::bare("onboarding-back", "Back".into(), inks)
+        card::quiet("onboarding-back", "Back".into(), inks)
             .when(self.a11y, |control| named_button(control, "Back"))
             .when_some(self.step_stop(step, |o| &o.back_stop), |control, stop| {
                 control.track_focus(&stop).focus_from_keys_only()

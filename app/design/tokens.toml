@@ -2583,8 +2583,9 @@ plane-fill = 0x1d1d21
 plane-alpha = 0.66
 light-plane-fill = 0xfbf8f1
 light-plane-alpha = 0.72
-# The foot: its top and height, its span's side inset on a centred step, the Space step's span,
-# and the gap between its right-hand buttons.
+# The foot: its top and height; the card's padding, which its span keeps from each side of a
+# centred step, so Back's plate and the right-hand button sit the same inset from their edges;
+# the Space step's span, and the gap between its right-hand buttons.
 foot = [432.0, 32.0]
 foot-side = 30.0
 space-foot = 300.0
@@ -2686,6 +2687,24 @@ space-light-colors = [0xffffff, 0xf2c14e, 0x2f8f7a]
 # favourites', the pinned row's, then Today's three.
 space-icon = [4.0, 10.0]
 space-icons = [0x3f6fd8, 0xd0533b, 0x3a8f5b, 0x2a7fb0, 0xb7762a, 0x7a4bd6]
+# The move's Welcome (#4510): its words and chips centred down the column, and in the plane, on
+# its own ground, the user's sidebar drawn by the sidebar's parts, a window `space-piece`'s first
+# in: their first Space with pinned tabs, its pinned tabs and Today tabs, at most
+# `moved-rows`' first and second of each, and each further Space a window of its own colour
+# behind it, `moved-sheets`' second further up and left, at most its first in all.
+moved-sheets = [3.0, 8.0]
+moved-rows = [4.0, 4.0]
+# The Spaces, back to front, then the pinned tabs and Today's, arrive one after another: each over
+# `moved-arrive`'s first, rising its third into place as it fades in, its second after the one
+# before, on `moved-ease`, the large surfaces' curve (rework/motion-family-4413's [motion] large,
+# #4413). A chip comes up from `bring-off` as its part's first arrives, the rest with the knot.
+moved-arrive = [0.275, 0.07, 8.0]
+moved-ease = [0.42, 0.0, 0.58, 1.0]
+# Then the knot, this size in the page's middle, ties them off over `moved-loop`'s first on DRAW;
+# the picture holds its second, fades over its third, and plays again. With Reduce Motion it's the
+# finished sidebar, still.
+moved-knot = 44.0
+moved-loop = [0.9, 1.8, 0.2]
 # Bring your stuff (v9 §5). The browsers found: their icons' top, size and cell width, the names'
 # size, line and gap under the icon, and how many show before More….
 bring-row = [102.0, 44.0, 72.0]
