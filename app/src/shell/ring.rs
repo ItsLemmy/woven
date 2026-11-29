@@ -1,4 +1,4 @@
-//! The ring a thread's running work wears, wherever it shows (spec-thread-stage.md): a track round
+//! The ring a thread's running work wears, wherever it shows (docs/ux-spec.md › Spaces › Threads): a track round
 //! a quarter arc that turns on the shell's breath, so it draws only while something works and an
 //! idle window draws nothing. With motion reduced the arc holds still, at the top.
 use std::f32::consts::TAU;

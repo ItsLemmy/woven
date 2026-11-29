@@ -450,7 +450,7 @@ pub(super) fn lines(task: &Task, lines: &mut Vec<Line>) {
             settled: over.settled || task.ended.is_some(),
         });
         let next = (lines.iter().enumerate())
-            .filter(|(_, line)| matches!(line, Line::You(_)))
+            .filter(|(_, line)| matches!(line, Line::You(..)))
             .nth(over.turn)
             .map(|(at, _)| at);
         lines.insert(next.unwrap_or(lines.len()), line);

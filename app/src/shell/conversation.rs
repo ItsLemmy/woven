@@ -35,7 +35,7 @@ use super::{
     task_cards::PageWord,
 };
 use crate::agents::Status;
-use crate::agents::files::words as files_words;
+use crate::agents::files::{self, Picked, words as files_words};
 use crate::agents::kept::cards::Plate;
 use crate::agents::page::clip;
 use crate::agents::task::ilo::{self, IloButton, IloKind, IloLine};
@@ -49,7 +49,7 @@ use crate::model_menu::ModelPick;
 use crate::motion::LOOP_PERIOD;
 use crate::palette::{Ground, STATE_HOVERED, STATE_PRESSED, Tone};
 use crate::selectable::Selection;
-use crate::text_input::TextInput;
+use crate::text_input::{Kept, TextInput};
 use crate::tokens::command_bar::CHIP as BAR_CHIP;
 use crate::tokens::command_bar::CHOICES_MENU_DROP;
 use crate::tokens::mark::INK as MARK_INK;
@@ -227,6 +227,14 @@ pub(super) struct Talk {
 }
 
 /// The view the page area draws.
+/// What a thread's reply field held as another thread came: its words and what was pasted
+/// beside them, in the shell's memory alone until it shows again or goes.
+#[derive(Default)]
+pub(crate) struct Draft {
+    typed: SharedString,
+    pastes: crate::pastes::Pastes,
+}
+
 pub struct TalkView {
     shell: WeakEntity<Shell>,
     agent: SharedString,
@@ -256,6 +264,9 @@ pub struct TalkView {
     round_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// When a press on Send last sent something, on the executor's clock.
     sent_by_press: Cell<Option<Instant>>,
+    /// Which of the thread's own messages ↑ last brought back into the field, oldest at 0
+    /// (`recall`), while the field still holds it unchanged.
+    recalled: Option<usize>,
     /// Its pages changed while one was watched over it, so they're pictured again once it shows.
     stale: bool,
     /// Whether its step under way shimmered as it last drew, which check.sh hears of.
@@ -322,8 +333,15 @@ pub struct TalkView {
     menu_open: Option<&'static str>,
     /// Where the folder's chip under the reply field was drawn.
     folder_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the files' chip under the reply field was drawn.
+    files_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// What the reply holds pasted beside its words (pastes.rs).
+    pastes: crate::pastes::Pastes,
     /// The plus before the level's chip, the add menu's (`crate::plus`).
     plus: crate::plus::Plus,
+    /// The reply's text as last seen, and what hears it change from the view's first frame: an @
+    /// typed there opens the add menu (`crate::plus::at_typed`).
+    reply_seen: (String, Option<gpui::Subscription>),
     /// Where the last frame drew Take Over on the lines: once, on the live line.
     take_over_drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// The page row's case as last logged, with the page it was for.
@@ -488,23 +506,30 @@ impl Shell {
             }
             old => {
                 if let Some(old) = old {
-                    // What's typed in it waits for it to show again.
+                    // What's typed in it, and pasted beside it, waits for it to show again.
                     let typed: SharedString =
                         old.view.read(cx).reply.read(cx).text().to_string().into();
-                    match typed.trim().is_empty() {
+                    let pastes = old
+                        .view
+                        .update(cx, |view, _| std::mem::take(&mut view.pastes));
+                    match typed.trim().is_empty() && pastes.is_empty() {
                         true => self.drafts.remove(&old.agent),
-                        false => self.drafts.insert(old.agent.clone(), typed),
+                        false => (self.drafts).insert(old.agent.clone(), Draft { typed, pastes }),
                     };
                     self.talk_let_go(&old.view, cx);
                 }
                 // The reply's placeholder follows the appearance, as the lines do (#1659).
                 let colors = Self::form_colors(cx);
-                let draft = self.drafts.remove(&agent).unwrap_or_default();
+                let Draft {
+                    typed: draft,
+                    pastes,
+                } = self.drafts.remove(&agent).unwrap_or_default();
                 let reply = cx.new(|cx| {
                     (TextInput::new(words::REPLY, cx).follows(colors))
                         .placeholder_after_caret()
                         .multi_line(crate::tokens::command_bar::COMPOSER_ROWS as usize)
                         .with_draft(draft)
+                        .keeps_pastes()
                 });
                 let shell = cx.weak_entity();
                 let ilo_stops = std::array::from_fn(|_| cx.focus_handle());
@@ -516,70 +541,77 @@ impl Shell {
                         shell.update(cx, |shell, cx| shell.take_keyboard(cx));
                     }
                 });
-                cx.new(|_| TalkView {
-                    shell,
-                    agent: agent.clone(),
-                    shown: None,
-                    reply,
-                    replies,
-                    pictures: Vec::new(),
-                    keeps_asked: Vec::new(),
-                    unpictured: Vec::new(),
-                    drawn: Rc::default(),
-                    drawn_logged: Rc::default(),
-                    said_logged: RefCell::default(),
-                    visited: HashSet::new(),
-                    stop_logged: Rc::default(),
-                    round_drawn: Rc::default(),
-                    sent_by_press: Cell::new(None),
-                    stale: false,
-                    shimmering: false,
-                    scroll: ScrollHandle::new(),
-                    rail_scroll: ScrollHandle::new(),
-                    viewport: Default::default(),
-                    opened: HashMap::new(),
-                    was_open: HashMap::new(),
-                    folding: HashMap::new(),
-                    heights: Rc::default(),
-                    made: Instant::now(),
-                    motion: Motion::default(),
-                    reply_drawn: Rc::default(),
-                    sign: Default::default(),
-                    sign_drawn: Rc::default(),
-                    composer_drawn: Rc::default(),
-                    from_drawn: Rc::default(),
-                    answers_drawn: Rc::default(),
-                    chip_drawn: Rc::default(),
-                    ilo_drawn: Rc::default(),
-                    ilo_hovered: Rc::default(),
-                    ilo_keys: None,
-                    ilo_stops,
-                    ilo_left: None,
-                    ilo_words_drawn: Rc::default(),
-                    ilo_links: Rc::default(),
-                    level_drawn: Rc::default(),
-                    model_drawn: Rc::default(),
-                    effort_drawn: Rc::default(),
-                    queued_drawn: Rc::default(),
-                    menu_open: None,
-                    folder_drawn: Rc::default(),
-                    plus: crate::plus::Plus::default(),
-                    take_over_drawn: Rc::default(),
-                    row_logged: Cell::default(),
-                    hand_back_drawn: Rc::default(),
-                    speaker_drawn: Rc::default(),
-                    landed: Rc::default(),
-                    drawn_at: Rc::default(),
-                    drawn_standing: Cell::default(),
-                    drawn_pages: Cell::default(),
-                    rail_slide: Cell::default(),
-                    a11y: false,
-                    spoken: None,
-                    answer_due: false,
-                    selection,
-                    parsed: RefCell::default(),
-                    parses: Cell::default(),
-                    plates_drawn: Rc::default(),
+                cx.new(|cx| {
+                    cx.subscribe(&reply, TalkView::kept).detach();
+                    TalkView {
+                        shell,
+                        agent: agent.clone(),
+                        shown: None,
+                        reply,
+                        replies,
+                        pictures: Vec::new(),
+                        keeps_asked: Vec::new(),
+                        unpictured: Vec::new(),
+                        drawn: Rc::default(),
+                        drawn_logged: Rc::default(),
+                        said_logged: RefCell::default(),
+                        visited: HashSet::new(),
+                        stop_logged: Rc::default(),
+                        round_drawn: Rc::default(),
+                        sent_by_press: Cell::new(None),
+                        recalled: None,
+                        stale: false,
+                        shimmering: false,
+                        scroll: ScrollHandle::new(),
+                        rail_scroll: ScrollHandle::new(),
+                        viewport: Default::default(),
+                        opened: HashMap::new(),
+                        was_open: HashMap::new(),
+                        folding: HashMap::new(),
+                        heights: Rc::default(),
+                        made: Instant::now(),
+                        motion: Motion::default(),
+                        reply_drawn: Rc::default(),
+                        sign: Default::default(),
+                        sign_drawn: Rc::default(),
+                        composer_drawn: Rc::default(),
+                        from_drawn: Rc::default(),
+                        answers_drawn: Rc::default(),
+                        chip_drawn: Rc::default(),
+                        ilo_drawn: Rc::default(),
+                        ilo_hovered: Rc::default(),
+                        ilo_keys: None,
+                        ilo_stops,
+                        ilo_left: None,
+                        ilo_words_drawn: Rc::default(),
+                        ilo_links: Rc::default(),
+                        level_drawn: Rc::default(),
+                        model_drawn: Rc::default(),
+                        effort_drawn: Rc::default(),
+                        queued_drawn: Rc::default(),
+                        menu_open: None,
+                        folder_drawn: Rc::default(),
+                        files_drawn: Rc::default(),
+                        pastes,
+                        plus: crate::plus::Plus::default(),
+                        reply_seen: (String::new(), None),
+                        take_over_drawn: Rc::default(),
+                        row_logged: Cell::default(),
+                        hand_back_drawn: Rc::default(),
+                        speaker_drawn: Rc::default(),
+                        landed: Rc::default(),
+                        drawn_at: Rc::default(),
+                        drawn_standing: Cell::default(),
+                        drawn_pages: Cell::default(),
+                        rail_slide: Cell::default(),
+                        a11y: false,
+                        spoken: None,
+                        answer_due: false,
+                        selection,
+                        parsed: RefCell::default(),
+                        parses: Cell::default(),
+                        plates_drawn: Rc::default(),
+                    }
                 })
             }
         };
@@ -991,6 +1023,55 @@ impl TalkView {
             .collect()
     }
 
+    /// What the user sent in this thread, oldest first: what was asked, then each reply. ↑ and ↓
+    /// bring them back from here, with no store of their own.
+    fn sent(&self) -> Vec<SharedString> {
+        let Some(shown) = &self.shown else {
+            return Vec::new();
+        };
+        let replies = shown.lines.iter().filter_map(|line| match line {
+            Line::You(text, _) => Some(text.clone()),
+            _ => None,
+        });
+        (std::iter::once(shown.asked.clone()).filter(|asked| !asked.is_empty()))
+            .chain(replies)
+            .collect()
+    }
+
+    /// ↑ (`older`) or ↓ past the field's first or last row, which the field passes on: in an
+    /// empty field, or one holding what ↑ brought back unchanged, the thread's next message
+    /// back or forward, the caret at its end; ↓ past the newest empties the field. The user's
+    /// own words keep the keys, and so does an input method composing, for its candidates.
+    fn recall(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.reply.read(cx);
+        if input.composing() {
+            return;
+        }
+        let sent = self.sent();
+        let text = input.text();
+        let at = match self.recalled {
+            Some(at) if sent.get(at).is_some_and(|said| said == text) => Some(at),
+            _ if text.is_empty() => None,
+            _ => return,
+        };
+        let next = match (older, at) {
+            (true, None) => sent.len().checked_sub(1),
+            (true, Some(at)) => Some(at.saturating_sub(1)),
+            (false, None) => return,
+            (false, Some(at)) => Some(at + 1).filter(|next| *next < sent.len()),
+        };
+        if next == at {
+            return;
+        }
+        self.recalled = next;
+        let text = next
+            .and_then(|at| sent.get(at).cloned())
+            .unwrap_or_default();
+        let caret = text.len();
+        self.reply
+            .update(cx, |input, cx| input.set_text(text, caret, window, cx));
+    }
+
     fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.send_reply_as(false, window, cx)
     }
@@ -1001,12 +1082,17 @@ impl TalkView {
         if input.composing() {
             return;
         }
-        let text = input.text().trim().to_string();
-        if text.is_empty() {
+        // Its long pastes go after its words, and its images with them.
+        let text = self.pastes.message(input.text().trim());
+        let pictures = self.pastes.pictures();
+        if text.is_empty() && pictures.is_empty() {
             return;
         }
+        self.pastes.clear();
         // It goes from where it was typed to its plate, the field's box around its words.
-        if let Some(field) = self.reply_drawn.get().filter(|_| !crate::motion::still(cx)) {
+        if let Some(field) =
+            (self.reply_drawn.get()).filter(|_| !crate::motion::still(cx) && !text.is_empty())
+        {
             let style = window.text_style();
             // Its widest line, as a line is shaped alone.
             let widest = (text.lines())
@@ -1057,6 +1143,9 @@ impl TalkView {
             _ => self.scroll.scroll_to_bottom(),
         }
         let text = text.into();
+        if !pictures.is_empty() {
+            self.act(TaskAction::Pictures(pictures), cx);
+        }
         self.act(
             match other_way {
                 true => TaskAction::ReplyOtherWay(text),
@@ -2347,7 +2436,7 @@ impl TalkView {
     fn you(
         &self,
         id: ElementId,
-        text: SharedString,
+        (text, images): (SharedString, &[crate::pastes::Chip]),
         page: Option<(SharedString, Option<Arc<Image>>)>,
         landing: bool,
         turn: bool,
@@ -2355,6 +2444,41 @@ impl TalkView {
     ) -> gpui::AnyElement {
         let palette = look.palette;
         let bubble = Bubble::of(look.standing);
+        // The images sent with it, as its composer's chips said them, with no ✕: they're sent.
+        let images = (!images.is_empty()).then(|| {
+            let chip = |(at, chip): (usize, &crate::pastes::Chip)| {
+                div()
+                    .id(SharedString::from(format!("{id}-image-{at}")))
+                    .h(px(PAGE_CHIP_HEIGHT))
+                    .min_w_0()
+                    .px(px(PAGE_CHIP_X))
+                    .flex()
+                    .items_center()
+                    .gap(px(PAGE_CHIP_GAP))
+                    .rounded(px(CHIP_RADIUS))
+                    .bg(palette.plate(PAGE_CHIP_FILL))
+                    .text_size(px(text::SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(look.a11y, |chip_box| {
+                        chip_box.role(Role::Label).aria_label(chip.spoken.clone())
+                    })
+                    .child(
+                        svg()
+                            .flex_none()
+                            .path("icons/image.svg")
+                            .size(px(PAGE_CHIP_FAVICON))
+                            .text_color(palette.text(SECONDARY)),
+                    )
+                    .child(div().min_w_0().truncate().child(chip.title.clone()))
+            };
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(PAGE_CHIP_GAP))
+                .mb(px(PAGE_CHIP_BELOW))
+                .ml(px(-PAGE_CHIP_HANG))
+                .children(images.iter().enumerate().map(chip))
+        });
         let chip = page.map(|(title, favicon)| {
             let icon = match favicon {
                 Some(favicon) => img(favicon).size(px(PAGE_CHIP_FAVICON)).into_any_element(),
@@ -2419,6 +2543,7 @@ impl TalkView {
                     .text_size(px(bubble.text))
                     .line_height(px(bubble.line))
                     .children(chip)
+                    .children(images)
                     .child(self.selection.text(group(&id), 0, text))
                     .child(
                         canvas(
@@ -2928,7 +3053,7 @@ impl TalkView {
         if !shown.asked.is_empty() {
             lines.push(self.you(
                 "conversation-asked".into(),
-                shown.asked.clone(),
+                (shown.asked.clone(), &shown.asked_images),
                 page,
                 false,
                 false,
@@ -2975,9 +3100,10 @@ impl TalkView {
                 lines.push(self.answered(answered, look));
             }
             let line = match line {
-                Line::You(text) => {
+                Line::You(text, images) => {
                     let id = ("conversation-you", index).into();
-                    self.you(id, text.clone(), None, landing == Some(index), true, look)
+                    let said = (text.clone(), images.as_slice());
+                    self.you(id, said, None, landing == Some(index), true, look)
                 }
                 Line::Said(text) => div()
                     .id(("conversation-said", index))
@@ -3303,6 +3429,12 @@ impl TalkView {
             );
         div()
             .id("conversation-reply")
+            .capture_action(cx.listener(Self::fold_paste))
+            .capture_key_down(cx.listener(|view, _, _, cx| {
+                if view.pastes.key() {
+                    cx.notify()
+                }
+            }))
             .flex_none()
             .flex()
             .flex_col()
@@ -3448,7 +3580,7 @@ impl TalkView {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(text.replace('\n', " ")),
+                            .child(text.text.replace('\n', " ")),
                     )
                     .child(send)
                     .child(edit)
@@ -3482,18 +3614,20 @@ impl TalkView {
         .size_full()
     }
 
-    /// A queued message's Edit: its words go back in the field, before what's typed there, for
-    /// the user to send again.
+    /// A queued message's Edit: its words go back in the field, before what's typed there, and
+    /// its images back as the field's chips, before those it holds, for the user to send again.
     fn edit_queued(
         &mut self,
         _: usize,
-        text: SharedString,
+        queued: crate::agents::task::Queued,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let crate::agents::task::Queued { text, pictures } = queued;
+        self.pastes.put_back(pictures);
         let typed = self.reply.read(cx).text().to_string();
         let text: SharedString = match typed.trim().is_empty() {
-            true => text,
+            true => text.into(),
             false => format!("{text}\n{typed}").into(),
         };
         let caret = text.len();
@@ -3609,7 +3743,7 @@ impl TalkView {
         );
         let plus = (self.plus).draw(
             "conversation-plus",
-            self.reply_rows(),
+            self.reply_rows(false, cx),
             &plus,
             cx.entity_id(),
         );
@@ -3623,10 +3757,10 @@ impl TalkView {
             model,
             model_least,
             effort,
-            held: self
-                .folder_chip(look, cx)
+            held: (self.folder_chip(look, cx).into_iter())
+                .chain(self.files_chip(look, cx))
                 .map(|chip| chip.into_any_element())
-                .into_iter()
+                .chain(self.paste_chips(inks, look.a11y, cx))
                 .collect(),
             open: self.menu_open,
             round: ("conversation-round", said, round, go),
@@ -3634,10 +3768,203 @@ impl TalkView {
         })
     }
 
-    /// The plus's rows under the reply field: none, as a reply never carries files or a folder,
-    /// which a task is given at its start only, so the plus is disabled.
-    fn reply_rows(&self) -> Vec<crate::plus::Row> {
-        Vec::new()
+    /// The reply field's long paste or images, held beside its words (pastes.rs), each said as
+    /// it comes.
+    fn kept(&mut self, _: Entity<TextInput>, kept: &Kept, cx: &mut Context<Self>) {
+        let said = match kept {
+            Kept::Long(text) => Some(self.pastes.add_text(text.clone())),
+            Kept::Images(offered) => {
+                let takes = (self.shown.as_ref()).is_none_or(|shown| shown.images_in);
+                self.pastes.add_images(offered.clone(), takes)
+            }
+        };
+        if let Some(said) = said {
+            self.tell(said);
+        }
+        cx.notify();
+    }
+
+    /// The chips of what the reply holds pasted, and PC1e's line after them.
+    fn paste_chips(
+        &self,
+        inks: choices::Inks,
+        a11y: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let chips = self.pastes.chips();
+        let mut held: Vec<gpui::AnyElement> = (chips.iter().enumerate())
+            .map(|(at, chip)| {
+                let expand = (!chip.image).then(|| -> choices::Click {
+                    Box::new(
+                        cx.listener(move |view, _, window, cx| view.expand_paste(at, window, cx)),
+                    )
+                });
+                let remove: choices::Click = Box::new(cx.listener(move |view, _, _, cx| {
+                    if let Some(said) = view.pastes.remove(at) {
+                        view.tell(said);
+                    }
+                    cx.notify();
+                }));
+                choices::paste_chip(inks, a11y, ("conversation-paste", at), chip, expand, remove)
+            })
+            .collect();
+        held.extend((self.pastes.hint()).map(|hint| choices::paste_hint(inks, a11y, hint)));
+        held
+    }
+
+    /// A long paste's chip, pressed: its text goes back into the field, the keyboard with it.
+    fn expand_paste(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.reply.read(cx).text().to_string();
+        let Some(text) = self.pastes.expand(at, &typed) else {
+            return;
+        };
+        let caret = text.len();
+        self.reply.update(cx, |input, cx| {
+            input.set_text(text.into(), caret, window, cx)
+        });
+        window.focus(&self.reply.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// ⌘Z after a long paste was expanded, before the field changed: it's a chip again.
+    fn fold_paste(
+        &mut self,
+        _: &crate::text_input::Undo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.reply.read(cx).text().to_string();
+        // Otherwise the field has it, as a capture goes on by itself.
+        let Some(before) = self.pastes.fold(&now) else {
+            return;
+        };
+        cx.stop_propagation();
+        let caret = before.len();
+        self.reply.update(cx, |input, cx| {
+            input.set_text(before.into(), caret, window, cx)
+        });
+        cx.notify();
+    }
+
+    /// The add menu's rows under the reply field (`crate::plus::rows`), `searched` for an @'s:
+    /// File… and Folder…, as the bar's, where the thread takes files. A thread going has no road
+    /// to take a tab, so it lists none. With none the plus is disabled.
+    fn reply_rows(&self, searched: bool, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
+        let view = cx.entity().downgrade();
+        let added = (self.shown.as_ref().is_some_and(|talk| talk.adds_files)).then(|| {
+            Rc::new(move |paths, cx: &mut gpui::App| {
+                view.update(cx, |view, cx| view.added(paths, cx)).ok();
+            }) as crate::plus::Added
+        });
+        crate::plus::rows(None, added, searched)
+    }
+
+    /// The reply's text changed: an @ just typed opens the add menu on its search, as the bar's.
+    fn reply_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.reply.read(cx);
+        if input.composing() {
+            return;
+        }
+        let (now, caret) = (input.text().to_string(), input.selection().start);
+        if now == self.reply_seen.0 {
+            return;
+        }
+        let before = std::mem::replace(&mut self.reply_seen.0, now);
+        let Some(at) = crate::plus::at_typed(&before, &self.reply_seen.0, caret) else {
+            return;
+        };
+        let view = cx.entity().downgrade();
+        let first: Rc<dyn Fn(&mut Window, &mut gpui::App)> = Rc::new(move |window, cx| {
+            view.update(cx, |view, cx| view.take_at(at, window, cx))
+                .ok();
+        });
+        let rows = crate::plus::after(self.reply_rows(true, cx), first);
+        let drop = crate::tokens::command_bar::CHOICES_MENU_DROP;
+        self.plus.open(rows, cx.entity_id(), drop, window, cx);
+    }
+
+    /// The @ that opened the add menu goes from the reply, the caret where it was.
+    fn take_at(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut text = self.reply.read(cx).text().to_string();
+        if text.get(at..at + 1) != Some("@") {
+            return;
+        }
+        text.remove(at);
+        self.reply
+            .update(cx, |input, cx| input.set_text(text.into(), at, window, cx));
+    }
+
+    /// What the user picked in the system's panel goes to the thread as theirs: each file, and
+    /// the last folder there if ilo gives it, as the bar's composer takes them. Nothing on Cancel.
+    pub(super) fn added(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let mut picked = Picked::default();
+        for path in paths {
+            if path.is_dir() {
+                let granted = files::grant(&path, &files::Never::here(None));
+                picked.folder = granted.or(picked.folder.take());
+            } else if path.is_file() && !picked.files.contains(&path) {
+                picked.files.push(path);
+            }
+        }
+        if picked.folder.is_none() && picked.files.is_empty() {
+            return;
+        }
+        let agent = self.agent.clone();
+        (self.shell)
+            .update(cx, |shell, cx| {
+                shell.browser.task(agent, TaskAction::AddFiles(picked), cx)
+            })
+            .ok();
+    }
+
+    /// The files the thread holds, counted, whose menu lists each by its name, checked: a pick
+    /// takes that one out of the thread.
+    fn files_chip(&self, look: &Look, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let palette = look.palette;
+        let names = self.shown.as_ref()?.files.clone();
+        if names.is_empty() {
+            return None;
+        }
+        let drawn = self.files_drawn.clone();
+        let chip = chip_ground(palette, "conversation-files")
+            .ml(px(CHIP_GAP))
+            .gap(px(PAGE_CHIP_GAP))
+            .child(
+                svg()
+                    .flex_none()
+                    .path("icons/file.svg")
+                    .size(px(PAGE_CHIP_FAVICON))
+                    .text_color(palette.text(TITLE)),
+            )
+            .child(files_words::files(names.len()))
+            .relative()
+            .child(
+                canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .on_click(cx.listener(move |view, _, window, cx| {
+                let at = window.mouse_position();
+                let items = (names.iter().enumerate())
+                    .map(|(index, name)| {
+                        let agent = view.agent.clone();
+                        let remove: MenuAction = Box::new(move |shell, cx| {
+                            shell.browser.task(agent, TaskAction::RemoveFile(index), cx)
+                        });
+                        let entry = MenuEntry {
+                            checked: true,
+                            ..MenuEntry::named(name.clone(), true)
+                        };
+                        (entry, remove)
+                    })
+                    .collect();
+                (view.shell)
+                    .update(cx, |shell, cx| shell.show_menu(items, at, None, cx))
+                    .ok();
+            }));
+        Some(chip)
     }
 
     /// The folder the task holds, by its name, whose menu has its one act, Revoke: the task goes
@@ -3737,7 +4064,7 @@ impl TalkView {
         let under = px(ILO_GLYPH + TRACE_GAP);
         let buttons = ilo::drawn(line, self.beside(cx));
         // A held step's line (one with buttons) sets what's under it as one column, 6 down: the
-        // reason in text-2, the buttons, then the quiet line (spec-thread-stage.md).
+        // reason in text-2, the buttons, then the quiet line (docs/ux-spec.md › Spaces › Threads).
         let held = !buttons.is_empty();
         let body = words::body(&line.kind, name.as_deref().unwrap_or("")).map(|body| match held {
             true => div()
@@ -5070,6 +5397,13 @@ impl Render for TalkView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.a11y = window.is_a11y_active();
         self.step_ilo_keys(window, cx);
+        if self.reply_seen.1.is_none() {
+            self.reply_seen.0 = self.reply.read(cx).text().to_string();
+            let heard = cx.observe_in(&self.reply, window, |view: &mut Self, _, window, cx| {
+                view.reply_edited(window, cx)
+            });
+            self.reply_seen.1 = Some(heard);
+        }
         let now = Instant::now();
         let still = crate::motion::still(cx);
         let asked = self
@@ -5122,6 +5456,7 @@ impl Render for TalkView {
         }
         self.level_drawn.set(None);
         self.folder_drawn.set(None);
+        self.files_drawn.set(None);
         self.plus.forget();
         self.take_over_drawn.borrow_mut().clear();
         self.hand_back_drawn.set(None);
@@ -5296,6 +5631,14 @@ impl Render for TalkView {
             .on_action(cx.listener(|view, _: &SendReplyOtherWay, window, cx| {
                 view.send_reply_as(true, window, cx)
             }))
+            .on_action(cx.listener(|view, _: &crate::text_input::Up, window, cx| {
+                view.recall(true, window, cx)
+            }))
+            .on_action(
+                cx.listener(|view, _: &crate::text_input::Down, window, cx| {
+                    view.recall(false, window, cx)
+                }),
+            )
             .on_action(cx.listener(Self::ilo_press))
             .on_action(cx.listener(Self::ilo_next))
             .on_action(cx.listener(Self::ilo_back))

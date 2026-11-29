@@ -124,7 +124,7 @@ fn drawn(svg: &str, fraction: f32) -> Option<String> {
 const GAPPED: &str = "brand/gap/";
 
 /// The small mark with a gap of `gap` of its cord's length, starting `at` of the way along it, as
-/// the sign over the composer moves (spec-thread-stage.md, "A wait on the user"). Each in
+/// the sign over the composer moves (docs/ux-spec.md › Spaces › Threads). Each in
 /// thousandths, so a motion asks for at most a thousand drawings of a gap.
 pub fn gapped_mark_path(at: f32, gap: f32) -> String {
     let at = (at.rem_euclid(1.) * 1000.).round() as u32 % 1000;
