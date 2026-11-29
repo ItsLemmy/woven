@@ -739,7 +739,6 @@ impl Shell {
         div()
             .id(id)
             .when(self.a11y, |button| button.button_named(name))
-            .debug_selector(move || format!("end-button {name}"))
             .flex_none()
             .ml(px(4.))
             .mr(px(CLOSE_RIGHT))

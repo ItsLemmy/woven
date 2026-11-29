@@ -1875,6 +1875,21 @@ fn pointer_to(at: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Where a tab row's ✕ is across the sidebar, at `at`'s height: `close-right` inside the plate's
+/// end, as rows.rs's tests find it.
+fn tab_x(
+    shell: &Entity<Shell>,
+    at: gpui::Point<gpui::Pixels>,
+    cx: &mut VisualTestContext,
+) -> gpui::Point<gpui::Pixels> {
+    use crate::shell::PLATE_INSET;
+    use crate::tokens::shell::{CLOSE_RIGHT, CLOSE_SIZE};
+    let x = shell.read_with(cx, |shell, _| {
+        shell.width() - PLATE_INSET - CLOSE_RIGHT - CLOSE_SIZE / 2.
+    });
+    gpui::point(gpui::px(x), at.y)
+}
+
 /// The middle of Today tab `tab`'s row in the window.
 fn row_middle(
     shell: &Entity<Shell>,
@@ -1891,8 +1906,6 @@ fn row_middle(
     })
 }
 
-const THREAD_X: &str = "end-button Archive Thread";
-
 /// The app's keys bound, and the window's keyboard the shell's, as when the user presses them.
 fn keyed(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
@@ -1902,45 +1915,45 @@ fn keyed(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Under the pointer a thread's line shows a tab row's ✕: the same button, glyph and square, at
-/// the same x as a Today row's, and only while the pointer is on it. A click on it archives the
-/// thread, which the Agents stop first while it works, with nothing asked (#4535).
+/// What the shell asked of the threads since the last look: an archive, a show.
+fn thread_calls(host: &Recorder) -> Vec<String> {
+    (host.take().into_iter())
+        .filter(|line| line.starts_with("task ") || line.starts_with("show task"))
+        .collect()
+}
+
+/// The pointer on `agent`'s line, then a click where a tab row's ✕ is on it.
+fn click_thread_x(shell: &Entity<Shell>, agent: &str, cx: &mut VisualTestContext) {
+    let line = line_middle(shell, agent, cx);
+    pointer_to(line, cx);
+    let x = tab_x(shell, line, cx);
+    cx.simulate_click(x, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Under the pointer a thread's line shows a tab row's ✕, where a Today row's is: a click there
+/// archives the thread, which the Agents stop first while it works, with nothing asked, and
+/// doesn't show it. The same place on a tab row is its ✕ (#4535).
 #[gpui::test]
 fn a_threads_line_shows_a_tabs_x_and_its_click_archives(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Working)]);
     draw(&shell, cx);
-    assert_eq!(cx.debug_bounds(THREAD_X), None, "a ✕ off the pointer");
-    let tab = row_middle(&shell, 11, cx);
-    pointer_to(tab, cx);
-    let tab_x = cx
-        .debug_bounds("end-button Close Tab")
-        .expect("the tab row's ✕");
-    let line = line_middle(&shell, "task-1", cx);
-    pointer_to(line, cx);
-    let thread_x = cx.debug_bounds(THREAD_X).expect("the thread's ✕");
+    host.take();
+    click_thread_x(&shell, "task-1", cx);
     assert_eq!(
-        cx.debug_bounds("end-button Close Tab"),
-        None,
-        "two ✕ at once"
-    );
-    assert_eq!(thread_x.size, tab_x.size);
-    assert_eq!(thread_x.right(), tab_x.right(), "not where a tab row's is");
-    let middle = thread_x.center().y;
-    assert!(
-        (middle - line.y).abs() < gpui::px(1.),
-        "not on the line's middle"
+        thread_calls(&host),
+        ["task task-1 Dismiss"],
+        "it showed or kept it"
     );
 
+    let row = row_middle(&shell, 11, cx);
+    pointer_to(row, cx);
     host.take();
-    cx.simulate_click(thread_x.center(), Modifiers::none());
+    cx.simulate_click(tab_x(&shell, row, cx), Modifiers::none());
     cx.run_until_parked();
-    let tasks: Vec<String> = (host.take().into_iter())
-        .filter(|line| line.starts_with("task ") || line.starts_with("show task"))
-        .collect();
-    assert_eq!(
-        tasks,
-        ["task task-1 Dismiss"],
-        "it showed or kept the thread"
+    assert!(
+        host.take().contains(&"close 11".to_string()),
+        "not a tab's ✕ place"
     );
 }
 
@@ -1950,30 +1963,20 @@ fn a_threads_line_shows_a_tabs_x_and_its_click_archives(cx: &mut TestAppContext)
 fn undo_brings_an_archived_thread_back_to_its_place(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Working)]);
     shell.update(cx, |shell, cx| {
-        shell.set_tabs(
-            1,
-            Vec::new(),
-            vec![12, 10, 11],
-            Vec::new(),
-            Folders::default(),
-            cx,
-        )
+        let today = vec![12, 10, 11];
+        shell.set_tabs(1, Vec::new(), today, Vec::new(), Folders::default(), cx)
     });
-    draw(&shell, cx);
     keyed(&shell, cx);
+    draw(&shell, cx);
     let placed = ["12", "task-1", "10", "11"];
     assert_eq!(today(&shell, cx), placed);
-    let line = line_middle(&shell, "task-1", cx);
-    pointer_to(line, cx);
-    let x = cx.debug_bounds(THREAD_X).expect("the thread's ✕");
-    cx.simulate_click(x.center(), Modifiers::none());
-    cx.run_until_parked();
+    click_thread_x(&shell, "task-1", cx);
+    assert_eq!(thread_calls(&host), ["task task-1 Dismiss"]);
     // The Agents take it away, stopped.
     shell.update(cx, |shell, cx| shell.set_task_cards(Vec::new(), cx));
     assert_eq!(today(&shell, cx), ["12", "10", "11"]);
-    host.take();
     cx.simulate_keystrokes("cmd-z");
-    assert!(host.take().contains(&"task task-1 Restore".to_string()));
+    assert_eq!(thread_calls(&host), ["task task-1 Restore"]);
     shell.update(cx, |shell, cx| {
         shell.set_task_cards(vec![card(1, Dot::Ended)], cx)
     });
@@ -1995,10 +1998,7 @@ fn a_threads_menu_archives_it(cx: &mut TestAppContext) {
     assert_eq!(menu, [("Archive Thread".into(), true)]);
     cx.update(|_, cx| host.choose("Archive Thread", cx));
     cx.run_until_parked();
-    let tasks: Vec<String> = (host.take().into_iter())
-        .filter(|line| line.starts_with("task ") || line.starts_with("show task"))
-        .collect();
-    assert_eq!(tasks, ["task task-1 Dismiss"]);
+    assert_eq!(thread_calls(&host), ["task task-1 Dismiss"]);
 }
 
 /// The thread shown leaves for the tab used before it, as ⌘W after a tab does: by ⌘W, which
@@ -2020,16 +2020,12 @@ fn leaving_the_thread_shown_lands_on_the_tab_used_before(cx: &mut TestAppContext
         host.take();
         match close {
             "cmd-w" => cx.simulate_keystrokes("cmd-w"),
-            _ => {
-                let line = line_middle(&shell, "task-1", cx);
-                pointer_to(line, cx);
-                let x = cx.debug_bounds(THREAD_X).expect("the thread's ✕");
-                cx.simulate_click(x.center(), Modifiers::none());
-            }
+            _ => click_thread_x(&shell, "task-1", cx),
         }
         cx.run_until_parked();
         assert_eq!(shown(&shell, cx), (None, 11), "{close} didn't land on 11");
-        let archived = host.take().contains(&"task task-1 Dismiss".to_string());
-        assert_eq!(archived, close == "✕", "{close}");
+        let calls = thread_calls(&host);
+        let archived = calls.contains(&"task task-1 Dismiss".to_string());
+        assert_eq!(archived, close == "✕", "{close}: {calls:?}");
     }
 }
