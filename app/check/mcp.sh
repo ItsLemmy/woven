@@ -1154,17 +1154,23 @@ send click $page_point
 driven=$active
 still_its "$agent_tab" "a click on the page"
 if [ "$driven" = 1 ]; then
-  # A click on the thread's line, waiting on the user, shows the page it waits on, over its
-  # conversation, its steps in its agent's place; Escape steps back from the page to them.
+  # A refused step is no wait (#4096): a click on the thread's line shows its conversation, the
+  # thread's page as the thread is, Working, and nothing opens by itself. The user watches the page
+  # from its picture, and Escape steps back from the page to the conversation.
   read -r px py pw ph <<PLATE
 $(grep "^browser: task plate task-${session#session-} at " "$log" | tail -1 | cut -d' ' -f6-)
 PLATE
   watched=$(grep -c "^browser: task page $agent_tab watched\$" "$log" || true)
   backs=$(grep -c "^browser: task page $agent_tab back\$" "$log" || true)
   send click $((px + pw / 2)) $((py + ph / 2))
-  expect "^browser: task $session shown\$" "a click on the client's waiting line didn't show its conversation"
-  await_more "^browser: task page $agent_tab watched\$" "$watched" ||
-    fail "a click on the client's waiting line didn't show the page its refused change was on"
+  expect "^browser: task $session shown\$" "a click on the client's line didn't show its conversation"
+  await_log "^browser: task picture $agent_tab says " "the conversation didn't say what the refused change's page is"
+  says=$(sed -n "s/^browser: task picture $agent_tab says //p" "$log" | tail -1)
+  [ "$says" = Working ] || fail "the refused change's page says $says, though a refused step is no wait"
+  send state
+  [ "$(grep -c "^browser: task page $agent_tab watched\$" "$log" || true)" = "$watched" ] ||
+    fail "the refused change's page opened by itself, though a refused step is no wait"
+  watch "$agent_tab"
   send key escape
   await_more "^browser: task page $agent_tab back\$" "$backs" ||
     fail "Escape didn't step back from the refused change's page to its conversation"
