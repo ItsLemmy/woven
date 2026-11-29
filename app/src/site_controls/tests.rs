@@ -1670,21 +1670,26 @@ fn voiceover_reads_the_panel(cx: &mut TestAppContext) {
     assert!(!menu(&mut panel).is_empty(), "the extension's menu");
 }
 
-/// The Site Controls are a small surface (motion.rs): they open over `SMALL`, and close back into
-/// the beak the way they came, over the same time (#4413).
+/// The Site Controls are a small surface (motion.rs): they open and close in 110 ms on ease-out
+/// cubic, both ways, closing from however far they had opened (#4413).
 #[test]
-fn they_close_the_way_they_open_as_a_small_surface() {
-    assert!(opened(0.).abs() < 1e-6);
-    assert!(opened(SMALL * 0.9) < 1., "open before their time");
-    assert!((opened(SMALL) - 1.).abs() < 1e-6);
-    for t in [0.01, 0.03, 0.055, 0.08, 0.1] {
-        let (closing, opening) = (closed(1., t), opened(SMALL - t));
+fn they_open_and_close_on_ease_out_cubic_over_110_ms() {
+    use crate::motion::tests::ease_out_cubic;
+    for step in 0..=12 {
+        let t = step as f32 * 0.01;
+        let (opening, closing) = (opened(t), closed(1., t));
+        let way = ease_out_cubic(t / 0.11);
         assert!(
-            (closing - opening).abs() < 0.005,
-            "{t} s in, closing at {closing} where opening is at {opening}"
+            (opening - way).abs() < 0.01,
+            "{t} s in, opened {opening}, not {way}"
+        );
+        assert!(
+            (closing - (1. - way)).abs() < 0.01,
+            "{t} s in, still open {closing}, not {}",
+            1. - way
         );
     }
-    assert!(closed(1., SMALL).abs() < 1e-6);
     // Closed halfway open, they go from there.
     assert!((closed(0.5, 0.) - 0.5).abs() < 1e-6);
+    assert!((closed(0.5, 0.055) - 0.5 * (1. - ease_out_cubic(0.5))).abs() < 0.005);
 }

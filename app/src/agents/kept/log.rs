@@ -1,4 +1,4 @@
-//! A kept thread's log as it is drawn closed (spec-thread-stage.md, "Kept across a quit"), in the
+//! A kept thread's log as it is drawn closed (docs/ux-spec.md › Spaces › Threads), in the
 //! form its card's folder holds it (cards.rs, `log`): one record a line, each a kind from the list
 //! below and its fields, tab apart. Only the app writes one, from what it draws, so a record's kind
 //! is the app's word for it: nothing in a message, a title or a page's text can make a line read

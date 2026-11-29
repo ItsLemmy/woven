@@ -1,4 +1,4 @@
-//! Settings' sidebar (spec-settings.md › The sidebar): its pages down the window's glass in the
+//! Settings' sidebar (docs/ux-spec.md › Settings): its pages down the window's glass in the
 //! owner's three groups, the one shown on its plate, and the version row and Chromium's settings at
 //! its foot. The Settings window draws it beside the plane its page shows on.
 
@@ -46,7 +46,7 @@ pub fn window_options(bounds: Bounds<Pixels>, title: SharedString) -> WindowOpti
 #[cfg(test)]
 mod tests;
 
-/// A page of Settings, as the owner drew the sidebar (spec-settings.md › The sidebar).
+/// A page of Settings, as the owner drew the sidebar (docs/ux-spec.md › Settings).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Section {
     /// Above the groups: what still needs doing, then how each page is set (S1).

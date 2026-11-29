@@ -31,6 +31,7 @@ mod lines;
 pub mod model;
 pub mod notes;
 pub mod page;
+pub mod picture;
 #[cfg(windows)]
 mod pipe;
 pub mod provider;
@@ -1362,14 +1363,18 @@ impl Agents {
             let tier = last.get("level").and_then(Value::as_str);
             // A level this build doesn't know starts at the default.
             let tier = tier.and_then(tier::Tier::from_id);
-            let model = (last.get("model").and_then(Value::as_array)).and_then(|model| {
+            let model = |key: &str| {
+                let model = last.get(key).and_then(Value::as_array)?;
                 let cli = runner::Cli::from_id(model.first()?.as_str()?)?;
                 Some((cli, model.get(1)?.as_str()?.to_string()))
-            });
+            };
             let effort = (last.get("effort").and_then(Value::as_str)).and_then(task::known_effort);
+            // `model` is the last started, as a profile kept before Settings' pick had a key of
+            // its own wrote it on every start: an old profile reads as one with no pick.
             let last = task::Last {
                 tier: tier.unwrap_or_default(),
-                model,
+                pick: model("pick"),
+                started: model("model"),
                 effort,
             };
             Some((profile.clone(), last))
@@ -6364,11 +6369,15 @@ impl Agents {
             .collect();
         let last: serde_json::Map<String, Value> = (self.tasks.last.iter())
             .map(|(profile, last)| {
-                let model = (last.model.as_ref()).map(|(cli, id)| json!([cli.id(), id]));
-                (
-                    profile.clone(),
-                    json!({ "level": last.tier.id(), "model": model, "effort": last.effort }),
-                )
+                let model = |model: &Option<(runner::Cli, String)>| {
+                    (model.as_ref()).map(|(cli, id)| json!([cli.id(), id]))
+                };
+                let (pick, started) = (model(&last.pick), model(&last.started));
+                let level = last.tier.id();
+                let effort = last.effort;
+                let last =
+                    json!({ "level": level, "pick": pick, "model": started, "effort": effort });
+                (profile.clone(), last)
             })
             .collect();
         let tasks = json!({

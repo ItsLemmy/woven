@@ -2638,7 +2638,7 @@ fn a_light_windows_red_reads_as_words_on_what_floats_and_on_an_own_page() {
         "on what floats: {:.2}",
         contrast(red, on_float)
     );
-    let page = rgba(crate::tokens::settings::form::LIGHT_OWN_PAGE);
+    let page = rgba(crate::tokens::shell::LIGHT_OWN_PAGE);
     for glass in bar() {
         let palette = Palette::at(None, Tone::Light, glass);
         let [_, white] = palette.window();

@@ -2125,38 +2125,45 @@ const LOADING_GAP: Duration = Duration::from_millis(200);
 
 /// The loading dots' clock: every dot breathes with it, and one timer redraws them all while one
 /// is drawn, where an animation for each would ask for the shell at every display frame. With no
-/// page loading nothing asks for it, so an idle browser draws nothing.
+/// page loading nothing asks for it, so an idle browser draws nothing. Under Reduce Motion a dot
+/// still breathes, as that's a fade, and what turns on this clock stands still and asks for no
+/// frame.
 #[derive(Default)]
 pub(super) struct Breath {
     /// When the breath began that the dots are on, and when a dot was last drawn.
     since: Cell<Option<Instant>>,
     last: Cell<Option<Instant>>,
-    /// The frame being built draws a loading dot, and a timer is out to draw the next.
+    /// The frame being built draws something on this clock, a loading dot among it, and a timer
+    /// is out to draw the next.
     drawn: Cell<bool>,
+    breathing: Cell<bool>,
     pending: Cell<bool>,
-    /// Motion is reduced, so the dots hold still at full strength.
+    /// Motion is reduced, so what turns holds still, and a dot's breath starts at full strength.
     still: Cell<bool>,
 }
 
 impl Breath {
-    /// How strong a loading dot drawn at `now`, on the list's clock, is.
+    /// How strong a loading dot drawn at `now`, on the list's clock, is. Under Reduce Motion it
+    /// starts at full, half a breath on, so a dot that comes doesn't fade in.
     pub(super) fn strength(&self, now: Instant) -> f32 {
-        self.through(BREATH, now).map_or(1., breath_strength)
+        self.breathing.set(true);
+        let phase = self.through(BREATH, now);
+        match self.still.get() {
+            true => breath_strength((phase + 0.5).fract()),
+            false => breath_strength(phase),
+        }
     }
 
     /// How far round a loading ring drawn at `now` is, as a fraction of a turn each `turn`: none
     /// while motion is reduced.
     pub(super) fn turned(&self, turn: Duration, now: Instant) -> f32 {
-        self.through(turn, now).unwrap_or(0.)
+        let turned = self.through(turn, now);
+        if self.still.get() { 0. } else { turned }
     }
 
-    /// How far through its `period` something drawn at `now` on this clock is, or None while
-    /// motion is reduced and it holds still.
-    fn through(&self, period: Duration, now: Instant) -> Option<f32> {
+    /// How far through its `period` something drawn at `now` on this clock is.
+    fn through(&self, period: Duration, now: Instant) -> f32 {
         self.drawn.set(true);
-        if self.still.get() {
-            return None;
-        }
         if self
             .last
             .replace(Some(now))
@@ -2165,7 +2172,7 @@ impl Breath {
             self.since.set(Some(now));
         }
         let since = self.since.get().unwrap_or(now);
-        Some((now.duration_since(since).as_secs_f32() / period.as_secs_f32()).fract())
+        (now.duration_since(since).as_secs_f32() / period.as_secs_f32()).fract()
     }
 
     /// Something drawn now moves on this clock, as a loading dot does.
@@ -2179,10 +2186,13 @@ impl Breath {
         self.pending.get()
     }
 
-    /// Once a frame is built: if it drew a loading dot, draws the next in a moment.
+    /// Once a frame is built: if it drew something on this clock, draws the next in a moment, under
+    /// Reduce Motion only for a loading dot, as nothing else on it moves then.
     pub(super) fn arm(&self, cx: &mut Context<Shell>) {
         self.still.set(crate::motion::still(cx));
-        if !self.drawn.take() || self.still.get() || self.pending.replace(true) {
+        let (drawn, breathing) = (self.drawn.take(), self.breathing.take());
+        let moves = if self.still.get() { breathing } else { drawn };
+        if !moves || self.pending.replace(true) {
             return;
         }
         cx.spawn(async move |shell, cx| {
@@ -2294,13 +2304,13 @@ mod tests {
             drag::detents::shell_with,
             recorder::Recorder,
         },
-        BREATH, BREATH_LOW, Breath, CLOSE, LOADING_GAP, Pending, Subject, breath_strength,
+        BREATH, BREATH_LOW, Breath, CLOSE, LOADING_FRAME, LOADING_GAP, Pending, Subject,
+        breath_strength,
     };
     use crate::icon_picker::{self, Picked, Recents};
 
     /// A loading dot breathes from BREATH_LOW to full half a breath in, eased, and back, all
-    /// together; left undrawn for a while they start again, and with reduced motion they hold at
-    /// full strength.
+    /// together; left undrawn for a while they start again.
     #[test]
     fn the_loading_dots_breathe_together() {
         // The list's clock, held at one time as a test's is, so the runner's speed can't move the
@@ -2322,10 +2332,69 @@ mod tests {
             breath.strength(now) < BREATH_LOW + 0.01,
             "undrawn for a while, it starts over"
         );
+    }
 
-        breath.since.set(Some(now - BREATH / 4));
+    /// Under Reduce Motion a loading dot pulses as a fade (#4413): its strength, its opacity, goes
+    /// from full to BREATH_LOW half a loop in and back once a loop, 1.4 s, where it used to hold at
+    /// full; a ring on the same clock stands still.
+    #[test]
+    fn under_reduce_motion_a_loading_dot_pulses_in_opacity_once_a_loop() {
+        let now = Instant::now();
+        let breath = Breath::default();
         breath.still.set(true);
-        assert_eq!(breath.strength(now), 1.);
+        assert!(
+            (breath.strength(now) - 1.).abs() < 0.001,
+            "it starts at full"
+        );
+        let at = |ms: u64| {
+            breath.since.set(Some(now - Duration::from_millis(ms)));
+            breath.strength(now)
+        };
+        assert!((at(350) - (1. + BREATH_LOW) / 2.).abs() < 0.001);
+        assert!((at(700) - BREATH_LOW).abs() < 0.001, "half a loop in");
+        assert!((at(1050) - (1. + BREATH_LOW) / 2.).abs() < 0.001);
+        assert!((at(1399) - 1.).abs() < 0.001, "a loop in");
+        assert!(
+            (at(2100) - BREATH_LOW).abs() < 0.001,
+            "a loop and a half in"
+        );
+        assert_eq!(breath.turned(BREATH, now), 0., "a ring turns");
+    }
+
+    /// Under Reduce Motion a loading dot wakes the shell no more than it does with motion: a timer
+    /// for its next frame, one LOADING_FRAME on, while its page loads, and none once the page has
+    /// loaded and the dot has gone.
+    #[gpui::test]
+    fn under_reduce_motion_a_loading_dot_wakes_only_while_it_shows(cx: &mut TestAppContext) {
+        let host = Rc::new(Recorder::default());
+        let browser = host.clone();
+        let (shell, cx) = cx.add_window_view(|_, cx| Shell::new(browser, cx));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let page = |loading| Page {
+            url: "https://example.com/".into(),
+            loading,
+            ..Page::default()
+        };
+        shell.update(cx, |shell, cx| {
+            let space = (1, "Work".into(), None, 0, "".into(), "".into(), "".into());
+            shell.set_spaces(vec![space], cx);
+            shell.set_space(1, cx);
+            shell.set_tabs(1, Vec::new(), vec![7], Vec::new(), Folders::default(), cx);
+            shell.set_page(7, page(true), cx);
+        });
+        cx.run_until_parked();
+        let pending =
+            |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.breath.pending());
+        for frame in 0..(BREATH.as_millis() / LOADING_FRAME.as_millis()) {
+            assert!(pending(cx), "frame {frame} asked for no next");
+            cx.executor().advance_clock(LOADING_FRAME);
+            cx.run_until_parked();
+        }
+        shell.update(cx, |shell, cx| shell.set_page(7, page(false), cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(LOADING_FRAME);
+        cx.run_until_parked();
+        assert!(!pending(cx), "a timer is out with no dot");
     }
 
     /// A row's hover fill comes and goes at once, and only the selected row's eases back, from

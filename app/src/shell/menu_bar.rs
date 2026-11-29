@@ -34,7 +34,7 @@ pub struct MenuBar {
     pub developer_mode: Option<bool>,
     /// Whether a trace is recording, which Help › Troubleshooting's item stops.
     pub tracing: bool,
-    /// Little ilo is off in Settings › Features, so File has no New Little ilo Window.
+    /// Little ilo is off in Settings › Features, so File has no New Little Window.
     pub little_off: bool,
     /// Window › Stay On Top's tick, or None where the window can't stay on top.
     pub on_top: Option<bool>,

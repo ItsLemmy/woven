@@ -155,14 +155,14 @@ void host_set_app_appearance(int appearance);
 void host_activate(void* ui_view);
 
 // Hides the browser window of |ui_view| without closing it, or with |shown| puts it back in front,
-// out of the Dock if it's minimized, as the Dock's Hide All and Show All Little ilo Windows do.
+// out of the Dock if it's minimized, as the Dock's Hide All and Show All Little Windows do.
 // Whether it's on screen now: host_window_shown. The user's: agents get none.
 void host_set_window_shown(void* ui_view, bool shown);
 bool host_window_shown(void* ui_view);
 
 // Puts ilo's items in the Dock icon's menu, the engine's, in place of its New Window and New
 // Incognito Window: those two, as File's run them (|chosen| 3 and 4), then Little ilo's, as Arc's:
-// New Little ilo Window, then, while one is open, Hide All Little ilo Windows, or Show All Little
+// New Little Window, then, while one is open, Hide All Little Windows, or Show All Little
 // ilo Windows once they're all hidden. |little| is asked as the menu opens: 0 with no Little ilo
 // window open, 1 with one on screen, 2 with all hidden, and -1 with Little ilo off in Settings,
 // which leaves out all of Little ilo's items. |chosen| gets the item picked: 0 New, 1
@@ -179,7 +179,7 @@ void host_add_dock_items(int (*little)(void), void (*chosen)(int item));
 void host_set_little_status_item(void (*clicked)(void));
 
 // Puts a task called |title| in the taskbar's jump list, which runs the browser with |arguments|,
-// as Windows' jump lists hold an app's tasks: New Little ilo Window, which the core hands the app.
+// as Windows' jump lists hold an app's tasks: New Little Window, which the core hands the app.
 // Windows keeps the list, so it's written once a launch, as the first window opens with the
 // AppUserModelID the list goes under, and nothing waits for it. Off Windows,
 // whose Dock menu and launcher have their own, nothing.
@@ -238,6 +238,10 @@ bool host_reduce_motion(void);
 
 // Calls |changed| on the UI thread each time that setting changes.
 void host_watch_reduce_motion(void (*changed)(void));
+
+// The Mac's insertion-point blink: how many milliseconds the caret shows, then hides. False where
+// the user's defaults set none, and the UI blinks half a second each. Only the Mac's host has it.
+bool host_caret_blink(double* on, double* off);
 
 // Whether the system shows times on a 12-hour clock: the Mac's "24-hour time" in Date & Time,
 // through its locale's preferred hour, and Windows' time format. Linux's desktop says so through
@@ -315,11 +319,20 @@ void host_set_overlay_shrink(int overlay);
 
 // Makes the overlay that grows in (host_set_overlay_growth) grow from |from| of its size, rather
 // than near nothing, over |seconds|, fading in alongside, and fade out over |out| seconds as it
-// hides, shrinking back to |from| only if host_set_overlay_shrink asked: a folder's preview. Each
-// show takes the motion last set.
-void host_set_overlay_motion(int overlay, double from, double seconds, double out);
-// Under Reduce Motion the overlays that grow in and shrink back only fade, at their size. The UI
-// says so as its own Reduce Motion changes (main.rs, set_reduce_motion).
+// hides, shrinking back to |from| only if host_set_overlay_shrink asked: a folder's preview. Its
+// growth, shrink and fades all run on the cubic Bézier (|x1|, |y1|, |x2|, |y2|), a small floating
+// surface's one curve (motion.rs). Each show takes the motion last set.
+void host_set_overlay_motion(int overlay,
+                             double from,
+                             double seconds,
+                             double out,
+                             double x1,
+                             double y1,
+                             double x2,
+                             double y2);
+// Under Reduce Motion the overlays that grow in and shrink back only fade, at their size, and
+// Little ilo's window fades in where it would grow. The UI says so as its own Reduce Motion
+// changes (main.rs, set_reduce_motion).
 void host_set_overlays_still(bool still);
 
 // Shows the overlay over |ui_view|'s window and gives it the keyboard, |width| points wide: with

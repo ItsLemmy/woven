@@ -809,6 +809,7 @@ if [ -n "$mac" ]; then
   echo "$secret" > "$home/Desktop/ilo-box-probe.txt"
   cat > "$out/box-claude.c" << 'EOF'
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -818,6 +819,7 @@ if [ -n "$mac" ]; then
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static char result[4096] = "{";
@@ -890,6 +892,22 @@ int main(int argc, char **argv) {
   /* The first message, whole. */
   int c;
   while ((c = getchar()) != EOF && c != '\n') {}
+  /* Its conversation, where Claude Code files a kept one: its home's projects, in a folder named
+     for the run's folder, each character but a letter or a digit a dash. */
+  char cwd[1024], name[1024], conversation[3072];
+  if (getcwd(cwd, sizeof cwd)) {
+    size_t n = 0;
+    for (const char *at = cwd; *at && n < sizeof name - 1; at++)
+      name[n++] = isalnum((unsigned char)*at) ? *at : '-';
+    name[n] = 0;
+    snprintf(conversation, sizeof conversation, "%s/projects", CLAUDE_HOME);
+    mkdir(conversation, 0700);
+    snprintf(conversation, sizeof conversation, "%s/projects/%s", CLAUDE_HOME, name);
+    mkdir(conversation, 0700);
+    strncat(conversation, "/check.jsonl", sizeof conversation - strlen(conversation) - 1);
+    FILE *kept = fopen(conversation, "w");
+    if (kept) fputs("{}\n", kept), fclose(kept);
+  }
   char text[64];
   snprintf(text, sizeof text, "%d", (int)getpid());
   put("pid", text);
@@ -937,7 +955,8 @@ int main(int argc, char **argv) {
 }
 EOF
   cc -O -o "$versions/2.1.316" "$out/box-claude.c" \
-    -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" ||
+    -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" \
+    -DCLAUDE_HOME="\"$home/.claude\"" ||
     fail "cc couldn't build the box's stand-in for claude"
   ln -s "$versions/2.1.316" "$home/.local/bin/claude"
   # A stand-in for codex beside it, as the CLI's installer puts one in ~/.local/bin, that answers the
@@ -1128,10 +1147,37 @@ PY
     expect '^browser: menu window hidden$' "a press at $press left the menu near the screen's edge up" "$opened"
     menu_window_gone "a press at $press closed the thread's model menu near the screen's edge"
   done
+  # The Claude thread's own folder under Claude Code's projects, which its run in the box wrote,
+  # goes with the thread, and nothing else there does (#4437): Remove All in Settings, Threads,
+  # takes the finished thread, and a folder of another program's beside it stays.
+  projects="$home/.claude/projects"
+  own=$(ls "$projects" 2>/dev/null | grep -c -- '-Kept-tasks-' || true)
+  [ "$own" = 1 ] || fail "the thread's claude in its box made $own folders of its own under projects"
+  theirs="$projects/-Users-someone-Code-app"
+  mkdir -p "$theirs"
+  echo '{}' > "$theirs/conversation.jsonl"
+  send menu Settings…
+  expect '^browser: settings shown ' "Settings… didn't show Settings for Remove All"
+  settings_drew
+  if ! grep '^browser: settings shown ' "$log" | tail -1 | grep -q ' Threads$'; then
+    send clickkey $(drawn "toolbar Threads")
+    expect '^browser: settings tab Threads$' "a click on Threads didn't show its section"
+  fi
+  settings_drew Threads
+  in_sight "remove kept threads" || fail "Settings drew no Remove All for the kept thread"
+  post clickkey $at
+  expect '^browser: alert shown Remove 1 thread?$' "Remove All didn't ask first"
+  send choose "Remove All"
+  expect_late "^browser: kept tasks: 1 removed, 0 couldn't be\$" "Remove All didn't remove the kept thread"
+  left=$(ls "$projects" | grep -c -- '-Kept-tasks-' || true)
+  [ "$left" = 0 ] || fail "the removed thread left its folder under projects"
+  [ -f "$theirs/conversation.jsonl" ] || fail "Remove All touched a folder under projects no thread made"
+  send key w cmd
+  expect '^browser: settings hidden$' "⌘W didn't hide Settings after Remove All"
   quit
   rm -f "$agents_file"
   rm -rf "$home"
-  boxed="; on the Mac a task's claude, a stand-in linked as the installer links it, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's"
+  boxed="; on the Mac a task's claude, a stand-in linked as the installer links it, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's, and Remove All takes the folder its run wrote under projects and nothing else there"
 fi
 if [ "$driven" = 1 ]; then
   echo "ok: $made, the Space button's menu and ⌃1 to ⌃9, as a task's does, refuses an agent the user's tab, ad blocking, passwords, DevTools, a profile's settings and any action agents lack, with why in the activity log, and comes back as no Space of the user's$session_page$connected$commanded$tasks_found$boxed. The user's tab came from the run's own server."

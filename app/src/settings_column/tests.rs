@@ -767,7 +767,7 @@ fn the_keys_keep_the_section_they_move_to_in_sight(cx: &mut TestAppContext) {
 }
 
 /// The owner's groups, each under its heading, and no page of appearance settings: what it held
-/// is on Window (spec-settings.md › The sidebar).
+/// is on Window (docs/ux-spec.md › Settings).
 #[test]
 fn the_pages_are_in_the_owners_groups() {
     assert_eq!(Section::LABELS, ["Personal", "Agents", "Features"]);
