@@ -1,10 +1,13 @@
 # check.sh runs this at 282.
-# On the Mac a launch that asks not to activate the app, as `open -g` does for a script or an app
-# working in the background, puts its window on screen behind the app the user is in, which keeps
-# the front and the keyboard, and the app stays inactive once its window has drawn (#4519). A
-# launch with no -g, as the Dock's, Finder's and plain `open`'s are, makes it the active app, which
-# the system does for that launch: the app activates itself only when a shell starts it, as
-# check.sh's driven runs do, which need it active. Each launch is made with Finder in front.
+# On the Mac a launch with no -g, as the Dock's, Finder's and plain `open`'s are, makes the app the
+# active one, which the system does for that launch: the app activates itself only when a shell
+# starts it, as check.sh's driven runs do, which need it active. A launch that asks not to activate
+# the app, as `open -g` does for a script or an app working in the background, puts its window on
+# screen behind the app the user is in, which keeps the front and the keyboard, and the app stays
+# inactive once its UI has shown (#4519). Each launch is made with a Finder window in front. A Mac
+# whose system activates Calculator launched by `open -g` too, as GitHub's hosted macOS 26 runner
+# does, by `open -g` and by NSWorkspace with activates off alike (run 46233897220), skips that
+# launch, saying so: what the app does there can't be told from what the system does.
 
 if [ "$(uname)" != Darwin ]; then
   echo "skip: background: \`open -g\` and the activation it holds back are the Mac's alone"
@@ -68,81 +71,34 @@ quit_launched() {
   done
   ! pgrep -f "$procs" > /dev/null || fail "Chromium helper processes were left running"
 }
-
-# Diagnosis for #4519, to come out: whether this runner keeps an app launched not to activate
-# behind, Calculator by `open -g` and by NSWorkspace with activates off.
-control() {
+# 1 if Calculator, launched by `open -g`, comes forward within 5 s of its launch, else 0, and
+# quits it. The system's activation came about a second after the launch where it happened.
+system_activates_background() {
+  pkill -x Calculator 2> /dev/null || true
+  open -g -a Calculator
   osascript -l JavaScript -e '
     ObjC.import("AppKit");
-    let app = null;
-    for (let i = 0; i < 200 && !app; i++) {
+    let active = 0;
+    for (let i = 0; i < 100 && !active; i++) {
       const all = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.calculator");
-      if (all.count > 0 && all.objectAtIndex(0).isFinishedLaunching) app = all.objectAtIndex(0);
+      if (all.count > 0 && all.objectAtIndex(0).isActive) active = 1;
       else delay(0.05);
     }
-    delay(2);
-    app ? "active " + (app.isActive ? 1 : 0) : "didn'"'"'t launch"' 2>&1
+    active;'
   osascript -e 'tell application id "com.apple.calculator" to quit' > /dev/null 2>&1 || true
   for _ in $(seq 50); do
     pgrep -x Calculator > /dev/null || break
     sleep 0.1
   done
 }
-finder_in_front
-open -g -a Calculator
-echo "control: Calculator by open -g $(control)"
-finder_in_front
-osascript -l JavaScript -e '
-  ObjC.import("AppKit");
-  const config = $.NSWorkspaceOpenConfiguration.configuration;
-  config.setActivates(false);
-  $.NSWorkspace.sharedWorkspace.openApplicationAtURLConfigurationCompletionHandler(
-    $.NSURL.fileURLWithPath("/System/Applications/Calculator.app"), config, null);
-  delay(1);' > /dev/null 2>&1 || true
-echo "control: Calculator by NSWorkspace, activates off, $(control), front $(frontmost) with Finder $finder"
-
-finder_in_front
-# When the app comes forward, from open's start.
-osascript -l JavaScript -e "
-  ObjC.import('AppKit');
-  const start = Date.now();
-  let said = 'not active in 15 s';
-  for (let i = 0; i < 750; i++) {
-    const all = \$.NSRunningApplication.runningApplicationsWithBundleIdentifier('$app_id');
-    if (all.count > 0 && all.objectAtIndex(0).isActive) {
-      said = 'active ' + (Date.now() - start) + ' ms after open';
-      break;
-    }
-    delay(0.02);
-  }
-  said" > "$out/background-timing.txt" 2>&1 &
-launch behind
-# Whether the app was active at each step, for a failure to say when it came forward.
-steps=
-await '^browser: launched behind, by the system, active 0$' ||
-  fail "the launch by open -g didn't stay behind: $(grep -m1 '^browser: launched ' "$log")"
-steps="$steps launched:$(app_active)"
-await '^browser: window on screen at ' || fail "the window launched behind didn't come on screen"
-steps="$steps shown:$(app_active)"
-await '^browser: first frame at ' || fail "the window launched behind didn't draw"
-steps="$steps drawn:$(app_active)"
-# The UI out from under the launch picture, the launch's last step, by which Chromium has shown the
-# window and the tabs it brought back.
-await '^browser: UI shown at ' || fail "the UI launched behind didn't come out from under the launch picture"
-steps="$steps ui:$(app_active)"
-wait $! || true
-echo "timing: $(cat "$out/background-timing.txt"), launch window at $(grep -m1 '^browser: launch window at ' "$log" | cut -d' ' -f5-)"
-[ "$(app_active)" = 0 ] ||
-  fail "the app launched by open -g made itself active, by step$steps: $(grep -m1 '^browser: active after launching behind ' "$log")"
-front=$(frontmost)
-[ "$front" = "$finder" ] || fail "the launch by open -g took the front from Finder, to $front"
-# What asked for an activation, which waited.
-grep '^browser: activation held, ' "$log" | head -5
-quit_launched
 
 finder_in_front
 launch front
+await '^browser: launched by the system$' ||
+  fail "open's launch wasn't the system's: $(grep -m1 '^browser: launched ' "$log")"
 await '^browser: first frame at ' || fail "the window launched in front didn't draw"
+! grep -q '^browser: launched behind$' "$log" ||
+  fail "the launch by open put its window behind, the system's activation having come at $(grep -m1 '^browser: activated by the system at ' "$log" | cut -d' ' -f7-)"
 # The system's activation comes from the launch, in its own time.
 for _ in $(seq 100); do
   [ "$(app_active)" = 1 ] && break
@@ -150,5 +106,30 @@ for _ in $(seq 100); do
 done
 [ "$(app_active)" = 1 ] ||
   fail "the launch by open with no -g didn't make the app active: the app in front is $(frontmost)"
-grep '^browser: launched ' "$log" | head -1
+quit_launched
+
+finder_in_front
+if [ "$(system_activates_background)" = 1 ]; then
+  echo "skip: background: the launch by open -g, as this Mac's system activates Calculator launched so too"
+  exit 0
+fi
+finder_in_front
+launch behind
+# Whether the app was active at each step, for a failure to say when it came forward.
+steps=
+await '^browser: launched by the system$' ||
+  fail "open -g's launch wasn't the system's: $(grep -m1 '^browser: launched ' "$log")"
+steps="$steps launched:$(app_active)"
+await '^browser: window on screen at ' || fail "the window launched behind didn't come on screen"
+steps="$steps shown:$(app_active)"
+grep -q '^browser: launched behind$' "$log" ||
+  fail "the launch by open -g put its window in front, by step$steps: $(grep -m1 '^browser: activated by the system at ' "$log")"
+# The UI out from under the launch picture, the launch's last step, by which Chromium has shown the
+# window and the tabs it brought back.
+await '^browser: UI shown at ' || fail "the UI launched behind didn't come out from under the launch picture"
+steps="$steps ui:$(app_active)"
+[ "$(app_active)" = 0 ] ||
+  fail "the app launched by open -g came forward, by step$steps: $(grep -m1 '^browser: activated by the system at ' "$log")"
+front=$(frontmost)
+[ "$front" = "$finder" ] || fail "the launch by open -g took the front from Finder, to $front"
 quit_launched
