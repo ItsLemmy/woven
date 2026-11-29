@@ -686,6 +686,9 @@ pub(crate) fn finish_opening(
         platform::host_watch_active(became_active);
     }
     follow_reduce_motion(cx);
+    if let Some((on, off)) = platform::caret_blink() {
+        browser::text_input::set_caret_blink(on, off);
+    }
     // After the first frame: no time shows before the Library opens.
     update_app_later(follow_clock);
     browser::shell::follow_scroll_bars(cx);

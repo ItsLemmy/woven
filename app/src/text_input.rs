@@ -14,6 +14,7 @@ use std::{
     collections::HashMap,
     ops::Range,
     rc::Rc,
+    time::Duration,
 };
 
 use crate::menu::Closed;
@@ -25,9 +26,9 @@ use gpui::{
     ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, Global, GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, ShapedLine, SharedString, Style,
-    Subscription, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, WeakFocusHandle, Window,
-    WindowId, accesskit, actions, div, fill, hsla, linear_color_stop, linear_gradient, point,
-    prelude::*, px, relative, size,
+    Subscription, Task, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, WeakFocusHandle,
+    Window, WindowId, accesskit, actions, div, fill, hsla, linear_color_stop, linear_gradient,
+    point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::*;
 
@@ -206,6 +207,35 @@ impl TextInput {
     pub(crate) fn drawn_bounds(&self) -> Option<Bounds<Pixels>> {
         self.last_bounds
     }
+}
+
+thread_local! {
+    /// How long the caret shows, then hides, as it blinks: the system's (`set_caret_blink`).
+    static BLINK: Cell<(Duration, Duration)> = const { Cell::new((HALF_SECOND, HALF_SECOND)) };
+}
+
+/// The caret's blink where the system says none: half a second shown, half hidden.
+const HALF_SECOND: Duration = Duration::from_millis(500);
+
+/// The caret blinks shown for `on`, then hidden for `off`, as the system's does.
+pub fn set_caret_blink(on: Duration, off: Duration) {
+    BLINK.set((on, off));
+}
+
+/// The caret's blink, as Zed's `BlinkManager` keeps it, though written here. It runs only while
+/// the field draws its caret focused in a window with the keyboard, not under Reduce Motion, so an
+/// idle browser stays asleep: a field that stops being drawn ends it at its next turn.
+#[derive(Default)]
+struct Blink {
+    /// The caret is hidden now, half way through a blink.
+    hidden: bool,
+    /// The blink's next turn, while it runs.
+    turn: Option<Task<()>>,
+    /// A frame drew the field since the last turn.
+    drawn: bool,
+    /// The text, selection and marked text the caret was last drawn with: a frame that draws
+    /// another shows it solid, as a keystroke or a caret move does, and blinks once it's still.
+    seen: Option<(SharedString, Range<usize>, Option<Range<usize>>)>,
 }
 
 /// Whether `window` has the keyboard now, as its platform says (`set_window_has_keyboard`).
@@ -441,6 +471,7 @@ pub struct TextInput {
     undo_passes: bool,
     /// The user has changed its text since its owner last set it.
     edited: bool,
+    blink: Blink,
 }
 
 impl TextInput {
@@ -476,6 +507,7 @@ impl TextInput {
             after_caret: false,
             undo_passes: false,
             edited: false,
+            blink: Blink::default(),
         }
     }
 
@@ -685,6 +717,75 @@ impl TextInput {
     /// An input method is composing in the field, so its text isn't what the user means yet.
     pub fn composing(&self) -> bool {
         self.marked_range.is_some()
+    }
+
+    /// A frame draws the field, its caret blinking if `blinks`: shown solid while what it's drawn
+    /// with changes, blinking from the end of a shown spell after. Whether the caret shows.
+    fn blink_drawn(&mut self, blinks: bool, window: &Window, cx: &mut Context<Self>) -> bool {
+        if !blinks {
+            self.blink = Blink::default();
+            return true;
+        }
+        self.blink.drawn = true;
+        let seen = (
+            self.content.clone(),
+            self.selected_range.clone(),
+            self.marked_range.clone(),
+        );
+        if self.blink.seen.as_ref() != Some(&seen) {
+            self.blink.seen = Some(seen);
+            self.blink.hidden = false;
+            self.blink_next(window, cx);
+        } else if self.blink.turn.is_none() {
+            self.blink_next(window, cx);
+        }
+        !self.blink.hidden
+    }
+
+    /// Waits out the caret's spell shown or hidden, then turns it.
+    fn blink_next(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (on, off) = BLINK.get();
+        let spell = if self.blink.hidden { off } else { on };
+        self.blink.turn = Some(cx.spawn_in(window, async move |field, cx| {
+            cx.background_executor().timer(spell).await;
+            field
+                .update_in(cx, |field, window, cx| field.blink_turn(window, cx))
+                .ok();
+        }));
+    }
+
+    /// The caret shows or hides, while it still blinks: a field undrawn since its last turn, or
+    /// that has lost the keyboard or gone still, stops with its caret shown.
+    fn blink_turn(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // This turn runs now; it finishes as it is.
+        if let Some(turn) = self.blink.turn.take() {
+            turn.detach()
+        }
+        let blinks = self.blink.drawn
+            && self.focus_handle.is_focused(window)
+            && window_has_keyboard(window)
+            && !crate::motion::still(cx);
+        match blinks {
+            true => {
+                self.blink.hidden = !self.blink.hidden;
+                self.blink.drawn = false;
+                self.blink_next(window, cx);
+            }
+            false => self.blink = Blink::default(),
+        }
+        cx.notify();
+    }
+
+    /// Whether the caret is hidden now, part way through a blink.
+    #[cfg(test)]
+    pub(crate) fn caret_hidden(&self) -> bool {
+        self.blink.hidden
+    }
+
+    /// Whether the caret's blink has a turn to come.
+    #[cfg(test)]
+    pub(crate) fn blinking(&self) -> bool {
+        self.blink.turn.is_some()
     }
 
     /// The field's text if it isn't `last` and an input method has committed it: what Find
@@ -1926,6 +2027,7 @@ impl Element for TextElement {
         let Some(line) = prepaint.line.take() else {
             return self.paint_lines(bounds, prepaint, window, cx);
         };
+        let caret = self.caret_shown(prepaint.cursor.is_some(), window, cx);
         // A line scrolled, or longer than the field, shows only within the field's sides; its
         // glyphs may still reach above and below the line's height.
         let tall = window.line_height();
@@ -1945,9 +2047,7 @@ impl Element for TextElement {
             for fade in prepaint.fades.drain(..) {
                 window.paint_quad(fade);
             }
-            if focus_handle.is_focused(window)
-                && let Some(cursor) = prepaint.cursor.take()
-            {
+            if caret && let Some(cursor) = prepaint.cursor.take() {
                 window.paint_quad(cursor);
             }
         });
@@ -2056,6 +2156,7 @@ impl TextElement {
         let Some(lines) = prepaint.lines.take() else {
             return;
         };
+        let caret = self.caret_shown(prepaint.cursor.is_some(), window, cx);
         let inset = self.input.read(cx).placeholder_inset();
         // Rows scrolled out of the field show only within it.
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -2076,9 +2177,7 @@ impl TextElement {
                 .ok();
                 top += line.size(lines.line_height).height;
             }
-            if focus_handle.is_focused(window)
-                && let Some(cursor) = prepaint.cursor.take()
-            {
+            if caret && let Some(cursor) = prepaint.cursor.take() {
                 window.paint_quad(cursor);
             }
         });
@@ -2087,6 +2186,18 @@ impl TextElement {
             input.lines = Some(lines);
         });
         self.drawn(bounds, window, cx);
+    }
+
+    /// Whether the frame draws the field's caret, which it has if `caret`: only while it's focused,
+    /// and not while it's hidden part way through a blink. It blinks only while its window has the
+    /// keyboard, and never under Reduce Motion.
+    fn caret_shown(&self, caret: bool, window: &mut Window, cx: &mut App) -> bool {
+        let focused = self.input.read(cx).focus_handle.is_focused(window);
+        let blinks = caret && focused && window_has_keyboard(window) && !crate::motion::still(cx);
+        let shown = self
+            .input
+            .update(cx, |input, cx| input.blink_drawn(blinks, window, cx));
+        focused && shown
     }
 
     /// What the field keeps of a frame that drew it, either way.
@@ -2236,6 +2347,8 @@ impl Focusable for TextInput {
     }
 }
 
+#[cfg(test)]
+mod blink_tests;
 #[cfg(test)]
 pub(crate) mod korean;
 #[cfg(test)]
