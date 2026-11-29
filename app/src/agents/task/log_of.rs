@@ -38,7 +38,7 @@ impl Agents {
         }
         for (at, line) in talk.lines.iter().enumerate() {
             match line {
-                Line::You(text) => records.push(Record::You(text.to_string())),
+                Line::You(text, _) => records.push(Record::You(text.to_string())),
                 Line::Said(text) => {
                     records.push(match talk.finished.iter().find(|(index, _)| *index == at) {
                         Some((_, when)) => Record::Answer {
@@ -171,7 +171,7 @@ pub(crate) fn drawn(records: &[Record]) -> Drawn {
         match record {
             Record::You(text) => {
                 close(&mut trace, &mut drawn.lines);
-                drawn.lines.push(Line::You(text.clone().into()));
+                drawn.lines.push(Line::you(text.clone()));
             }
             Record::Chip(title) => {
                 drawn.chip.get_or_insert_with(|| title.clone().into());
@@ -282,6 +282,9 @@ fn logged(kind: &IloKind) -> bool {
         | IloKind::StartedWithout { .. }
         | IloKind::EndedLeft { .. }
         | IloKind::Revoked { .. }
+        | IloKind::Added { .. }
+        | IloKind::Removed { .. }
+        | IloKind::NotCopiedHere { .. }
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. }
         | IloKind::Resumed { .. }
@@ -291,6 +294,7 @@ fn logged(kind: &IloKind) -> bool {
         | IloKind::KeepsNothing { .. }
         | IloKind::NoProfile { .. }
         | IloKind::NoSpace { .. }
+        | IloKind::KeptTab { .. }
         | IloKind::Kept { .. } => true,
     }
 }

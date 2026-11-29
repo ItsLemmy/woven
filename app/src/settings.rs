@@ -1571,7 +1571,7 @@ impl Settings {
             section => section.name(),
         };
         let base = self.base();
-        // In the heading face, 22 on 28, semibold (spec-settings.md › The window).
+        // In the heading face, 22 on 28, semibold (docs/ux-spec.md › Settings).
         let title = shell::display_text(title, form::TITLE_SIZE, form::TITLE_LINE, cx)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(base.opacity(TITLE));
@@ -3877,7 +3877,7 @@ impl Settings {
     /// Agents: the switch that lets agents in, the tasks ⇥ asks in ⌘T, the apps that connect,
     /// and each agent's permissions and what it did in this run, newest first.
     /// Agents' pages, Threads, Models, Access and Other apps, in that order: what was one page of
-    /// agents, each part on the page the owner drew it on (spec-settings.md › S8 to S11).
+    /// agents, each part on the page the owner drew it on (docs/ux-spec.md › Settings).
     fn agents(&self, agents: &Entity<Agents>, accent: Rgba, cx: &mut Context<Self>) -> [Page; 4] {
         let look = &self.look;
         let on = agents.read(cx).threads();
@@ -4626,6 +4626,8 @@ impl Settings {
         let remove = removes.then(|| {
             let agents = agents.clone();
             self.button("remove-kept-tasks", REMOVE_ALL)
+                .relative()
+                .child(self.drawn("remove kept threads".into()))
                 .on_click(move |_, _, cx| ask_remove_kept(agents.clone(), kept, None, cx))
                 .into_any_element()
         });
@@ -4723,31 +4725,10 @@ impl Settings {
     }
 
     /// The sites where the user answered the agent for good, each with Revoke, and Revoke All
-    /// for several, then the tabs of its Space the user doesn't hold, with Take Back All; None
-    /// for none.
+    /// for several; None for none.
     fn grants(&self, agents: &Entity<Agents>, client: Client, cx: &App) -> Option<gpui::Div> {
-        let look = &self.look;
-        let mut rows = self.answers(agents, client.id(), cx);
-        let tabs = agents.read(cx).tabs_to_take(client.id(), cx).len();
-        if tabs > 0 {
-            let agents = agents.clone();
-            let take = self
-                .button(("take-back-agent-tabs", client as usize), "Take Back All")
-                .on_click(move |_, _, cx| {
-                    agents.update(cx, |agents, cx| agents.take_back_all(client.id(), cx))
-                });
-            let open = match tabs {
-                1 => "1 tab it may act in".into(),
-                _ => format!("{tabs} tabs it may act in"),
-            };
-            rows.push(line_row(
-                look,
-                "Its tabs",
-                Some(open.into()),
-                vec![take.into_any_element()],
-            ));
-        }
-        (!rows.is_empty()).then(|| group(look, rows))
+        let rows = self.answers(agents, client.id(), cx);
+        (!rows.is_empty()).then(|| group(&self.look, rows))
     }
 
     /// The sites where the user answered for good, by `key`, the answers' keeper: a connected
@@ -6492,8 +6473,7 @@ impl Settings {
             Section::SyncImport => {
                 let sync = Page::new(
                     Section::SyncImport,
-                    "Sync Spaces, bookmarks, passwords and open tabs across your devices, \
-                     encrypted with a key only they hold.",
+                    "Spaces, tabs, bookmarks and passwords, encrypted end to end.",
                     vec![Block::View(self.account.clone().into_any_element())],
                 );
                 joined(sync, [("Import", self.import_export(cx))])

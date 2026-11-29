@@ -1166,25 +1166,21 @@ fn clear_archive_leaves_the_tasks_view(cx: &mut TestAppContext) {
     );
 }
 
-/// ⌘↩ on the page watched is the strip's Take Over while the agent drives it, which gives the
-/// page the keyboard, and Hand Back once the user has it, which takes it back for the UI. ⌘. is
-/// Stop.
+/// ⌘. on the page watched is Stop, and ⌘↩ is Back to Pinned URL's own: a thread's tab stays its
+/// own, so nothing takes it over or hands it back (#4462).
 #[gpui::test]
-fn the_strip_takes_over_hands_back_and_stops(cx: &mut TestAppContext) {
+fn the_strip_stops_and_never_takes_over(cx: &mut TestAppContext) {
     let (shell, host, cx) = shell_with_task(cx);
     watching(&shell, &host, cx);
-    let status = |held: Vec<(u64, SharedString)>| {
-        let doing = "Typed · flights.example".into();
-        vec![Status {
+    shell.update(cx, |shell, cx| {
+        let status = Status {
             agent: "task-1".into(),
             name: "Claude".into(),
             space: 3,
-            doing,
-            held,
-        }]
-    };
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(status(Vec::new()), cx);
+            doing: "Typed · flights.example".into(),
+            held: Vec::new(),
+        };
+        shell.set_agent_status(vec![status], cx);
         shell.agent_acted("task-1".into(), 30, cx);
     });
     host.take();
@@ -1193,279 +1189,6 @@ fn the_strip_takes_over_hands_back_and_stops(cx: &mut TestAppContext) {
     shell.update(cx, |shell, cx| {
         shell.run(Command::BackToPinnedUrl, "ui", cx)
     });
-    assert_eq!(host.take(), ["take over task-1 30", "focus page"]);
-
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(status(vec![(30, "".into())]), cx)
-    });
-    shell.update(cx, |shell, cx| {
-        shell.run(Command::BackToPinnedUrl, "page", cx)
-    });
-    assert_eq!(host.take(), ["hand back 30", "focus ui"]);
-    assert_eq!(
-        shell.read_with(cx, |shell, _| shell.task_shown()),
-        Some((3, Some(30)))
-    );
-}
-
-/// A page the user took over says so at the end of its row at the sidebar's foot, while the task
-/// works on or waits for them elsewhere; the page it handed them has its row's own word.
-#[gpui::test]
-fn a_taken_over_pages_row_ends_in_its_bars_title(cx: &mut TestAppContext) {
-    use crate::agents::task::{Card, Dot, Word};
-    use crate::shell::task_cards::PageWord;
-    let (shell, host, cx) = shell_with_task(cx);
-    watching(&shell, &host, cx);
-    let card = |dot: Dot| Card {
-        kept_picture: None,
-        agent: "task-1".into(),
-        home: 1,
-        space: 3,
-        name: "Claude".into(),
-        replies: true,
-        title: "Find a flight".into(),
-        status: SharedString::default(),
-        steps: Vec::new(),
-        last_tab: None,
-        line: None,
-        ended_at: None,
-        asks: false,
-        dot,
-        wait: Default::default(),
-        word: Word::for_dot(dot),
-        pages: vec![30, 31],
-        tier: Default::default(),
-        question: None,
-        open: Vec::new(),
-        page_steps: Vec::new(),
-        retry: false,
-        fix: None,
-    };
-    let hold = |why: &str, cx: &mut VisualTestContext| {
-        shell.update(cx, |shell, cx| {
-            let status = Status {
-                agent: "task-1".into(),
-                name: "Claude".into(),
-                space: 3,
-                doing: "Typed · flights.example".into(),
-                held: vec![(30, why.to_string().into())],
-            };
-            shell.set_agent_status(vec![status], cx);
-        });
-    };
-    hold("", cx);
-    for dot in [Dot::Working, Dot::Waiting] {
-        shell.read_with(cx, |shell, _| {
-            let row = shell.page_word(&card(dot), 30);
-            assert_eq!(row, PageWord::Driving);
-        });
-    }
-    hold("Sign in", cx);
-    shell.read_with(cx, |shell, _| {
-        let row = shell.page_word(&card(Dot::Waiting), 30);
-        assert_eq!(row, PageWord::NeedsYou);
-    });
-}
-
-/// A press in the agent's page watched takes it over, as Take Over did, and the press is the page's
-/// (#1080): the Agents hear the same take over, so nothing else moves. Pressed again while the user
-/// holds it, nothing more happens; ⌘↩ then hands it back. A press in the page beside it in its
-/// split view takes that tab over, not the one watched (#3243), and one in another agent's tab, or
-/// with no agent at work, takes nothing.
-#[gpui::test]
-fn a_press_in_the_agents_page_takes_it_over_and_hand_back_gives_it_back(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell_with_task(cx);
-    watching(&shell, &host, cx);
-    let status = |held: Vec<(u64, SharedString)>| {
-        vec![Status {
-            agent: "task-1".into(),
-            name: "Claude".into(),
-            space: 3,
-            doing: "Typed · flights.example".into(),
-            held,
-        }]
-    };
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(status(Vec::new()), cx);
-        shell.agent_acted("task-1".into(), 30, cx);
-    });
-    host.take();
-    shell.update(cx, |shell, cx| shell.page_pressed(20, cx));
-    assert!(
-        host.take().is_empty(),
-        "a press in another agent's tab took it from the window watching a task"
-    );
-    shell.update(cx, |shell, cx| shell.page_pressed(31, cx));
-    assert_eq!(host.take(), ["take over task-1 31"]);
-    shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
-    assert_eq!(host.take(), ["take over task-1 30"]);
-
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(status(vec![(30, "".into()), (31, "".into())]), cx)
-    });
-    shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
-    assert!(
-        host.take().is_empty(),
-        "a press in a page the user holds took it again"
-    );
-    shell.update(cx, |shell, cx| {
-        shell.run(Command::BackToPinnedUrl, "page", cx)
-    });
-    assert_eq!(host.take(), ["hand back 30", "focus ui"]);
-
-    shell.update(cx, |shell, cx| shell.set_agent_status(Vec::new(), cx));
-    shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
-    assert!(
-        host.take().is_empty(),
-        "a press with no agent at work took a page"
-    );
-}
-
-/// Whose tab it is decides, not where the agent acted last (#3503): a press in the tab it acted in
-/// last takes it over, which ends its session there, and a press in the other tab of its split view
-/// then takes that one over too. A press on a tab's dialog comes as a press in its tab.
-#[gpui::test]
-fn a_press_takes_over_each_of_the_agents_tabs_after_the_one_it_acted_in(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell_with_task(cx);
-    watching(&shell, &host, cx);
-    let status = |held: Vec<(u64, SharedString)>| {
-        vec![Status {
-            agent: "task-1".into(),
-            name: "Claude".into(),
-            space: 3,
-            doing: "Typed · flights.example".into(),
-            held,
-        }]
-    };
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(status(Vec::new()), cx);
-        shell.agent_acted("task-1".into(), 31, cx);
-    });
-    host.take();
-    shell.update(cx, |shell, cx| shell.page_pressed(31, cx));
-    assert_eq!(host.take(), ["take over task-1 31"]);
-    // The core ends the agent's session in the tab taken over, where it acted last.
-    shell.update(cx, |shell, cx| {
-        shell.agent_session_ended("task-1", 31, cx);
-        shell.set_agent_status(status(vec![(31, "".into())]), cx);
-    });
-    host.take();
-    shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
-    assert_eq!(
-        host.take(),
-        ["take over task-1 30"],
-        "a press in the agent's other tab took nothing once the tab it acted in last was taken over"
-    );
-}
-
-/// ⌘↩ reaches the strip before the agent's page does, as ⌘. does, so a form in the page can't
-/// keep it as its own Send (#1080): Take Over while the agent drives, Hand Back once the user
-/// holds the page. Without an agent's page, and from the UI's keys, where the command bar's ⌘↩
-/// is its own, it's left alone.
-#[gpui::test]
-fn take_over_and_hand_back_come_before_the_agents_page(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell_with_task(cx);
-    watching(&shell, &host, cx);
-    let page_key = |cx: &mut VisualTestContext| {
-        shell.update(cx, |shell, cx| shell.run_agent_page_key("cmd-enter", cx))
-    };
-    let status = |held: Vec<(u64, SharedString)>| {
-        vec![Status {
-            agent: "task-1".into(),
-            name: "Claude".into(),
-            space: 3,
-            doing: "Typed · flights.example".into(),
-            held,
-        }]
-    };
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(status(Vec::new()), cx);
-        shell.agent_acted("task-1".into(), 30, cx);
-    });
-    host.take();
-    assert!(!shell.update(cx, |shell, cx| shell.run_agent_key("cmd-enter", cx)));
-    assert!(page_key(cx));
-    assert_eq!(host.take(), ["take over task-1 30", "focus page"]);
-
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(status(vec![(30, "".into())]), cx)
-    });
-    assert!(page_key(cx));
-    assert_eq!(host.take(), ["hand back 30", "focus ui"]);
-
-    shell.update(cx, |shell, cx| shell.set_agent_status(Vec::new(), cx));
-    host.take();
-    assert!(!page_key(cx), "⌘↩ was kept from a page no agent works in");
-    assert!(host.take().is_empty());
-}
-
-/// Under Wayland GPUI gets the key the page had too, after the app answered it, and Hand Back has
-/// given the UI the keyboard by then: that copy of ⌘↩ isn't the UI's Back to Pinned URL as well,
-/// which would leave the agent's Space. A later ⌘↩ in the UI is.
-#[cfg(target_os = "linux")]
-#[gpui::test]
-fn hand_back_from_the_page_is_one_press_in_the_ui_too(cx: &mut TestAppContext) {
-    cx.update(crate::shell::commands::bind_keys);
-    let (shell, host, cx) = shell_with_task(cx);
-    watching(&shell, &host, cx);
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(
-            vec![Status {
-                agent: "task-1".into(),
-                name: "Claude".into(),
-                space: 3,
-                doing: "Typed · flights.example".into(),
-                held: vec![(30, "".into())],
-            }],
-            cx,
-        )
-    });
-    host.take();
-    assert!(shell.update(cx, |shell, cx| shell.run_agent_page_key("cmd-enter", cx)));
-    assert_eq!(host.take(), ["hand back 30", "focus ui"]);
-    cx.update(|window, cx| window.focus(&shell.read(cx).focus_handle.clone(), cx));
-    cx.simulate_keystrokes("cmd-enter");
-    assert!(host.take().is_empty(), "the page's ⌘↩ ran in the UI too");
-    cx.simulate_keystrokes("cmd-enter");
-    assert!(!host.take().is_empty(), "a ⌘↩ of the UI's own did nothing");
-}
-
-/// A scroll never takes the agent's page over: the wheel's buttons, 4 to 7 on X11, aren't presses,
-/// and scrolling over the page area takes nothing, where every mouse button's press does.
-#[gpui::test]
-fn a_scroll_in_the_agents_page_never_takes_it_over(cx: &mut TestAppContext) {
-    for button in [1, 2, 3, 8, 9] {
-        assert!(crate::agents::press_takes_over(button), "button {button}");
-    }
-    for wheel in 4..=7 {
-        assert!(
-            !crate::agents::press_takes_over(wheel),
-            "the wheel's {wheel}"
-        );
-    }
-    let (shell, host, cx) = shell_with_task(cx);
-    watching(&shell, &host, cx);
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(
-            vec![Status {
-                agent: "task-1".into(),
-                name: "Claude".into(),
-                space: 3,
-                doing: "Typed · flights.example".into(),
-                held: Vec::new(),
-            }],
-            cx,
-        );
-        shell.agent_acted("task-1".into(), 30, cx);
-    });
-    host.take();
-    let over_the_page = point(px(700.), px(400.));
-    cx.simulate_event(gpui::ScrollWheelEvent {
-        position: over_the_page,
-        delta: gpui::ScrollDelta::Lines(point(0., -3.)),
-        ..Default::default()
-    });
-    cx.run_until_parked();
     let calls = host.take();
     assert!(
         !calls.iter().any(|call| call.starts_with("take over")),
@@ -1473,12 +1196,96 @@ fn a_scroll_in_the_agents_page_never_takes_it_over(cx: &mut TestAppContext) {
     );
 }
 
+/// ⌘↩ in a thread's page is the page's own, as a form's Send in it: nothing takes the page over or
+/// hands it back (#4462).
+#[gpui::test]
+fn command_return_in_a_threads_page_is_the_pages(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching(&shell, &host, cx);
+    shell.update(cx, |shell, cx| {
+        let status = Status {
+            agent: "task-1".into(),
+            name: "Claude".into(),
+            space: 3,
+            doing: "Typed · flights.example".into(),
+            held: Vec::new(),
+        };
+        shell.set_agent_status(vec![status], cx);
+        shell.agent_acted("task-1".into(), 30, cx);
+    });
+    host.take();
+    let kept = shell.update(cx, |shell, cx| shell.run_agent_page_key("cmd-enter", cx));
+    assert!(!kept, "⌘↩ was kept from the thread's page");
+    assert!(host.take().is_empty());
+}
+
+/// A press in a thread's page watched gives it the keyboard, with the sidebar shown or hidden,
+/// and takes nothing over (#4518, #4462): typing follows the press, whether or not the press
+/// itself reached the page. One in the page beside it in its split view selects that page first,
+/// as a click there focuses it. The thread acting there asks for no keyboard, and a press in
+/// another thread's tab, or with no thread at work, does nothing.
+#[gpui::test]
+fn a_press_in_the_agents_page_focuses_it(cx: &mut TestAppContext) {
+    for hidden in [false, true] {
+        let (shell, host, cx) = shell_with_task(cx);
+        watching(&shell, &host, cx);
+        if hidden {
+            shell.update(cx, |shell, cx| shell.run(Command::ToggleSidebar, "key", cx));
+            assert!(shell.read_with(cx, |shell, _| shell.sidebar_hidden));
+        }
+        shell.update(cx, |shell, cx| {
+            let status = Status {
+                agent: "task-1".into(),
+                name: "Claude".into(),
+                space: 3,
+                doing: "Typed · flights.example".into(),
+                held: Vec::new(),
+            };
+            shell.set_agent_status(vec![status], cx);
+            shell.agent_acted("task-1".into(), 30, cx);
+        });
+        assert!(
+            !host
+                .take()
+                .iter()
+                .any(|call| call.starts_with("focus page")),
+            "the thread acting in its page gave it the keyboard, sidebar hidden {hidden}"
+        );
+        shell.update(cx, |shell, cx| shell.page_pressed(20, cx));
+        assert!(
+            host.take().is_empty(),
+            "a press in another thread's tab did something, sidebar hidden {hidden}"
+        );
+        shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
+        assert_eq!(host.take(), ["focus page"], "sidebar hidden {hidden}");
+        shell.update(cx, |shell, cx| shell.page_pressed(31, cx));
+        assert_eq!(
+            host.take(),
+            ["select 31", "focus page"],
+            "sidebar hidden {hidden}"
+        );
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.agent_page().map(|(_, tab)| tab)),
+            Some(31),
+            "the area doesn't show the page pressed as the split's focused one"
+        );
+
+        shell.update(cx, |shell, cx| shell.set_agent_status(Vec::new(), cx));
+        host.take();
+        shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
+        assert!(
+            host.take().is_empty(),
+            "a press with no thread at work did something, sidebar hidden {hidden}"
+        );
+    }
+}
+
 /// An agent at work in a tab it then closes is at work nowhere: the page watched, its Space's other
-/// tab, shows no bar for it, and Take Over offers nothing, until it acts in a tab again.
+/// tab, shows no bar for it, until it acts in a tab again.
 #[gpui::test]
 fn an_agent_is_at_work_in_no_tab_once_it_closes_the_one_it_was_in(cx: &mut TestAppContext) {
     use crate::shell::agent_bar::Bar;
-    let (shell, host, cx) = shell_with_task(cx);
+    let (shell, _host, cx) = shell_with_task(cx);
     still(cx);
     let view = conversation(cx);
     shell.update(cx, |shell, cx| shell.open_task(3, view, cx));
@@ -1518,9 +1325,6 @@ fn an_agent_is_at_work_in_no_tab_once_it_closes_the_one_it_was_in(cx: &mut TestA
         None,
         "the bar still shows the agent at work in its closed tab"
     );
-    host.take();
-    shell.update(cx, |shell, cx| shell.agent_bar_primary(cx));
-    assert!(host.take().is_empty(), "Take Over asked for the closed tab");
 
     shell.update(cx, |shell, cx| shell.agent_acted("task-1".into(), 31, cx));
     assert_eq!(at_work(cx), Some(31));
@@ -1841,6 +1645,7 @@ fn watching_working(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
+        kept: Vec::new(),
     };
     shell.update(cx, |shell, cx| {
         shell.set_task_cards(vec![card], cx);
@@ -1914,11 +1719,11 @@ fn a_key_closing_the_library_never_gives_an_agents_page_the_keyboard(cx: &mut Te
     assert!(root, "the field kept the UI's keyboard");
 }
 
-/// A press on the card of the agent's page watched whose renderer died, its Reload for one, is the
-/// user acting on the agent's tab: it takes the tab over, as a press in its page does, and the
-/// Reload still loads the page again (#3433).
+/// A press on the card of the agent's page watched whose renderer died, its Reload for one, loads
+/// the page again (#3433), and the tab stays the thread's, as with a press in its page (#4462):
+/// the press gives the page the keyboard, as one in a page with a renderer does (#4518).
 #[gpui::test]
-fn a_press_on_the_crash_card_of_the_agents_page_takes_it_over(cx: &mut TestAppContext) {
+fn a_press_on_the_crash_card_of_the_agents_page_reloads_it(cx: &mut TestAppContext) {
     let (shell, host, cx) = shell_with_task(cx);
     watching(&shell, &host, cx);
     shell.update(cx, |shell, cx| {
@@ -1959,7 +1764,7 @@ fn a_press_on_the_crash_card_of_the_agents_page_takes_it_over(cx: &mut TestAppCo
         "{reload:?} is in the page's place {place:?}"
     );
     cx.simulate_click(reload.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["take over task-1 30", "reload 30"]);
+    assert_eq!(host.take(), ["focus page", "reload 30"]);
 }
 
 /// An agent's tab never takes the user's keyboard with its page's alert (#3461): split in its own

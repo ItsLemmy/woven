@@ -210,8 +210,8 @@ impl Shell {
         }
     }
 
-    /// ⌘T's ↩ is starting a task from this window's Space, over the tab it shows: as the
-    /// composer's does, its conversation takes that tab's place as its card comes in.
+    /// ⌘T's ↩ is starting a task from this window's Space, over the tab or thread it shows: as the
+    /// composer's does, its conversation takes that one's place as its card comes in.
     pub fn bar_starting(&mut self) {
         self.show_started = Some(ShowStarted::Asked {
             home: self.space(),
@@ -256,7 +256,9 @@ impl Shell {
             return;
         }
         self.show_started = None;
-        if self.selected == over && self.space() == home && self.talk_agent().is_none() {
+        // Over a thread too, which it takes the place of as of a tab, the old one going on (#4523).
+        // A thread the user opened since cleared the mark (show_task).
+        if self.selected == over && self.space() == home {
             self.show_task(agent, cx);
         }
     }

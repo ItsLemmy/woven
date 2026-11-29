@@ -1,4 +1,4 @@
-//! A new profile's first launch (spec-first-run.md, first-run-v9): one card over the desktop, in a
+//! A new profile's first launch (docs/ux-spec.md › Onboarding): one card over the desktop, in a
 //! window of its own (window.rs) that is the only one on screen until it ends, with up to seven
 //! steps, each shown only when it has something to ask. Only a launch with nothing to bring back
 //! starts it, and Help › Welcome plays it again, so a normal launch never draws or loads any of it.
@@ -169,22 +169,32 @@ impl Step {
 
     /// The split steps: controls in a column at the left, the picture's plane at the right. Only a
     /// step whose picture is in, so no blank plane is ever shown: v9 splits Assistant and Space,
-    /// and until Assistant's picture lands its own column is centred as Bring your stuff's is.
-    fn split(self) -> bool {
+    /// and until Assistant's picture lands its own column is centred as Bring your stuff's is. The
+    /// move's Welcome has the user's own sidebar (#4510).
+    pub(super) fn split(self) -> bool {
         Self::PICTURED.contains(&self)
     }
 
     /// The steps whose picture is in.
-    const PICTURED: &[Step] = &[Step::Space];
+    const PICTURED: &[Step] = &[Step::Space, Step::Moved];
 }
 
-/// The switches' rows on the card. On is the text's ink with a knob of the card's, as Settings'
-/// are: no green on a control. A row's second line is text-2, as Look::on's mix over the card's
+/// The switches' rows on the card, as the one look's switch is (#4401): on, the text's ink with a
+/// knob of the card's; off, the ink at the switch's off strength with a knob of the ink. No green
+/// and no accent on a control. A row's second line is text-2, as Look::on's mix over the card's
 /// see-through ground would all but vanish.
-fn switch_look(inks: Inks) -> Look {
+pub(super) fn switch_look(inks: Inks) -> Look {
+    use crate::tokens::settings::{SWITCH_OFF, SWITCH_OFF_LIGHT};
+    let off = if inks.light {
+        SWITCH_OFF_LIGHT
+    } else {
+        SWITCH_OFF
+    };
     Look {
         knob_on: inks.fill(true),
         detail: inks.text_2(),
+        switch_off: inks.group().blend(inks.text(1.).opacity(off)),
+        knob: inks.text(1.),
         ..Look::on(inks.group(), inks.text(1.), inks.text(1.))
     }
 }
@@ -414,6 +424,8 @@ pub(super) struct Onboarding {
     _assistants: Option<Subscription>,
     /// The assistants' rows the preview shows, as it has no Agents to read.
     shown_assistants: Option<Vec<(crate::agents::runner::Cli, crate::agents::sign_in::Shown)>>,
+    /// The preview opened Other apps with no Agents: it shows Claude Code and Codex, untouched.
+    shown_apps: bool,
     /// Help improve as turned at the last step, None while untouched: it's set as the step is left.
     help: Option<bool>,
     /// When the command's line to paste was last copied, which Copy Line says for a moment.
@@ -691,6 +703,7 @@ impl Shell {
                 })
             }),
             shown_assistants: None,
+            shown_apps: false,
             help: None,
             copied: None,
             default_row: !self.browser.is_default_browser(),
@@ -1053,14 +1066,35 @@ impl Shell {
         self.onboarding_to(step, cx);
     }
 
-    /// Goes on through the card to the step numbered `number`, for the preview's captures.
+    /// Opens the card at the step numbered `number`, for the preview's captures: that step shows
+    /// though this computer has nothing for it to ask, in its place among the flow's steps, so each
+    /// can be captured. The move's Other apps lists Claude Code and Codex where none was connected.
     pub fn onboarding_to(&mut self, number: &str, cx: &mut Context<Self>) {
-        while let Some(onboarding) = self.onboarding.as_ref()
-            && onboarding.ending.is_none()
-            && onboarding.step.number() != number
-        {
-            self.onboarding_next(cx);
+        let still = crate::motion::still(cx);
+        let Some(onboarding) = self.onboarding.as_mut() else {
+            return;
+        };
+        let order: &[Step] = match onboarding.flow {
+            Flow::New => &STEPS,
+            Flow::Moved => &MOVED,
+        };
+        let Some(&step) = order.iter().find(|step| step.number() == number) else {
+            return;
+        };
+        let steps = std::mem::take(&mut onboarding.steps);
+        onboarding.steps = (order.iter().copied())
+            .filter(|each| *each == step || steps.contains(each))
+            .collect();
+        onboarding.shown_apps = step == Step::OtherApps && crate::agents::global(cx).is_none();
+        if step == Step::Reconnect && onboarding.reconnect.is_empty() {
+            onboarding.reconnect = vec![
+                crate::agents::Client::ClaudeCode,
+                crate::agents::Client::Codex,
+            ];
         }
+        onboarding.show(step, still);
+        log!("browser: onboarding step {}", step.number());
+        cx.notify();
     }
 
     /// The step's main button: what it offers, then on.
@@ -1476,6 +1510,7 @@ impl Shell {
         let grown_fill = self.window_tint();
         let viewport = window.viewport_size();
         let viewport = (f32::from(viewport.width), f32::from(viewport.height));
+        let moved_playing = self.moved_playing(cx);
         let onboarding = self.onboarding.as_mut()?;
         let light = onboarding.light.unwrap_or_else(|| {
             matches!(
@@ -1620,8 +1655,16 @@ impl Shell {
             !still && onboarding.secs_since(onboarding.progress.2) < t::PROGRESS_MOTION;
         let ending = onboarding.ending.map(|at| onboarding.secs_since(at));
         let bringing = onboarding.bring.moving || onboarding.ways.moving;
-        onboarding.drawing =
-            !came || entry.is_some() || ending.is_some() || sliding || progressing || bringing;
+        // The move's Welcome plays its picture on frames while it's on screen and arriving, and
+        // then holds it still.
+        let picturing = step == Step::Moved && window.is_visible() && moved_playing;
+        onboarding.drawing = !came
+            || entry.is_some()
+            || ending.is_some()
+            || sliding
+            || progressing
+            || bringing
+            || picturing;
         // The new tab's bar, opened at the press under a grown card, draws its first frame in a
         // block the Mac's host queues on the main thread behind the card's next frames, which then
         // keep it waiting (#4490). So one frame of the content's fade, never the exit's last,
@@ -1753,7 +1796,7 @@ impl Shell {
                 .when(exiting.is_none(), |card| {
                     card.on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
                 })
-                .child(card::plate(plate, fill, inks.rim()))
+                .child(card::plate(plate, fill, inks.rim()).children(self.place(step, "card")))
                 .child(match exit.as_ref().map(|exit| exit.offset) {
                     // Centred in the window as the card is, however the host has grown it.
                     Some((left, top)) => card::at(left, top)
@@ -1845,15 +1888,28 @@ impl Shell {
                     true => (div().into_any_element(), Some(controls)),
                     false => (controls, None),
                 };
+                // The move's Welcome says its words in its column, over its chips.
+                let controls = match step {
+                    Step::Moved => self.moved_column(said.clone(), inks, cx),
+                    _ => controls,
+                };
                 let span = card::foot_span(step);
                 let back = back.filter(|_| !first).map(|back| back.into_any_element());
                 let mut trail_parts = Vec::new();
                 trail_parts.extend(skip);
                 trail_parts.extend(trail);
-                // Your first Space's editor starts under its heading, as the mock's does.
+                // Your first Space's editor starts under its heading, as the mock's does. The move's
+                // Welcome has its heading in its column, centred down the plane beside it.
+                let [_, plane_top, _, plane_height] = t::PLANE;
                 let top = match step {
                     Step::Space => t::SPACE_EDITOR[0],
+                    Step::Moved => plane_top,
                     _ => t::BODY_TOP,
+                };
+                let [foot_top, _] = t::FOOT;
+                let height = match step {
+                    Step::Moved => plane_height,
+                    _ => foot_top - top - t::FOOT_GAP,
                 };
                 let column = match step.split() {
                     true => span.1 - span.0,
@@ -1863,27 +1919,29 @@ impl Shell {
                     true => card::at(span.0, top).w(px(column)),
                     false => card::at((t::WIDTH - column) / 2., top).w(px(column)),
                 };
-                let [foot_top, _] = t::FOOT;
+                let picture = match step {
+                    Step::Space => self.space_picture(cx),
+                    Step::Moved => self.moved_picture(cx),
+                    _ => None,
+                };
                 div()
                     .size_full()
                     .children(step.split().then(|| {
                         // The plane is placed absolutely, out of the flow, so the heading after it
                         // keeps its place at the card's top.
                         card::plane(inks)
-                            .children(
-                                (step == Step::Space)
-                                    .then(|| self.space_picture(cx))
-                                    .flatten(),
-                            )
+                            .children(picture)
                             .children(self.place(step, "plane"))
                     }))
+                    .when(step != Step::Moved, |content| {
+                        content.child(
+                            card::heading((title, line), !step.split(), inks, cx)
+                                .size_full()
+                                .children(self.place(step, "heading")),
+                        )
+                    })
                     .child(
-                        card::heading((title, line), !step.split(), inks, cx)
-                            .size_full()
-                            .children(self.place(step, "heading")),
-                    )
-                    .child(
-                        body.h(px(foot_top - top - t::FOOT_GAP))
+                        body.h(px(height))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .flex()
                             .flex_col()
@@ -1893,7 +1951,15 @@ impl Shell {
                             .child(controls),
                     )
                     .children(over)
-                    .child(card::foot(span, back, Some(progress), trail_parts, inks))
+                    .child(card::foot(
+                        span,
+                        back,
+                        Some(progress),
+                        self.place(step, "progress")
+                            .map(IntoElement::into_any_element),
+                        trail_parts,
+                        inks,
+                    ))
             }
         };
         // A screen reader reads the step as a dialog called by its title, with its line.
@@ -1947,7 +2013,6 @@ impl Shell {
             Step::Favorites => self.bring_tiles(bring, inks, cx),
             Step::Space => self.space_controls(inks).into_any_element(),
             Step::OtherApps => self.other_apps_ways(ways, inks, cx),
-            Step::Moved => self.moved_chips(inks, cx),
             Step::Reconnect => self.reconnect_rows(inks, cx),
             _ => div().into_any_element(),
         };
@@ -2041,9 +2106,10 @@ impl Shell {
             .map(|onboarding| which(onboarding).clone())
     }
 
-    /// The foot's Back.
+    /// The foot's Back: a quiet plate as tall as the button across from it, so the foot's two ends
+    /// sit the card's padding in from its edges and read alike (#4510).
     fn back(&self, step: Step, inks: Inks, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        card::bare("onboarding-back", "Back".into(), inks)
+        card::quiet("onboarding-back", "Back".into(), inks)
             .when(self.a11y, |control| named_button(control, "Back"))
             .when_some(self.step_stop(step, |o| &o.back_stop), |control, stop| {
                 control.track_focus(&stop).focus_from_keys_only()
@@ -2534,14 +2600,13 @@ impl Shell {
     }
 
     /// You're woven in (v9 §9): the knot whole, the heading, the default browser's row and Help
-    /// improve, then Start Browsing on the foot's line, Back at its start.
+    /// improve, then Start Browsing at the foot's end, Back at its start.
     fn done(&mut self, inks: Inks, first: bool, cx: &mut Context<Self>) -> gpui::Div {
         let os = self.onboarding.as_ref().map_or(Os::Mac, |o| o.os);
         let (title, _) = Step::Done.message(os);
         let [knot, knot_top] = t::DONE_KNOT;
         let [_, _, size, height] = t::HEADING;
         let [group_top, group_width] = t::DONE_GROUP;
-        let [foot_top, foot_height] = t::FOOT;
         let mut rows: Vec<AnyElement> = Vec::new();
         let shown = self.onboarding.as_ref().is_some_and(|o| o.default_row);
         if shown {
@@ -2576,19 +2641,16 @@ impl Shell {
                     )),
                 )
             })
-            .child(
-                card::at(0., foot_top)
-                    .w(px(t::WIDTH))
-                    .h(px(foot_height))
-                    .flex()
-                    .justify_center()
-                    .child(main),
-            )
-            .children(back.map(|back| {
-                card::at(t::FOOT_SIDE, foot_top)
-                    .h(px(foot_height))
-                    .child(back)
-            }))
+            // Start Browsing sits at the foot's end, as every step's main button does; the centre
+            // is empty, as nothing is left to count.
+            .child(card::foot(
+                card::foot_span(Step::Done),
+                back.map(IntoElement::into_any_element),
+                None,
+                None,
+                vec![main],
+                inks,
+            ))
     }
 
     /// The default browser's row: Make Default while the system can be asked, a check disc once the

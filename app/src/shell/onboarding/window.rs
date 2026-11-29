@@ -1,4 +1,4 @@
-//! First run's window of its own (spec-first-run.md): the card's size, with no title bar and no
+//! First run's window of its own (docs/ux-spec.md › Onboarding): the card's size, with no title bar and no
 //! close, the only window on screen until first run ends, drawing the card the shell keeps.
 
 use gpui::{

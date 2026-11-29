@@ -335,13 +335,8 @@ impl Helpers {
         self.opening.clear();
         self.started = 0;
         self.stopping = None;
-        self.settle(None);
-    }
-
-    /// The limit's lines are acted on: those about `tab`, or all of them.
-    pub(super) fn settle(&mut self, tab: Option<u64>) {
         for over in &mut self.over {
-            over.settled |= tab.is_none_or(|tab| over.tab == tab);
+            over.settled = true;
         }
     }
 
@@ -450,7 +445,7 @@ pub(super) fn lines(task: &Task, lines: &mut Vec<Line>) {
             settled: over.settled || task.ended.is_some(),
         });
         let next = (lines.iter().enumerate())
-            .filter(|(_, line)| matches!(line, Line::You(_)))
+            .filter(|(_, line)| matches!(line, Line::You(..)))
             .nth(over.turn)
             .map(|(at, _)| at);
         lines.insert(next.unwrap_or(lines.len()), line);

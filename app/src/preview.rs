@@ -1502,10 +1502,6 @@ impl Browser for Fake {
         false
     }
 
-    fn take_over(&self, _: SharedString, _: u64, _: &mut App) {}
-
-    fn hand_back(&self, _: u64, _: &mut App) {}
-
     fn stop_agent(&self, _: SharedString, _: &mut App) {}
 
     fn task(&self, _: SharedString, _: browser::agents::task::TaskAction, _: &mut App) {}
@@ -2217,6 +2213,7 @@ impl command_bar::Host for PreviewBar {
         Some(command_bar::TaskAgents {
             agents: vec![claude],
             known: true,
+            first: Some("claude".into()),
             ..Default::default()
         })
     }
@@ -2237,6 +2234,7 @@ impl command_bar::Host for PreviewBar {
         _: Option<String>,
         _: Option<&'static str>,
         _: browser::agents::files::Picked,
+        _: Vec<browser::agents::picture::Picture>,
         _: &mut App,
     ) {
     }
@@ -2249,6 +2247,7 @@ impl command_bar::Host for PreviewBar {
         _: Option<String>,
         _: Option<&'static str>,
         _: browser::agents::files::Picked,
+        _: Vec<browser::agents::picture::Picture>,
         _: &mut App,
     ) {
     }
@@ -2391,8 +2390,7 @@ fn preview_tone() -> Option<Tone> {
 }
 
 /// PREVIEW_TASK_RING=<stop> (with PREVIEW_TASKS=open) watches the working task's page, and
-/// rings the stop named, as Tab from the window does: none, header, back, page, take-over or stop
-/// (#3220). PREVIEW_TASK's bench stands on its page the same way, with no ring.
+/// rings the stop named, as Tab from the window does: none, header, back, page or stop (#3220). PREVIEW_TASK's bench stands on its page the same way, with no ring.
 fn preview_task_ring(shell: WeakEntity<Shell>, cx: &mut App) {
     let bench = states::var_os("PREVIEW_TASK").is_some();
     let Some(stop) = states::var("PREVIEW_TASK_RING")
@@ -2406,8 +2404,7 @@ fn preview_task_ring(shell: WeakEntity<Shell>, cx: &mut App) {
         "header" => Some(0),
         "back" => Some(1),
         "page" => Some(2),
-        "take-over" => Some(3),
-        "stop" => Some(4),
+        "stop" => Some(3),
         _ => None,
     };
     // The task's first page, which its Space has from the start.
@@ -2876,6 +2873,13 @@ fn main() {
                             (id, name.into(), color, 0, icon.into(), agent, "".into())
                         })
                         .collect();
+                    // The move's rich profile is an ilo user's, whose Spaces each have a colour,
+                    // so its picture shows them behind one another in their own (#4510).
+                    let moved_rich =
+                        states::var("PREVIEW_ONBOARDING_MOVED").as_deref() == Ok("rich");
+                    if moved_rich {
+                        spaces[0].2 = Some(MORE_COLORS[0]);
+                    }
                     if let Some(theme) = preview_theme() {
                         spaces[0].2 = Some(theme.main_color());
                         spaces[0].6 = theme.to_text().into();
@@ -2956,7 +2960,13 @@ fn main() {
                     // PREVIEW_ONBOARDING=1, =light or =dark the onboarding over it first, and
                     // PREVIEW_ONBOARDING_STEP=<a step's number, 1 to 6 or 3b> opens it at that
                     // step.
-                    let onboarding_step = states::var("PREVIEW_ONBOARDING_STEP").ok();
+                    // PREVIEW_ONBOARDING_MOVED=rich opens the move's Welcome on the preview's
+                    // Spaces, and =sparse on one Space with no pinned tabs, as a profile with
+                    // little in it (#4510).
+                    let moved = states::var("PREVIEW_ONBOARDING_MOVED").ok();
+                    let onboarding_step = states::var("PREVIEW_ONBOARDING_STEP")
+                        .ok()
+                        .or(moved.as_ref().map(|_| "m1".into()));
                     let onboarding = states::var("PREVIEW_ONBOARDING")
                         .ok()
                         .or(onboarding_step.as_ref().map(|_| "1".into()));
@@ -3306,6 +3316,9 @@ fn main() {
                     if welcome {
                         shell.set_welcome(cx);
                     }
+                    if moved.as_deref() == Some("sparse") {
+                        shell.onboarding_sparse(cx);
+                    }
                     // =dark:7 opens it at that step, and =dark:7:on turns Help improve on
                     // there.
                     if let Some(given) = &onboarding {
@@ -3541,6 +3554,12 @@ fn main() {
                 shell_window.filter(|_| states::var_os("PREVIEW_EDGE_KNOT").is_some())
             {
                 preview_edge_knot(shell, bounds, cx);
+            }
+            // PREVIEW_REVEAL=1 hides the sidebar and brings it out over the page, as ⌥ does, in a
+            // window of its own as the app's host gives it.
+            if let Some(shell) = shell_window.filter(|_| states::var_os("PREVIEW_REVEAL").is_some())
+            {
+                preview_reveal(shell, bounds, cx);
             }
             // PREVIEW_SITE_CONTROLS=1 opens the Site Controls of the tab shown, once the shell has
             // drawn the URL field they hang from.
@@ -4173,6 +4192,61 @@ fn preview_edge_knot(window: gpui::WindowHandle<Shell>, bounds: Bounds<Pixels>, 
                 .is_ok()
             {
                 log!("preview: edge knot shown");
+            }
+        });
+    })
+    .detach();
+}
+
+struct PreviewReveal(Entity<Shell>);
+
+impl Render for PreviewReveal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0
+            .update(cx, |shell, cx| shell.render_reveal(window, cx))
+    }
+}
+
+/// Hides the sidebar of the preview's window at `bounds`, then brings it out with ⌥ and opens the
+/// reveal's window at the window's left edge, as the app's host does.
+fn preview_reveal(window: gpui::WindowHandle<Shell>, bounds: Bounds<Pixels>, cx: &mut App) {
+    use browser::shell::SIDEBAR_WIDTH;
+    use browser::tokens::shell::REVEAL_INSET;
+    let Ok(shell) = window.update(cx, |_, _, cx| cx.entity()) else {
+        return;
+    };
+    shell.update(cx, |shell, cx| {
+        shell.run(Command::ToggleSidebar, "preview", cx)
+    });
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(1000))
+            .await;
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.option_tapped(cx));
+            if !shell.read(cx).reveal_shown() {
+                log!("preview: reveal not shown");
+                return;
+            }
+            // Room for the panel at its inset either side and its overshoot.
+            let width = SIDEBAR_WIDTH + 4. * REVEAL_INSET;
+            let at = Bounds::new(bounds.origin, size(px(width), bounds.size.height));
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(at)),
+                titlebar: None,
+                kind: WindowKind::PopUp,
+                focus: false,
+                window_background: WindowBackgroundAppearance::Transparent,
+                ..Default::default()
+            };
+            let opened = cx.open_window(options, |_, cx| {
+                cx.new(|cx| {
+                    cx.observe(&shell, |_, _, cx| cx.notify()).detach();
+                    PreviewReveal(shell.clone())
+                })
+            });
+            if opened.is_ok() {
+                log!("preview: reveal shown");
             }
         });
     })

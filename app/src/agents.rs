@@ -26,11 +26,13 @@ mod held;
 pub use held::HeldPage;
 mod helpers;
 pub mod install;
+pub mod keep;
 pub mod kept;
 mod lines;
 pub mod model;
 pub mod notes;
 pub mod page;
+pub mod picture;
 #[cfg(windows)]
 mod pipe;
 pub mod provider;
@@ -206,8 +208,6 @@ pub enum Step {
     Files { many: bool },
     /// The agent asks for the tab back (ask_for_tab).
     Back,
-    /// A step ilo refused, of the refusal's kind, which the user took over (#4410).
-    Paused(tier::Pause),
 }
 
 /// What an agent is doing, and what the user holds from it, for the bar in its Space.
@@ -220,8 +220,7 @@ pub struct Status {
     pub space: u64,
     /// What it did last, as the log says it, such as "Clicked · example.com".
     pub doing: SharedString,
-    /// The tabs the user holds from it, each with what it asked of the user, or empty if the user
-    /// took it over.
+    /// The tabs the user holds from it, each with what it asked of the user.
     pub held: Vec<(u64, SharedString)>,
 }
 
@@ -317,9 +316,6 @@ pub trait Browser {
     /// The agent hands the tab to the user, who holds it from agents until they hand it back
     /// (bc_agent_hand_off). Whether it did.
     fn hand_off(&self, agent: &str, tab: u64) -> bool;
-    /// The user takes the tab over, which ends its agent's session there and holds it
-    /// (bc_tab_take_back).
-    fn take_back(&self, tab: u64, cx: &mut App);
     /// The user hands the tab back to agents. Whether they held it.
     fn hand_back(&self, tab: u64) -> bool;
     /// Closes the agent's `tab` without a dialog (bc_agent_close_tab): a page with a beforeunload
@@ -364,6 +360,9 @@ pub trait Browser {
     fn task_spaces(&self) -> Vec<u64>;
     /// Moves `tab` out of a task's Space to the top of the user's Space `space`'s Today tabs.
     fn move_tab(&self, tab: u64, space: u64, cx: &mut App);
+    /// Gives the user's `tab` to the agent whose Space is `space`, which may act in it from then
+    /// on (bc_tab_give_to_agent). Returns whether it moved.
+    fn give_tab(&self, tab: u64, space: u64, cx: &mut App) -> bool;
     /// The user's Space a session's card shows in and its pages open into: the one the front
     /// window shows, if it's in the profile of `like`, an agent's Space, else the first of the
     /// user's in that profile; never a private window's.
@@ -882,12 +881,6 @@ pub struct Agent {
     stale: bool,
 }
 
-/// Whether a press of the X server's `button` in an agent's page takes it over: a click of any of
-/// the mouse's buttons, 1 to 3 and the side ones, but never the wheel's 4 to 7, which scroll (#1080).
-pub fn press_takes_over(button: u32) -> bool {
-    !(4..=7).contains(&button)
-}
-
 /// The key a ⌘T task on `cli` keeps its answers for good under, the CLI's for its tasks, apart
 /// from the app of the same name that connects, whose answers are its own: "claude-tasks".
 pub fn task_answers(cli: runner::Cli) -> String {
@@ -1032,6 +1025,12 @@ pub struct Agents {
     stepping_from: HashMap<(String, u64), (u64, u64)>,
     /// The tabs the user holds from agents, by tab.
     held: HashMap<u64, Held>,
+    /// The agents' tabs whose page has the user's keyboard in a field, as the core says
+    /// (`page_in_field`): a call on one waits until the field lets it go (#4462).
+    in_field: HashSet<u64>,
+    /// The calls waiting on a tab in `in_field`, in the order they came, each with the strand it's
+    /// of, if any (`strand_calling`).
+    typing: Vec<(Option<String>, Call)>,
     /// The pages whose picture a kept card can't keep for what was put in them (kept/unkept.rs).
     unkept: kept::unkept::Unkept,
     /// The tabs whose page shows its own dialog, such as its alert(), by tab, as the core reports
@@ -1153,7 +1152,7 @@ enum Waiter {
     Thread,
 }
 
-/// A tab the user holds from its agent: handed to them, or taken over.
+/// A tab the user holds from its agent: handed to them, or held for its page's passkey.
 struct Held {
     agent: String,
     /// The connection of the call that asked for it, else the one whose card has the tab
@@ -1161,7 +1160,7 @@ struct Held {
     connection: u64,
     /// The handoff's or ask_for_tab's call, whose session's card says it waits for the user, or 0.
     call: u64,
-    /// What the agent asked the user to do, or empty if they took it over.
+    /// What the agent asked the user to do.
     why: String,
     /// The handoff's question, or the agent's asking for the tab back, for its card.
     question: u64,
@@ -1174,19 +1173,14 @@ struct Held {
     timer: Option<Task<()>>,
     /// What it was handed over for: `Step::SignIn` where the browser handed it off for its page's
     /// sign-in, which the agent's call that met it waits on (`sign_in_hand_off`), so its answer
-    /// says why; `Step::Paused` where the user took over a step ilo refused, theirs until they hand
-    /// it back or its page moves on. Never `Step::Back`, which `back` says.
+    /// says why. Never `Step::Back`, which `back` says.
     step: Step,
-    /// Whether the user took the tab over (`take_over`), never handed it by the agent or held for
-    /// a page's passkey.
-    taken: bool,
 }
 
 impl Held {
     /// Where the tab is between the user and its agent (held::Life), from what waits on it.
     fn life(&self) -> held::Life {
         match (&self.reply, &self.back) {
-            (None, _) if matches!(self.step, Step::Paused(_)) => held::Life::Paused,
             (None, _) => held::Life::Held,
             (Some(_), None) => held::Life::HandedOff,
             (Some(_), Some(_)) => held::Life::Asked,
@@ -1271,6 +1265,8 @@ impl Agents {
             stepping_from: HashMap::new(),
             pins: HashMap::new(),
             held: HashMap::new(),
+            in_field: HashSet::new(),
+            typing: Vec::new(),
             unkept: Default::default(),
             dialogs: HashMap::new(),
             runs: Vec::new(),
@@ -1362,14 +1358,18 @@ impl Agents {
             let tier = last.get("level").and_then(Value::as_str);
             // A level this build doesn't know starts at the default.
             let tier = tier.and_then(tier::Tier::from_id);
-            let model = (last.get("model").and_then(Value::as_array)).and_then(|model| {
+            let model = |key: &str| {
+                let model = last.get(key).and_then(Value::as_array)?;
                 let cli = runner::Cli::from_id(model.first()?.as_str()?)?;
                 Some((cli, model.get(1)?.as_str()?.to_string()))
-            });
+            };
             let effort = (last.get("effort").and_then(Value::as_str)).and_then(task::known_effort);
+            // `model` is the last started, as a profile kept before Settings' pick had a key of
+            // its own wrote it on every start: an old profile reads as one with no pick.
             let last = task::Last {
                 tier: tier.unwrap_or_default(),
-                model,
+                pick: model("pick"),
+                started: model("model"),
                 effort,
             };
             Some((profile.clone(), last))
@@ -2153,7 +2153,6 @@ impl Agents {
                 reply: None,
                 timer: None,
                 step: Step::HandOff,
-                taken: false,
             };
             self.hold(tab, held);
             self.carry(tab, held::Event::Passkey, life, actions, cx);
@@ -2404,8 +2403,8 @@ impl Agents {
         log!("browser: agent {} calls {}", call.agent, call.tool);
         self.live.insert(call.agent.clone());
         self.as_call(call.id, |agents| {
-            if let Some(call) = agents.fence_call(call, cx) {
-                agents.dispatch(call, cx);
+            if let Some(call) = agents.wait_while_typing(call, cx) {
+                agents.go_on(call, cx);
             }
         })
     }
@@ -2498,6 +2497,79 @@ impl Agents {
                 self.log.push(entry)
             }
         }
+    }
+
+    /// `call`, past the wait for the user's typing: past the fence, it runs, its entries logged as
+    /// its own (`as_call`) when a held call goes on later too.
+    fn go_on(&mut self, call: Call, cx: &mut Context<Self>) {
+        self.as_call(call.id, |agents| {
+            if let Some(call) = agents.fence_call(call, cx) {
+                agents.dispatch(call, cx);
+            }
+        })
+    }
+
+    /// The tabs `call` acts on: those it names, else the one its connection used last.
+    fn tabs_of(&self, call: &Call) -> Vec<u64> {
+        let named = tools::tabs_named(&call.arguments);
+        if !named.is_empty() || tools::NO_TAB_OF_ITS_OWN.contains(&call.tool.as_str()) {
+            return named;
+        }
+        let last = self.current.get(&(call.agent.clone(), call.connection));
+        last.copied().into_iter().collect()
+    }
+
+    /// Holds `call` while a tab it acts on has the user's keyboard in a field, so the agent never
+    /// types or clicks under them: its step says so (FW1), and nothing tells the agent (#4462).
+    /// Every other call goes on.
+    fn wait_while_typing(&mut self, call: Call, cx: &mut Context<Self>) -> Option<Call> {
+        let typed_in = |tab: &u64| self.in_field.contains(tab);
+        if self.in_field.is_empty() || !self.tabs_of(&call).iter().any(typed_in) {
+            return Some(call);
+        }
+        // check.sh reads this line.
+        log!(
+            "browser: agent {} call {} waits while the user types",
+            call.agent,
+            call.tool
+        );
+        self.mark_typing(&call.agent, call.id, true);
+        self.typing.push((self.strand_calling.clone(), call));
+        cx.notify();
+        None
+    }
+
+    /// Whether `tab`'s page has the user's keyboard in a field now, as the core says it as it
+    /// changes (tab_page_in_field), for an agent's tab alone. Once it doesn't, each call that
+    /// waited on it alone goes on, in the order they came, with its entry in the log (FW2).
+    pub fn page_in_field(&mut self, tab: u64, in_field: bool, cx: &mut Context<Self>) {
+        if in_field {
+            self.in_field.insert(tab);
+            return;
+        }
+        if !self.in_field.remove(&tab) {
+            return;
+        }
+        let waiting = std::mem::take(&mut self.typing);
+        let (go, wait): (Vec<_>, Vec<_>) = (waiting.into_iter()).partition(|(_, call)| {
+            !self
+                .tabs_of(call)
+                .iter()
+                .any(|tab| self.in_field.contains(tab))
+        });
+        self.typing = wait;
+        for (strand, call) in go {
+            self.mark_typing(&call.agent, call.id, false);
+            let site = site(&self.browser.tab(tab, cx).url);
+            let strand = strand.unwrap_or_default();
+            self.as_strand(&strand, |agents| {
+                agents.as_call(call.id, |agents| {
+                    agents.note_page(&call.agent, (call.connection, tab), tools::TYPED, &site, "");
+                    agents.go_on(call, cx)
+                })
+            });
+        }
+        cx.notify();
     }
 
     /// Whether `call` is one of a task of an outside client's that the user stopped, and with
@@ -2881,7 +2953,6 @@ impl Agents {
                     reply: Some(wait),
                     timer: None,
                     step: Step::HandOff,
-                    taken: false,
                 };
                 self.hold(tab, held);
                 self.carry(tab, held::Event::HandOff, life, actions, cx);
@@ -3006,6 +3077,7 @@ impl Agents {
                 let split = self.browser.split(tab, cx);
                 _ = reply.send(ToolResult::text(tools::split_list(tab, &split)));
             }
+            keep::GIVE_TO_USER => self.refuse_give(&agent, connection, &arguments, &reply),
             "ask_for_tab" => {
                 let Some(tab) = self.tab_for(&agent, connection, &arguments, &reply, cx) else {
                     return;
@@ -3673,7 +3745,6 @@ impl Agents {
             reply: Some(Waiter::Call(reply)),
             timer: None,
             step: Step::SignIn,
-            taken: false,
         };
         self.hold(tab, held);
         self.carry(tab, held::Event::HandOff, life, actions, cx);
@@ -3739,79 +3810,39 @@ impl Agents {
             || self.came_to_at(tab, url).is_some())
     }
 
-    /// The user takes the tab the agent is at work in over: the agent may not act in it until
-    /// they hand it back. A press in its page does, as Take Over did (Shell::page_pressed).
-    /// Taken over at a step ilo refused there, an order, a payment, a message, a download or a
-    /// discard, that step is the user's, which its thread's card waits on (#4410).
-    pub fn take_over(&mut self, agent: &str, tab: u64, cx: &mut Context<Self>) {
-        let step = (self.refused_step(agent, tab, cx)).map_or(Step::HandOff, Step::Paused);
-        let (life, actions) = self.held_step(tab, held::Event::TakeOver);
-        if !actions.has(held::Actions::TAKE_BACK) {
-            return;
-        }
-        // check.sh reads this line.
-        log!("browser: agent {agent} taken over in {tab}");
-        let question = self.next_request;
-        self.next_request += 1;
-        let why = String::new();
-        let held = Held {
-            agent: agent.into(),
-            connection: self.holder(agent, tab),
-            call: 0,
-            why,
-            question,
-            back: None,
-            reply: None,
-            timer: None,
-            step,
-            taken: true,
-        };
-        self.hold(tab, held);
-        // The core ends the agent's session there, which logs it.
-        self.carry(tab, held::Event::TakeOver, life, actions, cx);
-        cx.notify();
-    }
-
-    /// Whether the user took `tab` over and nothing of its agent's waits on it: a page whose row
-    /// in the panel says it's theirs, with Hand Back. A hand-off's, a passkey's or an ask for the
-    /// tab back has its own line with its own button.
-    pub(crate) fn taken_over(&self, tab: u64) -> bool {
-        (self.held.get(&tab)).is_some_and(|held| {
-            held.taken && matches!(held.life(), held::Life::Held | held::Life::Paused)
-        })
-    }
-
-    /// The tabs of the agent's Space the user doesn't hold.
-    pub fn tabs_to_take(&self, agent: &str, cx: &App) -> Vec<u64> {
-        let space = self.browser.agent_space(agent);
-        if space == 0 {
-            return Vec::new();
-        }
-        let tabs = self.browser.space_tab_ids(space, cx).into_iter();
-        tabs.filter(|tab| !self.held.contains_key(tab)).collect()
-    }
-
-    /// The user takes each tab of the agent's Space they don't hold over, from its Space's menu.
-    pub fn take_back_all(&mut self, agent: &str, cx: &mut Context<Self>) {
-        for tab in self.tabs_to_take(agent, cx) {
-            self.take_over(agent, tab, cx);
-        }
-    }
-
-    /// The user hands the tab back to its agent, whose handoff, if it waits, carries on.
-    pub fn hand_back(&mut self, tab: u64, cx: &mut Context<Self>) {
-        self.let_go(tab, held::Event::HandBack, cx);
-        cx.notify();
-    }
-
     /// The core read the held `tab`'s page as it or a frame of it loaded (bc_held_page), which it
     /// does for a page committed after the hold. A hand-off ends by itself once the page has none
     /// of the user's steps on it, so the next step of a sign-in keeps it the user's. The agent
     /// hears what a Hand Back tells it and nothing of the page; the log (HB1) and its trace (HB2)
     /// say the page moved on.
+    /// A step ilo refused there is passed with it, so its thread's line and card no longer stand
+    /// on it (#4410).
     pub fn held_page(&mut self, tab: u64, page: HeldPage, cx: &mut Context<Self>) {
-        if !page.users_step() {
-            self.let_go(tab, held::Event::MovedOn, cx);
+        if page.users_step() {
+            return;
+        }
+        let handed = (self.held.get(&tab)).is_some_and(|held| held.life() == held::Life::HandedOff);
+        self.let_go(tab, held::Event::MovedOn, cx);
+        if handed {
+            let stops = (self.tasks.tasks.iter_mut()).flat_map(|task| task.stops.iter_mut());
+            for stop in stops.filter(|stop| stop.tab == tab) {
+                stop.settled = true;
+            }
+            cx.notify();
+        }
+    }
+
+    /// The user put files into a file field of held `tab`'s page through the page's own Choose
+    /// File… (bc_host's held_files_chosen, #4520). An upload handed to them is done, and ends as
+    /// their reply would end it: the agent hears what Hand Back tells it and never which files,
+    /// and the log says the tab was handed back. Any other step stays theirs, as does a tab whose
+    /// upload no call waits on any more.
+    pub fn held_files_chosen(&mut self, tab: u64, cx: &mut Context<Self>) {
+        let upload = self.held.get(&tab).is_some_and(|hold| {
+            matches!(hold.step, Step::Files { .. }) && hold.life() == held::Life::HandedOff
+        });
+        if upload {
+            self.let_go(tab, held::Event::HandBack, cx);
         }
     }
 
@@ -3978,9 +4009,6 @@ impl Agents {
                 held.timer = Some(timer);
             }
         }
-        if actions.has(A::TAKE_BACK) {
-            self.browser.take_back(tab, cx);
-        }
         if actions.has(A::HAND_BACK) {
             self.browser.hand_back(tab);
         }
@@ -4023,6 +4051,9 @@ impl Agents {
         for (_, act) in self.describing.extract_if(|_, act| act.agent == agent) {
             _ = act.reply.send(stopped());
         }
+        for (_, call) in self.typing.extract_if(.., |(_, call)| call.agent == agent) {
+            _ = call.reply.send(stopped());
+        }
         for tab in self.held_from(agent) {
             self.let_go(tab, held::Event::Stop { holder: true }, cx);
         }
@@ -4056,8 +4087,8 @@ impl Agents {
         held.map(|(&tab, _)| tab).collect()
     }
 
-    /// What each agent did last, and the tabs the user holds from it, for the bar in its Space and
-    /// for a press in its pages (Shell::page_pressed). An agent whose session has ended has none:
+    /// What each agent did last, and the tabs the user holds from it, for the bar in its Space. An
+    /// agent whose session has ended has none:
     /// its tabs are the user's, with nothing to hand back to (#3503).
     pub fn status(&self) -> Vec<Status> {
         let mut agents: Vec<&str> = (self.doing.keys().map(String::as_str))
@@ -4593,7 +4624,6 @@ impl Agents {
             reply: Some(Waiter::Call(reply)),
             timer: None,
             step: Step::Files { many },
-            taken: false,
         };
         self.hold(tab, held);
         self.carry(tab, held::Event::HandOff, life, actions, cx);
@@ -4810,6 +4840,8 @@ impl Agents {
         self.sending
             .retain(|_, sending| !theirs(&sending.agent, sending.connection));
         self.runs.retain(|run| !theirs(&run.agent, run.connection));
+        self.typing
+            .retain(|(_, call)| !theirs(&call.agent, call.connection));
         let held = (self.held.iter())
             .filter(|(_, held)| theirs(&held.agent, held.connection))
             .map(|(&tab, _)| tab)
@@ -6364,11 +6396,15 @@ impl Agents {
             .collect();
         let last: serde_json::Map<String, Value> = (self.tasks.last.iter())
             .map(|(profile, last)| {
-                let model = (last.model.as_ref()).map(|(cli, id)| json!([cli.id(), id]));
-                (
-                    profile.clone(),
-                    json!({ "level": last.tier.id(), "model": model, "effort": last.effort }),
-                )
+                let model = |model: &Option<(runner::Cli, String)>| {
+                    (model.as_ref()).map(|(cli, id)| json!([cli.id(), id]))
+                };
+                let (pick, started) = (model(&last.pick), model(&last.started));
+                let level = last.tier.id();
+                let effort = last.effort;
+                let last =
+                    json!({ "level": level, "pick": pick, "model": started, "effort": effort });
+                (profile.clone(), last)
             })
             .collect();
         let tasks = json!({
@@ -6553,6 +6589,13 @@ pub fn page_dialog(tab: u64, kind: Option<DialogKind>, message: &str, cx: &mut A
 pub fn held_page(tab: u64, page: HeldPage, cx: &mut App) {
     if let Some(agents) = global(cx) {
         agents.update(cx, |agents, cx| agents.held_page(tab, page, cx));
+    }
+}
+
+/// The user chose files through a held tab's own page (bc_host's held_files_chosen).
+pub fn held_files_chosen(tab: u64, cx: &mut App) {
+    if let Some(agents) = global(cx) {
+        agents.update(cx, |agents, cx| agents.held_files_chosen(tab, cx));
     }
 }
 
@@ -6857,12 +6900,16 @@ enum Gone {
     Download,
     /// It closed as the agent removed this tab, it or one of its split, from its pinned tabs.
     Removed(u64),
+    /// The user kept it as their own tab, with Keep as My Tab (keep.rs).
+    Kept,
 }
 
 impl Gone {
     /// What a call on `tab` answers, in place of NOT_ITS_SPACE.
     fn why(self, tab: u64) -> String {
         let went = match self {
+            // Whole: the page may still be open in the user's tab, so it's opened anew, not again.
+            Gone::Kept => return keep::KEPT_THEIRS.into(),
             Gone::Closed => format!("Tab {tab} was closed, by the user or by its own page."),
             Gone::Moved => {
                 format!("The user moved tab {tab} to one of their own Spaces: it's theirs now.")
