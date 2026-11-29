@@ -4842,6 +4842,15 @@ impl Settings {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Remove All asks for what it removes: a thread still at work keeps its own (#4537). As
+        // Clear does, with none it asks nothing.
+        let kept = match only {
+            Some(_) => kept,
+            None => agents.read(cx).removable_kept(None),
+        };
+        if kept == 0 {
+            return;
+        }
         let (message, detail, action) = match kept {
             1 => (
                 "Remove 1 thread?".to_string(),

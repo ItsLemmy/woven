@@ -1718,3 +1718,36 @@ fn removing_a_replied_kept_thread_takes_its_log(cx: &mut TestAppContext) {
         assert!(!file.exists(), "all: {all}: the log is still there");
     }
 }
+
+/// With one finished thread and one still at work, Remove All asks for 1 and removes 1, and
+/// Clear, which asks of the profile alone, gives the same count for the same state (#4537).
+#[gpui::test]
+fn remove_all_and_clear_count_what_they_remove(cx: &mut TestAppContext) {
+    let run = Run::new("count", cx);
+    let done = run.start(Cli::Claude, cx);
+    run.ran(1);
+    run.finish(&done, cx);
+    let working = run.start(Cli::Claude, cx);
+    run.ran(2);
+    assert_eq!(run.kept(cx).0, 2, "both threads are kept");
+    let profile = (run.agents).read_with(cx, |agents, _| {
+        agents.tasks.kept.of(&done).unwrap().profile.clone()
+    });
+    let counts = |cx: &mut TestAppContext| {
+        (run.agents).read_with(cx, |agents, _| {
+            (
+                agents.removable_kept(None),
+                agents.removable_kept(Some(&profile)),
+            )
+        })
+    };
+    assert_eq!(counts(cx), (1, 1), "the thread at work keeps its own");
+    (run.agents).update(cx, |agents, cx| agents.remove_kept_tasks(cx));
+    cx.run_until_parked();
+    assert_eq!(run.kept(cx).0, 1, "it removed what it asked for");
+    assert_eq!(counts(cx), (0, 0));
+    assert!(
+        run.agents
+            .read_with(cx, |agents, _| agents.task(&working).is_some())
+    );
+}
