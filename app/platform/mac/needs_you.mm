@@ -8,6 +8,10 @@
 
 #include "../host.h"
 
+// host.mm's: the app's own activations, held after a launch that asked not to activate it, are let
+// go, as the user's click on a notification asks for the app.
+void HostUserActed();
+
 namespace {
 
 void (*g_clicked)(uint64_t id);
@@ -31,6 +35,7 @@ NSString* const kNeed = @"need";
   if (need && [response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
     const uint64_t id = need.unsignedLongLongValue;
     dispatch_async(dispatch_get_main_queue(), ^{
+      HostUserActed();
       [NSApp activateIgnoringOtherApps:YES];
       if (g_clicked) {
         g_clicked(id);
