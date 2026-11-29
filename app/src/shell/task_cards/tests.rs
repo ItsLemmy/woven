@@ -316,7 +316,10 @@ fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
         (Wait::Paused(Pause::Paying), "Paused before paying"),
         (Wait::Paused(Pause::Message), "Paused before sending"),
         (Wait::Paused(Pause::Download), "Paused before downloading"),
-        (Wait::Paused(Pause::Discard), "Paused before discarding text"),
+        (
+            Wait::Paused(Pause::Discard),
+            "Paused before discarding text",
+        ),
         (refused(Why::SignIn, Some(Tier::Work)), "Sign in · maat.pt"),
         (
             refused(Why::SignInSensitive, Some(Tier::Full)),
