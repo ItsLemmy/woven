@@ -10617,6 +10617,7 @@ mod tasks {
             text: text.to_string().into(),
             at: at(seconds),
             images: Vec::new(),
+            pages: Vec::new(),
         };
         let step = |tool: &str, after, started, ended: Option<u64>| Traced {
             call: 1,
@@ -10708,6 +10709,7 @@ mod tasks {
             text: text.to_string().into(),
             at: at(seconds),
             images: Vec::new(),
+            pages: Vec::new(),
         };
         let step = |tool: &str, started, ended: u64| Traced {
             call: 1,
@@ -10771,6 +10773,7 @@ mod tasks {
             text: text.to_string().into(),
             at: at(seconds),
             images: Vec::new(),
+            pages: Vec::new(),
         };
         let messages = vec![
             message(Who::User, "A table for two", 0),
@@ -10867,6 +10870,7 @@ mod tasks {
             text: text.to_string().into(),
             at: at(seconds),
             images: Vec::new(),
+            pages: Vec::new(),
         };
         let trace = vec![Traced {
             call: 1,
@@ -10948,6 +10952,7 @@ mod tasks {
             text: "Close cases 1 to 10".into(),
             at: at(0),
             images: Vec::new(),
+            pages: Vec::new(),
         }];
         let lines = |trace: &[Traced]| {
             let lines = fold(
@@ -16521,6 +16526,8 @@ mod paused;
 mod permission_stopped;
 mod private;
 mod replied;
+#[cfg(unix)]
+mod reply_tabs;
 #[cfg(unix)]
 mod searches;
 mod sensitive;

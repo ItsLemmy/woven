@@ -1082,10 +1082,11 @@ impl TalkView {
         if input.composing() {
             return;
         }
-        // Its long pastes go after its words, and its images with them.
+        // Its long pastes go after its words, and its images and the tabs picked for it with them.
         let text = self.pastes.message(input.text().trim());
         let pictures = self.pastes.pictures();
-        if text.is_empty() && pictures.is_empty() {
+        let pages = self.pastes.picked_pages();
+        if text.is_empty() && pictures.is_empty() && pages.is_empty() {
             return;
         }
         self.pastes.clear();
@@ -1145,6 +1146,9 @@ impl TalkView {
         let text = text.into();
         if !pictures.is_empty() {
             self.act(TaskAction::Pictures(pictures), cx);
+        }
+        if !pages.is_empty() {
+            self.act(TaskAction::Pages(pages), cx);
         }
         self.act(
             match other_way {
@@ -2462,9 +2466,14 @@ impl TalkView {
     ) -> gpui::AnyElement {
         let palette = look.palette;
         let bubble = Bubble::of(look.standing);
-        // The images sent with it, as its composer's chips said them, with no ✕: they're sent.
+        // The images and tabs sent with it, as its composer's chips said them, with no ✕: they're
+        // sent. A tab's chip is the record that its address went (`Message::pages`).
         let images = (!images.is_empty()).then(|| {
             let chip = |(at, chip): (usize, &crate::pastes::Chip)| {
+                let glyph = match chip.page {
+                    true => PAGE_GLYPH,
+                    false => "icons/image.svg",
+                };
                 div()
                     .id(SharedString::from(format!("{id}-image-{at}")))
                     .h(px(PAGE_CHIP_HEIGHT))
@@ -2483,7 +2492,7 @@ impl TalkView {
                     .child(
                         svg()
                             .flex_none()
-                            .path("icons/image.svg")
+                            .path(glyph)
                             .size(px(PAGE_CHIP_FAVICON))
                             .text_color(palette.text(SECONDARY)),
                     )
@@ -3641,8 +3650,15 @@ impl TalkView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let crate::agents::task::Queued { text, pictures } = queued;
+        let crate::agents::task::Queued {
+            text,
+            pictures,
+            pages,
+        } = queued;
         self.pastes.put_back(pictures);
+        for page in pages {
+            (self.pastes).add_page(page.title, page.site, page.url);
+        }
         let typed = self.reply.read(cx).text().to_string();
         let text: SharedString = match typed.trim().is_empty() {
             true => text.into(),
@@ -3864,17 +3880,34 @@ impl TalkView {
         cx.notify();
     }
 
-    /// The add menu's rows under the reply field (`crate::plus::rows`), `searched` for an @'s:
-    /// File… and Folder…, as the bar's, where the thread takes files. A thread going has no road
-    /// to take a tab, so it lists none. With none the plus is disabled.
+    /// The add menu's rows under the reply field (`crate::plus::rows`), `searched` for an @'s, the
+    /// same as the bar's: the Space's tabs, as ⌘T's composer lists them, a pick of one a chip
+    /// here (`add_page`), then File… and Folder… where the thread takes files.
     fn reply_rows(&self, searched: bool, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
+        let view = cx.entity().downgrade();
+        let tabs = crate::plus::Tabs {
+            tabs: (self.shell.upgrade()).map_or_else(Vec::new, |shell| shell.read(cx).bar_tabs(cx)),
+            picked: Rc::new(move |tab, cx| {
+                view.update(cx, |view, cx| view.add_page(tab, cx)).ok();
+            }),
+        };
         let view = cx.entity().downgrade();
         let added = (self.shown.as_ref().is_some_and(|talk| talk.adds_files)).then(|| {
             Rc::new(move |paths, cx: &mut gpui::App| {
                 view.update(cx, |view, cx| view.added(paths, cx)).ok();
             }) as crate::plus::Added
         });
-        crate::plus::rows(None, added, searched)
+        crate::plus::rows(Some(tabs), added, searched)
+    }
+
+    /// A tab picked on the add menu: a chip in the reply, by its title, whose message gives the
+    /// thread its address alone, for a copy of its own (#4403), never the tab itself.
+    fn add_page(&mut self, tab: super::BarTab, cx: &mut Context<Self>) {
+        let (title, site) = crate::plus::titled(&tab);
+        self.pastes.add_page(title, site, tab.url.to_string());
+        // A count, never an address.
+        log!("browser: reply pages {}", self.pastes.pages().len());
+        cx.notify();
     }
 
     /// The reply's text changed: an @ just typed opens the add menu on its search, as the bar's.
@@ -3901,10 +3934,10 @@ impl TalkView {
         self.plus.open(rows, cx.entity_id(), drop, window, cx);
     }
 
-    /// The @ that opened the add menu goes from the reply, the caret where it was.
+    /// The @ or ＠ that opened the add menu goes from the reply, the caret where it was.
     fn take_at(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let mut text = self.reply.read(cx).text().to_string();
-        if text.get(at..at + 1) != Some("@") {
+        if !(text.get(at..)).is_some_and(|rest| rest.starts_with(crate::plus::AT_SIGNS)) {
             return;
         }
         text.remove(at);
