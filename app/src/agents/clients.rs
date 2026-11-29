@@ -715,19 +715,39 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(error)?;
     }
-    let temporary = path.with_extension("toml.new");
-    write_private(&temporary, text.as_bytes()).map_err(error)?;
-    std::fs::rename(&temporary, path).map_err(error)
+    write_private(path, text.as_bytes()).map_err(error)
 }
 
-/// Writes a file only its owner can read.
+/// Writes a file only its owner can read, in one step: to a file of its own beside it, then in
+/// its place, so a crash, a kill or a full disk mid-write leaves the one there whole (#4537). A
+/// link there is replaced, never followed.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_private_by(path, bytes, |from, to| std::fs::rename(from, to))
+}
+
+/// `write_private`, putting the new file in place with `rename`.
+fn write_private_by(
+    path: &Path,
+    bytes: &[u8],
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     use std::io::Write;
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".new");
+    let new = path.with_file_name(name);
+    // One an earlier write left goes, a link there too, never followed.
+    _ = std::fs::remove_file(&new);
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(bytes)
+    let written = (options.open(&new))
+        .and_then(|mut file| file.write_all(bytes))
+        .and_then(|_| rename(&new, path));
+    if written.is_err() {
+        _ = std::fs::remove_file(&new);
+    }
+    written
 }
 
 #[cfg(test)]
@@ -742,6 +762,56 @@ mod tests {
             assert!(line.contains(client.config()), "{line}");
             assert!(!line.to_lowercase().contains("connected"), "{line}");
         }
+    }
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let folder =
+            std::env::temp_dir().join(format!("ilo-private-{}-{name}", std::process::id()));
+        _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// A write cut off before it's in place, as by a crash, a kill or a full disk, leaves the file
+    /// that was there whole: the new one goes to a file of its own beside it first (#4537).
+    #[test]
+    fn a_write_cut_off_leaves_the_old_file_whole() {
+        let path = folder("cut").join("index.json");
+        write_private(&path, b"[{\"id\":\"old\"}]").unwrap();
+        let cut = write_private_by(&path, b"[{\"id\":\"new\"}]", |_, _| {
+            Err(std::io::Error::other("the browser went"))
+        });
+        assert!(cut.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"[{\"id\":\"old\"}]");
+        write_private(&path, b"[]").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"[]");
+    }
+
+    /// What it writes only its owner can read, in place of a file anyone could, and a link there
+    /// is replaced, never followed.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_write_is_its_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder("mode");
+        let path = folder.join("agents.json");
+        std::fs::write(&path, b"{}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&path, b"{\"a\":1}").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let elsewhere = folder.join("elsewhere");
+        std::fs::write(&elsewhere, b"theirs").unwrap();
+        let link = folder.join("linked.json");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        write_private(&link, b"mine").unwrap();
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(&link).unwrap(), b"mine");
+        assert_eq!(
+            std::fs::read_dir(&folder).unwrap().count(),
+            3,
+            "a file was left beside"
+        );
     }
 
     fn entry() -> Entry {

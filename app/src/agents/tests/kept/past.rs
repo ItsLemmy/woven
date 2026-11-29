@@ -95,6 +95,47 @@ fn started(run: &Run, at: usize) -> bool {
     beside(&run.program, &format!("args.{at}")).exists()
 }
 
+/// A file of ids cut short, as a crash or a full disk in its write would leave one, is never read
+/// as one that holds none: a launch takes nothing of it and sweeps no card, the file is kept as
+/// it was, and no later launch sweeps on it either (#4537).
+#[gpui::test]
+fn a_cut_short_file_of_ids_sweeps_nothing(cx: &mut TestAppContext) {
+    let run = Run::new("cut-short", cx);
+    let agent = run.start(Cli::Claude, cx);
+    run.ran(1);
+    run.finish(&agent, cx);
+    quit(&run, cx);
+    cx.run_until_parked();
+    let card = rows(&run)[0]["card"].as_str().unwrap().to_string();
+    let card = run
+        .profile
+        .join(crate::agents::kept::cards::FOLDER)
+        .join(card);
+    assert!(card.join("log").exists());
+    let whole = std::fs::read(index(&run)).unwrap();
+    let cut = whole[..whole.len() / 2].to_vec();
+    std::fs::write(index(&run), &cut).unwrap();
+
+    let next = next(&run, cx);
+    cx.run_until_parked();
+    assert!(
+        card.join("log").exists(),
+        "a cut-short file swept the cards"
+    );
+    assert!(archive(&next, cx).is_empty());
+    let kept = |run: &Run| {
+        let folder = run.profile.join(kept::FOLDER);
+        (std::fs::read_dir(&folder).unwrap())
+            .filter_map(|entry| std::fs::read(entry.unwrap().path()).ok())
+            .any(|bytes| bytes == cut)
+    };
+    assert!(kept(&next), "the cut-short file wasn't kept as it was");
+    let again = Run::again(next.profile.clone(), next.program.clone(), cx);
+    cx.run_until_parked();
+    assert!(card.join("log").exists(), "a later launch swept the cards");
+    assert!(kept(&again));
+}
+
 /// That its assistant still has a task's conversation is said only where the messages of a task
 /// a run before left would begin. One at work, or done or stopped in this run, has its messages
 /// there and no such line; after a quit all there is of it is that line.

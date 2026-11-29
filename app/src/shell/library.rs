@@ -2981,25 +2981,24 @@ impl Shell {
             return;
         };
         log!("browser: agents history delete {id}");
-        let text = self.browser.agent_history(profile);
-        let entries = crate::agent_history::deleted(crate::agent_history::read(&text), id);
-        self.browser
-            .set_agent_history(profile, &crate::agent_history::write(&entries));
-        self.filter(true, cx);
-        self.keep(
-            What::DELETE_THREAD,
-            Some(Edit::ThreadHistory { profile, text }),
-            cx,
-        );
+        let edit = Edit::DeleteThread {
+            profile,
+            id: id.to_string(),
+        };
+        let back = edit.apply(self, cx);
+        self.keep(What::DELETE_THREAD, back, cx);
     }
 
-    /// Threads' Clear: the profile's past threads all go, which nothing brings back, so it asks
-    /// first.
+    /// Threads' Clear: the profile's past threads all go, and their kept conversations, which
+    /// nothing brings back, so it asks first. A sort's entry, which the list doesn't show, isn't
+    /// one of them and stays.
     pub(super) fn clear_agent_history(&mut self, cx: &mut Context<Self>) {
         let Some(profile) = self.learning_profile() else {
             return;
         };
-        let count = crate::agent_history::read(&self.browser.agent_history(profile)).len();
+        let read = crate::agent_history::read(&self.browser.agent_history(profile));
+        let living = crate::agent_history::living(read, crate::usage::now());
+        let count = (living.iter()).filter(|past| past.sorted.is_none()).count();
         if count == 0 {
             return;
         }
@@ -3015,7 +3014,13 @@ impl Shell {
             Box::new(move |cx| {
                 let clear = |shell: &mut Shell, cx: &mut Context<Shell>| {
                     log!("browser: agents history cleared");
-                    shell.browser.set_agent_history(profile, "");
+                    let read = crate::agent_history::read(&shell.browser.agent_history(profile));
+                    let sorts: Vec<_> = (read.into_iter())
+                        .filter(|past| past.sorted.is_some())
+                        .collect();
+                    let text = crate::agent_history::write(&sorts);
+                    shell.browser.set_agent_history(profile, &text);
+                    shell.browser.remove_kept_threads(profile, cx);
                     shell.filter(true, cx);
                 };
                 shell.update(cx, clear).ok();

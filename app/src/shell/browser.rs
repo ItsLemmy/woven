@@ -451,6 +451,10 @@ pub trait Browser {
     }
     /// Keeps `text` as `profile`'s past tasks, as `agent_history` reads them.
     fn set_agent_history(&self, _profile: u64, _text: &str) {}
+    /// Removes the conversations kept of `profile`'s finished threads, their cards, logs and
+    /// transcripts with them, as Library › Threads' Clear says it does. One still at work keeps
+    /// its own.
+    fn remove_kept_threads(&self, _profile: u64, _cx: &mut App) {}
     /// Reads `profile`'s Boosts (crate::boosts) from its folder and has the core show them, and
     /// shows each change to the folder as it's saved. The app does this for every profile at
     /// launch; here for the profile of a window that comes before it.

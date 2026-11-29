@@ -703,6 +703,45 @@ impl Agents {
         }
     }
 
+    /// Library › Threads' Clear, for the profile by its folder's name: each finished task asked in
+    /// it loses its conversation, and its card, log, transcript and copied files with it, as
+    /// Remove All takes them, and one an earlier try couldn't remove is tried again. One still
+    /// at work keeps its own, as its assistant is writing it; a finished one's run ends first,
+    /// so nothing writes it back.
+    pub fn remove_kept_threads_of(&mut self, profile: &str, cx: &mut Context<Self>) {
+        if profile.is_empty() {
+            return;
+        }
+        let mut working = Vec::new();
+        let mut over = Vec::new();
+        for task in &mut self.tasks.tasks {
+            let theirs =
+                (self.tasks.kept.of(&task.agent)).is_some_and(|record| record.profile == profile);
+            match (theirs, ended(task)) {
+                (false, _) => {}
+                (true, true) => {
+                    task.process = None;
+                    over.push(task.agent.clone());
+                }
+                (true, false) => working.push(task.agent.clone()),
+            }
+        }
+        for agent in &over {
+            self.tasks.came_back.remove(agent);
+            self.tasks.came_logs.remove(agent);
+            self.remove_copies(agent, cx);
+        }
+        log!("browser: kept tasks of a profile cleared");
+        let profile = profile.to_string();
+        self.remove_kept(
+            move |record| {
+                let at_work = (record.task.as_ref()).is_some_and(|task| working.contains(task));
+                record.profile == profile && !at_work
+            },
+            cx,
+        );
+    }
+
     /// At launch: the tasks an earlier run of the browser left that had ended are tasks again, in
     /// the Archive, each with its title and how it ended and no more, as its conversation is its
     /// assistant's: the last ones the Archive holds, and nothing is made or started for one until
@@ -726,7 +765,7 @@ impl Agents {
         };
         if !self.tasks.kept.read(&root) {
             // Cards with no file of ids are what a run that went before it could remove them left.
-            if cards_root.exists() {
+            if cards_root.exists() && self.tasks.kept.sweeps(&root) {
                 let sweep = cards::Job::Sweep(cards_root, Vec::new());
                 self.tasks.card_jobs.ask(sweep, cx.background_executor());
             }
@@ -757,8 +796,10 @@ impl Agents {
             cx.notify();
         }
         self.remove_kept(|record| record.task.is_none(), cx);
-        let sweep = cards::Job::Sweep(cards_root.clone(), self.tasks.kept.cards());
-        self.tasks.card_jobs.ask(sweep, cx.background_executor());
+        if self.tasks.kept.sweeps(&root) {
+            let sweep = cards::Job::Sweep(cards_root.clone(), self.tasks.kept.cards());
+            self.tasks.card_jobs.ask(sweep, cx.background_executor());
+        }
         // Each card brought back is read after the sweep, off the UI's thread: until it's read,
         // the card draws its title alone.
         if reading.is_empty() {

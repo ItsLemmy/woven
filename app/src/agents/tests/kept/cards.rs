@@ -187,6 +187,62 @@ fn a_card_goes_with_its_task_and_remove_all_leaves_none(cx: &mut TestAppContext)
     assert!(!root(&run).exists());
 }
 
+/// Library › Threads' Clear for a profile: each finished thread asked in it loses its kept
+/// conversation and its card, its log and transcript with it, and the file of ids no longer names
+/// it. Another profile's keep theirs, as does one still at work (#4537).
+#[gpui::test]
+fn clearing_a_profiles_threads_removes_their_kept_files(cx: &mut TestAppContext) {
+    let run = Run::new("card-clear", cx);
+    run.browser.profiles.borrow_mut().push((7, "Profile 2"));
+    let mut cleared = Vec::new();
+    for at in 1..=2 {
+        let (agent, _) = at_work(&run, at, cx);
+        run.finish(&agent, cx);
+        cleared.push(card_id(&run, &agent, cx));
+    }
+    let elsewhere = (run.agents)
+        .update(cx, |agents, cx| {
+            let asked = "Find two seats to Porto for Sunday";
+            agents.start_task(Cli::Claude, asked, None, 7, Tier::default(), cx)
+        })
+        .expect("started");
+    run.ran(3);
+    run.finish(&elsewhere, cx);
+    let elsewhere = card_id(&run, &elsewhere, cx);
+    let (working, _) = at_work(&run, 4, cx);
+    cx.run_until_parked();
+    let card_folder = |id: &CardId| root(&run).join(id.as_str());
+    assert!(
+        cleared
+            .iter()
+            .all(|id| card_folder(id).join("log").exists())
+    );
+
+    (run.agents).update(cx, |agents, cx| {
+        agents.remove_kept_threads_of("Default", cx)
+    });
+    run.purged(cx);
+    let index = std::fs::read_to_string(run.profile.join(kept::FOLDER).join("index.json"));
+    let index = index.unwrap();
+    for id in &cleared {
+        assert!(
+            card_folder(id).symlink_metadata().is_err(),
+            "its card stayed"
+        );
+        assert!(
+            !index.contains(id.as_str()),
+            "the file of ids still names it"
+        );
+    }
+    assert!(
+        card_folder(&elsewhere).exists(),
+        "another profile's card went"
+    );
+    assert!(index.contains(elsewhere.as_str()));
+    let held = (run.agents).read_with(cx, |agents, _| agents.tasks.kept.of(&working).is_some());
+    assert!(held, "a thread at work lost its conversation");
+}
+
 /// At the Done, a picture is written only if its page could still be kept: one taken before the
 /// user held the page keeps none, and a later Done after the user held it takes out the one an
 /// earlier Done wrote.

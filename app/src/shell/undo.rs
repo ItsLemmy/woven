@@ -359,10 +359,16 @@ pub(super) enum Edit {
         url: String,
     },
     BackToPinnedUrl(u64),
-    /// Gives `profile` the threads' history `text` back, as it was before a thread's ✕.
-    ThreadHistory {
+    /// Puts back in `profile`'s threads' history the thread a ✕ took out, among those it has
+    /// now: one kept since stays, and one another step took out since stays out (#4537).
+    RestoreThread {
         profile: u64,
-        text: String,
+        past: Box<crate::agent_history::Past>,
+    },
+    /// Takes the thread `id` out of `profile`'s threads' history.
+    DeleteThread {
+        profile: u64,
+        id: String,
     },
 }
 
@@ -468,7 +474,8 @@ impl Edit {
             Edit::DeleteBoard { .. }
             | Edit::RestoreBoost { .. }
             | Edit::DeleteBoost { .. }
-            | Edit::ThreadHistory { .. } => {}
+            | Edit::RestoreThread { .. }
+            | Edit::DeleteThread { .. } => {}
             Edit::Follow { tab, .. } | Edit::BackToPinnedUrl(tab) => id(tab),
             Edit::Set(prop, _) => match prop {
                 Prop::TabName(each)
@@ -536,11 +543,26 @@ impl Edit {
                 }
                 shell.take_back_to_pinned_url(tab, cx)
             }
-            Edit::ThreadHistory { profile, text } => {
-                let was = shell.browser.agent_history(profile);
-                shell.browser.set_agent_history(profile, &text);
+            Edit::RestoreThread { profile, past } => {
+                let read = crate::agent_history::read(&shell.browser.agent_history(profile));
+                let id = past.id.clone();
+                let entries = crate::agent_history::restored(read, *past);
+                shell
+                    .browser
+                    .set_agent_history(profile, &crate::agent_history::write(&entries));
                 shell.filter(true, cx);
-                Some(Edit::ThreadHistory { profile, text: was })
+                Some(Edit::DeleteThread { profile, id })
+            }
+            Edit::DeleteThread { profile, id } => {
+                let read = crate::agent_history::read(&shell.browser.agent_history(profile));
+                let past = read.iter().find(|past| past.id == id)?.clone();
+                let entries = crate::agent_history::deleted(read, &id);
+                shell
+                    .browser
+                    .set_agent_history(profile, &crate::agent_history::write(&entries));
+                shell.filter(true, cx);
+                let past = Box::new(past);
+                Some(Edit::RestoreThread { profile, past })
             }
             Edit::RestoreTask(agent) => {
                 shell
