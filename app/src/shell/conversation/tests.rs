@@ -51,6 +51,7 @@ pub(super) fn card() -> Card {
         ended_at: None,
         asks: false,
         dot: Dot::Working,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Working),
         pages: Vec::new(),
         tier: Default::default(),
@@ -59,18 +60,13 @@ pub(super) fn card() -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
-        visited: Vec::new(),
-        ended_time: Default::default(),
-        fuller: false,
-        lead: 0,
-        finding: Default::default(),
-        told: Default::default(),
     }
 }
 
 /// A step of a trace, under way or done.
-fn step(key: usize, title: &str, running: bool) -> TraceStep {
+pub(super) fn step(key: usize, title: &str, running: bool) -> TraceStep {
     TraceStep {
+        kind: Default::default(),
         key,
         glyph: "icons/globe.svg",
         title: title.to_string().into(),
@@ -115,6 +111,8 @@ pub(super) fn conversation(steps: usize) -> Conversation {
         finished: Vec::new(),
         folder: None,
         model: None,
+        effort: None,
+        queued: Vec::new(),
     }
 }
 
@@ -853,9 +851,8 @@ fn the_column_slides_over_as_the_rail_comes_and_goes(cx: &mut TestAppContext) {
     assert!((middle(at_once) - left_of_rail).abs() < 0.5, "{at_once:?}");
 }
 
-/// While its task works every page says Working, where each reads `page_mark`: the rail's tile and
-/// the card's helper lines. A page that has
-/// finished loading, or that the task isn't in, is still Working: Done comes only with the task.
+/// While its task works every page says Working, where each reads `page_mark`: the rail's tile.
+/// A page that has finished loading, or that the task isn't in, is still Working: Done comes only with the task.
 #[gpui::test]
 fn a_working_tasks_pages_all_say_working_where_each_is_read(cx: &mut TestAppContext) {
     let mut working = card();
@@ -891,11 +888,6 @@ fn a_working_tasks_pages_all_say_working_where_each_is_read(cx: &mut TestAppCont
         [30, 31].map(|tab| view.said_logged.borrow().get(&tab).copied())
     });
     assert_eq!(tiles, [Some("Working"); 2], "the rail's tiles");
-    let helpers = shell.read_with(cx, |shell, _| {
-        let pages = shell.helper_pages(&"task-1".into(), vec![30, 31]);
-        pages.iter().map(|page| page.word).collect::<Vec<_>>()
-    });
-    assert_eq!(helpers, ["Working"; 2], "the card's helper lines");
 }
 
 /// A tile whose word turns to Needs you is brought into sight once, where the rail holds more
@@ -1634,10 +1626,10 @@ fn the_reply_placeholder_follows_the_appearance(cx: &mut TestAppContext) {
     assert_eq!(colours[0], colours[2]);
 }
 
-/// The reply field says what typing there does (Z-who): `Steer it, or ask` while the thread is at
-/// work, `Reply` while it waits on the user and once it can't be stopped, as when it's done.
+/// The reply field says `Reply` at work and at rest alike (Q2): what typing does at work is the
+/// queued row's to show.
 #[gpui::test]
-fn the_reply_field_says_steer_while_at_work_and_reply_otherwise(cx: &mut TestAppContext) {
+fn the_reply_field_says_reply_at_work_and_at_rest(cx: &mut TestAppContext) {
     use crate::agents::task::Live;
     let (shell, _, cx) = shown(cx);
     let mut talk = conversation(1);
@@ -1659,8 +1651,8 @@ fn the_reply_field_says_steer_while_at_work_and_reply_otherwise(cx: &mut TestApp
             talk.view.read(cx).reply.read(cx).placeholder().to_string()
         }));
     }
-    let (steer, reply) = (super::words::STEER, super::words::REPLY);
-    assert_eq!(said, [steer, reply, reply, steer]);
+    let reply = super::words::REPLY;
+    assert_eq!(said, [reply, reply, reply, reply]);
 }
 
 /// The line in the reply field's place says where to reply on an outside app's session, and that
@@ -1777,7 +1769,15 @@ fn a_site_is_never_in_quotes_and_a_pages_words_are(_: &mut TestAppContext) {
         site: "tickets.example".into(),
         with: SignedInWith::Saved("ana@example.com".into()),
     };
-    assert_eq!(said(&signed_in), "signed in to tickets.example");
+    assert_eq!(
+        said(&signed_in),
+        "filled and sent the sign-in form on tickets.example"
+    );
+    // Its second line is a label: the login it filled, with no full stop (N5).
+    assert_eq!(
+        super::words::body(&signed_in, "tickets.example").as_deref(),
+        Some("With your saved login, ana@example.com")
+    );
     let order = IloKind::Stopped {
         tab: 30,
         at: "Place order".into(),
@@ -2077,7 +2077,7 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
     use crate::agents::task::ilo::SignedInWith;
     // ilo's verbs. A new head that starts with another word fails here, to be read as a sentence.
     const VERBS: [&str; 10] = [
-        "stopped", "signed", "handed", "resumed", "started", "kept", "set", "couldn't", "ended",
+        "stopped", "filled", "handed", "resumed", "started", "kept", "set", "couldn't", "ended",
         "revoked",
     ];
     let every = [
@@ -3082,6 +3082,249 @@ fn the_level_trigger_says_the_threads_level_and_opens_the_bars_menu(cx: &mut Tes
     }
 }
 
+/// The thread's composer has ⌘T's effort trigger and menu where its assistant's program takes an
+/// effort: before a pick it reads the level the program runs at when given none, where its
+/// provider says, else `Effort`; then the level picked. Its menu is ⌘T's own, the program's levels
+/// with no Default row, the one picked checked, or before a pick the program's own, whose row
+/// picks none. A pick is the user's press on the thread. A program that takes none has no trigger.
+/// All of it from the provider's Caps: a third one is listed and picked with no change here.
+#[gpui::test]
+fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
+    use crate::agents::provider::Caps;
+    type Shown = Rc<RefCell<Option<(Vec<MenuEntry>, crate::text_input::Chosen)>>>;
+    static HERON: Caps = Caps {
+        id: "heron",
+        maker: "Heron Labs",
+        assistant: "Heron",
+        provider: "Heron Plus",
+        mark: crate::shell::MakerMark {
+            path: "makers/heron.svg",
+            size: 12.0,
+            light: 0x1122_33ff,
+            dark: 0x4455_66ff,
+        },
+        efforts: &["brisk", "thorough"],
+        effort_defaults: &[("Glide 3", "thorough")],
+    };
+    let (shell, host, cx) = shown(cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let shown_menu: Shown = Rc::default();
+    let into = shown_menu.clone();
+    cx.update(|_, cx| {
+        cx.set_global(crate::menu::EntriesMenu(Rc::new(
+            move |items, _, _, _, chosen, _| *into.borrow_mut() = Some((items, chosen)),
+        )))
+    });
+    let show = |effort, shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext| {
+        shell.update(cx, |shell, cx| {
+            let talk = Conversation {
+                effort,
+                ..conversation(1)
+            };
+            shell.set_conversation(Some(talk), cx);
+        });
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    };
+    show(None, &shell, cx);
+    assert!(
+        view.read_with(cx, |view, _| view.effort_drawn.get())
+            .is_none(),
+        "a program that takes no effort has a trigger"
+    );
+    let rows = |items: &[MenuEntry]| -> Vec<String> {
+        (items.iter())
+            .map(|item| match item.checked {
+                true => format!("✓ {}", item.title),
+                false => item.title.to_string(),
+            })
+            .collect()
+    };
+    // Opens the trigger's menu, and chooses its row `at`, which the thread is told as the user's.
+    let open_and_choose = |at: usize, cx: &mut gpui::VisualTestContext| {
+        let trigger = view.read_with(cx, |view, _| view.effort_drawn.get());
+        cx.simulate_click(
+            trigger.expect("the effort trigger drawn").center(),
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        let (items, chosen) = (shown_menu.borrow_mut().take()).expect("no menu showed");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.menu_open),
+            Some("conversation-effort")
+        );
+        host.take();
+        cx.update(|window, cx| chosen(crate::menu::Closed::Chose(at), window, cx));
+        cx.run_until_parked();
+        (rows(&items), host.take())
+    };
+    let said = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, _| view.effort_said().map(String::from))
+    };
+    // Claude on a model whose default isn't known: nothing is checked before a pick, and the
+    // checked row after one unpicks it.
+    let claude = crate::agents::runner::Cli::Claude.caps();
+    show(Some((claude, None, None)), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some(crate::command_bar::EFFORT_NAME));
+    let (menu, told) = open_and_choose(0, cx);
+    assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "Max"]);
+    assert_eq!(told, ["task task-1 PickEffort(Some(\"low\"))"]);
+    show(Some((claude, None, Some("high"))), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some("High"));
+    let (menu, told) = open_and_choose(2, cx);
+    assert_eq!(menu, ["Low", "Medium", "✓ High", "Extra high", "Max"]);
+    assert_eq!(
+        told,
+        ["task task-1 PickEffort(None)"],
+        "the checked row unpicks"
+    );
+    // Claude on Opus 5.5, whose documented default is medium: checked and named, and picking it
+    // again after another clears the level, the program's own running.
+    let medium = claude.effort_default("Opus 5.5");
+    show(Some((claude, medium, None)), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some("Medium"));
+    show(Some((claude, medium, Some("max"))), &shell, cx);
+    let (menu, told) = open_and_choose(1, cx);
+    assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "✓ Max"]);
+    assert_eq!(
+        told,
+        ["task task-1 PickEffort(None)"],
+        "its default row clears the pick"
+    );
+    // A third provider that says its level: checked and named before a pick, and its row goes
+    // on following it.
+    show(
+        Some((&HERON, HERON.effort_default("Glide 3"), None)),
+        &shell,
+        cx,
+    );
+    assert_eq!(
+        said(cx).as_deref(),
+        Some("Thorough"),
+        "the chip names its level"
+    );
+    let (menu, told) = open_and_choose(1, cx);
+    assert_eq!(menu, ["Brisk", "✓ Thorough"]);
+    assert_eq!(
+        told,
+        ["task task-1 PickEffort(None)"],
+        "its own level is no pick"
+    );
+    show(Some((&HERON, Some("thorough"), Some("brisk"))), &shell, cx);
+    assert_eq!(said(cx).as_deref(), Some("Brisk"));
+    let (menu, told) = open_and_choose(0, cx);
+    assert_eq!(menu, ["✓ Brisk", "Thorough"]);
+    assert_eq!(told, ["task task-1 PickEffort(Some(\"brisk\"))"]);
+}
+
+/// ⇧↩ in a thread's composer starts a line, and ↩ sends the lines as one reply.
+#[gpui::test]
+fn shift_enter_in_the_threads_composer_starts_a_line(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    host.take();
+    cx.simulate_input("Ryanair");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("only");
+    assert!(host.take().is_empty(), "⇧↩ sent nothing");
+    cx.simulate_keystrokes("enter");
+    assert!(
+        host.take()
+            .contains(&r#"task task-1 Reply("Ryanair\nonly")"#.to_string())
+    );
+}
+
+/// ⌘↩ in a thread's composer sends what's typed the other way from Q3's setting, with the
+/// keyboard in the field: the composer's, not Back to Pinned URL's.
+#[gpui::test]
+fn cmd_enter_sends_the_reply_the_other_way(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    host.take();
+    cx.simulate_input("Ryanair");
+    cx.simulate_keystrokes("cmd-enter");
+    cx.run_until_parked();
+    assert_eq!(
+        host.take(),
+        [r#"task task-1 ReplyOtherWay("Ryanair")"#.to_string()]
+    );
+}
+
+/// ⌘. stops the thread at work from its composer, with words typed in the field too, where ↩
+/// would send them and ⇧↩ start a line.
+#[gpui::test]
+fn cmd_period_stops_the_thread_from_its_composer(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    cx.update(|_, cx| crate::shell::agent_bar::bind(cx));
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    cx.simulate_input("Ryanair");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("only");
+    host.take();
+    cx.simulate_keystrokes("cmd-.");
+    cx.run_until_parked();
+    assert!(host.take().contains(&"task task-1 Stop".to_string()));
+    let typed = reply.read_with(cx, |reply, _| reply.text().to_string());
+    assert_eq!(typed, "Ryanair\nonly", "⌘. leaves what's typed");
+}
+
+/// A message waiting for the thread's turn to end is a row above the field (Q1): Send Now and
+/// Remove are the user's presses on that one; Edit puts its words back in the field, before
+/// what's typed, and takes it out of the queue.
+#[gpui::test]
+fn a_queued_message_has_its_row_above_the_field(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let place = |what: &'static str, at: usize, cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            view.queued_drawn.borrow().get(&(what, at)).copied()
+        })
+    };
+    assert_eq!(place("send", 0, cx), None, "no queue, no row");
+    shell.update(cx, |shell, cx| {
+        let talk = Conversation {
+            queued: vec!["Also Porto".into(), "And Faro".into()],
+            ..conversation(1)
+        };
+        shell.set_conversation(Some(talk), cx);
+    });
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let (first, second) = (place("send", 0, cx).unwrap(), place("send", 1, cx).unwrap());
+    let field = view
+        .read_with(cx, |view, _| view.reply_drawn.get())
+        .unwrap();
+    assert!(
+        first.bottom() <= second.top() && second.bottom() <= field.top(),
+        "oldest first, over the field"
+    );
+    host.take();
+    for (what, at, pressed) in [
+        ("send", 1, "task task-1 SendQueued(1)"),
+        ("remove", 0, "task task-1 RemoveQueued(0)"),
+    ] {
+        let at = place(what, at, cx).unwrap().center();
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(host.take(), vec![pressed.to_string()], "{what}");
+    }
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    cx.simulate_input("too");
+    let edit = place("edit", 0, cx).unwrap().center();
+    cx.simulate_click(edit, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(host.take(), vec!["task task-1 RemoveQueued(0)".to_string()]);
+    let typed = reply.read_with(cx, |reply, _| reply.text().to_string());
+    assert_eq!(typed, "Also Porto\ntoo");
+}
+
 /// A task that takes a reply keeps its level under the field, ended and picked up again too.
 #[gpui::test]
 fn a_task_that_takes_a_reply_keeps_its_level_under_the_field(cx: &mut TestAppContext) {
@@ -3113,81 +3356,108 @@ fn helper(step: TraceStep) -> TraceItem {
         step,
         name: "".into(),
         tab: None,
+        began: None,
+        ended: None,
+        steps: Vec::new(),
     }
 }
 
-/// A helper its task named says that name on its line, and its page's word after it, as the
-/// page's row in the sidebar ends: not its step, and nothing it found. Its page's favicon stands
-/// in its step's glyph's place, which a page without one keeps. One its task gave no name has
-/// its step's line.
+/// A helper its task named says that name on its line after ilo's knot (screen 4c): not its step,
+/// its page's word or favicon, and nothing it found. The knot is whole while its step is under way
+/// and quieter once it isn't. One its task gave no name has its step's line.
 #[test]
-fn a_named_helpers_line_says_its_name_and_its_pages_word() {
+fn a_named_helpers_line_says_its_name_after_the_knot() {
     use super::{HelperPage, helper_line};
-    use crate::shell::task_cards::PageWord;
-    let reading = step(10, "Reading shop.example", true);
     let name = gpui::SharedString::from("Northwick Home price");
-    for word in [PageWord::Working, PageWord::Done, PageWord::Paused] {
-        let page = HelperPage {
-            tab: 30,
-            title: "Lamps".into(),
-            favicon: None,
-            word: word.label(),
-        };
-        let line = helper_line(&reading, &name, Some(&page)).expect("named");
-        assert_eq!(
-            line.text(),
-            format!("Northwick Home price {}", word.label())
-        );
-        assert_eq!(
-            (line.glyph, line.icon.is_some()),
-            (Some(reading.glyph), false)
-        );
-    }
-    let favicon = std::sync::Arc::new(gpui::Image::empty());
     let page = HelperPage {
         tab: 30,
-        title: "".into(),
-        favicon: Some(favicon),
-        word: PageWord::Working.label(),
+        title: "Lamps".into(),
     };
-    let line = helper_line(&reading, &name, Some(&page)).expect("named");
-    assert_eq!((line.glyph, line.icon.is_some()), (None, true));
+    for running in [true, false] {
+        let reading = step(10, "Reading shop.example", running);
+        let line = helper_line(&reading, &name, Some(&page), None).expect("named");
+        assert_eq!(line.text(), "Northwick Home price");
+        assert_eq!((line.glyph, line.knot), (None, Some(running)));
+    }
     // A page that's gone leaves the name alone.
-    let line = helper_line(&reading, &name, None).expect("named");
+    let reading = step(10, "Reading shop.example", true);
+    let line = helper_line(&reading, &name, None, None).expect("named");
     assert_eq!(line.text(), "Northwick Home price");
-    assert!(helper_line(&reading, &"".into(), Some(&page)).is_none());
+    // With no name and an untitled page, nothing to be known by.
+    let untitled = HelperPage {
+        tab: 30,
+        title: "".into(),
+    };
+    assert!(helper_line(&reading, &"".into(), Some(&untitled), None).is_none());
+}
+
+/// A helper's time stands at the right of its name line (screen 4c), counted from where its run
+/// split: its run's first start, so helpers that started apart count from the same moment. It
+/// counts up while the helper works and stops where it ended, in the fold's units.
+#[test]
+fn a_helpers_time_counts_from_the_split_and_stops_as_it_ends() {
+    use super::{helper_line, helper_time, pages, split_began};
+    let split = std::time::Instant::now();
+    let at = |seconds| split + std::time::Duration::from_secs(seconds);
+    let started = |key, began: Option<std::time::Instant>| TraceItem::Helper {
+        step: step(key, "Reading shop.example", true),
+        name: "Hexa".into(),
+        tab: None,
+        began,
+        ended: None,
+        steps: Vec::new(),
+    };
+    let items = [
+        TraceItem::Step(step(1, "Searched the web", false)),
+        started(10, Some(at(4))),
+        started(11, Some(split)),
+        started(12, None),
+    ];
+    let paged = pages::paged(&items);
+    let count = pages::split_at(&paged, 1).expect("a run of helpers");
+    assert_eq!(split_began(&paged[1..1 + count]), Some(split));
+    assert_eq!(split_began(&paged[..1]), None);
+
+    // At work it counts up to now; ended, it stands at its end however late it's drawn.
+    assert_eq!(helper_time(split, None, at(21)), "21 s");
+    assert_eq!(helper_time(split, None, at(72)), "1 min 12 s");
+    assert_eq!(helper_time(split, Some(at(30)), at(500)), "30 s");
+    assert_eq!(helper_time(split, None, split), "1 s");
+
+    // On the name line it's the note, which stands at the right.
+    let reading = step(10, "Reading shop.example", true);
+    let line = helper_line(&reading, &"Hexa".into(), None, Some("21 s".into())).expect("named");
+    assert_eq!((line.title.as_ref(), line.note.as_ref()), ("Hexa", "21 s"));
+    assert!(line.note_at_right());
 }
 
 /// A started helper its task gave no name has no empty line: its row appears with its first
-/// words, its page's title once it has a page with one, said as a name is with the page's word
-/// after it. Until then it draws nothing, and its stretch's count alone shows it. One with a step
-/// and no titled page has its step's line.
+/// words, its page's title once it has a page with one, said as a name is. Until then it draws
+/// nothing, and its stretch's count alone shows it. One with a step and no titled page has its
+/// step's line.
 #[test]
 fn a_helper_with_no_name_has_no_line_until_its_page_has_a_title() {
     use super::{HelperPage, HelperRow, helper_row};
-    use crate::shell::task_cards::PageWord;
     let none = gpui::SharedString::default();
     let page = |title: &'static str| HelperPage {
         tab: 30,
         title: title.into(),
-        favicon: None,
-        word: PageWord::Working.label(),
     };
     // Started, with no step yet: its line has no words of its own.
     let began = step(10, "", true);
     assert!(matches!(
-        helper_row(&began, &none, None),
+        helper_row(&began, &none, None, None),
         HelperRow::Nothing
     ));
     let untitled = page("");
-    let row = helper_row(&began, &none, Some(&untitled));
+    let row = helper_row(&began, &none, Some(&untitled), None);
     assert!(matches!(row, HelperRow::Nothing));
     let titled = page("Lamps · Northwick Home");
     for on in [&began, &step(11, "Reading shop.example", true)] {
-        let HelperRow::Known(line) = helper_row(on, &none, Some(&titled)) else {
+        let HelperRow::Known(line) = helper_row(on, &none, Some(&titled), None) else {
             panic!("its page has a title");
         };
-        assert_eq!(line.text(), "Lamps · Northwick Home Working");
+        assert_eq!(line.text(), "Lamps · Northwick Home");
     }
     // Its count is its stretch's, with or without a line.
     let trace = Trace {
@@ -3200,9 +3470,12 @@ fn a_helper_with_no_name_has_no_line_until_its_page_has_a_title() {
     assert_eq!(trace.helpers(), 2);
     // With a step and no titled page, the step's line.
     let reading = step(11, "Reading shop.example", true);
-    assert!(matches!(helper_row(&reading, &none, None), HelperRow::Step));
+    assert!(matches!(
+        helper_row(&reading, &none, None, None),
+        HelperRow::Step
+    ));
     // Named, it has its line from its start.
-    let row = helper_row(&step(10, "", true), &"Lamp prices".into(), None);
+    let row = helper_row(&step(10, "", true), &"Lamp prices".into(), None, None);
     assert!(matches!(row, HelperRow::Known(line) if line.text() == "Lamp prices"));
 }
 
@@ -3231,11 +3504,48 @@ fn its_trace(talk: &mut Conversation) -> &mut Trace {
     }
 }
 
-/// A stretch's fold says Z14's words, the one place the weaving pair stands: at work its word and
-/// the time so far from its first step, done the time it took. It counts no steps or strands and
-/// has no dot, whatever the card says. A step's line has no dot before its note.
+/// A step's line leads with the assistant's words and has the product's account at its right
+/// (T8), and what came of it gives way; a step with none is its account and what came of it.
 #[test]
-fn a_stretchs_fold_says_weaving_then_woven_in() {
+fn a_steps_line_is_the_assistants_words_then_the_account() {
+    let said = TraceStep {
+        says: "Picking 16 GB and 512 GB".into(),
+        description: "2 s".into(),
+        ..step(0, "Chose “16 GB”", false)
+    };
+    let (title, note) = super::step_words(&said);
+    assert_eq!(
+        (title.as_ref(), note.as_ref()),
+        ("Picking 16 GB and 512 GB", "Chose “16 GB”")
+    );
+    let alone = TraceStep {
+        description: "3 s".into(),
+        ..step(1, "Read brightcart.example", false)
+    };
+    let (title, note) = super::step_words(&alone);
+    assert_eq!(
+        (title.as_ref(), note.as_ref()),
+        ("Read brightcart.example", "3 s")
+    );
+    // A failed step keeps the assistant's words, its account and why at the right (TS3, sheet
+    // 45), so the words can't hide the failure.
+    let failed = TraceStep {
+        says: "Trying the 1 TB model".into(),
+        failed: true,
+        ..step(2, "Couldn't choose: sold out", false)
+    };
+    let (title, note) = super::step_words(&failed);
+    assert_eq!(
+        (title.as_ref(), note.as_ref()),
+        ("Trying the 1 TB model", "Couldn't choose: sold out")
+    );
+}
+
+/// A stretch's fold says Z14's words while it works, its word and the time so far from its first
+/// step; done, its summary is the whole line, with no time (TS1a), a split leading it. It has no
+/// dot, whatever the card says. A step's line has no dot before its note.
+#[test]
+fn a_stretchs_fold_says_weaving_then_what_it_did() {
     use super::{TraceLine, summary_line};
     for helpers in [0, 1, 4] {
         let mut talk = with_helpers(helpers);
@@ -3245,7 +3555,11 @@ fn a_stretchs_fold_says_weaving_then_woven_in() {
         assert_eq!(summary_line(trace, now).text(), "Weaving 1 min 12 s");
         (trace.running, trace.took) = (false, Some(41));
         let drawn = summary_line(trace, now).text();
-        assert_eq!(drawn, "Woven in 41 s");
+        let summary = match helpers {
+            4 => "Split into 4 strands",
+            _ => "Ran 1 step",
+        };
+        assert_eq!(drawn, summary);
         assert!(!drawn.contains('\u{b7}'), "{drawn}");
     }
     let step = TraceLine::new(Fold::Step(1), "Read".into(), "shop.example".into());
@@ -3505,11 +3819,10 @@ fn a_task_without_a_folder_has_no_folder_chip(cx: &mut TestAppContext) {
     assert!(drawn.is_none(), "a folder chip for a task that holds none");
 }
 
-/// While a stretch works, the page the assistant is on stands open with its steps and a page it
-/// left is one line; a click on the left page brings its steps back and leaves the other as it
-/// was. Going to a page has no line of its own under it.
+/// A stretch at work stands open, its steps flat at one indent with no page's line over them and
+/// going to a page among them; folded by the user, it opens to the same.
 #[gpui::test]
-fn a_left_page_folds_and_opens_alone(cx: &mut TestAppContext) {
+fn a_stretch_at_work_stands_open_with_its_steps_flat(cx: &mut TestAppContext) {
     use crate::agents::task::OnPage;
     let (shell, _, cx) = shown(cx);
     let on = |key: usize, tab: Option<u64>, site: &str, went: bool, running: bool| {
@@ -3543,34 +3856,90 @@ fn a_left_page_folds_and_opens_alone(cx: &mut TestAppContext) {
         view.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     };
-    let height = |fold: Fold, current: bool, cx: &mut VisualTestContext| {
+    let height = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| {
-            (view.is_open(fold, current)).then(|| view.heights.borrow().get(&fold).copied())
+            (view.is_open(Fold::Trace(0), true))
+                .then(|| view.heights.borrow().get(&Fold::Trace(0)).copied())
         })
     };
+    let flat = Some(Some(lines_high(5.)));
     draw(cx);
     assert_eq!(
-        height(Fold::Page(3), true, cx),
-        Some(Some(lines_high(1.))),
-        "the page it's on isn't open to its one step, without the step that went to it"
-    );
-    assert_eq!(
-        height(Fold::Page(0), false, cx),
-        None,
-        "the left page stood open"
+        height(cx),
+        flat,
+        "at work, the stretch isn't open to its five steps alone, going to each page among them"
     );
 
-    view.update(cx, |view, cx| view.toggle(Fold::Page(0), false, cx));
+    view.update(cx, |view, cx| view.toggle(Fold::Trace(0), true, cx));
+    draw(cx);
+    assert_eq!(height(cx), None, "the user's click didn't fold it");
+    view.update(cx, |view, cx| view.toggle(Fold::Trace(0), true, cx));
     draw(cx);
     assert_eq!(
-        height(Fold::Page(0), false, cx),
-        Some(Some(lines_high(2.))),
-        "the left page didn't bring back its two steps"
+        height(cx),
+        flat,
+        "opened again, it isn't the same five lines"
     );
-    assert!(
-        height(Fold::Page(3), true, cx).is_some(),
-        "opening the left page folded the one it's on"
+}
+
+/// TS1 and TS1a: a done stretch's summary leads with its split into strands, then a clause for
+/// each of its searches, pages opened and pages read, in the order each came, at most three in
+/// all, in sentence case, joined with commas, from its counts alone; with none of those, how many
+/// steps it ran, a thought being none, or for thoughts alone how long it took.
+#[test]
+fn a_stretchs_summary_is_its_searches_and_pages_or_how_many_steps_it_ran() {
+    use crate::agents::task::Folded;
+    use crate::agents::tools::StepKind::*;
+    let split = |helpers, kinds: Vec<_>, read| {
+        let folded = Folded {
+            kinds,
+            apart: Vec::new(),
+            read,
+        };
+        super::words::summary(&folded, helpers, 75)
+    };
+    let summary = |kinds, read| split(0, kinds, read);
+    assert_eq!(
+        summary(vec![(Searched, 1)], 0).as_deref(),
+        Some("Searched the web")
     );
+    assert_eq!(
+        summary(vec![(Searched, 2), (Clicked, 4), (Opened, 3), (Read, 5)], 2).as_deref(),
+        Some("Searched the web 2 times, opened 3 pages, read 2 pages")
+    );
+    assert_eq!(
+        summary(vec![(Read, 1), (Opened, 1)], 1).as_deref(),
+        Some("Read 1 page, opened 1 page"),
+        "in the order each came"
+    );
+    assert_eq!(
+        summary(vec![(Opened, 1), (Read, 2)], 0).as_deref(),
+        Some("Opened 1 page"),
+        "a page opened and read counts as opened"
+    );
+    assert_eq!(
+        summary(vec![(Clicked, 2), (Thought, 3), (Typed, 1)], 0).as_deref(),
+        Some("Ran 3 steps")
+    );
+    assert_eq!(
+        summary(vec![(Clicked, 1), (Thought, 2)], 0).as_deref(),
+        Some("Ran 1 step")
+    );
+    assert_eq!(
+        summary(vec![(Thought, 2)], 0).as_deref(),
+        Some("Thought for 1 min 15 s"),
+        "thoughts alone say how long the stretch took"
+    );
+    assert_eq!(
+        split(2, vec![(Read, 2)], 2).as_deref(),
+        Some("Split into 2 strands, read 2 pages")
+    );
+    assert_eq!(
+        split(3, vec![(Searched, 1), (Opened, 2), (Read, 3)], 1).as_deref(),
+        Some("Split into 3 strands, searched the web, opened 2 pages"),
+        "the split counts toward the three"
+    );
+    assert_eq!(summary(Vec::new(), 0), None);
 }
 
 /// The button under an answer copies the answer's plain text, its marks taken out, and the time it
@@ -4003,7 +4372,7 @@ fn a_threads_primary_is_never_the_spaces_colour() {
 }
 
 /// What came of a step sits at the column's right edge, its words filling the line between; a
-/// fold's head, a page's line and a line read as one string keep theirs after their words.
+/// fold's head and a line read as one string keep theirs after their words.
 #[test]
 fn what_came_of_a_step_sits_at_the_columns_right() {
     use super::TraceLine;
@@ -4011,11 +4380,9 @@ fn what_came_of_a_step_sits_at_the_columns_right() {
     assert!(line(Fold::Step(1)).note_at_right());
     let mut head = line(Fold::Trace(0));
     head.head = Some(true);
-    let mut page = line(Fold::Page(2));
-    page.page = Some(false);
     let mut joined = line(Fold::Trace(0));
     joined.joined = true;
-    for kept in [head, page, joined] {
+    for kept in [head, joined] {
         assert!(!kept.note_at_right());
     }
 }
@@ -4030,7 +4397,7 @@ fn said_words_between_steps_are_in_the_texts_ink() {
         let palette = Palette::of(None, tone);
         let ink = super::said_ink(&palette);
         assert_ne!(ink, palette.gray(crate::shell::SECONDARY), "{tone:?}");
-        let quiet = crate::tokens::shell::conversation::TRACE_NOTE;
+        let quiet = crate::tokens::shell::conversation::TRACE_INK;
         assert_ne!(ink, palette.gray(quiet), "{tone:?}");
         let ground = gpui::Rgba {
             a: 1.,
@@ -4049,7 +4416,7 @@ fn said_words_between_steps_are_in_the_texts_ink() {
 fn a_failed_line_wears_no_red() {
     use super::TraceLine;
     use crate::palette::{Palette, Tone};
-    use crate::tokens::shell::conversation::TRACE_NOTE;
+    use crate::tokens::shell::conversation::TRACE_INK;
     let step = || {
         let why = "There's no element e7 on the page.";
         let mut line = TraceLine::new(Fold::Step(1), "Couldn't click “Pay”".into(), why.into());
@@ -4079,7 +4446,7 @@ fn a_failed_line_wears_no_red() {
             );
             assert_eq!(
                 inks.note,
-                palette.gray(TRACE_NOTE),
+                palette.gray(TRACE_INK),
                 "{tone:?}: why in text-2"
             );
             let drawn = [
@@ -4106,22 +4473,52 @@ fn a_failed_line_wears_no_red() {
     }
 }
 
-/// The user's message wraps inside the panel's column beside a page, never wider than it, so none
-/// of it leaves the panel; the stage's measure wouldn't fit there.
+/// Under Reduce Motion the step under way holds whole at the title's ink, the assistant's words
+/// and the account alike, in place of the shimmer (TS7); done, it's back in text-2.
+#[test]
+fn a_still_step_under_way_holds_at_the_titles_ink() {
+    use super::{TITLE, TraceLine};
+    use crate::palette::{Palette, Tone};
+    use crate::tokens::shell::conversation::TRACE_INK;
+    for tone in [Tone::Dark, Tone::Light] {
+        let palette = Palette::of(None, tone);
+        let line = || {
+            TraceLine::new(
+                Fold::Step(1),
+                "Picking 16 GB".into(),
+                "Choosing “16 GB”".into(),
+            )
+        };
+        let still = TraceLine {
+            shimmers: Some(None),
+            ..line()
+        }
+        .inks(&palette);
+        assert_eq!(
+            (still.words, still.note),
+            (palette.text(TITLE), palette.text(TITLE)),
+            "{tone:?}"
+        );
+        let done = line().inks(&palette);
+        assert_eq!(
+            done.note,
+            palette.gray(TRACE_INK),
+            "{tone:?}: done, the account in text-2"
+        );
+    }
+}
+
+/// The user's message wraps inside the panel's column beside a page, a share of it, so none of it
+/// leaves the panel, in the panel's smaller type.
 #[test]
 fn a_users_message_in_the_panel_fits_its_column() {
-    use crate::tokens::shell::conversation::panel::BODY_X;
-    use crate::tokens::shell::task_area::BESIDE;
-    let column = BESIDE - 2. * BODY_X;
     let (panel, stage) = (super::Bubble::of(true), super::Bubble::of(false));
-    assert!(
-        panel.most <= column,
-        "{panel:?} is wider than the panel's {column}"
-    );
-    assert!(
-        stage.most > column,
-        "the stage's {stage:?} would fit the panel"
-    );
+    for bubble in [panel, stage] {
+        assert!(
+            0. < bubble.share && bubble.share <= 1.,
+            "{bubble:?} isn't a share of its column"
+        );
+    }
     assert!(panel.text < stage.text && panel.line < stage.line);
 }
 
@@ -4269,8 +4666,14 @@ fn the_page_row_answers_the_pointer_and_the_ring_alike_in_each_case(cx: &mut Tes
                 false => cx.simulate_click(at.center(), Modifiers::none()),
             }
             cx.run_until_parked();
+            // A click moves the pointer, which takes down a tooltip it rested under, such as an
+            // outside app's line's in the sidebar; a key doesn't.
             let calls: Vec<String> = (host.take().into_iter())
-                .filter(|call| !call.starts_with("focus") && !call.starts_with("picture"))
+                .filter(|call| {
+                    !call.starts_with("focus")
+                        && !call.starts_with("picture")
+                        && !call.starts_with("tooltip")
+                })
                 .collect();
             assert!(!calls.is_empty(), "{name}: {button:?} did nothing");
             Some(calls)
@@ -4336,11 +4739,13 @@ fn row_cases() -> Vec<RowCaseShown> {
     };
     let waits = Card {
         dot: Dot::Waiting,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Waiting),
         ..card()
     };
     let done = Card {
         dot: Dot::Done,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Done),
         open: vec![(30, "skyscanner.net".into())],
         ..card()
@@ -5046,18 +5451,24 @@ fn back_from_a_handed_page_a_conversation_stays_at_its_foot(cx: &mut TestAppCont
         .unwrap_or_else(|miss| panic!("back wide, a new line wasn't followed: {miss}"));
 }
 
-/// The words a thread's model trigger says for each assistant in Cli's own lists, its default
-/// first, then one longer than any of them, as a CLI can list: whole, and the model's own word, a
-/// default's being the model menu's `Default`.
+/// The words a thread's model trigger says for each assistant: its default before it lists any,
+/// by the assistant's own name, then the models Claude lists (its answer to initialize, as
+/// recorded), then one longer than any of them, as a CLI can list: whole, and the model's own word.
 fn models_in_cli_lists() -> Vec<(String, String)> {
     use crate::agents::runner::Cli;
     let mut models = Vec::new();
     for cli in Cli::ALL {
-        let default = crate::agents::task::model_default(cli);
-        models.push((default, crate::command_bar::DEFAULT_ROW.to_string()));
-        for (_, name) in cli.unlisted_models() {
-            models.push((format!("{} \u{b7} {name}", cli.name()), name.to_string()));
-        }
+        let assistant = cli.caps().assistant;
+        models.push((assistant.to_string(), assistant.to_string()));
+    }
+    let answer = serde_json::from_str(include_str!(
+        "../../agents/runner/answers/claude-2.1.322-initialize.json"
+    ))
+    .unwrap();
+    let listed = crate::agents::ready::claude_listed(&answer).expect("Claude's list");
+    for (_, name) in listed.listed {
+        let said = format!("{} \u{b7} {name}", Cli::Claude.name());
+        models.push((said, name));
     }
     let long = "Sonnet 4.5 with a context of a million";
     models.push((format!("Claude \u{b7} {long}"), long.into()));
@@ -5097,8 +5508,7 @@ fn composer_inside(panel: gpui::Bounds<gpui::Pixels>) -> (gpui::Pixels, gpui::Pi
 /// button's right edge is the row's inset inside the composer, at Stop and at Send, at every
 /// level, for every model in Cli's lists. The model trigger draws the model's own word; nothing
 /// of the row is cut but that word, which gives way at its end and is never narrower than its
-/// first word. The level's words are always whole. The one difference the lead named for now
-/// (26 Nov): Work on pages with a default's row stands exactly 1 over, at Stop and at Send.
+/// first word. The level's words are always whole.
 #[gpui::test]
 fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) {
     use crate::tokens::command_bar::{TRIGGER_CHEVRON, TRIGGER_GAP};
@@ -5108,7 +5518,6 @@ fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) 
     };
     let (_, long) = models_in_cli_lists().pop().unwrap();
     let mut cut = false;
-    let (mut fit, mut named) = (0, 0);
     for tier in Tier::ALL {
         for (said, word) in models_in_cli_lists() {
             for stoppable in [true, false] {
@@ -5142,18 +5551,11 @@ fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) 
                     "{case}: the round button"
                 );
                 let (left, right) = composer_inside(panel);
-                let over = tier == Tier::Work && word == crate::command_bar::DEFAULT_ROW;
                 assert_eq!(
                     round.right(),
-                    right - px(COMPOSER_ROW_X) + px(if over { 1. } else { 0. }),
-                    "{case}: the round button's right edge isn't the row's inset inside the composer{}",
-                    if over {
-                        ", 1 over as the lead named"
-                    } else {
-                        ""
-                    }
+                    right - px(COMPOSER_ROW_X),
+                    "{case}: the round button's right edge isn't the row's inset inside the composer"
                 );
-                *if over { &mut named } else { &mut fit } += 1;
                 let start = left + px(COMPOSER_ROW_X);
                 let end = round.left() - px(COMPOSER_ROW_GAP);
                 for (name, item) in [("plus", plus), ("level", level), ("model", model)] {
@@ -5198,12 +5600,6 @@ fn the_panels_composer_row_fits_the_panel_with_its_plus(_: &mut TestAppContext) 
     assert!(
         cut,
         "the longest model's word was never cut, so this tests no cut"
-    );
-    // Each assistant's default at Work on pages, at Stop and at Send: 1 over; every other fits.
-    assert_eq!(
-        (fit, named),
-        (32, 4),
-        "(cases that fit, Work on pages with a default 1 over)"
     );
 }
 
@@ -5652,6 +6048,7 @@ fn at_a_wait_the_sign_alone_moves(cx: &mut TestAppContext) {
 fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut TestAppContext) {
     let waits = Card {
         dot: Dot::Waiting,
+        wait: Default::default(),
         word: Word::for_dot(Dot::Waiting),
         ..card()
     };
@@ -5712,4 +6109,326 @@ fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut Te
         None,
         "an ended thread draws the sign"
     );
+}
+
+/// The user's message is as wide as its words, up to 0.8 of the column, at the column's right, in
+/// a wide window's 832 pt column and in a narrow one's (#4463).
+#[gpui::test]
+fn the_users_message_takes_its_share_of_the_column(cx: &mut TestAppContext) {
+    use crate::tokens::shell::conversation::{BUBBLE_SHARE, COLUMN};
+    let (shell, _, cx) = shown(cx);
+    let mut talk = conversation(1);
+    talk.asked = "A smart-casual winter outfit for dinner in Lisbon: a coat that isn't too heavy, \
+        trousers that aren't jeans, shoes I can walk in on cobbles, and a knit to go under the coat \
+        on a cold evening by the river."
+        .into();
+    talk.lines.push(Line::You("Menswear".into()));
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let drawn = |wide: f32, cx: &mut VisualTestContext| {
+        cx.simulate_resize(gpui::size(px(wide), px(900.)));
+        for _ in 0..2 {
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        view.read_with(cx, |view, _| view.plates_drawn.borrow().clone())
+    };
+    let asked = gpui::ElementId::from("conversation-asked");
+    let short: gpui::ElementId = ("conversation-you", 1usize).into();
+    let (mut columns, mut shorts) = (Vec::new(), Vec::new());
+    for wide in [2400., 640.] {
+        let plates = drawn(wide, cx);
+        let (row, plate) = plates[&asked];
+        columns.push(f32::from(row.size.width));
+        assert!(
+            (f32::from(plate.size.width) - BUBBLE_SHARE * f32::from(row.size.width)).abs() < 1.,
+            "at {wide}: {plate:?} in {row:?}"
+        );
+        assert_eq!(
+            plate.right(),
+            row.right(),
+            "at {wide}: not at the column's right"
+        );
+        let long = plate.size.width;
+        let (row, plate) = plates[&short];
+        assert!(
+            plate.size.width < long,
+            "at {wide}: a short message's plate is as wide as a long one's: {plate:?}"
+        );
+        assert_eq!(plate.right(), row.right());
+        shorts.push(plate.size.width);
+    }
+    assert_eq!(
+        shorts[0], shorts[1],
+        "a short message's plate is as wide as its words"
+    );
+    assert_eq!(columns[0], COLUMN, "the wide window's column");
+    assert!(
+        columns[1] < COLUMN,
+        "the narrow window's column: {columns:?}"
+    );
+}
+
+/// An ended thread's chip, Limit's Retry or its assistant's fix, stands under its conversation's
+/// last line, where the sidebar's line no longer has it, and its click does the act. A thread
+/// that isn't ended has none there.
+#[gpui::test]
+fn an_ended_threads_chip_is_under_its_last_line(cx: &mut TestAppContext) {
+    let limit = Card {
+        dot: Dot::Ended,
+        word: Word::AtLimit,
+        retry: true,
+        ..card()
+    };
+    let (shell, host, cx) = shown_with(limit.clone(), cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let talk = Conversation {
+        stoppable: false,
+        live: Default::default(),
+        ..conversation(1)
+    };
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let chip = |view: &Entity<super::TalkView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.chip_drawn.get())
+    };
+    let retry = chip(&view, cx).expect("Retry wasn't drawn under the conversation's last line");
+    host.take();
+    cx.simulate_click(retry.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(host.take(), ["task task-1 Retry"]);
+
+    let done = Card {
+        dot: Dot::Done,
+        word: Word::Done,
+        retry: false,
+        ..limit
+    };
+    shell.update(cx, |shell, cx| shell.set_task_cards(vec![done], cx));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(chip(&view, cx), None);
+}
+
+/// The trace's lines as a screen reader reads them, in order, after a frame with it on.
+fn read_lines(
+    shell: &Entity<Shell>,
+    view: &Entity<super::TalkView>,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
+    use gpui::accesskit::Role;
+    cx.simulate_a11y_activation();
+    redraw(shell, view, cx);
+    let tree = cx.a11y_tree().expect("GPUI built a tree");
+    (tree.nodes.iter())
+        .filter(|(_, node)| node.role() == Role::Label)
+        .filter_map(|(_, node)| node.label().map(str::to_string))
+        .collect()
+}
+
+/// Task-1's conversation, its stretch `running` on steps `0..steps`, the last under way while it
+/// runs, each its own words.
+fn stepping(steps: usize, running: bool) -> Conversation {
+    let mut talk = conversation(1);
+    let trace = its_trace(&mut talk);
+    (trace.running, trace.took) = (running, (!running).then_some(4));
+    trace.items = (0..steps)
+        .map(|key| {
+            TraceItem::Step(step(
+                key,
+                &format!("Read page {key}"),
+                running && key + 1 == steps,
+            ))
+        })
+        .collect();
+    talk
+}
+
+/// Where `line` stands among `lines`, which must have it.
+fn at(lines: &[String], line: &str) -> usize {
+    (lines.iter().position(|each| each == line))
+        .unwrap_or_else(|| panic!("no line “{line}” among {lines:?}"))
+}
+
+/// A running stretch lists its done steps as lines, the one under way last; a sixth folds the
+/// first into “1 earlier step” at its top, which a click opens and folds again; and when the
+/// assistant speaks, the stretch folds to its summary, which a click opens (#4464).
+#[gpui::test]
+fn a_running_stretch_lists_its_newest_steps_and_folds_the_earlier(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(stepping(5, true)), cx)
+    });
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let lines = read_lines(&shell, &view, cx);
+    let places: Vec<usize> = (0..5)
+        .map(|key| at(&lines, &format!("Read page {key}")))
+        .collect();
+    assert!(
+        places.is_sorted(),
+        "its steps aren't in order, the one under way last: {lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains("earlier")),
+        "five fold none: {lines:?}"
+    );
+
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(stepping(6, true)), cx)
+    });
+    let lines = read_lines(&shell, &view, cx);
+    assert!(
+        !lines.contains(&"Read page 0".to_string()),
+        "the first still shows: {lines:?}"
+    );
+    let earlier = at(&lines, "1 earlier step");
+    let places: Vec<usize> = (1..6)
+        .map(|key| at(&lines, &format!("Read page {key}")))
+        .collect();
+    assert!(
+        places.is_sorted(),
+        "the one under way isn't last: {lines:?}"
+    );
+    assert!(
+        earlier < places[0],
+        "“1 earlier step” isn't at the stretch's top: {lines:?}"
+    );
+    assert_eq!(super::words::earlier(2), "2 earlier steps");
+
+    view.update(cx, |view, cx| view.toggle(Fold::Earlier(0), false, cx));
+    let lines = read_lines(&shell, &view, cx);
+    assert!(
+        at(&lines, "Read page 0") < at(&lines, "Read page 1"),
+        "a click didn't open it"
+    );
+    view.update(cx, |view, cx| view.toggle(Fold::Earlier(0), false, cx));
+    let lines = read_lines(&shell, &view, cx);
+    assert!(
+        !lines.contains(&"Read page 0".to_string()),
+        "a second click didn't fold it"
+    );
+
+    // The assistant speaks: the stretch is over, and folds to its summary.
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(stepping(6, false)), cx)
+    });
+    let lines = read_lines(&shell, &view, cx);
+    let open = view.read_with(cx, |view, _| view.is_open(Fold::Trace(0), false));
+    assert!(!open, "it didn't fold as the assistant spoke");
+    assert!(
+        !lines.iter().any(|line| line.contains("earlier")),
+        "it kept its earlier line: {lines:?}"
+    );
+    view.update(cx, |view, cx| view.toggle(Fold::Trace(0), false, cx));
+    let lines = read_lines(&shell, &view, cx);
+    for key in 0..6 {
+        at(&lines, &format!("Read page {key}"));
+    }
+}
+
+/// Task-1's working stretch with one named helper on `done` steps done and one under way, the
+/// last, until it ended in `times`.
+fn with_helper_steps(
+    done: usize,
+    times: Option<(std::time::Instant, std::time::Instant)>,
+) -> Conversation {
+    let ended = times.is_some();
+    let steps: Vec<TraceStep> = (0..=done)
+        .map(|at| step(20 + at, &format!("Read shop {at}"), at == done && !ended))
+        .collect();
+    let mut talk = conversation(1);
+    let trace = its_trace(&mut talk);
+    trace.items = vec![
+        TraceItem::Helper {
+            step: steps[done].clone(),
+            name: "Hexa".into(),
+            tab: None,
+            began: times.map(|(began, _)| began),
+            ended: times.map(|(_, ended)| ended),
+            steps,
+        },
+        TraceItem::Step(step(0, "Reading reviews.example", true)),
+    ];
+    talk
+}
+
+/// Under a working helper's row its steps are lines as they're done, the one it's on last; its
+/// fourth folds the first into “1 earlier step”, which a click opens. Once it ends, its row folds
+/// to one line of what it did by kind, which a click opens to its steps (#4464).
+#[gpui::test]
+fn a_helpers_row_lists_its_newest_steps_and_folds_once_it_ends(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(with_helper_steps(2, None)), cx)
+    });
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let lines = read_lines(&shell, &view, cx);
+    let row = at(&lines, "Hexa");
+    let places: Vec<usize> = (0..3)
+        .map(|key| at(&lines, &format!("Read shop {key}")))
+        .collect();
+    assert!(
+        places.is_sorted(),
+        "its steps aren't in order, the one it's on last: {lines:?}"
+    );
+    assert!(row < places[0], "its steps aren't under its row: {lines:?}");
+    assert!(
+        places[2] < at(&lines, "Reading reviews.example"),
+        "they're not under its row"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains("earlier")),
+        "three fold none: {lines:?}"
+    );
+
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(with_helper_steps(3, None)), cx)
+    });
+    let lines = read_lines(&shell, &view, cx);
+    assert!(
+        !lines.contains(&"Read shop 0".to_string()),
+        "the first still shows: {lines:?}"
+    );
+    let earlier = at(&lines, "1 earlier step");
+    assert!(
+        at(&lines, "Hexa") < earlier && earlier < at(&lines, "Read shop 1"),
+        "{lines:?}"
+    );
+    view.update(cx, |view, cx| {
+        view.toggle(Fold::HelperEarlier(23), false, cx)
+    });
+    let lines = read_lines(&shell, &view, cx);
+    assert!(
+        at(&lines, "Read shop 0") < at(&lines, "Read shop 1"),
+        "a click didn't open it"
+    );
+
+    // It ends while its stretch works on: one line of what it did.
+    let began = std::time::Instant::now();
+    let times = Some((began, began + std::time::Duration::from_secs(12)));
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(with_helper_steps(3, times)), cx)
+    });
+    let lines = read_lines(&shell, &view, cx);
+    for key in 0..4 {
+        let line = format!("Read shop {key}");
+        assert!(!lines.contains(&line), "“{line}” still shows: {lines:?}");
+    }
+    // Its row has its time now, at the right.
+    let row = |lines: &[String]| {
+        (lines.iter().position(|line| line.starts_with("Hexa ")))
+            .unwrap_or_else(|| panic!("no row for Hexa among {lines:?}"))
+    };
+    let did = row(&lines) + 1;
+    assert_eq!(
+        lines[did], "Ran 4 steps",
+        "no line of what it did: {lines:?}"
+    );
+    view.update(cx, |view, cx| view.toggle(Fold::Helper(23), false, cx));
+    let lines = read_lines(&shell, &view, cx);
+    let places: Vec<usize> = (0..4)
+        .map(|key| at(&lines, &format!("Read shop {key}")))
+        .collect();
+    assert!(places.is_sorted() && row(&lines) < places[0], "{lines:?}");
 }

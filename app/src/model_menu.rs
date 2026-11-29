@@ -17,12 +17,10 @@ pub struct TaskAgent {
     pub model: Option<SharedString>,
     /// That model by id, empty for its own default: Settings' Model row.
     pub model_id: String,
-    /// Settings' name for its default, `{assistant}'s default` (Y1), which the model trigger shows
-    /// while it's picked, and which model that is where it said. The menu's row is `Default` (D3).
-    pub default_row: SharedString,
-    pub default_model: Option<SharedString>,
-    /// The models it offers after its default, as id and name: the one list Settings' Model row
-    /// is built from.
+    /// Which of `models` its default is, by id, where it said: the menu's check while nothing
+    /// else is picked (Z54b).
+    pub default_id: Option<String>,
+    /// The models it offers, as id and name: the one list Settings' Model row is built from.
     pub models: Vec<(String, String)>,
     /// When its plan's limit resets, if it's at it.
     pub resets: Option<SharedString>,
@@ -56,12 +54,18 @@ pub fn next_model(picked: Option<&(SharedString, String)>, agent: &TaskAgent) ->
     }
 }
 
-/// What the assistant's chip says: its name and the model the next task starts on, or its Model
-/// menu's first row for its own default.
+/// What the assistant's chip says: its name and the model the next task starts on, its default by
+/// the model it is where it said, else the assistant's own name alone, as its menu's one row has
+/// it (Z54).
 pub fn model_words(agent: &TaskAgent, id: &str) -> String {
+    let id = match id.is_empty() {
+        true => agent.default_id.as_deref().unwrap_or_default(),
+        false => id,
+    };
     match agent.models.iter().find(|(each, _)| each == id) {
         Some((_, name)) => format!("{} · {name}", agent.name),
-        None => agent.default_row.to_string(),
+        None => crate::agents::provider::caps(&agent.id)
+            .map_or_else(|| agent.name.to_string(), |caps| caps.assistant.to_string()),
     }
 }
 
@@ -78,8 +82,8 @@ pub fn starts_on<'a>(
 }
 
 /// The model menu, as its items and what each picks: each assistant by its own name, then the
-/// models it offers, its default first and the one a thread starts on (`picked`, else Settings')
-/// checked; one at its limit says when it resets, and one not signed in has Sign In, which starts
+/// models it offers (`task::model_rows`), the one a thread starts on (`picked`, else Settings',
+/// else the assistant's default) checked, with no Default row; one at its limit says when it resets, and one not signed in has Sign In, which starts
 /// its own sign-in as Settings' does; then Settings › Agents while `to_settings`. Each assistant's
 /// heading is its name as Settings' page has it. Over them all a field narrows them as the user
 /// types: an assistant with no model matching goes, heading and all, as Sign In does, and Settings
@@ -111,14 +115,19 @@ pub fn model_choices(
             .clone()
             .map(|resets| format!("Limit resets {resets}"));
         let checked = chosen.as_deref().filter(|_| on.as_ref() == Some(&agent.id));
-        let default = agent.default_model.as_deref();
-        let (ids, entries) = crate::agents::task::model_menu(
-            checked.unwrap_or("\0"),
-            DEFAULT_ROW,
-            default,
-            agent.models.clone(),
-        );
-        for ((id, _), entry) in ids.into_iter().zip(entries) {
+        let Some(caps) = crate::agents::provider::caps(&agent.id) else {
+            continue;
+        };
+        let listing = crate::agents::ready::Models {
+            listed: agent.models.clone(),
+            default_id: agent.default_id.clone(),
+            ..Default::default()
+        };
+        // Only the assistant a thread starts on has a check.
+        let (ids, entries) =
+            crate::agents::task::model_rows(checked.unwrap_or("\0"), caps, &listing, 0);
+        for (id, entry) in ids.into_iter().zip(entries) {
+            let Some(id) = id else { continue };
             let entry = MenuEntry {
                 enabled: at_limit.is_none(),
                 detail: at_limit.clone().map(Into::into).or(entry.detail.clone()),
@@ -169,9 +178,6 @@ pub(crate) const SIGN_IN: &str = "Sign In";
 const SETTINGS: &str = "Settings";
 /// The model menu's search field (Z9).
 const SEARCH_MODELS: &str = "Search models";
-/// The model menu's first row in each assistant's group (D3); Settings' picker keeps Y1's
-/// `{assistant}'s default`.
-pub const DEFAULT_ROW: &str = "Default";
 
 #[cfg(test)]
 mod tests {

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::accesskit::{Live, Role};
 use gpui::{Entity, SharedString, TestAppContext, VisualTestContext};
 
-use super::tests::{card, conversation, ilo_words, shown, stopped_at_order, watch_page};
+use super::tests::{card, conversation, ilo_words, shown, step, stopped_at_order, watch_page};
 use super::{TalkView, words};
 
 use crate::agents::task::ilo::{IloButton, IloKind, IloLine};
@@ -58,6 +58,7 @@ fn send(shell: &Entity<Shell>, cards: Vec<Card>, cx: &mut VisualTestContext) {
 fn at(dot: Dot) -> Card {
     Card {
         dot,
+        wait: Default::default(),
         word: Word::for_dot(dot),
         ..card()
     }
@@ -308,6 +309,98 @@ fn steps_and_the_live_line_are_never_told(cx: &mut TestAppContext) {
             .count()
             >= 2,
         "the step under way, on its line and on the live line: {read:?}"
+    );
+}
+
+/// A stretch that's over is read as its summary by what it counts (TS1), never its steps' titles,
+/// with a step that failed under it as a line of its own; its other steps are read once the user
+/// opens it.
+#[gpui::test]
+fn an_over_stretch_reads_its_summary_and_a_failed_step_on_its_own(cx: &mut TestAppContext) {
+    use super::Fold;
+    use crate::agents::task::{Trace, TraceItem, TraceStep};
+    use crate::agents::tools::StepKind;
+    let (shell, _host, cx) = shown(cx);
+    reader(&shell, cx);
+    let at = |key, kind, title: &str, failed| {
+        TraceItem::Step(TraceStep {
+            kind,
+            failed,
+            ..step(key, title, false)
+        })
+    };
+    let mut over = conversation(1);
+    over.lines = vec![Line::Trace(Trace {
+        key: 0,
+        running: false,
+        took: Some(12),
+        started: None,
+        items: vec![
+            at(
+                0,
+                StepKind::Searched,
+                "Searched for flights to Lisbon",
+                false,
+            ),
+            at(1, StepKind::Opened, "Opened skyscanner.net", false),
+            at(2, StepKind::Read, "Read skyscanner.net", false),
+            at(3, StepKind::Clicked, "Couldn't click: not found", true),
+        ],
+    })];
+    talk(&shell, over, cx);
+    drawn(&shell, cx);
+    let read = named(Role::Label, cx);
+    let has = |read: &[String], name: &str| read.iter().any(|each| each == name);
+    assert!(
+        has(&read, "Searched the web, opened 1 page, read 1 page"),
+        "the stretch isn't read as its summary: {read:?}"
+    );
+    assert!(
+        has(&read, "Couldn't click: not found"),
+        "the failed step isn't read on its own line: {read:?}"
+    );
+    assert!(
+        !has(&read, "Read skyscanner.net"),
+        "a step was read with the stretch closed: {read:?}"
+    );
+
+    view(&shell, cx).update(cx, |view, cx| view.toggle(Fold::Trace(0), false, cx));
+    drawn(&shell, cx);
+    let read = named(Role::Label, cx);
+    assert!(
+        has(&read, "Read skyscanner.net"),
+        "opened, the stretch didn't read its steps: {read:?}"
+    );
+}
+
+/// A step the assistant spoke to is read as one line: the product's account first, then the
+/// assistant's words as theirs (T8), never as the product's and never on a line of their own.
+#[gpui::test]
+fn a_step_with_the_assistants_words_reads_its_account_then_theirs(cx: &mut TestAppContext) {
+    use crate::agents::task::{TraceItem, TraceStep};
+    let (shell, _host, cx) = shown(cx);
+    reader(&shell, cx);
+    let mut spoken = conversation(1);
+    let Line::Trace(trace) = &mut spoken.lines[0] else {
+        unreachable!()
+    };
+    trace.items = vec![TraceItem::Step(TraceStep {
+        says: "Looking for the 16 GB model".into(),
+        ..step(0, "Reading brightcart.example", true)
+    })];
+    talk(&shell, spoken, cx);
+    drawn(&shell, cx);
+    let read = named(Role::Label, cx);
+    let line = "Reading brightcart.example, Claude says Looking for the 16 GB model";
+    assert!(
+        read.iter().any(|each| each == line),
+        "the step isn't read as its account, then the assistant's words: {read:?}"
+    );
+    assert!(
+        !read
+            .iter()
+            .any(|each| each == "Claude says Looking for the 16 GB model"),
+        "the assistant's words were read on a line of their own: {read:?}"
     );
 }
 
@@ -607,4 +700,30 @@ fn with_no_screen_reader_nothing_is_told(cx: &mut TestAppContext) {
     drawn(&shell, cx);
     assert_eq!(tellings(&shell, cx), (None, None));
     assert!(cx.a11y_tree().is_none(), "a tree with nothing asking");
+}
+
+/// The window the user is in tells, as its host says it is, whatever GPUI hears of its
+/// activation: Windows never activates the UI's window inside the browser window's, and the page
+/// having the keyboard leaves the window the user's (#4244). A window the user isn't in doesn't.
+#[gpui::test]
+fn the_window_the_user_is_in_tells_whatever_gpui_hears_of_its_activation(cx: &mut TestAppContext) {
+    let (shell, _host, cx) = shown(cx);
+    shell.update(cx, |shell, cx| shell.close_task(cx));
+    needs(true, &shell, cx);
+    reader(&shell, cx);
+    cx.deactivate_window();
+    drawn(&shell, cx);
+
+    send(&shell, vec![at(Dot::Waiting)], cx);
+    assert_eq!(told(&shell, cx), ["Flight to Lisbon · Needs you"]);
+
+    send(&shell, vec![at(Dot::Working)], cx);
+    shell.update(cx, |shell, cx| shell.set_window_main(false, cx));
+    drawn(&shell, cx);
+    send(&shell, vec![at(Dot::Done)], cx);
+    assert_eq!(
+        tellings(&shell, cx).1,
+        Some((0, "Flight to Lisbon · Needs you".into())),
+        "a window the user isn't in told the task is done"
+    );
 }

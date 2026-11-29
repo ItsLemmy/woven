@@ -57,14 +57,16 @@ fn sign_in(agents: &Entity<Agents>, cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn codex_signs_in_in_a_private_window_that_closes_as_it_ends(cx: &mut TestAppContext) {
+fn codex_signs_in_in_a_sign_in_window_that_closes_as_it_ends(cx: &mut TestAppContext) {
     let (agents, browser, configs) = signed_out(None, cx);
     sign_in(&agents, cx);
     assert_eq!(row(&agents, cx), Row::SigningIn);
     hear(&configs, 0, Heard::Page(PAGE.into()), cx);
-    // The page is in a private window's tab, which no log line names the address of.
+    // The page is in a sign-in window of its own, titled for the plan it signs in to (SI3), whose
+    // address no log line names.
     let tab = page(&browser);
     assert_eq!(*browser.sign_in_pages.borrow(), [(PAGE.to_string(), tab)]);
+    assert_eq!(*browser.sign_in_titles.borrow(), ["Sign in to ChatGPT"]);
     assert!(quiet(tab));
     // Codex says it's done, and is signed in when looked at again.
     configs.looked.lock().unwrap()[0].1 = found(Ready::SignedIn);
@@ -129,7 +131,9 @@ fn no_line_names_the_sign_ins_page_or_any_part_of_it(cx: &mut TestAppContext) {
     // preview's lines say it as these do.
     let link = "https://auth.example.test/help";
     assert_eq!(sign_in::logged(tab, link), "(a sign-in's page)");
-    assert_eq!(sign_in::logged(tab + 1, link), link);
+    // Another tab's says its address: one under the stand-in's first, which no sign-in has, since
+    // tests running alongside open theirs after this one's.
+    assert_eq!(sign_in::logged(1, link), link);
     let parts = [
         PAGE,
         "auth.example.test",
@@ -184,8 +188,10 @@ fn cancel_ends_the_sign_in_and_closes_its_page(cx: &mut TestAppContext) {
     assert_eq!(row(&agents, cx), Row::Idle);
 }
 
+/// The user closing the sign-in window, by its close button or ⌘W, cancels the sign-in, and the
+/// row says it didn't finish, with Try Again, where a Cancel on the row leaves it as it was.
 #[gpui::test]
-fn closing_the_sign_ins_page_ends_it(cx: &mut TestAppContext) {
+fn closing_the_sign_in_window_cancels_it_and_the_row_says_so(cx: &mut TestAppContext) {
     let (agents, browser, configs) = signed_out(None, cx);
     sign_in(&agents, cx);
     hear(&configs, 0, Heard::Page(PAGE.into()), cx);
@@ -194,9 +200,57 @@ fn closing_the_sign_ins_page_ends_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(*configs.sign_ins_cancelled.lock().unwrap(), [Cli::Codex]);
     assert!(!quiet(tab));
-    // It's closed already.
+    // The CLI ends as the cancel ends it, and its page is closed already.
     assert!(browser.sign_in_closed.borrow().is_empty());
-    assert_eq!(row(&agents, cx), Row::Idle);
+    assert_eq!(row(&agents, cx), Row::Closed);
+    let shown = agents.read_with(cx, |agents, _| agents.assistant_row(Cli::Codex));
+    assert_eq!(shown.line, "The sign-in didn't finish");
+    assert_eq!(shown.offer, sign_in::Offer::TryAgain);
+    // Try Again signs in again.
+    sign_in(&agents, cx);
+    assert_eq!(row(&agents, cx), Row::SigningIn);
+}
+
+/// Claude Code's row says the same, not that its command wants a terminal, which is what its
+/// sign-in ending on its own with no words says.
+#[test]
+fn claudes_row_says_a_closed_sign_in_didnt_finish() {
+    let shown = sign_in::shown(Cli::Claude, Ready::SignedOut, None, &Row::Closed);
+    assert_eq!(shown.line, "The sign-in didn't finish");
+    assert_eq!(shown.offer, sign_in::Offer::TryAgain);
+}
+
+/// No agent sees the sign-in's tab in its list of tabs, or can act on it.
+#[gpui::test]
+fn no_agents_list_has_the_sign_ins_tab(cx: &mut TestAppContext) {
+    let (agents, browser, configs) = signed_out(None, cx);
+    agents.update(cx, |agents, cx| {
+        agents.connect(crate::agents::Client::ClaudeCode, cx)
+    });
+    cx.run_until_parked();
+    sign_in(&agents, cx);
+    hear(&configs, 0, Heard::Page(PAGE.into()), cx);
+    let tab = page(&browser);
+    let listed = call(&agents, "claude-code", "list_tabs", json!({}), cx)
+        .recv()
+        .unwrap();
+    assert!(!listed.text.contains(&tab.to_string()), "{}", listed.text);
+    assert!(
+        !listed.text.contains("auth.example.test"),
+        "{}",
+        listed.text
+    );
+    let read = call(
+        &agents,
+        "claude-code",
+        "read_page",
+        json!({ "tab": tab }),
+        cx,
+    );
+    cx.run_until_parked();
+    let read = read.recv().unwrap();
+    assert!(read.error, "{}", read.text);
+    assert!(!read.text.contains("auth.example.test"), "{}", read.text);
 }
 
 #[gpui::test]

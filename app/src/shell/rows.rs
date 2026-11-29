@@ -1004,6 +1004,10 @@ impl Shell {
             return false;
         }
         let y = self.list_y(at.y);
+        // A row a thread's line moved under a resting pointer takes no press yet (#4095).
+        if event.button == MouseButton::Left && self.moved_under_rest(y) {
+            return true;
+        }
         let row_at = |tops: &[(u64, f32)]| {
             tops.iter()
                 .find_map(|&(tab, top)| (top..top + ROW_PITCH).contains(&y).then_some(tab))
@@ -4818,6 +4822,38 @@ mod tests {
         cx.simulate_click(five, command);
         assert_eq!(chosen(cx), [3, 5]);
         cx.simulate_click(six, Modifiers::none());
+        assert!(chosen(cx).is_empty());
+    }
+
+    /// A press on a chosen row keeps the rows chosen, as it may start a drag that takes them all
+    /// (#4170); let go where it was, it's a click, and they go. Agent path: none needed, as an
+    /// agent has no selection to keep or let go.
+    #[gpui::test]
+    fn a_press_on_a_chosen_row_lets_the_rows_go_only_once_it_is_a_click(cx: &mut TestAppContext) {
+        let (shell, cx, _host) = window(cx, Vec::new(), vec![2, 3, 4, 5, 6], 2);
+        let at = |cx: &mut VisualTestContext, tab| {
+            let (x, y) = close_button(&shell, cx, tab);
+            point(px(x - 100.), px(y))
+        };
+        let chosen =
+            |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.chosen_in_order());
+        let command = cx.update(|_, cx| Modifiers::secondary_key(cx));
+        let (four, six) = (at(cx, 4), at(cx, 6));
+        cx.simulate_click(four, command);
+        cx.simulate_click(six, command);
+        assert_eq!(chosen(cx), [2, 4, 6]);
+
+        cx.simulate_mouse_down(six, MouseButton::Left, Modifiers::none());
+        assert_eq!(chosen(cx), [2, 4, 6]);
+        cx.simulate_mouse_up(six, MouseButton::Left, Modifiers::none());
+        assert!(chosen(cx).is_empty());
+
+        // A press on a row that isn't chosen lets them go at once, as before.
+        // The tab shown is 2 still, which ⌘-click on 4 chooses with it.
+        cx.simulate_click(four, command);
+        assert_eq!(chosen(cx), [2, 4]);
+        let three = at(cx, 3);
+        cx.simulate_mouse_down(three, MouseButton::Left, Modifiers::none());
         assert!(chosen(cx).is_empty());
     }
 

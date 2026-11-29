@@ -283,9 +283,21 @@ open_in() {
     expect "^browser: window opened $little\$" "the Little ilo window didn't open"
     window=$(($(grep -c '^browser: window opened ' "$log")))
     send window "$window"
+    # The front can go to another app between any two inputs (a system prompt took it between the
+    # window and ⌘L, #4503), and an input made then is dropped. So each waits for ilo first, and the
+    # window is asked for again once it has the front, so it has the keyboard.
+    little_input() {
+      if [ "$(uname)" = Darwin ]; then
+        await_active "ilo wasn't the active app to $1 in the Little ilo window"
+        send window "$window"
+      fi
+    }
+    little_input "open the command bar"
     send key l cmd
     expect '^browser: command bar shown$' "⌘L didn't open the command bar in Little ilo"
+    little_input "type the address"
     send insert "$2"
+    little_input "press return"
     send key return
     ;;
   esac
@@ -309,19 +321,17 @@ close_little() {
 # stopped being the active app (#1930).
 back_from_standin() {
   [ "$standin" = mac ] || return 0
+  # The driver logs the stand-in's coming to the front after the file has its URL, so ilo's own
+  # `active` read before that line is the front before the stand-in took it, and the next case
+  # typed into an app that had just lost it (#4503). Then it quits, and the front goes to Finder
+  # in a check VM, whose line is waited for too, or to ilo, which logs none.
+  seen '^browser: app activated app.ilo.check.handback,' 5 "$started" || true
   for _ in $(seq 100); do
     pgrep -f "$handback_applet/Contents/MacOS/" > /dev/null || break
     sleep 0.1
   done
-  for try in 1 2; do
-    for _ in $(seq 50); do
-      send state
-      [ "$active" = 1 ] && return 0
-      sleep 0.1
-    done
-    [ "$try" = 2 ] || open -a "$app"
-  done
-  fail "ilo didn't become the active app again once the stand-in app had taken the URL and quit, nor from the Dock: $(grep '^browser: app activated ' "$log" | tail -1)"
+  seen '^browser: app activated com.apple.finder,' 3 "$started" || true
+  await_active "ilo didn't become the active app again once the stand-in app had taken the URL and quit, nor from the Dock"
 }
 
 # by_scheme <context> <case>: the case's page hands back by the scheme, and the run follows it

@@ -292,6 +292,197 @@ fn the_steps_are_those_with_something_to_ask(cx: &mut TestAppContext) {
     assert_eq!(shown.last(), Some(&Step::Done));
 }
 
+/// The move's card started, past its entry, as a launch on a profile ilo last opened starts it.
+fn moved(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    shell.update(cx, |shell, cx| {
+        shell.start_first_run(super::Flow::Moved, None, cx)
+    });
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| {
+        shell.onboarding.as_mut().unwrap().end_entry();
+        cx.notify();
+    });
+    settle(shell, cx);
+}
+
+/// A profile ilo last opened is asked only what's new to it (#4510): the move's Welcome, Your
+/// assistants as a new profile has them, and Other apps only for an app connected under ilo's
+/// name, to connect again. What ilo settled is never asked again, though here a new profile would
+/// be asked all of it: a sync server signed out of, a browser to import from, an agent program
+/// found, not the default browser.
+#[gpui::test]
+fn a_moved_profile_is_asked_only_whats_new_to_it(cx: &mut TestAppContext) {
+    use crate::agents::Client;
+    let under_ilo =
+        |client: Client| format!(r#"{{ "client": "{}", "token": "before" }}"#, client.id());
+    let under_ours = |client: Client| {
+        format!(
+            r#"{{ "client": "{}", "token": "now", "name": "{}" }}"#,
+            client.id(),
+            crate::product::PRODUCT
+        )
+    };
+    for (saved, threads, shown) in [
+        (vec![], true, vec![Step::Moved, Step::Assistant]),
+        (
+            vec![under_ilo(Client::Codex)],
+            true,
+            vec![Step::Moved, Step::Assistant, Step::Reconnect],
+        ),
+        (
+            vec![under_ilo(Client::Command)],
+            true,
+            vec![Step::Moved, Step::Assistant, Step::Reconnect],
+        ),
+        (
+            vec![under_ours(Client::ClaudeCode), under_ours(Client::Command)],
+            true,
+            vec![Step::Moved, Step::Assistant],
+        ),
+        (vec![], false, vec![Step::Moved]),
+        (
+            vec![under_ilo(Client::ClaudeCode)],
+            false,
+            vec![Step::Moved, Step::Reconnect],
+        ),
+    ] {
+        let (shell, cx, host) = first_window(cx);
+        host.sync_server.set(true);
+        synced(cx, Status::SignedOut);
+        host.threads.set(threads.then_some(false));
+        host.default_browser.set(false);
+        let (agents, _) = cx.update(|_, cx| {
+            crate::agents::tests::stand_in_with(Vec::new(), vec![Client::ClaudeCode], cx)
+        });
+        let file = format!(r#"{{ "agents": [{}] }}"#, saved.join(", "));
+        agents.update(cx, |agents, cx| agents.load(&file, cx));
+        moved(&shell, cx);
+        assert_eq!(
+            steps(&shell, cx),
+            shown,
+            "saved {saved:?}, threads {threads}"
+        );
+        assert_eq!(
+            step(&shell, cx),
+            Some(Step::Moved),
+            "it starts at the move's Welcome"
+        );
+    }
+}
+
+/// A launch plays the move's card on a profile ilo last opened until it has ended there, and again
+/// only to resume it; a new profile is marked as one at its first launch, so no later launch takes
+/// it for ilo's, whatever that first launch opened (#4510).
+#[gpui::test]
+fn a_launch_plays_the_move_once_on_a_profile_ilo_last_opened(cx: &mut TestAppContext) {
+    use super::{Flow, first_run_due as due};
+    let dir = kept_dir(cx);
+    let (shell, cx, _host) = first_window(cx);
+    let at = dir.to_string_lossy().into_owned();
+    assert_eq!(
+        due(&at, true),
+        Some(Flow::Moved),
+        "Spaces ilo kept, no mark"
+    );
+    moved(&shell, cx);
+    assert_eq!(
+        due(&at, true),
+        Some(Flow::Moved),
+        "left under way, it resumes"
+    );
+    on_to(&shell, cx, Step::Moved);
+    cx.simulate_keystrokes("enter");
+    later(&shell, cx, END_FADE);
+    assert_eq!(step(&shell, cx), None);
+    assert_eq!(due(&at, true), None, "once ended, never again");
+    assert_eq!(
+        due(&at, false),
+        Some(Flow::New),
+        "no Spaces at all is a new profile's"
+    );
+
+    let new = dir.join("new");
+    std::fs::create_dir_all(&new).unwrap();
+    let new = new.to_string_lossy().into_owned();
+    assert_eq!(due(&new, false), Some(Flow::New));
+    assert_eq!(
+        due(&new, true),
+        None,
+        "a new profile is never taken for ilo's"
+    );
+    std::fs::write(std::path::Path::new(&new).join("first-run-step"), "4").unwrap();
+    assert_eq!(
+        due(&new, true),
+        Some(Flow::New),
+        "left under way, its own resumes"
+    );
+}
+
+/// The move ends on Start Browsing at its last step, growing into the user's own window as they
+/// left it: no new tab, no command bar, no hint. Nothing connects by itself; Connect Again connects
+/// its app alone, and its row then says so.
+#[gpui::test]
+fn the_move_lands_on_the_users_own_tabs_and_connects_only_on_a_press(cx: &mut TestAppContext) {
+    use crate::agents::Client;
+    let (shell, cx, host) = first_window(cx);
+    let (agents, heard, _) = cx
+        .update(|_, cx| crate::agents::tests::stand_in_failing(vec![Client::ClaudeCode], None, cx));
+    let file = format!(
+        r#"{{ "agents": [{{ "client": "{}", "token": "before" }}, {{ "client": "{}", "token": "before" }}] }}"#,
+        Client::Codex.id(),
+        Client::Command.id()
+    );
+    agents.update(cx, |agents, cx| agents.load(&file, cx));
+    moved(&shell, cx);
+    assert_eq!(steps(&shell, cx), [Step::Moved, Step::Reconnect]);
+    cx.simulate_keystrokes("enter");
+    settle(&shell, cx);
+    assert_eq!(step(&shell, cx), Some(Step::Reconnect));
+    assert_eq!(
+        heard(),
+        (vec![], vec![]),
+        "the step connected something itself"
+    );
+    click(Client::Codex.id(), cx);
+    settle(&shell, cx);
+    assert_eq!(
+        heard().0,
+        [Client::Codex],
+        "Connect Again connects its app alone"
+    );
+    agents.read_with(cx, |agents, _| {
+        assert_eq!(
+            super::reconnect::progress(agents, Client::Codex),
+            super::other_apps::Progress::Done
+        );
+        assert!(
+            agents.is_stale(Client::Command),
+            "the command waits for its own press"
+        );
+    });
+    host.take();
+    cx.simulate_keystrokes("enter");
+    assert!(
+        card(&shell, cx, |o| o.ending.is_some()),
+        "Start Browsing ends it"
+    );
+    later(&shell, cx, END_FADE);
+    assert_eq!(step(&shell, cx), None);
+    assert!(host.take().contains(&"first run ended".to_string()));
+    assert!(
+        host.command_bars.borrow().is_empty(),
+        "no bar over the user's tabs"
+    );
+    assert!(
+        !shell.read_with(cx, |shell, _| shell.in_hint),
+        "no hint either"
+    );
+    assert!(
+        !shell.read_with(cx, |shell, _| shell.welcome),
+        "nor the empty card's welcome"
+    );
+}
+
 /// The card's steps are numbered as the design and its stderr lines name them.
 #[test]
 fn each_step_is_named_by_its_number() {
@@ -1356,6 +1547,7 @@ fn the_preview_opens_the_card_at_a_step_by_number(cx: &mut TestAppContext) {
     };
     assert_eq!(at("4", cx), Some(Step::Space));
     assert_eq!(at("6", cx), Some(Step::Done));
+    assert_eq!(at("m1", cx), Some(Step::Moved), "the move's card");
 }
 
 /// The keyboard comes with each step: on its choice where the choice is the step, on its main
@@ -2680,6 +2872,48 @@ fn a_finished_way_ties_its_cord_and_brings_the_sidebar_card(cx: &mut TestAppCont
     assert_eq!(picture(cx), ([Cord::Faint; 2], Arrival::Outline));
 }
 
+/// Other apps' sample is the sidebar's own line for an outside app's session, not a copy of it:
+/// `card_line` draws it, the program's name its title, at work while it comes and done and unseen
+/// once it's here, a sidebar line wide and tall on a patch of glass as wide as the sidebar.
+#[gpui::test]
+fn the_other_apps_sample_is_the_sidebars_own_line(cx: &mut TestAppContext) {
+    use crate::agents::Client;
+    use crate::shell::task_cards::{Form, LINES};
+    use crate::tokens::shell::{PLATE_INSET, SIDEBAR_WIDTH, task_card};
+    let (shell, cx, _host) = first_window(cx);
+    let (_agents, _, _) = cx
+        .update(|_, cx| crate::agents::tests::stand_in_failing(vec![Client::ClaudeCode], None, cx));
+    started(&shell, cx);
+    on_to(&shell, cx, Step::OtherApps);
+    let drawn = |cx: &mut VisualTestContext| {
+        LINES.take();
+        shell.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        LINES.take()
+    };
+    let name = gpui::SharedString::from(crate::agents::named(&[Client::ClaudeCode]));
+    assert_eq!(
+        drawn(cx),
+        vec![(name.clone(), Form::Working)],
+        "the line to come is the sidebar's, at work"
+    );
+    let line = placed("ways-card", cx).expect("the line");
+    assert_eq!(f32::from(line.size.width), SIDEBAR_WIDTH - 2. * PLATE_INSET);
+    assert_eq!(f32::from(line.size.height), task_card::LINE);
+
+    shell.update(cx, |shell, cx| shell.onboarding_switch(Switch::Command, cx));
+    cx.run_until_parked();
+    for _ in 0..3 {
+        waited(cx, 3.);
+        drawn(cx);
+    }
+    assert_eq!(
+        drawn(cx),
+        vec![(name, Form::Unseen)],
+        "come, it's the sidebar's line for a session done and not yet seen"
+    );
+}
+
 /// A way done before the step comes, as after a quit, draws its cord tied and the card here at
 /// once, with nothing to play.
 #[gpui::test]
@@ -3619,3 +3853,63 @@ fn a_signed_in_row_has_its_disc_alone(cx: &mut TestAppContext) {
 }
 
 mod exit;
+
+/// The move's Welcome counts the user's own: an agent's Space, a folder and the browser's own ad
+/// blocker aren't, and an extension in two profiles is one.
+#[gpui::test]
+fn the_moves_welcome_counts_only_what_the_user_kept(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    let extension = |id: &str, removable: bool| crate::shell::Extension {
+        id: id.to_string().into(),
+        name: id.to_string().into(),
+        enabled: true,
+        pinned: false,
+        options: "".into(),
+        commands: Vec::new(),
+        removable,
+        incognito: false,
+        crashed: false,
+    };
+    shell.update(cx, |shell, cx| {
+        let space = |id: u64, agent: &str| {
+            let name = format!("Space {id}");
+            (
+                id,
+                name.into(),
+                None,
+                0,
+                "".into(),
+                agent.to_string().into(),
+                "".into(),
+            )
+        };
+        shell.set_spaces(
+            vec![space(1, ""), space(2, ""), space(3, "Claude Code")],
+            cx,
+        );
+        let mut folders = Folders::default();
+        folders.folders.insert(20, ("Work".into(), true));
+        folders.parents.insert(11, 20);
+        shell.set_tabs(1, vec![10, 20, 11], vec![1], Vec::new(), folders, cx);
+        shell.set_tabs(2, vec![12], Vec::new(), Vec::new(), Folders::default(), cx);
+        shell.set_tabs(3, vec![13], Vec::new(), Vec::new(), Folders::default(), cx);
+        let profile = vec![extension("a", true), extension("blocker", false)];
+        shell.set_extensions(0, profile, cx);
+        shell.set_extensions(1, vec![extension("a", true)], cx);
+    });
+    let kept = shell.update(cx, |shell, cx| shell.kept(cx));
+    let words = super::moved::chips(kept);
+    assert_eq!(
+        words,
+        ["2 Spaces", "3 pinned tabs", "1 extension", "History"],
+        "signed out, so no Sync; {kept:?}"
+    );
+    cx.update(|_, cx| {
+        cx.set_global(account::Synced(State {
+            status: Status::On,
+            ..State::default()
+        }))
+    });
+    let kept = shell.update(cx, |shell, cx| shell.kept(cx));
+    assert!(kept.sync, "sync is on, so its chip shows");
+}

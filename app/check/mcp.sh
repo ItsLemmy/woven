@@ -992,23 +992,37 @@ hand_back_pressed() {
 # and content_w to the window's width, or fails saying what the layout had.
 knot_w=$(token shell.edge-knot width)
 knot_h=$(token shell.edge-knot height)
-edge_side() {
+# edge_found <left|right> reads the layout once, as edge_side does, and returns 1 if no child shows.
+edge_found() {
   send layout
   laid=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep '^browser: layout')
   content_w=$(printf '%s\n' "$laid" | sed -n 's/^browser: layout content \([0-9]*\)x.*/\1/p' | head -1)
-  set -- "$1" "$2" $(printf '%s\n' "$laid" |
+  set -- "$1" $(printf '%s\n' "$laid" |
     sed -n 's/^browser: layout child \([0-9-]*\),\([0-9-]*\) \([0-9]*\)x\([0-9]*\)$/\1 \2 \3 \4/p' |
     awk -v side="$1" -v width="$content_w" -v tall="$knot_h" '
       (side == "left" ? $1 == 0 : $1 + $3 == width) && $4 >= tall && $4 <= 3 * tall {
         print; exit
       }')
-  [ $# = 6 ] ||
-    fail "$2, the window has no child window flush with its $1 edge for the tab there: $(printf '%s\n' "$laid" | tr '\n' ';')"
+  [ $# = 5 ] || return 1
   case $1 in
     left) knot_x=$((knot_w / 2)) ;;
     right) knot_x=$((content_w - knot_w / 2)) ;;
   esac
-  knot_y=$(($4 + $6 / 2))
+  knot_y=$(($3 + $5 / 2))
+}
+edge_side() {
+  edge_found "$1" ||
+    fail "$2, the window has no child window flush with its $1 edge for the tab there: $(printf '%s\n' "$laid" | tr '\n' ';')"
+}
+# edge_back <left|right> <what>: as edge_side, once the tab is back. It comes back as the sidebar
+# brought out ends its way in, frames after "reveal hidden", and nothing logs that it shows, so
+# the layout is read again until it lists the tab, for as long as a wait waits.
+edge_back() {
+  local until=$((SECONDS + 20))
+  until edge_found "$1"; do
+    [ "$SECONDS" -lt "$until" ] ||
+      fail "$2, the window had no child window flush with its $1 edge for the tab there after 20 s: $(printf '%s\n' "$laid" | tr '\n' ';')"
+  done
 }
 # edge_gone <what>: the layout lists no child window of the tab's size flush with either edge.
 edge_gone() {
@@ -1115,12 +1129,20 @@ send click $page_point
 driven=$active
 hand_back_pressed "$presses"
 if [ "$driven" = 1 ]; then
-  # A click on the card opens its conversation, its steps in its agent's place.
+  # A click on the thread's line, waiting on the user, shows the page it waits on, over its
+  # conversation, its steps in its agent's place; Escape steps back from the page to them.
   read -r px py pw ph <<PLATE
 $(grep "^browser: task plate task-${session#session-} at " "$log" | tail -1 | cut -d' ' -f6-)
 PLATE
+  watched=$(grep -c "^browser: task page $agent_tab watched\$" "$log" || true)
+  backs=$(grep -c "^browser: task page $agent_tab back\$" "$log" || true)
   send click $((px + pw / 2)) $((py + ph / 2))
-  expect "^browser: task $session shown\$" "a click on the client's card didn't show its conversation"
+  expect "^browser: task $session shown\$" "a click on the client's waiting line didn't show its conversation"
+  await_more "^browser: task page $agent_tab watched\$" "$watched" ||
+    fail "a click on the client's waiting line didn't show the page its refused change was on"
+  send key escape
+  await_more "^browser: task page $agent_tab back\$" "$backs" ||
+    fail "Escape didn't step back from the refused change's page to its conversation"
   # Its one page so far stands in the rail beside the conversation, a tile to watch it from.
   picture "$agent_tab" > /dev/null
   ../tools/window-screenshot.sh "$pid" "$out/agent-pages.png" || fail "no window to capture"
@@ -3228,12 +3250,20 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   expect '^browser: settings hidden$' "⌘W didn't hide Settings"
   edge_side left "with the edge's switch off"
   ../tools/window-screenshot.sh "$pid" "$out/edge-knot-edge-off.png" all || fail "no window to capture"
+  # The pointer comes to the tab before it clicks, as the user's does: the tab's window lets the
+  # mouse through but where a move put the pointer on the tab, and the driver's click moves nothing.
+  send move $knot_x $knot_y
+  moved_at=$step
+  # With the switch off the pointer at the edge brings nothing out: only the click does.
+  send state
+  none_since '^browser: reveal shown$' "$moved_at" ||
+    fail "the pointer on the tab brought the sidebar out with the edge's switch off"
   send click $knot_x $knot_y
   expect '^browser: reveal shown$' "a click on the tab with the edge's switch off didn't bring the sidebar out"
   ../tools/window-screenshot.sh "$pid" "$out/edge-knot-pressed.png" all || fail "no window to capture"
   send move $((content_w / 2)) 300
   expect '^browser: reveal hidden$' "the pointer leaving the sidebar the tab brought out didn't send it away"
-  edge_side left "after the sidebar the tab brought out went"
+  edge_back left "after the sidebar the tab brought out went"
   # With the sidebar on the right the tab is at the window's right edge.
   send menu Settings…
   expect '^browser: settings shown Tabs & Spaces$' "Settings… didn't show Tabs & Spaces again"
@@ -4325,12 +4355,13 @@ if [ "$driven" = 1 ]; then
 $(grep "^browser: task plate task-${session#session-} at " "$log" | tail -1 | cut -d' ' -f6-)
 PLATE
     send click $((px + pw / 2)) $((py + ph / 2))
-    expect "^browser: task $session shown\$" "a click on the new card didn't show its conversation"
+    expect "^browser: task $session shown\$" "a click on the new thread's waiting line didn't show its conversation"
   fi
-  # The handoff's page opens by itself over the conversation shown, none of the task's being
-  # watched there, and Escape steps back from it to the conversation, where the task's Stop is.
+  # The handoff's page opens over the conversation shown, by itself on Linux's notification and
+  # by the click on its waiting line elsewhere, and Escape steps back from it to the conversation,
+  # where the task's Stop is.
   await_more "^browser: task page $opened_tab watched\$" "$opens" ||
-    fail "the reconnected client's handoff didn't open its page by itself once its conversation showed"
+    fail "the reconnected client's handoff didn't open its page once its conversation showed"
   await_more "^browser: task page $opened_tab in place\$" "$placed" ||
     fail "the reconnected client's handoff's page didn't come to rest in place"
   send key escape

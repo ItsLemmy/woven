@@ -186,6 +186,24 @@ pub struct Question {
     pub tab: u64,
     /// Whether the agent asks for the tab back (ask_for_tab), rather than handing it to the user.
     pub back: bool,
+    /// What the step is, by the browser's own facts, for its thread's line.
+    pub step: Step,
+}
+
+/// What a step handed to the user is, by what the browser knows of it and never by the agent's or
+/// the page's words, which its thread's line in the sidebar says (words table, N1).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Step {
+    /// The agent handed the tab over (hand_off), or the user took it, or its page asked for a
+    /// passkey.
+    #[default]
+    HandOff,
+    /// The page's sign-in, which the browser handed over itself (`sign_in_hand_off`).
+    SignIn,
+    /// A file field's, for one file or several (upload).
+    Files { many: bool },
+    /// The agent asks for the tab back (ask_for_tab).
+    Back,
 }
 
 /// What an agent is doing, and what the user holds from it, for the bar in its Space.
@@ -347,9 +365,10 @@ pub trait Browser {
     /// to `max_bytes` of its body after up to `timeout_ms`. Its answer comes to
     /// `Agents::read_done` with `read`.
     fn read(&self, profile: u64, read: u64, url: &str, max_bytes: usize, timeout_ms: i64);
-    /// Opens a task CLI's sign-in page `url` in a tab of a new private window, of the profile of
-    /// the user's window in front, which keeps nothing of it, and shows it: the tab and the
-    /// window, or None if it couldn't (#4100). The user's alone: no agent opens one.
+    /// Opens a task CLI's sign-in page `url` in a sign-in window of its own titled `title`, over
+    /// the user's window in front and in its profile, so a login the user has carries over and the
+    /// one made is kept as any site's, and shows it: the tab and the window, or None if it
+    /// couldn't (#4497). The user's alone: no agent opens one or sees it in a list of tabs.
     fn open_sign_in(&self, url: &str, title: &str, cx: &mut App) -> Option<(u64, u64)>;
     /// Closes the sign-in's `tab` in `window`, and the window with it if the tab is all it has.
     fn close_sign_in(&self, tab: u64, window: u64, cx: &mut App);
@@ -806,7 +825,7 @@ pub fn next_entry_id() -> u64 {
 
 /// An agent the user connected. One connected before the server took the product's name, whose
 /// stored entry has no name or another, is stale: its token is void, and its row says Connect
-/// Again, or for the command Add Again.
+/// Again, or for the command Install Again.
 #[derive(Clone, Debug)]
 pub struct Agent {
     pub client: Client,
@@ -927,6 +946,9 @@ pub struct Agents {
     notes_off: bool,
     /// When a task's notification is posted, from Settings › Agents › Notifications.
     notify: crate::needs_you::Notify,
+    /// Settings › Threads' `While a thread works, a message` (Q3): it goes into the turn under way
+    /// (`Goes in now`), or, as it does unless the user says so, waits for that turn to end.
+    goes_in_now: bool,
     /// Settings › Agents › Sound, the app's own: off until the user turns it on.
     sound: bool,
     /// Settings › Agents › Folders (folders.rs).
@@ -1095,9 +1117,10 @@ struct Held {
     reply: Option<Waiter>,
     /// Answers a handoff's call once HANDOFF_WAIT passes with the tab still the user's.
     timer: Option<Task<()>>,
-    /// Whether the browser handed the tab off for its page's sign-in, which the agent's call
-    /// that met it waits on (`sign_in_hand_off`), so its answer says why.
-    sign_in: bool,
+    /// What it was handed over for: `Step::SignIn` where the browser handed it off for its page's
+    /// sign-in, which the agent's call that met it waits on (`sign_in_hand_off`), so its answer
+    /// says why. Never `Step::Back`, which `back` says.
+    step: Step,
     /// Whether the user took the tab over (`take_over`), never handed it by the agent or held for
     /// a page's passkey.
     taken: bool,
@@ -1175,6 +1198,7 @@ impl Agents {
             noted: notes::Given::default(),
             notes_off: false,
             notify: Default::default(),
+            goes_in_now: false,
             sound: false,
             folders: folders::Folders::default(),
             logged: 0,
@@ -1310,6 +1334,7 @@ impl Agents {
         self.notify = (tasks.get("notify").and_then(Value::as_str))
             .and_then(crate::needs_you::Notify::from_id)
             .unwrap_or_default();
+        self.goes_in_now = tasks.get("mid_turn").and_then(Value::as_str) == Some("goes_in");
         self.sound = tasks.get("sound").and_then(Value::as_bool) == Some(true);
         let never = files::Never::here(Some(self.tasks_dir()));
         self.folders = folders::Folders::read(saved.get("folders"), &never);
@@ -1413,6 +1438,18 @@ impl Agents {
     /// When a task's notification is posted.
     pub fn notify(&self) -> crate::needs_you::Notify {
         self.notify
+    }
+
+    /// Whether a message written while a thread works goes into its turn under way (Q3).
+    pub fn goes_in_now(&self) -> bool {
+        self.goes_in_now
+    }
+
+    /// Settings › Threads' `While a thread works, a message`: `Goes in now` or `Waits its turn`.
+    pub fn set_goes_in_now(&mut self, now: bool, cx: &mut Context<Self>) {
+        self.goes_in_now = now;
+        self.save();
+        cx.notify();
     }
 
     /// Settings › Agents' Notify.
@@ -2056,7 +2093,7 @@ impl Agents {
                 back: None,
                 reply: None,
                 timer: None,
-                sign_in: false,
+                step: Step::HandOff,
                 taken: false,
             };
             self.hold(tab, held);
@@ -2225,7 +2262,7 @@ impl Agents {
     }
 
     /// `call`, once it's known to be the agent's to make and in its thread's name if a strand's.
-    fn called(&mut self, mut call: Call, says: String, cx: &mut Context<Self>) {
+    fn called(&mut self, mut call: Call, says: tools::Note, cx: &mut Context<Self>) {
         // A task the user stopped keeps its connection for their next message, so its calls still
         // come: one that waited its turn in the server behind a slow page, or one its assistant
         // made as it was interrupted. Each is answered as stopped, and nothing of it is run,
@@ -2662,7 +2699,7 @@ impl Agents {
                     back: None,
                     reply: Some(wait),
                     timer: None,
-                    sign_in: false,
+                    step: Step::HandOff,
                     taken: false,
                 };
                 self.hold(tab, held);
@@ -3447,7 +3484,7 @@ impl Agents {
             back: None,
             reply: Some(Waiter::Call(reply)),
             timer: None,
-            sign_in: true,
+            step: Step::SignIn,
             taken: false,
         };
         self.hold(tab, held);
@@ -3502,7 +3539,10 @@ impl Agents {
             .filter_map(|task| task.session.as_ref())
             .any(|session| session.withheld && session.tabs.contains(&tab));
         let sign_in = matches!(self.dialogs.get(&tab), Some((DialogKind::SignIn, _)))
-            || self.held.get(&tab).is_some_and(|held| held.sign_in)
+            || self
+                .held
+                .get(&tab)
+                .is_some_and(|held| held.step == Step::SignIn)
             || sign_in::quiet(tab);
         !(self.held.contains_key(&tab)
             || self.unkept.marked(tab)
@@ -3532,7 +3572,7 @@ impl Agents {
             back: None,
             reply: None,
             timer: None,
-            sign_in: false,
+            step: Step::HandOff,
             taken: true,
         };
         self.hold(tab, held);
@@ -3722,7 +3762,7 @@ impl Agents {
             {
                 let mut answer = answer_of(tab, event);
                 // The call that met the sign-in asked for no handoff, so it hears why it waited.
-                if held.sign_in {
+                if held.step == Step::SignIn {
                     answer.text = format!("{SIGNED_IN} {}", answer.text);
                 }
                 match reply {
@@ -4237,6 +4277,7 @@ impl Agents {
             _ if self.said_never(&act.agent, &site) => tier::Why::Never,
             _ => why,
         });
+        self.judged(&act.agent, act.connection, act.call, why);
         match why {
             Some(why) if !tier.allows(why) => self.stopped(act, site, why, tier, cx),
             // What the tier allowed has its answer: a request's changes go with it.
@@ -4319,9 +4360,10 @@ impl Agents {
         self.browser.file_field_drop(id);
         let label = field.get("label").and_then(Value::as_str).unwrap_or("");
         let label = page::clip(&request::plain(label), 60);
-        let files = match field.get("many").and_then(Value::as_bool) {
-            Some(true) => "files",
-            _ => "a file",
+        let many = field.get("many").and_then(Value::as_bool) == Some(true);
+        let files = match many {
+            true => "files",
+            false => "a file",
         };
         let why = match label.is_empty() {
             true => format!("Choose {files}."),
@@ -4357,7 +4399,7 @@ impl Agents {
             back: None,
             reply: Some(Waiter::Call(reply)),
             timer: None,
-            sign_in: false,
+            step: Step::Files { many },
             taken: false,
         };
         self.hold(tab, held);
@@ -4554,6 +4596,10 @@ impl Agents {
             why: held.back.as_ref().unwrap_or(&held.why).clone().into(),
             tab,
             back: held.back.is_some(),
+            step: match held.back {
+                Some(_) => Step::Back,
+                None => held.step,
+            },
         })
     }
 
@@ -6127,6 +6173,7 @@ impl Agents {
             "last": last,
             "others_level": self.tasks.others_start.id(),
             "notify": self.notify.id(),
+            "mid_turn": if self.goes_in_now { "goes_in" } else { "waits" },
             "sound": self.sound,
             "installed": (self.tasks.sign_ins.installed.iter())
                 .map(|cli| cli.id())

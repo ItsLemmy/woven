@@ -62,6 +62,9 @@ mod card_strip;
 mod cast;
 mod chooser;
 mod chosen;
+mod chosen_drag;
+#[cfg(test)]
+mod chosen_folder_tests;
 mod clean_link;
 #[cfg(test)]
 mod close_tab;
@@ -162,6 +165,9 @@ mod sidebar;
 mod sidebar_backups;
 mod sidebar_keys;
 mod sidebar_piece;
+mod sign_in_window;
+#[cfg(test)]
+mod sign_in_window_tests;
 mod space_form;
 mod space_order;
 mod space_transparency;
@@ -226,7 +232,7 @@ pub use menu_bar::{MenuBar, ProfileChoice, SidebarBackup};
 use menus::MenuAction;
 pub use menus::profile_goes_with;
 pub use menus::{MakerMark, MenuEntry, new_profile_name, profile_kept};
-pub use onboarding::first_run_waiting;
+pub use onboarding::{Flow as FirstRunFlow, first_run_due, first_run_waiting};
 pub use page_dialog::{DialogKind, PageDialog, PageReply, ShownPageDialog};
 pub use page_menu::{PageMenuItem, made_up as made_up_page_menu};
 pub use pair::{Pair, PairKind};
@@ -2093,8 +2099,8 @@ pub struct Shell {
     window_active: bool,
     window_watches: Vec<Subscription>,
     /// Whether the window is the one the user is in, as the host says (host_watch_window_main):
-    /// its header's glyphs dim while it isn't. Its own overlays and page having the keyboard
-    /// leave it so, unlike GPUI's activation.
+    /// its header's glyphs dim while it isn't, and it alone tells a screen reader of a task. Its
+    /// own overlays and page having the keyboard leave it so, unlike GPUI's activation.
     window_main: bool,
     /// Whether the header's glyphs were last drawn dimmed, which the log says when it changes.
     nav_dimmed_drawn: Cell<Option<bool>>,
@@ -5198,6 +5204,7 @@ impl Render for Shell {
                         shell
                             .children(self.cards())
                             .children(self.little_bar(cx))
+                            .children(self.sign_in_bar(cx))
                             .children(
                                 self.little
                                     .is_some()
@@ -5756,6 +5763,9 @@ impl Shell {
                 } else {
                     log!("browser: reveal hidden");
                     self.browser.hide_reveal(cx);
+                    // Only this window draws as its motion ends, so the edge knot it hid comes
+                    // back from here (#4499).
+                    self.place_edge_knot(cx);
                 }
             }
         }

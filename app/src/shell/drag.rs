@@ -808,6 +808,9 @@ impl Shell {
         if !drag.moving {
             let alt_click = drag.alt_click.then_some(drag.tab);
             self.drag = None;
+            // Pressed on a chosen row, which kept the rows chosen in case it was dragged; let go
+            // where it was, it's the click that lets them go (#4170).
+            self.unchoose(cx);
             if let Some(tab) = alt_click
                 && !self.alt_press_row(tab, cx)
             {
@@ -863,16 +866,23 @@ impl Shell {
             }
             _ => false,
         };
+        let carried = self.chosen_with(tab);
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
         let favorite = matches!(to, Place::Favorite(_));
-        if kept || drag.to == drag.from && (favorite || drag.depth == drag.from_depth) {
+        // Let go where it was held, the chosen rows still gather round it.
+        let stayed = drag.to == drag.from && (favorite || drag.depth == drag.from_depth);
+        if kept || stayed && carried.is_empty() {
             self.settle_drag(cx);
             self.putting_back = true;
         } else {
             drag.dropped = true;
             match to {
+                // A chosen row takes the chosen rows with it (#4170).
+                Place::List(pinned, gap) if !carried.is_empty() => {
+                    self.move_chosen_to(carried, tab, pinned, gap, drag_depth, cx);
+                }
                 Place::Favorite(index) => {
                     // check.sh waits for this line.
                     log!("browser: dragged {tab} to favorites {index}");
@@ -1279,6 +1289,22 @@ impl Shell {
         dragged: u64,
         copy: bool,
     ) -> (u64, usize) {
+        let panes = match (copy, self.shown_space()) {
+            (false, Some(space)) => space.panes(dragged),
+            _ => Vec::new(),
+        };
+        self.pinned_place_without(rows, gap, depth, &panes)
+    }
+
+    /// `pinned_place` for a drop that takes the entries `leaving` out of the pinned tabs, which
+    /// `rows` leaves out already: the folder and the index in it, not counting them.
+    pub(super) fn pinned_place_without(
+        &self,
+        rows: &[u64],
+        gap: usize,
+        depth: usize,
+        leaving: &[u64],
+    ) -> (u64, usize) {
         let Some(space) = self.shown_space() else {
             return (0, gap);
         };
@@ -1299,16 +1325,11 @@ impl Shell {
             .get(gap)
             .copied()
             .filter(|&row| space.folder_of(row) == folder && !space.listed(row));
-        let panes = if copy {
-            Vec::new()
-        } else {
-            space.panes(dragged)
-        };
         let index = space
             .pinned
             .iter()
             .take_while(|&&row| Some(row) != before)
-            .filter(|&&row| space.folder_of(row) == folder && !panes.contains(&row))
+            .filter(|&&row| space.folder_of(row) == folder && !leaving.contains(&row))
             .count();
         (folder, index)
     }
@@ -1456,6 +1477,7 @@ impl Shell {
                     if phase == DispatchPhase::Capture {
                         moved
                             .update(cx, |shell, cx| {
+                                shell.forget_moved();
                                 shell.drag_to(event.position, cx);
                                 shell.drag_over_space_button(event.position, window, cx);
                             })

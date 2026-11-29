@@ -33,8 +33,7 @@ use crate::{
 
 use crate::model_menu::SIGN_IN;
 pub use crate::model_menu::{
-    DEFAULT_ROW, ModelPick, TaskAgent, TaskAgents, model_choices, model_words, next_model,
-    starts_on,
+    ModelPick, TaskAgent, TaskAgents, model_choices, model_words, next_model, starts_on,
 };
 
 mod calculator;
@@ -264,27 +263,48 @@ pub fn level_choices(current: Tier) -> (Vec<Tier>, Vec<MenuEntry>) {
     (tiers, items)
 }
 
-/// The effort menu, as what each row picks and its items: Default, which leaves the level to the
-/// program, then `levels`, each by `effort_name`, `picked` checked, Default with none. Nothing for
-/// a program that takes no effort. The composer and Settings' `A new thread starts with` both
-/// open it.
+/// The effort menu, as what each row picks and its items: `levels`, each by `effort_name`, `picked`
+/// checked, or with none the level the program runs at when given none (`default`), whose row
+/// picks None, so the program's own runs and no level is kept: picking it again is the way back
+/// from a pick. There's no Default row. Where the model's default isn't known, the checked row
+/// picks None instead, unpicking it. Nothing for a program that takes no effort. The composer and
+/// Settings' `A new thread starts with` both open it.
 pub fn effort_choices(
     levels: &'static [&'static str],
+    default: Option<&'static str>,
     picked: Option<&'static str>,
 ) -> (Vec<Option<&'static str>>, Vec<MenuEntry>) {
-    if levels.is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-    let picks: Vec<Option<&'static str>> = std::iter::once(None)
-        .chain(levels.iter().map(|level| Some(*level)))
+    let default = default.filter(|level| levels.contains(level));
+    let checked = picked.filter(|level| levels.contains(level)).or(default);
+    let picks = (levels.iter())
+        .map(|&level| {
+            let back = match default {
+                Some(_) => default,
+                None => checked,
+            };
+            Some(level).filter(|_| Some(level) != back)
+        })
         .collect();
-    let items = (picks.iter())
+    let items = (levels.iter())
         .map(|&level| MenuEntry {
-            checked: picked.filter(|each| levels.contains(each)) == level,
-            ..MenuEntry::named(level.map_or(EFFORT_DEFAULT.into(), effort_name), true)
+            checked: checked == Some(level),
+            ..MenuEntry::named(effort_name(level), true)
         })
         .collect();
     (picks, items)
+}
+
+/// What an effort trigger reads: the level `picked`, else the one the program runs at when given
+/// none (`default`), else its name.
+pub fn effort_words(
+    levels: &[&'static str],
+    default: Option<&'static str>,
+    picked: Option<&'static str>,
+) -> String {
+    match (picked.or(default)).filter(|level| levels.contains(level)) {
+        Some(level) => effort_name(level),
+        None => EFFORT_NAME.into(),
+    }
 }
 
 /// Whether the composer's model pick is for the assistant `id`.
@@ -314,10 +334,9 @@ const EFFORT: &str = "composer-effort";
 const PLUS_ID: &str = "composer-plus";
 const FILES: &str = "composer-files";
 const FOLDER: &str = "composer-folder";
-/// What the effort trigger reads before a pick, and the menu's row that leaves the level to the
-/// program (words table, D6).
+/// What the effort trigger reads before a pick where the program names no default (words table,
+/// D6).
 pub const EFFORT_NAME: &str = "Effort";
-pub const EFFORT_DEFAULT: &str = "Default";
 
 /// The most settings the bar lists for what's typed, after the commands that start with it.
 const SETTINGS_SHOWN: usize = 3;
@@ -370,6 +389,17 @@ pub struct Opens {
 /// (provider.rs); none for an assistant ilo doesn't run, or one that takes none.
 pub fn efforts_of(id: &str) -> &'static [&'static str] {
     crate::agents::provider::caps(id).map_or(&[], |caps| caps.efforts)
+}
+
+/// The level `agent`'s program runs `model` at when given none (by id, empty for its own
+/// default), where its provider says it for that model.
+pub fn effort_default_on(agent: &TaskAgent, model: &str) -> Option<&'static str> {
+    let id = match model.is_empty() {
+        true => agent.default_id.as_deref()?,
+        false => model,
+    };
+    let (_, name) = agent.models.iter().find(|(each, _)| each == id)?;
+    crate::agents::provider::caps(&agent.id)?.effort_default(name)
 }
 
 /// A level's name on the effort menu and its trigger: the words table's for those it names (D6),
@@ -803,6 +833,8 @@ pub struct CommandBar {
     hovered: Option<usize>,
     /// The row whose trash was last drawn, and its page, for check.sh's line as it draws.
     remove_drawn: Option<(usize, String)>,
+    /// How much the composer's field had grown past its one row when the bar last drew.
+    grown_drawn: f32,
     /// Whether an assistive app reads the bar's window, so its rows say what they are.
     a11y: bool,
     /// Whether it shows over the URL field, from a click on it, rather than centred.
@@ -825,6 +857,8 @@ pub struct CommandBar {
     opened_drawn: bool,
     /// The open's first frame was drawn, on screen or off, and its time logged.
     opened_drew: bool,
+    /// What runs once the open's first frame is drawn (`when_drawn`).
+    when_drawn: Option<Box<dyn FnOnce(&mut App)>>,
     /// The agents ⇥ asks, as last learned, read as the bar opens and as they change.
     task_agents: Option<TaskAgents>,
     /// While ⇥ makes what's typed a task (Agent task).
@@ -1079,6 +1113,7 @@ fn new_bar(
             selected: 0,
             hovered: None,
             remove_drawn: None,
+            grown_drawn: 0.,
             a11y: false,
             over_field: false,
             switch_drawn: Rc::default(),
@@ -1089,6 +1124,7 @@ fn new_bar(
             opened_at: None,
             opened_drawn: false,
             opened_drew: false,
+            when_drawn: None,
             task_agents: None,
             ask: None,
             plus: crate::plus::Plus::default(),
@@ -1157,6 +1193,22 @@ pub fn show(
         }
         None => host.show(true, 0., ABOVE_MIDDLE, WIDTH, RADIUS, BAR_LEVEL),
     }
+}
+
+/// Runs `then` once the window's bar draws its first frame since it was asked to open, if it's
+/// open and hasn't drawn it yet: the Mac's host draws it in a block it queues on the main thread,
+/// behind whatever is queued there already (#4490). Whether it waits.
+pub fn when_drawn(then: Box<dyn FnOnce(&mut App)>, cx: &mut App) -> bool {
+    let Some(window) = cx.try_global::<CommandBarWindow>().cloned() else {
+        return false;
+    };
+    window.bar.update(cx, |bar, _| {
+        let waits = bar.open.get() && bar.opened_at.is_some() && !bar.opened_drew;
+        if waits {
+            bar.when_drawn = Some(then);
+        }
+        waits
+    })
 }
 
 /// The bar, open for a new tab, takes `asked` as an ask, as if the user had typed it and pressed
@@ -2386,6 +2438,10 @@ impl CommandBar {
     /// bar folds into; at rest the thread's view takes the page's place instead, so only the
     /// agents are learned again.
     fn ask_shown(&self, shown: bool, cx: &mut App) {
+        // A composer's field takes lines (⇧↩), the bar's search field one.
+        let rows = shown.then_some(crate::tokens::command_bar::COMPOSER_ROWS as usize);
+        self.input
+            .update(cx, |input, cx| input.set_multi_line(rows, cx));
         match self.surface {
             Surface::Window => self.host.asking(shown, cx),
             Surface::InPlace if shown => self.host.look_for_agents(cx),
@@ -2416,6 +2472,8 @@ impl CommandBar {
         // The host folds the bar into the slot its card fills, so the slot doesn't close first,
         // and the bar doesn't hide on its own.
         self.ask = None;
+        self.input
+            .update(cx, |input, cx| input.set_multi_line(None, cx));
         self.closed(Close::new(Why::Chosen, by));
         if self.surface == Surface::Window {
             return self
@@ -2460,15 +2518,16 @@ impl CommandBar {
         }
     }
 
-    /// The effort trigger's menu, under it: Default, then the levels the composer's assistant's
-    /// own program takes, by `effort_name`, the one picked checked, Default before a pick. No menu
-    /// for an assistant whose program takes none. A pick holds for this thread only.
+    /// The effort trigger's menu, under it: the levels the composer's assistant's own program
+    /// takes, by `effort_name`, the one picked checked, or its program's own before a pick. No
+    /// menu for an assistant whose program takes none. A pick holds for this thread only.
     fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = &self.ask else { return };
         let Some(agent) = self.composer_assistant() else {
             return;
         };
-        let (levels, items) = effort_choices(efforts_of(&agent.id), ask.effort);
+        let default = effort_default_on(agent, &self.composer_model().unwrap_or_default());
+        let (levels, items) = effort_choices(efforts_of(&agent.id), default, ask.effort);
         if levels.is_empty() {
             return;
         }
@@ -2486,7 +2545,7 @@ impl CommandBar {
         self.show_choices(EFFORT, items, chosen, window, cx);
     }
 
-    /// The user's pick on the composer's effort menu: a level, or None for Default.
+    /// The user's pick on the composer's effort menu: a level, or None for its program's own.
     fn pick_effort(&mut self, level: Option<&'static str>, cx: &mut Context<Self>) {
         let Some(ask) = &mut self.ask else { return };
         ask.effort = level;
@@ -2494,18 +2553,17 @@ impl CommandBar {
         cx.notify();
     }
 
-    /// What the effort trigger reads: its name before a pick, then the level picked; None where
-    /// the composer's assistant's program takes no effort, which leaves the trigger out.
+    /// What the effort trigger reads (`effort_words`); None where the composer's assistant's
+    /// program takes no effort, which leaves the trigger out.
     fn effort_words(&self) -> Option<SharedString> {
         let ask = self.ask.as_ref()?;
-        let levels = efforts_of(&self.composer_assistant()?.id);
+        let agent = self.composer_assistant()?;
+        let levels = efforts_of(&agent.id);
         if levels.is_empty() {
             return None;
         }
-        Some(match ask.effort.filter(|level| levels.contains(level)) {
-            Some(level) => effort_name(level).into(),
-            None => EFFORT_NAME.into(),
-        })
+        let default = effort_default_on(agent, &self.composer_model().unwrap_or_default());
+        Some(effort_words(levels, default, ask.effort).into())
     }
 
     /// The plus's rows in the composer, each a `crate::plus::Row`: File or Folder where this
@@ -3073,7 +3131,7 @@ impl CommandBar {
         self.rows = rows;
         self.suggested = text;
         if self.surface == Surface::Window {
-            self.host.set_height(self.drawn_height());
+            self.host.set_height(self.drawn_height(cx));
         }
         self.scroll.scroll_to_item(self.selected);
         for row in self.rows.iter().filter(|row| row.icon() == Icon::Favicon) {
@@ -3086,11 +3144,12 @@ impl CommandBar {
         cx.notify();
     }
 
-    /// How tall the bar draws: its input, its rows, and the composer's choices.
-    fn drawn_height(&self) -> f32 {
+    /// How tall the bar draws: its input, its rows, and the composer's choices, with the rows its
+    /// field grew to.
+    fn drawn_height(&self, cx: &App) -> f32 {
         let rows = self.rows.len();
         let foot = match self.ask.is_some() {
-            true => CHOICES_HEIGHT,
+            true => CHOICES_HEIGHT + self.input.read(cx).grown(),
             false => 0.,
         };
         foot + match (self.surface, self.over_field) {
@@ -4417,13 +4476,16 @@ impl CommandBar {
 impl CommandBar {
     /// Logs the time from ⌘T to the bar's first frame drawn, on screen or off, once an open: the
     /// point before its window shows it, which the first frame's line follows.
-    fn log_drawn(&mut self) {
+    fn log_drawn(&mut self, cx: &mut Context<Self>) {
         if let Some(opened) = self.opened_at.filter(|_| !self.opened_drew) {
             self.opened_drew = true;
             log!(
                 "browser: command bar frame drawn in {:.1} ms",
                 opened.elapsed().as_secs_f64() * 1000.
             );
+            if let Some(then) = self.when_drawn.take() {
+                cx.defer(then);
+            }
         }
     }
 
@@ -4449,7 +4511,7 @@ impl Render for CommandBar {
                 self.input.read(cx).text()
             );
         }
-        self.log_drawn();
+        self.log_drawn(cx);
         if window.is_visible() {
             self.log_first_frame();
         } else {
@@ -4466,6 +4528,14 @@ impl Render for CommandBar {
             self.remove_drawn = remove;
         }
         self.a11y = window.is_a11y_active();
+        // The composer's field grew or shrank a row last frame: the window follows.
+        let grown = self.input.read(cx).grown();
+        if grown != self.grown_drawn {
+            self.grown_drawn = grown;
+            if !in_place {
+                self.host.set_height(self.drawn_height(cx));
+            }
+        }
         let rows: Vec<_> = self
             .rows
             .iter()
@@ -4543,7 +4613,7 @@ impl Render for CommandBar {
                 .text_size(px(text::BODY))
                 .child(
                     div()
-                        .h(px(input_height))
+                        .h(px(input_height + self.grown_drawn))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -4585,7 +4655,7 @@ impl Render for CommandBar {
         if in_place {
             return div()
                 .w_full()
-                .h(px(self.drawn_height()))
+                .h(px(self.drawn_height(cx)))
                 .font_family(crate::face::UI)
                 .child(panel.when(!bare, |panel| panel.shadow(BAR_LEVEL.shadow())))
                 .into_any_element();

@@ -25,6 +25,28 @@ pub struct Caps {
     /// The effort levels its program takes at start, under the names its help gives them, in
     /// order; none where it takes no effort setting (#4140).
     pub efforts: &'static [&'static str],
+    /// The one of `efforts` its program runs at when given none, for each model, as its maker
+    /// documents it: by the model's name with its version (`Opus 5.5`), the first that fits, where
+    /// a name alone (`Fable`) is the rest of that family. Only the effort menu's check and its
+    /// trigger's name read it: the checked default passes no level, so the program's own default
+    /// runs, and a stale row here can mislabel but never changes what runs. A model with none
+    /// reads `Effort`.
+    pub effort_defaults: &'static [(&'static str, &'static str)],
+}
+
+impl Caps {
+    /// The level `model`, by name, runs at when given none, where `effort_defaults` has it.
+    pub fn effort_default(&self, model: &str) -> Option<&'static str> {
+        let family = model.split_once(' ').map(|(family, _)| family);
+        (self.effort_defaults.iter())
+            .find(|(name, _)| match name.contains(' ') {
+                true => *name == model,
+                // A family stands for its versions alone: a name with none could be any of them.
+                false => Some(*name) == family,
+            })
+            .map(|&(_, level)| level)
+            .filter(|level| self.efforts.contains(level))
+    }
 }
 
 /// The providers ilo has, in Settings' order.
@@ -42,6 +64,23 @@ pub const PROVIDERS: &[Caps] = &[
         },
         // Claude Code's `--effort` lists these.
         efforts: &["low", "medium", "high", "xhigh", "max"],
+        // Claude Code tells its default level nowhere it answers (not its help, not initialize's
+        // models, not a run's init), so these are its documented ones: step 5 of "Effort
+        // resolution order", code.claude.com/docs/en/model-config. Other models in that page's
+        // effort table default to high; models not in it take no effort and have none here.
+        effort_defaults: &[
+            ("Fable 5.2", "medium"),
+            ("Opus 5.5", "medium"),
+            ("Sonnet 5.5", "medium"),
+            ("Haiku 5.5", "medium"),
+            ("Opus 4.7", "xhigh"),
+            ("Fable", "high"),
+            ("Opus 5", "high"),
+            ("Sonnet 5", "high"),
+            ("Opus 4.8", "high"),
+            ("Opus 4.6", "high"),
+            ("Sonnet 4.6", "high"),
+        ],
     },
     Caps {
         id: "codex",
@@ -56,6 +95,7 @@ pub const PROVIDERS: &[Caps] = &[
         },
         // Codex's help names no effort option.
         efforts: &[],
+        effort_defaults: &[],
     },
 ];
 

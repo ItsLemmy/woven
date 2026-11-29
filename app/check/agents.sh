@@ -789,7 +789,7 @@ fi
 # nothing past the proxy, no name lookup, and no file of the user's home but its own folders. The
 # system says the process is sandboxed, and the browser says it rose inside the box.
 # Before that it signs in from a box of its own (#4497), as Claude Code's own sign-in does: its
-# server on localhost, its page opened with $BROWSER, which comes to the browser's private window,
+# server on localhost, its page opened with $BROWSER, which comes to the browser's sign-in window,
 # the code back on its server, and its sign-in kept in its file in its home as Claude Code's own
 # save keeps it, after a first sign-in its CLI fails, whose row says only its plain words. Its
 # page is the run's own, and the code the page hands back is in no line the browser logs nor any
@@ -1177,8 +1177,8 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
     fail "the stand-in that signs in didn't replace the failing one"
   click_in_sight "assistant button claude" clickkey "task agent claude sign-in failed"
   expect '^browser: task agent claude sign-in started$' "Try Again didn't start claude's sign-in"
-  expect_late '^browser: sign-in page [0-9]* in private window [0-9]*$' \
-    "claude's sign-in in its box opened no page in a private window"
+  expect_late '^browser: sign-in page [0-9]* in sign-in window [0-9]*$' \
+    "claude's sign-in in its box opened no page in a sign-in window"
   # The stand-in waits a minute for its way back, and the row under Sign In shows its fault.
   for _ in $(seq 900); do
     since | grep -q '^browser: task agent claude sign-in \(ended\|failed\|cancelled\)$' && break
@@ -1205,7 +1205,7 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
   # only once its server took the code with its own state. The browser closes the window as the
   # program ends, so the page the program's answer sends it on to may never load.
   grep -q '^claude-sign-in: GET https://claude.com/cai/oauth/authorize?' "$out/claude-sign-in-tls.log" ||
-    fail "the private window didn't load Claude's sign-in page from the run's server: $(tail -3 "$out/claude-sign-in-tls.log")"
+    fail "the sign-in window didn't load Claude's sign-in page from the run's server: $(tail -3 "$out/claude-sign-in-tls.log")"
   # The browser logs no line of its addresses, and keeps the code in no file of its profile.
   said=$(grep -n -e 'code=' -e "$code" -e 'made-up-state' -e '/callback' "$log" | head -3)
   [ -z "$said" ] || fail "the browser's log holds claude's sign-in: $said"
@@ -1213,7 +1213,7 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
   [ -z "$held" ] || fail "the browser kept claude's sign-in in $held"
   kill "$tls" 2> /dev/null || true
   tls=
-  # The private window has closed, so Settings is shown again before ⌘W.
+  # The sign-in window has closed, so Settings is shown again before ⌘W.
   send menu Settings…
   expect '^browser: settings shown ' "Settings… didn't show Settings again"
   send key w cmd
@@ -1319,7 +1319,7 @@ PY
   quit
   rm -f "$agents_file"
   rm -rf "$home" "$marked" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
-  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own: a first sign-in its CLI fails shows on its row the CLI's plain sentence and none of the sentence after it that names its folder, and Try Again signs in through its server on localhost, its page in a private window that logs and keeps none of it, its sign-in landing in the profile's Assistants/Claude through Claude Code 2.1.332's own save, a lock folder taken and a new file renamed into place, neither left behind, which Sign Out takes away with no auth logout; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's, its profile in a folder named a+b (1) [x] café, whose name it sees while the metadata of its neighbours a+b (1) [x] cafe and aab (1) [x] café is denied"
+  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own: a first sign-in its CLI fails shows on its row the CLI's plain sentence and none of the sentence after it that names its folder, and Try Again signs in through its server on localhost, its page in a sign-in window of its own that logs and keeps none of it, its sign-in landing in the profile's Assistants/Claude through Claude Code 2.1.332's own save, a lock folder taken and a new file renamed into place, neither left behind, which Sign Out takes away with no auth logout; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's, its profile in a folder named a+b (1) [x] café, whose name it sees while the metadata of its neighbours a+b (1) [x] cafe and aab (1) [x] café is denied"
 fi
 if [ "$driven" = 1 ]; then
   echo "ok: $made, the Space button's menu and ⌃1 to ⌃9, as a task's does, refuses an agent the user's tab, ad blocking, passwords, DevTools, a profile's settings and any action agents lack, with why in the activity log, and comes back as no Space of the user's$session_page$connected$commanded$tasks_found$boxed. The user's tab came from the run's own server."

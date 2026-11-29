@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use crate::child::command;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 use std::time::Instant;
 
@@ -58,8 +58,8 @@ pub struct Found {
     pub program: Option<PathBuf>,
     /// The PATH it runs with: the user's login shell's.
     pub path: Option<String>,
-    /// The models it listed itself when last asked, or None till it answers: a Claude too old to
-    /// list them keeps ilo's names for them (`Cli::unlisted_models`).
+    /// The models it listed itself when last asked, or None till it answers: one that lists none
+    /// has its own default alone, by the assistant's name, never names ilo keeps for it.
     pub models: Option<Models>,
     /// The plan the account is on, where the CLI says, as its row shows it: never saved.
     pub plan: Option<String>,
@@ -188,7 +188,14 @@ pub fn look(cli: Cli) -> Found {
         program.display()
     );
     let models = match (cli, ready) {
-        (Cli::Claude, Ready::SignedIn) => boxed_models(&program, path.as_deref()),
+        (Cli::Claude, Ready::SignedIn) => match boxed_models(&program, path.as_deref()) {
+            Ok(models) => Some(models),
+            // Why, in a check's log alone: the menu then has the assistant's own default alone.
+            Err(why) => {
+                log!("browser: task agent {} lists no models: {why}", cli.id());
+                None
+            }
+        },
         (Cli::Codex, _) => models,
         _ => None,
     };
@@ -260,12 +267,12 @@ const CLAUDE_ASK: [&str; 13] = [
 
 /// The models Claude lists, asked where Claude Code runs (wall.rs `runs`): in a box of the ask's
 /// own, in a folder of its own that goes with it, or outside one where there's no sandbox. Where
-/// it doesn't run, none.
-fn boxed_models(program: &Path, path: Option<&str>) -> Option<Models> {
+/// it doesn't run, none. Without them, why, in words that name no path.
+fn boxed_models(program: &Path, path: Option<&str>) -> Result<Models, &'static str> {
     use super::wall::{self, Runs};
     match wall::runs(Cli::Claude, wall::available()) {
         Runs::Unboxed => claude_models(program, path, None),
-        Runs::Not => None,
+        Runs::Not => Err("it doesn't run here"),
         Runs::Boxed => {
             static ASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let at = ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -274,8 +281,11 @@ fn boxed_models(program: &Path, path: Option<&str>) -> Option<Models> {
             let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            builder.create(&folder).ok()?;
-            let models = (wall::without_tools(Cli::Claude, program, &folder).ok())
+            builder
+                .create(&folder)
+                .map_err(|_| "its folder wasn't made")?;
+            let models = (wall::without_tools(Cli::Claude, program, &folder))
+                .map_err(|_| "its box was refused")
                 .and_then(|wall| claude_models(program, path, Some((&wall, &folder))));
             _ = std::fs::remove_dir_all(&folder);
             models
@@ -292,7 +302,7 @@ fn claude_models(
     program: &Path,
     path: Option<&str>,
     boxed: Option<(&super::wall::Wall, &Path)>,
-) -> Option<Models> {
+) -> Result<Models, &'static str> {
     let wall = boxed.map(|(wall, _)| wall);
     let mut command = match boxed {
         Some((wall, folder)) => {
@@ -322,8 +332,10 @@ fn claude_models(
         command.env("PATH", path);
     }
     let (mut child, rising) = match wall {
-        Some(wall) => wall.start(&mut command).ok()?,
-        None => (command.spawn().ok()?, None),
+        Some(wall) => wall
+            .start(&mut command)
+            .map_err(|_| "it didn't start in its box")?,
+        None => (command.spawn().map_err(|_| "it didn't start")?, None),
     };
     if let Some(rising) = rising {
         let id = child.id();
@@ -331,7 +343,7 @@ fn claude_models(
         if rising.risen().and_then(inside).is_err() {
             _ = child.kill();
             _ = child.wait();
-            return None;
+            return Err("it ended before its box held it");
         }
     }
     let mut stdin = child.stdin.take().expect("piped");
@@ -344,25 +356,27 @@ fn claude_models(
     let asked = writeln!(stdin, "{ask}").is_ok();
     drop(stdin);
     let deadline = Instant::now() + LIST_WAIT;
-    let models = asked
-        .then(|| {
-            loop {
-                let line = lines
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .ok()?;
-                let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                if message
-                    .pointer("/response/request_id")
-                    .and_then(Value::as_str)
-                    == Some("models")
-                {
-                    return claude_listed(&message);
-                }
+    let models = match asked {
+        false => Err("it ended before it was asked"),
+        true => loop {
+            let line = match lines.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                Ok(line) => line,
+                Err(RecvTimeoutError::Timeout) => break Err("it didn't answer in time"),
+                Err(RecvTimeoutError::Disconnected) => break Err("it ended without answering"),
+            };
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if message
+                .pointer("/response/request_id")
+                .and_then(Value::as_str)
+                == Some("models")
+            {
+                break claude_listed(&message).ok_or("its answer has no models");
             }
-        })
-        .flatten();
+        },
+    };
     _ = child.kill();
     _ = child.wait();
     models

@@ -36,8 +36,8 @@ mod opener;
 /// What a sign-in under way tells the Agents.
 #[derive(Debug, PartialEq)]
 pub enum Heard {
-    /// Codex's page, for a tab of a private window of its own, which keeps nothing of it. Its
-    /// address is the CLI's: never logged, and not kept once opened.
+    /// Codex's page, for a sign-in window of its own. Its address is the CLI's: never logged, and
+    /// not kept once opened.
     Page(String),
     Ended(Ended),
 }
@@ -195,6 +195,13 @@ pub fn logged(tab: u64, text: &str) -> &str {
         true => "(a sign-in's page)",
         false => text,
     }
+}
+
+/// set_quiet, for the shell's tests of a sign-in window, which no Agents open: on, titled as
+/// Claude's is.
+#[cfg(test)]
+pub fn set_quiet_for_test(tab: u64, on: bool) {
+    set_quiet(tab, on.then(|| sign_in_title(Cli::Claude)));
 }
 
 /// Makes `tab` a sign-in's, with `title` as its title, or with None no longer one.
@@ -796,7 +803,7 @@ impl Drop for Codex {
 
 /// Codex's `account/login/start`, asking it to end on OpenAI's page, whose address holds no token,
 /// where its own would hold the account's identity token. Codex since 0.144.0 takes it; an older
-/// one leaves it out, and its page, in a private window, is kept nowhere either way (#4100).
+/// one leaves it out, and its page, in its sign-in window, is kept nowhere either way (#4497).
 fn login_start() -> Value {
     json!({
         "id": LOGIN,
@@ -860,6 +867,8 @@ pub enum Row {
     SigningOut,
     /// The last sign-in or sign-out ended without, in the CLI's words where `said` kept them.
     Failed(Option<String>),
+    /// The user closed the last sign-in's window, which cancelled it.
+    Closed,
 }
 
 /// A sign-in under way.
@@ -869,6 +878,8 @@ struct Running {
     here: bool,
     /// Codex's page's tab and window, once open.
     page: Option<(u64, u64)>,
+    /// Whether the user closed its window, which ends it.
+    closed: bool,
     _heard: gpui::Task<()>,
 }
 
@@ -902,7 +913,7 @@ impl Agents {
     }
 
     /// Starts `cli`'s own sign-in, from its row: Claude Code's opens its page in the default
-    /// browser itself, and Codex's in a private window here. One at a time for each.
+    /// browser itself, and Codex's in a sign-in window here. One at a time for each.
     /// Where its program isn't on the computer and its maker's installer is known, the press is
     /// Install and Sign In: the install, then the sign-in at once.
     pub fn sign_in(&mut self, cli: Cli, cx: &mut Context<Self>) {
@@ -935,6 +946,7 @@ impl Agents {
                     session,
                     here,
                     page: None,
+                    closed: false,
                     _heard: listen,
                 };
                 self.tasks.sign_ins.running.insert(cli, running);
@@ -1117,6 +1129,8 @@ impl Agents {
                 }
                 let (row, ended) = match end {
                     Ended::Done => (Row::Idle, "ended"),
+                    // Its window closed by the user: the row says it didn't finish.
+                    Ended::Cancelled if running.closed => (Row::Closed, "closed"),
                     Ended::Cancelled => (Row::Idle, "cancelled"),
                     Ended::Failed(said) => (Row::Failed(said), "failed"),
                 };
@@ -1133,12 +1147,14 @@ impl Agents {
         }
     }
 
-    /// `tab` closed: a sign-in whose page it showed can't finish there, so it ends.
+    /// `tab` closed, as the user's close of its sign-in window closes it: a sign-in whose page it
+    /// showed can't finish there, so it ends, and its row says so.
     pub(super) fn sign_in_tab_closed(&mut self, tab: u64, _: &mut Context<Self>) {
         let running = self.tasks.sign_ins.running.values_mut();
         for running in running.filter(|running| running.page.is_some_and(|(at, _)| at == tab)) {
             // Closed already.
             running.page = None;
+            running.closed = true;
             set_quiet(tab, None);
             running.session.cancel();
         }
@@ -1204,6 +1220,12 @@ pub(crate) const CLAUDE_WAITING_IN_A_TAB: &str = "Finish in the new tab.";
 
 /// The button of a row whose program isn't on the computer (AS1).
 pub const INSTALL_AND_SIGN_IN: &str = "Install and Sign In";
+
+/// The title of the window a sign-in's page opens in, whatever the page calls itself (SI3, as
+/// AP11b).
+pub fn sign_in_title(cli: Cli) -> String {
+    format!("Sign in to {}", cli.caps().provider)
+}
 /// What Settings › Models' button beside the line of a program ilo installed says (AS6).
 pub const HOW_TO_UNINSTALL: &str = "How to Uninstall";
 
@@ -1228,12 +1250,6 @@ pub fn signs_woven_out(cli: Cli) -> String {
         "This signs {} out of {provider}. Your {provider} account and other apps stay signed in.",
         crate::product::PRODUCT
     )
-}
-
-/// The title of the private tab a sign-in's page opens in, whatever the page calls itself
-/// (SI3, as AP11b).
-pub fn sign_in_title(cli: Cli) -> String {
-    format!("Sign in to {}", cli.caps().provider)
 }
 
 /// The file a sign-in from `cli`'s box keeps in its home, where its sign-in is woven's own.
@@ -1333,7 +1349,7 @@ pub fn shown(cli: Cli, ready: super::ready::Ready, plan: Option<&str>, row: &Row
             &format!("Run {CLAUDE_SIGN_IN} in a terminal"),
             Offer::TryAgain,
         ),
-        (Row::Failed(None), _) => shown("The sign-in didn't finish", Offer::TryAgain),
+        (Row::Failed(None) | Row::Closed, _) => shown("The sign-in didn't finish", Offer::TryAgain),
         (Row::Idle, Ready::Unknown) => shown("Checking…", Offer::Nothing),
         (Row::Idle, Ready::NotFound) if cli.installs() => {
             shown(&format!("Installs {} {name}", cli.maker()), Offer::Install)
