@@ -311,6 +311,12 @@ struct Browser {
 
   // Kept off screen while first run shows (host_hold_window), until host_show_window.
   bool held = false;
+
+  // The notification center's observers made for this window, which host_forget_window removes,
+  // so none outlives it or holds it (#4540), and whether its resize is watched yet, as it's shown
+  // twice when first run held it.
+  NSMutableArray* watches = [NSMutableArray array];
+  bool resize_watched = false;
 };
 
 // In the order their views were made. Each is allocated alone, so the pointers stay put.
@@ -764,11 +770,12 @@ void NeverKey(NSWindow* window) {
 // active, they're at its level, so they don't cover another window or app over it.
 constexpr NSWindowLevel kOverLevel = NSNormalWindowLevel + 1;
 
-// Ours of a window's child windows: GPUI's panels and the overlays' shadows, not the bubbles
-// Chromium levels itself.
+// Ours of a window's child windows: GPUI's panels, the overlays' shadows and the host's plain
+// windows, not the bubbles Chromium levels itself. A shadow is a subclass, so it's named (#4540).
 bool IsOurs(NSWindow* child) {
   static Class panel = NSClassFromString(@"GPUIPanel");
-  return [child isKindOfClass:panel] || child.class == NSWindow.class;
+  return [child isKindOfClass:panel] || [child isKindOfClass:HostShadowWindow.class] ||
+         child.class == NSWindow.class;
 }
 
 // A window above the normal level defaults to transient, which Spaces and Mission Control treat
@@ -1669,8 +1676,22 @@ static BOOL ActivateWithOptions(NSRunningApplication* self,
       self, selector, options);
 }
 
-// Holds the app's own activations until the system first activates it: for the launch, or later
-// as the user comes to it from the Dock, a click on its window or its notification's banner.
+// The user asked the app for something from outside its windows: its Dock menu, its menu bar
+// button or its notification. What they asked for comes forward with the app, as their click on
+// the Dock's icon would bring it, so the app's activations are no longer held (#4540).
+void HostUserActed() {
+  if (!std::exchange(g_awaiting_activation, false)) {
+    return;
+  }
+  // check.sh reads this line.
+  if (Checked()) {
+    fprintf(stderr, "browser: activations let go, as the user acted\n");
+  }
+}
+
+// Holds the app's own activations until the system first activates it, or the user acts on the
+// app (HostUserActed): for the launch, or later as the user comes to it from the Dock, a click on
+// its window or its notification's banner.
 static void HoldActivationsUntilActive() {
   g_awaiting_activation = true;
   Replace(NSApp.class, @selector(activateIgnoringOtherApps:), (IMP)ActivateIgnoringOtherApps,
@@ -2149,10 +2170,15 @@ static void ToShownDesktop(Browser* browser, NSWindow* window) {
                                 say();
                                 if (said) {
                                   [center removeObserver:watch];
+                                  // The observer holds this block, which holds it (#4540).
+                                  watch = nil;
                                 }
                               }];
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        [center removeObserver:watch];
+        if (watch) {
+          [center removeObserver:watch];
+          watch = nil;
+        }
       });
     }
   }
@@ -2627,52 +2653,49 @@ static void ShowWindow(void* ui_view, NSWindow* above, bool unseen) {
                                           }];
   }
   // A window resizes from its top left corner as often as its bottom right, and AppKit moves a
-  // child window only with its parent's bottom left.
-  [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification
-                                                  object:window
-                                                   queue:nil
-                                              usingBlock:^(NSNotification*) {
-                                                if (browser->find_bar_shown) {
-                                                  PlaceFindBar(browser);
-                                                }
-                                                if (browser->offer_shown) {
-                                                  PlaceOffer(browser);
-                                                }
-                                                if (g_hud_shown && g_hud_over == browser) {
-                                                  PlaceHud();
-                                                }
-                                                if (g_dialog_shown && g_dialog_over == browser) {
-                                                  [g_dialog setFrame:DialogFrame(browser)
-                                                             display:YES];
-                                                }
-                                                if (g_toast_shown && g_toast_over == browser) {
-                                                  PlaceToast();
-                                                }
-                                                if (g_foot_bar_shown &&
-                                                    g_foot_bar_over == browser) {
-                                                  PlaceFootBar();
-                                                }
-                                                if (g_mini_bar_shown &&
-                                                    g_mini_bar_over == browser) {
-                                                  PlaceMiniBar();
-                                                }
-                                                if (g_site_controls_shown &&
-                                                    g_site_controls_over == browser) {
-                                                  PlaceSiteControls();
-                                                  PlaceOverlayShadow(g_site_controls_overlay);
-                                                }
-                                                if (g_capture_shown &&
-                                                    g_capture_over == browser) {
-                                                  DismissCapture();
-                                                }
-                                                // The UI moves its page with the window's
-                                                // (link_preview::page_moved).
-                                                if (g_link_preview_shown &&
-                                                    g_link_preview_over == browser) {
-                                                  [g_link_preview setFrame:window.frame
-                                                                   display:YES];
-                                                }
-                                              }];
+  // child window only with its parent's bottom left. The block holds the entry, not the window,
+  // which it would keep from being freed once closed (#4540).
+  if (!std::exchange(browser->resize_watched, true)) {
+    id watch = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSWindowDidResizeNotification
+                    object:window
+                     queue:nil
+                usingBlock:^(NSNotification*) {
+                  if (browser->find_bar_shown) {
+                    PlaceFindBar(browser);
+                  }
+                  if (browser->offer_shown) {
+                    PlaceOffer(browser);
+                  }
+                  if (g_hud_shown && g_hud_over == browser) {
+                    PlaceHud();
+                  }
+                  if (g_dialog_shown && g_dialog_over == browser) {
+                    [g_dialog setFrame:DialogFrame(browser) display:YES];
+                  }
+                  if (g_toast_shown && g_toast_over == browser) {
+                    PlaceToast();
+                  }
+                  if (g_foot_bar_shown && g_foot_bar_over == browser) {
+                    PlaceFootBar();
+                  }
+                  if (g_mini_bar_shown && g_mini_bar_over == browser) {
+                    PlaceMiniBar();
+                  }
+                  if (g_site_controls_shown && g_site_controls_over == browser) {
+                    PlaceSiteControls();
+                    PlaceOverlayShadow(g_site_controls_overlay);
+                  }
+                  if (g_capture_shown && g_capture_over == browser) {
+                    DismissCapture();
+                  }
+                  // The UI moves its page with the window's (link_preview::page_moved).
+                  if (g_link_preview_shown && g_link_preview_over == browser) {
+                    [g_link_preview setFrame:browser->window.frame display:YES];
+                  }
+                }];
+    [browser->watches addObject:watch];
+  }
 }
 
 size_t host_screens(double* frames, size_t count) {
@@ -2842,7 +2865,10 @@ void host_activate(void* ui_view) {
 
 void host_set_window_shown(void* ui_view, bool shown) {
   Browser* browser = BrowserWithView(ui_view);
-  NSWindow* window = browser ? browser->window : nil;
+  if (!browser) {
+    return;
+  }
+  NSWindow* window = browser->window;
   // As it's ordered in, as Show All does before it activates one: a window ordered in outside a
   // full-screen desktop stays on its own, which activating it then shows.
   if (shown && browser->little) {
@@ -2877,6 +2903,7 @@ static IMP g_engine_dock_menu;
 
 @implementation DockItems
 - (void)chose:(NSMenuItem*)item {
+  HostUserActed();
   g_dock_chosen((int)item.tag);
 }
 @end
@@ -2954,6 +2981,7 @@ static NSStatusItem* g_little_status_item;
 
 @implementation LittleStatusTarget
 - (void)clicked:(id)sender {
+  HostUserActed();
   if (g_little_clicked) {
     g_little_clicked();
   }
@@ -3282,6 +3310,29 @@ void host_forget_window(void* ui_view) {
     [NSEvent removeMonitor:browser->reveal_monitor];
     browser->reveal_monitor = nil;
   }
+  // The windows over it that stand alone, each hidden now, while the window is still the entry's,
+  // and their UI told, as when the user leaves them (#4540).
+  if (g_site_controls_shown && g_site_controls_over == browser) {
+    DismissSiteControls();
+    host_hide_site_controls();
+  }
+  if (g_link_preview_shown && g_link_preview_over == browser) {
+    DismissLinkPreview();
+    host_hide_link_preview();
+  }
+  if (g_capture_shown && g_capture_over == browser) {
+    DismissCapture();
+  }
+  // The toast's buttons' monitor, which would wake the browser at every move of the pointer.
+  if (g_toast_monitor && g_toast_over == browser) {
+    host_toast_takes_clicks(false);
+  }
+  for (id watch in browser->watches) {
+    [NSNotificationCenter.defaultCenter removeObserver:watch];
+  }
+  [browser->watches removeAllObjects];
+  [browser->material removeFromSuperview];
+  browser->material = nil;
   // The entry stays, as the observers made for it hold it and the driver counts windows by it,
   // but nothing finds it by its window or view again, and they go. The app closes the find bar's,
   // the offer's and the reveal's windows.
@@ -3374,6 +3425,16 @@ void host_add_overlay(int index, void* overlay_view, double radius, void (*dismi
                   usingBlock:^(NSNotification* notification) {
                     NSWindow* window = notification.object;
                     if (HostIsMenuWindow(window)) {
+                      return;
+                    }
+                    // Waiting unseen under first run's card, it stays for the window that takes
+                    // the card's place, and the card keeps the keyboard: what the user types is
+                    // held for the overlay until it's seen (#4540).
+                    if (each->shown && each->unseen) {
+                      NSWindow* card = (__bridge NSWindow*)host_first_run_window();
+                      if (window == each->window && card) {
+                        [card makeKeyWindow];
+                      }
                       return;
                     }
                     Browser* browser = BrowserOf(window);
@@ -3959,8 +4020,10 @@ bool host_fold_overlay(int index,
 
 void host_take_overlay_keyboard(int index) {
   Overlay* overlay = OverlayAt(index);
-  // Not yet on screen, it takes the keyboard as it goes there.
-  if (!overlay || !overlay->shown || !overlay->window.visible || !NSApp.active) {
+  // Not yet on screen, or unseen under first run's card, it takes the keyboard as it goes there
+  // (RevealUnseenOverlays).
+  if (!overlay || !overlay->shown || overlay->unseen || !overlay->window.visible ||
+      !NSApp.active) {
     return;
   }
   if (overlay->window.keyWindow) {
@@ -6396,24 +6459,25 @@ void host_add_reveal(void* ui_view,
   // A click in the panel leaves the keyboard where it was, in the page or the browser window.
   ((NSPanel*)reveal).becomesKeyOnlyIfNeeded = YES;
   reveal.hasShadow = NO;
+  // Removed as the window is forgotten (host_forget_window).
   NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
-  [center addObserverForName:NSWindowDidResizeNotification
-                      object:browser->window
-                       queue:nil
-                  usingBlock:^(NSNotification*) {
-                    if (browser->reveal_monitor) {
-                      PlaceReveal(browser);
-                    }
-                  }];
+  [browser->watches addObject:[center addObserverForName:NSWindowDidResizeNotification
+                                                  object:browser->window
+                                                   queue:nil
+                                              usingBlock:^(NSNotification*) {
+                                                if (browser->reveal_monitor) {
+                                                  PlaceReveal(browser);
+                                                }
+                                              }]];
   // The pointer can't be in the panel's hold zone in an app that isn't the active one.
-  [center addObserverForName:NSApplicationDidResignActiveNotification
-                      object:nil
-                       queue:nil
-                  usingBlock:^(NSNotification*) {
-                    if (browser->reveal_monitor) {
-                      browser->reveal_pointer(ui_view, INFINITY);
-                    }
-                  }];
+  [browser->watches addObject:[center addObserverForName:NSApplicationDidResignActiveNotification
+                                                  object:nil
+                                                   queue:nil
+                                              usingBlock:^(NSNotification*) {
+                                                if (browser->reveal_monitor) {
+                                                  browser->reveal_pointer(ui_view, INFINITY);
+                                                }
+                                              }]];
 }
 
 void host_show_reveal(void* ui_view, double width) {
