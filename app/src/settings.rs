@@ -1571,7 +1571,7 @@ impl Settings {
             section => section.name(),
         };
         let base = self.base();
-        // In the heading face, 22 on 28, semibold (spec-settings.md › The window).
+        // In the heading face, 22 on 28, semibold (docs/ux-spec.md › Settings).
         let title = shell::display_text(title, form::TITLE_SIZE, form::TITLE_LINE, cx)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(base.opacity(TITLE));
@@ -3877,7 +3877,7 @@ impl Settings {
     /// Agents: the switch that lets agents in, the tasks ⇥ asks in ⌘T, the apps that connect,
     /// and each agent's permissions and what it did in this run, newest first.
     /// Agents' pages, Threads, Models, Access and Other apps, in that order: what was one page of
-    /// agents, each part on the page the owner drew it on (spec-settings.md › S8 to S11).
+    /// agents, each part on the page the owner drew it on (docs/ux-spec.md › Settings).
     fn agents(&self, agents: &Entity<Agents>, accent: Rgba, cx: &mut Context<Self>) -> [Page; 4] {
         let look = &self.look;
         let on = agents.read(cx).threads();
@@ -6492,8 +6492,7 @@ impl Settings {
             Section::SyncImport => {
                 let sync = Page::new(
                     Section::SyncImport,
-                    "Sync Spaces, bookmarks, passwords and open tabs across your devices, \
-                     encrypted with a key only they hold.",
+                    "Spaces, tabs, bookmarks and passwords, encrypted end to end.",
                     vec![Block::View(self.account.clone().into_any_element())],
                 );
                 joined(sync, [("Import", self.import_export(cx))])

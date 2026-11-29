@@ -1,5 +1,5 @@
 //! A composer's row of choices, one code for every composer: the grown bar's, a thread's stage's
-//! and the panel's beside a page (spec-bar-composer.md, spec-thread-stage.md). Each draws it at
+//! and the panel's beside a page (spec-bar-composer.md, docs/ux-spec.md › Spaces › Threads). Each draws it at
 //! its own sizes (`Form`) and answers its triggers itself; the items, their order, their plates
 //! and the level menu's rows are this file's alone.
 

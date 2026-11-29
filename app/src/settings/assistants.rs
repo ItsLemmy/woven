@@ -18,7 +18,7 @@ impl Settings {
         let model = agents.read(cx);
         let marked = model.default_task_agent();
         // With the inside switch off, drawing runs nothing of an assistant's program: a row is
-        // its name alone until the user clicks it, which looks it up (spec-settings.md › S9).
+        // its name alone until the user clicks it, which looks it up (docs/ux-spec.md › Settings).
         let (alone, looking) = (!model.threads(), model.looking());
         let models = (models.into_iter().zip(&providers))
             .map(|(model, (cli, ..))| model.filter(|_| !alone || self.looked_up.contains(cli)));

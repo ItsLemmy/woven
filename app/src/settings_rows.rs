@@ -363,7 +363,7 @@ pub struct Look {
 }
 
 impl Look {
-    /// Settings' own, on its card, as drawn (spec-settings.md › Shared controls): the paper over
+    /// Settings' own, on its card, as drawn (docs/ux-spec.md › Settings): the paper over
     /// the overlay's fill in dark, the ink over the dialog's in light, as the window's other text
     /// is. Its groups are filled plates of the ink in both looks, [group]'s, with a hairline between
     /// rows and no outline (#4402). Its controls are neutral: a switch that's on is the text colour with the other look's

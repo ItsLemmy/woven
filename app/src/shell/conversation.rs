@@ -3737,7 +3737,7 @@ impl TalkView {
         let under = px(ILO_GLYPH + TRACE_GAP);
         let buttons = ilo::drawn(line, self.beside(cx));
         // A held step's line (one with buttons) sets what's under it as one column, 6 down: the
-        // reason in text-2, the buttons, then the quiet line (spec-thread-stage.md).
+        // reason in text-2, the buttons, then the quiet line (docs/ux-spec.md › Spaces › Threads).
         let held = !buttons.is_empty();
         let body = words::body(&line.kind, name.as_deref().unwrap_or("")).map(|body| match held {
             true => div()
