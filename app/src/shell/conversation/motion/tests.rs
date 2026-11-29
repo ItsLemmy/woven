@@ -24,6 +24,7 @@ fn step(key: usize, title: &str, running: bool) -> TraceStep {
         running,
         failed: false,
         opens: Opens::Nothing,
+        skill: None,
         under: "".into(),
         page: None,
         says: "".into(),

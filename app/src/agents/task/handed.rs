@@ -421,7 +421,8 @@ impl Agents {
     /// The Space of `agent`'s thread, where it's one the app hands a tab to at all.
     fn thread_space(&self, agent: &str) -> Option<u64> {
         // A ⌘T thread alone is handed a tab, and none while tasks are off.
-        let thread = (self.task(agent)).filter(|task| task.cli().is_some() && task.session.is_none());
+        let thread =
+            (self.task(agent)).filter(|task| task.cli().is_some() && task.session.is_none());
         let task = thread.filter(|_| self.threads())?;
         Some(match task.space {
             0 => task.home,

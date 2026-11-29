@@ -2206,6 +2206,10 @@ impl Browser for Engine {
         settings::show_row(section, browser::agents::tier::ACCESS.into(), cx);
     }
 
+    fn skill(&self, name: &'static str, cx: &mut App) {
+        settings::show_skill(name, cx);
+    }
+
     fn agents_settings(&self, cx: &mut App) {
         settings::show_agents(cx);
     }

@@ -11719,6 +11719,7 @@ mod tasks {
             running: false,
             failed: false,
             opens,
+            skill: None,
             under: "".into(),
             page: None,
             says: "".into(),

@@ -180,7 +180,8 @@ pub(crate) fn drawn(records: &[Record]) -> Drawn {
                 running: false,
                 failed,
                 opens: Opens::Nothing,
-                under: SharedString::default(),
+                skill: None,
+                under: "".into(),
                 page: on,
                 says: tools::Note::default(),
             };

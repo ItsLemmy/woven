@@ -1350,6 +1350,23 @@ pub fn show_row(section: Section, row: SharedString, cx: &mut App) {
     });
 }
 
+/// Shows Settings on the skill named `name`, open to its text, scrolled to it and flashed once: a
+/// thread's skill row (#4532).
+pub fn show_skill(name: &'static str, cx: &mut App) {
+    cx.defer(move |cx| {
+        show_now(cx);
+        let Some(window) = cx.try_global::<SettingsWindow>().map(|settings| settings.0) else {
+            return;
+        };
+        window
+            .update(cx, |settings, window, cx| {
+                settings.notes_opened.insert(name);
+                settings.show_found(Section::Access, name.into(), window, cx)
+            })
+            .ok();
+    });
+}
+
 /// Shows what changed in the core, such as a profile made, renamed or deleted, if it's open.
 pub fn refresh(cx: &mut App) {
     index_later(cx);
@@ -4548,7 +4565,10 @@ impl Settings {
                     cx.notify();
                 });
                 let logged = self.drawn_logged.clone();
-                browser::settings_rows::site_note_row(look, note, opened, self.a11y, logged, toggle)
+                let row = browser::settings_rows::site_note_row(
+                    look, note, opened, self.a11y, logged, toggle,
+                );
+                self.flashed(&name.into(), row)
             })
             .collect();
         vec![
