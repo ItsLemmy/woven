@@ -836,7 +836,7 @@ void Tab::Close() {
 void Tab::ReportClosed() {
   // Closed, never only unloaded: what it asked for goes with it.
   if (const std::optional<PagesToForget> forgetting = std::exchange(forgetting_, std::nullopt)) {
-    forgetting->Forget(profile());
+    forgetting->Forget(profile(), id_);
   }
   Window::OnTabClosing(id_);
   if (Host().tab_closed) {
