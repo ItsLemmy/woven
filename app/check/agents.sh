@@ -1347,7 +1347,14 @@ PY
     [ -n "$cached" ] && break
     sleep 0.1
   done
-  [ -n "$cached" ] || fail "the sign-in left open never had its page in the profile's cache"
+  if [ -z "$cached" ]; then
+    # What the cache holds instead, by counts alone, naming no address of the sign-in's.
+    cache="$marked/Default/Cache"
+    files=$(find "$cache" -type f 2> /dev/null | wc -l | tr -d ' ')
+    pages=$(grep -rlF 'claude.com/cai/oauth/authorize' "$cache" 2> /dev/null | wc -l | tr -d ' ')
+    hops=$(grep -rlF '/callback?' "$cache" 2> /dev/null | wc -l | tr -d ' ')
+    fail "the sign-in left open never had its page in the profile's cache, which holds $files files, $pages of a sign-in page and $hops of a hop to its callback"
+  fi
   quit
   kill "$tls" 2> /dev/null || true
   tls=
