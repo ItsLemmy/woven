@@ -565,4 +565,3 @@ fn the_colour_is_found_once_per_icon_when_it_arrives(cx: &mut TestAppContext) {
     }
     assert_eq!(MAIN_COLOURS_FOUND.get(), found);
 }
-
