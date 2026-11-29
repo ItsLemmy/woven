@@ -384,6 +384,7 @@ impl Turns {
             schema: None,
             thinking: self.caps.thinking != Thinking::None,
             max_out: self.max_out,
+            calls: true,
         }
     }
 

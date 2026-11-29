@@ -63,6 +63,17 @@ pub struct Launcher {
     handoff: Vec<u8>,
 }
 
+#[cfg(test)]
+impl Launcher {
+    /// `program` in the launcher's place, handed nothing.
+    pub(in crate::agents) fn for_test(program: PathBuf) -> Launcher {
+        Launcher {
+            program,
+            handoff: Vec::new(),
+        }
+    }
+}
+
 fn failed(sentence: &str) -> WallRefused {
     WallRefused::Failed(sentence.into())
 }

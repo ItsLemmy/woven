@@ -290,6 +290,15 @@ impl Wall {
         }
     }
 
+    /// As `for_test`, started through `launcher` in ilo's launcher's place.
+    #[cfg(test)]
+    pub(crate) fn for_test_launching(launcher: PathBuf) -> Wall {
+        Wall {
+            launcher: Some(launch::Launcher::for_test(launcher)),
+            ..Wall::for_test(None)
+        }
+    }
+
     /// As `for_test`, with its listener started, as put_up starts one.
     #[cfg(test)]
     pub(crate) fn for_test_listening(cli: crate::agents::runner::Cli) -> Wall {

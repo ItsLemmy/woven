@@ -516,6 +516,14 @@ impl Process {
     }
 }
 
+#[cfg(test)]
+impl Process {
+    /// Whether its end ends its walled start's group too.
+    pub(super) fn ends_group(&self) -> bool {
+        self.walled.is_some()
+    }
+}
+
 impl Drop for Process {
     /// Ends the CLI: its input closes, which ends it between turns, and it's killed, for a turn
     /// under way. A thread waits for it, so it leaves no zombie behind.

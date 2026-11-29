@@ -415,3 +415,36 @@ fn an_item_prints_its_kind_and_lengths_alone() {
         "{printed}"
     );
 }
+
+/// Summing up lists the tools, as a maker takes no conversation with calls in it without them,
+/// but lets none be called, and reads the conversation as it may be kept: a withheld result's
+/// words never reach the summary, which the kept file holds (#4538).
+#[test]
+fn a_summing_up_calls_no_tool_and_never_reads_a_withheld_result() {
+    let tool = Tool {
+        name: "read".into(),
+        description: "Reads a tab.".into(),
+        schema: json!({ "type": "object" }),
+    };
+    let mut turns = Turns::new(Caps::plain(1000), String::new(), vec![tool], None, 100);
+    let now = Instant::now();
+    let secret = "vault-secret ".repeat(260);
+    let (turn, _) = model(&turns.say(text("Read my vault"), false));
+    turns.delta(turn, call("a", "read"), now);
+    // Two messages steered in, which go with the result.
+    turns.say(text("Also the notes"), true);
+    turns.say(text("And the dates"), true);
+    turns.delta(turn, Delta::Ended(Stop::Calls), now);
+    turns.withhold("a");
+    let steps = turns.result("a", text(&secret), false);
+    let (_, request) = model(&steps);
+    assert_eq!(
+        request.items.last(),
+        Some(&Item::User(text(SUMMARIZE))),
+        "not a summing up"
+    );
+    assert!(!request.tools.is_empty());
+    assert!(!request.calls, "a tool may be called while summing up");
+    let read = format!("{:?}", request.items);
+    assert!(!read.contains("vault-secret"), "{read}");
+}

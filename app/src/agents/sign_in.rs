@@ -576,6 +576,13 @@ fn login_start() -> Value {
     })
 }
 
+/// The longest Codex's sign-out may take to answer before its server is ended.
+const SIGN_OUT_MOST: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_secs(2)
+} else {
+    std::time::Duration::from_secs(30)
+};
+
 /// Codex's `account/logout`, on an app-server of its own, which ends once it answers.
 fn codex_sign_out(program: &Path, path: Option<&str>) -> Result<(), Option<String>> {
     let mut child = app_server(program, path).map_err(|_| None)?;
