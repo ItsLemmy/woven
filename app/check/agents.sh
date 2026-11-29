@@ -1061,12 +1061,20 @@ int main(int argc, char **argv) {
   int c;
   while ((c = getchar()) != EOF && c != '\n') {}
   /* Its conversation, where Claude Code files a kept one: its home's projects, in a folder named
-     for the run's folder, each character but a letter or a digit a dash. */
+     for the run's folder, each character but an ASCII letter or digit a dash for each of its
+     UTF-16 units, as JavaScript counts them: one for é, two for a character past the BMP. */
   char cwd[1024], name[1024], conversation[3072];
   if (getcwd(cwd, sizeof cwd)) {
     size_t n = 0;
-    for (const char *at = cwd; *at && n < sizeof name - 1; at++)
-      name[n++] = isalnum((unsigned char)*at) ? *at : '-';
+    for (const char *at = cwd; *at && n < sizeof name - 2; at++) {
+      unsigned char byte = (unsigned char)*at;
+      if (byte < 0x80 && isalnum(byte)) name[n++] = *at;
+      else if ((byte & 0xC0) == 0x80) continue;
+      else {
+        name[n++] = '-';
+        if ((byte & 0xF8) == 0xF0) name[n++] = '-';
+      }
+    }
     name[n] = 0;
     snprintf(conversation, sizeof conversation, "%s/projects", CLAUDE_HOME);
     mkdir(conversation, 0700);
