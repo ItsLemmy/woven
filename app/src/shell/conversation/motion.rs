@@ -334,7 +334,7 @@ impl Motion {
                     let runs = whole(lengths.len(), after);
                     self.written.insert(index, Written { lengths, runs });
                 }
-                (_, Line::You(text)) => match &mut self.landing {
+                (_, Line::You(text, _)) => match &mut self.landing {
                     Some(landing) if landing.line.is_none() && landing.text == *text => {
                         landing.line = Some((index, now));
                     }

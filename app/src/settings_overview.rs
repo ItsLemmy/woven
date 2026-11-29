@@ -1,4 +1,4 @@
-//! Settings › Overview (spec-settings.md › S1): the default browser's notice while the product
+//! Settings › Overview (docs/ux-spec.md › Settings): the default browser's notice while the product
 //! isn't the default, which stays until it is; Loose ends, what setup left that the app already
 //! knows is undone, each put away for good by its ✕; and a tile for six pages, each saying what is
 //! true of that page's settings and opening it. Overview reads what the app holds: nothing of an
