@@ -1032,11 +1032,11 @@ impl Shell {
         }
     }
 
-    /// Runs `command` while a task has the page area, and says whether that's all. ⌘↩ and ⌘. are
-    /// the strip's, as in an agent's Space, and Escape with the UI's keyboard and ⌘W step back.
-    /// The page's own commands act on the task's page in place, the window's leave the area as it
-    /// is, and the rest act on the user's Space, so they leave the area first: the core shows
-    /// the user's Space again before a tab opens in it. Quit, once its quit is decided, and
+    /// Runs `command` while a task has the page area, and says whether that's all. ⌘. is the
+    /// strip's, as in an agent's Space, and Escape with the UI's keyboard and ⌘W step back. The
+    /// page's own commands act on the task's page in place, the window's leave the area as it is,
+    /// and the rest act on the user's Space, so they leave the area first: the core shows the
+    /// user's Space again before a tab opens in it. Quit, once its quit is decided, and
     /// Close Window keep the conversation, which only the window's going takes, and a page that
     /// refuses brings the view back whole (`about_to_close`).
     pub(super) fn run_in_task_area(
@@ -1050,7 +1050,6 @@ impl Shell {
         }
         let live = self.task_page_live();
         match command {
-            Command::BackToPinnedUrl if self.agent_bar().is_some() => self.agent_bar_primary(cx),
             // Esc steps back, from a page watched too, whose page has the keyboard (the menu's
             // Stop comes from elsewhere).
             Command::Stop if matches!(from, "ui" | "page") => self.task_step_back(cx),

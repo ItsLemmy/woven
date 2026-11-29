@@ -21,6 +21,22 @@ fn main() {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
 
     println!("cargo::rustc-check-cfg=cfg(engine_header_mismatch)");
+    // The field wait's callback (#4462) is in the build line's header before dev/rework's, so the
+    // browser sets it only where its header has it, and dev/rework builds without it.
+    println!("cargo::rustc-check-cfg=cfg(header_page_in_field)");
+    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("tab_page_in_field")) {
+        println!("cargo:rustc-cfg=header_page_in_field");
+    }
+    // So is the held page's (#4520), which ends a hand-off once its page moves on.
+    println!("cargo::rustc-check-cfg=cfg(header_held_page)");
+    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("bc_held_page")) {
+        println!("cargo:rustc-cfg=header_held_page");
+    }
+    // And the file chosen in a held page's (#4520), which ends an upload's hand-off.
+    println!("cargo::rustc-check-cfg=cfg(header_held_files)");
+    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("held_files_chosen")) {
+        println!("cargo:rustc-cfg=header_held_files");
+    }
     // A private window's thread's Space (#4465) is in the build line's header before dev/rework's,
     // so the adapter asks for it only where its header has it, and dev/rework starts no such thread.
     println!("cargo::rustc-check-cfg=cfg(header_space_private)");

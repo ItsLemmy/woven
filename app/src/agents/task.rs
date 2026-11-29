@@ -170,9 +170,6 @@ pub struct Conversation {
     pub tabs: Vec<(u64, SharedString)>,
     /// The tab the agent is on while it works, whose picture has the Signal ring.
     pub on: Option<u64>,
-    /// Those of its pages the user took over, with nothing of the agent's waiting on them: each
-    /// theirs on its own row in the panel, whatever the live line is about.
-    pub held: Vec<u64>,
     /// Whether it works or waits on the user, which ⌘. stops.
     pub stoppable: bool,
     /// What the live line over the reply field says of it, read where its card's word is, so the
@@ -220,10 +217,10 @@ pub struct Conversation {
 }
 
 /// Where a task under way is, as the live line over its reply field says it: working only while
-/// nothing of it waits on the user and the user doesn't have its page.
+/// nothing of it waits on the user.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Live {
-    /// It works: the step under way, else `{assistant} is working`, with Take Over on its page.
+    /// It works: the step under way, else `{assistant} is working`.
     #[default]
     Working,
     /// A step ilo refused waits on the user (its card says Needs you).
@@ -231,42 +228,19 @@ pub enum Live {
     /// The agent handed the user a step on its page, or asks for the page back, and its call
     /// waits (its card says Needs you).
     Handed,
-    /// The user took its page `tab` over, and the agent has no step under way on another: `site`
-    /// names it while the task has more than one page, as ilo's line of a handed page does.
-    Yours {
-        tab: u64,
-        site: Option<SharedString>,
-    },
-    /// The user took its page `tab` over at a step ilo refused there, which is theirs now (its
-    /// card says Needs you): the line says it as `Yours` does (#4410).
-    Paused {
-        tab: u64,
-        site: Option<SharedString>,
-    },
     /// Its own question waits on the user, which the question's line says with its answers.
     Asked,
 }
 
 impl Live {
     /// Whether the thread waits on the user, as its knot says, exactly where its card does: a step
-    /// handed to them, a refused step they took over, or its question. A refusal alone doesn't,
-    /// nor does a page they took over with nothing refused there (#4410).
+    /// handed to them, or its question. A refusal alone doesn't (#4410).
     pub fn waits(&self) -> bool {
         match self {
-            Self::Working | Self::Refused | Self::Yours { .. } => false,
-            Self::Handed | Self::Paused { .. } | Self::Asked => true,
+            Self::Working | Self::Refused => false,
+            Self::Handed | Self::Asked => true,
         }
     }
-}
-
-/// What the live line says of `tab`, a page of `tabs` the user holds: `site` names it while the
-/// task has more than one page.
-pub fn yours(tab: u64, tabs: &[(u64, SharedString)]) -> Live {
-    let site = (tabs.len() > 1)
-        .then(|| tabs.iter().find(|(each, _)| *each == tab))
-        .flatten()
-        .map(|(_, site)| tier::plain(site).into());
-    Live::Yours { tab, site }
 }
 
 /// A line of a task's conversation.
@@ -547,6 +521,9 @@ pub struct Traced {
     /// The site whose notes its call's answer carried (#4122), by its note's name. From the
     /// answer's own field, which only the app sets, never from the answer's text.
     pub notes: Option<&'static str>,
+    /// Whether its call waits for the user's keyboard to leave a field of its page (#4462), which
+    /// its line says (FW1) until it runs.
+    pub typing: bool,
 }
 
 impl Traced {
@@ -951,6 +928,21 @@ pub enum Wait {
     /// A step its access refused, of what kind, and the lowest level that would allow it: None
     /// where no level does (Off limits, Never).
     Refused(tier::Why, Option<Tier>),
+    /// A step its access refused, of a kind the user does on the page, which it handed them
+    /// (N1f–N1i, #4410).
+    Paused(tier::Pause),
+}
+
+/// The refused step `task`'s hand-off `question` waits on: the last refusal on its page the user
+/// hasn't settled, where it's of a kind they do on the page (#4410). A refusal alone waits on
+/// nothing; the thread handing its page over is what makes it the user's step.
+fn paused(task: &Task, question: &super::Question) -> Option<tier::Pause> {
+    if question.back || question.step != super::Step::HandOff {
+        return None;
+    }
+    (task.stops.iter())
+        .rfind(|stop| !stop.settled && stop.tab == question.tab)
+        .and_then(tier::Pause::of)
 }
 
 /// A task's state in one word. Its card, the list of tasks, the Archive's rows and the strip under
@@ -1083,8 +1075,6 @@ pub enum TaskAction {
     /// A failed card's Sign in to …, and its Cancel while that runs: the assistant's row's own.
     SignIn,
     CancelSignIn,
-    /// An ilo line's Take over: the tab is the user's.
-    TakeOver(u64),
     /// A Stopped line's step up: only the user's press sets a task's access.
     SetTier(Tier),
     /// The level the user picked in the level's menu, which they opened: nothing moved under the
@@ -1103,8 +1093,6 @@ pub enum TaskAction {
     SendQueued(usize),
     /// The queued row's Remove, or its Edit, which puts it back in the composer first.
     RemoveQueued(usize),
-    /// An ilo line's Hand back: the tab goes back to the agent.
-    HandBack(u64),
     /// The stopped line's Hand Back, on an outside agent's task: its pages are its client's
     /// again. Only the user's press does it.
     PagesBack,
@@ -1635,14 +1623,7 @@ impl Agents {
             TaskAction::SetTier(tier) | TaskAction::PickTier(tier) => {
                 self.set_tier(agent, tier, cx)
             }
-            TaskAction::TakeOver(tab) => {
-                if let Some(task) = self.task_mut(agent) {
-                    task.helpers.settle(Some(tab));
-                }
-                self.take_over_stopped(agent, tab, cx)
-            }
-            // A step's line: the tab goes back to the agent, or stays the user's for now.
-            TaskAction::HandBack(tab) => self.hand_back(tab, cx),
+            // A step's line: the tab stays the user's for now.
             TaskAction::PagesBack => self.pages_back(agent, cx),
             TaskAction::NotNow(key) => self.not_now(agent, key, cx),
             TaskAction::RevokeFolder => self.revoke_folder(agent, cx),
@@ -1683,23 +1664,10 @@ impl Agents {
             .flatten();
         // The card's Needs you reads the same question and refusals, so the line can't say
         // working while the card says the task waits on the user.
-        // A page the user took over is theirs on the line unless the agent works on another.
-        let taken = (tabs.iter())
-            .find(|(tab, _)| self.held.contains_key(tab))
-            .filter(|(tab, _)| on.is_none_or(|on| on == *tab));
-        // The page the card waits on as the user's step (`paused_page`) is theirs here too.
-        let paused = matches!(card.wait, Wait::Step(super::Step::Paused(_)))
-            .then(|| self.paused_page(task, &card.pages))
-            .flatten();
         let live = match (&task.state, &card.question) {
             (State::Asking { .. }, None) => Live::Asked,
             (_, Some(_)) => Live::Handed,
-            _ if let Some((tab, _)) = paused => match yours(tab, &tabs) {
-                Live::Yours { tab, site } => Live::Paused { tab, site },
-                live => live,
-            },
             _ if task.stops.iter().any(|stop| !stop.settled) => Live::Refused,
-            _ if let Some((tab, _)) = taken => yours(*tab, &tabs),
             _ => Live::Working,
         };
         let working = task.state == State::Working;
@@ -1798,10 +1766,6 @@ impl Agents {
         .join(" · ");
         let mut finished = finished(&task.messages, &lines);
         finished.splice(0..0, kept_finished);
-        let held = (tabs.iter())
-            .map(|(tab, _)| *tab)
-            .filter(|tab| self.taken_over(*tab))
-            .collect();
         Some(Conversation {
             agent: task.agent.clone().into(),
             name: task.name.clone(),
@@ -1813,7 +1777,6 @@ impl Agents {
             lines,
             tabs,
             on,
-            held,
             stoppable: matches!(task.state, State::Working | State::Asking { .. }),
             live,
             open: open_label(&self.open_tabs(task, cx)),
@@ -2003,35 +1966,19 @@ impl Agents {
         }
     }
 
-    /// The page of `task`'s, of its `pages`, the user took over at a step ilo refused there, with
-    /// that step, while it's theirs (held::Life::Paused): what its card waits on and its
-    /// conversation's live line says, so the two never disagree (#4410).
-    pub(super) fn paused_page(&self, task: &Task, pages: &[u64]) -> Option<(u64, tier::Pause)> {
-        let whose = (task.session.as_ref()).map_or(task.agent.as_str(), |its| &its.agent);
-        (self.held.iter())
-            .filter(|(tab, held)| held.agent == whose && pages.contains(tab))
-            .filter_map(|(&tab, held)| match (held.life(), held.step) {
-                (super::held::Life::Paused, super::Step::Paused(pause)) => Some((tab, pause)),
-                _ => None,
-            })
-            .min_by_key(|(tab, _)| *tab)
-    }
-
     pub fn card(&self, task: &Task, cx: &App) -> Card {
         let question = self.task_question(task);
         let asks = self.ask_shown(task);
         let refused = task.stops.iter().rfind(|stop| !stop.settled);
-        let pages = self.pages(task, cx);
-        let paused = (task.state == State::Working)
-            .then(|| self.paused_page(task, &pages))
-            .flatten();
-        // Read from the same facts as the status, in the same order: a step handed over first,
-        // then one ilo refused that the user took over.
+        // Read from the same facts as the status, in the same order: a step handed over first, as
+        // the refused step it is where it's one (#4410).
         let wait = match (&task.state, &question, refused) {
-            (State::Working | State::Asking { .. }, Some(question), _) => Wait::Step(question.step),
-            (State::Working, None, _) if let Some((_, pause)) = paused => {
-                Wait::Step(super::Step::Paused(pause))
+            (State::Working | State::Asking { .. }, Some(question), _)
+                if let Some(pause) = paused(task, question) =>
+            {
+                Wait::Paused(pause)
             }
+            (State::Working | State::Asking { .. }, Some(question), _) => Wait::Step(question.step),
             (State::Working, None, Some(stop)) => {
                 Wait::Refused(stop.why, stop.tier.lifting(stop.why))
             }
@@ -2042,9 +1989,6 @@ impl Agents {
             (State::Working | State::Asking { .. }, Some(question)) => {
                 (needs_you(question), Dot::Waiting)
             }
-            // The refused step is the user's now they took its page over: the thread waits on
-            // them until they hand it back or it's done (#4410).
-            (State::Working, None) if paused.is_some() => (NEEDS_YOU.into(), Dot::Waiting),
             // A refusal the user hasn't settled says where it stopped, as its line says why. The
             // agent was told and goes on, so nothing waits on the user: no amber (#4410).
             (State::Working, None) if let Some(stop) = refused => {
@@ -2077,6 +2021,7 @@ impl Agents {
             (State::Failed { why, .. }, _) => (why.clone(), Dot::Ended),
         };
         let open = self.open_tabs(task, cx);
+        let pages = self.pages(task, cx);
         // A task a run before left, its card as it was: the line and picture read back of it.
         let back = self.tasks.came_back.get(&task.agent);
         let back_line: Option<SharedString> =
@@ -3265,6 +3210,7 @@ impl Agents {
                     picture: None,
                     close: None,
                     notes: None,
+                    typing: false,
                 });
             }
             Out::Swept(_) | Out::Kept(_) => {}
@@ -3453,18 +3399,30 @@ impl Agents {
         if text.is_empty() && pictures.is_empty() {
             return;
         }
-        // A reply answers the ask waiting, as a button would, in words: its images wait for the
-        // next message, as do those of one that doesn't go on.
-        let asked = self.task(agent).is_some_and(|task| task.asking.is_some());
-        if asked || !self.goes_on(agent) {
+        // A reply answers the ask waiting, as a button would, in words, and only that: a step
+        // handed to the user behind it waits its turn, and the reply's images wait for the next
+        // message.
+        if self.task(agent).is_some_and(|task| task.asking.is_some()) {
             if let Some(task) = self.task_mut(agent) {
                 task.pictures = pictures;
             }
-            return match (asked, text.is_empty()) {
-                (true, false) => self.answer_ask(agent, text, cx),
-                // One a run before left comes back in its own profile, or not at all (#4105).
-                _ => cx.notify(),
+            return match text.is_empty() {
+                false => self.answer_ask(agent, text, cx),
+                true => cx.notify(),
             };
+        }
+        // Any other reply ends each step the thread handed them, as its page moving past it does
+        // (#4462).
+        for tab in self.held_from(agent) {
+            self.let_go(tab, super::held::Event::HandBack, cx);
+        }
+        // One a run before left comes back in its own profile, or not at all (#4105), its images
+        // waiting for the next message.
+        if !self.goes_on(agent) {
+            if let Some(task) = self.task_mut(agent) {
+                task.pictures = pictures;
+            }
+            return cx.notify();
         }
         // Mid-turn, a message of the user's waits for the turn to end, or goes into it (Q3).
         if self.task(agent).is_some_and(Task::mid_turn) {
@@ -4141,6 +4099,7 @@ impl Agents {
             picture: None,
             close: None,
             notes: None,
+            typing: false,
         });
         // Its first step: it's under way, and what it wrote before it was said along the way.
         task.waiting = None;
@@ -4223,6 +4182,18 @@ impl Agents {
         cx.notify();
     }
 
+    /// Marks the step of `agent`'s call `call` as held while the user types in its page, or as
+    /// going on (#4462).
+    pub(super) fn mark_typing(&mut self, agent: &str, call: u64, typing: bool) {
+        let Some(task) = (self.tracer(agent, call)).and_then(|key| self.task_mut(&key)) else {
+            return;
+        };
+        let step = (task.trace.iter_mut()).rfind(|step| step.call == call && step.ended.is_none());
+        if let Some(step) = step {
+            step.typing = typing;
+        }
+    }
+
     /// The card whose trace `agent`'s `call` goes in: its task's, or the session it came in.
     fn tracer(&self, agent: &str, call: u64) -> Option<String> {
         let task = self.task(agent).or_else(|| self.session_of(agent, call))?;
@@ -4261,19 +4232,6 @@ impl Agents {
                     session.agent == agent && session.connection == connection
                 })
         })
-    }
-
-    /// The step a take over of `tab` from `agent` makes the user's (#4410): the last refusal there
-    /// the user hasn't settled, of the task under way whose page it is, by that refusal's own kind
-    /// alone. None where it's of a kind that isn't a step the user does on the page.
-    pub(super) fn refused_step(&self, agent: &str, tab: u64, cx: &App) -> Option<tier::Pause> {
-        let task = (self.tasks.tasks.iter()).find(|task| {
-            let whose = (task.session.as_ref()).map_or(task.agent.as_str(), |its| &its.agent);
-            task.state == State::Working && whose == agent && self.pages(task, cx).contains(&tab)
-        })?;
-        (task.stops.iter())
-            .rfind(|stop| !stop.settled && stop.tab == tab)
-            .and_then(tier::Pause::of)
     }
 
     /// The task under way of `agent`'s whose session holds the page `tab`, among that client's
@@ -5693,9 +5651,7 @@ fn last_finished(task: &Task) -> Option<SharedString> {
 
 /// What a card's status leads with when a confirmation or a handoff waits on the user.
 pub const NEEDS_YOU: &str = "Needs you";
-/// A page the user took over, on the bar over it and its row at the sidebar's foot, and one whose
-/// task waits at a refused step, broke off, or went on without it.
-pub const DRIVING: &str = "You're driving";
+/// A page whose task waits at a refused step, broke off, or went on without it.
 pub const PAUSED: &str = "Paused";
 /// A card's status while a refusal of its task's access is unsettled, before what it stopped.
 pub const STOPPED_AT: &str = "Stopped at";
@@ -5846,9 +5802,11 @@ fn waits(step: &Traced) -> bool {
 }
 
 /// Whether a step is waiting on the user now, which isn't work under way: a wait's own step till
-/// it's answered, and any step on a page the user holds, as a load that met a sign-in is.
+/// it's answered, one held while they type in its page, and any step on a page the user holds, as
+/// a load that met a sign-in is.
 fn waiting<T>(step: &Traced, held: &HashMap<u64, T>) -> bool {
-    step.ended.is_none() && (waits(step) || step.did.tab.is_some_and(|tab| held.contains_key(&tab)))
+    step.ended.is_none()
+        && (waits(step) || step.typing || step.did.tab.is_some_and(|tab| held.contains_key(&tab)))
 }
 
 /// Stills each step of `lines` that is `waiting`, by its place in the task's trace: a line of
@@ -6474,6 +6432,8 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
             tools::failed_account(&step.did, &description),
             String::new(),
         ),
+        // Held while the user types in its page, it says so and no site (FW1).
+        (_, None, None) if step.typing => (tools::TYPING.to_string(), String::new()),
         _ => (tools::step_title(&step.did, tense(step)), description),
     };
     TraceStep {
@@ -6839,7 +6799,7 @@ fn names_a_state(name: &str) -> bool {
     let given = reads(name);
     let levels = Tier::ALL.into_iter().map(Tier::label);
     let states = Word::ALL.into_iter().map(Word::after_name);
-    (levels.chain(states).chain([DRIVING, PAUSED])).any(|own| given == reads(own))
+    (levels.chain(states).chain([PAUSED])).any(|own| given == reads(own))
 }
 
 /// The files of the tasks a run before left, but for the places walled tasks left, which are swept

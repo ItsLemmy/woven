@@ -11,13 +11,10 @@ use std::ops::BitOr;
 pub(super) enum Life {
     /// Nobody holds it.
     Free,
-    /// The user holds it, and no call of the agent's waits on it. They took it over, the page
-    /// asked for their passkey, or the agent's wait was answered.
+    /// The user holds it, and no call of the agent's waits on it: the page asked for their
+    /// passkey, or the agent's wait was answered.
     Held,
-    /// The user took it over at a step ilo refused there, and no call of the agent's waits on
-    /// it: the step is theirs until they hand it back or its page moves on, as a hand-off's is.
-    Paused,
-    /// The agent handed it to the user, and its hand_off call waits for Hand Back or
+    /// The agent handed it to the user, and its hand_off call waits for the step to end or
     /// HANDOFF_WAIT.
     HandedOff,
     /// The user holds it, and the agent's ask_for_tab call waits for Hand Back or Keep.
@@ -35,19 +32,17 @@ impl Life {
 pub(super) enum Event {
     /// The agent handed its tab to the user (hand_off), and the core holds it.
     HandOff,
-    /// The user took the tab over, by a press in its page or by taking all of the agent's tabs.
-    TakeOver,
     /// The page asked for the user's passkey, and the core holds the tab for it.
     Passkey,
     /// An agent asked for the tab back (ask_for_tab). `holder` is whether it's the agent the tab
     /// is held from.
     Ask { holder: bool },
-    /// The user handed the tab back.
+    /// The user handed the tab back: they replied in its thread's conversation (#4462), or an
+    /// upload's file was chosen.
     HandBack,
     /// The tab committed a page with no password field, one-time-code field or CAPTCHA, as the
-    /// core read it (`Agents::held_page`): the step the agent handed off, or the refused one the
-    /// user took over, is done. The browser decides it, never the agent, and it ends those alone,
-    /// as Hand Back would.
+    /// core read it (`Agents::held_page`): the step the agent handed off is done. The browser
+    /// decides it, never the agent, and it ends a hand-off alone, as Hand Back would.
     MovedOn,
     /// The user answered an agent's ask with Keep.
     Keep,
@@ -79,7 +74,7 @@ impl Event {
             Event::Moved => "moved",
             // The agent's own entry says these, once for all its tabs: stopped, or disconnected.
             Event::Stop { .. } | Event::Gone { .. } => "",
-            Event::HandOff | Event::TakeOver | Event::Passkey | Event::Ask { .. } => "",
+            Event::HandOff | Event::Passkey | Event::Ask { .. } => "",
         }
     }
 }
@@ -110,9 +105,6 @@ impl Actions {
     pub(super) const NONE: Self = Self(0);
     /// Starts the timer that answers the handoff once HANDOFF_WAIT passes.
     pub(super) const TIMER: Self = Self(1);
-    /// Asks the core to take the tab back (bc_tab_take_back): it holds the tab and ends the
-    /// agent's session there, which stops what the agent was doing in it.
-    pub(super) const TAKE_BACK: Self = Self(1 << 1);
     /// Tells the core the tab isn't held any more (bc_tab_hand_back).
     pub(super) const HAND_BACK: Self = Self(1 << 2);
     /// Answers the call that waited on the tab, with the event's way.
@@ -151,20 +143,17 @@ pub(super) fn step(life: Life, event: Event) -> (Life, Actions) {
     let answer = if life.waits() { A::ANSWER } else { A::NONE };
     match (life, event) {
         (Free, HandOff) => (HandedOff, A::TIMER | A::CARD),
-        (Free, TakeOver) => (Held, A::TAKE_BACK),
         (Free, Passkey) => (Held, A::NONE),
         // Held already: the core refuses a second hold, and the first stays as it is.
-        (_, HandOff | TakeOver | Passkey) => (life, A::NONE),
+        (_, HandOff | Passkey) => (life, A::NONE),
         (Free, Ask { .. }) | (_, Ask { holder: false }) => (life, A::NOT_HELD),
-        (Held | Paused, Ask { holder: true }) => (Asked, A::CARD),
+        (Held, Ask { holder: true }) => (Asked, A::CARD),
         (HandedOff | Asked, Ask { holder: true }) => (life, A::WAITING),
         // The core may hold what the app doesn't, and Hand Back lets go of it there too.
         (Free, HandBack) => (Free, A::HAND_BACK),
         (_, HandBack) => (Free, A::HAND_BACK | answer | A::NOTE | A::CARD),
         // Only the agent's own hand-off ends by itself: what the user took or kept stays theirs.
         (HandedOff, MovedOn) => (Free, A::HAND_BACK | A::ANSWER | A::NOTE | A::CARD),
-        // The refused step the user took over is done, so the thread's card is at work again.
-        (Paused, MovedOn) => (Free, A::HAND_BACK | A::NOTE | A::CARD),
         (_, MovedOn) => (life, A::NONE),
         (Asked, Keep) => (Held, A::ANSWER | A::NOTE | A::CARD),
         (HandedOff, Timer | NotNow) => (Held, A::ANSWER | A::NOTE | A::CARD),

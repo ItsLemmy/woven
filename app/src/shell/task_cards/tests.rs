@@ -277,9 +277,7 @@ fn a_card_says_the_agents_words_only_as_its_title(cx: &mut TestAppContext) {
 /// A waiting line's second line is picked by its kind of wait, in the product's words, its reason
 /// first so a long host cuts and never the reason, in at most 30 characters before the site. The
 /// page's button and field words, which the card's status and question carry, never reach it, nor
-/// do the agent's, whatever the wait (words table, N1, N1a–N1k). A step ilo refused waits only
-/// once the user takes it over, as theirs, by the refusal's kind: paying only for a card's form
-/// (#4410).
+/// do the agent's, whatever the wait (words table, N1, N1a–N1k).
 #[test]
 fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
     let (order, field, reason) = ("Place order", "Résumé", "Sign in, please");
@@ -301,7 +299,6 @@ fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
         line.to_string()
     };
     let refused = |why: Why, level: Option<Tier>| Wait::Refused(why, level);
-    let users = |pause: Pause| Wait::Step(Step::Paused(pause));
     let cases = [
         (Wait::Asked, "Asked a question"),
         (Wait::Step(Step::SignIn), "Sign in · maat.pt"),
@@ -315,11 +312,14 @@ fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
         ),
         (Wait::Step(Step::HandOff), "Your step · maat.pt"),
         (Wait::Step(Step::Back), "Needs you · maat.pt"),
-        (users(Pause::Order), "Paused before an order"),
-        (users(Pause::Paying), "Paused before paying"),
-        (users(Pause::Message), "Paused before sending"),
-        (users(Pause::Download), "Paused before downloading"),
-        (users(Pause::Discard), "Paused before discarding text"),
+        (Wait::Paused(Pause::Order), "Paused before an order"),
+        (Wait::Paused(Pause::Paying), "Paused before paying"),
+        (Wait::Paused(Pause::Message), "Paused before sending"),
+        (Wait::Paused(Pause::Download), "Paused before downloading"),
+        (
+            Wait::Paused(Pause::Discard),
+            "Paused before discarding text",
+        ),
         (refused(Why::SignIn, Some(Tier::Work)), "Sign in · maat.pt"),
         (
             refused(Why::SignInSensitive, Some(Tier::Full)),
@@ -1318,13 +1318,13 @@ fn one_thing_in_the_sidebar_is_shown_at_a_time(cx: &mut TestAppContext) {
 /// never the page's own button words where the browser paused, and nothing on it to press. A
 /// screen reader hears it as drawn, a thread's row. Its click stands on the page it waits on and
 /// does nothing else: the task is told nothing and an agent's page isn't given the keyboard. The
-/// line is the card the Agents make once the user takes over an order ilo refused (#4410).
+/// line is the card the Agents make once a thread hands the user an order ilo refused (#4410).
 #[gpui::test]
 fn a_waiting_lines_click_shows_its_page_and_nothing_else(cx: &mut TestAppContext) {
     use crate::tokens::shell::task_card::{LINE, NEEDS_LINE};
     let paused = Card {
         status: crate::agents::task::NEEDS_YOU.into(),
-        wait: Wait::Step(Step::Paused(Pause::Order)),
+        wait: Wait::Paused(Pause::Order),
         page_steps: vec![(1010, "Clicking “Place order”".into())],
         ..paged(1, Dot::Waiting, &[1010, 1011])
     };
@@ -1650,8 +1650,8 @@ fn a_card_that_turns_to_wait_leaves_the_hidden_sidebar_in(cx: &mut TestAppContex
 /// A page's word and its outline are one answer (`page_mark`), which the rail's tile and the card
 /// read. While its task works every page says Working and the outline alone marks the page it's
 /// in; Done only once the task is done; Paused where it waits or broke off; Stopped on every page
-/// of a task the user stopped; at a handoff the outline is on the page that needs the user; a page
-/// they took over says they drive it; a stopped or done task has no outline.
+/// of a task the user stopped; at a handoff the outline is on the page that needs the user; a
+/// stopped or done task has no outline.
 #[gpui::test]
 fn a_pages_word_and_outline_are_one_answer(cx: &mut TestAppContext) {
     let (shell, _, cx) = shell(cx);
@@ -1688,36 +1688,34 @@ fn a_pages_word_and_outline_are_one_answer(cx: &mut TestAppContext) {
         stopped.pages = vec![60];
         assert_eq!(marks(&stopped), [mark(PageWord::Stopped, false)]);
     });
-    // The page the task handed the user needs them there and has the outline; one they took over
-    // says they drive it; its others are Paused. Once it works again, the page it handed them is
-    // Paused, and the one they took is still theirs.
+    // The page the task handed the user needs them there and has the outline; its others are
+    // Paused. Once it works again, the page it handed them is Paused.
     shell.update(cx, |shell, cx| {
         let status = crate::agents::Status {
             agent: "task-2".into(),
             name: "Claude".into(),
             space: 102,
             doing: SharedString::default(),
-            held: vec![(40, "Sign in".into()), (41, SharedString::default())],
+            held: vec![(40, "Sign in".into())],
         };
         shell.set_agent_status(vec![status], cx);
     });
     shell.read_with(cx, |shell, _| {
         let marks = |card: &Card| [40, 41, 42].map(|tab| shell.page_mark(card, tab));
-        let driving = mark(PageWord::Driving, false);
         let mut waits = card(2, Dot::Waiting);
         waits.pages = vec![40, 41, 42];
         assert_eq!(
             marks(&waits),
-            [mark(PageWord::NeedsYou, true), driving, paused]
+            [mark(PageWord::NeedsYou, true), paused, paused]
         );
         let mut working_again = card(2, Dot::Working);
         working_again.pages = vec![40, 41, 42];
         working_again.page_steps = vec![(42, "Opening maat.pt".into())];
-        assert_eq!(marks(&working_again), [paused, driving, working_in]);
+        assert_eq!(marks(&working_again), [paused, working, working_in]);
         for dot in [Dot::Done, Dot::Ended] {
             let mut over = card(2, dot);
             over.pages = vec![40, 41, 42];
-            assert_eq!(shell.page_mark(&over, 41), driving);
+            assert_eq!(shell.page_mark(&over, 40), paused);
             assert!(
                 !marks(&over).iter().any(|mark| mark.outline),
                 "{dot:?} has an outline"
@@ -1729,11 +1727,10 @@ fn a_pages_word_and_outline_are_one_answer(cx: &mut TestAppContext) {
             PageWord::Working,
             PageWord::Done,
             PageWord::Paused,
-            PageWord::Stopped,
-            PageWord::Driving
+            PageWord::Stopped
         ]
         .map(PageWord::label),
-        ["Working", "", "Paused", "Stopped", "You're driving"]
+        ["Working", "", "Paused", "Stopped"]
     );
     assert_eq!(PageWord::NeedsYou.label(), Word::NeedsYou.after_name());
 }

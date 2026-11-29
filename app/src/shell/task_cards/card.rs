@@ -53,9 +53,9 @@ fn waiting(wait: Wait, site: &str) -> SharedString {
         Wait::Step(Step::Files { many: false }) => at_site("Choose a file", site),
         Wait::Step(Step::Files { many: true }) => at_site("Choose files", site),
         Wait::Step(Step::HandOff) => at_site("Your step", site),
-        // A refused step the user took over, by the refusal's kind: paying only where its form
-        // asks for a card (tier::Pause).
-        Wait::Step(Step::Paused(pause)) => match pause {
+        // A refused step the thread handed the user, by the refusal's kind: paying only where its
+        // form asks for a card (tier::Pause).
+        Wait::Paused(pause) => match pause {
             Pause::Order => "Paused before an order",
             Pause::Paying => "Paused before paying",
             Pause::Message => "Paused before sending",
