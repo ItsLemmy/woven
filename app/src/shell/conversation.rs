@@ -5371,6 +5371,22 @@ fn drawn_as(rows: &RowsDrawn, name: String) -> impl IntoElement {
     .size_full()
 }
 
+/// The column's inset each side and the lines' margin each side, `open` of the way from where
+/// they rest with no lane to where they rest beside it, in an area `wide`: each goes straight from
+/// one to the other, so the column's edges, and the words on them, move on the slide's curve. At
+/// either end they lay the column out as its room does at rest: the header and the reply field
+/// `COLUMN` at most and centred, the lines hanging `TRACE_HANG` out of it where there's room.
+fn slid_column(wide: f32, open: f32) -> (f32, f32) {
+    let rest = |open: f32| {
+        let room = wide - (RAIL_WIDTH + RAIL_EDGE) * open;
+        let inset = ((room - COLUMN) / 2.).max(INSET);
+        let lines = (COLUMN + 2. * TRACE_HANG).min(room - 2. * INSET);
+        (inset, (room - lines) / 2. - inset)
+    };
+    let ((inset, hang), (beside, hung)) = (rest(0.), rest(1.));
+    (inset + (beside - inset) * open, hang + (hung - hang) * open)
+}
+
 /// How open a rail sliding in (`opening`) or out since `since` is at `now`, and how opaque the
 /// conversation is, or None once it's there. The column moves as a large surface does, over
 /// `motion::LARGE` on its curve, so nothing in a conversation cuts sideways (#4527); under Reduce
@@ -5784,6 +5800,11 @@ impl Render for TalkView {
             now,
             still,
         );
+        // While the lane slides, the column's edges go from where they rest to where they'll rest
+        // on the slide's curve: left to its room alone, its left edge would arrive once the column
+        // met its inset, halfway, and stand there while the column narrowed (#4527).
+        let slid =
+            (sliding && !standing && !across).then(|| slid_column(f32::from(wide), rail_open));
         let middle = shut(
             div()
                 .flex_1()
@@ -5792,6 +5813,7 @@ impl Render for TalkView {
                 .flex()
                 .justify_center()
                 .mb(px(REPLY_GAP))
+                .when_some(slid, |middle, (_, hang)| middle.mx(px(hang)))
                 // The lines' plates hang out of their text, which is BODY_X in.
                 .when(standing, |middle| {
                     middle
@@ -5815,7 +5837,10 @@ impl Render for TalkView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .when(!standing, |column| column.px(px(INSET)).pt(px(TOP)))
+            .when(!standing, |column| {
+                let inset = slid.map_or(INSET, |(inset, _)| inset);
+                column.px(px(inset)).pt(px(TOP))
+            })
             .pb(px(if standing { panel::FOOT } else { REPLY_BOTTOM }))
             .flex()
             .flex_col()

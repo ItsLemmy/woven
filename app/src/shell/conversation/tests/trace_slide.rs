@@ -23,11 +23,16 @@ fn middle(column: Bounds<Pixels>) -> f32 {
 /// Task-1's conversation, its pages `tabs`, shown in an area 1572 wide: the column's place with no
 /// lane, and the room left of the lane's middle.
 fn staged(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (View, f32, f32) {
+    staged_in(1572., shell, cx)
+}
+
+/// As `staged`, in an area `wide`.
+fn staged_in(wide: f32, shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (View, f32, f32) {
     let mut talk = conversation(1);
     talk.tabs = Vec::new();
     shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
-    let (area, shut, _) = stage_drawn(1572., shell, &view, cx);
+    let (area, shut, _) = stage_drawn(wide, shell, &view, cx);
     let room = f32::from(area.size.width) - RAIL_WIDTH - RAIL_EDGE;
     (view, middle(shut), f32::from(area.left()) + room / 2.)
 }
@@ -108,6 +113,74 @@ fn the_column_slides_between_its_two_places_with_no_cut(cx: &mut TestAppContext)
         assert!(
             (0.35..0.65).contains(&part),
             "halfway it was {part} there: {at:?}"
+        );
+    }
+}
+
+/// Where the column's left edge is, and the trace's head's words, on each display frame of the
+/// lane opening or closing, as `frames`.
+fn edges(
+    opening: bool,
+    shell: &Entity<Shell>,
+    view: &View,
+    cx: &mut VisualTestContext,
+) -> [Vec<f32>; 2] {
+    let count = (crate::motion::LARGE / FRAME).ceil() as usize + 2;
+    let mut edges = [Vec::new(), Vec::new()];
+    for frame in 0..=count {
+        let since = Instant::now() - Duration::from_secs_f32(FRAME * frame as f32);
+        view.update(cx, |view, _| view.rail_slide.set(Some((opening, since))));
+        redraw(shell, view, cx);
+        let column = (view.read_with(cx, |view, _| view.composer_drawn.get())).expect("no column");
+        let head = drawn(view, "trace-0-words", cx).unwrap_or_else(|| {
+            let names = view.read_with(cx, |view, _| {
+                view.rows_drawn.borrow().keys().cloned().collect::<Vec<_>>()
+            });
+            panic!("no head among {names:?}")
+        });
+        edges[0].push(f32::from(column.left()));
+        edges[1].push(f32::from(head.left()));
+    }
+    edges
+}
+
+/// Where the area is narrow enough that the column meets its inset before the lane is all in, its
+/// left edge, and the words on it, still go the whole way on the slide's curve: never all the way
+/// there by halfway and standing still for the rest while the column narrows.
+#[gpui::test]
+fn the_columns_left_edge_slides_the_whole_way_in_a_narrow_area(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let (view, _, _) = staged_in(1048., &shell, cx);
+    let mut ends = Vec::new();
+    for opening in [true, false] {
+        paged(opening, &shell, cx);
+        for at in edges(opening, &shell, &view, cx) {
+            ends.push((at[0], at[at.len() - 1]));
+            let (from, to) = (at[0], at[at.len() - 1]);
+            let travel = (to - from).abs();
+            assert!(travel > 40., "{at:?}");
+            for pair in at.windows(2) {
+                let step = (pair[1] - pair[0]) * (to - from).signum();
+                assert!(step >= -0.01, "it went back: {at:?}");
+                assert!(
+                    step <= 0.12 * travel,
+                    "a frame moved it {step} of {travel}: {at:?}"
+                );
+            }
+            let half = at[(crate::motion::LARGE / FRAME / 2.).round() as usize];
+            let part = (half - from) / (to - from);
+            assert!(
+                (0.35..0.65).contains(&part),
+                "halfway it was {part} there: {at:?}"
+            );
+        }
+    }
+    // Each starts where it rested: where the other way ended, at rest.
+    for (way, back) in ends[..2].iter().zip(&ends[2..]) {
+        assert!(
+            (way.0 - back.1).abs() < 0.5 && (way.1 - back.0).abs() < 0.5,
+            "{ends:?}"
         );
     }
 }
