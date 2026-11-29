@@ -6655,3 +6655,142 @@ fn a_helpers_row_lists_its_newest_steps_and_folds_once_it_ends(cx: &mut TestAppC
         .collect();
     assert!(places.is_sorted() && row(&lines) < places[0], "{lines:?}");
 }
+
+/// Where the keyboard is in a shown thread, for the browser's keys beside it (#4523): the
+/// composer, or the conversation itself, as after a press in its words.
+fn thread_focused(composer: bool, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let focus = view.read_with(cx, |view, cx| match composer {
+        true => view.reply.focus_handle(cx),
+        false => view.selection.focus_handle().clone(),
+    });
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+}
+
+/// ⌘T over a thread opens the command bar as over a web tab, with the keyboard in its composer
+/// or elsewhere in it, and leaves the thread shown: the bar's page opens as a new tab (#4523).
+#[gpui::test]
+fn cmd_t_opens_the_bar_over_a_thread_wherever_its_keyboard_is(cx: &mut TestAppContext) {
+    for composer in [true, false] {
+        let (shell, host, cx) = shown(&mut *cx);
+        thread_focused(composer, &shell, cx);
+        host.take();
+        host.bar_open.set(false);
+        cx.simulate_keystrokes("cmd-t");
+        cx.run_until_parked();
+        assert!(
+            host.bar_open.take(),
+            "⌘T opened no bar (composer {composer})"
+        );
+        let edits = host.bar_edits.borrow().last().cloned().flatten();
+        assert_eq!(
+            edits, None,
+            "the bar edits the thread in place of a new tab"
+        );
+        let agent = shell.read_with(&*cx, |shell, _| shell.talk_agent());
+        assert_eq!(agent.as_deref(), Some("task-1"), "the thread went");
+    }
+}
+
+/// ⌘L, ⌘W and ⇧⌘T reach the browser over a thread too, with the keyboard in its composer or
+/// elsewhere in it (#4523): ⌘L opens the bar for a new tab, as the conversation is no page, ⌘W
+/// leaves the thread (#4412) and ⇧⌘T reopens the tab closed last.
+#[gpui::test]
+fn the_browsers_keys_beside_cmd_t_work_over_a_thread(cx: &mut TestAppContext) {
+    for composer in [true, false] {
+        for key in ["cmd-l", "cmd-w", "shift-cmd-t"] {
+            let (shell, host, cx) = shown(&mut *cx);
+            thread_focused(composer, &shell, cx);
+            host.take();
+            host.bar_open.set(false);
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            let (told, bar) = (host.take(), host.bar_open.take());
+            let agent = shell.read_with(&*cx, |shell, _| shell.talk_agent());
+            let ran = match key {
+                "cmd-l" => bar && host.bar_edits.borrow().last() == Some(&None),
+                "cmd-w" => agent.is_none(),
+                _ => told.contains(&"reopen closed tab".to_string()),
+            };
+            assert!(
+                ran,
+                "{key}, composer {composer}: {told:?}, bar {bar}, thread {agent:?}"
+            );
+        }
+    }
+}
+
+/// An Ask from ⌘T over a thread shows the thread it starts in the old one's place, as over a web
+/// tab, and the old one goes on, its card still listed and nothing stopping it (#4523).
+#[gpui::test]
+fn an_ask_from_cmd_t_over_a_thread_shows_the_thread_it_starts(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    cx.simulate_keystrokes("cmd-t");
+    cx.run_until_parked();
+    assert!(host.bar_open.take(), "⌘T opened no bar");
+    let started = Card {
+        agent: "task-2".into(),
+        space: 4,
+        title: "Hotel in Porto".into(),
+        ..card()
+    };
+    host.space_agents
+        .borrow_mut()
+        .insert(4, started.agent.clone());
+    host.take();
+    // As the host does for the bar's ↩ in Ask, and as the Agents answer: the card, then its Space.
+    shell.update(cx, |shell, cx| {
+        shell.bar_starting();
+        shell.composed_started(Some("task-2".into()));
+        shell.set_task_cards(vec![card(), started.clone()], cx);
+    });
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| {
+        let space = |id, name: &str, agent: &str| {
+            (
+                id,
+                gpui::SharedString::from(name.to_string()),
+                None,
+                0,
+                "".into(),
+                agent.to_string().into(),
+                "".into(),
+            )
+        };
+        shell.set_spaces(
+            vec![
+                space(1, "Space 1", ""),
+                space(3, "Flight to Lisbon", "Claude"),
+                space(4, "Hotel in Porto", "Claude"),
+            ],
+            cx,
+        );
+        shell.set_tabs(4, Vec::new(), vec![40], Vec::new(), Folders::default(), cx);
+    });
+    cx.run_until_parked();
+    let agent = shell.read_with(cx, |shell, _| shell.talk_agent());
+    assert_eq!(
+        agent.as_deref(),
+        Some("task-2"),
+        "the started thread didn't show"
+    );
+    let listed = shell.read_with(cx, |shell, _| {
+        shell
+            .task_cards
+            .iter()
+            .map(|card| card.agent.clone())
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        listed.contains(&"task-1".into()),
+        "the old thread's card went"
+    );
+    let told = host.take();
+    assert!(
+        !told
+            .iter()
+            .any(|call| call == "task task-1 Stop" || call == "stop agent task-1"),
+        "the old thread was stopped: {told:?}"
+    );
+}
