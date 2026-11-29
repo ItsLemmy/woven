@@ -255,7 +255,9 @@ fn a_hand_off_at_a_code_or_a_password_is_the_plain_step(cx: &mut TestAppContext)
 }
 
 /// The user's reply to a ⌘T thread ends its wait on a refused step, as the page moving past it
-/// does: the card is at work again, its knot too, and the tab is the thread's (#4462).
+/// does: the card is at work again, its knot too, and the tab is the thread's (#4462). On unix
+/// alone, as the stand-in run is.
+#[cfg(unix)]
 #[gpui::test]
 fn a_reply_ends_a_wait_on_a_refused_step(cx: &mut TestAppContext) {
     let run = super::kept::Run::new("paying", cx);
