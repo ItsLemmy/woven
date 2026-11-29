@@ -469,8 +469,8 @@ use crate::tokens::shell::FAVICON_DRAWN;
 use crate::tokens::shell::LOADING_SIZE;
 use crate::tokens::shell::STATUS_DOT;
 use crate::tokens::shell::STATUS_LOADING;
-// A loading dot's breath, out and back, eased in and out (ours, #321).
-const BREATH: Duration = Duration::from_millis(1600);
+// A loading dot's breath, out and back, eased in and out, once a loop (motion.rs).
+const BREATH: Duration = crate::motion::LOOP_PERIOD;
 use crate::tokens::shell::TITLE_GAP;
 /// Where a row's title starts, in from its plate's left.
 const FOLDER_TITLE_X: f32 = FAVICON_X - PLATE_INSET + FAVICON_SIZE + TITLE_GAP;

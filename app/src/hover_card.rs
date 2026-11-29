@@ -68,14 +68,14 @@ const TEXT: f32 = TEXT_TOP + TITLE_LINE + BUTTON + BUTTON_INSET;
 
 /// Dia's motion (docs/ux-spec.md › Motion › Hover card in, out): the card grows from 0.92 of its
 /// size on a spring of 0.25 s and ζ 0.75 as it fades in, and springs back to 0.92 on 0.2 s and
-/// ζ 0.6 as it fades out, each fade over 100 ms on the same curve. Its window hides as the fade
-/// out ends, since nothing of it shows after.
+/// ζ 0.6 as it fades out, each fade over a small surface's `SMALL` (motion.rs) on the same curve.
+/// Its window hides as the fade out ends, since nothing of it shows after.
 const FROM: f32 = 0.92;
 const IN_RESPONSE: f32 = 0.25;
 const IN_DAMPING: f32 = 0.75;
 const OUT_RESPONSE: f32 = 0.2;
 const OUT_DAMPING: f32 = 0.6;
-pub const FADE: Duration = ms(motion::FADE);
+pub const FADE: Duration = ms(crate::motion::SMALL);
 
 /// How big the card is drawn, from FROM to its size, and how opaque.
 #[derive(Clone, Copy, Debug, PartialEq)]

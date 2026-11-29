@@ -46,6 +46,7 @@ use crate::agents::task::{
 use crate::agents::tier::Tier;
 use crate::command_bar::choices;
 use crate::model_menu::ModelPick;
+use crate::motion::LOOP_PERIOD;
 use crate::palette::{Ground, STATE_HOVERED, STATE_PRESSED, Tone};
 use crate::selectable::Selection;
 use crate::text_input::TextInput;
@@ -76,13 +77,13 @@ use crate::tokens::shell::conversation::{
     META_LINE, OPEN_BELOW, OPEN_TOP, PAGE_CHIP_BELOW, PAGE_CHIP_FAVICON, PAGE_CHIP_FILL,
     PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PARAGRAPH_GAP,
     PICTURE_EMPTY_GLYPH, PICTURE_HEIGHT, PICTURE_WIDTH, RADIUS, REPLY_BOTTOM, REPLY_FILL,
-    REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SHIMMER, SHIMMER_BAND, SHIMMER_PERIOD,
-    SITE_GAP, STEP_RING, STEP_RING_STROKE, STEPS_LIVE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE,
-    TITLE_LINE, TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH,
-    TRACE_GLYPH_ALPHA, TRACE_HANG, TRACE_HOVER, TRACE_INK, TRACE_LINE, TRACE_PICTURE_HEIGHT,
-    TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TURN_GAP, WORDS,
+    REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SHIMMER, SHIMMER_BAND, SITE_GAP,
+    STEP_RING, STEP_RING_STROKE, STEPS_LIVE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE, TITLE_LINE,
+    TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH, TRACE_GLYPH_ALPHA,
+    TRACE_HANG, TRACE_HOVER, TRACE_INK, TRACE_LINE, TRACE_PICTURE_HEIGHT, TRACE_PICTURE_RADIUS,
+    TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TURN_GAP, WORDS,
 };
-use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT, RAIL, RING_TURN};
+use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT, RAIL};
 use crate::tokens::shell::task::{
     LIGHT_TILE_FILL, LIGHT_TILE_LINE, LIGHT_TILE_LINE_ON, RAIL_BREAKPOINT, RAIL_EDGE, RAIL_FAVICON,
     RAIL_GAP, RAIL_HEAD, RAIL_HEAD_GAP, RAIL_HEAD_X, RAIL_TITLE, RAIL_TITLE_LINE, RAIL_WIDTH,
@@ -2039,8 +2040,7 @@ impl TalkView {
                 let turned = match (&shell, said) {
                     (Some(shell), Some(PageWord::Working)) => {
                         let shell = shell.clone();
-                        let turned = (shell.read(cx).breath)
-                            .turned(Duration::from_secs_f32(RING_TURN), look.now);
+                        let turned = (shell.read(cx).breath).turned(LOOP_PERIOD, look.now);
                         cx.defer(move |cx| shell.update(cx, |shell, cx| shell.breath.arm(cx)));
                         turned
                     }
@@ -2705,7 +2705,7 @@ impl TalkView {
         let Some(shell) = self.shell.upgrade() else {
             return 0.;
         };
-        let turned = (shell.read(cx).breath).turned(Duration::from_secs_f32(RING_TURN), look.now);
+        let turned = (shell.read(cx).breath).turned(LOOP_PERIOD, look.now);
         cx.defer(move |cx| shell.update(cx, |shell, cx| shell.breath.arm(cx)));
         turned
     }
@@ -4899,7 +4899,7 @@ impl Look {
 
     /// How far through its pass the shimmer is, or None under Reduce Motion.
     fn shimmer(&self, since: Instant) -> Option<f32> {
-        (!self.still).then(|| ((self.now - since).as_secs_f32() / SHIMMER_PERIOD).fract())
+        (!self.still).then(|| ((self.now - since).as_secs_f32() / crate::motion::LOOP).fract())
     }
 }
 

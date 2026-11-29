@@ -11,11 +11,31 @@
 //!
 //! What the fingers hold, such as a swipe, follows them all the same: that's the hand, not
 //! motion. What they let go settles through `start`.
+//!
+//! The family's timings are here too, from `[motion]` in the token file (#4413): a small floating
+//! surface comes and goes over `SMALL`, a large one moves over `LARGE` on `large`, and every mark
+//! at work loops once a `LOOP`. Under Reduce Motion each surface fades over its own length.
 
 use std::time::Duration;
 use std::time::Instant;
 
 use gpui::App;
+
+pub use crate::tokens::motion::{LARGE, LARGE_OPAQUE, LOOP, SMALL};
+
+/// How far a large surface has moved `seconds` into its `LARGE`, from 0 to 1, on its curve.
+pub fn large(seconds: f32) -> f32 {
+    let [x1, y1, x2, y2] = crate::tokens::motion::LARGE_EASE;
+    crate::shell::cubic_bezier(x1, y1, x2, y2, (seconds / LARGE).clamp(0., 1.))
+}
+
+/// How opaque a large surface is `seconds` after it started coming: opaque after `LARGE_OPAQUE`.
+pub fn large_opacity(seconds: f32) -> f32 {
+    (seconds / LARGE_OPAQUE).clamp(0., 1.)
+}
+
+/// One `LOOP`, the period of every mark at work.
+pub const LOOP_PERIOD: Duration = ms(LOOP);
 
 /// Long past the end of any motion here.
 const LONG_AGO: Duration = Duration::from_secs(10);
