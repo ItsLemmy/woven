@@ -34,8 +34,7 @@ class WhenClear : public content::BrowsingDataRemover::Observer {
  public:
   WhenClear(content::BrowsingDataRemover* remover, bc_id tab)
       : tab_(tab),
-        held_(std::make_unique<ScopedKeepAlive>(KeepAliveOrigin::APP_CONTROLLER,
-                                                KeepAliveRestartOption::DISABLED)) {
+        held_(KeepAliveOrigin::APP_CONTROLLER, KeepAliveRestartOption::DISABLED) {
     observation_.Observe(remover);
     limit_.Start(FROM_HERE, kClearLimit,
                  base::BindOnce(&WhenClear::RanOut, base::Unretained(this)));
@@ -47,13 +46,16 @@ class WhenClear : public content::BrowsingDataRemover::Observer {
   }
 
  private:
+  // Goes with its observing, and the keep-alive, so a remover that never replies keeps no
+  // observer to the profile's end; a late reply finds none, as the remover tells only the
+  // observers it still has (BrowsingDataRemoverImpl::Notify's HasObserver test).
   void RanOut() {
     LOG(ERROR) << "browser: tab " << tab_ << " still clearing its cache";
-    held_.reset();
+    delete this;
   }
 
   const bc_id tab_;
-  std::unique_ptr<ScopedKeepAlive> held_;
+  ScopedKeepAlive held_;
   base::OneShotTimer limit_;
   base::ScopedObservation<content::BrowsingDataRemover, content::BrowsingDataRemover::Observer>
       observation_{this};
