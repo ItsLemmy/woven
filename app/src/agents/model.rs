@@ -169,6 +169,8 @@ pub struct Request {
     pub thinking: bool,
     /// The most it may write, in tokens.
     pub max_out: u32,
+    /// Whether it may call one of `tools` in this step.
+    pub calls: bool,
 }
 
 /// What a model's stream says, as its adapter reads it.

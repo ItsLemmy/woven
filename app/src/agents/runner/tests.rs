@@ -1624,3 +1624,25 @@ fn codexs_own_search_says_nothing() {
         }
     }
 }
+
+/// A walled start whose launcher couldn't go on was ended and reaped as it started, so its id is
+/// no longer its own: its process's end signals no group by it (#4538).
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn a_launcher_reaped_at_its_start_leaves_no_group_to_end() {
+    let dir = std::env::temp_dir().join(format!("ilo-reaped-{}", std::process::id()));
+    let mut launch = launch(Cli::Claude);
+    launch.dir = dir.join("task");
+    launch.config = dir.join("task.json");
+    launch.wall = Some(Arc::new(Wall::for_test_launching(PathBuf::from("/bin/sh"))));
+    let (events, mut said) = futures::channel::mpsc::unbounded();
+    let process = Process::start(&launch, "task-1", "Open it.", events).unwrap();
+    let first = futures::executor::block_on(futures::StreamExt::next(&mut said)).unwrap();
+    assert!(matches!(first.out, Out::Walled(Err(_))), "{:?}", first.out);
+    assert!(
+        !process.ends_group(),
+        "it would signal a group it no longer holds"
+    );
+    drop(process);
+    _ = std::fs::remove_dir_all(&dir);
+}

@@ -423,3 +423,211 @@ fn a_tab_picked_in_a_reply_goes_to_the_loops_model_with_that_message(cx: &mut Te
         ]
     );
 }
+
+/// A status the stand-in answers a turn with.
+fn status(code: u16) -> Answer {
+    Answer::Send(format!(
+        "HTTP/1.1 {code} Status\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+    ))
+}
+
+/// A thread in the loop started on the stand-in's first model, at `effort`.
+fn started(
+    stand: &Stand,
+    asked: &str,
+    effort: Option<&str>,
+    cx: &mut TestAppContext,
+) -> (Entity<Agents>, String) {
+    cx.executor().allow_parking();
+    let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+    let agents = agents(&browser, &configs, None, cx);
+    agents.update(cx, |agents, cx| {
+        agents.set_threads(true, cx);
+        agents.tasks.accounts.push(account(stand));
+    });
+    let road = agents.read_with(cx, |agents, _| agents.loop_road("fake-key", None));
+    let start = Start {
+        effort: effort.map(String::from),
+        ..Start::from(Tier::default())
+    };
+    let agent = agents
+        .update(cx, |agents, cx| {
+            agents.start_task(road.unwrap(), asked, None, 1, start, cx)
+        })
+        .expect("started");
+    (agents, agent)
+}
+
+fn state_of(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) -> State {
+    agents.read_with(cx, |agents, _| agents.task(agent).unwrap().state.clone())
+}
+
+/// What the stand-in's last turn was sent.
+fn last_sent(stand: &Stand) -> Value {
+    serde_json::from_str(&stand.seen.lock().unwrap().last().unwrap().body).unwrap()
+}
+
+/// A thread in the loop whose maker refuses its key fails with why, as a program's thread does,
+/// and Retry goes on from there (#4538).
+#[gpui::test]
+fn a_loop_thread_whose_maker_refuses_it_fails_and_retries(cx: &mut TestAppContext) {
+    let stand = stand(vec![
+        listing(),
+        status(401),
+        events(&[json!({ "say": "Back." }), json!({ "done": "stop" })]),
+    ]);
+    let (agents, agent) = started(&stand, "Find a flight", None, cx);
+    until(cx, |cx| {
+        !matches!(state_of(&agents, &agent, cx), State::Working)
+    });
+    let State::Failed { why, assistant } = state_of(&agents, &agent, cx) else {
+        panic!("{:?}", state_of(&agents, &agent, cx))
+    };
+    assert_eq!(why.as_ref(), "Your Fake Maker key stopped working.");
+    assert!(!assistant);
+    let retry = agents.read_with(cx, |agents, cx| {
+        agents.card(agents.task(&agent).unwrap(), cx).retry
+    });
+    assert!(retry, "no Retry");
+    agents.update(cx, |agents, cx| agents.retry_task(&agent, cx));
+    until(cx, |cx| {
+        matches!(state_of(&agents, &agent, cx), State::Done { .. })
+    });
+    assert_eq!(stand.seen.lock().unwrap().len(), 3);
+}
+
+/// The effort menu of a thread in the loop picks among its model's levels, and its next message
+/// runs at the one picked (#4538).
+#[gpui::test]
+fn a_loop_threads_effort_pick_runs_its_next_message_at_that_level(cx: &mut TestAppContext) {
+    use crate::agents::task::TaskAction;
+    let stop = || events(&[json!({ "say": "Done." }), json!({ "done": "stop" })]);
+    let stand = stand(vec![listing(), stop(), stop()]);
+    let (agents, agent) = started(&stand, "Plan a walk", Some("quick"), cx);
+    let done =
+        |cx: &mut TestAppContext| matches!(state_of(&agents, &agent, cx), State::Done { .. });
+    until(cx, done);
+    assert_eq!(last_sent(&stand)["effort"], "quick");
+    agents.update(cx, |agents, cx| {
+        agents.task_action(&agent, TaskAction::PickEffort(Some("deep".into())), cx);
+        // One its model doesn't list changes nothing.
+        agents.task_action(&agent, TaskAction::PickEffort(Some("max".into())), cx);
+    });
+    let effort = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().effort.clone());
+    assert_eq!(effort.as_deref(), Some("deep"));
+    agents.update(cx, |agents, cx| agents.reply(&agent, "And the trains", cx));
+    until(cx, |cx| done(cx) && stand.seen.lock().unwrap().len() == 3);
+    assert_eq!(last_sent(&stand)["effort"], "deep");
+}
+
+/// A thread in the loop is told, as its turn goes on, that the user raised its access, in ilo's
+/// words (#4538).
+#[gpui::test]
+fn a_loop_thread_is_told_its_access_changed(cx: &mut TestAppContext) {
+    let stop = || events(&[json!({ "say": "Done." }), json!({ "done": "stop" })]);
+    let stand = stand(vec![listing(), stop(), stop()]);
+    let (agents, agent) = started(&stand, "Book a table", None, cx);
+    agents.update(cx, |agents, cx| agents.set_tier(&agent, Tier::Full, cx));
+    let done =
+        |cx: &mut TestAppContext| matches!(state_of(&agents, &agent, cx), State::Done { .. });
+    until(cx, |cx| done(cx) && stand.seen.lock().unwrap().len() == 3);
+    let told = crate::agents::tier::changed_turn(Tier::Work, Tier::Full);
+    let log = last_sent(&stand)["log"].clone();
+    let turns = log.as_array().into_iter().flatten();
+    let heard = turns.filter_map(|turn| turn["user"].as_str());
+    assert!(heard.into_iter().any(|said| said.contains(&told)), "{log}");
+}
+
+/// A kept thread in the loop reads its conversation back off the UI's thread before its run
+/// starts: a Stop meanwhile starts nothing, and a message the user sends meanwhile goes with its
+/// start (#4538).
+#[gpui::test]
+fn a_loop_threads_transcript_read_neither_outlives_a_stop_nor_drops_a_reply(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let stop = |said: &str| events(&[json!({ "say": said }), json!({ "done": "stop" })]);
+    let stand = stand(vec![listing(), stop("First."), listing(), stop("Again.")]);
+    let profile = profile("read");
+    let (_, agents) = on_profile(&profile, account(&stand), cx);
+    let road = agents
+        .read_with(cx, |agents, _| agents.loop_road("fake-key", None))
+        .unwrap();
+    let agent = agents
+        .update(cx, |agents, cx| {
+            agents.start_task(road, "Plan a walk", None, 1, Tier::default(), cx)
+        })
+        .expect("started");
+    until(cx, |cx| {
+        matches!(state_of(&agents, &agent, cx), State::Done { .. })
+    });
+    _ = transcript(&profile, &agents, &agent, cx);
+    drop(agents);
+
+    let (_, next) = on_profile(&profile, account(&stand), cx);
+    next.update(cx, |agents, cx| agents.take_old_kept(cx));
+    cx.run_until_parked();
+    let past = next.read_with(cx, |agents, _| {
+        agents.tasks.kept.listed().next().map(String::from)
+    });
+    let past = past.expect("listed");
+    // Stopped while its card is read: nothing starts once it's read.
+    next.update(cx, |agents, cx| {
+        agents.restore_task(Some(&past), cx);
+        agents.reply(&past, "Is it sunny?", cx);
+        agents.stop_task(&past, cx);
+    });
+    cx.run_until_parked();
+    let (state, runs) = next.read_with(cx, |agents, _| {
+        let task = agents.task(&past).unwrap();
+        (task.state.clone(), agents.run_of(&past) != 0)
+    });
+    assert_eq!(state, State::Stopped);
+    assert!(!runs, "a run started after the Stop");
+    assert_eq!(
+        stand.seen.lock().unwrap().len(),
+        3,
+        "a turn went to the model"
+    );
+    _ = std::fs::remove_dir_all(&profile);
+
+    // On another profile: two messages while its card is read both reach the model.
+    let stand = self::stand(vec![listing(), stop("First."), listing(), stop("Both.")]);
+    let profile = self::profile("read-two");
+    let (_, agents) = on_profile(&profile, account(&stand), cx);
+    let road = agents
+        .read_with(cx, |agents, _| agents.loop_road("fake-key", None))
+        .unwrap();
+    let agent = agents
+        .update(cx, |agents, cx| {
+            agents.start_task(road, "Plan a walk", None, 1, Tier::default(), cx)
+        })
+        .expect("started");
+    until(cx, |cx| {
+        matches!(state_of(&agents, &agent, cx), State::Done { .. })
+    });
+    _ = transcript(&profile, &agents, &agent, cx);
+    drop(agents);
+    let (_, next) = on_profile(&profile, account(&stand), cx);
+    next.update(cx, |agents, cx| agents.take_old_kept(cx));
+    cx.run_until_parked();
+    let past = next.read_with(cx, |agents, _| {
+        agents.tasks.kept.listed().next().map(String::from)
+    });
+    let past = past.expect("listed");
+    next.update(cx, |agents, cx| {
+        agents.restore_task(Some(&past), cx);
+        agents.reply(&past, "Is it sunny?", cx);
+        agents.reply(&past, "And windy?", cx);
+    });
+    until(cx, |cx| {
+        matches!(state_of(&next, &past, cx), State::Done { .. })
+            && stand.seen.lock().unwrap().len() == 4
+    });
+    let log = last_sent(&stand)["log"].to_string();
+    assert!(
+        log.contains("Is it sunny?") && log.contains("And windy?"),
+        "{log}"
+    );
+    _ = std::fs::remove_dir_all(&profile);
+}

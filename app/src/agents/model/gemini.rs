@@ -109,6 +109,9 @@ impl Wire for Gemini {
                 })
                 .collect();
             body["tools"] = json!([{ "functionDeclarations": declarations }]);
+            if !request.calls {
+                body["toolConfig"] = json!({ "functionCallingConfig": { "mode": "NONE" } });
+            }
         }
         (
             format!("/v1beta/models/{model}:streamGenerateContent?alt=sse"),

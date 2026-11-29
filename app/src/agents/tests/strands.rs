@@ -492,3 +492,34 @@ fn a_strands_time_runs_from_its_start_and_stops_as_it_ends(cx: &mut TestAppConte
     said(&run, &format!("{thread}-1"), Out::Ended(None), cx);
     assert_eq!(times(cx), [(true, true), (true, false)]);
 }
+
+/// A strand's call, once answered, ends its step on its thread's trace, with why it failed: on
+/// either road the answer comes in the strand's own name (#4538).
+#[gpui::test]
+fn a_strands_answer_ends_its_step_on_its_threads_trace(cx: &mut TestAppContext) {
+    let run = Run::new("strand-answered", cx);
+    let thread = run.start(Cli::Claude, cx);
+    let _waits = strand(&run, &thread, "Find the fare", cx);
+    let id = format!("{thread}-1");
+    let _listed = call(&run.agents, &id, "list_tabs", json!({}), cx);
+    let step = |cx: &mut TestAppContext| {
+        (run.agents).read_with(cx, |agents, _| {
+            let task = agents.task(&thread).unwrap();
+            (task.trace.iter().rev())
+                .find(|step| step.did.tool == "list_tabs")
+                .map(|step| (step.ended.is_some(), step.error.clone()))
+        })
+    };
+    assert_eq!(step(cx), Some((false, None)), "its step, under way");
+    let answered = Event::Answered {
+        agent: id.clone(),
+        id: 0,
+        at: std::time::Instant::now(),
+        error: Some("The page went away.".into()),
+        kind: None,
+        image: None,
+        notes: None,
+    };
+    (run.agents).update(cx, |agents, cx| agents.handle(answered, cx));
+    assert_eq!(step(cx), Some((true, Some("The page went away.".into()))));
+}

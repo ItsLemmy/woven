@@ -63,6 +63,17 @@ pub struct Launcher {
     handoff: Vec<u8>,
 }
 
+#[cfg(all(test, unix, not(target_os = "macos")))]
+impl Launcher {
+    /// `program` in the launcher's place, handed nothing.
+    pub(in crate::agents) fn for_test(program: PathBuf) -> Launcher {
+        Launcher {
+            program,
+            handoff: Vec::new(),
+        }
+    }
+}
+
 fn failed(sentence: &str) -> WallRefused {
     WallRefused::Failed(sentence.into())
 }
@@ -255,6 +266,12 @@ enum State {
 }
 
 impl Rising {
+    /// Whether the launcher already ended, and was reaped, as it started: its id, and its group's,
+    /// are no longer its own, so nothing may signal either.
+    pub fn reaped(&self) -> bool {
+        matches!(self.0, State::Known(Err(_)))
+    }
+
     /// Waits for the launcher to become the program, which is then inside the wall, or to end,
     /// which says why nothing started. It waits as long as the launcher lives, so it's for a
     /// thread that may: ending the launcher, as dropping its process does, ends the wait.

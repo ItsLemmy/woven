@@ -838,12 +838,33 @@ fn login_start() -> Value {
     })
 }
 
+/// The longest Codex's sign-out may take to answer before its server is ended.
+const SIGN_OUT_MOST: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_secs(2)
+} else {
+    std::time::Duration::from_secs(30)
+};
+
 /// Codex's `account/logout`, on an app-server of its own, which ends once it answers.
 fn codex_sign_out(program: &Path, path: Option<&str>) -> Result<(), Option<String>> {
     let mut child = app_server(program, path).map_err(|_| None)?;
     let output = child.stdout.take().expect("piped");
     let input: Box<dyn Write + Send> = Box::new(child.stdin.take().expect("piped"));
-    let answer = log_out_over(output, input);
+    let (answered, answer) = std::sync::mpsc::channel();
+    let asked = std::thread::Builder::new()
+        .name("codex-sign-out".into())
+        .spawn(move || _ = answered.send(log_out_over(output, input)));
+    // One that doesn't answer in time is ended, before it's reaped, and didn't sign out.
+    let answer = match asked
+        .ok()
+        .and_then(|_| answer.recv_timeout(SIGN_OUT_MOST).ok())
+    {
+        Some(answer) => answer,
+        None => {
+            _ = child.kill();
+            Err(None)
+        }
+    };
     _ = child.wait();
     answer
 }

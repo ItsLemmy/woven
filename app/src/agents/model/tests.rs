@@ -5,7 +5,6 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +26,8 @@ pub(crate) enum Answer {
     Send(String),
     /// No response for longer than any patience here.
     Hang,
+    /// A start of a response, then nothing, its connection held open for a long while.
+    Hold(String),
 }
 
 /// What the stand-in was sent: its request line and headers, and its body.
@@ -76,6 +77,10 @@ pub(crate) fn stand(answers: Vec<Answer>) -> Stand {
                     let _ = stream.write_all(raw.as_bytes());
                 }
                 Answer::Hang => std::thread::sleep(Duration::from_secs(2)),
+                Answer::Hold(raw) => {
+                    let _ = stream.write_all(raw.as_bytes());
+                    std::thread::sleep(Duration::from_secs(20));
+                }
             }
         }
     });
@@ -117,21 +122,18 @@ fn ask(text: &str) -> Request {
         schema: None,
         thinking: false,
         max_out: 1000,
+        calls: true,
     }
 }
 
 /// One turn of `wire` at the stand-in, as its deltas.
 fn turn(wire: &dyn Wire, stand: &Stand) -> Vec<Delta> {
     let mut deltas = Vec::new();
-    let cancel = AtomicBool::new(false);
-    http::stream(
-        wire,
-        &endpoint(stand),
-        "m",
-        &ask("Hi"),
-        &cancel,
-        &mut |delta| deltas.push(delta),
-    );
+    let endpoint = endpoint(stand);
+    let cancel = http::Cancel::new(endpoint.patience);
+    http::stream(wire, &endpoint, "m", &ask("Hi"), &cancel, &mut |delta| {
+        deltas.push(delta)
+    });
     deltas
 }
 
@@ -977,4 +979,136 @@ fn every_maker_is_called_at_its_own_address_over_tls() {
         None,
         "a server on this computer is where the user says"
     );
+}
+
+/// OpenAI's reasoning that came with no encrypted content is no signed reasoning: sent back as
+/// one, its null would be refused (#4538).
+#[test]
+fn openai_reasoning_with_no_encrypted_content_is_not_kept() {
+    let deltas = read(
+        &openai::OpenAi,
+        &[json!({ "type": "response.output_item.done", "item": {
+            "type": "reasoning", "id": "rs_1", "encrypted_content": null,
+            "summary": [{ "type": "summary_text", "text": "Open it." }] } })],
+    );
+    assert!(
+        !deltas.iter().any(|delta| matches!(delta, Delta::Signed(_))),
+        "{deltas:?}"
+    );
+    // One kept so before is left out, not sent back with its null.
+    let signature = json!({ "id": "rs_1", "encrypted_content": null }).to_string();
+    let (_, body) = openai::OpenAi.call("gpt-5", &every_item("openai", &signature));
+    let reasoning =
+        (body["input"].as_array().unwrap().iter()).any(|item| item["type"] == "reasoning");
+    assert!(!reasoning, "{}", body["input"]);
+}
+
+/// A tool's empty answer goes to Anthropic with no empty text block, which it refuses (#4538).
+#[test]
+fn anthropic_sends_an_empty_result_with_no_empty_text() {
+    let mut request = every_item("anthropic", "sig");
+    for item in &mut request.items {
+        if let Item::Result { parts, .. } = item {
+            *parts = vec![Part::Text(String::new())];
+        }
+    }
+    let (_, body) = anthropic::Anthropic.call("claude-opus-5-5", &request);
+    let result = (body["messages"].as_array().unwrap().iter())
+        .flat_map(|message| message["content"].as_array().unwrap())
+        .find(|block| block["type"] == "tool_result")
+        .unwrap()
+        .clone();
+    let empty = |block: &Value| block["type"] == "text" && block["text"] == "";
+    assert!(
+        !(result["content"].as_array().into_iter().flatten()).any(empty),
+        "{result}"
+    );
+}
+
+/// Anthropic's redacted thinking is kept as its own, and goes back as it came, across a tool's
+/// turn (#4538).
+#[test]
+fn anthropic_keeps_its_redacted_thinking_across_a_call() {
+    let deltas = read(
+        &anthropic::Anthropic,
+        &[
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "redacted_thinking", "data": "opaque-1" } }),
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "message_stop" }),
+        ],
+    );
+    let [Delta::Signed(signed), Delta::Ended(_)] = &deltas[..] else {
+        panic!("{deltas:?}")
+    };
+    assert_eq!(signed.maker, "anthropic");
+    let mut request = ask("Open a.com");
+    request.items.push(Item::Thought(signed.clone()));
+    request.items.push(Item::Call {
+        id: "c1".into(),
+        name: "open".into(),
+        args: json!({}),
+    });
+    let (_, body) = anthropic::Anthropic.call("claude-opus-5-5", &request);
+    assert_eq!(
+        body["messages"][1]["content"][0],
+        json!({ "type": "redacted_thinking", "data": "opaque-1" })
+    );
+}
+
+/// A turn's cancel ends its stream at once, though its maker has gone quiet, so nothing of a
+/// stopped turn goes on being read (#4538).
+#[test]
+fn a_cancel_ends_a_quiet_stream_at_once() {
+    let stand = stand(vec![Answer::Hold(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {\"say\": \"Hm\"}\n\n"
+            .into(),
+    )]);
+    let listed = Listed {
+        id: "m".into(),
+        name: "M".into(),
+        caps: Caps::plain(64000),
+    };
+    let remote = Remote::new(&FAKE, Arc::new(endpoint(&stand)), listed);
+    let (sender, mut deltas) = mpsc::unbounded();
+    remote.turn(1, ask("Hi"), sender);
+    let (first, _) = futures::executor::block_on(deltas.next()).unwrap();
+    assert_eq!(first, 1);
+    let cancelled = Instant::now();
+    remote.cancel(1);
+    let (ended, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        while futures::executor::block_on(deltas.next()).is_some() {}
+        _ = ended.send(());
+    });
+    assert!(
+        read.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "the stream went on after its cancel"
+    );
+    assert!(cancelled.elapsed() < Duration::from_secs(5));
+}
+
+/// A step that may call no tool lists them all the same, and says so in each maker's own way
+/// (#4538).
+#[test]
+fn a_step_with_no_calls_lists_its_tools_and_lets_none_be_called() {
+    let mut request = every_item("anthropic", "sig");
+    request.calls = false;
+    let (_, body) = anthropic::Anthropic.call("claude-opus-5-5", &request);
+    assert_eq!(body["tool_choice"], json!({ "type": "none" }));
+    assert!(body["tools"].is_array());
+    let (_, body) = openai::OpenAi.call("gpt-5", &request);
+    assert_eq!(body["tool_choice"], "none");
+    assert!(body["tools"].is_array());
+    let (_, body) = Compat.call("m", &request);
+    assert_eq!(body["tool_choice"], "none");
+    assert!(body["tools"].is_array());
+    let (_, body) = gemini::Gemini.call("gemini-3", &request);
+    assert_eq!(
+        body["toolConfig"],
+        json!({ "functionCallingConfig": { "mode": "NONE" } })
+    );
+    // A step that may call sends none of it.
+    request.calls = true;
+    let (_, body) = anthropic::Anthropic.call("claude-opus-5-5", &request);
+    assert!(body.get("tool_choice").is_none());
 }

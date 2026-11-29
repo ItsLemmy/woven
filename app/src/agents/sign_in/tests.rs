@@ -458,6 +458,17 @@ mod claude {
         assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Cancelled)));
     }
 
+    /// A Codex that never answers its sign-out is ended once SIGN_OUT_MOST passes, and the row
+    /// says it didn't sign out, never left Signing out (#4538).
+    #[test]
+    fn a_codex_that_never_answers_its_sign_out_is_ended() {
+        let program = stand_in("silent-codex", "exec sleep 60");
+        let (done, ended) = mpsc::channel();
+        std::thread::spawn(move || _ = done.send(sign_out(Cli::Codex, &program, None)));
+        let answer = ended.recv_timeout(SIGN_OUT_MOST + std::time::Duration::from_secs(10));
+        assert_eq!(answer, Ok(Err(None)), "the sign-out never ended");
+    }
+
     #[test]
     fn sign_out_runs_claudes_own_command() {
         let program = stand_in("out", r#"[ "$1 $2" = "auth logout" ] || exit 9"#);

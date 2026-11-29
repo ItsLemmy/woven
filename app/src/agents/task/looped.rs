@@ -9,7 +9,7 @@ use super::super::kept::{self, cards};
 use super::super::model::{Item, Listed};
 use super::super::turns::run::{self, Account, Looped, Start};
 use super::super::{Agents, Event, tools};
-use super::{Failure, runner};
+use super::{Failure, State, runner};
 
 impl Agents {
     /// The accounts a thread may start on in the loop, in Models' order, none while threads are
@@ -70,6 +70,9 @@ impl Agents {
             let (answer, read) = futures::channel::oneshot::channel();
             let job = cards::Job::ReadTranscript(root, card, answer);
             self.tasks.card_jobs.ask(job, cx.background_executor());
+            if let Some(task) = self.task_mut(agent) {
+                task.copying = true;
+            }
             let (agent, account, model, first) = (
                 agent.to_string(),
                 account.to_string(),
@@ -79,15 +82,21 @@ impl Agents {
             cx.spawn(async move |agents, cx| {
                 let items = read.await.ok().flatten();
                 _ = agents.update(cx, |agents, cx| {
-                    // Gone or stopped meanwhile: nothing starts.
-                    let Some(task) = agents
-                        .task_mut(&agent)
-                        .filter(|task| task.process.is_none())
-                    else {
+                    let Some(task) = agents.task_mut(&agent) else {
                         return;
                     };
+                    task.copying = false;
                     // One its card couldn't give back goes on from nothing, as a new one.
                     task.transcript = Some(items.unwrap_or_default());
+                    // Stopped meanwhile: nothing starts, and what it read waits for its next run.
+                    if task.state != State::Working || task.process.is_some() {
+                        return;
+                    }
+                    // What ilo or the user had to say while it was read goes with its start.
+                    let first = match task.told.take() {
+                        Some(told) => format!("{first}\n\n{told}"),
+                        None => first,
+                    };
                     agents.launch_loop(&agent, &account, &model, &first, cx);
                 });
             })

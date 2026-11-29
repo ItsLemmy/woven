@@ -125,6 +125,9 @@ impl Wire for Anthropic {
                 last["cache_control"] = json!({ "type": "ephemeral" });
             }
             body["tools"] = json!(tools);
+            if !request.calls {
+                body["tool_choice"] = json!({ "type": "none" });
+            }
         }
         if request.thinking {
             body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
@@ -150,22 +153,31 @@ fn messages(items: &[Item]) -> Vec<Value> {
     for item in items {
         let (role, blocks) = match item {
             Item::User(parts) => ("user", parts.iter().map(block).collect()),
-            Item::Result { id, parts, error } => (
-                "user",
-                vec![json!({
+            Item::Result { id, parts, error } => {
+                // An empty text block is refused, so an empty answer is a result with no content.
+                let content: Vec<Value> = (parts.iter())
+                    .filter(|part| !matches!(part, Part::Text(text) if text.is_empty()))
+                    .map(block)
+                    .collect();
+                let mut result = json!({
                     "type": "tool_result",
                     "tool_use_id": id,
-                    "content": parts.iter().map(block).collect::<Vec<_>>(),
                     "is_error": error,
-                })],
-            ),
+                });
+                if !content.is_empty() {
+                    result["content"] = json!(content);
+                }
+                ("user", vec![result])
+            }
             Item::Said(text) => ("assistant", vec![json!({ "type": "text", "text": text })]),
             Item::Thought(signed) if signed.maker == MAKER => (
                 "assistant",
-                vec![json!({
-                    "type": "thinking",
-                    "thinking": signed.text,
-                    "signature": signed.signature,
+                vec![redacted(&signed.signature).unwrap_or_else(|| {
+                    json!({
+                        "type": "thinking",
+                        "thinking": signed.text,
+                        "signature": signed.signature,
+                    })
                 })],
             ),
             Item::Thought(_) => continue,
@@ -193,6 +205,13 @@ fn messages(items: &[Item]) -> Vec<Value> {
     messages
 }
 
+/// Redacted thinking, which is kept whole as its block, where a thought's signature is the
+/// maker's own string and never a JSON object.
+fn redacted(signature: &str) -> Option<Value> {
+    let block: Value = serde_json::from_str(signature).ok()?;
+    (block["type"] == "redacted_thinking").then_some(block)
+}
+
 fn block(part: &Part) -> Value {
     match part {
         Part::Text(text) => json!({ "type": "text", "text": text }),
@@ -210,6 +229,8 @@ enum Block {
         text: String,
         signature: String,
     },
+    /// Thinking its maker encrypted, which goes back to it as it came.
+    Redacted(Value),
     Call {
         id: String,
         name: String,
@@ -255,6 +276,10 @@ impl Reader for Events {
                         text: String::new(),
                         signature: String::new(),
                     },
+                    "redacted_thinking" => Block::Redacted(json!({
+                        "type": "redacted_thinking",
+                        "data": text("/content_block/data"),
+                    })),
                     "tool_use" => Block::Call {
                         id: text("/content_block/id"),
                         name: text("/content_block/name"),
@@ -289,6 +314,11 @@ impl Reader for Events {
                         signature,
                     })]
                 }
+                Some(Block::Redacted(block)) => vec![Delta::Signed(Signed {
+                    maker: MAKER.into(),
+                    text: String::new(),
+                    signature: block.to_string(),
+                })],
                 Some(Block::Call { id, name, json }) => vec![Delta::Call {
                     id,
                     name,

@@ -351,12 +351,15 @@ impl Turns {
             && let Some(cut) = self.cut()
         {
             self.summing = Some((self.turn, cut, String::new()));
-            let mut items = self.items[..cut].to_vec();
+            // What's summed up is kept in its place, so it's read as the kept file holds it.
+            let mut items = self.kept();
+            items.truncate(cut);
             items.push(Item::User(vec![Part::Text(SUMMARIZE.into())]));
             let request = Request {
                 items,
                 effort: None,
                 schema: None,
+                calls: false,
                 ..self.request()
             };
             return vec![Step::Model {
@@ -384,6 +387,7 @@ impl Turns {
             schema: None,
             thinking: self.caps.thinking != Thinking::None,
             max_out: self.max_out,
+            calls: true,
         }
     }
 

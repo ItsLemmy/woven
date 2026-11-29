@@ -265,6 +265,9 @@ pub struct Process {
     rising: Arc<AtomicBool>,
     /// The wall of a walled start, whose group and leftovers its end ends.
     walled: Option<Arc<Wall>>,
+    /// Whether its end ends its group: a walled start's, unless its launcher was reaped as it
+    /// started, so the group's id may since be another's.
+    group: bool,
     /// Where a walled start's sweep answers: its task, on the channel its lines go on.
     answer: Option<(String, UnboundedSender<Event>)>,
     /// The effort level it started at, which its program holds for the run.
@@ -329,6 +332,7 @@ impl Process {
             None => (command.spawn()?, None),
         };
         let walled = rising.is_some();
+        let group = walled && !rising.as_ref().is_some_and(|rising| rising.reaped());
         let wall = launch.wall.clone().filter(|_| walled);
         let still_rising = Arc::new(AtomicBool::new(walled));
         let stdin = Arc::new(Mutex::new(child.stdin.take()));
@@ -345,6 +349,7 @@ impl Process {
             codex: codex.clone(),
             rising: still_rising.clone(),
             walled: wall.clone(),
+            group,
             answer: walled.then(|| (agent.to_string(), events.clone())),
             effort: launch.effort.clone(),
         };
@@ -389,7 +394,7 @@ impl Process {
                     };
                     // A start ilo refuses ends before anything else of it is handed on.
                     if outs.iter().any(|out| matches!(out, Out::Refused(_))) {
-                        end(&child, walled, id);
+                        end(&child, group, id);
                     }
                     for out in outs {
                         if events
@@ -516,6 +521,14 @@ impl Process {
     }
 }
 
+#[cfg(all(test, unix, not(target_os = "macos")))]
+impl Process {
+    /// Whether its end ends its walled start's group too.
+    pub(super) fn ends_group(&self) -> bool {
+        self.group
+    }
+}
+
 impl Drop for Process {
     /// Ends the CLI: its input closes, which ends it between turns, and it's killed, for a turn
     /// under way. A thread waits for it, so it leaves no zombie behind.
@@ -526,7 +539,7 @@ impl Drop for Process {
             // A walled start's whole group first, while its leader isn't reaped and so no other
             // process can have the group's id. What left the group is the sweep's, after.
             let walled = self.walled.take();
-            if walled.is_some() {
+            if walled.is_some() && self.group {
                 leftovers::System::end_group(&leftovers::Os, self.id);
             }
             _ = child.kill();

@@ -312,7 +312,7 @@ impl Agents {
             Some(session) => (session.agent.clone(), session.connection),
             None => (task.agent.clone(), 0),
         };
-        let runs = task.cli().is_some();
+        let runs = task.road.is_some();
         let made = super::lines::Happened::TierChanged { from, to: tier };
         self.place_in(key, made);
         // check.sh reads this line.
