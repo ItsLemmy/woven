@@ -88,7 +88,11 @@ fn show_needed(window: BrowserWindow, agent: SharedString, cx: &mut App) {
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
 pub extern "C" fn browser_drive_needs_you_clicked(agent: *const c_char) {
-    let agent = SharedString::from(unsafe { CStr::from_ptr(agent) }.to_string_lossy().into_owned());
+    let agent = SharedString::from(
+        unsafe { CStr::from_ptr(agent) }
+            .to_string_lossy()
+            .into_owned(),
+    );
     update_app_later(move |cx| {
         let window = WINDOWS.with_borrow(|windows| windows.iter().find(|w| w.regular()).cloned());
         if let Some(window) = window {
