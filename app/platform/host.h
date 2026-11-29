@@ -155,14 +155,14 @@ void host_set_app_appearance(int appearance);
 void host_activate(void* ui_view);
 
 // Hides the browser window of |ui_view| without closing it, or with |shown| puts it back in front,
-// out of the Dock if it's minimized, as the Dock's Hide All and Show All Little ilo Windows do.
+// out of the Dock if it's minimized, as the Dock's Hide All and Show All Little Windows do.
 // Whether it's on screen now: host_window_shown. The user's: agents get none.
 void host_set_window_shown(void* ui_view, bool shown);
 bool host_window_shown(void* ui_view);
 
 // Puts ilo's items in the Dock icon's menu, the engine's, in place of its New Window and New
 // Incognito Window: those two, as File's run them (|chosen| 3 and 4), then Little ilo's, as Arc's:
-// New Little ilo Window, then, while one is open, Hide All Little Windows, or Show All Little
+// New Little Window, then, while one is open, Hide All Little Windows, or Show All Little
 // ilo Windows once they're all hidden. |little| is asked as the menu opens: 0 with no Little ilo
 // window open, 1 with one on screen, 2 with all hidden, and -1 with Little ilo off in Settings,
 // which leaves out all of Little ilo's items. |chosen| gets the item picked: 0 New, 1
@@ -179,7 +179,7 @@ void host_add_dock_items(int (*little)(void), void (*chosen)(int item));
 void host_set_little_status_item(void (*clicked)(void));
 
 // Puts a task called |title| in the taskbar's jump list, which runs the browser with |arguments|,
-// as Windows' jump lists hold an app's tasks: New Little ilo Window, which the core hands the app.
+// as Windows' jump lists hold an app's tasks: New Little Window, which the core hands the app.
 // Windows keeps the list, so it's written once a launch, as the first window opens with the
 // AppUserModelID the list goes under, and nothing waits for it. Off Windows,
 // whose Dock menu and launcher have their own, nothing.

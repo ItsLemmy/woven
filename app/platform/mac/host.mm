@@ -2908,14 +2908,14 @@ static NSMenu* DockMenu(id delegate, SEL selector, NSApplication* app) {
   // With Little ilo off (-1), none of its items.
   const int little = g_dock_little();
   if (little >= 0) {
-    add(@"New Little ilo Window", 0);
+    add(@"New Little Window", 0);
   }
   switch (little) {
     case 1:
       add(@"Hide All Little Windows", 2);
       break;
     case 2:
-      add(@"Show All Little ilo Windows", 1);
+      add(@"Show All Little Windows", 1);
       break;
   }
   return menu;
@@ -2959,7 +2959,7 @@ NSStatusBarButton* HostLittleStatusButton() {
   return g_little_status_item.button;
 }
 
-// The Dock's menu has the Mac's New Little ilo Window (host_add_dock_items).
+// The Dock's menu has the Mac's New Little Window (host_add_dock_items).
 void host_set_little_task(const char* title, const char* arguments) {}
 
 void host_set_little_status_item(void (*clicked)(void)) {
@@ -2981,13 +2981,13 @@ void host_set_little_status_item(void (*clicked)(void)) {
       [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
   // A symbol is a template image, so the menu bar tints it as it does its own.
   NSImage* image = [NSImage imageWithSystemSymbolName:@"macwindow.badge.plus"
-                             accessibilityDescription:@"New Little ilo Window"];
+                             accessibilityDescription:@"New Little Window"];
   if (image) {
     item.button.image = image;
   } else {
     item.button.title = @"ilo";
   }
-  item.button.toolTip = @"New Little ilo Window";
+  item.button.toolTip = @"New Little Window";
   item.button.target = g_little_status_target;
   item.button.action = @selector(clicked:);
   g_little_status_item = item;
