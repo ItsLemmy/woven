@@ -5,7 +5,6 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -130,15 +129,11 @@ fn ask(text: &str) -> Request {
 /// One turn of `wire` at the stand-in, as its deltas.
 fn turn(wire: &dyn Wire, stand: &Stand) -> Vec<Delta> {
     let mut deltas = Vec::new();
-    let cancel = AtomicBool::new(false);
-    http::stream(
-        wire,
-        &endpoint(stand),
-        "m",
-        &ask("Hi"),
-        &cancel,
-        &mut |delta| deltas.push(delta),
-    );
+    let endpoint = endpoint(stand);
+    let cancel = http::Cancel::new(endpoint.patience);
+    http::stream(wire, &endpoint, "m", &ask("Hi"), &cancel, &mut |delta| {
+        deltas.push(delta)
+    });
     deltas
 }
 

@@ -104,6 +104,9 @@ impl Wire for OpenAi {
                     })
                 })
                 .collect();
+            if !request.calls {
+                body["tool_choice"] = json!("none");
+            }
         }
         if request.thinking {
             body["reasoning"] = json!({ "summary": "auto" });
@@ -136,6 +139,8 @@ fn input(items: &[Item]) -> Vec<Value> {
             Item::Said(text) => Some(json!({ "role": "assistant", "content": text })),
             Item::Thought(signed) if signed.maker == MAKER => {
                 let kept: Value = serde_json::from_str(&signed.signature).ok()?;
+                // One kept with none, before ilo checked, would be refused with its null.
+                kept["encrypted_content"].as_str()?;
                 let summary: Vec<Value> = match signed.text.is_empty() {
                     true => Vec::new(),
                     false => vec![json!({ "type": "summary_text", "text": signed.text })],
@@ -219,7 +224,11 @@ impl Reader for Events {
                         args: args_of(&text("/item/arguments")),
                     }]
                 }
-                "reasoning" if event.pointer("/item/encrypted_content").is_some() => {
+                "reasoning"
+                    if (event.pointer("/item/encrypted_content"))
+                        .and_then(Value::as_str)
+                        .is_some() =>
+                {
                     let summary = event.pointer("/item/summary").and_then(Value::as_array);
                     let text: Vec<&str> = summary
                         .into_iter()

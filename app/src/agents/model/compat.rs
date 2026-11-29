@@ -86,6 +86,9 @@ impl Wire for Compat {
                     } })
                 })
                 .collect();
+            if !request.calls {
+                body["tool_choice"] = json!("none");
+            }
         }
         if let Some(effort) = &request.effort {
             body["reasoning_effort"] = json!(effort);

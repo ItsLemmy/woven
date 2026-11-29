@@ -520,20 +520,22 @@ fn a_loop_threads_effort_pick_runs_its_next_message_at_that_level(cx: &mut TestA
     assert_eq!(last_sent(&stand)["effort"], "deep");
 }
 
-/// A thread in the loop is told the user raised its access, at once, in ilo's words (#4538).
+/// A thread in the loop is told, as its turn goes on, that the user raised its access, in ilo's
+/// words (#4538).
 #[gpui::test]
 fn a_loop_thread_is_told_its_access_changed(cx: &mut TestAppContext) {
     let stop = || events(&[json!({ "say": "Done." }), json!({ "done": "stop" })]);
     let stand = stand(vec![listing(), stop(), stop()]);
     let (agents, agent) = started(&stand, "Book a table", None, cx);
+    agents.update(cx, |agents, cx| agents.set_tier(&agent, Tier::Full, cx));
     let done =
         |cx: &mut TestAppContext| matches!(state_of(&agents, &agent, cx), State::Done { .. });
-    until(cx, done);
-    agents.update(cx, |agents, cx| agents.set_tier(&agent, Tier::Full, cx));
     until(cx, |cx| done(cx) && stand.seen.lock().unwrap().len() == 3);
     let told = crate::agents::tier::changed_turn(Tier::Work, Tier::Full);
-    let log = last_sent(&stand)["log"].to_string();
-    assert!(log.contains(&told), "{log}");
+    let log = last_sent(&stand)["log"].clone();
+    let turns = log.as_array().into_iter().flatten();
+    let heard = turns.filter_map(|turn| turn["user"].as_str());
+    assert!(heard.into_iter().any(|said| said.contains(&told)), "{log}");
 }
 
 /// A kept thread in the loop reads its conversation back off the UI's thread before its run

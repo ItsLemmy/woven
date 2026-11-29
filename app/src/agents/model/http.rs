@@ -5,8 +5,7 @@
 
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::channel::mpsc::UnboundedSender;
@@ -102,14 +101,51 @@ pub fn list(wire: &dyn Wire, endpoint: &Endpoint) -> Result<Vec<Listed>, Failure
     Ok(wire.models(&listing))
 }
 
-/// Streams one turn of `model` to `out`, until it ends, fails or `cancel` is set. What fails
+/// What stops a turn: its connections, which a cancel closes, so a read blocked on a maker gone
+/// quiet ends at once, and a pause before a retry, which a cancel cuts short.
+pub struct Cancel {
+    agent: ureq::Agent,
+    stopped: Mutex<bool>,
+    woken: Condvar,
+}
+
+impl Cancel {
+    pub fn new(patience: Duration) -> Self {
+        Self {
+            agent: agent(patience),
+            stopped: Mutex::new(false),
+            woken: Condvar::new(),
+        }
+    }
+
+    pub fn cancel(&self) {
+        *self.stopped.lock().unwrap() = true;
+        self.woken.notify_all();
+        self.agent.clone().shutdown();
+    }
+
+    fn cancelled(&self) -> bool {
+        *self.stopped.lock().unwrap()
+    }
+
+    /// Waits `pause`, or until a cancel; whether one came.
+    fn pause(&self, pause: Duration) -> bool {
+        let stopped = self.stopped.lock().unwrap();
+        let (stopped, _) = (self.woken)
+            .wait_timeout_while(stopped, pause, |stopped| !*stopped)
+            .unwrap();
+        *stopped
+    }
+}
+
+/// Streams one turn of `model` to `out`, until it ends, fails or is cancelled. What fails
 /// before any of it streamed, for being busy or unanswered, is tried twice more, quietly.
 pub fn stream(
     wire: &dyn Wire,
     endpoint: &Endpoint,
     model: &str,
     request: &Request,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     out: &mut dyn FnMut(Delta),
 ) {
     let (path, body) = wire.call(model, request);
@@ -120,13 +156,18 @@ pub fn stream(
             Ok(()) => return,
             Err(failure) => failure,
         };
+        // A cancel's closed connection is no failure of the maker's.
+        if cancel.cancelled() {
+            return;
+        }
         let quiet = matches!(failure, Failure::Busy | Failure::Unreachable);
         match pauses.next() {
-            Some(pause) if quiet => std::thread::sleep(*pause),
+            Some(pause) if quiet => {
+                if cancel.pause(*pause) {
+                    return;
+                }
+            }
             _ => return out(Delta::Failed(failure)),
-        }
-        if cancel.load(Ordering::Relaxed) {
-            return;
         }
     }
 }
@@ -137,10 +178,10 @@ fn attempt(
     endpoint: &Endpoint,
     path: &str,
     body: &str,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     out: &mut dyn FnMut(Delta),
 ) -> Result<(), Failure> {
-    let mut request = agent(endpoint.patience)
+    let mut request = (cancel.agent)
         .post(format!("{}{path}", endpoint.base))
         .header("content-type", "application/json")
         .header("accept", "text/event-stream");
@@ -160,11 +201,13 @@ fn attempt(
     let (mut streamed, mut ended) = (false, false);
     let mut line = String::new();
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        line.clear();
+        let read = lines.read_line(&mut line);
+        // A cancel closed the connection, which this read may have heard as its end.
+        if cancel.cancelled() {
             return Ok(());
         }
-        line.clear();
-        let event = match lines.read_line(&mut line) {
+        let event = match read {
             Ok(0) => None,
             Ok(_) => match sse.line(&line) {
                 Some(event) => Some(event),
@@ -242,7 +285,7 @@ pub struct Remote {
     model: String,
     caps: Caps,
     /// The turn under way and what stops it.
-    going: RefCell<Option<(u32, Arc<AtomicBool>)>>,
+    going: RefCell<Option<(u32, Arc<Cancel>)>>,
 }
 
 impl Remote {
@@ -263,10 +306,10 @@ impl Model for Remote {
     }
 
     fn turn(&self, turn: u32, request: Request, out: UnboundedSender<(u32, Delta)>) {
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(Cancel::new(self.endpoint.patience));
         // A conversation has one turn under way, so one before it is over.
         if let Some((_, before)) = self.going.replace(Some((turn, cancel.clone()))) {
-            before.store(true, Ordering::Relaxed);
+            before.cancel();
         }
         let (wire, endpoint, model) = (self.wire, self.endpoint.clone(), self.model.clone());
         let failed = out.clone();
@@ -286,7 +329,7 @@ impl Model for Remote {
         if let Some((going, cancel)) = &*self.going.borrow()
             && *going == turn
         {
-            cancel.store(true, Ordering::Relaxed);
+            cancel.cancel();
         }
     }
 }

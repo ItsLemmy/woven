@@ -696,9 +696,10 @@ pub struct Task {
     /// Each boxed run of its, by its process, with its place's name, until the sweep after its
     /// end answers: a kept task's row carries the name while that sweep isn't clean (boxed.rs).
     pub(super) ran_boxed: Vec<(u32, Option<String>)>,
-    /// While ilo copies its attached files, before its assistant first starts: nothing starts or
-    /// tells a run until the copies end, and what ilo or the user had to say meanwhile is in
-    /// `told`, which that one start carries (`attached`).
+    /// While ilo copies its attached files before its assistant first starts, or reads a thread's
+    /// conversation in the loop back off its card: nothing starts or tells a run until that ends,
+    /// and what ilo or the user had to say meanwhile is in `told`, which that one start carries
+    /// (`attached`, `launch_loop`).
     pub(in crate::agents) copying: bool,
     /// The user's messages written while it worked, which wait for its turn to end (Q3's
     /// `Waits its turn`), oldest first: the row above the composer shows them, and a Stop leaves
@@ -2496,20 +2497,23 @@ impl Agents {
         self.forget_waiting(agent, None, cx);
     }
 
-    /// The user's pick in a thread's effort menu: only a level its program lists, or None for the
-    /// program's own. Its run holds the level it started at, so the next message starts another
-    /// (`reply`).
+    /// The user's pick in a thread's effort menu: only a level its model takes, as its program or
+    /// its account lists them, or None for its own. Its run holds the level it started at, so the
+    /// next message starts another (`reply`).
     fn pick_effort(&mut self, agent: &str, level: Option<&str>, cx: &mut Context<Self>) {
+        let takes: Vec<String> = match self.task(agent).and_then(|task| task.road.as_ref()) {
+            Some(Road::Program(cli)) => cli.efforts().iter().map(|each| each.to_string()).collect(),
+            Some(Road::Loop { account, model }) => (self.loop_model(account, model))
+                .map(|listed| listed.caps.efforts.clone())
+                .unwrap_or_default(),
+            None => return,
+        };
+        let level = match level {
+            Some(level) if !takes.iter().any(|each| each == level) => return,
+            level => level.map(String::from),
+        };
         let Some(task) = self.task_mut(agent) else {
             return;
-        };
-        let Some(cli) = task.cli() else { return };
-        let level = match level {
-            Some(level) => match cli.efforts().iter().find(|each| **each == level) {
-                Some(level) => Some(level.to_string()),
-                None => return,
-            },
-            None => None,
         };
         task.effort = level;
         log!(
@@ -3399,9 +3403,13 @@ impl Agents {
 
     /// The task can't go on: its card says why, and what fixes it.
     pub(super) fn fail(&mut self, agent: &str, failure: Failure, cx: &mut Context<Self>) {
-        let Some(cli) = self.task(agent).and_then(|task| task.cli()) else {
+        // An outside agent's session has no road, and fails as its client says.
+        let Some(task) = self.task(agent).filter(|task| task.road.is_some()) else {
             return;
         };
+        // What only a vendor's program has, its sign-in, install and limit, is said by its name.
+        let cli = task.cli();
+        let who = cli.map_or_else(|| task.name.to_string(), |cli| cli.name().to_string());
         // check.sh reads this line.
         log!("browser: task {agent} failed: {failure:?}");
         let needs_update = failure == Failure::NeedsUpdate;
@@ -3410,19 +3418,19 @@ impl Agents {
                 resets: resets.map(clock),
             },
             Failure::SignedOut => {
-                let why = format!("{} isn't signed in.", cli.name()).into();
+                let why = format!("{who} isn't signed in.").into();
                 State::Failed {
                     why,
                     assistant: true,
                 }
             }
             Failure::NotInstalled => State::Failed {
-                why: format!("{} isn't installed.", cli.name()).into(),
+                why: format!("{who} isn't installed.").into(),
                 assistant: true,
             },
             Failure::NeedsUpdate => {
                 let product = crate::product::PRODUCT;
-                let why = format!("{} needs an update to work in {product}.", cli.name()).into();
+                let why = format!("{who} needs an update to work in {product}.").into();
                 State::Failed {
                     why,
                     assistant: true,
@@ -3433,7 +3441,7 @@ impl Agents {
                 assistant: false,
             },
         };
-        if let State::Limit { resets } = &state {
+        if let (State::Limit { resets }, Some(cli)) = (&state, cli) {
             self.tasks.limits.insert(cli, resets.clone());
         }
         if let Some(task) = self.task_mut(agent) {
@@ -3449,7 +3457,7 @@ impl Agents {
             // Its program refused the browser's limits, so its row and card say so until it's
             // looked for again, whatever its version said.
             true => {
-                if let Some(found) = self.tasks.found.get_mut(&cli) {
+                if let Some(found) = cli.and_then(|cli| self.tasks.found.get_mut(&cli)) {
                     found.ready = Ready::NeedsUpdate;
                 }
             }
@@ -4330,7 +4338,10 @@ impl Agents {
     }
 
     /// The card whose trace `agent`'s `call` goes in: its task's, or the session it came in.
+    /// A strand's call is its thread's (`Agents::call`), though its answer comes in the strand's
+    /// name.
     fn tracer(&self, agent: &str, call: u64) -> Option<String> {
+        let agent = super::strand_parent(agent).unwrap_or(agent);
         let task = self.task(agent).or_else(|| self.session_of(agent, call))?;
         Some(task.agent.clone())
     }
