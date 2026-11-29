@@ -118,6 +118,8 @@ pub(crate) struct Recorder {
     pub(super) recent_reached: Cell<bool>,
     /// The build updates itself, as `updates` answers, and how often Check for Updates ran.
     pub(super) updates: Cell<bool>,
+    /// The core's closed list is empty, so ⇧⌘T would bring back nothing of its.
+    pub(super) nothing_closed: Cell<bool>,
     pub(super) checked_for_updates: Cell<usize>,
     /// The import finds no browser on the machine.
     pub(super) no_browsers: Cell<bool>,
@@ -800,6 +802,10 @@ impl Browser for Recorder {
 
     fn reopen_closed_tab(&self, _: &mut App) {
         self.record("reopen closed tab".into());
+    }
+
+    fn reopens_closed(&self) -> bool {
+        !self.nothing_closed.get()
     }
 
     fn open_preview(

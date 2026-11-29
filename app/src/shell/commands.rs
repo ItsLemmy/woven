@@ -2340,6 +2340,7 @@ impl Shell {
             Command::Exit => self.full_screen,
             Command::CheckForUpdates => self.browser.updates(),
             Command::RestoreEarlierSidebar => !self.shown_backups().is_empty(),
+            Command::ReopenClosedTab => self.reopens_closed(),
             Command::PreviousSpace => space.is_some_and(|index| index > 0),
             Command::NextTab | Command::PreviousTab => self.sidebar_rows().len() > 1,
             Command::OpenInMainWindow => self.little.is_some() && self.selected != 0,
@@ -2349,7 +2350,6 @@ impl Shell {
             Command::NewFolder
             | Command::PasteUrlAsTab
             | Command::SearchTabs
-            | Command::ReopenClosedTab
             | Command::NewWindow
             | Command::NewPrivateWindow
             | Command::NewBlankWindow

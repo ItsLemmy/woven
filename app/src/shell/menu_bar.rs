@@ -25,6 +25,8 @@ pub struct MenuBar {
     pub pinned_shut: bool,
     /// Whether View's pinned tabs item would show or hide a row now, else it's dimmed.
     pub pinned_offered: bool,
+    /// Whether File › Reopen Closed Tab would bring something back now, else it's dimmed (#4408).
+    pub reopen_offered: bool,
     /// Whether Tabs › Sort Today Tabs by Site would move a row now, else it's dimmed (#2344).
     pub sort_offered: bool,
     /// Whether Tabs › Sort Tabs into Folders would sort now, as the broom takes a click (#4252).
@@ -150,6 +152,7 @@ impl Shell {
                 .is_some_and(|space| space.folders.pinned_shut),
             pinned_offered: self.offers(Command::CollapsePinned)
                 || self.offers(Command::ExpandPinned),
+            reopen_offered: self.offers(Command::ReopenClosedTab),
             sort_offered: self.offers(Command::SortBySite),
             broom_offered: self.offers(Command::SortIntoFolders),
             developer_mode: self.developer_mode(self.selected),

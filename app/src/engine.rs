@@ -421,6 +421,10 @@ impl Browser for Engine {
         unsafe { bc::bc_window_reopen_closed_tab(self.window) };
     }
 
+    fn reopens_closed(&self) -> bool {
+        unsafe { bc::bc_window_closed_next(self.window) != bc::bc_closed_next_BC_CLOSED_NEXT_NONE }
+    }
+
     fn reopen_tab(&self, closed: u64, _: &mut App) -> u64 {
         unsafe { bc::bc_window_reopen_tab(self.window, closed) }
     }
