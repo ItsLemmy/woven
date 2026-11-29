@@ -3743,7 +3743,7 @@ impl Agents {
             // kept, or is given the conversation so far, the images with this message.
             task.pictures = pictures;
             let first = match (resumes, self.task(agent)) {
-                (false, Some(task)) => self.first_again(task, text),
+                (false, Some(task)) => self.first_again(task, text, Some(&reply)),
                 _ => text.to_string(),
             };
             self.launch(agent, &first, cx);
@@ -3817,7 +3817,7 @@ impl Agents {
             _ => {
                 task.pictures = pictures;
                 let first = match (resumes, self.task(agent)) {
-                    (false, Some(task)) => self.first_again(task, &text),
+                    (false, Some(task)) => self.first_again(task, &text, None),
                     _ => text,
                 };
                 self.launch(agent, &first, cx);
@@ -5801,7 +5801,7 @@ pub(super) fn conversation(task: &Task) -> String {
 /// The conversation so far, with `last`, if any, as the user's last message in it: the reply as
 /// its assistant is given it now. A message of theirs before it that handed the thread tabs says
 /// how many and nothing of which: they went back when the thread was last no longer under way.
-fn conversation_to(task: &Task, last: Option<&str>) -> String {
+pub(super) fn conversation_to(task: &Task, last: Option<&str>) -> String {
     let first = with_added(first_message(&task.asked, task.page.as_ref()), &task.added);
     let mut text = handed::with_told(first, task.sends.told_again(0));
     let replies = pick_up::replies(task);
