@@ -18,14 +18,10 @@ use super::{Card, KEPT, Line, State, Task, Who, finding, last_tab, seconds};
 use crate::agents::Agents;
 use crate::agents::helpers::Helpers;
 use crate::agents::kept::cards::{self, Picture};
-use crate::agents::kept::{self, Keep, Keeps, Nowhere};
+use crate::agents::kept::{self, Keep, Nowhere};
 use crate::agents::runner::Cli;
 use crate::agents::tier::Tier;
 use crate::tokens::shell::composer::CARDS;
-
-/// The title of a task a run before left whose agent never named it: what was asked stood as
-/// its title, and isn't kept.
-const UNTITLED: &str = "Untitled thread";
 
 /// The keys of the lines made here, from the top of the range, apart from the lines that count
 /// up from a task's events.
@@ -150,7 +146,7 @@ impl Agents {
             // A thread moved onto `cli` from another road starts a conversation of its own there.
             Some(record) if record.road != super::Road::Program(cli) => Keep::New(kept::Id::new()),
             Some(record) => Keep::Resume(record.id.clone()),
-            None => kept::decide(cli),
+            None => kept::decide(),
         };
         let folder = match &keep {
             Keep::Nothing => None,
@@ -342,8 +338,8 @@ impl Agents {
     /// that its assistant still has them, and over a reply that took a task up at another access
     /// or after a quit (`pick_up`), the access it came back at. Then, last, the line that stands in
     /// the reply field's place once a task is done, stopped, or failed as its conversation went,
-    /// and can't take a reply: its assistant keeps none, didn't keep this one as it has files, or
-    /// no longer has it. One that ended in this run with its conversation kept has no
+    /// and can't take a reply: its assistant didn't keep this one as it has files, or no longer
+    /// has it. One that ended in this run with its conversation kept has no
     /// line: its messages are there, over its reply field. An outside agent's session has none.
     pub(super) fn kept_lines(&self, task: &Task, lines: &mut Vec<Line>, kept: usize) {
         if task.session.is_some() {
@@ -369,9 +365,9 @@ impl Agents {
         // begin it says where they are, however it ended.
         // A thread in ilo's own loop always takes a reply, from what its card keeps or its
         // conversation so far: only having nowhere to work stands in its field's place.
-        let Some(cli) = task.cli() else {
+        if task.cli().is_none() {
             return;
-        };
+        }
         let held = record.is_some_and(|record| !record.gone) && self.kept_root().is_some();
         if task.from_before() && lines.is_empty() && held {
             return lines.push(line(KEPT_HERE, IloKind::KeptHere));
@@ -403,12 +399,11 @@ impl Agents {
             Some(_) => lines.push(line(IN_FIELD, IloKind::Gone)),
             None => lines.push(line(
                 IN_FIELD,
-                match kept::keeps(cli) {
-                    Keeps::Never => IloKind::KeepsNothing,
+                match self.tasks.kept.had(&task.agent) {
                     // Remove All took it from under the task.
-                    Keeps::Always if self.tasks.kept.had(&task.agent) => IloKind::Gone,
+                    true => IloKind::Gone,
                     // The task has files, so its assistant kept none (wall.rs).
-                    Keeps::Always => IloKind::NotKept,
+                    false => IloKind::NotKept,
                 },
             )),
         }
@@ -528,6 +523,8 @@ impl Agents {
     /// with it, by the way Remove takes one, so no row waits for a profile that later gets the
     /// same folder. A task with nowhere to work looks again, as its profile may have a Space now.
     pub fn profiles_are(&mut self, profiles: Vec<String>, cx: &mut Context<Self>) {
+        // A profile that loaded lets the opens waiting on it go (#4376).
+        self.profiles_loaded(cx);
         // The core always has one, so none is a core with nothing to say yet.
         if profiles.is_empty() {
             return;
@@ -573,7 +570,7 @@ impl Agents {
         (listed.into_iter())
             .map(|task| {
                 let agent = SharedString::from(task.agent.clone());
-                (agent, task.title.clone(), self.about(task, cx).into())
+                (agent, task.shown_title(), self.about(task, cx).into())
             })
             .collect()
     }
@@ -930,10 +927,12 @@ impl Agents {
         // program's is left to remove.
         let removing: Vec<_> = (self.tasks.kept.removing(which).into_iter())
             .map(|(id, road)| {
-                let found = road.cli().map(|cli| self.tasks.found.get(&cli).cloned());
-                let found = found.map(Option::unwrap_or_default);
+                let found = (road.cli()).map(|cli| {
+                    let found = self.tasks.found.get(&cli).cloned().unwrap_or_default();
+                    (cli, found.program, found.path)
+                });
                 let projects = self.tasks.kept.projects_of(&id);
-                (id, found.map(|found| (found.program, found.path)), projects)
+                (id, found, projects)
             })
             .collect();
         if removing.is_empty() {
@@ -959,11 +958,12 @@ impl Agents {
                 if !projects.is_empty() {
                     return kept::remove_projects(projects, &folder, id);
                 }
-                let Some((program, path)) = program else {
+                let Some((cli, program, path)) = program else {
                     return true;
                 };
-                (program.as_ref())
-                    .is_some_and(|program| kept::remove(program, path.as_deref(), &folder, id))
+                (program.as_ref()).is_some_and(|program| {
+                    kept::remove(*cli, program, path.as_deref(), &folder, id)
+                })
             });
             (removed.into_iter())
                 .map(|((id, ..), removed)| (id, removed))
@@ -988,8 +988,8 @@ impl Agents {
     }
 }
 
-/// How many messages of the user's `task` has.
-fn replies(task: &Task) -> usize {
+/// How many messages of the user's `task` has, after the one that started it.
+pub(super) fn replies(task: &Task) -> usize {
     (task.messages.iter())
         .filter(|message| message.who == Who::User)
         .count()
@@ -1004,7 +1004,7 @@ fn ended(task: &Task) -> bool {
 /// before left, as the file had it, else none. What the user asked stands as a task's title until
 /// its agent names it, and is never kept.
 fn title_of(task: &Task) -> String {
-    let named = task.named.is_some() || (task.from_before() && task.title != UNTITLED);
+    let named = task.named.is_some() || task.from_before();
     match named {
         true => task.title.to_string(),
         false => String::new(),
@@ -1056,10 +1056,9 @@ impl Task {
             },
             kept::End::Limit => State::Limit { resets: None },
         };
-        let title = match past.title.is_empty() {
-            true => UNTITLED.into(),
-            false => past.title.clone().into(),
-        };
+        // One its agent never named has no title of its own, here as in the file: every row of
+        // it reads `New Thread` (`handed::titled`).
+        let title: SharedString = past.title.clone().into();
         Task {
             agent,
             road: Some(road),
@@ -1112,6 +1111,7 @@ impl Task {
             kept_tabs: Vec::new(),
             ran_boxed: Vec::new(),
             copying: false,
+            sends: Default::default(),
             queued: Vec::new(),
             steered: 0,
             transcript: None,

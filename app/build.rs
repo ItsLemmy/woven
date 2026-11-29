@@ -21,6 +21,13 @@ fn main() {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
 
     println!("cargo::rustc-check-cfg=cfg(engine_header_mismatch)");
+    // Whether the core's header can make today's folders (#4252), read from the header itself so
+    // nobody has to remember to turn Sort Tabs into Folders on where it can work.
+    println!("cargo::rustc-check-cfg=cfg(today_folders)");
+    let declared = std::fs::read_to_string(&header).expect("couldn't read the core's header");
+    if declared.contains("bc_folder_create_today(") {
+        println!("cargo::rustc-cfg=today_folders");
+    }
     // The field wait's callback (#4462) is in the build line's header before dev/rework's, so the
     // browser sets it only where its header has it, and dev/rework builds without it.
     println!("cargo::rustc-check-cfg=cfg(header_page_in_field)");
@@ -78,6 +85,11 @@ fn main() {
     let name_text = std::fs::read_to_string(&name).expect("no branding/name");
     println!("cargo:rustc-env=APP_NAME={}", name_text.trim());
     println!("cargo:rerun-if-changed={}", name.display());
+    // The rework's daily copy (the rework feature, build.sh rework), whose crash reports and counts
+    // name a channel of their own (build_info::channel).
+    if std::env::var_os("CARGO_FEATURE_REWORK").is_some() {
+        println!("cargo:rustc-env=APP_REWORK=1");
+    }
     // The product's name as the app's own strings say it (src/product.rs), which a fork changes
     // as it does the name above; the bundle, its file and data folder keep branding/name.
     let product = root.join("branding/product");

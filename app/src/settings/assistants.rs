@@ -74,7 +74,8 @@ impl Settings {
                 marked == Some(cli),
                 self.a11y,
                 self.menu_at(Popup::Assistant(cli)),
-                // check.sh clicks it here to run tasks with this assistant.
+                // check.sh clicks them here: the row's button, Sign In or ⋯, and its mark.
+                self.drawn(format!("assistant button {}", cli.id())),
                 self.drawn(format!("assistant mark {}", cli.id())),
                 Rc::new(act),
             );
@@ -240,11 +241,21 @@ impl Settings {
         cx: &mut Context<Self>,
     ) {
         let name = cli.assistant();
-        let message = format!("Sign out of {name}?");
-        let detail = format!(
-            "This signs {name} out everywhere you use it, not just in {}.",
-            env!("PRODUCT_NAME")
-        );
+        // A sign-in from its box is woven's alone (SI5, SI2, #4497); any other is the program's
+        // own, everywhere it's used.
+        let (message, detail) = match agents.read(cx).signs_in_boxed(cli) {
+            true => {
+                use browser::agents::sign_in::{sign_woven_out, signs_woven_out};
+                (sign_woven_out(cli), signs_woven_out(cli))
+            }
+            false => (
+                format!("Sign out of {name}?"),
+                format!(
+                    "This signs {name} out everywhere you use it, not just in {}.",
+                    env!("PRODUCT_NAME")
+                ),
+            ),
+        };
         let agents = agents.clone();
         let sign_out = move |cx: &mut App| {
             log!("browser: assistant sign-out {}", cli.id());

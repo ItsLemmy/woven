@@ -41,14 +41,24 @@ fn codex_writes_in_its_home_its_four_sign_in_names_alone_each_directly_in_it() {
             "(allow file-write* (literal (string-append (param \"CLI_HOME\") \"/auth.json.lock\")))",
         ]
     );
-    // Claude Code's one fallback file, and nothing else of its home.
+    // Claude Code's fallback file, made new beside it and renamed into place, and the lock it
+    // takes as a folder alone, and nothing else of its home (#4497).
     let text = home(Cli::Claude);
+    let lock = "(literal (string-append (param \"CLI_HOME\") \"/.storage-write.lock\"))";
     assert_eq!(
         write_allows(&text),
         [
-            "(allow file-write* (literal (string-append (param \"CLI_HOME\") \"/.credentials.json\")))"
+            "(allow file-write* (regex (string-append \"^\" (regex-quote (param \"CLI_HOME\")) \
+             \"/\\\\.credentials\\\\.json\\\\.tmp\\\\.[^/]+$\")))",
+            "(allow file-write* (literal (string-append (param \"CLI_HOME\") \"/.credentials.json\")))",
+            &format!("(allow file-write* {lock})"),
         ]
     );
+    let folder_alone = format!(
+        "(deny file-write-create (require-all {lock} (require-not (vnode-type DIRECTORY))))"
+    );
+    assert!(text.lines().any(|line| line == folder_alone));
+    assert!(!home(Cli::Codex).contains("storage-write"));
 }
 
 #[test]
@@ -108,6 +118,11 @@ fn every_parameter_inside_a_regex_is_quoted() {
         .into_iter()
         .chain(texts)
     {
+        // But `ABOVE`, which is a regex itself, every character in it quoted as it's made
+        // (`matching`, and the_regex_above_matches_each_folder_alone).
+        let above = format!("(regex (param \"{ABOVE}\"))");
+        assert!(text.matches(&above).count() <= 1);
+        let text = text.replace(&above, "");
         let mut rest = text.as_str();
         while let Some(at) = rest.find("(regex ") {
             rest = &rest[at + "(regex ".len()..];
@@ -230,13 +245,147 @@ fn shapes() -> Vec<Shape> {
                     project,
                     program_folder,
                     port: 49152,
-                    ancestors: 3,
+                    above: true,
                     developer,
+                    sign_in: false,
                 });
             }
         }
     }
     shapes
+}
+
+/// The folders `ABOVE` matches of every folder the parameters name or are in, as the system's
+/// regexes match: each path the parameters name and every folder above one, tried.
+fn aboves(rules: &Rules) -> Vec<PathBuf> {
+    let Some((_, regex)) = rules.params.iter().find(|(key, _)| *key == ABOVE) else {
+        return Vec::new();
+    };
+    let regex = fancy_regex::Regex::new(regex.to_str().unwrap()).unwrap();
+    let mut tried: Vec<PathBuf> = Vec::new();
+    for (key, path) in &rules.params {
+        if *key == ABOVE {
+            continue;
+        }
+        for each in path.ancestors() {
+            if !tried.iter().any(|known| known == each) {
+                tried.push(each.to_path_buf());
+            }
+        }
+    }
+    (tried.into_iter())
+        .filter(|path| regex.is_match(path.to_str().unwrap()).unwrap())
+        .collect()
+}
+
+/// `ABOVE`'s regex matches each folder whole and nothing else, whatever its name holds: no
+/// character in a name of the user's widens it to another folder, one inside it or one above.
+#[test]
+fn the_regex_above_matches_each_folder_alone() {
+    let folders: Vec<PathBuf> = [
+        "/a/b.c", "/x|y", "/p(q)*", "/r\\s+", "/t[u]$", "/v^{2}?", "/w x",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    let regex = fancy_regex::Regex::new(&matching(&folders).unwrap()).unwrap();
+    for folder in &folders {
+        assert!(
+            regex.is_match(folder.to_str().unwrap()).unwrap(),
+            "{folder:?}"
+        );
+    }
+    for other in [
+        "/a/bxc", "/a/b.c/d", "/a", "/x", "/y", "/p", "/pq", "/pqqq", "/rs", "/r\\ss", "/tu", "/t",
+        "/v", "/v^2", "/w", "/", "",
+    ] {
+        assert!(!regex.is_match(other).unwrap(), "{other:?}");
+    }
+    let root_alone = matching(&[PathBuf::from("/a")]).unwrap();
+    assert_eq!(root_alone, "^(/a)$");
+}
+
+/// The folders are written as their tree, each name once, and match as each whole did: a folder
+/// they're in that isn't one of them, one inside the deepest, one a letter off, none matches.
+#[test]
+fn the_folders_above_are_one_tree_that_matches_each_alone() {
+    let folders: Vec<PathBuf> = ["/a/b", "/a/b/c", "/a/d", "/x/y.z", "/x/y.z/w"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let written = matching(&folders).unwrap();
+    assert_eq!(written, "^(/a(/b(/c)?|/d)|/x(/y\\.z(/w)?))$");
+    let regex = fancy_regex::Regex::new(&written).unwrap();
+    for folder in &folders {
+        assert!(
+            regex.is_match(folder.to_str().unwrap()).unwrap(),
+            "{folder:?}"
+        );
+    }
+    for other in [
+        "/a",
+        "/x",
+        "/a/b/c/e",
+        "/a/bc",
+        "/a/b/",
+        "/a/d/c",
+        "/x/yaz",
+        "/x/y.z/w/v",
+        "/b",
+        "/",
+        "",
+    ] {
+        assert!(!regex.is_match(other).unwrap(), "{other:?}");
+    }
+}
+
+/// A folder named with the regexes' marks and a letter past ASCII, as a user may name one, is
+/// matched whole and alone: not by a neighbour a letter off, one its marks would match were they
+/// read as marks, nor a folder inside it.
+#[test]
+fn a_folder_named_with_marks_and_an_accent_matches_only_itself() {
+    let folder = PathBuf::from("/Users/someone/a+b (1) [x] café");
+    let regex = fancy_regex::Regex::new(&above_of(std::slice::from_ref(&folder)).unwrap()).unwrap();
+    assert!(regex.is_match(folder.to_str().unwrap()).unwrap());
+    for other in [
+        "a+b (1) [x] cafe",
+        "aab (1) [x] café",
+        "a+b (1) [x] café/x",
+        "ab (1) [x] café",
+        "a+b 1 [x] café",
+        "a+b (1) x café",
+        "a+b (1) [x] caf",
+    ] {
+        let other = format!("/Users/someone/{other}");
+        assert!(!regex.is_match(&other).unwrap(), "{other:?}");
+    }
+    assert!(!regex.is_match("/Users/someone").unwrap());
+}
+
+/// `ABOVE` takes up to `ABOVE_MAX` bytes and not one more: past it the box isn't put up, and the
+/// sentence says how many bytes it would have taken, with no path in it (#4509).
+#[test]
+fn the_folders_above_fit_to_the_last_byte_the_launcher_has() {
+    // A folder of `bytes`, which the regex takes with its four marks: "^(" and ")$".
+    let folder = |bytes: usize| PathBuf::from(format!("/{}", "a".repeat(bytes - 1)));
+    let fits = above_of(&[folder(ABOVE_MAX - 4)]).unwrap();
+    assert_eq!(fits.len(), ABOVE_MAX);
+    let why = above_of(&[folder(ABOVE_MAX - 3)]).unwrap_err().to_string();
+    assert_eq!(
+        why,
+        format!("{ABOVE_TOO_LONG}: {} of {ABOVE_MAX}", ABOVE_MAX + 1)
+    );
+    assert!(says_why(&why));
+    assert!(!why.contains('/') && !why.contains("aa"), "{why}");
+    // As every name past UTF-8 is refused, in a sentence of its own.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let not_utf8 = PathBuf::from(std::ffi::OsStr::from_bytes(b"/a\xff"));
+        let why = above_of(&[not_utf8]).unwrap_err().to_string();
+        assert_eq!(why, NOT_UTF8);
+        assert!(says_why(&why));
+    }
 }
 
 /// A program named alone is one literal, read and mapped as the bridge is, with nothing of its
@@ -385,28 +534,29 @@ fn every_parameter_is_one_of_the_named() {
         for (at, _) in text.match_indices("(param \"") {
             let rest = &text[at + "(param \"".len()..];
             let key = &rest[..rest.find('"').unwrap()];
-            let up = (UP[..shape.ancestors]).contains(&key);
-            assert!(named.contains(&key) || up, "{key}");
+            assert!(named.contains(&key) || key == ABOVE, "{key}");
         }
     }
 }
 
 #[test]
-fn the_folders_above_are_their_names_alone_each_a_literal() {
+fn the_folders_above_are_their_names_alone_in_one_regex() {
     for shape in shapes() {
         let text = text(&shape);
         let lines: Vec<&str> = (text.lines())
-            .filter(|line| line.contains("(param \"UP_"))
+            .filter(|line| line.contains(&format!("(param \"{ABOVE}\")")))
             .collect();
-        assert_eq!(lines.len(), shape.ancestors);
-        for (line, up) in lines.iter().zip(UP) {
-            assert_eq!(
-                *line,
-                format!(
-                    "(allow file-read-metadata file-test-existence (literal (param \"{up}\")))"
-                )
-            );
-        }
+        assert_eq!(
+            lines,
+            [format!(
+                "(allow file-read-metadata file-test-existence (regex (param \"{ABOVE}\")))"
+            )]
+        );
+        let none = super::text(&Shape {
+            above: false,
+            ..shape
+        });
+        assert!(!none.contains(ABOVE));
     }
     let above = ancestors(
         [
@@ -598,6 +748,33 @@ fn the_network_is_the_listener_and_the_sockets_alone() {
     }
 }
 
+/// A sign-in's box adds a server of the program's own on this computer's addresses and nothing
+/// else; a run's box has none, so nothing a run starts takes a connection (#4497).
+#[test]
+fn only_a_sign_ins_box_takes_a_connection_and_only_on_this_computer() {
+    let server = [
+        "(allow network-bind (local ip \"localhost:*\"))",
+        "(allow network-inbound (local ip \"localhost:*\"))",
+    ];
+    for shape in shapes() {
+        let run = text(&shape);
+        let ours = ours(&run);
+        assert!(!ours.contains("network-inbound"));
+        assert!(!(ours.lines()).any(|line| line.contains("network-bind") && line.contains("ip")));
+        let sign_in = text(&Shape {
+            sign_in: true,
+            ..shape
+        });
+        let added: Vec<&str> = (sign_in.lines())
+            .filter(|line| !run.lines().any(|each| each == *line))
+            .collect();
+        assert_eq!(added, server);
+        let lines: Vec<&str> = sign_in.lines().collect();
+        let at = |wanted: &str| lines.iter().position(|line| *line == wanted).unwrap();
+        assert!(at("(deny network*)") < at(server[0]));
+    }
+}
+
 #[test]
 fn the_home_writes_come_after_every_other_write_allow() {
     // A kept run's own folder comes after them, as `a_kept_run_writes_its_own_folder_of_projects`
@@ -622,6 +799,129 @@ fn the_home_writes_come_after_every_other_write_allow() {
             .count();
         assert!(others > 0);
     }
+}
+
+/// A kept task whose profile and home sit deeper than an installed browser's, its program where
+/// the installer puts it, on a thread with two folders the user granted elsewhere, fits the
+/// launcher, and its count doesn't grow with how deep its folders are: the folders above take one
+/// parameter however many there are, and a granted folder none, as it reaches the model through
+/// ilo's tools alone (#4509).
+#[cfg(unix)]
+#[test]
+fn a_deep_profile_and_home_still_fit_the_launcher_at_any_depth() {
+    let folder = Folder::new("deep");
+    let made = |name: &str| {
+        let path = folder.0.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::canonicalize(path).unwrap()
+    };
+    let program = made("Users/someone/.local/share/claude/versions").join("1.0.0");
+    std::fs::write(&program, "").unwrap();
+    let bridge = made("Applications/ilo.app/Contents/MacOS").join("mcp-bridge");
+    std::fs::write(&bridge, "").unwrap();
+    let granted = [
+        made("Volumes/Disk/work"),
+        made("Users/someone/Documents/a/b"),
+    ];
+    let place = Places::make(&folder.0.join("places")).unwrap();
+    let count = |deeper: &str| {
+        let profile = made(&format!(
+            "Users/someone/{deeper}/Library/Application Support/ilo"
+        ));
+        let (task, tmp, home) = (
+            made(&format!(
+                "{}/Tasks/task-1",
+                profile
+                    .strip_prefix(&folder.0.canonicalize().unwrap())
+                    .unwrap()
+                    .display()
+            )),
+            profile.join("Tasks/.tmp/0123456789abcdef"),
+            profile.join("Assistants/Claude"),
+        );
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let (config, socket) = (
+            profile.join("Tasks/task-1.json"),
+            profile.join("Agents.sock"),
+        );
+        let (claude_config, project) = (home.join(".claude.json"), home.join("projects/-task-1"));
+        let paths = Paths {
+            task_dir: &task,
+            config: &config,
+            tmp: &tmp,
+            socket: &socket,
+            program: Program::File(&program),
+            bridge: &bridge,
+            cli_home: &home,
+            claude_config: Some(&claude_config),
+            project: Some(&project),
+            developer: None,
+        };
+        let rules = rules(Cli::Claude, 49152, &paths, place.mark(), false).unwrap();
+        for granted in &granted {
+            assert!(
+                !rules
+                    .params
+                    .iter()
+                    .any(|(_, path)| path.starts_with(granted))
+            );
+        }
+        assert!(rules.params.len() <= PARAMETERS_MAX);
+        rules.params.len()
+    };
+    assert_eq!(count("a/b/c/d"), count("a/b/c/d/e/f/g/h/i/j"));
+}
+
+/// A folder the rules name that is also above another they name, as Claude Code's home is above
+/// its `.claude.json` and its `projects`, has its name allowed as every folder above does, in the
+/// one parameter they all take (#4509).
+#[cfg(unix)]
+#[test]
+fn a_named_folder_above_another_spends_no_parameter_of_its_own() {
+    let folder = Folder::new("named-above");
+    let made = |name: &str| {
+        let path = folder.0.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::canonicalize(path).unwrap()
+    };
+    let (task, tmp, program, home) = (
+        made("Tasks/task"),
+        made("Tasks/.tmp/0123456789abcdef"),
+        made("program"),
+        made("Assistants/Claude"),
+    );
+    let bridge = made("ilo.app/Contents/MacOS").join("mcp-bridge");
+    std::fs::write(&bridge, "").unwrap();
+    let place = Places::make(&folder.0.join("places")).unwrap();
+    let (config, socket) = (
+        folder.0.join("Tasks/task.json"),
+        folder.0.join("Agents.sock"),
+    );
+    let (claude_config, project) = (home.join(".claude.json"), home.join("projects/-task"));
+    let paths = Paths {
+        task_dir: &task,
+        config: &config,
+        tmp: &tmp,
+        socket: &socket,
+        program: Program::Folder(&program),
+        bridge: &bridge,
+        cli_home: &home,
+        claude_config: Some(&claude_config),
+        project: Some(&project),
+        developer: None,
+    };
+    let rules = rules(Cli::Claude, 49152, &paths, place.mark(), false).unwrap();
+    let above = aboves(&rules);
+    for folder in [
+        &home,
+        &home.join("projects"),
+        &home.parent().unwrap().to_path_buf(),
+    ] {
+        assert!(above.contains(folder), "{folder:?}");
+    }
+    // Its eleven named paths, the mark, and the one parameter for every folder above them.
+    assert_eq!(rules.params.len(), 11 + 1 + 1);
 }
 
 #[cfg(unix)]
@@ -655,32 +955,20 @@ fn the_rules_name_each_path_resolved_and_fit_the_launcher() {
         project: None,
         developer: None,
     };
-    let rules = rules(Cli::Codex, 49152, &paths, place.mark()).unwrap();
+    let rules = rules(Cli::Codex, 49152, &paths, place.mark(), false).unwrap();
     let keys: Vec<&str> = rules.params.iter().map(|(key, _)| *key).collect();
     for (at, key) in keys.iter().enumerate() {
         assert!(!keys[..at].contains(key), "{key}");
     }
     assert!(keys.len() <= PARAMETERS_MAX);
     let root = std::fs::canonicalize(&folder.0).unwrap();
-    let ups: Vec<&PathBuf> = (rules.params.iter())
-        .filter(|(key, _)| key.starts_with("UP_"))
-        .map(|(_, path)| path)
-        .collect();
+    let ups = aboves(&rules);
     // The test's own folder and each above it, and the folders in it with something named.
-    assert!(ups.contains(&&root) && ups.contains(&&root.join("Tasks")));
-    assert!(ups.contains(&&root.join("Tasks/.tmp")));
-    assert!(ups.contains(&&root.join("ilo.app/Contents/MacOS")));
+    assert!(ups.contains(&root) && ups.contains(&root.join("Tasks")));
+    assert!(ups.contains(&root.join("Tasks/.tmp")));
+    assert!(ups.contains(&root.join("ilo.app/Contents/MacOS")));
     assert_eq!(ups.len(), root.ancestors().count() - 1 + 2 + 3);
-    assert!(
-        rules
-            .text
-            .contains(&format!("(param \"UP_{}\")", ups.len() - 1))
-    );
-    assert!(
-        !rules
-            .text
-            .contains(&format!("(param \"UP_{}\")", ups.len()))
-    );
+    assert!(rules.text.contains(&format!("(param \"{ABOVE}\")")));
     // A text with no path in it: nothing of the test's folder.
     assert!(!rules.text.contains(root.to_str().unwrap()));
     // The longest text leaves the launcher's hand-off room for every parameter at the length of
@@ -690,16 +978,21 @@ fn the_rules_name_each_path_resolved_and_fit_the_launcher() {
         .map(|shape| text(shape).len())
         .max()
         .unwrap();
-    assert!(longest + PARAMETERS_MAX * (64 + 16) < super::super::launch::HANDOFF_MAX);
-    // A run's folder deeper than the parameters reach isn't boxed.
-    let deep = (0..PARAMETERS_MAX).fold(task.clone(), |path, at| path.join(at.to_string()));
+    // Each named path at 64 bytes, and the regex above them at its longest.
+    let named = 13 * (64 + 16);
+    assert!(longest + named + 16 + ABOVE_MAX < super::super::launch::HANDOFF_MAX);
+    // A run's folder deeper than the parameters once reached is boxed, at the same count.
+    let deep = (0..16).fold(task.clone(), |path, at| path.join(at.to_string()));
     std::fs::create_dir_all(&deep).unwrap();
-    let paths = Paths {
-        task_dir: &deep,
-        ..paths
-    };
-    let refused = rules_for(&paths, place.mark()).unwrap_err();
-    assert_eq!(refused.to_string(), TOO_DEEP);
+    let deeper = rules_for(
+        &Paths {
+            task_dir: &deep,
+            ..paths
+        },
+        place.mark(),
+    )
+    .unwrap();
+    assert_eq!(deeper.params.len(), rules.params.len());
 }
 
 /// The bridge is read as the one file it is, by its parameter alone: no line reaches into ilo's
@@ -756,14 +1049,16 @@ fn the_bridge_is_its_own_literal_and_nothing_of_the_bundle_is_a_subpath() {
             assert_eq!(path, &bridge);
         } else if path.starts_with(&bundle) || bundle.starts_with(path) {
             // The bundle's folders, and those above it, only ever by name.
-            assert!(key.starts_with("UP_"), "{key}");
+            assert_eq!(*key, ABOVE);
             assert!(!rules.text.contains(&format!("(subpath (param \"{key}\"))")));
         }
     }
+    assert!(aboves(&rules).contains(&bridge.parent().unwrap().to_path_buf()));
+    assert!(aboves(&rules).contains(&bundle));
 }
 
 fn rules_for(paths: &Paths, mark: &Mark) -> io::Result<Rules> {
-    rules(Cli::Codex, 49152, paths, mark)
+    rules(Cli::Codex, 49152, paths, mark, false)
 }
 
 /// The first run of the whole text: the system takes it, and a shell started inside it makes a
@@ -825,6 +1120,68 @@ fn a_shell_starts_inside_the_whole_text_and_reaches_no_folder_of_the_users() {
         "refused\nrefused\nrefused\nmade\n",
         "{err}"
     );
+}
+
+/// A sign-in's box lets Claude Code save its sign-in as its file store does when the Keychain
+/// refuses it (2.1.332): its lock taken as a folder, the file made new beside it, renamed into
+/// place, and the lock let go. Nothing goes inside the lock, and neither is made as anything else
+/// (#4497).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sign_ins_box_saves_claudes_sign_in_as_its_file_store_does() {
+    use std::process::Stdio;
+    let folder = Folder::new("claude-save");
+    let made = |name: &str| {
+        let path = folder.0.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let (task, tmp, home) = (made("task"), made("tmp/0123456789abcdef"), made("home"));
+    let place = Places::make(&folder.0.join("places")).unwrap();
+    let none = task.join("none");
+    let paths = Paths {
+        task_dir: &task,
+        config: &none,
+        tmp: &tmp,
+        socket: &none,
+        program: Program::Folder(Path::new("/bin")),
+        bridge: Path::new("/bin/sh"),
+        cli_home: &home,
+        claude_config: Some(&home.join(".claude.json")),
+        project: None,
+        developer: None,
+    };
+    let rules = rules(Cli::Claude, 49152, &paths, place.mark(), true).unwrap();
+    let wall = super::super::Wall::inside(&rules, &[]).unwrap();
+    let mut command = wall.command(Path::new("/bin/sh"));
+    let script = r#"set -C; home="$0"; lock="$home/.storage-write.lock"
+        temp="$home/.credentials.json.tmp.0123abcd"
+        /bin/mkdir "$lock" || echo no-lock
+        /bin/mkdir "$lock/inside" 2>/dev/null && echo inside
+        printf '{}' > "$temp" || echo no-temp
+        /bin/chmod 600 "$temp" || echo no-mode
+        /bin/mv "$temp" "$home/.credentials.json" || echo no-rename
+        /bin/rmdir "$lock" || echo no-unlock
+        /bin/ln -s /tmp "$lock" 2>/dev/null && echo linked
+        /bin/mkdir "$home/.credentials.json.tmp.made" 2>/dev/null && echo temp-folder
+        echo ended"#;
+    command
+        .args(["-c", script])
+        .arg(&home)
+        .current_dir(&task)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let (mut child, rising) = wall.start(&mut command).unwrap();
+    drop(child.stdin.take());
+    let risen = rising.expect("a walled start").risen();
+    let output = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(risen, Ok(()), "{err}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ended\n", "{err}");
+    let saved = std::fs::read_to_string(home.join(".credentials.json"));
+    assert_eq!(saved.ok().as_deref(), Some("{}"));
+    assert!(!home.join(".storage-write.lock").exists());
 }
 
 /// The whole text with the program named alone, as a program kept loose in a folder of the
@@ -1149,9 +1506,7 @@ fn the_developer_folder_joins_only_while_the_parameters_fit() {
         developer: Some(&developer_dir),
     };
     let root = std::fs::canonicalize(&folder.0).unwrap();
-    let up = |rules: &Rules, path: &Path| {
-        (rules.params.iter()).any(|(key, each)| key.starts_with("UP_") && each == path)
-    };
+    let up = |rules: &Rules, path: &Path| aboves(rules).iter().any(|each| each == path);
     let with = rules_for(&paths, place.mark()).unwrap();
     let real = root.join("Applications/Xcode.app/Contents/Developer");
     assert!(with.params.contains(&(DEVELOPER, real.clone())));
@@ -1172,29 +1527,17 @@ fn the_developer_folder_joins_only_while_the_parameters_fit() {
     assert!(!(without.params.iter()).any(|(key, _)| *key == DEVELOPER));
     assert!(!without.text.contains(DEVELOPER));
     assert!(!up(&without, &root.join("Applications")));
-    // The deepest run folder that fits without it: with it, the same run starts, without it.
-    let deepest = (0..PARAMETERS_MAX)
-        .map(|depth| (0..depth).fold(task.clone(), |path, at| path.join(at.to_string())))
-        .take_while(|deep| {
-            std::fs::create_dir_all(deep).unwrap();
-            let paths = Paths {
-                task_dir: deep,
-                developer: None,
-                ..paths
-            };
-            rules_for(&paths, place.mark()).is_ok()
-        })
-        .last()
-        .unwrap();
+    // However deep the run's folder, the folders above take one parameter, so it still joins.
+    let deep = (0..16).fold(task.clone(), |path, at| path.join(at.to_string()));
+    std::fs::create_dir_all(&deep).unwrap();
     let full = rules_for(
         &Paths {
-            task_dir: &deepest,
+            task_dir: &deep,
             ..paths
         },
         place.mark(),
     )
     .unwrap();
-    assert!(!(full.params.iter()).any(|(key, _)| *key == DEVELOPER));
-    assert!(!full.text.contains(DEVELOPER));
-    assert!(full.params.len() <= PARAMETERS_MAX);
+    assert!(full.params.contains(&(DEVELOPER, real.clone())));
+    assert_eq!(full.params.len(), with.params.len());
 }

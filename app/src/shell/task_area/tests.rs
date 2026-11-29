@@ -15,8 +15,12 @@ use gpui::{
 
 use super::{PICTURE_WAIT, Zoom, pushed, split, watched};
 use crate::agents::Status;
-use crate::shell::{Command, Folders, Page, PagePicture, Shell, recorder::Recorder};
+use crate::shell::{
+    Command, Folders, Page, PagePicture, Shell, live_tiles::LiveTiles, recorder::Recorder,
+};
 use crate::tokens::shell::conversation::ilo::ARM;
+
+mod outline;
 
 /// The user's Space 1 with tabs 10 and 11, shown with 10, Claude Code's own Space 2 with tab 20,
 /// Space 3 of the task task-1, run by Claude Code, with tabs 30 and 31, and the user's empty
@@ -1629,6 +1633,7 @@ fn watching_working(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
         name: "Claude".into(),
         replies: true,
         title: "Find a flight".into(),
+        unnamed: false,
         status: "Clicking “Tickets”".into(),
         steps: Vec::new(),
         last_tab: None,
@@ -1813,6 +1818,436 @@ fn an_agents_split_never_shows_its_pages_dialogs(cx: &mut TestAppContext) {
     assert!(shown.is_empty(), "{shown:?}");
 }
 
+/// A conversation open on a host whose core shows tiles, as the Mac's does, and the task's tab 30
+/// watched from its picture, at rest, with the agent at work in it.
+fn watching_tile(shell: &Entity<Shell>, host: &Rc<Recorder>, cx: &mut VisualTestContext) {
+    still(cx);
+    host.shows_tiles.set(Some(true));
+    let tiles = LiveTiles::new(host.clone());
+    let view = conversation(cx);
+    shell.update(cx, |shell, cx| {
+        shell.open_task(3, view, cx);
+        shell.set_agent_status(at_work(Vec::new()), cx);
+        shell.agent_acted("task-1".into(), 30, cx);
+    });
+    let thumb = Bounds::new(point(px(400.), px(300.)), size(px(160.), px(100.)));
+    assert!(shell.update(cx, |shell, cx| {
+        shell.watch_task_page_from(30, thumb, None, false, Some(tiles), cx)
+    }));
+    draw(shell, cx);
+}
+
+fn at_work(held: Vec<(u64, SharedString)>) -> Vec<Status> {
+    vec![Status {
+        agent: "task-1".into(),
+        name: "Claude".into(),
+        space: 3,
+        doing: "Typed · flights.example".into(),
+        held,
+    }]
+}
+
+/// Where the watched tile goes now: the watched page's place.
+fn tile_place(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    shell.read_with(cx, |shell, _| {
+        let (card, _) = shell.page_frame(shell.viewport);
+        watched(shell.page_part(card))
+    })
+}
+
+fn tile_line(at: Bounds<Pixels>) -> String {
+    format!(
+        "tile 30 at {} {} {} {} radius",
+        f32::from(at.origin.x),
+        f32::from(at.origin.y),
+        f32::from(at.size.width),
+        f32::from(at.size.height)
+    )
+}
+
+/// Nothing the shell asked of the core put the agent's page in the window, where it would have the
+/// window's size and place.
+fn page_untouched(asked: &[String]) {
+    for line in asked {
+        assert!(
+            !["select 30", "select 31", "show space 3"].contains(&line.as_str()),
+            "{asked:?}"
+        );
+    }
+}
+
+/// Watched where the core shows tiles, the agent's page is its tile grown to the area (#3788): out
+/// of its picture to the page's part of the card, the size the page was made at (#4355). The
+/// window never shows its tab, so the page keeps its size and place.
+#[gpui::test]
+fn a_watched_page_is_its_tile_grown_to_the_area(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    let asked = host.take();
+    let thumb = Bounds::new(point(px(400.), px(300.)), size(px(160.), px(100.)));
+    let from = crate::shell::live_tiles::page_in(thumb);
+    let tiles: Vec<_> = (asked.iter())
+        .filter(|line| line.starts_with("tile"))
+        .collect();
+    assert!(tiles[0].starts_with(&tile_line(from)), "{asked:?}");
+    let place = tile_place(&shell, cx);
+    assert!(
+        asked.iter().any(|line| line.starts_with(&tile_line(place))),
+        "{asked:?}"
+    );
+    page_untouched(&asked);
+    let (card, _) = shell.read_with(cx, |shell, _| shell.page_frame(shell.viewport));
+    assert_eq!(place, split(card).0);
+    assert!(
+        !asked.iter().any(|line| line.starts_with("agent page size")),
+        "watching told the core another size: {asked:?}"
+    );
+}
+
+/// The page watched scrolls under the trackpad as in its tab, from its first frame in the tile to
+/// its rest, and the wheel goes with the tile once a click takes the page over (#4441).
+#[gpui::test]
+fn a_watched_page_takes_the_wheel_until_it_is_taken_over(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    let asked = host.take();
+    assert!(
+        asked.iter().any(|line| line.starts_with("tile 30 ")),
+        "{asked:?}"
+    );
+    assert!(host.tiles_taking_wheel.borrow().contains(&30));
+
+    let place = tile_place(&shell, cx);
+    cx.simulate_click(place.center(), gpui::Modifiers::none());
+    shell.update(cx, |shell, cx| {
+        shell.set_agent_status(at_work(vec![(30, "".into())]), cx)
+    });
+    shell.update(cx, |shell, _| shell.age_watch_press());
+    draw(&shell, cx);
+    assert!(host.take().contains(&"end tile 30".to_string()));
+    assert!(host.tiles_taking_wheel.borrow().is_empty());
+}
+
+/// A window resized while a tile is watched moves the tile alone: the agent's page is never laid
+/// out, selected or shown in the window. Standing on another of the task's pages needs the
+/// conversation's own tiles, so its test is the conversation's
+/// (`standing_on_a_page_ends_the_conversations_other_tiles`).
+#[gpui::test]
+fn a_resize_moves_only_the_tile(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    host.take();
+    cx.simulate_resize(size(px(1000.), px(640.)));
+    draw(&shell, cx);
+    let asked = host.take();
+    let place = tile_place(&shell, cx);
+    assert!(
+        asked.iter().any(|line| line.starts_with(&tile_line(place))),
+        "{asked:?}"
+    );
+    page_untouched(&asked);
+    assert!(
+        !asked.iter().any(|line| line.starts_with("end tile")),
+        "{asked:?}"
+    );
+}
+
+/// A page watched in its tile is logged where the tile is, once it's in place, all of its part as
+/// the page is that size (#4355): a check presses the middle of the place it reads, which the tile
+/// takes. On its way out of its picture it's logged nowhere, as each frame moves it.
+#[gpui::test]
+fn a_page_in_its_tile_is_logged_where_the_tile_is_once_in_place(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    cx.simulate_resize(size(px(1000.), px(640.)));
+    draw(&shell, cx);
+    let place = tile_place(&shell, cx);
+    let logged =
+        |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.task_page_at.get());
+    assert_eq!(logged(cx), Some(place));
+
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    set_zoom(
+        &shell,
+        cx,
+        Zoom::Out(Instant::now() + Duration::from_secs(60)),
+    );
+    shell.update(cx, |shell, _| shell.task_page_at.set(None));
+    draw(&shell, cx);
+    assert_eq!(logged(cx), None, "logged on its way out of its picture");
+    set_zoom(&shell, cx, Zoom::Rest);
+    draw(&shell, cx);
+    assert_eq!(logged(cx), Some(place));
+
+    host.take();
+    cx.simulate_click(place.center(), gpui::Modifiers::none());
+    assert_eq!(host.take(), ["focus page"]);
+}
+
+/// A press on the watched tile is using its page, never taking it (#4462): the page has the
+/// keyboard and stays the agent's, in its tile, the ARM past too.
+#[gpui::test]
+fn a_press_on_the_tile_uses_its_page_and_leaves_it_in_its_tile(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    host.take();
+    let place = tile_place(&shell, cx);
+    cx.simulate_click(place.center(), gpui::Modifiers::none());
+    assert_eq!(host.take(), ["focus page"]);
+    draw(&shell, cx);
+    shell.update(cx, |shell, _| shell.age_watch_press());
+    draw(&shell, cx);
+    let asked = host.take();
+    assert!(!asked.contains(&"end tile 30".to_string()), "{asked:?}");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+        Some(30)
+    );
+}
+
+/// The watched page in its tile whose renderer died leaves the tile's place to its card, as the
+/// window's page does its own (#3433). A press on the card's Reload is a press on the tile, which
+/// takes the page over, and loads the page again. The tile stays the area's meanwhile, so once the
+/// page is fine the watch is as it was, with no card.
+#[gpui::test]
+fn a_watched_tiles_page_that_died_shows_its_card_where_the_tile_is(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    let page = |trouble| Page {
+        url: "https://flights.example/".into(),
+        trouble,
+        ..Page::default()
+    };
+    let reload_drawn = |cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, _| shell.crash_reload_drawn.set(None));
+        draw(&shell, cx);
+        shell.read_with(cx, |shell, _| shell.crash_reload_drawn.get())
+    };
+    assert_eq!(reload_drawn(cx), None, "no card while the page is fine");
+
+    shell.update(cx, |shell, cx| {
+        shell.set_page(30, page(crate::shell::Trouble::Crashed), cx)
+    });
+    cx.run_until_parked();
+    let reload =
+        reload_drawn(cx).expect("the watched tile's page that died shows the card's Reload");
+    let place = tile_place(&shell, cx);
+    assert!(
+        place.contains(&reload.center()),
+        "{reload:?} is where the tile is, {place:?}"
+    );
+    let asked = host.take();
+    page_untouched(&asked);
+    assert!(!asked.contains(&"end tile 30".to_string()), "{asked:?}");
+
+    cx.simulate_click(reload.center(), gpui::Modifiers::none());
+    assert_eq!(host.take(), ["focus page", "reload 30"]);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+        Some(30),
+        "a tile still, as its page loads again"
+    );
+
+    shell.update(cx, |shell, cx| {
+        shell.set_page(30, page(crate::shell::Trouble::Fine), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(reload_drawn(cx), None, "no card once the page is fine");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+        Some(30)
+    );
+}
+
+/// A click where the watched tile is while it goes back into its picture reaches the conversation
+/// under it, as one does under a page going back (#3496), and takes nothing over (#4267).
+#[gpui::test]
+fn a_click_on_the_conversation_while_the_tile_goes_back_reaches_it(cx: &mut TestAppContext) {
+    // With motion, as reduced motion takes the page back at once.
+    let (shell, host, cx) = shell_with_task(cx);
+    host.shows_tiles.set(Some(true));
+    let tiles = LiveTiles::new(host.clone());
+    let clicks = Rc::new(std::cell::Cell::new(0));
+    let pictures = clicks.clone();
+    let view: AnyView = cx.update(|_, cx| cx.new(|_| Pictures(pictures)).into());
+    shell.update(cx, |shell, cx| {
+        shell.open_task(3, view, cx);
+        shell.set_agent_status(at_work(Vec::new()), cx);
+        shell.agent_acted("task-1".into(), 30, cx);
+    });
+    let thumb = Bounds::new(point(px(400.), px(300.)), size(px(160.), px(100.)));
+    assert!(shell.update(cx, |shell, cx| {
+        shell.watch_task_page_from(30, thumb, None, false, Some(tiles), cx)
+    }));
+    set_zoom(
+        &shell,
+        cx,
+        Zoom::Out(Instant::now() - Duration::from_secs(1)),
+    );
+    draw(&shell, cx);
+    let place = tile_place(&shell, cx);
+    // Held where its zoom back starts, the tile still fills the watched page's place.
+    shell.update(cx, |shell, _| shell.hold_task_page_going_back());
+    draw(&shell, cx);
+    host.take();
+    cx.simulate_click(place.center(), gpui::Modifiers::none());
+    assert_eq!(clicks.get(), 1, "the click on the conversation was lost");
+    let asked = host.take();
+    assert!(
+        !asked.iter().any(|line| line.starts_with("take over")),
+        "{asked:?}"
+    );
+}
+
+/// A handoff or an ask while the user watches the tile is the agent's doing, not the user's, by
+/// the hold's kind and whatever words the agent gave it, none too: the page stays a tile for ARM,
+/// so a click meant for the tile reaches nothing, then it's the window's page with the keyboard
+/// left where it was, for the user's first click in the page to give it.
+#[gpui::test]
+fn a_handoff_while_a_tile_is_watched_asks_no_focus_page(cx: &mut TestAppContext) {
+    for why in ["Sign in to continue", ""] {
+        let (shell, host, cx) = shell_with_task(cx);
+        watching_tile(&shell, &host, cx);
+        host.take();
+        let keyboard = |asked: &[String]| {
+            (asked.iter()).any(|line| line.starts_with("focus page") || line == "focus ui")
+        };
+        let status = at_work(vec![(30, why.into())]);
+        shell.update(cx, |shell, cx| shell.set_agent_status(status, cx));
+        draw(&shell, cx);
+        let asked = host.take();
+        assert!(!keyboard(&asked), "{why:?}: {asked:?}");
+        page_untouched(&asked);
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+            Some(30),
+            "{why:?}: a tile still, in the ARM"
+        );
+
+        shell.update(cx, |shell, _| shell.age_watch_press());
+        draw(&shell, cx);
+        let asked = host.take();
+        assert_eq!(
+            asked[..2],
+            ["end tile 30", "select 30"],
+            "{why:?}: {asked:?}"
+        );
+        assert!(!keyboard(&asked), "{why:?}: {asked:?}");
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+            None
+        );
+    }
+}
+
+/// A page ilo opens by itself where the core shows tiles: one the agent has is its tile grown to
+/// the area, which takes no input, so it's in place at once and the keyboard stays where it was;
+/// one handed to the user is the window's page, behind its picture till ARM, the keyboard left
+/// where it was there too.
+#[gpui::test]
+fn a_page_ilo_opens_in_its_tile_or_the_window_leaves_the_keyboard(cx: &mut TestAppContext) {
+    for handed in [false, true] {
+        let (shell, host, cx) = shell_with_task(cx);
+        still(cx);
+        host.shows_tiles.set(Some(true));
+        let tiles = LiveTiles::new(host.clone());
+        let view = conversation(cx);
+        let held = if handed {
+            vec![(30, "Sign in".into())]
+        } else {
+            Vec::new()
+        };
+        shell.update(cx, |shell, cx| {
+            shell.open_task(3, view, cx);
+            shell.set_agent_status(at_work(held), cx);
+        });
+        draw(&shell, cx);
+        host.take();
+        let thumb = Bounds::new(point(px(400.), px(300.)), size(px(160.), px(100.)));
+        assert!(shell.update(cx, |shell, cx| {
+            shell.watch_task_page_from(30, thumb, None, true, Some(tiles), cx)
+        }));
+        if handed {
+            core_shows_task(&shell, cx, 30);
+        }
+        draw(&shell, cx);
+        let asked = host.take();
+        assert!(
+            !(asked.iter()).any(|call| call == "focus page" || call == "focus ui"),
+            "handed {handed}: the page ilo opened moved the keyboard: {asked:?}"
+        );
+        assert_eq!(
+            (asked.iter()).any(|call| call == "select 30"),
+            handed,
+            "handed {handed}: {asked:?}"
+        );
+        let live =
+            |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.task_page_live());
+        assert_eq!(live(cx), (!handed).then_some(30), "handed {handed}");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs_f32(ARM + 0.1));
+        draw(&shell, cx);
+        assert_eq!(
+            live(cx),
+            Some(30),
+            "handed {handed}: not in place after ARM"
+        );
+        assert!(
+            !(host.take().iter()).any(|call| call == "focus page" || call == "focus ui"),
+            "handed {handed}: the page took the keyboard by itself once in place"
+        );
+    }
+}
+
+/// A page the user holds, a handoff's sign-in too, opens as the real page, the user's tab, with
+/// no press between: its picture's tile ends, and the window shows it.
+#[gpui::test]
+fn a_held_page_opens_as_the_real_page(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    still(cx);
+    host.shows_tiles.set(Some(true));
+    let tiles = LiveTiles::new(host.clone());
+    let view = conversation(cx);
+    shell.update(cx, |shell, cx| {
+        shell.open_task(3, view, cx);
+        shell.set_agent_status(at_work(vec![(30, "".into())]), cx);
+    });
+    host.take();
+    let thumb = Bounds::new(point(px(400.), px(300.)), size(px(160.), px(100.)));
+    assert!(shell.update(cx, |shell, cx| {
+        shell.watch_task_page_from(30, thumb, None, false, Some(tiles), cx)
+    }));
+    let asked = host.take();
+    assert!(
+        !asked.iter().any(|line| line.starts_with("tile")),
+        "{asked:?}"
+    );
+    assert_eq!(asked[..2], ["select 30", "focus page"], "{asked:?}");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+        None
+    );
+}
+
+/// Find, zoom and print on a watched tile do nothing: the page they'd act on isn't the window's.
+#[gpui::test]
+fn find_zoom_and_print_do_nothing_on_a_tile(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    host.take();
+    for command in [
+        Command::Find,
+        Command::Print,
+        Command::ActualSize,
+        Command::ZoomIn,
+        Command::ZoomOut,
+    ] {
+        shell.update(cx, |shell, cx| shell.run(command, "ui", cx));
+    }
+    draw(&shell, cx);
+    assert_eq!(host.take(), Vec::<String>::new());
+}
+
 /// The task's view stands where a page stands (#4205): with the sidebar hidden, ⌥ alone brings it
 /// out over the view and sends it away again, the pointer moving along the window's edge brings
 /// it out, and ⌘S docks it, the view staying up throughout. With the conversation alone and with
@@ -1977,9 +2412,9 @@ fn the_panel_stands_on_another_page_at_once(cx: &mut TestAppContext) {
     cx.update(|_, cx| cx.set_reduce_motion(false));
     draw(&shell, cx);
     host.take();
-    assert!(!shell.update(cx, |shell, cx| shell.stand_on_task_page(10, None, cx)));
+    assert!(!shell.update(cx, |shell, cx| shell.stand_on_task_page(10, None, None, cx)));
     assert!(host.take().is_empty(), "the user's own tab was selected");
-    assert!(shell.update(cx, |shell, cx| shell.stand_on_task_page(31, None, cx)));
+    assert!(shell.update(cx, |shell, cx| shell.stand_on_task_page(31, None, None, cx)));
     assert!(
         host.take().contains(&"select 31".to_string()),
         "the core wasn't asked for tab 31"
@@ -2073,4 +2508,91 @@ fn a_web_link_from_a_threads_page_opens_in_the_users_space(cx: &mut TestAppConte
             "standing {standing}: the thread's pages changed"
         );
     }
+}
+
+/// While a page is full screen, a watch has the whole card, so the core is told the card's size for
+/// an agent's page, and the size beside the conversation again once it's back (#4441).
+#[gpui::test]
+fn an_agents_page_takes_the_cards_size_while_a_page_is_full_screen(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    let said =
+        |size: gpui::Size<Pixels>| format!("{}x{}", f32::from(size.width), f32::from(size.height));
+    let card = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| shell.page_frame(shell.viewport).0)
+    };
+    draw(&shell, cx);
+    host.take();
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.set_page_fullscreen(true, window, cx)
+    });
+    draw(&shell, cx);
+    let full = card(&shell, cx);
+    assert_eq!(agent_page_sizes(&host.take()), [said(full.size)]);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.agent_page_sized),
+        Some(full.size)
+    );
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.set_page_fullscreen(false, window, cx)
+    });
+    draw(&shell, cx);
+    let back = card(&shell, cx);
+    assert_ne!(back, full, "the card didn't come back from full screen");
+    assert_eq!(agent_page_sizes(&host.take()), [said(split(back).0.size)]);
+}
+
+/// The size the shell tells the core a thread's page has watched here, from `calls`.
+fn agent_page_sizes(calls: &[String]) -> Vec<String> {
+    (calls.iter())
+        .filter_map(|call| call.strip_prefix("agent page size "))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The core makes an agent's page at the size the shell told it a watch gives, before any watch,
+/// so watching lays the page out at the size it already has and tells the core nothing new
+/// (#4355). The window's next size is told once, for the next page made.
+#[gpui::test]
+fn an_agents_page_is_made_at_the_size_a_watch_gives_it(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    let card = shell.read_with(cx, |shell, _| shell.page_frame(shell.viewport).0);
+    let stage = split(card).0.size;
+    let said =
+        |size: gpui::Size<Pixels>| format!("{}x{}", f32::from(size.width), f32::from(size.height));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.agent_page_sized),
+        Some(stage),
+        "the core wasn't told the stage's size before any watch"
+    );
+
+    still(cx);
+    let view = conversation(cx);
+    shell.update(cx, |shell, cx| shell.open_task(3, view, cx));
+    let thumb = Bounds::new(point(px(400.), px(300.)), size(px(160.), px(100.)));
+    assert!(shell.update(cx, |shell, cx| {
+        shell.watch_task_page(30, thumb, None, false, cx)
+    }));
+    core_shows_task(&shell, cx, 30);
+    draw(&shell, cx);
+    let (_, laid) = frames(&shell, cx);
+    assert_eq!(
+        laid.size, stage,
+        "the page watched isn't at the size it was made at"
+    );
+    assert_eq!(
+        agent_page_sizes(&host.take()),
+        Vec::<String>::new(),
+        "watching told the core another size"
+    );
+
+    cx.simulate_resize(size(px(1300.), px(820.)));
+    draw(&shell, cx);
+    let card = shell.read_with(cx, |shell, _| shell.page_frame(shell.viewport).0);
+    assert_eq!(
+        agent_page_sizes(&host.take()),
+        [said(split(card).0.size)],
+        "the window's new size wasn't told once"
+    );
 }

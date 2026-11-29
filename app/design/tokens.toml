@@ -883,6 +883,26 @@ contact = 0x0000_0040
 contact-y = 4.0
 contact-blur = 12.0
 
+[tab-picks]
+# A tab of the user's picked for a message, as a chip over the composer's field: 26 high at the
+# control radius, as the triggers beside it, 7 in at its left and 6 at its right, its icon 14, its
+# title 12 on a line of 16, and its ✕ 12, 6 apart, the chip at most 190 wide. The chips are 6
+# apart, wrapping, and 10 from the composer's top and sides. In a sent message a chip whose tab
+# did not go is drawn at 40 %.
+chip-height = 26.0
+chip-radius = 6.0
+chip-left = 7.0
+chip-right = 6.0
+chip-gap = 6.0
+chip-max = 190.0
+icon = 14.0
+title = 12.0
+title-line = 16.0
+close = 12.0
+between = 6.0
+inset = 10.0
+not-handed = 0.4
+
 [menu]
 # ilo's own context menu (ours, #331): 24 pt rows of 13 pt text in a panel of [floating]'s fill,
 # frosted where the host blurs under it, in glass (#4090): a light from the top, the floating rim
@@ -2097,7 +2117,7 @@ create-unnamed = 0.4
 # edge is a hairline of the floating level's rim, [elevation]'s `popover-rim` in the palette's ink,
 # with no frame of its own (#3976). Its shadow is its window's, which the OS draws.
 reveal-radius = 20.0
-window-button-y = 24.0
+window-button-y = 22.0
 window-button-size = 14.0
 window-button-glyph = 0x00000080
 # The window buttons: close, minimize and zoom.
@@ -2644,6 +2664,8 @@ main-end = 7.0
 cap = [18.0, 5.0, 11.0, 0.125]
 # The Welcome's larger buttons and its field: height, corners and words' size.
 welcome-button = [36.0, 10.0, 13.5]
+# The gap over the Welcome's Continue with Google, under Continue (v9 §3).
+welcome-google-gap = 8.0
 # The progress knot in the foot's middle, its ghost at this alpha of the text, and the seconds it
 # redraws in, ease-in-out.
 progress = 26.0
@@ -3451,6 +3473,9 @@ site-gap = 3.0
 # A page with no picture yet has only its favicon, or its site's globe, in its tile's middle at
 # this size.
 picture-empty-glyph = 16.0
+# Ours: a page that died keeps its last picture under a wash of the page's own plane at this, so it
+# reads as not live, with the crash card's glyph in its middle at a tab row's favicon's size.
+picture-crashed-wash = 0.72
 # The agent's text, at body, and the gap under each block.
 text-line = 21.0
 # The words the user and the assistant wrote, at this size on `text-line`, in the full ink at
@@ -3693,6 +3718,16 @@ row-left = 4.0
 row-gap = 8.0
 live = 12.0
 live-line = 16.0
+# The way back on a tab the user handed the thread (spec-held-abilities.md, part 1): after the
+# row's button, and at the right end of the page's tile head in the rail, whose right padding is
+# then `way-back-head-right`. A `way-back` box at `way-back-radius`, the tab-return glyph at
+# `way-back-glyph` in the text at `way-back-ink`, Dark and Light alike, on `held-button-fill` (the
+# stage's `button`) under the pointer.
+way-back = 22.0
+way-back-radius = 6.0
+way-back-glyph = 14.0
+way-back-ink = 0.7
+way-back-head-right = 6.0
 # The composer, reduced: `composer-radius`, the field `composer-field` high and `composer-field-x`
 # in, its words `composer-text` on `composer-line`; the row `composer-row` high, `composer-row-x` in,
 # the level `composer-level-x` in at `composer-level`/`composer-level-line`, the model in text-2

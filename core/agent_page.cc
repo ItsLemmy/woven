@@ -29,8 +29,10 @@
 #include "base/time/time.h"
 #include "browser_core/agent_file_field.h"
 #include "browser_core/agent_job_voter.h"
+#include "browser_core/agent_space_page.h"
 #include "browser_core/agent_splash_rule.h"
 #include "browser_core/ax_text.h"
+#include "browser_core/handed.h"
 #include "browser_core/host.h"
 #include "browser_core/platform/window_views.h"
 #include "browser_core/select_choices.h"
@@ -74,6 +76,11 @@
 #include "url/url_constants.h"
 
 namespace browser_core {
+
+// What the app is told of a secret's kind is the header's (TellKinds).
+static_assert(static_cast<int>(SecretKind::kCard) == BC_SECRET_KIND_CARD);
+static_assert(static_cast<int>(SecretKind::kCode) == BC_SECRET_KIND_CODE);
+static_assert(static_cast<int>(SecretKind::kOther) == BC_SECRET_KIND_OTHER);
 
 namespace {
 
@@ -227,12 +234,17 @@ void AddDescribed(FieldFacts& facts, const base::DictValue* described) {
   const base::DictValue* node = described ? described->FindDict("node") : nullptr;
   if (!node) {
     facts.secret = true;
+    facts.kind = SecretKind::kOther;
     return;
   }
   const std::optional<std::string> type = AttributeOf(*node, "type");
   const std::optional<std::string> autocomplete = AttributeOf(*node, "autocomplete");
-  facts.secret |= (type && base::EqualsCaseInsensitiveASCII(*type, "password")) ||
-                  (autocomplete && SecretAutocomplete(*autocomplete));
+  const FieldKind kind = KindOf(type, autocomplete);
+  // Only a field not yet known to be secret is described (Described), so its kind is this one's.
+  if (kind.secret && !facts.secret) {
+    facts.secret = true;
+    facts.kind = kind.kind;
+  }
   facts.markup = MarkupOf(*node);
   // A select's value is its option's label, as the tree reads it, its runs of spaces one.
   const std::string* name = node->FindString("nodeName");
@@ -248,7 +260,7 @@ constexpr size_t kMostDescribed = 64;
 void Bound(std::vector<std::pair<int64_t, FieldFacts>>& fields) {
   size_t described = 0;
   for (auto& [element, facts] : fields) {
-    if (CouldShow(facts) && ++described > kMostDescribed) {
+    if (Described(facts) && ++described > kMostDescribed) {
       AddDescribed(facts, nullptr);
     }
   }
@@ -282,6 +294,11 @@ base::DictValue Hearing() {
 bool IsRole(const base::DictValue& node, std::string_view role) {
   const std::string* value = node.FindStringByDottedPath("role.value");
   return value && *value == role;
+}
+
+// A text field, by its role: the fields whose markup is read for what kind each is.
+bool IsTextField(const base::DictValue& node) {
+  return IsRole(node, "textbox") || IsRole(node, "searchbox");
 }
 
 // An element's id: the slot of the session its frame is in, above its DOM node's id there, as each
@@ -381,27 +398,12 @@ void Report(bc_id tab, uint64_t request, std::string text, bool error, bc_agent_
   }
 }
 
-// A hidden tab's renderer runs as a background process, which the OS starves while the agent's
-// typing waits on it (#3285). The vote follows the page to whichever process holds it, and goes
-// with the page if the tab closes first.
-base::ScopedClosureRunner LiftWhileWorking(content::WebContents& contents) {
-  base::WeakPtr<performance_manager::PageNode> page =
-      performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(&contents);
-  AgentJobVoter* voter = AgentJobVoter::Get();
-  if (!page || !voter) {
-    return {};
-  }
-  voter->JobStarted(page.get());
-  return base::ScopedClosureRunner(base::BindOnce(
-      [](base::WeakPtr<performance_manager::PageNode> page) {
-        if (AgentJobVoter* voter = AgentJobVoter::Get(); voter && page) {
-          voter->JobEnded(page.get());
-        }
-      },
-      page));
-}
-
 }  // namespace
+
+base::ScopedClosureRunner LiftWhileWorking(content::WebContents& contents) {
+  return AgentJobVoter::Lift(
+      performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(&contents));
+}
 
 bool IsWebFrame(content::RenderFrameHost* frame) {
   const std::string& scheme =
@@ -493,6 +495,11 @@ base::ListValue AgentTree(base::ListValue nodes,
         case Seen::kChanged:
           dict->Set("contents", "changed");
           break;
+      }
+      // Only of a text field, whose type and autocomplete were read (CheckPasswords), and a
+      // list, whose autocomplete was (Described): of any other field the two aren't said.
+      if (IsTextField(*dict) || IsRole(*dict, "combobox")) {
+        TellKinds(*dict, field->second.secret, field->second.autofilled, field->second.kind);
       }
     }
     if (IsField(*dict)) {
@@ -621,7 +628,9 @@ AgentPage::~AgentPage() {
 
 void AgentPage::Act(uint64_t request, int action, int64_t element, std::string text) {
   acted_ = true;
-  jobs_.push_back({request, action, element, std::move(text)});
+  Job job{request, action, element, std::move(text)};
+  job.asked = secure_connections_rule::TakenBy(asked_, action == BC_AGENT_PAGE_QUIET);
+  jobs_.push_back(std::move(job));
   Next();
 }
 
@@ -635,6 +644,48 @@ void AgentPage::Fill(int64_t element,
   job.put = std::move(put);
   jobs_.push_back(std::move(job));
   Next();
+}
+
+// static
+void AgentPage::Asked(content::WebContents* contents, int64_t load, bool opened) {
+  if (!contents) {
+    return;
+  }
+  CreateForWebContents(contents);
+  FromWebContents(contents)->asked_ = {.load = load, .opened = opened};
+}
+
+// static
+void AgentPage::PageTaken(bc_id tab, int64_t load) {
+  content::WebContents* contents = Tab::FromId(tab);
+  AgentPage* page = contents ? FromWebContents(contents) : nullptr;
+  if (!page) {
+    return;
+  }
+  const auto asked = [load](const Job& job) {
+    return secure_connections_rule::AskedFor(job.asked, load);
+  };
+  if (page->job_ && asked(*page->job_)) {
+    page->Fail(secure_connections_rule::NotOpened(page->job_->asked.opened),
+               BC_AGENT_FAILURE_NOT_SECURE);
+    return;
+  }
+  // Behind another job still, as a navigate asked while a click was under way.
+  const auto queued = std::ranges::find_if(page->jobs_, asked);
+  if (queued != page->jobs_.end()) {
+    Job job = std::move(*queued);
+    page->jobs_.erase(queued);
+    page->Owe(job, secure_connections_rule::NotOpened(job.asked.opened),
+              BC_AGENT_FAILURE_NOT_SECURE);
+  }
+}
+
+// static
+void AgentPage::ClosingNotSecure(bc_id tab, bool closing) {
+  content::WebContents* contents = Tab::FromId(tab);
+  if (AgentPage* page = contents ? FromWebContents(contents) : nullptr) {
+    page->closing_not_secure_ = closing;
+  }
 }
 
 // static
@@ -1024,7 +1075,37 @@ void AgentPage::ReadTrees(
 }
 
 void AgentPage::Click() {
-  Press(/*focused=*/false);
+  // Only a page refused its lists and pickers is told what a click landed on, so a click on any
+  // other reads nothing more. Read before the press, which may take the element away.
+  const agent_space_rule::Tab tab = RuleTabOf(&GetWebContents());
+  if (!agent_permission_rule::RefusesPagePopup(agent_permission_rule::PagePopup::kWindow, tab) &&
+      !agent_permission_rule::RefusesPagePopup(agent_permission_rule::PagePopup::kSystemMenu,
+                                               tab)) {
+    Press(/*focused=*/false);
+    return;
+  }
+  Send("DOM.describeNode", base::DictValue().Set("backendNodeId", NodeOfElement(job_->element)),
+       base::BindOnce(
+           [](base::WeakPtr<AgentPage> page, agent_space_rule::Tab tab,
+              const base::DictValue* described) {
+             if (!page || !page->job_) {
+               return;
+             }
+             if (const base::DictValue* node = described ? described->FindDict("node") : nullptr) {
+               const std::string* tag = node->FindString("nodeName");
+               const std::optional<std::string> type = AttributeOf(*node, "type");
+               const std::optional<std::string> size = AttributeOf(*node, "size");
+               page->job_->shut = agent_permission_rule::ShutFieldClicked(
+                   {.tag = tag ? *tag : std::string_view(),
+                    .type = type ? *type : std::string_view(),
+                    .multiple = AttributeOf(*node, "multiple").has_value(),
+                    .size = size ? *size : std::string_view()},
+                   tab);
+             }
+             page->Press(/*focused=*/false);
+           },
+           weak_factory_.GetWeakPtr(), tab),
+       SlotOfElement(job_->element));
 }
 
 void AgentPage::Press(bool focused) {
@@ -1360,6 +1441,10 @@ void AgentPage::ChooseNative(const std::vector<std::string>& frames,
   action.action = ax::mojom::Action::kDoDefault;
   action.target_tree_id = host->GetAXTreeID();
   action.target_node_id = node;
+  // The choice has gone from here, as a click from its press.
+  if (job_) {
+    job_->sent = true;
+  }
   host->AccessibilityPerformAction(action);
   Settle();
 }
@@ -1405,6 +1490,11 @@ void AgentPage::ClickAt(int slot, gfx::PointF at, size_t step) {
     Settle();
     return;
   }
+  // From its press on the page may leave for it, and the click has gone. A select's click that
+  // only opens its list is no choice yet.
+  if (job_ && step == 1 && choosing_ != Choosing::kOpened) {
+    job_->sent = true;
+  }
   Mouse(kSteps[step], at, slot,
         base::BindOnce(&AgentPage::ClickAt, weak_factory_.GetWeakPtr(), slot, at, step + 1));
 }
@@ -1436,18 +1526,18 @@ void AgentPage::Mouse(const char* type, gfx::PointF at, int slot, base::OnceClos
 
 void AgentPage::Type(bool submit) {
   const int64_t element = job_->element;
-  IsPassword(element,
+  ReadKindOf(element,
              base::BindOnce(
                  [](base::WeakPtr<AgentPage> page, int64_t element, bool submit,
-                    std::optional<bool> password) {
+                    std::optional<FieldKind> kind) {
                    if (!page) {
                      return;
                    }
-                   if (!password) {
+                   if (!kind) {
                      page->Fail("The element isn't on the page any more. Take a new snapshot.");
                      return;
                    }
-                   if (*password) {
+                   if (kind->password) {
                      page->Fail(
                          "Password fields are off limits to agents: signing in is the "
                          "user's to do.",
@@ -1516,6 +1606,11 @@ void AgentPage::TypeInto(int64_t element, bool submit) {
   base::ReplaceSubstringsAfterOffset(&text, 0, u"\r\n", u"\n");
   std::ranges::replace(text, u'\r', u'\n');
   if (text.find(u'\n') == std::u16string::npos) {
+    // Only a date or time value is worth reading the field for: any other text goes as keys.
+    if (IsDateValueForm(job_->text)) {
+      TypeDate(element, submit);
+      return;
+    }
     TypeKeys(std::move(text), submit);
     return;
   }
@@ -1537,6 +1632,134 @@ void AgentPage::TypeInto(int64_t element, bool submit) {
            },
            weak_factory_.GetWeakPtr(), std::move(text), submit),
        SlotOfElement(element));
+}
+
+void AgentPage::TypeDate(int64_t element, bool submit) {
+  // The input with its shadow tree, where Blink's segments are, deep enough for them alone, so a
+  // large editor typed a date into isn't read whole.
+  const int slot = SlotOfElement(element);
+  Send("DOM.describeNode",
+       base::DictValue()
+           .Set("backendNodeId", NodeOfElement(element))
+           .Set("depth", 8)
+           .Set("pierce", true),
+       base::BindOnce(
+           [](base::WeakPtr<AgentPage> page, int slot, std::string text, bool submit,
+              const base::DictValue* described) {
+             if (!page) {
+               return;
+             }
+             const base::DictValue* node = described ? described->FindDict("node") : nullptr;
+             const std::string* name = node ? node->FindString("nodeName") : nullptr;
+             std::string type;
+             std::vector<std::string> names;
+             std::vector<int> segments;
+             if (name && base::EqualsCaseInsensitiveASCII(*name, "input")) {
+               const auto attribute = [](const base::DictValue& each, std::string_view wanted) {
+                 const base::ListValue* attributes = each.FindList("attributes");
+                 for (size_t at = 0; attributes && at + 1 < attributes->size(); at += 2) {
+                   const std::string* key = (*attributes)[at].GetIfString();
+                   const std::string* value = (*attributes)[at + 1].GetIfString();
+                   if (key && value && *key == wanted) {
+                     return *value;
+                   }
+                 }
+                 return std::string();
+               };
+               type = base::ToLowerASCII(attribute(*node, "type"));
+               // Its segments in the order the field shows them: each node's shadow tree, then
+               // its children.
+               std::vector<const base::DictValue*> steps = {node};
+               while (!steps.empty()) {
+                 const base::DictValue* each = steps.back();
+                 steps.pop_back();
+                 const std::string pseudo = attribute(*each, "pseudo");
+                 const std::optional<int> id = each->FindInt("backendNodeId");
+                 if (pseudo.starts_with("-webkit-datetime-edit-") && pseudo.ends_with("-field") &&
+                     id) {
+                   names.push_back(pseudo);
+                   segments.push_back(*id);
+                 }
+                 std::vector<const base::DictValue*> inside;
+                 for (const char* key : {"shadowRoots", "children"}) {
+                   if (const base::ListValue* list = each->FindList(key)) {
+                     for (const base::Value& child : *list) {
+                       if (const base::DictValue* dict = child.GetIfDict()) {
+                         inside.push_back(dict);
+                       }
+                     }
+                   }
+                 }
+                 steps.insert(steps.end(), inside.rbegin(), inside.rend());
+               }
+             }
+             // Segments that aren't exactly the value's parts leave the field as it is, and the
+             // text goes as keys, as into any field.
+             std::optional<std::vector<std::vector<base::DictValue>>> keys =
+                 DateFieldKeys(type, text, names);
+             if (!keys) {
+               page->TypeKeys(base::UTF8ToUTF16(text), submit);
+               return;
+             }
+             page->TypeSegments(slot, std::move(segments), std::move(*keys), 0, submit);
+           },
+           weak_factory_.GetWeakPtr(), slot, job_->text, submit),
+       slot);
+}
+
+void AgentPage::TypeSegments(int slot,
+                             std::vector<int> segments,
+                             std::vector<std::vector<base::DictValue>> keys,
+                             size_t next,
+                             bool submit) {
+  if (next == segments.size()) {
+    if (submit) {
+      PressKey("Enter", base::BindOnce(&AgentPage::Settle, weak_factory_.GetWeakPtr()));
+    } else {
+      Settle();
+    }
+    return;
+  }
+  const int segment = segments[next];
+  // Each segment focused before its keys, rather than left to Blink's moving on from a full one,
+  // which a year never is, or an arrow, which would skip one Blink moved on from.
+  Send("DOM.focus", base::DictValue().Set("backendNodeId", segment),
+       base::BindOnce(
+           [](base::WeakPtr<AgentPage> page, int slot, std::vector<int> segments,
+              std::vector<std::vector<base::DictValue>> keys, size_t next, bool submit,
+              const base::DictValue* focused) {
+             if (!page) {
+               return;
+             }
+             if (!focused) {
+               page->Fail("The page didn't take the text.");
+               return;
+             }
+             std::vector<base::DictValue> typing = std::move(keys[next]);
+             base::DictValue last = std::move(typing.back());
+             typing.pop_back();
+             for (base::DictValue& key : typing) {
+               page->Send("Input.dispatchKeyEvent", std::move(key), base::DoNothing());
+             }
+             page->Send("Input.dispatchKeyEvent", std::move(last),
+                        base::BindOnce(
+                            [](base::WeakPtr<AgentPage> page, int slot, std::vector<int> segments,
+                               std::vector<std::vector<base::DictValue>> keys, size_t next,
+                               bool submit, const base::DictValue* typed) {
+                              if (!page) {
+                                return;
+                              }
+                              if (!typed) {
+                                page->Fail("The page didn't take the text.");
+                                return;
+                              }
+                              page->TypeSegments(slot, std::move(segments), std::move(keys),
+                                                 next + 1, submit);
+                            },
+                            page, slot, std::move(segments), std::move(keys), next, submit));
+           },
+           weak_factory_.GetWeakPtr(), slot, std::move(segments), std::move(keys), next, submit),
+       slot);
 }
 
 void AgentPage::TypeKeys(std::u16string text, bool submit) {
@@ -1608,6 +1831,10 @@ void AgentPage::PressKey(const std::string& name, base::OnceClosure then) {
                               .Set("key", key->name == "Space" ? " " : std::string(key->name))
                               .Set("code", std::string(key->name))
                               .Set("windowsVirtualKeyCode", key->code);
+  // The key, or the Enter after a type's text, has gone from its press, as a click from its own.
+  if (job_) {
+    job_->sent = true;
+  }
   base::DictValue down = event.Clone().Set("type", key->text.empty() ? "rawKeyDown" : "keyDown");
   if (!key->text.empty()) {
     down.Set("text", std::string(key->text));
@@ -1740,6 +1967,12 @@ void AgentPage::History(bool forward) {
     return;
   }
   content::NavigationEntry* entry = controller.GetEntryAtOffset(forward ? 1 : -1);
+  // The history a tab had when the user handed it over is theirs, and isn't there for the agent
+  // (handed_history.h). Chromium would refuse the step by itself; the agent is told here.
+  if (entry && !handed::AgentMayGoTo(tab_, entry->GetUniqueID())) {
+    Fail(forward ? "There's no page to go forward to." : "There's no page to go back to.");
+    return;
+  }
   if (!entry || !entry->GetURL().SchemeIsHTTPOrHTTPS()) {
     Fail("That page isn't an http or https page, the only pages agents may open.",
          BC_AGENT_FAILURE_NOT_WEB_PAGE);
@@ -2377,13 +2610,12 @@ void AgentPage::StitchTree(size_t next) {
     if (choosing_ == Choosing::kChosen) {
       shows_ = Shows(nodes);
     }
-    // Its text fields, each checked for whether it's for a password.
+    // Its text fields, each checked for whether it's for a password, or secret another way.
     std::vector<int64_t> fields;
     for (const base::Value& node : nodes) {
       const base::DictValue* dict = node.GetIfDict();
-      const std::string* role = dict ? dict->FindStringByDottedPath("role.value") : nullptr;
       const std::optional<int64_t> backend = dict ? ElementOf(*dict) : std::nullopt;
-      if (role && backend && (*role == "textbox" || *role == "searchbox")) {
+      if (backend && IsTextField(*dict)) {
         fields.push_back(*backend);
       }
     }
@@ -2453,7 +2685,7 @@ void AgentPage::CheckLabels(base::ListValue nodes,
                                          .Set("type", "tristate")
                                          .Set("value", choice->second.checked ? "true" : "false")));
     }
-    CheckPasswords(std::move(nodes), std::move(fields), {});
+    CheckPasswords(std::move(nodes), std::move(fields), {}, {});
     return;
   }
   const int64_t label = labels.back();
@@ -2587,7 +2819,8 @@ void AgentPage::FindChoice(int slot,
 
 void AgentPage::CheckPasswords(base::ListValue nodes,
                                std::vector<int64_t> fields,
-                               std::set<int64_t> passwords) {
+                               std::set<int64_t> passwords,
+                               std::map<int64_t, SecretKind> secrets) {
   if (fields.empty()) {
     // What the agent typed or chose, which a field then shows only while it holds exactly that:
     // typing replaces what the field held, so anything else in it, even what the page or an
@@ -2607,7 +2840,13 @@ void AgentPage::CheckPasswords(base::ListValue nodes,
       }
       FieldFacts facts;
       facts.value = base::UTF8ToUTF16(ValueOf(*dict).value_or(std::string()));
-      facts.secret = passwords.contains(*element) || Has(*dict, "wasPassword");
+      facts.secret = passwords.contains(*element) || secrets.contains(*element) ||
+                     Has(*dict, "wasPassword");
+      // A field that was ever a password field is a password's, whatever its autocomplete says.
+      if (const auto secret = secrets.find(*element);
+          secret != secrets.end() && !Has(*dict, "wasPassword")) {
+        facts.kind = secret->second;
+      }
       facts.autofilled = Has(*dict, "autofilled");
       facts.fixed = IsDisabled(node) || Has(*dict, "readonly");
       facts.select = IsRole(*dict, "combobox");
@@ -2622,30 +2861,34 @@ void AgentPage::CheckPasswords(base::ListValue nodes,
   }
   const int64_t field = fields.back();
   fields.pop_back();
-  IsPassword(field,
+  ReadKindOf(field,
              base::BindOnce(
                  [](base::WeakPtr<AgentPage> page, base::ListValue nodes,
-                    std::vector<int64_t> fields, std::set<int64_t> passwords, int64_t field,
-                    std::optional<bool> password) {
+                    std::vector<int64_t> fields, std::set<int64_t> passwords,
+                    std::map<int64_t, SecretKind> secrets, int64_t field,
+                    std::optional<FieldKind> kind) {
                    if (!page) {
                      return;
                    }
-                   // One that couldn't be read is taken for one.
-                   if (password.value_or(true)) {
+                   // One that couldn't be read is taken for a password's.
+                   if (!kind || kind->password) {
                      passwords.insert(field);
+                   } else if (kind->secret) {
+                     secrets[field] = kind->kind;
                    }
-                   page->CheckPasswords(std::move(nodes), std::move(fields), std::move(passwords));
+                   page->CheckPasswords(std::move(nodes), std::move(fields), std::move(passwords),
+                                        std::move(secrets));
                  },
                  weak_factory_.GetWeakPtr(), std::move(nodes), std::move(fields),
-                 std::move(passwords), field));
+                 std::move(passwords), std::move(secrets), field));
 }
 
 void AgentPage::ReadContents(base::ListValue nodes,
                              std::set<int64_t> passwords,
                              std::vector<std::pair<int64_t, FieldFacts>> filled,
                              size_t next) {
-  // Only a field that could show what it holds needs anything more of the page.
-  while (next < filled.size() && !CouldShow(filled[next].second)) {
+  // Only a field that could show what it holds, or a list, needs anything more of the page.
+  while (next < filled.size() && !Described(filled[next].second)) {
     ++next;
   }
   if (next < filled.size()) {
@@ -2670,7 +2913,8 @@ void AgentPage::ReadContents(base::ListValue nodes,
   std::map<int64_t, FieldShown> contents;
   for (const auto& [element, facts] : filled) {
     const Seen seen = SeenOf(facts);
-    contents[element] = {seen, seen == Seen::kValue ? base::UTF16ToUTF8(facts.value) : ""};
+    contents[element] = {seen, seen == Seen::kValue ? base::UTF16ToUTF8(facts.value) : "",
+                         facts.secret, facts.autofilled, facts.kind};
   }
   base::DictValue answer =
       base::DictValue().Set("nodes", AgentTree(std::move(nodes), passwords, contents));
@@ -2681,6 +2925,9 @@ void AgentPage::ReadContents(base::ListValue nodes,
   }
   if (choosing_ == Choosing::kChosen && shows_) {
     answer.Set("chosen", chosen_name_);
+  }
+  if (job_ && job_->shut != agent_permission_rule::ShutField::kNone) {
+    answer.Set("shut", agent_permission_rule::ShutWord(job_->shut));
   }
   // The ids of elements in frames of their own are doubles, written as the integers they are.
   std::optional<std::string> json = base::WriteJsonWithOptions(
@@ -2890,27 +3137,19 @@ void AgentPage::Point(const gfx::RectF& box) {
                             bc_rect{points.x(), points.y(), points.width(), points.height()});
 }
 
-void AgentPage::IsPassword(int64_t element, base::OnceCallback<void(std::optional<bool>)> then) {
+void AgentPage::ReadKindOf(int64_t element,
+                           base::OnceCallback<void(std::optional<FieldKind>)> then) {
   Send("DOM.describeNode", base::DictValue().Set("backendNodeId", NodeOfElement(element)),
        base::BindOnce(
-           [](base::OnceCallback<void(std::optional<bool>)> then, const base::DictValue* result) {
+           [](base::OnceCallback<void(std::optional<FieldKind>)> then,
+              const base::DictValue* result) {
              const base::DictValue* node = result ? result->FindDict("node") : nullptr;
              if (!node) {
                std::move(then).Run(std::nullopt);
                return;
              }
-             const base::ListValue* attributes = node->FindList("attributes");
-             bool password = false;
-             // Name, value, name, value.
-             for (size_t i = 0; attributes && i + 1 < attributes->size(); i += 2) {
-               const std::string* name = (*attributes)[i].GetIfString();
-               const std::string* value = (*attributes)[i + 1].GetIfString();
-               if (name && value && base::EqualsCaseInsensitiveASCII(*name, "type") &&
-                   base::EqualsCaseInsensitiveASCII(*value, "password")) {
-                 password = true;
-               }
-             }
-             std::move(then).Run(password);
+             std::move(then).Run(
+                 KindOf(AttributeOf(*node, "type"), AttributeOf(*node, "autocomplete")));
            },
            std::move(then)),
        SlotOfElement(element));
@@ -3145,14 +3384,14 @@ void AgentPage::EndWaiting(std::string why, std::optional<std::string> unstarted
   }
 }
 
-void AgentPage::Owe(Job& job, const std::string& why) {
+void AgentPage::Owe(Job& job, const std::string& why, bc_agent_failure failure) {
   if (job.put) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(std::move(job.put), false));
     return;
   }
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&Report, tab_, job.request, why, true, BC_AGENT_FAILURE_NONE));
+      FROM_HERE, base::BindOnce(&Report, tab_, job.request, why, true, failure));
 }
 
 // static
@@ -3198,8 +3437,18 @@ void AgentPage::AnswerHeld() {
 }
 
 void AgentPage::LetGo() {
+  using secure_connections_rule::AtClose;
+  static constexpr char kEnded[] = "The agent's session with the tab ended.";
   std::deque<Job> owed = std::exchange(jobs_, {});
+  // What the job running is told, the first of those owed; the ones behind it never began.
+  AtClose told = AtClose::kTabEnded;
+  const bool closing = std::exchange(closing_not_secure_, false);
   if (job_ && !std::exchange(taken_, false)) {
+    told = secure_connections_rule::ToldAtClose(
+        closing, /*running=*/true,
+        {.went = job_->sent,
+         .waits = job_->action == BC_AGENT_PAGE_QUIET,
+         .asked = job_->asked});
     owed.push_front(*std::move(job_));
   }
   job_.reset();
@@ -3208,13 +3457,30 @@ void AgentPage::LetGo() {
   download_starting_.Stop();
   AnswerHeld();
   for (Job& job : owed) {
-    Owe(job, "The agent's session with the tab ended.");
+    switch (std::exchange(told, AtClose::kTabEnded)) {
+      case AtClose::kTabEnded:
+        Owe(job, kEnded);
+        break;
+      case AtClose::kWent:
+        // A result, not an error: the step went, and the app says what became of its tab.
+        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE,
+            base::BindOnce(&Report, tab_, job.request,
+                           std::string(secure_connections_rule::kClosedAnswer), /*error=*/false,
+                           BC_AGENT_FAILURE_NONE));
+        break;
+      case AtClose::kWentOn:
+        // The app words it by the value; the words here are the tab's end, which is true of it.
+        Owe(job, kEnded, BC_AGENT_FAILURE_WENT_ON_NOT_SECURE);
+        break;
+    }
   }
   // A file the user is choosing for one of its fields goes nowhere, and its dialog closes.
   AgentFileField::TabEnded(tab_);
   weak_factory_.InvalidateWeakPtrs();
   // What the agent typed is kept only to compare with while its session lasts.
   typed_.clear();
+  asked_ = {};
   acted_ = false;
   pictures_ = 0;
   wheel_.reset();

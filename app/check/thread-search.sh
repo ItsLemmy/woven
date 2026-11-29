@@ -18,59 +18,80 @@ rm -f "$saved" "$launch_frame"
 home="$PWD/$out/thread-search-home"
 rm -rf "$home"
 mkdir -p "$home/.local/bin"
-python=$(python3 -I -c 'import sys; print(sys.executable)')
-# The stand-in: signed in, nothing for the models ask, and on a task the words its first message
-# asks for after "Search for ", searched once go-<words> is beside it. The page load proves the
-# search, as a runner may never get an engine's answer (#1875), so the turn ends as the run quits.
-cat > "$home/.local/bin/claude.py" << 'EOF'
-import json, os, subprocess, sys, time
-here = os.path.dirname(os.path.abspath(__file__))
-args = sys.argv[1:]
-def say(message):
-    print(json.dumps(message), flush=True)
-if args == ["auth", "status", "--json"]:
-    say({"loggedIn": True, "authMethod": "check"})
-    sys.exit(0)
-if "--mcp-config" not in args:
-    sys.exit(0)
-with open(args[args.index("--mcp-config") + 1], encoding="utf-8") as file:
-    (server,) = json.load(file)["mcpServers"].values()
-first = None
-for line in sys.stdin:
-    message = json.loads(line)
-    if message.get("type") == "user":
-        first = message["message"]["content"]
-        break
-words = first.split("\n")[0].removeprefix("Search for ")
-slug = words.replace(" ", "-")
-bridge = subprocess.Popen([server["command"], *server.get("args", [])], env={**os.environ, **server.get("env", {})},
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-def ask(id, method, params):
-    bridge.stdin.write(json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": params}) + "\n")
-    bridge.stdin.flush()
-    for line in bridge.stdout:
-        answer = json.loads(line)
-        if answer.get("id") == id:
-            return answer
-ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "check"}})
-bridge.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
-bridge.stdin.flush()
-go = os.path.join(here, f"go-{slug}")
-for _ in range(600):
-    if os.path.exists(go):
-        break
-    time.sleep(0.1)
-ask(2, "tools/call", {"name": "search", "arguments": {"words": words}})
-say({"type": "assistant", "message": {"content": [{"type": "text", "text": "Done, from the stand-in."}]}})
-say({"type": "result", "subtype": "success", "is_error": False, "result": "Done"})
-for line in sys.stdin:
-    pass
-EOF
-printf '#!/bin/sh\nexec "%s" -I "$(dirname "$0")/claude.py" "$@"\n' "$python" > "$home/.local/bin/claude"
+# The stand-in, in the system's Perl, which a task's box lets its program start where it doesn't
+# the run's Python: signed in, nothing for the models ask, and on a task the words its first
+# message asks for after "Search for ", searched once go-<words> is beside the waiting-<words> it
+# leaves in its own temporary folder, the one folder of the profile it writes. The page load proves
+# the search, as a runner may never get an engine's answer (#1875), so the turn ends as the run
+# quits.
+cat > "$home/.local/bin/claude" << 'PL'
+#!/usr/bin/perl
+use strict;
+use warnings;
+use IO::Handle;
+use IPC::Open2;
+use JSON::PP;
+my $json = JSON::PP->new->utf8->canonical;
+STDOUT->autoflush(1);
+sub say_line { print $json->encode($_[0]), "\n" }
+my @args = @ARGV;
+if ("@args" eq "auth status --json") {
+  say_line({loggedIn => JSON::PP::true, authMethod => "check"});
+  exit 0;
+}
+my ($at) = grep { $args[$_] eq "--mcp-config" } 0 .. $#args;
+exit 0 unless defined $at;
+open my $file, "<", $args[$at + 1] or die "its config: $!";
+my $config = $json->decode(do { local $/; <$file> });
+my ($server) = values %{$config->{mcpServers}};
+my $first = "";
+while (my $line = <STDIN>) {
+  my $message = $json->decode($line);
+  next unless ($message->{type} // "") eq "user";
+  my $content = $message->{message}{content};
+  $first = ref $content ? join("", map { $_->{text} // "" } @$content) : $content;
+  last;
+}
+my ($words) = split /\n/, $first;
+$words =~ s/^.*Search for //;
+(my $slug = $words) =~ tr/ /-/;
+%ENV = (%ENV, %{$server->{env} // {}});
+my $bridge = open2(my $from, my $to, $server->{command}, @{$server->{args} // []});
+$to->autoflush(1);
+sub ask {
+  my ($id, $method, $params) = @_;
+  print $to $json->encode({jsonrpc => "2.0", id => $id, method => $method, params => $params}), "\n";
+  while (my $line = <$from>) {
+    my $answer = $json->decode($line);
+    return $answer if defined $answer->{id} && $answer->{id} == $id;
+  }
+}
+ask(1, "initialize", {protocolVersion => "2025-06-18", capabilities => {}, clientInfo => {name => "check"}});
+print $to $json->encode({jsonrpc => "2.0", method => "notifications/initialized"}), "\n";
+my $folder = $ENV{CLAUDE_CODE_TMPDIR} // ".";
+# What went wrong, on its card, where the run's FAIL line reads it: a stand-in's stderr reaches the
+# log only once it ends.
+unless (open my $waiting, ">", "$folder/waiting-$slug") {
+  say_line({type => "assistant", message => {content => [{type => "text",
+    text => "The stand-in couldn't wait in $folder: $!"}]}});
+  1 while <STDIN>;
+  exit 1;
+}
+for (1 .. 600) {
+  last if -e "$folder/go-$slug";
+  select(undef, undef, undef, 0.1);
+}
+ask(2, "tools/call", {name => "search", arguments => {words => $words}});
+say_line({type => "assistant", message => {content => [{type => "text", text => "Done, from the stand-in."}]}});
+say_line({type => "result", subtype => "success", is_error => JSON::PP::false, result => "Done"});
+1 while <STDIN>;
+PL
 chmod +x "$home/.local/bin/claude"
 echo 'export PATH="$HOME/.local/bin:$PATH"' > "$home/.zshrc"
 agents_file="$(dirname "$saved")/Agents"
 printf '{"on":true,"agents":[]}' > "$agents_file"
+# The stand-in says it's signed in, which the browser believes only beside its box's sign-in.
+claude_box_signed_in
 # The PATH the Dock and Finder give an app, and zsh's files from the run's home.
 HOME="$home" ZDOTDIR="$home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin BROWSER_DRIVE=1 \
   BROWSER_URL='data:text/html,<title>thread search</title>' "$browser" < "$out/drive" > "$log" 2>&1 &
@@ -121,8 +142,6 @@ send choose Microsoft Bing
 expect "^browser: profile $work searches with Microsoft Bing\$" "choosing Bing didn't set the second profile's"
 send key w cmd
 expect '^browser: settings hidden$' "⌘W didn't hide Settings"
-expect_late "^browser: task agent claude is SignedIn at $home/.local/bin/claude\$" \
-  "the stand-in claude wasn't found signed in: $(grep '^browser: task agent claude ' "$log" | tail -1)"
 # search <words> <Space it's asked from> <Space then shown> <⌃ key for it> <engine's search URL>:
 # a thread asked from the one searches for words with the engine of its profile while the window
 # shows the other. The second Space shows no page, so there ⌘T gives the keyboard to its resting
@@ -137,6 +156,9 @@ search() {
   send type "Search for $1"
   send key tab
   expect '^browser: command bar asks an agent$' "⇥ didn't make what was typed a task"
+  # A launch looks for no assistant: the ask's first showing does (Agents::task_ask_shown).
+  await "^browser: task agent claude is SignedIn at $home/.local/bin/claude\$" ||
+    fail "the stand-in claude wasn't found signed in: $(grep '^browser: task agent claude ' "$log" | tail -1)"
   send key return
   expect '^browser: command bar runs a task on claude$' "↩ didn't run the task on claude"
   expect_late "^browser: task task-[0-9]* on claude asked from space $2\$" "the task from Space $2 didn't start"
@@ -145,7 +167,15 @@ search() {
   expect "^browser: space $3 in " "⌃$4 didn't show Space $3"
   slug=$(echo "$1" | tr ' ' '-')
   words=$(echo "$1" | tr ' ' '+')
-  touch "$home/.local/bin/go-$slug"
+  waiting=
+  for _ in $(seq 600); do
+    waiting=$(find "$profile_dir" -name "waiting-$slug" 2> /dev/null | head -1)
+    [ -n "$waiting" ] && break
+    sleep 0.1
+  done
+  [ -n "$waiting" ] ||
+    fail "the thread from Space $2 never waited to search: $(grep "^browser: task card $task " "$log" | tail -1); its temporary folders: $(find "$profile_dir/Tasks" -path '*/.tmp/*' 2> /dev/null | tr '\n' ' ')"
+  touch "$(dirname "$waiting")/go-$slug"
   expect_late "^browser: page [0-9]* back [0-9]* forward [0-9]* loading [01] $5$words" \
     "the thread from Space $2 didn't search with its profile's engine: $(grep "^browser: page .*$words" "$log" | tail -1)"
   grep "^browser: page .*q=$words" "$log" | grep -v "loading [01] $5$words" &&

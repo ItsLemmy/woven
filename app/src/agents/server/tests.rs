@@ -421,6 +421,7 @@ fn the_server_answers_what_needs_no_browser() {
     assert_eq!(
         names,
         [
+            "list_profiles",
             "list_tabs",
             "open_tab",
             "close_tab",
@@ -431,6 +432,7 @@ fn the_server_answers_what_needs_no_browser() {
             "navigate",
             "snapshot",
             "read_page",
+            "page_log",
             "click",
             "type",
             "select",

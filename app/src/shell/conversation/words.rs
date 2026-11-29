@@ -104,6 +104,11 @@ pub fn fold(took: Option<u64>, so_far: u64) -> (String, String) {
     }
 }
 
+/// Z34: the way back on a tab the user handed the thread, its tooltip, name and menu item.
+pub const RETURN_TAB: &str = "Return to Your Tabs";
+
+/// Z35: spoken after a handed tab's own words on its tile in the thread, and never drawn.
+pub const YOUR_TAB: &str = "Your tab";
 /// A line's words after the mark: ilo's own, then the name it takes from a page or a site, if it
 /// has one, which is drawn apart from them.
 pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
@@ -222,7 +227,6 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
         IloKind::KeptHere => (format!("· {agent} still has this conversation."), None),
         IloKind::Gone => (format!("· {}", kept::gone_words(agent)), None),
         IloKind::NotKept => (format!("· {agent} didn't keep this conversation."), None),
-        IloKind::KeepsNothing => (format!("· {agent} doesn't keep conversations."), None),
         IloKind::NoProfile => ("· This thread's profile was deleted.".into(), None),
         IloKind::NoSpace => ("· This thread's profile has no Space left.".into(), None),
         IloKind::Kept { words } => (words.to_string(), None),
@@ -362,7 +366,6 @@ pub fn body(kind: &IloKind, at: &str) -> Option<String> {
         IloKind::KeptHere
         | IloKind::Gone
         | IloKind::NotKept
-        | IloKind::KeepsNothing
         | IloKind::NoProfile
         | IloKind::NoSpace => None,
         IloKind::Kept { .. } | IloKind::KeptTab { .. } => None,

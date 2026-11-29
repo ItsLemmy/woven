@@ -191,6 +191,78 @@ pub const MAX_ANSWER: usize = 12_000;
 /// `MAX_ANSWER` for which page it is and what an action did.
 pub const MAX_TEXT: usize = 10_000;
 
+/// page_log's description (#4377): what it gives, and that Developer Mode is the user's to turn on.
+const PAGE_LOG: &str = "What the page reported since it loaded: failed requests, and in Developer Mode the console and full requests. Only the user can turn Developer Mode on, in the site's menu.";
+/// The log's action for a page_log call that read a page in Developer Mode, and for any other:
+/// the step's words differ, as what it read does.
+pub const CONSOLE: &str = "console";
+pub const PAGE_LOG_FAILED: &str = "page_log";
+/// What a page_log answer adds, for a page not in Developer Mode, to the core's log.
+pub const NEEDS_DEVELOPER_MODE: &str = "The console needs Developer Mode for this site, which only the user can turn on, in the site's menu.";
+
+/// page_log's answer: the core's log as it came, then for a page not in Developer Mode the sentence
+/// that says what's missing. A log too long for the answer's limit loses whole entries, oldest
+/// first, so the JSON stays whole, and says how many (PL5); PL3 always comes last and whole.
+pub fn page_log_answer(log: String, developer_mode: bool) -> String {
+    let after = |left_out: usize| {
+        let mut said = String::new();
+        if left_out > 0 {
+            said += &match left_out {
+                1 => "\n\nLeft out 1 older entry to fit.".to_string(),
+                n => format!("\n\nLeft out {n} older entries to fit."),
+            };
+        }
+        if !developer_mode {
+            said += &format!("\n\n{NEEDS_DEVELOPER_MODE}");
+        }
+        said
+    };
+    if log.is_empty() && !developer_mode {
+        return NEEDS_DEVELOPER_MODE.to_string();
+    }
+    let fits = |json: &str, left_out: usize| {
+        json.chars().count() + after(left_out).chars().count() <= MAX_ANSWER
+    };
+    if fits(&log, 0) {
+        return log + &after(0);
+    }
+    // The core's log is always an object of lists, oldest first; one that isn't is cut as any
+    // answer is.
+    let Ok(Value::Object(mut whole)) = serde_json::from_str::<Value>(&log) else {
+        return capped_after(log, after(0).chars().count()) + &after(0);
+    };
+    let mut left_out = 0;
+    // Counted as it's written out again, so an entry's own length takes off what it adds.
+    let mut length = Value::Object(whole.clone()).to_string().chars().count();
+    loop {
+        // The oldest of the longer list goes, so neither list empties while the other is long.
+        let longest = (whole.iter_mut())
+            .filter_map(|(_, value)| value.as_array_mut())
+            .filter(|list| !list.is_empty())
+            .max_by_key(|list| list.len());
+        let Some(list) = longest else {
+            let json = Value::Object(whole).to_string();
+            return capped_after(json, after(left_out).chars().count()) + &after(left_out);
+        };
+        // An entry and its comma; writing the whole log out again for each would be slow on a
+        // large one, so the JSON is made once the count says it fits.
+        length = length.saturating_sub(list.remove(0).to_string().chars().count() + 1);
+        left_out += 1;
+        if fits_length(length, &after(left_out)) {
+            let json = Value::Object(whole.clone()).to_string();
+            if fits(&json, left_out) {
+                return json + &after(left_out);
+            }
+            length = json.chars().count();
+        }
+    }
+}
+
+/// Whether a log of `length` characters and what's `after` it fit in an answer.
+fn fits_length(length: usize, after: &str) -> bool {
+    length + after.chars().count() <= MAX_ANSWER
+}
+
 /// `text`, cut at `MAX_ANSWER` characters, saying so.
 pub fn capped(text: String) -> String {
     capped_after(text, 0)
@@ -234,8 +306,12 @@ pub fn list(agent: &str) -> Value {
                 if super::strand_parent(agent).is_some() {
                     tools.retain(|tool| !THE_THREADS_OWN.iter().any(|own| tool["name"] == *own));
                 }
-                // Only the product's own threads, their strands among them, say why a step.
+                // Only the product's own threads, their strands among them, say why a step,
                 noted(tools);
+                // and put their own files in a page's field.
+                if cfg!(unix) {
+                    upload_files(tools);
+                }
                 // A thread is told when its tab is back, so its hand_off doesn't wait (#4363).
                 let hand_off = tools.iter_mut().find(|tool| tool["name"] == "hand_off");
                 if let Some(hand_off) = hand_off {
@@ -350,11 +426,65 @@ fn title_tool() -> Value {
     })
 }
 
+/// The tools that reach the user's files, which only a thread Claude runs is handed
+/// (`handed`).
+pub const FILE_TOOLS: [&str; 1] = ["read_file"];
+
+/// The tool names a thread's assistant is handed at launch: a Codex thread none of the file
+/// tools until its deny-root profile lands, as its own tools read the whole disk. The list
+/// tools/list gives is the kind's (`has`), and the call is refused at dispatch too.
+pub fn handed(agent: &str, cli: super::runner::Cli) -> Vec<String> {
+    let mut names = names(agent);
+    if cli == super::runner::Cli::Codex {
+        names.retain(|name| !FILE_TOOLS.contains(&name.as_str()));
+    }
+    names
+}
+
+/// read_file, a thread's alone (#4367).
+fn read_file_tool() -> Value {
+    json!({
+        "name": "read_file",
+        "title": "Read a file",
+        "description": format!("Read one of the user's files: a text file's numbered lines, a PDF's pages as text with a picture of each page that has almost no text, as a scan, or a PNG, JPEG, GIF or WebP picture to look at. A relative path is taken from the task's first folder. Each read is checked against the task's folders and access, and some places are never read. A PDF gives at most {} pages a read, from pages; a text file {} lines from offset. The answer says where to read on.", super::files::read::MOST_PAGES, super::files::read::LINES),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "The file's path, full or from the task's first folder." },
+                "offset": { "type": "integer", "minimum": 1, "description": "A text file's first line to read, from 1." },
+                "limit": { "type": "integer", "minimum": 1, "description": format!("How many lines of a text file to read, {} at most.", super::files::read::LINES) },
+                "pages": { "type": "string", "description": format!("A PDF's pages to read, as \"31-60\" or \"5\", {} at most. The first {} if not given.", super::files::read::MOST_PAGES, super::files::read::MOST_PAGES) },
+            },
+            "required": ["path"],
+        },
+        "annotations": { "readOnlyHint": true, "openWorldHint": false },
+    })
+}
+
+/// upload's `files`, in a thread's schema alone (#4368).
+fn upload_files(tools: &mut [Value]) {
+    let files = json!({
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Files of the user's to put in the field yourself, by path, full or from the task's first folder, rather than handing the tab to the user: each is checked as read_file checks it, and none goes in unless all may. More than one only for a field that takes several. Leave it out to have the user choose.",
+    });
+    let upload = tools
+        .iter_mut()
+        .find(|tool| tool.get("name").and_then(Value::as_str) == Some("upload"));
+    if let Some(properties) = upload
+        .and_then(|tool| tool.pointer_mut("/inputSchema/properties"))
+        .and_then(Value::as_object_mut)
+    {
+        properties.insert("files".into(), files);
+    }
+}
+
 /// A task's own tools: its title, a question for the user, finishing, and a search with the user's
 /// search engine, which a thread has in place of its program's own.
 fn task_tools() -> Vec<Value> {
     let own = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
-    vec![
+    let files = cfg!(unix).then(read_file_tool);
+    files.into_iter().chain([
         title_tool(),
         search_tool(),
         strand_tool(),
@@ -401,6 +531,28 @@ fn task_tools() -> Vec<Value> {
             "annotations": own,
         }),
         json!({
+            "name": "put_in_folder",
+            "title": "Put in a folder",
+            "description": "Put tabs the user handed you for your task into a folder of their Today tabs, when sorting their tabs is what they asked. Each goes into the folder when it's back with them, at your task's end or when they take it back; until then it stays with you. A folder of that name they already have takes it, letter case aside; a new folder is made once two tabs are back for it. Name 8 folders at most for one task.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tabs": {
+                        "type": "array",
+                        "items": { "type": "integer" },
+                        "description": "The tabs to put in the folder, from those the user handed you, by their ids from list_tabs.",
+                    },
+                    "folder": {
+                        "type": "string",
+                        "maxLength": crate::broom::LONGEST_NAME,
+                        "description": "The folder's name, in one to three words for what its tabs share, plain text of 24 characters at most.",
+                    },
+                },
+                "required": ["tabs", "folder"],
+            },
+            "annotations": own,
+        }),
+        json!({
             "name": "finish",
             "title": "Finish",
             "description": "End the task with its result, and its summary for the user's sidebar. Give tabs only when the user must act there themselves: pay, sign, submit, or take over a session, such as a checkout only they may finish. Otherwise give none.",
@@ -430,7 +582,8 @@ fn task_tools() -> Vec<Value> {
             },
             "annotations": own,
         }),
-    ]
+    ])
+    .collect()
 }
 
 /// A search for words with the user's search engine: an open_tab, or a navigate with a tab, to its
@@ -614,11 +767,19 @@ fn shared() -> Value {
     let wait_for = json!({ "type": "string", "description": "Text to wait for in the page, as an app's content that comes after its page has loaded. The answer says whether it showed." });
     let wait_seconds = json!({ "type": "number", "exclusiveMinimum": 0, "maximum": MAX_WAIT, "description": "How long wait_for waits, in seconds; 5 if not given." });
     let tabs = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
+    let profile = json!({ "type": "string", "description": format!("The profile to open it in, by its name from list_profiles: each has its own sign-ins, cookies and history. Name the profile the user named; otherwise leave it out and {PRODUCT} picks one.") });
     json!([
+        {
+            "name": "list_profiles",
+            "title": "List profiles",
+            "description": "List the names of the user's profiles you may open tabs in, one a line.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
         {
             "name": "list_tabs",
             "title": "List tabs",
-            "description": "List your tabs, pinned first: each one's id, title and URL, then who pinned it if it's pinned. * marks the tab you used last. A tab the user holds, after a handoff, is listed by its id with \"With the user until they hand it back\" and no title or URL, until they hand it back.",
+            "description": "List your tabs, pinned first: each one's id, title and URL, then who pinned it if it's pinned, and the profile it's in when the user has several. * marks the tab you used last. A tab the user holds, after a handoff, is listed by its id with \"With the user until they hand it back\" and no title or URL, until they hand it back.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -630,6 +791,7 @@ fn shared() -> Value {
                 "type": "object",
                 "properties": {
                     "url": { "type": "string", "description": "A URL, or words to search for." },
+                    "profile": profile,
                     "answer": answer,
                     "wait_for": wait_for,
                     "seconds": wait_seconds,
@@ -746,6 +908,16 @@ fn shared() -> Value {
             "annotations": { "readOnlyHint": true, "openWorldHint": true },
         },
         {
+            "name": "page_log",
+            "title": "Page log",
+            "description": PAGE_LOG,
+            "inputSchema": {
+                "type": "object",
+                "properties": { "tab": tab },
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": true },
+        },
+        {
             "name": "click",
             "title": "Click",
             "description": "Click an element by its ref. Answers with what changed in the page's outline. To fill in a form, give its fields, choices and the click that sends it as one run_steps call.",
@@ -759,7 +931,7 @@ fn shared() -> Value {
         {
             "name": "type",
             "title": "Type",
-            "description": "Type text into a field by its ref, in place of what it holds. submit presses Enter after. Answers with what changed in the page's outline. To fill in a form, give its fields, choices and the click that sends it as one run_steps call.",
+            "description": "Type text into a field by its ref, in place of what it holds. For a date or time field, type the value as 2026-11-25 or 14:30. submit presses Enter after. Answers with what changed in the page's outline. To fill in a form, give its fields, choices and the click that sends it as one run_steps call.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -974,6 +1146,16 @@ pub const MAX_TEXT_WAIT: f64 = 300.0;
 
 /// list_tabs' answer.
 pub fn tab_list(tabs: &[TabInfo], current: Option<u64>, mine: &[u64]) -> String {
+    tab_list_in(tabs, current, mine, |_| None)
+}
+
+/// list_tabs' answer, each tab with the name of the profile it's in, where `profile` gives one.
+pub fn tab_list_in(
+    tabs: &[TabInfo],
+    current: Option<u64>,
+    mine: &[u64],
+    profile: impl Fn(u64) -> Option<String>,
+) -> String {
     if tabs.is_empty() {
         return "You have no tabs yet. Open one with open_tab.".into();
     }
@@ -984,7 +1166,12 @@ pub fn tab_list(tabs: &[TabInfo], current: Option<u64>, mine: &[u64]) -> String 
             (true, true) => "  pinned by you",
             (true, false) => "  pinned by the user",
         };
-        format!("{mark} {}  {}  {}{pinned}", tab.id, tab.title, tab.url)
+        let profile =
+            profile(tab.id).map_or(String::new(), |name| format!("  profile: \"{name}\""));
+        format!(
+            "{mark} {}  {}  {}{pinned}{profile}",
+            tab.id, tab.title, tab.url
+        )
     });
     lines.collect::<Vec<_>>().join("\n")
 }
@@ -1080,6 +1267,9 @@ pub struct Did {
     /// The assistant's own short reason for the step (`take_note`), made plain, or empty. Only the
     /// trace draws it: never a log, the activity file, a card or the kept list.
     pub says: Note,
+    /// A file step's line once it's done or failed, the words table's, which the app sets as it
+    /// knows what the file resolved to: its title then, whatever its tool says. Else empty.
+    pub line: String,
     /// What ilo judged its act does beyond its page, once it has (`check`).
     pub judged: Judged,
 }
@@ -1157,6 +1347,36 @@ pub const KEPT: &str = "asked to stay: unsaved changes";
 /// kind's code word, as "request_permission camera".
 const PERMISSION: &str = "request_permission ";
 
+/// The reason the core gives with its entry for a question it cancelled in a tab of the user's
+/// that a thread holds while the user themself has taken it over, apart from every other such
+/// entry's. The app matches it whole, as this constant, and logs and keeps the entry by
+/// `AGENT_SPACE` (`kept_reason`), so the code is in no log line and in no past thread's file.
+pub const USERS_HOLD: &str = "agent_space_users_hold";
+
+/// The reason the core gives with every other entry of a permission it refused, and the one each
+/// is logged and kept by.
+pub const AGENT_SPACE: &str = "agent_space";
+
+/// An entry's reason as the app logs and keeps it.
+pub fn kept_reason(refused: &str) -> &str {
+    match refused == USERS_HOLD {
+        true => AGENT_SPACE,
+        false => refused,
+    }
+}
+
+/// The line for an entry the core made, which check.sh reads, by the reason the app keeps. `about`
+/// is the site the entry names where that isn't the tab's page, as the line says it, or nothing.
+pub fn log_activity(agent: &str, tab: u64, action: &str, about: &str, refused: &str) {
+    let refused = kept_reason(refused);
+    match refused.is_empty() {
+        true => crate::log!("browser: agent activity {agent} {tab} {action}{about}"),
+        false => {
+            crate::log!("browser: agent activity {agent} {tab} {action}{about} refused: {refused}")
+        }
+    }
+}
+
 /// The kind of permission the browser refused a page a thread holds, by the core's code word, if
 /// `action` is the core's entry of one. A page's file dialog the core cancelled is the file
 /// picker's, under the actions that entry has had, so that one event has one wording.
@@ -1194,6 +1414,7 @@ pub fn permission_stopped(action: &str, site: &str) -> Option<String> {
         "cast" => "casting to a device",
         "extension_install" => "installing an extension",
         "app_install" => "installing itself as an app",
+        "digital_identity" => "asking for a digital ID",
         _ => {
             return Some(format!(
                 "{PRODUCT} stopped a permission request from {site}"
@@ -1263,6 +1484,13 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
     if let Some(stopped) = permission_stopped(&did.tool, &did.site) {
         return stopped;
     }
+    // A tab of the user's that went to a thread or came back: its one sentence too.
+    if let Some(handed) = super::task::handed::entry(&did.tool, &did.site, &did.target) {
+        return handed;
+    }
+    if !did.line.is_empty() && tense != Tense::Now {
+        return did.line.clone();
+    }
     // Always refused, so its one sentence is what it came to, whatever the tense (KT4).
     if did.tool == super::keep::GIVE_TO_USER {
         return super::keep::ONLY_THE_USER.into();
@@ -1304,6 +1532,18 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
             format!("on {}", site("the page")),
         ),
         "read_page" | "snapshot" => ("Reading", "Read", "Couldn't read", site("the page")),
+        CONSOLE => (
+            "Reading the console on",
+            "Read the console on",
+            "Couldn't read the console on",
+            site("the page"),
+        ),
+        PAGE_LOG_FAILED => (
+            "Reading failed requests on",
+            "Read failed requests on",
+            "Couldn't read failed requests on",
+            site("the page"),
+        ),
         "screenshot" => (
             "Looking",
             "Looked",
@@ -1400,6 +1640,12 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
             "Couldn't look",
             "over its tabs".to_string(),
         ),
+        "list_profiles" => (
+            "Looking at",
+            "Looked at",
+            "Couldn't look at",
+            "your profiles".to_string(),
+        ),
         // A look's log entry counts what it listed, which its step in the trace doesn't (YT2, YT3).
         "your_tabs" => {
             let count = match did.target.as_str() {
@@ -1465,6 +1711,16 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
             "Couldn't add",
             format!("a file to {}", site("a page")),
         ),
+        // Named once it's resolved, by the name it resolved to (FL12), never the path asked.
+        "read_file" => (
+            "Reading",
+            "Read",
+            "Couldn't read",
+            match did.target.is_empty() {
+                true => "a file".to_string(),
+                false => super::files::words::quoted(&did.target),
+            },
+        ),
         "ask_for_tab" => {
             let tab = site("a tab");
             return match tense {
@@ -1473,6 +1729,8 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
                 Tense::Failed => format!("Couldn't ask for {tab} back"),
             };
         }
+        // The browser's own act, which reads the same whenever it's read.
+        NOT_SECURE_ACTION => return format!("{NOT_SECURE} · {}", site("a page")),
         "ask" => ("Asking you", "Asked you", "Couldn't ask you", String::new()),
         "thought" => ("Thinking", "Thought", "Thought", String::new()),
         // A trace's step has its words whole; the activity log's entry, a thread's, its count
@@ -1538,7 +1796,7 @@ pub fn group_title(did: &Did, pages: usize, tense: Tense) -> String {
     };
     match did.tool.as_str() {
         "open_tab" | "navigate" | "back" | "forward" | "read_page" | "snapshot" | "screenshot"
-        | "upload" => step_title(&on("pages"), tense),
+        | "upload" | CONSOLE | PAGE_LOG_FAILED => step_title(&on("pages"), tense),
         "scroll" if matches!(did.target.as_str(), "up" | "down" | "") => {
             step_title(&on("pages"), tense)
         }
@@ -1551,7 +1809,7 @@ pub fn group_title(did: &Did, pages: usize, tense: Tense) -> String {
 /// A step's glyph, by its tool, from the shell's one family.
 pub fn step_glyph(tool: &str) -> &'static str {
     match tool {
-        "read_page" | "snapshot" => "icons/text-align-start.svg",
+        "read_page" | "snapshot" | CONSOLE | PAGE_LOG_FAILED => "icons/text-align-start.svg",
         "click" => "icons/mouse-pointer-2.svg",
         "type" => "icons/type.svg",
         "select" => "icons/chevrons-up-down.svg",
@@ -1565,9 +1823,10 @@ pub fn step_glyph(tool: &str) -> &'static str {
         | "split_tabs" | "add_to_split" | "separate_tab" | "list_split" | "sort_tabs_by_site" => {
             "icons/app-window.svg"
         }
+        "list_profiles" => "icons/users.svg",
         "pin_tab" | "unpin_tab" => "icons/pin.svg",
         "ask" => "icons/circle-question-mark.svg",
-        "upload" => "icons/file.svg",
+        "upload" | "read_file" => "icons/file.svg",
         // Three dots, as the log draws a thought (docs/ux-spec.md › Spaces › Threads).
         "thought" => "icons/ellipsis.svg",
         SEARCHED | PROGRAM_SEARCHED => "icons/search.svg",
@@ -1766,10 +2025,11 @@ pub fn tabs_named(arguments: &Value) -> Vec<u64> {
 }
 
 /// The tools that never act on the tab their connection used last.
-pub const NO_TAB_OF_ITS_OWN: [&str; 8] = [
+pub const NO_TAB_OF_ITS_OWN: [&str; 9] = [
     "open_tab",
     SEARCHED,
     "list_tabs",
+    "list_profiles",
     "your_tabs",
     "title",
     "done",
@@ -1777,12 +2037,44 @@ pub const NO_TAB_OF_ITS_OWN: [&str; 8] = [
     "split_tabs",
 ];
 
+/// The entry of a page that answered only over http in an agent's tab, which the core stopped
+/// where Chrome's warning would have shown and put the tab back (secure_connections_rule.h): its
+/// action and the core's reason code, neither ever shown, and what the log says of it, before
+/// the site the core's entry names.
+pub const NOT_SECURE_ACTION: &str = "open_page";
+const NOT_SECURE_REASON: &str = "not_secure";
+pub const NOT_SECURE: &str = "Not opened: no secure connection";
+/// What a click is told that went, and whose page then went on by itself to a site with no secure
+/// connection, with no page behind it, so that the core closed the tab: the core answers it with an
+/// object whose "closed" is this (browser_core.h, agent_page_done). A result, as the click isn't
+/// to be done again.
+pub const CLOSED_NOT_SECURE: &str = "not_secure";
+pub const WENT_ON_CLICKED: &str = "The click went through. Its page then went on to a site with no secure connection, which ilo doesn't open for a task, so the tab closed. Don't repeat the click.";
+/// The same for a step that isn't a click: Enter after a type, a key or a choice in a select.
+pub const WENT_ON_STEPPED: &str = "The step went through. The page then went on to a site with no secure connection, which ilo doesn't open for a task, so the tab closed. Don't repeat the step.";
+/// What an open is told whose page did so while the open still waited for it: its tab is closed,
+/// so the answer names none.
+pub const WENT_ON_NOT_OPENED: &str = "Not opened: the page went on to a site with no secure connection, which ilo doesn't open for a task.";
+/// The core's action for the same entry where the page is one the user went to and left at
+/// Chrome's warning when they handed the tab back.
+const NOT_SECURE_HANDED_BACK: &str = "handed_back_page";
+
+/// Whether `action` and `refused` are that entry's. It is the log's alone: the step that asked
+/// for the page ends by the core's own answer to it (`Failure::NotSecure`), and no other step.
+pub fn not_secure(action: &str, refused: &str) -> bool {
+    matches!(action, NOT_SECURE_ACTION | NOT_SECURE_HANDED_BACK) && refused == NOT_SECURE_REASON
+}
+
 /// What an action an agent took is, for the activity log, by the name the core's entry gives it.
 pub fn describe(action: &str) -> &'static str {
     match action {
+        NOT_SECURE_ACTION => NOT_SECURE,
         "list_tabs" => "Listed its tabs",
+        "list_profiles" => "Looked at your profiles",
         "your_tabs" => "Looked at your open tabs",
         "read_page" => "Read the page",
+        CONSOLE => "Read the console",
+        PAGE_LOG_FAILED => "Read failed requests",
         "open_tab" => "Opened a page",
         "navigate" => "Went to a page",
         SEARCHED | PROGRAM_SEARCHED => "Searched the web",
@@ -1807,6 +2099,7 @@ pub fn describe(action: &str) -> &'static str {
         "stopped by the user" => "You stopped it, which closed its connection",
         "hand_off" => "Handed you a tab",
         "upload" => "Added a file to a page",
+        "read_file" => "Read a file",
         "close_tab" => "Closed a tab",
         "page_dialog" => "Paused: the page shows a dialog",
         "discard_tab" => "Closed a tab without saving",
@@ -1819,6 +2112,8 @@ pub fn describe(action: &str) -> &'static str {
         "separate_tab" => "Separated a tab from its split view",
         "list_split" => "Looked over a split view",
         "sort_tabs_by_site" => "Sorted its tabs by site",
+        // A placeholder until the lead's row (#4278).
+        "put_in_folder" => "Put tabs in a folder",
         "passkey" => "Handed you a tab for your passkey",
         "ask_for_tab" => "Asked for a tab back",
         "kept" => "You kept the tab",

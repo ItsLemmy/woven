@@ -12,7 +12,9 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "browser_core/agent_page.h"
+#include "browser_core/agent_permissions.h"
 #include "browser_core/agent_session.h"
+#include "browser_core/held_files_rule.h"
 #include "browser_core/host.h"
 #include "browser_core/platform/file_dialog.h"
 #include "browser_core/space.h"
@@ -249,6 +251,36 @@ bool AgentFileField::Choose(bc_id id, bc_id window) {
 }
 
 // static
+bool AgentFileField::Put(bc_id id, std::vector<std::string> files) {
+  auto found = Fields().find(id);
+  if (found == Fields().end() || found->second->asked_) {
+    return false;
+  }
+  AgentFileField& field = *found->second;
+  content::RenderFrameHost* frame = field.document_.AsRenderFrameHostIfValid();
+  FileFieldPutNow now;
+  now.same_document =
+      frame && frame->GetDevToolsFrameToken().ToString() == field.place_.frame;
+  now.origin = frame ? frame->GetLastCommittedOrigin().Serialize() : std::string();
+  now.agents = IsAgents(field.tab_, field.agent_);
+  now.held = IsHeld(field.tab_);
+  now.many = field.many_;
+  if (!MayPutFiles(field.place_, now, files.size())) {
+    LOG(ERROR) << "browser: file field " << id << " put refused";
+    return false;
+  }
+  field.asked_ = true;
+  LOG(ERROR) << "browser: file field " << id << " put " << files.size();
+  // As the user's are, after the same check for a folder, which never goes in.
+  std::vector<std::string> checked = files;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
+      base::BindOnce(&AnyFolder, std::move(checked)),
+      base::BindOnce(&AgentFileField::Checked, id, std::move(files)));
+  return true;
+}
+
+// static
 void AgentFileField::Drop(bc_id id) {
   End(id, BC_FILE_FIELD_CLOSED, 0);
 }
@@ -275,16 +307,27 @@ bool AgentFileField::PageMayOpen(content::WebContents* contents, int kind) {
   }
   LOG(ERROR) << "browser: page file dialog " << tab << " kind " << kind
              << " refused: an agent's tab";
-  if (Host().agent_activity) {
-    const bc_agent_activity entry = {
-        .agent = agent->id.c_str(),
-        .tab = tab,
-        .action = kind == 1 ? "file_dialog file_input" : "file_dialog file_system_access",
-        .refused = "Agents can't use system file dialogs, so ilo told the page it was cancelled.",
-    };
-    Host().agent_activity(Host().context, &entry);
-  }
+  // The entry every refusal of the user's own has in an agent's Space, one for the document.
+  NoteRefused(agent_permission_rule::Kind::kFilePicker, contents);
   return false;
+}
+
+// static
+void AgentFileField::PageChose(content::WebContents* contents, bool any) {
+  const bc_id tab = contents ? Tab::IdOf(contents) : 0;
+  if (!TellsHeldFilesChosen(tab && IsHeld(tab), any)) {
+    return;
+  }
+  LOG(ERROR) << "browser: page files chosen in held " << tab;
+  // Posted, as the page's chooser is still ending.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](bc_id tab) {
+                       if (Host().held_files_chosen) {
+                         Host().held_files_chosen(Host().context, tab);
+                       }
+                     },
+                     tab));
 }
 
 // static

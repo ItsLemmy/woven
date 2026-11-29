@@ -1831,3 +1831,11 @@ perf_idle() {
   # Which processes wake, as the CPU's kinds say which spend it.
   wake_kinds=$(python3 -I check/usage.py wake-kinds "$perf_dir/$1-0.json" "$perf_dir/$1-6.json")
 }
+# Signs a run's stand-in claude in for the browser, as its sign-in from the box leaves it on the
+# Mac: its file in its home in the profile, Assistants/Claude, which the browser looks for and never
+# reads (#4497), so it holds nothing. Only the user reads it, as the box makes its home.
+claude_box_signed_in() {
+  (umask 077 && mkdir -p "$profile_dir/Assistants/Claude" &&
+    : > "$profile_dir/Assistants/Claude/.credentials.json") ||
+    fail "the stand-in claude's sign-in couldn't be put in the profile's Assistants/Claude"
+}

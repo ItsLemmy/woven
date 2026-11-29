@@ -30,6 +30,8 @@ pub const MARK: &str = "MARK";
 pub const PROJECTS: &str = "PROJECTS";
 pub const PROJECT: &str = "PROJECT";
 pub(crate) const PROJECTS_NAME: &str = "projects";
+/// Where Codex files its kept threads in its home.
+pub(super) const SESSIONS_NAME: &str = "sessions";
 /// The task's own of ilo's: its folder, its MCP config and the instructions beside it (ilo_reads).
 pub const TASK_DIR: &str = "TASK_DIR";
 pub const CONFIG: &str = "CONFIG";
@@ -48,32 +50,45 @@ pub const BRIDGE: &str = "BRIDGE";
 /// (developer.rs).
 pub const DEVELOPER: &str = "DEVELOPER";
 
-/// The parameters naming the folders above every path the text names, one each.
-const UP: [&str; PARAMETERS_MAX] = [
-    "UP_0", "UP_1", "UP_2", "UP_3", "UP_4", "UP_5", "UP_6", "UP_7", "UP_8", "UP_9", "UP_10",
-    "UP_11", "UP_12", "UP_13", "UP_14", "UP_15", "UP_16", "UP_17", "UP_18", "UP_19", "UP_20",
-    "UP_21", "UP_22", "UP_23", "UP_24", "UP_25", "UP_26", "UP_27", "UP_28", "UP_29", "UP_30",
-    "UP_31",
-];
+/// Every folder above every path the text names, in one parameter however many there are: a
+/// regex that matches each of them exactly and nothing else (`above`), so a deeper folder costs
+/// none of the launcher's few parameters (#4509).
+pub const ABOVE: &str = "ABOVE";
+/// The longest `ABOVE` may be: the room 32 parameters of 80 bytes took in the launcher's hand-off,
+/// beside the text and every other parameter. Past it the folders are too deep, and nothing starts.
+pub const ABOVE_MAX: usize = 32 * 80;
 
 const BASE: &str = include_str!("base.sb");
 
 /// What the assistant writes in its home to keep its sign-in: Codex replaces `auth.json` by a
 /// rename from a `.auth-` file beside it and takes the two locks; Claude Code keeps its sign-in in
-/// the Keychain and falls back to the one file. A refused sign-in save signs the user out.
-pub(super) fn sign_in(cli: Cli) -> &'static [&'static str] {
+/// the Keychain, which no box reaches, and falls back to the one file, which it replaces by a
+/// rename too. A refused sign-in save signs the user out.
+pub(crate) fn sign_in(cli: Cli) -> &'static [&'static str] {
     match cli {
         Cli::Codex => &["auth.json", "auth.lock", "auth.json.lock"],
         Cli::Claude => &[".credentials.json"],
     }
 }
 
-/// The start of the temporary file a sign-in save renames into place, if the assistant has one.
+/// The start of the temporary file a sign-in save renames into place, if the assistant has one:
+/// Codex's, and Claude Code's file store's, made new each save (2.1.332, #4497).
 fn sign_in_temp(cli: Cli) -> Option<&'static str> {
     match cli {
         Cli::Codex => Some(".auth-"),
-        Cli::Claude => None,
+        Cli::Claude => Some(".credentials.json.tmp."),
     }
+}
+
+/// The folder an assistant makes in its home as the lock of each sign-in save, if it has one:
+/// Claude Code's file store makes it, keeps its times fresh while it saves and removes it, and
+/// saves nothing without it (2.1.332, #4497). Nothing is ever made inside it.
+fn sign_in_lock(cli: Cli) -> Option<String> {
+    let name = match cli {
+        Cli::Codex => return None,
+        Cli::Claude => ".storage-write.lock",
+    };
+    Some(format!("(literal {})", under_home(name)))
 }
 
 /// What a later start reads or runs, refused by name after every allow, so no allow added later
@@ -175,13 +190,15 @@ fn kept_out_filter(name: &str) -> String {
     }
 }
 
-/// What `cli` may write in its own home, in order: the sign-in's allows, the names a later start
-/// reads denied, then nothing but a plain file made under an allowed name, so no link, folder or
-/// pipe there leads the user's own later start somewhere else.
+/// What `cli` may write in its own home, in order: the sign-in's allows and its lock's, the names a
+/// later start reads denied, then nothing but a folder made as the lock and a plain file under
+/// every other allowed name, so no link or pipe there leads the user's own later start somewhere
+/// else.
 pub fn home(cli: Cli) -> String {
     let allows = sign_in_filters(cli);
+    let lock = sign_in_lock(cli);
     let mut text = String::new();
-    for filter in &allows {
+    for filter in allows.iter().chain(&lock) {
         text.push_str(&format!("(allow file-write* {filter})\n"));
     }
     let denied: Vec<String> = kept_out(cli)
@@ -192,6 +209,11 @@ pub fn home(cli: Cli) -> String {
     if cli == Cli::Claude {
         text.push_str(&format!(
             "(deny file-write* (literal (param \"{CLAUDE_CONFIG}\")))\n"
+        ));
+    }
+    if let Some(lock) = &lock {
+        text.push_str(&format!(
+            "(deny file-write-create (require-all {lock} (require-not (vnode-type DIRECTORY))))\n"
         ));
     }
     text.push_str(&format!(
@@ -255,6 +277,15 @@ const TRUST: &str = "\
 (global-name \"com.apple.SystemConfiguration.configd\"))
 ";
 
+/// What a sign-in's box adds to the network, and nothing else does: a server of the program's own
+/// on this computer's own addresses, at the port it picks, which the browser's page of its sign-in
+/// comes back to with the code. Nothing outside the computer reaches it, and it reaches nothing
+/// more than any box does (#4497).
+const SIGN_IN_SERVER: &str = "\
+(allow network-bind (local ip \"localhost:*\"))
+(allow network-inbound (local ip \"localhost:*\"))
+";
+
 /// The ioctl that types into a terminal's input, `TIOCSTI` on the Mac.
 const TIOCSTI: u64 = 0x8001_7472;
 
@@ -273,16 +304,19 @@ fn hardening() -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
     pub cli: Cli,
-    /// Whether the run keeps its conversation, in its own folder under the home's `projects`.
+    /// Whether the run keeps its conversation, where its assistant files it in its home.
     pub project: bool,
     /// Whether the program's folder is named whole, or the program alone.
     pub program_folder: bool,
     /// The task's listener's port.
     pub port: u16,
-    /// How many folders above the named paths have a parameter.
-    pub ancestors: usize,
+    /// Whether any folder is above the named paths, its name allowed by `ABOVE`.
+    pub above: bool,
     /// Whether an app's Developer folder is read, as the Command Line Tools' folder is.
     pub developer: bool,
+    /// Whether it's a sign-in's box, whose program takes its sign-in's code back on a server of
+    /// its own at a port of its own pick on this computer (#4497).
+    pub sign_in: bool,
 }
 
 /// The whole text of a boxed run's rules.
@@ -306,16 +340,19 @@ pub fn text(shape: &Shape) -> String {
          (literal (param \"{BRIDGE}\")))\n\
          (allow file-read* file-test-existence {})\n",
         program(shape.program_folder),
-        sign_in_filters(shape.cli).join(" ")
+        (sign_in_filters(shape.cli).into_iter())
+            .chain(sign_in_lock(shape.cli))
+            .collect::<Vec<_>>()
+            .join(" ")
     ));
     if shape.cli == Cli::Claude {
         text.push_str(&format!(
             "(allow file-read* file-test-existence (literal (param \"{CLAUDE_CONFIG}\")))\n"
         ));
     }
-    for up in &UP[..shape.ancestors] {
+    if shape.above {
         text.push_str(&format!(
-            "(allow file-read-metadata file-test-existence (literal (param \"{up}\")))\n"
+            "(allow file-read-metadata file-test-existence (regex (param \"{ABOVE}\")))\n"
         ));
     }
     // After every other write allow, so its denies win over any of them under the home.
@@ -332,6 +369,9 @@ pub fn text(shape: &Shape) -> String {
          (allow network-outbound (remote unix-socket (subpath (param \"{TMP}\"))))\n",
         shape.port
     ));
+    if shape.sign_in {
+        text.push_str(SIGN_IN_SERVER);
+    }
     text.push_str(TRUST);
     text.push_str(&hardening());
     text.push_str(PROCESSES);
@@ -339,10 +379,11 @@ pub fn text(shape: &Shape) -> String {
     text
 }
 
-/// What a kept run's Claude Code reads and writes of its home's `projects`, after the home's
-/// denies, which refuse `projects` whole: its own folder there, plain files and folders alone, so
-/// no link or pipe there leads the user's own later start somewhere else; and `projects` itself
-/// made as a folder where it isn't yet, and nothing else of it.
+/// What a kept run reads and writes of where its assistant files kept conversations, after the
+/// home's denies, which refuse that whole: Claude Code's own folder in its home's `projects`, or
+/// Codex's home's `sessions`, plain files and folders alone, so no link or pipe there leads a
+/// later start somewhere else; and the folder above it made as a folder where it isn't yet, and
+/// nothing else of it.
 fn project() -> String {
     format!(
         "(allow file-read* file-test-existence file-write* (subpath (param \"{PROJECT}\")))\n\
@@ -395,18 +436,32 @@ pub struct Paths<'a> {
     pub cli_home: &'a Path,
     /// Claude Code's `~/.claude.json`, which Codex has none of.
     pub claude_config: Option<&'a Path>,
-    /// A kept run's own folder under the home's `projects`, resolved, which the rules name with
-    /// `projects`.
+    /// Where a kept run's conversation is filed, resolved, which the rules name with the folder
+    /// above it: its own under Claude Code's home's `projects`, or Codex's home's `sessions`.
     pub project: Option<&'a Path>,
     /// An app's Developer folder, as developer.rs takes it.
     pub developer: Option<&'a Path>,
 }
 
+/// Why rules weren't made for a folder above whose name the system's regexes can't take whole.
+pub const NOT_UTF8: &str = "a folder above the task's isn't named in UTF-8";
+
 /// Why rules weren't made for paths this deep, a sentence that names none of them.
 pub const TOO_DEEP: &str = "the task's folders are too deep for the launcher's parameters";
 
-/// The rules for a boxed run: its text and every parameter it names, each resolved.
-pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark) -> io::Result<Rules> {
+/// How the sentence starts for folders above whose regex is past `ABOVE_MAX`: its byte count
+/// follows, and no path.
+pub const ABOVE_TOO_LONG: &str =
+    "the folders above the task's take more bytes than the launcher has";
+
+/// Whether `why` is one of the sentences above, which name no path, so the dev log may say it.
+pub fn says_why(why: &str) -> bool {
+    why == TOO_DEEP || why == NOT_UTF8 || why.starts_with(ABOVE_TOO_LONG)
+}
+
+/// The rules for a boxed run, or with `sign_in` a sign-in's box: its text and every parameter it
+/// names, each resolved.
+pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark, sign_in: bool) -> io::Result<Rules> {
     let mut named = Vec::new();
     named.extend([
         (TASK_DIR, paths.task_dir.to_path_buf()),
@@ -435,48 +490,99 @@ pub fn rules(cli: Cli, port: u16, paths: &Paths, mark: &Mark) -> io::Result<Rule
         let project = resolved(project).unwrap_or_else(|_| projects.join(name));
         params.extend([(PROJECTS, projects), (PROJECT, project)]);
     }
+    // The Developer folder joins only if it still fits, so it never makes a task that fits
+    // without it too deep; one that doesn't fit starts without the app's tools.
+    if let Some(folder) = (paths.developer).and_then(|folder| resolved(folder).ok())
+        && params.len() + 2 <= PARAMETERS_MAX
+    {
+        params.push((DEVELOPER, folder));
+    }
     let ups = ancestors(
         (params.iter())
             .filter(|(key, _)| *key != MARK)
             .map(|(_, path)| path.as_path()),
     );
-    if params.len() + ups.len() > PARAMETERS_MAX {
+    let above = !ups.is_empty();
+    if params.len() + usize::from(above) > PARAMETERS_MAX {
         return Err(io::Error::other(TOO_DEEP));
     }
-    // The Developer folder joins only if it still fits, so it never makes a task that fits
-    // without it too deep; one that doesn't fit starts without the app's tools.
-    let named = || (params.iter()).filter(|(key, _)| *key != MARK);
-    let developer = (paths.developer)
-        .and_then(|folder| resolved(folder).ok())
-        .map(|folder| {
-            let ups = ancestors(
-                named()
-                    .map(|(_, path)| path.as_path())
-                    .chain([folder.as_path()]),
-            );
-            (folder, ups)
-        })
-        .filter(|(_, ups)| params.len() + 1 + ups.len() <= PARAMETERS_MAX);
-    let ups = match developer {
-        Some((folder, more)) => {
-            params.push((DEVELOPER, folder));
-            more
-        }
-        None => ups,
-    };
     let shape = Shape {
         cli,
         project: paths.project.is_some(),
         program_folder: matches!(paths.program, Program::Folder(_)),
         port,
-        ancestors: ups.len(),
+        above,
         developer: params.iter().any(|(key, _)| *key == DEVELOPER),
+        sign_in,
     };
-    params.extend(UP.iter().copied().zip(ups));
+    if above {
+        params.push((ABOVE, PathBuf::from(above_of(&ups)?)));
+    }
     Ok(Rules {
         text: text(&shape),
         params,
     })
+}
+
+/// What `ABOVE` holds for `folders`, or why the box isn't put up: a name the regexes can't take
+/// whole, or more bytes than the launcher has room for, which the sentence counts.
+pub fn above_of(folders: &[PathBuf]) -> io::Result<String> {
+    let matching = matching(folders).ok_or_else(|| io::Error::other(NOT_UTF8))?;
+    match matching.len() {
+        0..=ABOVE_MAX => Ok(matching),
+        bytes => Err(io::Error::other(format!(
+            "{ABOVE_TOO_LONG}: {bytes} of {ABOVE_MAX}"
+        ))),
+    }
+}
+
+/// The regex `ABOVE` holds: each of `folders` whole, from start to end, every character the
+/// system's regexes read as more than itself quoted, so none of them matches anything but itself.
+/// The folders are written as the tree they make, each name once with the names inside it after
+/// it, so a folder deeper costs its own name and not again every name above it, as each folder
+/// whole did (#4509): `/a/b` and `/a/b/c` are `/a/b(/c)?`, where `/a` alone, not one of them,
+/// doesn't match. None if a name isn't UTF-8, which the Mac's disks never hold: the box isn't put
+/// up.
+pub(super) fn matching(folders: &[PathBuf]) -> Option<String> {
+    #[derive(Default)]
+    struct Name {
+        named: bool,
+        inside: Vec<(String, Name)>,
+    }
+    let mut tree = Name::default();
+    for folder in folders {
+        let mut at = &mut tree;
+        for part in folder.components() {
+            let std::path::Component::Normal(name) = part else {
+                continue;
+            };
+            let mut one = String::new();
+            for c in name.to_str()?.chars() {
+                if ".[]()*+?{}|^$\\".contains(c) {
+                    one.push('\\');
+                }
+                one.push(c);
+            }
+            let found = at.inside.iter().position(|(known, _)| *known == one);
+            let index = found.unwrap_or_else(|| {
+                at.inside.push((one, Name::default()));
+                at.inside.len() - 1
+            });
+            at = &mut at.inside[index].1;
+        }
+        at.named = true;
+    }
+    fn written(inside: &[(String, Name)]) -> String {
+        let each = inside
+            .iter()
+            .map(|(name, at)| match (at.inside.is_empty(), at.named) {
+                (true, _) => format!("/{name}"),
+                (false, true) => format!("/{name}({})?", written(&at.inside)),
+                (false, false) => format!("/{name}({})", written(&at.inside)),
+            });
+        each.collect::<Vec<_>>().join("|")
+    }
+    Some(format!("^({})$", written(&tree.inside)))
 }
 
 /// Every folder above `paths`, each once and in the order met, but the root, which the system's

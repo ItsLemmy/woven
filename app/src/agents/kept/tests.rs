@@ -81,11 +81,9 @@ fn launch() -> Launch {
 }
 
 #[test]
-fn the_table_has_a_row_for_each_assistant() {
-    assert_eq!(keeps(Cli::Claude), Keeps::Always);
-    assert_eq!(keeps(Cli::Codex), Keeps::Never);
-    assert!(matches!(decide(Cli::Claude), Keep::New(_)));
-    assert_eq!(decide(Cli::Codex), Keep::Nothing);
+fn every_run_keeps_its_conversation_under_an_id_of_its_own() {
+    assert!(matches!(decide(), Keep::New(_)));
+    assert_ne!(decide(), decide(), "each run's id is its own");
 }
 
 #[test]
@@ -203,13 +201,73 @@ fn removing_asks_the_assistant_for_the_tasks_folder_alone_then_removes_it() {
     let (root, id) = (dir.join(FOLDER), Id::new());
     let program = stand_in(&dir, 0);
     std::fs::create_dir_all(folder(&root, &id)).unwrap();
-    assert!(remove(&program, None, &root, &id));
+    assert!(remove(Cli::Claude, &program, None, &root, &id));
     let asked = std::fs::read_to_string(ran(&program)).unwrap();
     let folder = folder(&root, &id);
     assert_eq!(
         asked.lines().collect::<Vec<_>>(),
         ["purge", folder.to_str().unwrap(), "--yes"]
     );
+    assert!(!folder.exists());
+}
+
+/// A stand-in for Codex's app-server, which writes what it's asked and the home it's started in
+/// beside itself, lists two threads and deletes each; run with nothing, it ends at once.
+#[cfg(unix)]
+const CODEX: &str = r#"#!/bin/sh
+[ "$1" = app-server ] || exit 0
+printf '%s\n' "$CODEX_HOME" > "$0.home"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$0.asked"
+  id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"thread/list"'*) printf '{"id":%s,"result":{"data":[{"id":"thread-a"},{"id":"thread-b"}]}}\n' "$id" ;;
+    *'"method":"thread/delete"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
+  esac
+done
+"#;
+
+/// Codex's threads go by its own app-server, in its home of ilo's, never the user's: each one it
+/// ran in the task's folder is deleted, found by that folder, and then the folder goes (#4507).
+#[cfg(unix)]
+#[test]
+fn removing_a_codex_task_deletes_its_threads_in_its_home_of_ilos() {
+    let dir = profile("codex");
+    let (root, id) = (dir.join(FOLDER), Id::new());
+    let program = script_in(&dir, CODEX);
+    std::fs::create_dir_all(folder(&root, &id)).unwrap();
+    assert!(remove(Cli::Codex, &program, None, &root, &id));
+    let home = std::fs::read_to_string(format!("{}.home", program.display())).unwrap();
+    assert_eq!(
+        home.trim_end(),
+        crate::agents::codex::home().to_str().unwrap()
+    );
+    let asked = std::fs::read_to_string(format!("{}.asked", program.display())).unwrap();
+    let asked: Vec<Value> = (asked.lines())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let methods: Vec<&str> = (asked.iter())
+        .map(|line| line["method"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            "initialize",
+            "initialized",
+            "thread/list",
+            "thread/delete",
+            "thread/delete"
+        ]
+    );
+    let folder = folder(&root, &id);
+    let cwd = asked[2]["params"]["cwd"].as_array().unwrap();
+    assert!(
+        cwd.contains(&Value::from(folder.to_str().unwrap())),
+        "{cwd:?}"
+    );
+    assert_eq!(asked[3]["params"]["threadId"], "thread-a");
+    assert_eq!(asked[4]["params"]["threadId"], "thread-b");
     assert!(!folder.exists());
 }
 
@@ -220,7 +278,7 @@ fn an_assistant_with_nothing_for_the_folder_counts_as_removed() {
     let (root, id) = (dir.join(FOLDER), Id::new());
     let program = stand_in(&dir, 1);
     // Its folder went missing meanwhile: the assistant is still asked, by the folder's path.
-    assert!(remove(&program, None, &root, &id));
+    assert!(remove(Cli::Claude, &program, None, &root, &id));
     assert!(ran(&program).exists());
     assert!(!folder(&root, &id).exists());
 }
@@ -233,10 +291,16 @@ fn a_removal_that_failed_removes_nothing_of_ilos_either() {
     std::fs::create_dir_all(folder(&root, &id)).unwrap();
     // The assistant crashed, or couldn't.
     let program = stand_in(&dir, 2);
-    assert!(!remove(&program, None, &root, &id));
+    assert!(!remove(Cli::Claude, &program, None, &root, &id));
     assert!(folder(&root, &id).exists());
     // The assistant isn't there.
-    assert!(!remove(&dir.join("no-such-claude"), None, &root, &id));
+    assert!(!remove(
+        Cli::Claude,
+        &dir.join("no-such-claude"),
+        None,
+        &root,
+        &id
+    ));
     assert!(folder(&root, &id).exists());
     // The id stays held, marked, and goes once a later try removes it.
     let mut kept = Kept::default();
@@ -273,13 +337,13 @@ fn a_folder_that_points_elsewhere_removes_nothing() {
     std::fs::create_dir_all(elsewhere.join("mine")).unwrap();
     std::fs::create_dir_all(&root).unwrap();
     std::os::unix::fs::symlink(&elsewhere, folder(&root, &id)).unwrap();
-    assert!(!remove(&program, None, &root, &id));
+    assert!(!remove(Cli::Claude, &program, None, &root, &id));
     assert!(!ran(&program).exists(), "the assistant was asked");
     assert!(elsewhere.join("mine").exists());
     // And the folder of all of them, linked elsewhere, is still the only place one is in.
     let linked = dir.join("Linked");
     std::os::unix::fs::symlink(&elsewhere, &linked).unwrap();
-    assert!(remove(&program, None, &linked, &id));
+    assert!(remove(Cli::Claude, &program, None, &linked, &id));
     let asked = std::fs::read_to_string(ran(&program)).unwrap();
     let named = PathBuf::from(asked.lines().nth(1).unwrap());
     assert_eq!(named.parent(), Some(elsewhere.as_path()));
@@ -551,7 +615,9 @@ fn many_removals_each_ask_the_assistant() {
     for id in &ids {
         std::fs::create_dir_all(folder(&root, id)).unwrap();
     }
-    let removed = remove_each(ids.clone(), AT_ONCE, |id| remove(&program, None, &root, id));
+    let removed = remove_each(ids.clone(), AT_ONCE, |id| {
+        remove(Cli::Claude, &program, None, &root, id)
+    });
     assert!(removed.iter().all(|(_, removed)| *removed));
     for id in &ids {
         assert!(!folder(&root, id).exists());

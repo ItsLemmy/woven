@@ -114,6 +114,7 @@ mod little;
 #[cfg(test)]
 mod little_tests;
 mod live_folders;
+mod live_tiles;
 mod media_player;
 mod menu_bar;
 mod menu_keys;
@@ -136,18 +137,22 @@ mod permission;
 mod portrait;
 #[cfg(test)]
 mod pure_page_tests;
+mod secure_connections;
+#[cfg(test)]
+mod secure_connections_tests;
 #[cfg(test)]
 mod side_tests;
 mod sort_folders;
 #[cfg(test)]
 mod space_order_tests;
+mod tab_picks;
 mod task_cards;
 #[cfg(test)]
 #[cfg(test)]
 mod undo_tests;
 #[cfg(test)]
 mod window_move_tests;
-pub use conversation::{bind_keys as bind_conversation_keys, send_agents};
+pub use conversation::{bind_keys as bind_conversation_keys, send_agents, send_past_stand_ins};
 mod picture;
 mod recent_downloads;
 mod recent_tabs;
@@ -732,11 +737,43 @@ impl Space {
     /// The tabs and folders of its pinned rows and its Today rows: each split's first stands for
     /// the split, and what's in a closed folder has none, but the tab shown's (Arc).
     fn rows(&self) -> (Vec<u64>, Vec<u64>) {
-        let today = self.today.iter().copied().filter(|&tab| !self.later(tab));
         (
             self.pinned_rows(self.folders.pinned_shut).collect(),
-            today.collect(),
+            self.today_rows(),
         )
+    }
+
+    /// Its Today rows: each today's folder's line above its tabs, what's in a closed one hidden but
+    /// the tab shown's and those peeked, as in a pinned folder (#4252).
+    fn today_rows(&self) -> Vec<u64> {
+        let shown = self.panes(self.shown)[0];
+        let mut rows = Vec::new();
+        for &tab in self.today.iter().filter(|&&tab| !self.later(tab)) {
+            let folder = self.folder_of(tab);
+            if folder != 0 && !rows.contains(&folder) {
+                rows.push(folder);
+            }
+            if folder == 0 || self.is_open(folder) || tab == shown || self.peeked.contains(&tab) {
+                rows.push(tab);
+            }
+        }
+        rows
+    }
+
+    /// Whether `row` is one of its today's folders.
+    fn today_folder(&self, row: u64) -> bool {
+        self.is_folder(row) && !self.pinned.contains(&row)
+    }
+
+    /// How many Today rows `tabs`, a run of its Today tabs from the top, make, as the browser
+    /// counts them for a today's folder's place: each split and each today's folder's tabs one.
+    fn today_rows_in(&self, tabs: &[u64]) -> usize {
+        let starts = |at: usize| {
+            let folder = self.folder_of(tabs[at]);
+            !self.later(tabs[at])
+                && (folder == 0 || at == 0 || self.folder_of(tabs[at - 1]) != folder)
+        };
+        (0..tabs.len()).filter(|&at| starts(at)).count()
     }
 
     /// Its pinned rows, with them collapsed or not: what's in a closed folder has none, but the
@@ -1781,6 +1818,8 @@ pub struct Shell {
     /// The window's device pixels in a point, kept from render as `viewport` is.
     scale: f32,
     page_laid: Option<(Bounds<Pixels>, f32)>,
+    /// The size the core was last told a thread's page watched here has (`lay_out_page`).
+    agent_page_sized: Option<Size<Pixels>>,
     /// Whether the core was told the page's frame is moving (`page_motion`).
     page_moving_told: bool,
     /// While the command bar is open for a pane beside the tab shown, that tab. The pages shown
@@ -1941,6 +1980,9 @@ pub struct Shell {
     archived_tasks: Vec<crate::agents::task::ArchivedTask>,
     /// Library › Agents' past tasks of the window's profile, as read when it shows them.
     agent_history: Vec<crate::agent_history::Past>,
+    /// What stands in for the title of a past thread that has none, by the past's id
+    /// (`set_past_stand_ins`): this run's alone, in memory.
+    past_stand_ins: Vec<(String, SharedString)>,
     /// The task the Archive brought back, whose conversation opens once its card is back.
     show_restored: Option<SharedString>,
     /// What the composer's ↩ started: that task's view opens as its card comes in, if its Space
@@ -2357,6 +2399,7 @@ impl Shell {
             viewport: Size::default(),
             scale: 1.,
             page_laid: None,
+            agent_page_sized: None,
             page_moving_told: false,
             adding_pane: None,
             split_pending: None,
@@ -2436,6 +2479,7 @@ impl Shell {
             closed_task: None,
             archived_tasks: Vec::new(),
             agent_history: Vec::new(),
+            past_stand_ins: Vec::new(),
             show_restored: None,
             show_started: None,
             kept_cards: Vec::new(),
@@ -2943,6 +2987,11 @@ impl Shell {
 
     /// Lays the page out at `page_frame`, unless it's there already or held.
     fn lay_out_page(&mut self, cx: &mut Context<Self>) {
+        let watch = self.agent_page_size();
+        if self.agent_page_sized != Some(watch) {
+            self.agent_page_sized = Some(watch);
+            self.browser.set_agent_page_size(watch, cx);
+        }
         // Not the page's, so a page held where it was doesn't hold it.
         self.place_edge_knot(cx);
         let Some(frame) = self.window_page_frame(self.viewport) else {
@@ -3676,6 +3725,13 @@ impl Shell {
         let pinned = pinned
             .into_iter()
             .filter(|&row| !self.is_folder(row) && !shut(row))
+            .collect();
+        // Collapsing the pinned tabs leaves Today's; a closed today's folder hides its own.
+        let closed = |row: u64| {
+            space.is_some_and(|space| space.holders(row).any(|folder| !space.is_open(folder)))
+        };
+        let today = (today.into_iter())
+            .filter(|&row| !self.is_folder(row) && !closed(row))
             .collect();
         [self.favorites.clone(), pinned, today].concat()
     }

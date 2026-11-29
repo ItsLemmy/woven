@@ -270,6 +270,7 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
         name: "Claude".into(),
         replies: true,
         title: title.into(),
+        unnamed: false,
         status: status.into(),
         // The working task's last steps. The preview has no pictures, so no card has a plate.
         steps: match dot {
@@ -513,6 +514,7 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         asked: "Find two tickets for Saturday's concert, in the stalls".into(),
         asked_images: Vec::new(),
         page: None,
+        chips: Vec::new(),
         lines: vec![Line::Trace(Trace {
             key: 0,
             running: true,
@@ -527,6 +529,7 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
             (FIRST_TASK + 203, "maps.example".into()),
         ],
         on: Some(FIRST_TASK + 200),
+        handed: Vec::new(),
         stoppable: true,
         live: Default::default(),
         open: None,
@@ -922,7 +925,6 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
                 ]),
                 "gone" => lines.push(line(100, IloKind::Gone)),
                 "not-kept" => lines.push(line(100, IloKind::NotKept)),
-                "codex-ended" => lines.push(line(100, IloKind::KeepsNothing)),
                 _ => {}
             }
             lines

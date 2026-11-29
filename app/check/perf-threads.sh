@@ -39,54 +39,65 @@ edge_knot_shown() {
 home="$PWD/$out/threads-home"
 rm -rf "$home"
 mkdir -p "$home/bin"
-python=$(python3 -I -c 'import sys; print(sys.executable)')
 # The login shell the app asks for its PATH, which answers the stand-in's folder and the system's.
 cat > "$home/login-shell" << EOF
 #!/bin/sh
 printf '%s' '$home/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 EOF
-cat > "$home/claude.py" << 'PY'
-import json, os, subprocess, sys
-args = sys.argv[1:]
-def say(message):
-    print(json.dumps(message), flush=True)
-if args[:2] == ["auth", "status"]:
-    say({"loggedIn": True, "authMethod": "check"})
-elif "-p" in args and "--mcp-config" in args:
-    # A thread's turn: its first message, then a question to the user through the browser's
-    # server, as the config names it, which holds the thread waiting until its input closes.
-    with open(args[args.index("--mcp-config") + 1], encoding="utf-8") as file:
-        name, server = next(iter(json.load(file)["mcpServers"].items()))
-    sys.stdin.readline()
-    bridge = subprocess.Popen([server["command"], *server.get("args", [])],
-                              env={**os.environ, **server.get("env", {})},
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    def send(message):
-        bridge.stdin.write((json.dumps({"jsonrpc": "2.0", **message}) + "\n").encode())
-        bridge.stdin.flush()
-    send({"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18",
-          "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}})
-    for line in bridge.stdout:
-        if json.loads(line).get("id") == 1:
-            break
-    send({"method": "notifications/initialized"})
-    # Its output names the tool as Claude does, by the server: the app ends a run that calls one
-    # by another name.
-    say({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "ask-1",
-         "name": "mcp__" + name + "__ask", "input": {}}]}})
-    send({"id": 2, "method": "tools/call",
-          "params": {"name": "ask", "arguments": {"question": "Which seat?"}}})
-    for line in sys.stdin:
-        pass
-    bridge.terminate()
+# The stand-in, in the system's Perl, which a task's box lets its program start where it doesn't
+# the run's Python.
+cat > "$home/bin/claude" << 'PL'
+#!/usr/bin/perl
+use strict;
+use warnings;
+use IO::Handle;
+use IPC::Open2;
+use JSON::PP;
+my $json = JSON::PP->new->utf8->canonical;
+STDOUT->autoflush(1);
+sub say_line { print $json->encode($_[0]), "\n" }
+my @args = @ARGV;
+if (@args >= 2 && $args[0] eq "auth" && $args[1] eq "status") {
+  say_line({loggedIn => JSON::PP::true, authMethod => "check"});
+  exit 0;
+}
 # A kept thread's removal (`purge`) has nothing of the stand-in's to remove, and its model ask
 # (-p with no MCP config) answers nothing, so the app keeps its default.
-PY
-printf '#!/bin/sh\nexec "%s" -I "%s" "$@"\n' "$python" "$home/claude.py" > "$home/bin/claude"
+my ($at) = grep { $args[$_] eq "--mcp-config" } 0 .. $#args;
+exit 0 unless defined $at && grep { $_ eq "-p" } @args;
+# A thread's turn: its first message, then a question to the user through the browser's server,
+# as the config names it, which holds the thread waiting until its input closes.
+open my $file, "<", $args[$at + 1] or die "its config: $!";
+my $config = $json->decode(do { local $/; <$file> });
+my ($name) = keys %{$config->{mcpServers}};
+my $server = $config->{mcpServers}{$name};
+my $message = <STDIN>;
+%ENV = (%ENV, %{$server->{env} // {}});
+my $bridge = open2(my $from, my $to, $server->{command}, @{$server->{args} // []});
+$to->autoflush(1);
+sub send_line { print $to $json->encode({jsonrpc => "2.0", %{$_[0]}}), "\n" }
+send_line({id => 1, method => "initialize", params => {protocolVersion => "2025-06-18",
+  capabilities => {}, clientInfo => {name => "check", version => "1"}}});
+while (my $line = <$from>) {
+  my $answer = $json->decode($line);
+  last if defined $answer->{id} && $answer->{id} == 1;
+}
+send_line({method => "notifications/initialized"});
+# Its output names the tool as Claude does, by the server: the app ends a run that calls one by
+# another name.
+say_line({type => "assistant", message => {content => [{type => "tool_use", id => "ask-1",
+  name => "mcp__${name}__ask", input => {}}]}});
+send_line({id => 2, method => "tools/call",
+  params => {name => "ask", arguments => {question => "Which seat?"}}});
+1 while <STDIN>;
+kill "TERM", $bridge;
+PL
 chmod +x "$home/login-shell" "$home/bin/claude"
 # Threads on, run on claude, as the app saves them.
 printf '{"threads":true,"other_apps":false,"agents":[],"tasks":{"default":"claude"}}' \
   > "$profile_dir/Agents"
+# The stand-in says it's signed in, which the browser believes only beside its box's sign-in.
+claude_box_signed_in
 # Runs the browser, with the NAME=value words before it, in the run's own home, login shell and
 # PATH, as every launch here is. Only ever run in the background: it execs.
 threads_browser() {

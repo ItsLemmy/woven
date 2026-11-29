@@ -163,13 +163,18 @@ pub fn look(cli: Cli) -> Found {
             if let Some(path) = &path {
                 command.env("PATH", path);
             }
+            // Where its sign-in is woven's own, it's asked of woven's home for it.
+            if Cli::Claude.signs_in_boxed() {
+                command.envs(super::wall::claude_sets());
+            }
             match command.stdin(Stdio::null()).stderr(Stdio::null()).output() {
                 Err(error) => {
                     log!("browser: {} couldn't run: {error}", cli.id());
                     (Ready::NotFound, None, None)
                 }
                 Ok(output) if claude_signed_in(&String::from_utf8_lossy(&output.stdout)) => {
-                    (Ready::SignedIn, None, None)
+                    let kept = super::sign_in::box_file(Cli::Claude);
+                    (claude_signed_in_here(kept.as_deref()), None, None)
                 }
                 Ok(_) => (Ready::SignedOut, None, None),
             }
@@ -316,6 +321,7 @@ fn claude_models(
             command.envs(super::runner::PROXY.map(|name| (name, proxy.as_str())));
         }
         command.envs(super::runner::CLAUDE_WALLED.map(|name| (name, "1")));
+        command.envs(super::wall::claude_sets());
     }
     command
         .args(CLAUDE_ASK)
@@ -465,9 +471,15 @@ fn codex_look(program: &Path, path: Option<&str>) -> (Ready, Option<String>, Opt
         }
         Ok(_) => {}
     }
+    // In its home of ilo's, where it signs in for ilo, never the user's (codex.rs `home`).
+    let Ok(home) = super::codex::made_home() else {
+        log!("browser: codex's home couldn't be made");
+        return (Ready::SignedOut, None, None);
+    };
     let mut command = command(program);
     command
         .arg("app-server")
+        .env(super::codex::HOME_VAR, home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -592,6 +604,17 @@ pub fn codex_listed(answer: &Value) -> Models {
 }
 
 /// Whether `claude auth status --json` says the user is signed in.
+/// Whether a Claude Code that says it's signed in is signed in for woven. Where its sign-in is
+/// woven's own, from its box, that's only while the box's file `kept` is there, which is looked
+/// for and never read: a sign-in the user made in a terminal is where the box can't reach (#4497).
+pub fn claude_signed_in_here(kept: Option<&Path>) -> Ready {
+    let there = |file: &Path| std::fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file());
+    match kept {
+        Some(file) if !there(file) => Ready::SignedOut,
+        _ => Ready::SignedIn,
+    }
+}
+
 pub fn claude_signed_in(said: &str) -> bool {
     let status: Value = serde_json::from_str(said.trim()).unwrap_or_default();
     status

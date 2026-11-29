@@ -36,7 +36,9 @@ impl Agents {
     /// The first message of a program's run that can't go on with a conversation it kept: the
     /// one the loop held before a switch, or the one a run before left in its kept log, then
     /// `text`; else the conversation so far (`conversation`), as before any switch.
-    pub(super) fn first_again(&self, task: &Task, text: &str) -> String {
+    /// `last`, where given, is the user's message as its assistant is given it now, which the
+    /// conversation ends on in full, the tabs it handed too (`conversation_to`).
+    pub(super) fn first_again(&self, task: &Task, text: &str, last: Option<&str>) -> String {
         let program = matches!(task.road, Some(Road::Program(_)));
         let log = self.kept_log(task).unwrap_or_default();
         match &task.transcript {
@@ -49,7 +51,7 @@ impl Agents {
                 }
                 template(&items, text)
             }
-            _ => super::conversation(task),
+            _ => super::conversation_to(task, last),
         }
     }
 }

@@ -24,6 +24,9 @@ const HELD: &str = "The user has this tab until they hand it back. Ask for it wi
 /// example.com, once it has one.
 #[derive(Default)]
 struct Made {
+    /// The user's window is inside its own update, where the real core can read no tab: it
+    /// reads them from that window.
+    window_updating: std::cell::Cell<bool>,
     agent_spaces: RefCell<HashMap<String, u64>>,
     /// Each tab's Space, title and URL.
     tabs: RefCell<Vec<(u64, u64, &'static str, &'static str)>>,
@@ -56,6 +59,12 @@ struct Made {
     requests: RefCell<Vec<(u64, u64, request::Request)>>,
     /// The saved reads sent: the profile, the read, the address, its size and its time.
     saved_reads: RefCell<Vec<(u64, u64, String, usize, i64)>>,
+    /// Each PDF read asked of the engine: its bytes, first page and count, by the read it got,
+    /// 900 on.
+    pdf_reads: RefCell<Vec<(u64, Vec<u8>, usize, usize)>>,
+    /// Each field a thread's copies were put in, with them, and whether the core refuses the next.
+    puts: RefCell<Vec<(u64, Vec<std::path::PathBuf>)>>,
+    refuses_put: std::cell::Cell<bool>,
     /// The split views, each its tabs left to right.
     splits: RefCell<Vec<Vec<u64>>>,
     /// Each mute or unmute asked of a tab, in order.
@@ -80,8 +89,26 @@ struct Made {
     /// The user's Spaces outside the profile the others are in, "Default", each with the name of
     /// its profile's folder.
     profiles: RefCell<Vec<(u64, &'static str)>>,
-    /// The Spaces that are a private window's own, as a test says.
+    /// The Spaces that are a private window's own, as a test says; and how often one was asked
+    /// whether it is.
     private: RefCell<Vec<u64>>,
+    space_asks: std::cell::Cell<usize>,
+    /// The user's tabs given to an agent, each with the Space it left and its place there, in the
+    /// order given; and those the core refuses to give, as a test says.
+    given: RefCell<Vec<(u64, u64, usize)>>,
+    not_given: RefCell<HashSet<u64>>,
+    /// The tabs the core returned to the place they left, in order; and those it can't return,
+    /// as one whose Space is gone, as a test says.
+    returned: RefCell<Vec<u64>>,
+    not_returned: RefCell<HashSet<u64>>,
+    /// Handed tabs that go back but stay open as the core archives them, as between windows.
+    stays_open: RefCell<HashSet<u64>>,
+    /// Each tab the core archived for a thread, with whether it was discarded.
+    archived: RefCell<Vec<(u64, bool)>>,
+    /// The tabs whose page is using the camera or the microphone.
+    in_use: RefCell<HashSet<u64>>,
+    /// The today's folders of the user's Spaces: each one's Space, name and tabs, in order.
+    folders: RefCell<Vec<(u64, String, Vec<u64>)>>,
     /// Where each task's Space was asked for, in order, as the real adapter is asked.
     task_from: RefCell<Vec<TaskSpace>>,
     /// Whether the private windows' session has ended, their windows still closing, as a test
@@ -97,6 +124,19 @@ struct Made {
     posted: RefCell<HashSet<u64>>,
     /// The search engine's host, where a test moves it from search.example.
     engine: std::cell::Cell<Option<&'static str>>,
+    /// The user's profiles as the core lists them, each its number, folder and name, with
+    /// "Default" (1) alone while a test lists none; those not loaded yet; the picks asked, each
+    /// its profiles, address and request; and the front window's Space, the user's if none.
+    profile_list: RefCell<Vec<(u64, &'static str, &'static str)>>,
+    unloaded: RefCell<HashSet<u64>>,
+    picks: RefCell<Vec<(Vec<u64>, String, u64)>>,
+    front: std::cell::Cell<Option<u64>>,
+    /// The agents' Spaces outside "Default", 200 and up, in the order they're made.
+    more_spaces: RefCell<Vec<(String, u64)>>,
+    /// What the core's page log holds for each tab, as JSON, and whether its page is in Developer
+    /// Mode; and each time the agents asked for one, with the agent and the tab.
+    page_logs: RefCell<HashMap<u64, (String, bool)>>,
+    page_log_asked: RefCell<Vec<(String, u64)>>,
     /// Whether the system opens links with the browser: another browser does, unless a test says.
     default_browser: std::cell::Cell<bool>,
 }
@@ -125,17 +165,62 @@ impl Browser for Made {
         self.default_browser.get()
     }
 
-    fn agent_space(&self, agent: &str) -> u64 {
-        self.agent_spaces.borrow().get(agent).copied().unwrap_or(0)
+    fn agent_spaces(&self, agent: &str) -> Vec<u64> {
+        let first = self.agent_spaces.borrow().get(agent).copied();
+        let more = self.more_spaces.borrow();
+        let more = more
+            .iter()
+            .filter(|each| each.0 == agent)
+            .map(|each| each.1);
+        first.into_iter().chain(more).collect()
     }
 
-    fn make_agent_space(&self, agent: &str, name: &str, _: &mut App) -> u64 {
+    /// In "Default" it's 2 as before; in another profile 200 and up.
+    fn make_agent_space(&self, agent: &str, name: &str, profile: u64, _: &mut App) -> u64 {
         self.made.borrow_mut().push((agent.into(), name.into()));
-        self.agent_spaces.borrow_mut().insert(agent.into(), 2);
-        2
+        let folder = (self.profiles().into_iter())
+            .find(|each| each.id == profile)
+            .map_or("Default".to_string(), |each| each.folder);
+        if folder == "Default" {
+            self.agent_spaces.borrow_mut().insert(agent.into(), 2);
+            return 2;
+        }
+        let space = 200 + self.more_spaces.borrow().len() as u64;
+        self.more_spaces.borrow_mut().push((agent.into(), space));
+        let folder: &'static str = Box::leak(folder.into_boxed_str());
+        self.profiles.borrow_mut().push((space, folder));
+        space
+    }
+
+    fn profiles(&self) -> Vec<profiles::Profile> {
+        let list = self.profile_list.borrow();
+        let list = match list.is_empty() {
+            true => vec![(1, "Default", "Default")],
+            false => list.clone(),
+        };
+        (list.into_iter())
+            .map(|(id, folder, name)| profiles::Profile {
+                id,
+                folder: folder.into(),
+                name: name.into(),
+            })
+            .collect()
+    }
+
+    fn pick_profile(&self, profiles: &[u64], url: &str, request: u64) {
+        (self.picks.borrow_mut()).push((profiles.to_vec(), url.into(), request));
+    }
+
+    fn front_space(&self) -> u64 {
+        self.front.get().unwrap_or_else(|| self.user_space(0))
     }
 
     fn space_tabs(&self, space: u64, _: &App) -> Vec<TabInfo> {
+        let updating = self.window_updating.get();
+        assert!(
+            !updating,
+            "a tab was read from a window inside its own update"
+        );
         (self.tabs.borrow().iter())
             .filter(|tab| tab.1 == space && !self.unlisted.borrow().contains(&tab.0))
             .map(|&(id, _, title, url)| TabInfo {
@@ -148,13 +233,17 @@ impl Browser for Made {
     }
 
     fn agent_tabs(&self, agent: &str, cx: &App) -> Vec<TabInfo> {
-        match self.agent_space(agent) {
-            0 => Vec::new(),
-            own => self.space_tabs(own, cx),
-        }
+        (self.agent_spaces(agent).into_iter())
+            .flat_map(|own| self.space_tabs(own, cx))
+            .collect()
     }
 
     fn tab(&self, tab: u64, _: &App) -> TabInfo {
+        let updating = self.window_updating.get();
+        assert!(
+            !updating,
+            "a tab was read from a window inside its own update"
+        );
         let tabs = self.tabs.borrow();
         let found = tabs.iter().find(|each| each.0 == tab);
         found.map_or(
@@ -190,12 +279,12 @@ impl Browser for Made {
         if self.held.borrow().contains(&tab) {
             return Err((Failure::Held, words(HELD)));
         }
-        let space = self.agent_space(agent);
+        let spaces = self.agent_spaces(agent);
         match self
             .tabs
             .borrow()
             .iter()
-            .any(|each| each.0 == tab && each.1 == space && space != 0)
+            .any(|each| each.0 == tab && spaces.contains(&each.1))
         {
             true => Ok(()),
             false => Err((
@@ -209,19 +298,45 @@ impl Browser for Made {
         self.reads.borrow_mut().push((tab, request));
     }
 
+    fn page_log(&self, agent: &str, tab: u64) -> (String, bool) {
+        self.page_log_asked.borrow_mut().push((agent.into(), tab));
+        (self.page_logs.borrow().get(&tab).cloned()).unwrap_or_default()
+    }
+
     fn disconnected(&self, agent: &str, _: &mut App) {
         self.disconnected.borrow_mut().push(agent.into());
     }
 
-    /// The new tab is 30. As the core, none opens for an agent without a Space.
-    fn open_tab(&self, agent: &str, url: &str, _: &mut App) -> u64 {
-        let space = self.agent_space(agent);
+    /// The new tab is 30, or in a profile not "Default" 40 and up. As the core, none opens for an
+    /// agent without a Space in the profile, or in one not loaded yet.
+    fn open_tab(&self, agent: &str, profile: u64, url: &str, _: &mut App) -> u64 {
+        if self.unloaded.borrow().contains(&profile) {
+            return 0;
+        }
+        let folder = (self.profiles().into_iter())
+            .find(|each| each.id == profile)
+            .map_or("Default".to_string(), |each| each.folder);
+        let space = match profile {
+            0 => self.agent_space(agent),
+            _ => self.agent_space_in(agent, &folder),
+        };
         if space == 0 {
             return 0;
         }
+        let tab = match folder == "Default" || profile == 0 {
+            true => 30,
+            false => {
+                40 + self
+                    .tabs
+                    .borrow()
+                    .iter()
+                    .filter(|each| each.0 >= 40)
+                    .count() as u64
+            }
+        };
         let url: &'static str = Box::leak(url.to_string().into_boxed_str());
-        self.tabs.borrow_mut().push((30, space, "Opened", url));
-        30
+        self.tabs.borrow_mut().push((tab, space, "Opened", url));
+        tab
     }
 
     fn navigate(&self, _: &str, tab: u64, url: &str, _: &mut App) -> bool {
@@ -273,10 +388,65 @@ impl Browser for Made {
     // As the core does, without a dialog.
     fn close_user_tab(&self, tab: u64, _: &mut App) {
         self.tabs.borrow_mut().retain(|each| each.0 != tab);
+        for (_, _, tabs) in self.folders.borrow_mut().iter_mut() {
+            tabs.retain(|each| *each != tab);
+        }
+    }
+
+    /// As the core does, of a tab of a Space of the user's: into its folder of that name, letter
+    /// case aside, else into a new one with the loose tabs of `with` there, which takes two.
+    fn put_in_today_folder(&self, tab: u64, with: &[u64], name: &str, cx: &mut App) -> bool {
+        let space = self.space_of(tab, cx);
+        let foldered = |each: u64| {
+            let folders = self.folders.borrow();
+            folders.iter().any(|(_, _, tabs)| tabs.contains(&each))
+        };
+        let users = |each: u64| {
+            let space = self.space_of(each, cx);
+            space != 0 && !self.agent_spaces.borrow().values().any(|own| *own == space)
+        };
+        if !users(tab) || foldered(tab) {
+            return false;
+        }
+        let mut folders = self.folders.borrow_mut();
+        let same = |(at, called, _): &&mut (u64, String, Vec<u64>)| {
+            *at == space && called.to_lowercase() == name.to_lowercase()
+        };
+        if let Some((_, _, tabs)) = folders.iter_mut().find(same) {
+            tabs.push(tab);
+            return true;
+        }
+        drop(folders);
+        let mut tabs: Vec<u64> = (with.iter().copied())
+            .filter(|&each| each != tab && self.space_of(each, cx) == space && !foldered(each))
+            .collect();
+        tabs.push(tab);
+        if tabs.len() < 2 {
+            return false;
+        }
+        self.folders
+            .borrow_mut()
+            .push((space, name.to_string(), tabs));
+        true
     }
 
     fn file_field_drop(&self, field: u64) {
         self.dropped.borrow_mut().push(field);
+    }
+
+    fn file_field_put(&self, field: u64, paths: &[std::path::PathBuf]) -> bool {
+        if self.refuses_put.get() {
+            return false;
+        }
+        self.puts.borrow_mut().push((field, paths.to_vec()));
+        true
+    }
+
+    fn pdf_read(&self, bytes: &[u8], first: usize, count: usize) -> u64 {
+        let mut reads = self.pdf_reads.borrow_mut();
+        let read = 900 + reads.len() as u64;
+        reads.push((read, bytes.to_vec(), first, count));
+        read
     }
 
     fn answer_download(&self, download: u64, keep: bool) {
@@ -363,9 +533,10 @@ impl Browser for Made {
     }
 
     fn close_tab(&self, agent: &str, tab: u64, discard: bool, _: &mut App) -> Closed {
-        let space = self.agent_space(agent);
-        let ours = (self.tabs.borrow().iter()).any(|each| each.0 == tab && each.1 == space);
-        if space == 0 || self.held.borrow().contains(&tab) || !ours {
+        let spaces = self.agent_spaces(agent);
+        let ours =
+            (self.tabs.borrow().iter()).any(|each| each.0 == tab && spaces.contains(&each.1));
+        if self.held.borrow().contains(&tab) || !ours {
             return Closed::Refused;
         }
         if self.pinned.borrow().contains(&tab) {
@@ -376,6 +547,31 @@ impl Browser for Made {
             return Closed::Pending;
         }
         self.tabs.borrow_mut().retain(|each| each.0 != tab);
+        Closed::Closed
+    }
+
+    /// As the core's: a handed tab the user doesn't hold, not pinned, and whose page doesn't ask
+    /// or is discarded, goes back to its place, then closes there into the Archive.
+    fn archive_handed(&self, agent: &str, tab: u64, discard: bool, cx: &mut App) -> Closed {
+        let space = self.agent_space(agent);
+        let ours = (self.tabs.borrow().iter()).any(|each| each.0 == tab && each.1 == space);
+        if space == 0 || self.held.borrow().contains(&tab) || !ours {
+            return Closed::Refused;
+        }
+        if self.pinned.borrow().contains(&tab) {
+            return Closed::Pinned;
+        }
+        if !discard && self.asks.borrow().contains(&tab) {
+            return Closed::Asks;
+        }
+        if !self.return_tab(tab, cx) {
+            return Closed::Refused;
+        }
+        if self.stays_open.borrow().contains(&tab) {
+            return Closed::Returned;
+        }
+        self.archived.borrow_mut().push((tab, discard));
+        self.close_user_tab(tab, cx);
         Closed::Closed
     }
 
@@ -412,6 +608,11 @@ impl Browser for Made {
             .push((agent.into(), format!("{name} like {like}")));
         self.agent_spaces.borrow_mut().insert(agent.into(), space);
         self.task_spaces.borrow_mut().push(space);
+        let folder = self.space_profile(like);
+        if folder != "Default" {
+            let folder: &'static str = Box::leak(folder.into_boxed_str());
+            self.profiles.borrow_mut().push((space, folder));
+        }
         space
     }
 
@@ -420,6 +621,7 @@ impl Browser for Made {
         self.agent_spaces
             .borrow_mut()
             .retain(|_, each| *each != space);
+        self.more_spaces.borrow_mut().retain(|each| each.1 != space);
         self.tabs.borrow_mut().retain(|tab| tab.1 != space);
     }
 
@@ -448,13 +650,21 @@ impl Browser for Made {
         }
     }
 
-    /// As the core's: one of the user's tabs, into an agent's Space, at its end; never into a
-    /// private session's.
+    /// A Space no agent has is the user's, and shows the tabs in it.
+    fn shows(&self, tab: u64, space: u64, _: &App) -> bool {
+        let agents = self.agent_spaces.borrow();
+        let tabs = self.tabs.borrow();
+        space != 0
+            && !agents.values().any(|own| *own == space)
+            && tabs.iter().any(|each| each.0 == tab && each.1 == space)
+    }
+
+    /// As the core's: one of the user's tabs goes to the agent's Space, at its end, and where it
+    /// left is kept; never into a private session's.
     fn give_tab(&self, tab: u64, space: u64, _: &mut App) -> bool {
-        if self.private_tasks.borrow().contains(&space) {
+        if self.not_given.borrow().contains(&tab) || self.private_tasks.borrow().contains(&space) {
             return false;
         }
-        let mut tabs = self.tabs.borrow_mut();
         let users = |space: u64| {
             !self
                 .agent_spaces
@@ -463,15 +673,65 @@ impl Browser for Made {
                 .any(|each| *each == space)
                 && !self.task_spaces.borrow().contains(&space)
         };
-        match tabs.iter().position(|each| each.0 == tab && users(each.1)) {
-            Some(at) if !users(space) => {
-                let mut given = tabs.remove(at);
-                given.1 = space;
-                tabs.push(given);
-                true
-            }
-            _ => false,
+        let mut tabs = self.tabs.borrow_mut();
+        let Some(at) = tabs.iter().position(|each| each.0 == tab && users(each.1)) else {
+            return false;
+        };
+        if users(space) {
+            return false;
         }
+        let from = tabs[at].1;
+        let place = tabs[..at].iter().filter(|each| each.1 == from).count();
+        self.given.borrow_mut().push((tab, from, place));
+        let mut given = tabs.remove(at);
+        given.1 = space;
+        tabs.push(given);
+        true
+    }
+
+    fn in_use(&self, tab: u64, _: &App) -> bool {
+        let updating = self.window_updating.get();
+        assert!(
+            !updating,
+            "a tab was read from a window inside its own update"
+        );
+        self.in_use.borrow().contains(&tab)
+    }
+
+    /// As the core's: a tab given, in an agent's Space still, goes back to its place in the
+    /// Space it left.
+    fn return_tab(&self, tab: u64, _: &mut App) -> bool {
+        let agents = self.agent_spaces.borrow();
+        let mut tabs = self.tabs.borrow_mut();
+        let given = self.given.borrow();
+        let Some(&(_, from, place)) = given.iter().rev().find(|each| each.0 == tab) else {
+            return false;
+        };
+        let held = |each: &(u64, u64, &str, &str)| {
+            each.0 == tab && agents.values().any(|own| *own == each.1)
+        };
+        let Some(at) = tabs.iter().position(held) else {
+            return false;
+        };
+        if self.not_returned.borrow().contains(&tab) {
+            return false;
+        }
+        let mut back = tabs.remove(at);
+        back.1 = from;
+        // Before the tab of that Space that is at its place now, or after its last.
+        let after = (tabs.iter().enumerate())
+            .filter(|(_, each)| each.1 == from)
+            .map(|(index, _)| index)
+            .nth(place);
+        let last = tabs.iter().rposition(|each| each.1 == from);
+        let to = after.or(last.map(|last| last + 1)).unwrap_or(tabs.len());
+        tabs.insert(to, back);
+        self.returned.borrow_mut().push(tab);
+        // As the core's: it leaves the split it was in with the agent.
+        let mut splits = self.splits.borrow_mut();
+        (splits.iter_mut()).for_each(|split| split.retain(|&each| each != tab));
+        splits.retain(|split| split.len() > 1);
+        true
     }
 
     /// The user's Space is 1, or the one a test moved the user to.
@@ -499,6 +759,7 @@ impl Browser for Made {
     }
 
     fn private_space(&self, space: u64) -> bool {
+        self.space_asks.set(self.space_asks.get() + 1);
         self.private.borrow().contains(&space)
     }
 
@@ -589,6 +850,8 @@ struct Configs {
     sign_out_answers: Mutex<Option<Result<(), Option<String>>>>,
     /// Whether the next sign-in can't start.
     sign_in_fails: Mutex<bool>,
+    /// Whether Claude's sign-in is in its box, its page opening here (#4497).
+    sign_ins_boxed: Mutex<bool>,
     /// Each install started, as a stand-in the test ends; the CLIs whose install was cancelled;
     /// and whether the next can't start. No installer runs.
     installs: Mutex<Vec<(crate::agents::runner::Cli, InstallEnded)>>,
@@ -610,11 +873,17 @@ type SignInHeard = futures::channel::mpsc::UnboundedSender<crate::agents::sign_i
 /// A sign-in in the tests: a cancel is recorded, and ends it as a CLI's does.
 struct StandInSignIn {
     cli: crate::agents::runner::Cli,
+    /// Whether its page opens here: Codex's, and Claude's where `Configs::sign_ins_boxed` says.
+    here: bool,
     heard: SignInHeard,
     cancelled: Arc<Mutex<Vec<crate::agents::runner::Cli>>>,
 }
 
 impl crate::agents::sign_in::Session for StandInSignIn {
+    fn opens_here(&self) -> bool {
+        self.here
+    }
+
     fn cancel(&mut self) {
         use crate::agents::sign_in::{Ended, Heard};
         self.cancelled.lock().unwrap().push(self.cli);
@@ -739,6 +1008,10 @@ impl Clients for Configs {
     }
 
     /// The tests never start a CLI of this computer's: the test says what each sign-in hears.
+    fn signs_in_boxed(&self, cli: crate::agents::runner::Cli) -> bool {
+        cli == crate::agents::runner::Cli::Claude && *self.sign_ins_boxed.lock().unwrap()
+    }
+
     fn start_sign_in(
         &self,
         cli: crate::agents::runner::Cli,
@@ -750,8 +1023,10 @@ impl Clients for Configs {
         }
         self.sign_ins.lock().unwrap().push((cli, heard.clone()));
         let cancelled = self.sign_ins_cancelled.clone();
+        let boxed = *self.sign_ins_boxed.lock().unwrap();
         Ok(Box::new(StandInSignIn {
             cli,
+            here: cli == crate::agents::runner::Cli::Codex || boxed,
             heard,
             cancelled,
         }))
@@ -1782,6 +2057,7 @@ fn reading_a_tab_of_the_users_is_refused_and_logged(cx: &mut TestAppContext) {
 /// Every tool that takes a tab, with what it needs besides, so only the tab can refuse it.
 const TAB_TOOLS: &[(&str, &str)] = &[
     ("read_page", "{}"),
+    ("page_log", "{}"),
     ("snapshot", "{}"),
     ("screenshot", "{}"),
     ("click", r#"{ "ref": "e1" }"#),
@@ -3772,9 +4048,9 @@ fn an_order_is_refused_until_the_user_gives_full_access(cx: &mut TestAppContext)
         "example.com".into(),
         "Placing an order isn't part of Work on pages.".into()
     )));
-    // Its thread's line takes the refusal's kind and the level that lifts it, never the button's
-    // words, which the card's status alone carries (words table, N1f). The agent was told and
-    // goes on, so the card stays at work, with no amber (#4410).
+    // Its thread keeps the refusal's kind and the level that lifts it, never the button's words,
+    // which the card's status alone carries (words table, N1f). It works on: a refusal is no
+    // amber, as the agent was told and goes on (#4410).
     let waits: Vec<_> = agents.read_with(cx, |agents, cx| {
         (agents.tasks.tasks.iter())
             .map(|task| agents.card(task, cx))
@@ -3832,6 +4108,31 @@ fn no_tool_touches_a_tasks_access() {
         for name in tools::names(agent) {
             assert!(
                 !(name.contains("tier") || name.contains("access") || name.contains("permission")),
+                "{agent} has {name}"
+            );
+        }
+    }
+}
+
+/// No tool reads or sets Always use secure connections (#4279), for an agent from outside or a
+/// task ilo runs: the agents' browser has no call for it, and no tool's name or words offer one.
+/// Only the user's click on Settings › Privacy's switch sets it.
+#[test]
+fn no_tool_touches_secure_connections() {
+    for agent in ["claude-code", "ilo-command", "task-1"] {
+        let listed = tools::list(agent).to_string().to_lowercase();
+        for word in [
+            "secure connection",
+            "https-only",
+            "https only",
+            "https first",
+            "https-first",
+        ] {
+            assert!(!listed.contains(word), "{agent}'s tools say {word:?}");
+        }
+        for name in tools::names(agent) {
+            assert!(
+                !(name.contains("secure") || name.contains("https")),
                 "{agent} has {name}"
             );
         }
@@ -3916,9 +4217,11 @@ fn no_tool_reads_a_card_or_another_tasks_steps() {
 /// acts on a page would otherwise run at Look only.
 #[test]
 fn every_tool_and_step_is_in_one_class() {
-    // Opens or reads a page, which every tier allows. A copy of the user's tab is open_tab's open,
-    // judged as one, as it's made one before its access is read (#4403).
-    const READS: [&str; 14] = [
+    // Opens or reads a page, or reads a file, which every tier allows. A copy of the user's tab
+    // is open_tab's open, judged as one, as it's made one before its access is read (#4403).
+    const READS: [&str; 17] = [
+        "read_file",
+        "list_profiles",
         "list_tabs",
         "list_split",
         "your_tabs",
@@ -3929,6 +4232,7 @@ fn every_tool_and_step_is_in_one_class() {
         "navigate",
         "snapshot",
         "read_page",
+        "page_log",
         "scroll",
         "screenshot",
         "wait",
@@ -3945,7 +4249,9 @@ fn every_tool_and_step_is_in_one_class() {
         "run_steps",
     ];
     // Arranges the agent's own tabs. A close that would lose what a page holds is judged Discard.
-    const ARRANGES: [&str; 9] = [
+    // A handed tab's folder is judged by its own rule, from Work on pages up (task/handed.rs).
+    const ARRANGES: [&str; 10] = [
+        "put_in_folder",
         "close_tab",
         "split_tabs",
         "add_to_split",
@@ -4742,6 +5048,7 @@ fn the_cores_reports_come_to_the_log(cx: &mut TestAppContext) {
             10,
             "act",
             "The tab isn't in the agent's own Space.",
+            None,
             cx,
         );
         agents.session_ended("claude-code", 20, "taken back", cx);
@@ -4755,6 +5062,382 @@ fn the_cores_reports_come_to_the_log(cx: &mut TestAppContext) {
     assert_eq!(log[1].1, "en.wikipedia.org");
     assert_eq!(tools::describe(&log[0].0), "You took the tab over");
     assert!(log.iter().all(|entry| entry.0 != "disconnected"));
+}
+
+/// A page that answers only over http never opens in an agent's tab: the core stops it and says
+/// so twice, in an entry for the log and in its answer to the open that asked for the page. The
+/// entry ends no step. The answer ends the open as one that never opened, in those words alone:
+/// the tab it would name is closed. The log has the page by its host, as the core names it, not
+/// by where the tab is.
+#[gpui::test]
+fn a_page_without_a_secure_connection_ends_its_open_by_the_cores_answer(cx: &mut TestAppContext) {
+    let (browser, configs) = (Rc::new(Made::default()), Arc::new(Configs::default()));
+    let agents = agents(&browser, &configs, None, cx);
+    agents.update(cx, |agents, cx| agents.connect(Client::ClaudeCode, cx));
+    cx.run_until_parked();
+    let answer = call(
+        &agents,
+        "claude-code",
+        "open_tab",
+        json!({ "url": "http://plain.example/in?name=value" }),
+        cx,
+    );
+    let (tab, request, ..) = browser.pages.borrow()[0].clone();
+    assert!(answer.try_recv().is_err(), "it answered before its page");
+    agents.update(cx, |agents, cx| {
+        let named = Some("plain.example");
+        agents.checked("claude-code", tab, "open_page", "not_secure", named, cx);
+    });
+    assert!(answer.try_recv().is_err(), "the entry ended the open");
+    let log = log(&agents, "claude-code", cx);
+    assert_eq!(
+        log[0],
+        ("open_page".into(), "plain.example".into(), "".into())
+    );
+    let did = tools::Did {
+        tool: log[0].0.clone(),
+        site: log[0].1.clone(),
+        ..Default::default()
+    };
+    assert_eq!(
+        tools::step_title(&did, tools::Tense::Done),
+        "Not opened: no secure connection · plain.example"
+    );
+    agents.update(cx, |agents, cx| {
+        let told = "The tab couldn't open.".to_string();
+        agents.page_done(request, told, Some(Failure::NotSecure), cx);
+    });
+    assert_eq!(
+        answer.recv().unwrap(),
+        ToolResult::error("The tab couldn't open.")
+    );
+    // An answer of the core's as the tab closes is nobody's: the open has its one.
+    agents.update(cx, |agents, cx| {
+        let ended = "The agent's session with the tab ended.".to_string();
+        agents.page_done(request, ended, Some(Failure::Other), cx);
+    });
+    assert!(answer.try_recv().is_err(), "the open answered twice");
+}
+
+/// As the navigate that took a tab the agent had to such a page, which the core puts back to the
+/// page it was at: it ends by the core's answer, once. A step that isn't that navigate, under
+/// way in the tab when the page is stopped, is ended by neither the entry nor the navigate's
+/// answer: it goes on in the page the tab is put back on, and is never told it didn't go.
+#[gpui::test]
+fn a_page_without_a_secure_connection_ends_only_the_navigate_that_asked(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let scroll = call(
+        &agents,
+        "claude-code",
+        "scroll",
+        json!({ "tab": 20, "direction": "down" }),
+        cx,
+    );
+    let scrolling = browser.pages.borrow().last().unwrap().1;
+    let navigate = call(
+        &agents,
+        "claude-code",
+        "navigate",
+        json!({ "tab": 20, "url": "http://plain.example/" }),
+        cx,
+    );
+    let going = browser.pages.borrow().last().unwrap().1;
+    assert_ne!(scrolling, going);
+    agents.update(cx, |agents, cx| {
+        let named = Some("plain.example");
+        agents.checked("claude-code", 20, "open_page", "another", named, cx);
+        agents.checked("claude-code", 20, "open_page", "not_secure", named, cx);
+    });
+    assert!(scroll.try_recv().is_err(), "the entry ended another step");
+    assert!(navigate.try_recv().is_err(), "the entry ended the navigate");
+    agents.update(cx, |agents, cx| {
+        let told = "The tab couldn't go there.".to_string();
+        agents.page_done(going, told, Some(Failure::NotSecure), cx);
+    });
+    assert_eq!(
+        navigate.recv().unwrap(),
+        ToolResult::error("The tab couldn't go there.")
+    );
+    assert!(scroll.try_recv().is_err(), "the navigate's answer ended it");
+    // The other step answers as it does on any page, once, and not as one that didn't go.
+    agents.update(cx, |agents, cx| {
+        agents.page_done(scrolling, shop_tree(), None, cx)
+    });
+    assert!(!scroll.recv().unwrap().error);
+    agents.update(cx, |agents, cx| {
+        agents.page_done(going, shop_tree(), None, cx);
+        agents.page_done(scrolling, shop_tree(), None, cx);
+    });
+    assert!(navigate.try_recv().is_err(), "the navigate answered twice");
+    assert!(scroll.try_recv().is_err(), "the other step answered twice");
+    let log = log(&agents, "claude-code", cx);
+    assert!(
+        (log.iter()).any(|entry| *entry == ("open_page".into(), "plain.example".into(), "".into()))
+    );
+}
+
+/// A page the user went to and handed the tab back at, Chrome's warning up, is put back as any:
+/// its entry is the log's, in the same words, and ends no step. One waiting on the tab began
+/// after the hand-back and still goes, so it is never told it didn't.
+#[gpui::test]
+fn a_page_left_at_a_hand_back_ends_no_step(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let answer = call(
+        &agents,
+        "claude-code",
+        "navigate",
+        json!({ "tab": 20, "url": "https://shop.example/" }),
+        cx,
+    );
+    agents.update(cx, |agents, cx| {
+        let named = Some("plain.example");
+        agents.checked(
+            "claude-code",
+            20,
+            "handed_back_page",
+            "not_secure",
+            named,
+            cx,
+        );
+    });
+    assert!(answer.try_recv().is_err(), "the entry ended a step");
+    let entries = log(&agents, "claude-code", cx);
+    assert_eq!(
+        entries[0],
+        ("open_page".into(), "plain.example".into(), "".into())
+    );
+    // The step is the core's to answer still, as it goes on in the page the tab is put back on.
+    assert!(!page_done(&agents, &browser, answer, shop_tree(), cx).error);
+    // The entry is known by its reason too, under either of its actions.
+    assert!(tools::not_secure("handed_back_page", "not_secure"));
+    assert!(tools::not_secure("open_page", "not_secure"));
+    assert!(!tools::not_secure("handed_back_page", "another"));
+    assert!(!tools::not_secure("open_pages", "not_secure"));
+}
+
+/// A click went, and its page then went on by itself to a site with no secure connection, with no
+/// page behind it, so the core closed the tab and answers the click with an object of its own. The
+/// click hears that as a result, in the words it has and no outline of a tab that is gone: an
+/// error would have the agent click again. The log has the click as done.
+#[gpui::test]
+fn a_click_whose_tab_closed_as_its_page_went_on_to_http_is_told_it_went(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let snapshot = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    page_done(&agents, &browser, snapshot, size_picker(false, 1), cx);
+    let click = json!({ "tab": 20, "ref": "e4" });
+    let answer = call(&agents, "claude-code", "click", click, cx);
+    let request = browser.pages.borrow().last().unwrap().1;
+    let closed = json!({ "closed": "not_secure" }).to_string();
+    agents.update(cx, |agents, cx| {
+        agents.page_done(request, closed.clone(), None, cx)
+    });
+    let told = answer.recv().unwrap();
+    assert_eq!(
+        told.text,
+        "The click went through. Its page then went on to a site with no secure connection, \
+         which ilo doesn't open for a task, so the tab closed. Don't repeat the click."
+    );
+    assert!(
+        !told.error,
+        "a click that went was answered as one that didn't"
+    );
+    let logged = &log(&agents, "claude-code", cx)[0];
+    assert_eq!((logged.0.as_str(), logged.2.as_str()), ("click", ""));
+    // An answer of the core's as the tab closes is nobody's: the click has its one.
+    agents.update(cx, |agents, cx| {
+        let ended = "The agent's session with the tab ended.".to_string();
+        agents.page_done(request, ended, Some(Failure::Other), cx);
+    });
+    assert!(answer.try_recv().is_err(), "the click answered twice");
+}
+
+/// A run of steps ends at such a click, with what the click is told as that step's answer: the
+/// steps after it have no tab, and a run that failed at the next one would read as one to do again.
+#[gpui::test]
+fn a_run_ends_at_a_click_whose_tab_closed_as_its_page_went_on_to_http(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let snapshot = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    page_done(&agents, &browser, snapshot, size_picker(false, 1), cx);
+    let steps = json!({ "tab": 20, "steps": [
+        { "action": "scroll" },
+        { "action": "click", "ref": "e4" },
+        { "action": "scroll" },
+    ] });
+    let answer = call(&agents, "claude-code", "run_steps", steps, cx);
+    let request = browser.pages.borrow().last().unwrap().1;
+    agents.update(cx, |agents, cx| {
+        agents.page_done(request, size_picker(false, 1), None, cx)
+    });
+    let asked = browser.pages.borrow().len();
+    let closed = json!({ "closed": "not_secure" }).to_string();
+    let ran = page_done(&agents, &browser, answer, closed, cx);
+    assert_eq!(
+        ran.text,
+        "Ran 2 steps.\n1. Scrolled down.\n2. The click went through. Its page then went on to a \
+         site with no secure connection, which ilo doesn't open for a task, so the tab closed. \
+         Don't repeat the click."
+    );
+    assert!(!ran.error, "the run was answered as one that failed");
+    assert_eq!(
+        browser.pages.borrow().len(),
+        asked,
+        "the run went on in a tab that is gone"
+    );
+}
+
+/// A key, Enter after a type's text or a choice in a select that went, whose tab closed the same
+/// way: the core's object is the same as a click's, and the step hears the words that name no
+/// click, a result as a click's is.
+#[gpui::test]
+fn a_step_thats_no_click_whose_tab_closed_as_its_page_went_on_to_http_is_told_it_went(
+    cx: &mut TestAppContext,
+) {
+    let (agents, browser, _) = connected(cx);
+    let snapshot = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    let outline = page_done(&agents, &browser, snapshot, size_picker(false, 1), cx).text;
+    let size = outline.split("combobox \"Size\" [").nth(1).unwrap();
+    let size = size.split(']').next().unwrap();
+    let steps = [
+        ("press_key", json!({ "tab": 20, "key": "Tab" })),
+        (
+            "type",
+            json!({ "tab": 20, "ref": size, "text": "M", "submit": true }),
+        ),
+        ("select", json!({ "tab": 20, "ref": size, "option": "M" })),
+    ];
+    for (tool, arguments) in steps {
+        let answer = call(&agents, "claude-code", tool, arguments, cx);
+        let request = browser.pages.borrow().last().unwrap().1;
+        let closed = json!({ "closed": "not_secure" }).to_string();
+        agents.update(cx, |agents, cx| {
+            agents.page_done(request, closed.clone(), None, cx)
+        });
+        let told = answer.recv().unwrap();
+        assert_eq!(
+            told.text,
+            "The step went through. The page then went on to a site with no secure connection, \
+             which ilo doesn't open for a task, so the tab closed. Don't repeat the step.",
+            "{tool}"
+        );
+        assert!(
+            !told.error,
+            "{tool} went and was answered as one that didn't"
+        );
+        agents.update(cx, |agents, cx| {
+            let ended = "The agent's session with the tab ended.".to_string();
+            agents.page_done(request, ended, Some(Failure::Other), cx);
+        });
+        assert!(answer.try_recv().is_err(), "{tool} answered twice");
+    }
+}
+
+/// A run of steps ends at such a key too, by what the app read in the core's answer and not by
+/// the words it then says.
+#[gpui::test]
+fn a_run_ends_at_a_key_whose_tab_closed_as_its_page_went_on_to_http(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let snapshot = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    page_done(&agents, &browser, snapshot, size_picker(false, 1), cx);
+    let steps = json!({ "tab": 20, "steps": [
+        { "action": "scroll" },
+        { "action": "press_key", "key": "Tab" },
+        { "action": "scroll" },
+    ] });
+    let answer = call(&agents, "claude-code", "run_steps", steps, cx);
+    let request = browser.pages.borrow().last().unwrap().1;
+    agents.update(cx, |agents, cx| {
+        agents.page_done(request, size_picker(false, 1), None, cx)
+    });
+    let asked = browser.pages.borrow().len();
+    let closed = json!({ "closed": "not_secure" }).to_string();
+    let ran = page_done(&agents, &browser, answer, closed, cx);
+    assert_eq!(
+        ran.text,
+        "Ran 2 steps.\n1. Scrolled down.\n2. The step went through. The page then went on to a \
+         site with no secure connection, which ilo doesn't open for a task, so the tab closed. \
+         Don't repeat the step."
+    );
+    assert!(!ran.error, "the run was answered as one that failed");
+    assert_eq!(
+        browser.pages.borrow().len(),
+        asked,
+        "the run went on in a tab that is gone"
+    );
+}
+
+/// The page an open opened went on by itself to a site with no secure connection, with no page
+/// behind it, while the open still waited, and the core closed the tab: the open hears it wasn't
+/// opened, in the app's words for the core's value, which name no tab.
+#[gpui::test]
+fn an_open_whose_page_went_on_to_http_is_told_it_wasnt_opened(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let open = json!({ "url": "example.com" });
+    let answer = call(&agents, "claude-code", "open_tab", open, cx);
+    let request = browser.pages.borrow().last().unwrap().1;
+    agents.update(cx, |agents, cx| {
+        let ended = "The agent's session with the tab ended.".to_string();
+        agents.page_done(request, ended, Some(Failure::WentOnNotSecure), cx);
+    });
+    assert_eq!(
+        answer.recv().unwrap(),
+        ToolResult::error(
+            "Not opened: the page went on to a site with no secure connection, which ilo \
+             doesn't open for a task."
+        )
+    );
+    agents.update(cx, |agents, cx| {
+        let ended = "The agent's session with the tab ended.".to_string();
+        agents.page_done(request, ended, Some(Failure::Other), cx);
+    });
+    assert!(answer.try_recv().is_err(), "the open answered twice");
+}
+
+/// An entry of the core's is about the site it names, not the page its tab shows, and about the
+/// tab's page when it names none. The name is a host alone: one with more of an address in it, a
+/// path, a query, a port or a name and password, names nothing, and the entry reads a page.
+#[gpui::test]
+fn the_site_the_core_names_is_the_entrys_and_only_a_host(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let shown = cx.update(|cx| site(&browser.tab(20, cx).url));
+    assert!(!shown.is_empty() && shown != "named.example");
+    let why = "The page asked for a device.";
+    agents.update(cx, |agents, cx| {
+        agents.checked("claude-code", 20, "request_device usb", why, None, cx);
+        let named = Some("named.example");
+        agents.checked("claude-code", 20, "request_device usb", why, named, cx);
+    });
+    let entries = log(&agents, "claude-code", cx);
+    assert_eq!(entries[1].1, shown);
+    assert_eq!(entries[0].1, "named.example");
+    for more in [
+        "named.example/path",
+        "named.example?query=1",
+        "named.example#part",
+        "named.example:8080",
+        "user:pass@named.example",
+        "user@named.example",
+        "http://named.example",
+        "named.example other.example",
+        "",
+    ] {
+        assert_eq!(named_site(more), "", "{more} was taken as a host");
+        agents.update(cx, |agents, cx| {
+            agents.checked("claude-code", 20, "open_page", "not_secure", Some(more), cx);
+        });
+        let entries = log(&agents, "claude-code", cx);
+        assert_eq!(entries[0].1, "", "{more} is in the log");
+        let did = tools::Did {
+            tool: entries[0].0.clone(),
+            site: entries[0].1.clone(),
+            ..Default::default()
+        };
+        assert_eq!(
+            tools::step_title(&did, tools::Tense::Done),
+            "Not opened: no secure connection · a page"
+        );
+    }
+    assert_eq!(named_site("www.named.example"), "named.example");
+    assert_eq!(named_site("[2001:db8::1]"), "[2001:db8::1]");
 }
 
 #[test]
@@ -6710,6 +7393,7 @@ fn agents_get_only_the_allowlisted_tools(cx: &mut TestAppContext) {
     assert_eq!(
         names,
         [
+            "list_profiles",
             "list_tabs",
             "open_tab",
             "close_tab",
@@ -6720,6 +7404,7 @@ fn agents_get_only_the_allowlisted_tools(cx: &mut TestAppContext) {
             "navigate",
             "snapshot",
             "read_page",
+            "page_log",
             "click",
             "type",
             "select",
@@ -8018,6 +8703,11 @@ mod tasks {
             };
             let pattern = format!("\"{pattern}");
             for name in pattern.split('"').skip(1).step_by(2) {
+                // The file tools are a Unix system's alone, as its arm is, until the path floor
+                // runs elsewhere.
+                if !cfg!(unix) && tools::FILE_TOOLS.contains(&name) {
+                    continue;
+                }
                 let listed = match pattern.contains("if is_task(") {
                     true => task.iter().any(|each| each == name),
                     false => task.iter().chain(&outside).any(|each| each == name),
@@ -10485,6 +11175,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            opened_in: None,
             typing: false,
         };
         let lines = fold(
@@ -10539,6 +11230,7 @@ mod tasks {
                 picture: None,
                 close: None,
                 notes: None,
+                opened_in: None,
                 typing: false,
             };
             let lines = fold(
@@ -10817,6 +11509,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            opened_in: None,
             typing: false,
         };
         let mut messages = vec![message(Who::User, "Museum hours", 0)];
@@ -10909,6 +11602,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            opened_in: None,
             typing: false,
         };
         let took = |trace: &[Traced]| {
@@ -10978,6 +11672,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            opened_in: None,
             typing: false,
         }];
         let fold_with = |stopped: &[usize]| {
@@ -11070,6 +11765,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            opened_in: None,
             typing: false,
         }];
         let mut messages = vec![
@@ -11128,6 +11824,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            opened_in: None,
             typing: false,
         };
         let messages = [Message {
@@ -16693,20 +17390,28 @@ fn a_threads_hand_off_returns_at_once_and_an_outside_clients_waits() {
 mod boxed;
 mod composer_default;
 mod fenced;
+#[cfg(unix)]
+mod file_tools;
 mod folders;
+#[cfg(unix)]
+pub(crate) mod handed;
 mod holds;
+mod in_profiles;
+mod in_use;
 mod installs;
 #[cfg(unix)]
 mod keep_my_tab;
 pub(crate) mod kept;
 #[cfg(unix)]
 mod lines;
+mod loaded_late;
 mod looped;
 mod media_paused;
 #[cfg(unix)]
 mod not_our_tools;
 mod notes;
 mod other_apps;
+mod page_log;
 mod paused;
 mod permission_stopped;
 mod private;

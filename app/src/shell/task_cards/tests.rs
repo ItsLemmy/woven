@@ -26,6 +26,7 @@ pub(in crate::shell) fn card(n: u64, dot: Dot) -> Card {
         name: "Claude".into(),
         replies: true,
         title: "Find a flight to Lisbon".into(),
+        unnamed: false,
         status: "Searching flights".into(),
         steps: Vec::new(),
         last_tab: None,
@@ -400,7 +401,7 @@ fn an_outside_apps_line_comes_from_its_connection_alone() {
 
 /// A card's mark and its second line come from its task's state alone. Whatever the assistant
 /// writes, even ilo's own words for another state, the line at work has the ring, the waiting one
-/// the pause and the line that says it needs you, page or none, the done one the check, and the
+/// the pause and the line that says it needs you, page or none, the one at rest none, and the
 /// ended one today's glyph.
 #[test]
 fn a_cards_look_is_its_tasks_state_alone() {
@@ -450,6 +451,7 @@ fn a_cards_look_is_its_tasks_state_alone() {
             },
             "{status}"
         );
+        // At rest it has no mark: a thread at rest is just at rest (#4412).
         assert_eq!(look(&done, Form::Rest).mark, None);
         let ended = look(&with(Dot::Ended, &[30]), Form::Unseen);
         assert_eq!((ended.mark, ended.needs, ended.dot), (None, false, true));
@@ -1939,6 +1941,38 @@ fn a_pages_word_and_outline_are_one_answer(cx: &mut TestAppContext) {
         ["Working", "", "Paused", "Stopped"]
     );
     assert_eq!(PageWord::NeedsYou.label(), Word::NeedsYou.after_name());
+}
+
+/// The log's line of a card's title has nothing of what stands in for one: a thread with no title
+/// yet is titled by a tab of the user's, a page's words, which no log line holds. Its assistant's
+/// name for it is logged as any title, the same words too.
+#[gpui::test]
+fn a_title_standing_in_is_in_no_log_line(cx: &mut TestAppContext) {
+    const TABS: &str = "Trains to Lisbon";
+    let (shell, _, cx) = shell(cx);
+    let titled = |unnamed: bool| Card {
+        title: TABS.into(),
+        unnamed,
+        ..card(1, Dot::Working)
+    };
+    crate::heard::listen();
+    shell.update(cx, |shell, cx| shell.set_task_cards(vec![titled(true)], cx));
+    let lines = crate::heard::take();
+    assert!(
+        lines.contains(&"browser: task card task-1 titled ".to_string()),
+        "{lines:?}"
+    );
+    assert!(lines.iter().all(|line| !line.contains(TABS)), "{lines:?}");
+
+    crate::heard::listen();
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![titled(false)], cx)
+    });
+    let lines = crate::heard::take();
+    assert!(
+        lines.contains(&format!("browser: task card task-1 titled {TABS}")),
+        "{lines:?}"
+    );
 }
 
 /// The shown thread's card joins its stage, on the stage's ground rather than the sidebar's: its

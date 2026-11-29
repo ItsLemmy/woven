@@ -44,6 +44,9 @@ constexpr char kLittleArchiveAfterSwitch[] = "archive-little-after";
 // The profile's own time, in seconds, which it takes from Settings' default the first time the
 // core uses it once the Spaces are read.
 constexpr char kArchiveAfter[] = "browser_core.archive_after";
+// Whether the profile's windows offer Sort Tabs into Folders (#4252), a Tabs & Sidebar switch of
+// the same kind, kept with it.
+constexpr char kSortTabs[] = "browser_core.sort_tabs";
 
 // Builds no service: Chrome registers a profile's prefs through its factories.
 class PrefsFactory : public ProfileKeyedServiceFactory {
@@ -63,6 +66,7 @@ class PrefsFactory : public ProfileKeyedServiceFactory {
 
   void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) override {
     registry->RegisterDoublePref(kArchiveAfter, 0);
+    registry->RegisterBooleanPref(kSortTabs, true);
   }
 };
 
@@ -128,14 +132,12 @@ base::WallClockTimer& Timer() {
 
 bool g_schedule_posted = false;
 
-// Each Today tab no window shows, with its page or without.
+// Each Today tab no window shows, with its page or without, and how long it waits: in an agent's
+// Space, no time, so it's never due (archive_rule::InSpace).
 void ForEachUnseen(base::FunctionRef<void(bc_id, Tab*, std::optional<base::TimeDelta>)> each) {
   for (Space* space : Space::All()) {
-    // An agent's tabs aren't the user's to tidy, and it may still be working in them (#1408).
-    if (space->agent()) {
-      continue;
-    }
-    const std::optional<base::TimeDelta> after = ArchiveAfter(*space);
+    const std::optional<base::TimeDelta> after =
+        archive_rule::InSpace(space->agent().has_value(), ArchiveAfter(*space));
     // A copy, as closing a tab takes it out.
     for (bc_id id : std::vector<bc_id>(space->today())) {
       Tab* tab = Tab::Get(id);
@@ -175,7 +177,7 @@ void ArchiveDue() {
     }
   });
   for (bc_id id : due) {
-    Window::CloseTab(id);
+    Window::CloseForArchive(id);
   }
   // A Little ilo window closes into the archive with its tab (KeepClosed), as Arc's Little Arc
   // windows do, but for one whose page plays sound, which waits another interval.
@@ -193,7 +195,7 @@ void ArchiveDue() {
   });
   for (bc_id id : little) {
     if (Window* window = Window::FromId(id)) {
-      window->Close();
+      window->CloseUnused();
     }
   }
   // Old downloads leave the list, their files kept, as Clear List leaves them.
@@ -266,6 +268,18 @@ bool SetProfileArchiveAfter(Profile* profile, std::optional<base::TimeDelta> aft
   profile->GetOriginalProfile()->GetPrefs()->SetDouble(
       kArchiveAfter, after ? after->InSecondsF() : archive_rule::kNever);
   ScheduleAutoArchive();
+  return true;
+}
+
+bool ProfileSortTabs(Profile* profile) {
+  return profile && profile->GetOriginalProfile()->GetPrefs()->GetBoolean(kSortTabs);
+}
+
+bool SetProfileSortTabs(Profile* profile, bool on) {
+  if (!profile) {
+    return false;
+  }
+  profile->GetOriginalProfile()->GetPrefs()->SetBoolean(kSortTabs, on);
   return true;
 }
 

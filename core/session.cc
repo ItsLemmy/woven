@@ -35,8 +35,12 @@
 #include "browser_core/ad_block.h"
 #include "browser_core/archive.h"
 #include "browser_core/auto_archive.h"
+#include "browser_core/closed_rule.h"
+#include "browser_core/closed_windows.h"
 #include "browser_core/favorites.h"
+#include "browser_core/handed.h"
 #include "browser_core/host.h"
+#include "browser_core/launch_space_rule.h"
 #include "browser_core/profiles.h"
 #include "browser_core/sidebar_backups.h"
 #include "browser_core/space.h"
@@ -83,6 +87,13 @@ struct SavedWindow {
   bool maximized = false;
 };
 
+// The history of an archived tab the user closed, one of the newest 25 (ArchiveWithHistory), and
+// its place in its Space's Today tabs, which ⇧⌘T brings back after a relaunch (#4408).
+struct ArchivedHistory {
+  size_t index = 0;
+  SavedTab tab;
+};
+
 struct Saved {
   // Left to right.
   std::vector<SavedTab> favorites;
@@ -90,6 +101,10 @@ struct Saved {
   // Front to back, which is the order they were last active in.
   std::vector<SavedWindow> windows;
   std::vector<ArchivedTab> archive;
+  // One for each of |archive|, with the history it keeps, if any.
+  std::vector<std::optional<ArchivedHistory>> archive_history;
+  // Newest first.
+  std::vector<ClosedWindow> closed_windows;
   Settings settings;
   // The last id handed out, 0 for a session saved before ids were kept.
   bc_id last_id = 0;
@@ -104,6 +119,24 @@ std::vector<SavedWindow>& LoadedWindows() {
 std::vector<bc_id>& RestoredSpaces() {
   static base::NoDestructor<std::vector<bc_id>> spaces;
   return *spaces;
+}
+
+// The Spaces put back, as SpaceShownAtLaunch sees them.
+std::vector<LaunchSpace> LaunchSpaces() {
+  std::vector<LaunchSpace> spaces;
+  for (bc_id id : RestoredSpaces()) {
+    const Space* space = Space::FromId(id);
+    spaces.push_back({.agents = !space || space->agent().has_value(),
+                      .profile = space ? space->profile() : std::string()});
+  }
+  return spaces;
+}
+
+// Shows the Space SpaceShownAtLaunch picks, with its page only if it's the user's.
+void ShowAtLaunch(Window& window, size_t at) {
+  const bc_id id = RestoredSpaces()[at];
+  const Space* space = Space::FromId(id);
+  window.ShowSpace(id, /*page=*/UserSettings().restore_windows && space && !space->agent());
 }
 
 // A navigation's page state is left out past this, as in Chrome's sessions.
@@ -272,7 +305,10 @@ SavedTab SaveTab(content::WebContents& contents) {
   return tab;
 }
 
-SavedSpace SaveSpace(const Space& space, bc_id shown, std::vector<bc_id>* today) {
+SavedSpace SaveSpace(const Space& space,
+                     bc_id shown,
+                     std::vector<bc_id>* today,
+                     bool handed_as_users) {
   SavedSpace to;
   to.name = space.name();
   to.node = space.node();
@@ -294,10 +330,37 @@ SavedSpace SaveSpace(const Space& space, bc_id shown, std::vector<bc_id>* today)
     const Space::Node* node = space.NodeOf(id);
     return node ? *node : Space::Node();
   };
-  for (auto [ids, tabs] : {std::pair(&space.pinned_rows(), &to.pinned),
-                           std::pair(&space.today(), &to.today)}) {
+  // The folder |named| has for |id|, or 0: read without writing one for a tab it doesn't name.
+  const auto named_folder = [](const std::map<bc_id, bc_id>& named, bc_id id) {
+    auto folder = named.find(id);
+    return folder == named.end() ? bc_id{0} : folder->second;
+  };
+  // Each today's folder saved, to where it is among them.
+  std::map<bc_id, int> today_folders;
+  for (bc_id folder : space.TodayFolders()) {
+    today_folders[folder] = static_cast<int>(to.today_folders.size());
+    to.today_folders.push_back({.name = space.FolderName(folder),
+                                .icon = space.FolderIcon(folder),
+                                .open = space.IsOpen(folder),
+                                .node = node_of(folder)});
+  }
+  // Its pinned rows and its Today tabs with those the user handed an agent out of it, each where
+  // it would come back.
+  handed_back::Pinned pinned_rows{.rows = space.pinned_rows()};
+  handed_back::Today today_rows{.rows = space.today()};
+  if (handed_as_users && !space.agent()) {
+    pinned_rows = handed::PinnedWith(space);
+    today_rows = handed::TodayWith(space);
+  }
+  for (auto [ids, tabs] : {std::pair(&std::as_const(pinned_rows.rows), &to.pinned),
+                           std::pair(&std::as_const(today_rows.rows), &to.today)}) {
     bc_id above = 0;
     for (bc_id id : *ids) {
+      const handed::Mark* mark = handed_as_users ? handed::Of(id) : nullptr;
+      // The user's, saved with the Space it left.
+      if (mark && space.agent()) {
+        continue;
+      }
       if (space.IsFolder(id)) {
         to.folders.push_back({.name = space.FolderName(id),
                               .icon = space.FolderIcon(id),
@@ -315,6 +378,25 @@ SavedSpace SaveSpace(const Space& space, bc_id shown, std::vector<bc_id>* today)
         continue;
       }
       tab.session_storage = saving->SessionStorageId();
+      if (mark) {
+        // By itself at the node it kept, whatever the agent made of it in its Space: a Today tab,
+        // or a pinned tab with its pin as it was, at the address it was pinned at.
+        tab.node = mark->node;
+        if (mark->pin) {
+          tab.pinned_url = mark->pin->url;
+          auto folder = folders.find(named_folder(pinned_rows.folders, id));
+          tab.folder = folder == folders.end() ? -1 : folder->second;
+        } else {
+          tab.last_seen = Window::Showing(id) ? base::Time::Now() : saving->last_seen();
+          // In the today's folder it comes back into, so a launch has that folder whole.
+          auto folder = today_folders.find(named_folder(today_rows.folders, id));
+          tab.folder = folder == today_folders.end() ? -1 : folder->second;
+        }
+        above = id;
+        tabs->push_back(std::move(tab));
+        ++index;
+        continue;
+      }
       if (id == shown) {
         to.shown = index;
       }
@@ -333,6 +415,8 @@ SavedSpace SaveSpace(const Space& space, bc_id shown, std::vector<bc_id>* today)
       tab.pinned_url = space.PinnedUrl(id);
       if (tabs == &to.pinned) {
         tab.folder = folder_of(id);
+      } else if (auto it = today_folders.find(space.FolderOf(id)); it != today_folders.end()) {
+        tab.folder = it->second;
       }
       tab.node = node_of(id);
       if (tabs == &to.today) {
@@ -387,6 +471,10 @@ Saved Collect() {
     saved.favorites.push_back(std::move(tab));
   }
   for (Space* space : Space::All()) {
+    // An agent's in a private session keeps nothing, and goes with it.
+    if (space->private_session()) {
+      continue;
+    }
     spaces[space->id()] = saved.spaces.size();
     // The tab the window active last showed there, else the one another window showed.
     bc_id shown = 0;
@@ -395,7 +483,8 @@ Saved Collect() {
         break;
       }
     }
-    SavedSpace& to = saved.spaces.emplace_back(SaveSpace(*space, shown));
+    SavedSpace& to = saved.spaces.emplace_back(
+        SaveSpace(*space, shown, /*today=*/nullptr, /*handed_as_users=*/true));
     if (auto favorite = favorites.find(shown); favorite != favorites.end()) {
       to.shown_favorite = favorite->second;
     }
@@ -416,6 +505,17 @@ Saved Collect() {
         });
   }
   saved.archive = Archived();
+  const std::vector<bc_id> with_history = ArchiveWithHistory();
+  for (const ArchivedTab& row : saved.archive) {
+    size_t index = 0;
+    const SavedTab* tab = std::ranges::contains(with_history, row.tab)
+                              ? Window::ClosedHistory(row.tab, &index)
+                              : nullptr;
+    saved.archive_history.push_back(
+        tab ? std::optional<ArchivedHistory>(ArchivedHistory{.index = index, .tab = *tab})
+            : std::nullopt);
+  }
+  saved.closed_windows = ClosedWindows();
   return saved;
 }
 
@@ -428,9 +528,11 @@ std::optional<std::string> ToJson(const Saved& saved) {
       dict.Set("parent", folders[folder].node.id.AsLowercaseString());
     }
   };
-  // |tabs|, pinned in |folders| if they're a Space's pinned tabs.
+  // |tabs|, pinned in |folders| if they're a Space's pinned tabs, or in |today_folders| by index
+  // if they're its Today tabs.
   const auto to_list = [&](const std::vector<SavedTab>& tabs,
-                           const std::vector<SavedFolder>* folders = nullptr) {
+                           const std::vector<SavedFolder>* folders = nullptr,
+                           bool today = false) {
     base::ListValue list;
     for (const SavedTab& tab : tabs) {
       base::ListValue history;
@@ -478,6 +580,9 @@ std::optional<std::string> ToJson(const Saved& saved) {
       if (folders) {
         write_folder(*folders, tab.folder, dict);
       }
+      if (today && tab.folder >= 0) {
+        dict.Set("today_folder", tab.folder);
+      }
       // A pinned or Today tab's, which a favorite has none of.
       WriteNode(tab.node, dict);
       if (!tab.profile.empty()) {
@@ -512,9 +617,22 @@ std::optional<std::string> ToJson(const Saved& saved) {
     base::DictValue dict = base::DictValue()
                                .Set("name", space.name)
                                .Set("pinned", std::move(pinned))
-                               .Set("today", to_list(space.today))
+                               .Set("today", to_list(space.today, nullptr, /*today=*/true))
                                .Set("shown", space.shown);
     WriteNode(space.node, dict);
+    if (!space.today_folders.empty()) {
+      base::ListValue today_folders;
+      for (const SavedFolder& folder : space.today_folders) {
+        base::DictValue row =
+            base::DictValue().Set("folder", folder.name).Set("open", folder.open);
+        if (!folder.icon.empty()) {
+          row.Set("icon", folder.icon);
+        }
+        WriteNode(folder.node, row);
+        today_folders.Append(std::move(row));
+      }
+      dict.Set("today_folders", std::move(today_folders));
+    }
     if (space.shown_favorite >= 0) {
       dict.Set("shown_favorite", space.shown_favorite);
     }
@@ -574,7 +692,8 @@ std::optional<std::string> ToJson(const Saved& saved) {
   }
   root.Set("windows", std::move(windows));
   base::ListValue archive;
-  for (const ArchivedTab& tab : saved.archive) {
+  for (size_t at = 0; at < saved.archive.size(); ++at) {
+    const ArchivedTab& tab = saved.archive[at];
     archive.Append(base::DictValue()
                        .Set("url", tab.url.spec())
                        .Set("title", tab.title)
@@ -583,8 +702,21 @@ std::optional<std::string> ToJson(const Saved& saved) {
     if (tab.space.is_valid()) {
       archive.back().GetDict().Set("space", tab.space.AsLowercaseString());
     }
+    closed_rule::Save({.profile = tab.profile, .by_user = tab.reopens}, archive.back().GetDict());
+    // Written as a Space's Today tab is.
+    if (at < saved.archive_history.size() && saved.archive_history[at]) {
+      const std::optional<ArchivedHistory>& history = saved.archive_history[at];
+      base::ListValue written = to_list({history->tab});
+      archive.back().GetDict().Set("saved", std::move(written.front()));
+      archive.back().GetDict().Set("index", static_cast<int>(history->index));
+    }
   }
   root.Set("archive", std::move(archive));
+  base::ListValue closed_windows;
+  for (const ClosedWindow& window : saved.closed_windows) {
+    closed_windows.Append(closed_rule::SaveWindow(window));
+  }
+  root.Set("closed_windows", std::move(closed_windows));
   // A string, as JSON's numbers can't hold every id.
   root.Set("last_id", base::NumberToString(saved.last_id));
   root.Set("settings", base::DictValue()
@@ -624,6 +756,7 @@ std::optional<std::string> ToJson(const Saved& saved) {
   if (saved.settings.ad_block_filters) {
     settings.Set("ad_block_filters", *saved.settings.ad_block_filters);
   }
+  settings_values::Write(saved.settings.values, settings);
   return base::WriteJson(root);
 }
 
@@ -738,6 +871,21 @@ std::optional<Saved> Read(const base::FilePath& path) {
     if (agent_id && !agent_id->empty() && agent_name) {
       to.agent = Space::Agent{.id = *agent_id, .name = *agent_name};
     }
+    if (const base::ListValue* list = space->FindList("today_folders")) {
+      for (const base::Value& row : *list) {
+        const base::DictValue* dict = row.GetIfDict();
+        const std::string* folder = dict ? dict->FindString("folder") : nullptr;
+        // One that can't be read keeps its place, so the indexes after it still name theirs, and
+        // its tabs come back loose.
+        SavedFolder& read = to.today_folders.emplace_back();
+        if (folder) {
+          read.name = *folder;
+          read.icon = dict->FindString("icon") ? *dict->FindString("icon") : std::string();
+          read.open = dict->FindBool("open").value_or(true);
+          read.node = ReadNode(*dict);
+        }
+      }
+    }
     const int shown = space->FindInt("shown").value_or(-1);
     const int shown_favorite = space->FindInt("shown_favorite").value_or(-1);
     if (shown_favorite >= 0 && shown_favorite < static_cast<int>(favorites.size())) {
@@ -809,6 +957,13 @@ std::optional<Saved> Read(const base::FilePath& path) {
         if (tab && tabs == &to.pinned) {
           tab->folder = folder_of(*dict);
         }
+        if (tab && tabs == &to.today) {
+          const int folder = dict->FindInt("today_folder").value_or(-1);
+          tab->folder = folder >= 0 && folder < static_cast<int>(to.today_folders.size()) &&
+                                !to.today_folders[folder].name.empty()
+                            ? folder
+                            : -1;
+        }
         if (tab) {
           tab->node = ReadNode(*dict);
         }
@@ -856,12 +1011,32 @@ std::optional<Saved> Read(const base::FilePath& path) {
       std::optional<double> archived = tab ? tab->FindDouble("archived") : std::nullopt;
       if (url && title && archived && GURL(*url).is_valid()) {
         const std::string* space = tab->FindString("space");
+        closed_rule::Closed closed;
+        closed_rule::Load(*tab, closed);
         saved.archive.push_back(
             {.url = GURL(*url),
              .title = *title,
              .archived = base::Time::FromMillisecondsSinceUnixEpoch(*archived),
              .little = tab->FindBool("little").value_or(false),
-             .space = space ? base::Uuid::ParseLowercase(*space) : base::Uuid()});
+             .space = space ? base::Uuid::ParseLowercase(*space) : base::Uuid(),
+             .reopens = closed.by_user,
+             .profile = std::move(closed.profile)});
+        const base::Value* written = tab->Find("saved");
+        std::optional<SavedTab> kept = written ? ReadTab(*written) : std::nullopt;
+        const int index = std::max(0, tab->FindInt("index").value_or(0));
+        saved.archive_history.push_back(
+            kept ? std::optional<ArchivedHistory>(ArchivedHistory{
+                       .index = static_cast<size_t>(index), .tab = std::move(*kept)})
+                 : std::nullopt);
+      }
+    }
+  }
+  if (const base::ListValue* closed_windows = root->FindList("closed_windows")) {
+    for (const base::Value& value : *closed_windows) {
+      const base::DictValue* dict = value.GetIfDict();
+      std::optional<ClosedWindow> window = dict ? closed_rule::LoadWindow(*dict) : std::nullopt;
+      if (window) {
+        saved.closed_windows.push_back(std::move(*window));
       }
     }
   }
@@ -921,6 +1096,7 @@ std::optional<Saved> Read(const base::FilePath& path) {
     const int appearance = settings->FindInt("appearance").value_or(0);
     saved.settings.appearance = appearance >= 0 && appearance <= 2 ? appearance : 0;
     saved.settings.space_header = settings->FindBool("space_header").value_or(false);
+    saved.settings.values = settings_values::Read(*settings);
   }
   return saved;
 }
@@ -1269,7 +1445,23 @@ class Saver : public base::ImportantFileWriter::BackgroundDataSerializer {
       StartIdsAfter(saved->last_id);
     }
     if (saved) {
+      // The tabs that kept their history get ids again, as tabs closed since the start have, and
+      // their history waits for ⇧⌘T as before the quit.
+      std::vector<std::pair<bc_id, ArchivedHistory>> histories;
+      for (size_t at = 0; at < saved->archive_history.size(); ++at) {
+        if (std::optional<ArchivedHistory>& history = saved->archive_history[at]) {
+          saved->archive[at].tab = NewId();
+          histories.emplace_back(saved->archive[at].tab, std::move(*history));
+        }
+      }
       LoadArchive(std::exchange(saved->archive, {}));
+      for (auto& [tab, history] : histories) {
+        auto row = std::ranges::find(Archived(), tab, &ArchivedTab::tab);
+        if (row != Archived().end()) {
+          Window::LoadClosedHistory(*row, history.index, std::move(history.tab));
+        }
+      }
+      LoadClosedWindows(std::exchange(saved->closed_windows, {}));
       UserSettings() = saved->settings;
       LoadedWindows() = std::exchange(saved->windows, {});
       // Without the last session's windows, the launch opens one, where the front one was, and
@@ -1282,7 +1474,7 @@ class Saver : public base::ImportantFileWriter::BackgroundDataSerializer {
     }
     // The profile the browser started in loaded before the settings were read.
     ApplyAdBlocking();
-    ApplyAutoPictureInPicture(/*changed=*/false);
+    ApplyAutoPictureInPicture();
     ApplyWebRtc();
     ApplyAppearance();
     ArchiveDefaultRead();
@@ -1414,11 +1606,13 @@ bool RestoreSavedWindow(Window& window, size_t index) {
   }
   const SavedWindow& saved = LoadedWindows()[index];
   window.SetSidebarWidth(saved.sidebar_width);
-  const size_t at = static_cast<size_t>(saved.space);
-  const bc_id space = at < RestoredSpaces().size() ? RestoredSpaces()[at] : 0;
-  if (!space) {
+  const size_t saved_at = static_cast<size_t>(saved.space);
+  if (saved_at >= RestoredSpaces().size() || !RestoredSpaces()[saved_at]) {
     return false;
   }
+  // An agent's or a task's Space is never shown again: its page would load (#4230).
+  const size_t at = SpaceShownAtLaunch(LaunchSpaces(), saved_at).value_or(saved_at);
+  const bc_id space = RestoredSpaces()[at];
   // The tab the Space showed, which the Spaces were put back with in the first window.
   for (const Window* each : Window::All()) {
     if (bc_id tab = &window == each ? 0 : each->SelectedIn(space)) {
@@ -1427,7 +1621,7 @@ bool RestoreSavedWindow(Window& window, size_t index) {
     }
   }
   // A new window's shows no page.
-  window.ShowSpace(space, /*page=*/UserSettings().restore_windows);
+  ShowAtLaunch(window, at);
   // The window is on screen already, so this is the transition the user would start. Only the
   // front window's: one behind would take the user to its own macOS Space as the browser launches,
   // so it comes back windowed, at the frame it had before full screen.
@@ -1452,11 +1646,13 @@ Space* RestoreSpace(Window& window,
   // Else the Space comes back as a new window shows it: its pinned tabs, none shown, and no Today
   // tabs, which go in the archive.
   const bool whole = UserSettings().restore_windows;
+  // An agent's or a task's tabs stay without their pages, its Space never shown (#4230).
+  const bool selects = whole && !saved_space.agent;
   const auto restore = [&](const SavedTab& saved_tab, int index) -> bc_id {
     // Without its page until it's first shown, which saves launch making a page for each tab, and
     // waiting for its profile if that's still loading.
     const bc_id tab = Tab::Restore(profile, saved_tab);
-    if (tab && whole && index == saved_space.shown) {
+    if (tab && selects && index == saved_space.shown) {
       window.SetSelectedIn(space->id(), tab);
     }
     return tab;
@@ -1510,7 +1706,7 @@ Space* RestoreSpace(Window& window,
                              ? saved_tab.pinned_url
                              : saved_tab.history[saved_tab.current].virtual_url(),
                          space->id(), saved_tab.site);
-      if (whole && static_cast<int>(j) == saved_space.shown_own_favorite) {
+      if (selects && static_cast<int>(j) == saved_space.shown_own_favorite) {
         window.SetSelectedIn(space->id(), tab);
       }
     }
@@ -1524,7 +1720,8 @@ Space* RestoreSpace(Window& window,
       if (!saved_space.agent && saved_tab.current >= 0 &&
           static_cast<size_t>(saved_tab.current) < saved_tab.history.size()) {
         const sessions::SerializedNavigationEntry& entry = saved_tab.history[saved_tab.current];
-        Archive(/*tab=*/0, entry.virtual_url(), base::UTF16ToUTF8(entry.title()), space->node().id);
+        Archive(/*tab=*/0, entry.virtual_url(), base::UTF16ToUTF8(entry.title()), space->node().id,
+                /*little=*/false, /*reopens=*/false, space->profile());
       }
       continue;
     }
@@ -1537,6 +1734,33 @@ Space* RestoreSpace(Window& window,
   for (size_t j = 0; j < today_ids.size(); ++j) {
     if (today_ids[j]) {
       today_nodes[today_ids[j]] = saved_space.today[j].node;
+    }
+  }
+  // Each today's folder around the run of tabs that name it. One whose tabs came back apart, or
+  // fewer than two of them, comes back loose, as AddTodayFolder refuses it.
+  std::vector<std::vector<bc_id>> in_today_folder(saved_space.today_folders.size());
+  std::vector<bool> apart(saved_space.today_folders.size());
+  int last = -1;
+  for (size_t j = 0; j < today_ids.size(); ++j) {
+    if (!today_ids[j]) {
+      continue;
+    }
+    const int folder = saved_space.today[j].folder;
+    if (folder >= 0 && folder < static_cast<int>(in_today_folder.size())) {
+      apart[folder] = apart[folder] || (folder != last && !in_today_folder[folder].empty());
+      in_today_folder[folder].push_back(today_ids[j]);
+    }
+    last = folder;
+  }
+  for (size_t j = 0; j < in_today_folder.size(); ++j) {
+    const SavedFolder& saved_folder = saved_space.today_folders[j];
+    if (apart[j]) {
+      continue;
+    }
+    if (bc_id folder = space->AddTodayFolder(saved_folder.name, in_today_folder[j])) {
+      space->SetOpen(folder, saved_folder.open);
+      space->SetFolderIcon(folder, saved_folder.icon);
+      today_nodes[folder] = saved_folder.node;
     }
   }
   if (!today_nodes.empty()) {
@@ -1666,16 +1890,18 @@ bool RestoreSavedSession(Window& window) {
   for (const SavedSpace& saved_space : saved->spaces) {
     Space* space = RestoreSpace(window, HomeFor(saved_space.profile), saved_space);
     RestoredSpaces().push_back(space->id());
-    if (UserSettings().restore_windows && saved_space.shown_favorite >= 0 &&
+    if (UserSettings().restore_windows && !saved_space.agent && saved_space.shown_favorite >= 0 &&
         favorites[saved_space.shown_favorite]) {
       window.SetSelectedIn(space->id(), favorites[saved_space.shown_favorite]);
     }
   }
   // Under Every Space, a profile that came up short of a site gets its tab for it.
   Favorites::Complete();
-  // A session saved with no regular window open shows the first Space.
+  // A session saved with no regular window open shows the user's first Space.
   if (!RestoreSavedWindow(window, 0)) {
-    window.ShowSpace(RestoredSpaces().front(), /*page=*/UserSettings().restore_windows);
+    if (const std::optional<size_t> at = SpaceShownAtLaunch(LaunchSpaces(), std::nullopt)) {
+      ShowAtLaunch(window, *at);
+    }
   }
   g_saver->ListSidebars();
   return true;

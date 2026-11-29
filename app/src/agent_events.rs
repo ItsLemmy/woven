@@ -16,11 +16,15 @@ pub(crate) unsafe extern "C" fn agent_activity(
             .into_owned()
     };
     let (agent, action, refused) = (text(entry.agent), text(entry.action), text(entry.refused));
+    // The site the entry is about where that isn't the tab's page: a host alone, which is all of
+    // it the log has.
+    let named = (!entry.site.is_null()).then(|| text(entry.site));
+    let about = match named.as_deref().map(browser::agents::named_site) {
+        Some(host) if !host.is_empty() => format!(" site={host}"),
+        _ => String::new(),
+    };
     let tab = entry.tab;
-    match refused.is_empty() {
-        true => log!("browser: agent activity {agent} {tab} {action}"),
-        false => log!("browser: agent activity {agent} {tab} {action} refused: {refused}"),
-    }
+    browser::agents::tools::log_activity(&agent, tab, &action, &about, &refused);
     if refused.is_empty() {
         let agent = SharedString::from(agent.clone());
         update_app_later(move |cx| {
@@ -29,7 +33,9 @@ pub(crate) unsafe extern "C" fn agent_activity(
     }
     // The Agents' own calls log themselves.
     if !agents_core::calling() {
-        agents_core::update(move |agents, cx| agents.checked(&agent, tab, &action, &refused, cx));
+        agents_core::update(move |agents, cx| {
+            agents.checked(&agent, tab, &action, &refused, named.as_deref(), cx)
+        });
     }
 }
 
@@ -164,7 +170,3 @@ pub(crate) unsafe extern "C" fn held_page(
 pub(crate) unsafe extern "C" fn held_files_chosen(_: *mut c_void, tab: bc::bc_id) {
     update_app_later(move |cx| browser::agents::held_files_chosen(tab, cx));
 }
-
-/// What came of a Choose File… for a page's file field, which ilo never asks for: an upload is the
-/// user's step in the page itself, and its field is dropped as it's described.
-pub(crate) unsafe extern "C" fn file_field_done(_: *mut c_void, _: bc::bc_id, _: c_int, _: c_int) {}

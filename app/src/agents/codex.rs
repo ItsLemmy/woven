@@ -2,6 +2,11 @@
 //! "jsonrpc" member. initialize, then a thread started with the lockdown as its config, then a turn
 //! for each of the user's messages. Every approval it asks for is declined, as it has nothing it
 //! may run.
+//!
+//! Every start of Codex ilo makes, a task's or its sign-in's or its models', runs in a home of
+//! ilo's own (`home`). A kept task's thread is Codex's to keep there, as it keeps one started in a
+//! terminal, filed by the task's own folder; a reply's run finds it by that folder and goes on
+//! with it (#4507).
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -16,6 +21,40 @@ use super::runner::{Failure, Launch, Out, SERVER, write_line};
 
 const INITIALIZE: u64 = 1;
 const THREAD: u64 = 2;
+/// The search for a kept thread by its task's folder, which a reply's run goes on with.
+const LIST: u64 = 3;
+
+/// The variable Codex finds its home by.
+pub const HOME_VAR: &str = "CODEX_HOME";
+
+/// Codex's home for every start of ilo's: a folder of the profile's beside its kept tasks, never
+/// the user's own, so no thread of ilo's shows in their history in a terminal and nothing they set
+/// for Codex there reaches a task. Codex signs in there of its own and keeps its threads there;
+/// ilo reads nothing in it.
+pub fn home() -> PathBuf {
+    // A test never makes a folder in the profile of the build that runs it.
+    #[cfg(test)]
+    return std::env::temp_dir().join(format!("ilo-codex-home-{}", std::process::id()));
+    #[cfg(not(test))]
+    home_in(std::path::Path::new(&crate::profile_dir()))
+}
+
+/// Codex's home in `profile`: not under its `Agents`, which is the Agents' settings file, so no
+/// folder can be made there.
+fn home_in(profile: &std::path::Path) -> PathBuf {
+    profile.join("Assistants").join("Codex")
+}
+
+/// `home`, made if it isn't there yet, the user's alone, as Codex starts in no home that's missing.
+pub fn made_home() -> std::io::Result<PathBuf> {
+    let home = home();
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder.create(&home)?;
+    Ok(home)
+}
 /// Turns' requests count up from here.
 const TURNS: u64 = 100;
 /// A message steered into the turn under way.
@@ -59,9 +98,31 @@ struct Inner {
     /// A message steered into the turn under way that Codex hasn't taken yet, which becomes a
     /// turn of its own if the turn ended first.
     steering: Option<Said>,
+    /// The turn's last message, by its item's id, said once nothing can take its place: a call
+    /// after it, or the turn's end. Codex completes a message again under its id to correct it,
+    /// and says it again under a new one in a sampling it retries (#4508).
+    held: Option<(String, String)>,
+    /// The turn's sampling is being tried again, so the next message is the held one's.
+    retried: bool,
+    /// Whether Codex keeps the thread, and whether this run goes on with the one it kept.
+    kept: bool,
+    resuming: bool,
 }
 
 impl State {
+    /// The state of a run that keeps what `keep` says.
+    pub fn kept(keep: &super::kept::Keep) -> State {
+        use super::kept::Keep;
+        let inner = Inner {
+            kept: !matches!(keep, Keep::Nothing),
+            resuming: matches!(keep, Keep::Resume(_)),
+            ..Inner::default()
+        };
+        State {
+            inner: Mutex::new(inner),
+        }
+    }
+
     /// The profile's name its thread was asked to start under, for a test to answer with.
     #[cfg(test)]
     pub fn profile(&self) -> Option<String> {
@@ -241,7 +302,7 @@ pub fn read(
                 .unwrap_or_default();
             inner.starting = false;
             return vec![match id {
-                INITIALIZE | THREAD => Out::Gone(text.to_string()),
+                INITIALIZE | THREAD | LIST => Out::Gone(text.to_string()),
                 _ => Out::Ended(Some(Failure::Other(super::runner::plain_failure(
                     "Codex", text,
                 )))),
@@ -261,13 +322,42 @@ pub fn read(
                 return vec![Out::Gone("Codex didn't take the thread's profile".into())];
             }
             INITIALIZE => {
-                let profile = profile_name();
-                let params = thread_params(launch, &profile);
-                inner.profile = Some(profile);
                 _ = write_line(stdin, &json!({ "method": "initialized" }));
+                if inner.resuming {
+                    // The newest thread run in the task's folder, which is its own.
+                    let cwd = launch.dir.to_string_lossy();
+                    let params = json!({ "cwd": cwd, "limit": 1 });
+                    _ = write_line(
+                        stdin,
+                        &json!({ "id": LIST, "method": "thread/list", "params": params }),
+                    );
+                    return Vec::new();
+                }
+                let profile = profile_name();
+                let mut params = thread_params(launch, &profile);
+                params["ephemeral"] = json!(!inner.kept);
+                inner.profile = Some(profile);
                 _ = write_line(
                     stdin,
                     &json!({ "id": THREAD, "method": "thread/start", "params": params }),
+                );
+            }
+            LIST => {
+                let thread = message.pointer("/result/data/0/id").and_then(Value::as_str);
+                // Codex no longer has it: the run goes as Claude Code's does finding none.
+                let Some(thread) = thread else {
+                    inner.starting = false;
+                    return vec![Out::Gone(super::kept::NO_CONVERSATION.into())];
+                };
+                // Codex restores none of the run's settings itself: they're this run's own.
+                let profile = profile_name();
+                let mut params = thread_params(launch, &profile);
+                params["threadId"] = json!(thread);
+                params["excludeTurns"] = json!(true);
+                inner.profile = Some(profile);
+                _ = write_line(
+                    stdin,
+                    &json!({ "id": THREAD, "method": "thread/resume", "params": params }),
                 );
             }
             THREAD => {
@@ -297,18 +387,30 @@ pub fn read(
                 .map(String::from);
             Vec::new()
         }
-        "item/started" => {
-            if params.pointer("/item/type").and_then(Value::as_str) == Some("reasoning") {
+        "item/started" => match params.pointer("/item/type").and_then(Value::as_str) {
+            Some("reasoning") => {
                 inner.thinking = Some(Instant::now());
+                Vec::new()
             }
-            Vec::new()
-        }
+            Some("agentMessage" | "userMessage") => Vec::new(),
+            // A call: what it said before it is said along the way.
+            _ => said(&mut inner),
+        },
         "item/completed" => {
             let item = params.get("item").unwrap_or(&Value::Null);
             let text = item.get("text").and_then(Value::as_str).map(str::trim);
             match (item.get("type").and_then(Value::as_str), text) {
                 (Some("agentMessage"), Some(text)) if !text.is_empty() => {
-                    vec![Out::Said(text.to_string())]
+                    let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+                    let replaces = std::mem::take(&mut inner.retried)
+                        || (inner.held.as_ref())
+                            .is_some_and(|(held, _)| !id.is_empty() && held == id);
+                    let before = match replaces {
+                        true => Vec::new(),
+                        false => said(&mut inner),
+                    };
+                    inner.held = Some((id.to_string(), text.to_string()));
+                    before
                 }
                 (Some("reasoning"), _) => {
                     let took = inner
@@ -352,6 +454,7 @@ pub fn read(
         }
         "error" => {
             if params.get("willRetry").and_then(Value::as_bool) == Some(true) {
+                inner.retried = inner.held.is_some();
                 return Vec::new();
             }
             let error = params.get("error").unwrap_or(&Value::Null);
@@ -359,6 +462,7 @@ pub fn read(
             Vec::new()
         }
         "turn/completed" => {
+            let mut outs = said(&mut inner);
             inner.turn = None;
             inner.starting = false;
             let failed = params.pointer("/turn/status").and_then(Value::as_str) == Some("failed");
@@ -370,13 +474,22 @@ pub fn read(
             let interrupted =
                 params.pointer("/turn/status").and_then(Value::as_str) == Some("interrupted");
             _ = next_turn(stdin, &mut inner);
-            match interrupted {
-                true => vec![Out::Ended(None)],
-                false => vec![Out::Ended(failure)],
-            }
+            outs.push(match interrupted {
+                true => Out::Ended(None),
+                false => Out::Ended(failure),
+            });
+            outs
         }
         _ => Vec::new(),
     }
+}
+
+/// The held message, said, and no other takes its place.
+fn said(inner: &mut Inner) -> Vec<Out> {
+    inner.retried = false;
+    (inner.held.take().into_iter())
+        .map(|(_, text)| Out::Said(text))
+        .collect()
 }
 
 /// Why a Codex turn failed, from its error.
@@ -416,8 +529,9 @@ fn decline(method: &str) -> Value {
     }
 }
 
-/// The thread's settings: the browser's server as its tools, every feature of Codex's own off,
-/// and none of the user's MCP servers, each turned off by name as config.toml lists them. A model
+/// The thread's settings, which a thread it goes on with takes again: the browser's server as its
+/// tools, and every feature of Codex's own off. Its home is ilo's, where nobody names another
+/// MCP server. A model
 /// whose catalog entry asks for code mode keeps `exec` and `wait`, a JavaScript isolate with no
 /// files, network or shell, from which only a patch tool the profile refuses and the browser
 /// server's resources are reachable; Codex has no setting that removes it.
@@ -435,19 +549,8 @@ pub fn thread_params(launch: &Launch, profile_name: &str) -> Value {
     // The model catalog gives some models sub-agents whatever the multi_agent feature says; a
     // depth of 0 drops their tools.
     config.insert("agents.max_depth".into(), json!(0));
-    // Otherwise the prompt lists the skills in the user's Codex home.
+    // Otherwise the prompt lists the skills in its home.
     config.insert("skills.include_instructions".into(), json!(false));
-    for server in user_servers() {
-        let bare = server
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-        let key = if bare {
-            server
-        } else {
-            format!("\"{server}\"")
-        };
-        config.insert(format!("mcp_servers.{key}.enabled"), json!(false));
-    }
     config.insert(
         format!("permissions.{profile_name}"),
         profile(&launch.reads),
@@ -489,7 +592,6 @@ pub fn thread_params(launch: &Launch, profile_name: &str) -> Value {
         // In place of the read-only sandbox, which lets a command read the whole disk; Codex
         // takes a profile or a sandbox, never both.
         "permissions": profile_name,
-        "ephemeral": true,
         "developerInstructions": launch.instructions,
     });
     if let Some(model) = launch.model.as_ref().filter(|model| !model.is_empty()) {
@@ -564,32 +666,6 @@ const FEATURES_OFF: [&str; 19] = [
     "shell_snapshot",
     "sleep_tool",
 ];
-
-/// The MCP servers the user's config.toml names, which the thread turns off.
-fn user_servers() -> Vec<String> {
-    servers_in(&std::fs::read_to_string(super::clients::codex_config()).unwrap_or_default())
-}
-
-/// The names of the `[mcp_servers.<name>]` tables in a config.toml.
-pub fn servers_in(text: &str) -> Vec<String> {
-    let mut names: Vec<String> = (text.lines())
-        .filter_map(|line| {
-            let table = line
-                .trim()
-                .strip_prefix("[mcp_servers.")?
-                .strip_suffix(']')?;
-            let name = match table.strip_prefix('"') {
-                Some(quoted) => quoted.split('"').next()?,
-                None => table.split('.').next()?,
-            };
-            Some(name.to_string())
-        })
-        .filter(|name| name != SERVER)
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
 
 #[cfg(test)]
 mod tests {
@@ -736,5 +812,133 @@ mod tests {
         });
         assert_eq!(lines[0]["method"], "turn/start");
         assert_eq!(lines[0]["params"]["input"][1]["url"], url);
+    }
+
+    /// A test's Launch, in a kept task's folder.
+    fn launch() -> super::Launch {
+        super::Launch {
+            cli: super::super::runner::Cli::Codex,
+            program: "/usr/local/bin/codex".into(),
+            path: None,
+            dir: "/tmp/Kept tasks/made-up".into(),
+            config: "/tmp/Tasks/task-1.json".into(),
+            server: super::super::runner::Server {
+                command: "/app/mcp-bridge".into(),
+                args: vec!["/profile/agents.sock".into()],
+                token: "secret".into(),
+            },
+            model: None,
+            effort: None,
+            instructions: "Work in the browser.".into(),
+            tools: vec!["open_tab".into()],
+            wall: None,
+            reads: Vec::new(),
+            pictures: Vec::new(),
+        }
+    }
+
+    fn methods(lines: &[Value]) -> Vec<&str> {
+        (lines.iter())
+            .map(|line| line["method"].as_str().unwrap_or_default())
+            .collect()
+    }
+
+    /// A kept Codex thread is Codex's to keep, run in its task's own folder, and a reply's run
+    /// goes on with it: it finds the thread by that folder and resumes it, starting none (#4507).
+    /// One Codex no longer has is said as a kept conversation gone is, and none starts.
+    #[test]
+    fn a_reply_goes_on_with_the_kept_thread_and_starts_none() {
+        use super::super::kept::{self, Id, Keep};
+        use super::super::runner::Out;
+        let (launch, id) = (launch(), Id::new());
+        let initialized =
+            json!({ "id": 1, "result": { "userAgent": "ilo/0.172.0 (Mac OS 26.1.0; arm64)" } });
+
+        let new = super::State::kept(&Keep::New(id.clone()));
+        let lines = sent(|stdin| {
+            super::begin(stdin, &new, "Find flights to Porto", &[]).unwrap();
+            super::read(&initialized, &new, stdin, &launch);
+        });
+        assert_eq!(
+            methods(&lines),
+            ["initialize", "initialized", "thread/start"]
+        );
+        assert_eq!(lines[2]["params"]["ephemeral"], false, "Codex keeps it");
+        assert_eq!(lines[2]["params"]["cwd"], "/tmp/Kept tasks/made-up");
+
+        let reply = super::State::kept(&Keep::Resume(id));
+        let mut outs = Vec::new();
+        let lines = sent(|stdin| {
+            super::begin(stdin, &reply, "And back on Sunday?", &[]).unwrap();
+            outs.extend(super::read(&initialized, &reply, stdin, &launch));
+            let listed = json!({ "id": super::LIST, "result": { "data": [{ "id": "thread-1" }] } });
+            outs.extend(super::read(&listed, &reply, stdin, &launch));
+            let resumed = json!({ "id": super::THREAD, "result": {
+                "thread": { "id": "thread-1" },
+                "activePermissionProfile": { "id": reply.profile() },
+            } });
+            outs.extend(super::read(&resumed, &reply, stdin, &launch));
+        });
+        assert_eq!(outs, vec![]);
+        assert_eq!(
+            methods(&lines),
+            [
+                "initialize",
+                "initialized",
+                "thread/list",
+                "thread/resume",
+                "turn/start"
+            ],
+            "the reply goes on with the thread and starts none"
+        );
+        assert_eq!(lines[2]["params"]["cwd"], "/tmp/Kept tasks/made-up");
+        let resume = &lines[3]["params"];
+        assert_eq!(resume["threadId"], "thread-1");
+        assert_eq!(resume["cwd"], "/tmp/Kept tasks/made-up");
+        // Codex restores none of the run's settings itself: they're this run's own again.
+        assert_eq!(resume["permissions"], json!(reply.profile()));
+        assert_eq!(resume["developerInstructions"], "Work in the browser.");
+        assert_eq!(resume["approvalPolicy"], "never");
+        assert_eq!(lines[4]["params"]["threadId"], "thread-1");
+        assert_eq!(
+            lines[4]["params"]["input"][0]["text"],
+            "And back on Sunday?"
+        );
+
+        let gone = super::State::kept(&Keep::Resume(Id::new()));
+        let mut outs = Vec::new();
+        let lines = sent(|stdin| {
+            super::begin(stdin, &gone, "Still there?", &[]).unwrap();
+            outs.extend(super::read(&initialized, &gone, stdin, &launch));
+            let listed = json!({ "id": super::LIST, "result": { "data": [] } });
+            outs.extend(super::read(&listed, &gone, stdin, &launch));
+        });
+        assert!(
+            matches!(&outs[..], [Out::Gone(said)] if kept::gone(said)),
+            "{outs:?}"
+        );
+        assert_eq!(
+            methods(&lines),
+            ["initialize", "initialized", "thread/list"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    /// A profile that already keeps the Agents' settings, as every one that has used them does,
+    /// still takes Codex's home (#4507): it was under that file, so Codex always read signed out.
+    #[test]
+    fn codex_has_a_home_beside_the_agents_settings_file() {
+        let profile =
+            std::env::temp_dir().join(format!("ilo-codex-home-in-{}", std::process::id()));
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join("Agents"), "the Agents' settings").unwrap();
+        let home = super::home_in(&profile);
+        let made = std::fs::create_dir_all(&home);
+        _ = std::fs::remove_dir_all(&profile);
+        made.unwrap();
+        assert!(home.starts_with(&profile));
+        assert!(!home.starts_with(profile.join("Agents")));
     }
 }

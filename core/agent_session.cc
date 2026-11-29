@@ -12,7 +12,12 @@
 #include "base/no_destructor.h"
 #include "browser_core/agent_autofill.h"
 #include "browser_core/agent_page.h"
+#include "browser_core/agent_permissions.h"
+#include "browser_core/agent_tabs_close.h"
+#include "browser_core/handed.h"
+#include "browser_core/held_page.h"
 #include "browser_core/host.h"
+#include "browser_core/secure_connections.h"
 #include "browser_core/space.h"
 #include "browser_core/tab.h"
 #include "content/public/browser/web_contents.h"
@@ -74,6 +79,7 @@ void AgentActed(const std::string& agent, bc_id tab) {
   if (Sessions().insert_or_assign(tab, agent).second) {
     Blur(tab);
   }
+  ThreadActed(agent);
 }
 
 bool EndAgentSession(const std::string& agent, bc_id tab, int why) {
@@ -129,6 +135,8 @@ std::string RefusedAction(std::string_view action) {
 
 void Hold(bc_id tab) {
   Held().insert(tab);
+  // The pages it moves to are read for the app, which ends a hand-off once one is past the step.
+  held_page::Watch(tab);
   // Chrome kept its saved logins from the agent's page, which is the user's now.
   FillForUser(tab);
 }
@@ -137,7 +145,17 @@ bool HandBack(bc_id tab) {
   if (!Held().erase(tab)) {
     return false;
   }
+  held_page::Unwatch(tab);
+  // Where the user left a tab they handed the agent is where its history is theirs up to.
+  handed::BoundHistory(tab);
+  handed::PassedOn(tab);
   Blur(tab);
+  // A print preview the user opened while they held the tab doesn't stay over a thread's page.
+  ClosePrintPreview(Tab::FromId(tab));
+  // Nor a certificate chooser, or anything else Chrome asked them over the page while they held it.
+  CloseTabDialogs(Tab::FromId(tab));
+  // Chrome's warning before http, up and unanswered, isn't the agent's to answer.
+  LeaveNoHttpWarning(tab);
   return true;
 }
 

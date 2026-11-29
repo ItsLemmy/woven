@@ -16,6 +16,7 @@ use browser::agents::runner::Cli;
 use browser::agents::{self, Agents, Client};
 use browser::build_info;
 use browser::default_browser::{self, DefaultBrowser, Os};
+use browser::developer_sites;
 use browser::dialog;
 use browser::import::ImportView;
 use browser::link_rules::LinkRulesView;
@@ -44,10 +45,11 @@ use browser::settings_card::{self, Card, Paging};
 use browser::settings_column::{self, Section};
 use browser::settings_pictures::{appearance_title, title as side_title};
 use browser::settings_rows::{
-    Act, Chip, Look as RowLook, SLIDE, assistant_name_alone, assistant_row, chevron_slot, chip,
-    command_export, command_text, detailed_row, end, folder_popup, frame, glyph_plate, group,
-    group_lined, installed_row, mark_row, named_button, named_popup, ring, row, segmented,
-    sent_part, stop_button, stop_chip, stop_popup, stop_restore, stop_switch, text,
+    Act, Chip, Look as RowLook, SLIDE, assistant_name_alone, assistant_row, checked_row,
+    chevron_slot, chip, command_export, command_text, detailed_row, end, folder_popup, frame,
+    glyph_plate, group, group_lined, installed_row, mark_row, named_button, named_check,
+    named_popup, ring, row, segmented, sent_part, stop_button, stop_chip, stop_popup, stop_restore,
+    stop_switch, text,
 };
 use browser::settings_search::{
     self, EndSearch, Entry, NextControl, PageBottom, PageDown, PageTop, PageUp, PreviousControl,
@@ -375,6 +377,18 @@ impl account::Host for CoreAccount {
         unsafe { bc::bc_sync_sign_in() };
     }
 
+    fn sign_in_google(&self) {
+        unsafe { bc::bc_sync_sign_in_google() };
+    }
+
+    fn read_google(&self) {
+        unsafe { bc::bc_sync_read_google() };
+    }
+
+    fn remove_google(&self) {
+        unsafe { bc::bc_sync_remove_google() };
+    }
+
     fn cancel(&self) {
         unsafe { bc::bc_sync_cancel() };
     }
@@ -644,6 +658,36 @@ fn off_sites() -> Vec<OffSite> {
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// The core's profiles and the sites each has Developer Mode on for.
+struct CoreSites;
+
+impl developer_sites::Host for CoreSites {
+    fn profiles(&self) -> Vec<(u64, SharedString)> {
+        (crate::ids(bc::bc_profiles).into_iter())
+            .map(|profile| (profile, crate::name(bc::bc_profile_name, profile)))
+            .collect()
+    }
+
+    fn sites(&self, profile: u64) -> Vec<SharedString> {
+        let sites = crate::name(bc::bc_developer_mode_sites, profile);
+        (sites.split('\n').filter(|site| !site.is_empty()))
+            .map(|site| site.to_owned().into())
+            .collect()
+    }
+
+    fn turn_off(&self, profile: u64, site: &str) {
+        if let Ok(site) = CString::new(site) {
+            unsafe { bc::bc_developer_mode_turn_off_site(profile, site.as_ptr()) };
+        }
+    }
+}
+
+/// A page's Developer Mode changed, as the user's site menu or command bar turned it, which the
+/// list of sites in it follows, as the core's tab_state_changed says it.
+pub fn developer_mode_changed(cx: &mut App) {
+    update_made(cx, |_, cx| cx.notify());
 }
 
 /// The profiles, the one the browser started with first.
@@ -2622,6 +2666,26 @@ impl Settings {
             Some(line.into()),
             vec![clean_links],
         );
+        // The core's, for the front window's profile, read only here and after a click; no row
+        // where the core can't say (#4279).
+        let window = crate::front().0;
+        let secure = crate::update_window_in(window, cx, |shell, _| shell.secure_connections());
+        let secure = secure.flatten().map(|on| {
+            let set = move |on, cx: &mut App| {
+                crate::update_window_in(window, cx, |shell, cx| {
+                    shell.set_secure_connections(on, cx)
+                });
+            };
+            let switch = self.toggle(
+                "secure connections",
+                SECURE_CONNECTIONS,
+                on,
+                set,
+                accent,
+                cx,
+            );
+            setting(look, SECURE_CONNECTIONS, None, vec![switch])
+        });
         let prompts = unsafe { bc::bc_notification_prompts() };
         let prompts_switch = self.toggle(
             "notification prompts",
@@ -2641,7 +2705,9 @@ impl Settings {
             Some(prompts_line.into()),
             vec![prompts_switch],
         );
-        let mut blocks = vec![Block::Rows(vec![clean_links]), Block::Rows(vec![prompts])];
+        // Second under Copy links without tracking, as the drawing has it.
+        let every_site = [clean_links].into_iter().chain(secure).collect();
+        let mut blocks = vec![Block::Rows(every_site), Block::Rows(vec![prompts])];
         let relay = unsafe { bc::bc_relay_calls() };
         let relay = self.toggle(
             "relay calls",
@@ -3919,6 +3985,9 @@ impl Settings {
         // Where a new thread starts, while threads are on, as the drawing has it under the switch.
         if on {
             threads.extend(self.new_thread(agents, cx));
+            let hint = agents::profiles::threads_one_stays_on();
+            let key = agents::profiles::THREADS;
+            threads.extend(self.profiles_may_use(agents, key, hint, accent, cx));
         }
         let (mut models, mut access) = (Vec::new(), Vec::new());
         // Every assistant, in its state, whether agents and tasks are on or not (S9).
@@ -3956,6 +4025,7 @@ impl Settings {
             blocks.push(Block::Rows(vec![self.command_line(agents, cx)]));
         }
         access.extend(self.fenced_sites(agents, cx));
+        access.extend(self.developer_mode_sites(cx));
         access.extend(self.sensitive_sites(agents, cx));
         access.extend(self.site_notes(agents, accent, cx));
         // AppleScript is the Mac's alone.
@@ -3981,7 +4051,15 @@ impl Settings {
                         };
                         let refused = !entry.refused.is_empty();
                         let failed = entry.failed.as_deref();
-                        let title = agents::tools::entry_title(&did, refused, failed);
+                        let title = match &entry.opened_in {
+                            // Where the tab opened and why (#4376), which only the log says.
+                            Some(opened) => {
+                                let app = (!agents::is_task(&entry.agent))
+                                    .then(|| model.agent_name(&entry.agent));
+                                opened.log_line(app.as_deref(), &entry.site).into()
+                            }
+                            None => agents::tools::entry_title(&did, refused, failed),
+                        };
                         // The call's answer carried a site's notes (#4122).
                         match entry.notes.is_empty() {
                             true => title,
@@ -4014,7 +4092,18 @@ impl Settings {
                     self.request_row(agents, entry, what, detail, said, ago, cx)
                 })
                 .collect();
-            if grants.is_none() && entries.is_empty() {
+            // The profiles it may use, for an app that's connected or did something (#4376).
+            let profiles =
+                match model.is_connected(client) || grants.is_some() || !entries.is_empty() {
+                    true => {
+                        let nameless = model.nameless(client.id());
+                        let app = (!nameless).then(|| model.agent_name(client.id()));
+                        let hint = agents::profiles::one_stays_on(app.as_deref());
+                        self.profiles_may_use(agents, client.id(), hint, accent, cx)
+                    }
+                    false => Vec::new(),
+                };
+            if grants.is_none() && entries.is_empty() && profiles.is_empty() {
                 continue;
             }
             listed_any = true;
@@ -4025,6 +4114,7 @@ impl Settings {
                 false => format!("What {} may do", model.agent_name(client.id())).into(),
             };
             blocks.push(Block::Heading(heading));
+            blocks.extend(profiles);
             blocks.extend(grants.map(Block::Group));
             if !entries.is_empty() {
                 blocks.push(Block::Group(group(look, entries)));
@@ -4068,6 +4158,50 @@ impl Settings {
                 blocks,
             ),
         ]
+    }
+
+    /// The checkmarks of the profiles `key`'s agents may use (#4376), `hint` beside the last one
+    /// on, which stays on; none drawn while the user has one profile.
+    fn profiles_may_use(
+        &self,
+        agents: &Entity<Agents>,
+        key: &'static str,
+        hint: String,
+        accent: Rgba,
+        cx: &App,
+    ) -> Vec<Block> {
+        let look = &self.look;
+        let model = agents.read(cx);
+        if !model.several_profiles() {
+            return Vec::new();
+        }
+        let choices = model.profile_choices(key);
+        let last = choices.iter().filter(|(_, on)| *on).count() == 1;
+        let rows = (choices.into_iter().enumerate()).map(|(index, (profile, on))| {
+            let (agents, folder) = (agents.clone(), profile.folder.clone());
+            let hint = (on && last).then(|| div().text_color(look.detail).child(hint.clone()));
+            div()
+                .id((SharedString::from(format!("agent-profile {key}")), index))
+                .when(self.a11y, |row| named_check(row, profile.name.clone(), on))
+                .on_click(move |_, _, cx| {
+                    agents.update(cx, |agents, cx| {
+                        agents.set_profile_allowed(key, &folder, !on, cx)
+                    })
+                })
+                .child(checked_row(look, on, profile.name, accent, look.knob_on).children(hint))
+        });
+        let rows = rows.map(|row| div().child(row));
+        // Threads' list has its own heading; an app's is a group of its page under the app's.
+        match key {
+            agents::profiles::THREADS => vec![
+                Block::Heading(agents::profiles::THREADS_MAY_USE.into()),
+                Block::Group(group(look, rows)),
+            ],
+            _ => {
+                let title = line_row(look, agents::profiles::MAY_USE, None, Vec::new());
+                vec![Block::Group(group(look, [title].into_iter().chain(rows)))]
+            }
+        }
     }
 
     /// Other apps' own switch (#4260), at the top of their page, where it is kept: only the user's
@@ -4307,6 +4441,29 @@ impl Settings {
             Block::Group(self.flashed(&heading, group(look, rows))),
             Block::Under(under),
         ]
+    }
+
+    /// Sites in Developer Mode (#4377): every profile's, each with Turn Off. The user's alone, as
+    /// the mode is: no tool lists these or changes them. Not drawn while there are none.
+    fn developer_mode_sites(&self, cx: &mut Context<Self>) -> Vec<Block> {
+        let sites = developer_sites::listed(&CoreSites);
+        let each = sites.clone();
+        let press = |index: usize| -> developer_sites::Press {
+            let site = each[index].clone();
+            Box::new(cx.listener(move |_, _, _, cx| {
+                developer_sites::turn_off(&CoreSites, &site);
+                log!("browser: developer mode off for {}", site.site);
+                cx.notify();
+            }))
+        };
+        let logged = &self.drawn_logged;
+        match developer_sites::rows(&self.look, self.a11y, &sites, logged, press) {
+            Some(rows) => vec![
+                Block::Heading(developer_sites::TITLE.into()),
+                Block::Group(rows),
+            ],
+            None => Vec::new(),
+        }
     }
 
     /// Sensitive sites (#4369): each profile's, its profile named with two or more, each with
@@ -5538,6 +5695,9 @@ fn set_new_note(on: bool, cx: &mut App) {
     cx.set_global(shell::NewNoteOn(on));
     crate::browser_windows::update_shells_in(cx, |shell, cx| shell.set_new_note(on, cx));
 }
+
+/// Privacy's switch for the core's secure connections, the window's profile's (#4279).
+const SECURE_CONNECTIONS: &str = "Always use secure connections";
 
 /// Where Copy links without tracking is kept: there while it's off (#2351). The app's, not a
 /// profile's, as its copy paths are.

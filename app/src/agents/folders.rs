@@ -209,6 +209,7 @@ impl Agents {
             tier: SharedString::default(),
             notes: SharedString::default(),
             strand: SharedString::default(),
+            opened_in: None,
             call: 0,
             failed: None,
         };

@@ -100,6 +100,7 @@ impl Agents {
             said: SharedString::default(),
             tier: SharedString::default(),
             strand: SharedString::default(),
+            opened_in: None,
             call: 0,
             failed: None,
         };

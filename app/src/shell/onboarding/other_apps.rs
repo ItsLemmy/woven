@@ -936,6 +936,7 @@ fn sample(name: SharedString, dot: Dot) -> Card {
         name: name.clone(),
         replies: false,
         title: name,
+        unnamed: false,
         status: SharedString::default(),
         steps: Vec::new(),
         last_tab: None,

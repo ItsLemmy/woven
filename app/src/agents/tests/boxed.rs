@@ -4,7 +4,7 @@
 //! refused fails the run, where there's no box at all, and the sweep after a boxed run's end.
 
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::kept::{Run, after, beside};
@@ -27,12 +27,15 @@ const ASKED: &str = "Find two seats to Lisbon for Saturday";
 #[derive(Default)]
 struct Boxes {
     asked: Rc<RefCell<Vec<(String, String, bool)>>>,
+    /// The assistant's home and `.claude.json` each box names.
+    homes: Rc<RefCell<Vec<(PathBuf, Option<PathBuf>)>>>,
     refuses: Rc<Cell<bool>>,
 }
 
 impl Boxes {
     fn maker(&self) -> PutUp {
         let (asked, refuses) = (self.asked.clone(), self.refuses.clone());
+        let homes = self.homes.clone();
         Rc::new(move |wall: &WallFor| {
             // The system's box resolves every path its rules name, so the run's folder and its
             // config's are there before it's asked for, in a profile no run has used yet too.
@@ -47,6 +50,11 @@ impl Boxes {
             let name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
             let each = (name(wall.task_dir), name(wall.config), wall.keeps);
             asked.borrow_mut().push(each);
+            let home = (
+                wall.cli_home.to_path_buf(),
+                wall.claude_config.map(Path::to_path_buf),
+            );
+            homes.borrow_mut().push(home);
             match refuses.get() {
                 true => Err(WallRefused::Failed("refused in a test".into())),
                 false => Ok(Wall::for_test(None)),
@@ -168,6 +176,21 @@ fn every_claude_code_run_starts_in_its_box_and_keeps_its_conversation(cx: &mut T
     }
 }
 
+/// A boxed run's Claude Code has woven's home, the profile's folder, never the user's own: its
+/// kept conversation is filed under it, in its `projects`, and a reply's run resumes it from there
+/// (#4497).
+#[gpui::test]
+fn a_boxed_runs_home_is_wovens_and_its_conversation_is_kept_there(cx: &mut TestAppContext) {
+    let (run, boxes, _) = started("home", Given::default(), cx);
+    let (args, _) = run.ran(1);
+    assert!(boxed(&args), "{args:?}");
+    let ours = crate::agents::wall::claude_home();
+    let user = crate::agents::clients::home().join(".claude");
+    let homes = boxes.homes.borrow().clone();
+    assert_eq!(homes, [(ours.clone(), Some(ours.join(".claude.json")))]);
+    assert!(!ours.starts_with(&user));
+}
+
 /// A run's box that rose says so in the dev log, which the checks wait for, and is no answer.
 #[gpui::test]
 fn a_box_that_rose_says_so_in_the_dev_log(cx: &mut TestAppContext) {
@@ -210,6 +233,24 @@ fn a_box_that_isnt_put_up_fails_the_run_and_starts_nothing(cx: &mut TestAppConte
     });
     let agent = run.start(Cli::Claude, cx);
     assert_eq!(boxes.asked().len(), 1);
+    assert!(!ran(&run, 1), "it started outside its box");
+    assert_eq!(why_failed(&run, &agent, cx), "Claude couldn't start.");
+}
+
+/// A box whose folders above take more bytes than the launcher has room for fails the run with
+/// the line any box that isn't put up has, and starts nothing (#4509).
+#[gpui::test]
+fn a_box_past_the_launchers_room_fails_the_run_with_the_cards_line(cx: &mut TestAppContext) {
+    use crate::agents::wall::rules::{ABOVE_MAX, above_of};
+    let run = Run::new("past-room", cx);
+    let deep = PathBuf::from(format!("/{}", "a".repeat(ABOVE_MAX)));
+    let why = above_of(&[deep]).unwrap_err().to_string();
+    let put_up: PutUp = Rc::new(move |_: &WallFor| Err(WallRefused::Failed(why.clone())));
+    (run.agents).update(cx, |agents, _| {
+        agents.tasks.box_available = Some(Ok(()));
+        agents.tasks.wall = Some(put_up);
+    });
+    let agent = run.start(Cli::Claude, cx);
     assert!(!ran(&run, 1), "it started outside its box");
     assert_eq!(why_failed(&run, &agent, cx), "Claude couldn't start.");
 }
@@ -362,6 +403,7 @@ fn a_folders_name_is_in_ilos_line_and_nowhere_else(cx: &mut TestAppContext) {
                     files: Vec::new(),
                     folder: Some(Granted::named_for_test(NAME)),
                 },
+                tabs: Default::default(),
             };
             let agent = (run.agents)
                 .update(cx, |agents, cx| {
@@ -529,6 +571,7 @@ fn files_ilo_couldnt_copy_are_said_and_the_start_counts_them(cx: &mut TestAppCon
             files: vec![missing],
             folder: None,
         },
+        tabs: Default::default(),
     };
     let page = Some(AskedOn {
         url: "https://www.example.com/trains".into(),
@@ -599,6 +642,7 @@ fn a_folder_ilo_doesnt_give_starts_the_task_without_it_and_says_why(cx: &mut Tes
                 files: Vec::new(),
                 folder: Some(folder(&run, cx)),
             },
+            tabs: Default::default(),
         };
         let agent = (run.agents)
             .update(cx, |agents, cx| {

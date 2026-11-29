@@ -1,9 +1,10 @@
 //! A kept thread's log as its card's folder stores it at the thread's Done (kept/log.rs): the
 //! conversation as the panel draws it closed, line for line, by the panel's own grouping and
 //! words, so what comes back is what was there. Left out by rule, not by size: a file's or a
-//! folder's chip, anything of a page an agent was kept from but its site, the words a step opens
-//! to, the assistant's note on a step, and a thought. What was typed into a field is in a step's
-//! words only where `page::Element::shows_typed` let the step draw it.
+//! folder's chip, anything of a page an agent was kept from but its site, and the same of a tab
+//! the user handed the thread, the words a step opens to, the assistant's note on a step, and a
+//! thought. What was typed into a field is in a step's words only where
+//! `page::Element::shows_typed` let the step draw it.
 
 use gpui::{App, SharedString};
 
@@ -11,8 +12,9 @@ use super::ilo::{IloKind, IloLine};
 use super::{Line, OnPage, Opens, Task, Trace, TraceItem, TraceStep};
 use crate::agents::Agents;
 use crate::agents::kept::log::Record;
+use crate::agents::lines::STOPS;
 use crate::agents::tools;
-use crate::shell::conversation::pages::{Paged, paged};
+use crate::shell::conversation::pages::{Page, Paged, paged};
 use crate::shell::conversation::words;
 
 impl Agents {
@@ -22,10 +24,12 @@ impl Agents {
             return Vec::new();
         };
         // The page the user asked on, as the chip over what they asked; one the agent was kept from,
-        // by its site alone.
+        // by its site alone. So is it in a thread the user ever handed a tab: the page asked on may
+        // be that tab, and nothing here says which tab it was.
         let chip = (talk.page.as_ref()).map(|asked| {
             let site = super::super::site(&asked.url);
-            match self.kept_from(task, None, &site, cx) || asked.title.is_empty() {
+            let users = task.sends.had_users();
+            match users || self.kept_from(task, None, &site, cx) || asked.title.is_empty() {
                 true => site,
                 false => asked.title.to_string(),
             }
@@ -54,9 +58,7 @@ impl Agents {
                         match each {
                             Paged::Page(page) => {
                                 let kept_from = self.kept_from(task, page.tab, &page.site, cx);
-                                records.push(Record::Page(
-                                    self.page_title(page.tab, &page.site, kept_from, cx),
-                                ));
+                                records.push(Record::Page(page_title(&page, kept_from)));
                                 (records).extend(
                                     page.shown().map(|step| self.step_of(task, step, kept_from)),
                                 );
@@ -76,7 +78,7 @@ impl Agents {
                 Line::Step(step) => records.push(self.on_its_page(task, step, cx)),
                 Line::Thinking { .. } => {}
                 Line::Ilo(line) if logged(&line.kind) => {
-                    records.push(Record::Ilo(words::stored(&line.kind, &task.name)))
+                    records.push(Record::Ilo(ilo_stored(task, line)))
                 }
                 Line::Ilo(_) => {}
             }
@@ -84,29 +86,31 @@ impl Agents {
         records
     }
 
-    /// A step's record, judged by the page it names, if any.
+    /// A step's record, judged by the page it names, if any. The same step on several tabs is one
+    /// line, which names what it clicked or typed in: where one of them is a tab the user handed
+    /// the thread, it's judged as on that tab.
     fn on_its_page(&self, task: &Task, step: &TraceStep, cx: &App) -> Record {
-        let kept_from =
-            (step.page.as_ref()).is_some_and(|page| self.kept_from(task, page.tab, &page.site, cx));
+        let users = |step: &TraceStep| {
+            let tab = step.page.as_ref().and_then(|page| page.tab);
+            tab.is_some_and(|tab| task.sends.was_users(tab))
+        };
+        let kept_from = (step.page.as_ref())
+            .is_some_and(|page| self.kept_from(task, page.tab, &page.site, cx))
+            || matches!(&step.opens, Opens::Steps(each) if each.iter().any(users));
         self.step_of(task, step, kept_from)
     }
 
     /// Whether the agent was kept from the page on `tab` at `site`: a site the user put off limits,
-    /// a page off the web or another Space's, or a page a session's agent is kept from now.
+    /// a page off the web or another Space's, or a page a session's agent is kept from now. A tab
+    /// the user handed the thread is kept as one is, by its site alone, held still or gone back:
+    /// it is theirs, and its title and what is on it are never kept (handed.rs, `Sends::users`).
     fn kept_from(&self, task: &Task, tab: Option<u64>, site: &str, cx: &App) -> bool {
         self.fence_of(site).is_some()
             || tab.is_some_and(|tab| {
-                self.withheld(&task.agent, tab) || self.off_limits(&task.agent, tab, cx).is_some()
+                task.sends.was_users(tab)
+                    || self.withheld(&task.agent, tab)
+                    || self.off_limits(&task.agent, tab, cx).is_some()
             })
-    }
-
-    /// A page's line as drawn: its tab's title while it has one, else its site; one the agent was
-    /// kept from, its site alone.
-    fn page_title(&self, tab: Option<u64>, site: &str, kept_from: bool, cx: &App) -> String {
-        let title = (tab.filter(|_| !kept_from))
-            .map(|tab| self.browser.tab(tab, cx).title.to_string())
-            .filter(|title| !title.is_empty());
-        title.unwrap_or_else(|| site.to_string())
     }
 
     /// A step's line as drawn, which shows what it typed only where `shows_typed` let it, and on a
@@ -128,6 +132,16 @@ impl Agents {
             },
             failed: step.failed,
         }
+    }
+}
+
+/// A page's line as drawn: the title its steps kept while it had one, else its site; one the
+/// agent was kept from, its site alone. Never its tab's title at Done, which is whatever page the
+/// tab went on to.
+fn page_title(page: &Page, kept_from: bool) -> String {
+    match kept_from || page.title.is_empty() {
+        true => page.site.to_string(),
+        false => page.title.to_string(),
     }
 }
 
@@ -258,6 +272,37 @@ pub(crate) fn drawn(records: &[Record]) -> Drawn {
     drawn
 }
 
+/// ilo's line as the log stores it (`words::stored`). Of a stop on a tab the user handed the
+/// thread, the step it stopped is said by its kind and the page's site alone, as a step there is,
+/// never by what the page calls what it was stopped at; one whose step wasn't traced, by no words
+/// of the step.
+fn ilo_stored(task: &Task, line: &IloLine) -> String {
+    let users = match &line.kind {
+        IloKind::Stopped {
+            tab,
+            why,
+            tier,
+            count,
+            ..
+        } if task.sends.was_users(*tab) => {
+            let stop = (line.key.checked_sub(STOPS)).and_then(|at| task.stops.get(at));
+            let (site, kind) = stop.map_or_else(Default::default, |stop| {
+                (stop.site.clone(), stop.kind.clone())
+            });
+            Some(IloKind::Stopped {
+                tab: *tab,
+                at: site.into(),
+                doing: kind.into(),
+                why: *why,
+                tier: *tier,
+                count: *count,
+            })
+        }
+        _ => None,
+    };
+    words::stored(users.as_ref().unwrap_or(&line.kind), &task.name)
+}
+
 /// The glyph of the step that went to a page, which no line draws.
 fn log_glyph() -> &'static str {
     crate::agents::kept::log::GLYPHS[0]
@@ -293,7 +338,6 @@ fn logged(kind: &IloKind) -> bool {
         | IloKind::KeptHere { .. }
         | IloKind::Gone { .. }
         | IloKind::NotKept { .. }
-        | IloKind::KeepsNothing { .. }
         | IloKind::NoProfile { .. }
         | IloKind::NoSpace { .. }
         | IloKind::KeptTab { .. }

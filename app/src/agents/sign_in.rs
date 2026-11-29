@@ -1,17 +1,21 @@
 //! Signing in to a task CLI and out of it, from Settings › Agents and first run (#4100). ilo starts
 //! the CLI's own sign-in, as its maker ships it, and waits for the CLI to say it's done: it never
-//! reads, receives or keeps a password, a token or a code. Claude Code's `claude auth login` opens
-//! its page in the default browser itself, and gets no input, so it can't be handed a code. Codex's
-//! app-server gives the page's address, which the Agents open in a tab and never log, and keeps what
-//! the sign-in brings itself. A failure's words show in the row only where `said` keeps them, and
-//! no line either CLI writes is kept whole or logged.
+//! reads, receives or keeps a password, a token or a code. Claude Code's `claude auth login` gets
+//! no input, so it can't be handed a code. Where its runs are boxed it runs in a box of its own
+//! (#4497), whose one connection in is its own server on this computer, where its page comes back
+//! with the code from the browser, and whose page comes to ilo by its opener (opener.rs); it keeps
+//! its sign-in in its home's one file a boxed run reads. Elsewhere it opens its page in the
+//! default browser itself. Codex's app-server gives the page's address. Either page opens in a tab
+//! of a private window, which keeps nothing of it, and no log names it. A failure's words show in
+//! the row only where `said` keeps them, and no line either CLI writes is kept whole or logged.
 //!
 //! Each ends on its own: Claude's command as it exits, which a thread waits on, and Codex's as its
-//! app-server says the sign-in completed. Nothing here runs on a timer.
+//! app-server says the sign-in completed. The one wait with an end of its own is a boxed sign-in's
+//! for its page, once, as it starts (`OPEN_WAIT`).
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,7 +27,11 @@ use serde_json::{Value, json};
 
 use super::Agents;
 use super::runner::Cli;
+use super::wall::Runs;
 use crate::child::command;
+
+#[cfg(unix)]
+mod opener;
 
 /// What a sign-in under way tells the Agents.
 #[derive(Debug, PartialEq)]
@@ -48,23 +56,50 @@ pub enum Ended {
 /// A sign-in under way. Dropping it ends it, as quitting does.
 pub trait Session: Send {
     fn cancel(&mut self);
+    /// Whether its page opens in a private window here, where it says it's waiting (FR19).
+    fn opens_here(&self) -> bool {
+        false
+    }
 }
 
-/// Starts `cli`'s own sign-in with `program` on `path`, which tells `heard` what it hears.
+/// Starts `cli`'s own sign-in with `program` on `path`, where its runs start as `runs` says
+/// (wall.rs), which tells `heard` what it hears. Claude Code signs in inside a box of its own where
+/// its runs are boxed, and where they don't run it doesn't: never outside a box that could be
+/// (#4497).
 pub fn start(
     cli: Cli,
     program: &Path,
     path: Option<&str>,
+    runs: Runs,
     heard: UnboundedSender<Heard>,
 ) -> std::io::Result<Box<dyn Session>> {
-    match cli {
-        Cli::Claude => Ok(Box::new(Claude::start(program, path, heard)?)),
-        Cli::Codex => Ok(Box::new(Codex::start(program, path, heard)?)),
+    match (cli, runs) {
+        #[cfg(unix)]
+        (Cli::Claude, Runs::Boxed) => Ok(Box::new(Claude::boxed(program, path, heard)?)),
+        (Cli::Claude, Runs::Unboxed) => Ok(Box::new(Claude::start(program, path, heard)?)),
+        (Cli::Claude, _) => Err(std::io::ErrorKind::Unsupported.into()),
+        (Cli::Codex, _) => Ok(Box::new(Codex::start(program, path, heard)?)),
     }
 }
 
 /// Signs `cli` out, everywhere it's used, as its own command does. Blocks: runs the CLI.
-pub fn sign_out(cli: Cli, program: &Path, path: Option<&str>) -> Result<(), Option<String>> {
+///
+/// A sign-in from its box (`kept`, its file) is woven's alone: Sign Out removes that file and runs
+/// no program, so a sign-in of the user's own elsewhere stays (AP6, #4497).
+pub fn sign_out(
+    cli: Cli,
+    program: &Path,
+    path: Option<&str>,
+    kept: Option<&Path>,
+) -> Result<(), Option<String>> {
+    if let Some(file) = kept {
+        return match std::fs::remove_file(file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(said(&error.to_string()))
+            }
+            _ => Ok(()),
+        };
+    }
     match cli {
         Cli::Claude => {
             let mut logout = cli_command(program, path);
@@ -85,36 +120,48 @@ pub fn sign_out(cli: Cli, program: &Path, path: Option<&str>) -> Result<(), Opti
     }
 }
 
-/// The words of a CLI's line, for the row, or None where they might hold what a sign-in carries:
-/// an address, which can hold a code or a sign-in's state, anything token-shaped, or a word mixing
-/// letters and digits, as a one-time code is. Never logged, and kept only while the row shows it.
+/// The words of a CLI's line, for the row: its sentences up to the first that might hold what a
+/// sign-in carries, None if that's the first. An address can hold a code or a sign-in's state, and
+/// anything token-shaped, such as a path, or a word mixing letters and digits, as a one-time code
+/// is, might be one. Never logged, and kept only while the row shows it.
 pub fn said(line: &str) -> Option<String> {
     let line: String = line.chars().filter(|c| !c.is_control()).collect();
-    let line = line.trim();
-    if line.is_empty() || line.contains("://") || line.contains("www.") {
-        return None;
-    }
-    let token_char = |c: char| c.is_ascii_alphanumeric() || "-_.~+/=".contains(c);
-    let mut run = 0;
-    for c in line.chars() {
-        run = if token_char(c) { run + 1 } else { 0 };
-        if run >= 24 {
-            return None;
+    let mut kept = String::new();
+    for sentence in line.trim().split_inclusive(". ") {
+        if !plain(sentence) {
+            break;
         }
+        kept.push_str(sentence);
     }
-    let code_shaped = line.split_whitespace().any(|word| {
-        let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
-        word.len() >= 6
-            && word.chars().any(|c| c.is_ascii_digit())
-            && word.chars().any(|c| c.is_ascii_alphabetic())
-    });
-    if code_shaped {
+    let line = kept.trim();
+    if line.is_empty() {
         return None;
     }
     const MOST: usize = 160;
     Some(match line.char_indices().nth(MOST) {
         Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
         None => line.to_string(),
+    })
+}
+
+/// Whether `words` hold none of what `said` keeps out.
+fn plain(words: &str) -> bool {
+    if words.contains("://") || words.contains("www.") {
+        return false;
+    }
+    let token_char = |c: char| c.is_ascii_alphanumeric() || "-_.~+/=".contains(c);
+    let mut run = 0;
+    for c in words.chars() {
+        run = if token_char(c) { run + 1 } else { 0 };
+        if run >= 24 {
+            return false;
+        }
+    }
+    !words.split_whitespace().any(|word| {
+        let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        word.len() >= 6
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(|c| c.is_ascii_alphabetic())
     })
 }
 
@@ -128,12 +175,12 @@ fn last_said(output: impl Read) -> Option<String> {
 }
 
 /// The tabs a sign-in's page is in, whose addresses no log line names (`quiet`).
-static QUIET: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+static QUIET: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
 
 /// Whether `tab` shows a sign-in's page: what it loads isn't logged, as a sign-in's addresses can
 /// hold its code or a token.
 pub fn quiet(tab: u64) -> bool {
-    OPENING.get() || (QUIET.lock().unwrap().as_ref()).is_some_and(|tabs| tabs.contains(&tab))
+    OPENING.get() || (QUIET.lock().unwrap().as_ref()).is_some_and(|tabs| tabs.contains_key(&tab))
 }
 
 thread_local! {
@@ -142,15 +189,21 @@ thread_local! {
     static OPENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Opens a sign-in's page with `open`, quiet from before its tab is known (`OPENING`) and after.
-fn open_quietly(open: impl FnOnce() -> Option<(u64, u64)>) -> Option<(u64, u64)> {
+/// Opens a sign-in's page with `open`, quiet from before its tab is known (`OPENING`) and after,
+/// its tab titled `title`.
+fn open_quietly(title: String, open: impl FnOnce() -> Option<(u64, u64)>) -> Option<(u64, u64)> {
     OPENING.set(true);
     let page = open();
     if let Some((tab, _)) = page {
-        set_quiet(tab, true);
+        set_quiet(tab, Some(title));
     }
     OPENING.set(false);
     page
+}
+
+/// The title `tab` shows while it shows a sign-in's page, in place of the page's own.
+pub fn quiet_title(tab: u64) -> Option<String> {
+    (QUIET.lock().unwrap().as_ref()).and_then(|tabs| tabs.get(&tab).cloned())
 }
 
 /// What a log line says of `text`, an address, a title or a link from `tab`'s page: nothing of it
@@ -162,18 +215,20 @@ pub fn logged(tab: u64, text: &str) -> &str {
     }
 }
 
-/// set_quiet, for the shell's tests of a sign-in window, which no Agents open.
+/// set_quiet, for the shell's tests of a sign-in window, which no Agents open: on, titled as
+/// Claude's is.
 #[cfg(test)]
 pub fn set_quiet_for_test(tab: u64, on: bool) {
-    set_quiet(tab, on);
+    set_quiet(tab, on.then(|| sign_in_title(Cli::Claude)));
 }
 
-pub(super) fn set_quiet(tab: u64, on: bool) {
+/// Makes `tab` a sign-in's, with `title` as its title, or with None no longer one.
+pub(super) fn set_quiet(tab: u64, title: Option<String>) {
     let mut tabs = QUIET.lock().unwrap();
     let tabs = tabs.get_or_insert_default();
-    match on {
-        true => tabs.insert(tab),
-        false => tabs.remove(&tab),
+    match title {
+        Some(title) => tabs.insert(tab, title),
+        None => tabs.remove(&tab),
     };
 }
 
@@ -212,13 +267,38 @@ pub(super) fn spawn(cli: &mut Command) -> std::io::Result<Child> {
 }
 
 /// Claude Code's sign-in: `claude auth login`, its input closed, its output unread, and its errors'
-/// last line kept, through `said`, for the row if it fails.
+/// last line kept, through `said`, for the row if it fails. Boxed, it's in a box of its own until
+/// it ends, and its page comes to ilo by its opener.
 struct Claude {
-    pid: u32,
-    /// Set as the command ends, after which its id may be another program's.
-    ended: Arc<Mutex<bool>>,
+    process: Arc<Process>,
     cancelled: Arc<AtomicBool>,
     end: Report,
+}
+
+/// The sign-in's program, until it's reaped.
+struct Process {
+    pid: u32,
+    /// Whether it's a box's, whose group is ended whole.
+    boxed: bool,
+    /// Set as the command ends, after which its id may be another program's.
+    ended: Mutex<bool>,
+}
+
+impl Process {
+    /// Ends it if it hasn't ended, first doing `before`, and says whether it had.
+    fn stop(&self, before: impl FnOnce()) -> bool {
+        let ended = self.ended.lock().unwrap();
+        if !*ended {
+            before();
+            #[cfg(unix)]
+            if self.boxed {
+                use super::wall::leftovers::System;
+                super::wall::leftovers::Os.end_group(self.pid);
+            }
+            end_process(self.pid);
+        }
+        *ended
+    }
 }
 
 /// Tells the Agents how a sign-in ended, once: the first to know does.
@@ -239,7 +319,55 @@ impl Report {
             _ = self.heard.unbounded_send(Heard::Ended(end));
         }
     }
+
+    /// Its page, unless it has ended.
+    fn page(&self, page: String) {
+        if !self.told.load(Ordering::SeqCst) {
+            _ = self.heard.unbounded_send(Heard::Page(page));
+        }
+    }
 }
+
+/// What a boxed sign-in holds until its program ends: its box, the folder it was made in, the
+/// system's word to come that the program rose inside it, the program's input, which the
+/// launcher's rules went into and which closes once it has, and the opener its page comes by.
+#[cfg(unix)]
+struct Boxed {
+    wall: super::wall::Wall,
+    folder: std::path::PathBuf,
+    rising: Option<super::wall::launch::Rising>,
+    input: Option<std::process::ChildStdin>,
+    opener: opener::Opener,
+}
+
+#[cfg(unix)]
+impl Boxed {
+    /// Waits for the program to rise inside the box, then closes its input, as an unboxed one's
+    /// is closed from the start.
+    fn rise(&mut self, pid: u32) -> Result<(), super::wall::WallRefused> {
+        let risen = self.rising.take().map_or(Ok(()), |rising| rising.risen());
+        risen.and_then(|()| self.wall.control(pid))?;
+        self.input.take();
+        Ok(())
+    }
+
+    /// After its program is reaped: its opener's wait ends, what it left running is ended, and
+    /// the box goes with its folder.
+    fn close(self) {
+        self.opener.close();
+        _ = self.wall.sweep_after();
+        drop(self.wall);
+        _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// What a boxed sign-in that can't open its page says on its row, beside Try Again (SI4, #4497).
+pub(crate) const COULDNT_OPEN: &str = "Sign-in page didn't load";
+
+/// How long a boxed sign-in's page may take to come by its opener before it ends with
+/// `COULDNT_OPEN`: a program that opens it another way, which the box refuses, would wait for it
+/// for good. Once, as it starts.
+const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Claude {
     fn start(
@@ -253,8 +381,99 @@ impl Claude {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        let mut child = spawn(&mut login)?;
-        let pid = child.id();
+        let child = spawn(&mut login)?;
+        Ok(Claude::over(child, None, heard))
+    }
+
+    /// The sign-in in its own box (#4497): `claude auth login` in a box with none of ilo's tools,
+    /// in a folder of its own that goes with it. Its server for the page's way back is the one
+    /// connection the box takes, and the page it opens comes to ilo by its opener, for a private
+    /// window. It writes its sign-in in its home as a boxed run reads it, and nothing else there.
+    #[cfg(unix)]
+    fn boxed(
+        program: &Path,
+        path: Option<&str>,
+        heard: UnboundedSender<Heard>,
+    ) -> std::io::Result<Claude> {
+        use super::runner::{CLAUDE_TMP, CLAUDE_WALLED, PROXY};
+        use super::wall;
+        static STARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let at = STARTS.fetch_add(1, Ordering::Relaxed);
+        let name = format!("ilo-sign-in-{}-{at}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let mut builder = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&folder)?;
+        let made = (|| {
+            let folder = std::fs::canonicalize(&folder)?;
+            let refused = |_| std::io::Error::other("the sign-in's box wasn't put up");
+            let wall = wall::for_sign_in(Cli::Claude, program, &folder).map_err(refused)?;
+            let tmp = (wall.tmp().map(Path::to_path_buf)).ok_or(std::io::ErrorKind::NotFound)?;
+            let (opener, page) = opener::Opener::make(&tmp)?;
+            let mut login = wall.command(program);
+            login.current_dir(&folder).env(CLAUDE_TMP, &tmp);
+            if let Some(port) = wall.port() {
+                let proxy = format!("http://127.0.0.1:{port}");
+                login.envs(PROXY.map(|name| (name, proxy.clone())));
+            }
+            login
+                .envs(CLAUDE_WALLED.map(|name| (name, "1")))
+                .envs(wall::claude_sets())
+                .env(wall::OPENER, opener.program())
+                .args(["auth", "login"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            if let Some(path) = path {
+                login.env("PATH", path);
+            }
+            let (mut child, rising) = wall.start(&mut login)?;
+            let input = child.stdin.take();
+            let boxed = Boxed {
+                wall,
+                folder: folder.clone(),
+                rising,
+                input,
+                opener,
+            };
+            Ok((child, boxed, page))
+        })();
+        let (child, boxed, page) = match made {
+            Ok(made) => made,
+            Err(error) => {
+                _ = std::fs::remove_dir_all(&folder);
+                return Err(error);
+            }
+        };
+        let claude = Claude::over(child, Some(boxed), heard);
+        // Its page, once, from its opener alone, and only where its sign-in is.
+        std::thread::spawn({
+            let (process, end) = (claude.process.clone(), claude.end.clone());
+            move || match opener::wait(page, OPEN_WAIT) {
+                opener::Waited::Page(line) if opener::page(&line) => end.page(line),
+                // Ended first, as it says.
+                opener::Waited::Closed => {}
+                _ => {
+                    end.ended(Ended::Failed(Some(COULDNT_OPEN.into())));
+                    process.stop(|| {});
+                }
+            }
+        });
+        Ok(claude)
+    }
+
+    /// The sign-in by `child`, started, whose errors are piped, and boxed in `boxed` if given.
+    fn over(
+        mut child: Child,
+        #[cfg(unix)] boxed: Option<Boxed>,
+        #[cfg(not(unix))] boxed: Option<std::convert::Infallible>,
+        heard: UnboundedSender<Heard>,
+    ) -> Claude {
+        let process = Arc::new(Process {
+            pid: child.id(),
+            boxed: boxed.is_some(),
+            ended: Mutex::new(false),
+        });
         let errors = child.stderr.take().expect("piped");
         // The last kept line, read as it comes, and the end of its errors, which a program the
         // command started, such as a browser, may hold open past the command's own end.
@@ -271,14 +490,27 @@ impl Claude {
                 }
             }
         });
-        let ended = Arc::new(Mutex::new(false));
         let cancelled = Arc::new(AtomicBool::new(false));
         let end = Report::new(heard);
         std::thread::spawn({
-            let (ended, cancelled, end) = (ended.clone(), cancelled.clone(), end.clone());
+            let (process, cancelled, end) = (process.clone(), cancelled.clone(), end.clone());
             move || {
+                #[cfg(unix)]
+                let boxed = boxed.map(|mut boxed| {
+                    // Not inside its box, it's ended, and fails as any that can't start.
+                    if boxed.rise(process.pid).is_err() {
+                        _ = child.kill();
+                    }
+                    boxed
+                });
                 let status = child.wait();
-                *ended.lock().unwrap() = true;
+                *process.ended.lock().unwrap() = true;
+                #[cfg(unix)]
+                if let Some(boxed) = boxed {
+                    boxed.close();
+                }
+                #[cfg(not(unix))]
+                drop(boxed);
                 match status {
                     _ if cancelled.load(Ordering::SeqCst) => end.ended(Ended::Cancelled),
                     Ok(status) if status.success() => end.ended(Ended::Done),
@@ -290,23 +522,20 @@ impl Claude {
                 }
             }
         });
-        Ok(Claude {
-            pid,
-            ended,
+        Claude {
+            process,
             cancelled,
             end,
-        })
+        }
     }
 
     fn end(&self) {
-        let ended = self.ended.lock().unwrap();
-        match *ended {
-            false => {
-                self.cancelled.store(true, Ordering::SeqCst);
-                end_process(self.pid);
-            }
-            // It failed, and its words are still coming.
-            true => self.end.ended(Ended::Cancelled),
+        let ended = self
+            .process
+            .stop(|| self.cancelled.store(true, Ordering::SeqCst));
+        // It failed, and its words are still coming.
+        if ended {
+            self.end.ended(Ended::Cancelled);
         }
     }
 }
@@ -314,6 +543,10 @@ impl Claude {
 impl Session for Claude {
     fn cancel(&mut self) {
         self.end();
+    }
+
+    fn opens_here(&self) -> bool {
+        self.process.boxed
     }
 }
 
@@ -412,11 +645,14 @@ fn initialize() -> Value {
     })
 }
 
-/// Codex's app-server with its input and output piped and its errors dropped.
+/// Codex's app-server with its input and output piped and its errors dropped, in its home of
+/// ilo's: it signs in and out there, never in the user's (codex.rs `home`).
 fn app_server(program: &Path, path: Option<&str>) -> std::io::Result<Child> {
+    let home = super::codex::made_home()?;
     let mut server = cli_command(program, path);
     server
         .arg("app-server")
+        .env(super::codex::HOME_VAR, home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -562,6 +798,10 @@ impl Codex {
 }
 
 impl Session for Codex {
+    fn opens_here(&self) -> bool {
+        true
+    }
+
     fn cancel(&mut self) {
         self.cancelled.store(true, Ordering::SeqCst);
         if let Some(login) = self.login.lock().unwrap().clone() {
@@ -660,6 +900,8 @@ pub enum Row {
 /// A sign-in under way.
 struct Running {
     session: Box<dyn Session>,
+    /// Whether its page opens in a private window here (`Session::opens_here`).
+    here: bool,
     /// Codex's page's tab and window, once open.
     page: Option<(u64, u64)>,
     /// Whether the user closed its window, which ends it.
@@ -725,17 +967,19 @@ impl Agents {
                         }
                     }
                 });
+                let here = session.opens_here();
                 let running = Running {
                     session,
+                    here,
                     page: None,
                     closed: false,
                     _heard: listen,
                 };
                 self.tasks.sign_ins.running.insert(cli, running);
-                // Claude Code opens its page in the computer's default browser; Codex's opens in
-                // a window of the browser's own either way.
+                // Claude Code outside a box opens its page in the computer's default browser;
+                // Codex's, and Claude's from its box, open in a window of the browser's own.
                 let in_a_tab = &mut self.tasks.sign_ins.in_a_tab;
-                if cli == Cli::Claude && self.browser.is_default_browser() {
+                if cli == Cli::Claude && !here && self.browser.is_default_browser() {
                     in_a_tab.insert(cli);
                 } else {
                     in_a_tab.remove(&cli);
@@ -892,7 +1136,8 @@ impl Agents {
                     return;
                 }
                 let browser = &self.browser;
-                let page = open_quietly(|| browser.open_sign_in(&url, &sign_in_title(cli), cx));
+                let title = sign_in_title(cli);
+                let page = open_quietly(title.clone(), || browser.open_sign_in(&url, &title, cx));
                 let Some(running) = self.tasks.sign_ins.running.get_mut(&cli) else {
                     return;
                 };
@@ -907,7 +1152,7 @@ impl Agents {
                     return;
                 };
                 if let Some((tab, window)) = running.page {
-                    set_quiet(tab, false);
+                    set_quiet(tab, None);
                     self.browser.close_sign_in(tab, window, cx);
                 }
                 let (row, ended) = match end {
@@ -919,6 +1164,11 @@ impl Agents {
                 };
                 log!("browser: task agent {} sign-in {ended}", cli.id());
                 self.tasks.sign_ins.rows.insert(cli, row);
+                // check.sh reads a failure's words as the row shows them, said's plain ones alone.
+                if ended == "failed" {
+                    let says = self.assistant_row(cli).line;
+                    log!("browser: task agent {} sign-in row says {says}", cli.id());
+                }
                 self.look_after_click(cli, cx);
                 cx.notify();
             }
@@ -933,7 +1183,7 @@ impl Agents {
             // Closed already.
             running.page = None;
             running.closed = true;
-            set_quiet(tab, false);
+            set_quiet(tab, None);
             running.session.cancel();
         }
     }
@@ -989,7 +1239,8 @@ pub struct Shown {
 /// Claude's line while its sign-in waits, in the computer's browser (FR19). One line in first run's
 /// column, so the row keeps its height.
 pub(crate) const CLAUDE_WAITING: &str = "Finish in your browser.";
-/// ChatGPT's line while its sign-in waits, in a window the browser opens (FR19).
+/// A sign-in's line while it waits in a window the browser opens (FR19): ChatGPT's, and Claude's
+/// from its box (#4497).
 pub(crate) const CHATGPT_WAITING: &str = "Finish in the new window.";
 /// Claude's line while its sign-in waits where the browser is the computer's default, which
 /// opens its page as a new tab (FR19).
@@ -1005,6 +1256,46 @@ pub fn sign_in_title(cli: Cli) -> String {
 }
 /// What Settings › Models' button beside the line of a program ilo installed says (AS6).
 pub const HOW_TO_UNINSTALL: &str = "How to Uninstall";
+
+/// The line of a row signed in through woven's own sign-in, from its box (SI1, #4497).
+pub fn for_woven_only() -> String {
+    format!("Signed in for {} only", crate::product::PRODUCT)
+}
+
+/// The title of the ask before Sign Out of a sign-in from its box (SI5).
+pub fn sign_woven_out(cli: Cli) -> String {
+    format!(
+        "Sign {} out of {}?",
+        crate::product::PRODUCT,
+        cli.caps().provider
+    )
+}
+
+/// The ask before Sign Out of a sign-in from its box (SI2, as AP6).
+pub fn signs_woven_out(cli: Cli) -> String {
+    let provider = cli.caps().provider;
+    format!(
+        "This signs {} out of {provider}. Your {provider} account and other apps stay signed in.",
+        crate::product::PRODUCT
+    )
+}
+
+/// The file a sign-in from `cli`'s box keeps in its home, where its sign-in is woven's own.
+pub fn box_file(cli: Cli) -> Option<PathBuf> {
+    let name = super::wall::rules::sign_in(cli).first()?;
+    cli.signs_in_boxed()
+        .then(|| super::wall::cli_home(cli).0.join(name))
+}
+
+impl Cli {
+    /// Whether its sign-in is woven's own, from a box of its own: Claude Code's where its runs
+    /// are boxed.
+    pub fn signs_in_boxed(self) -> bool {
+        use super::wall;
+        wall::runs(self, wall::available()) == Runs::Boxed
+            && !super::wall::rules::sign_in(self).is_empty()
+    }
+}
 
 /// What Claude Code's line says to run where its sign-in needs a terminal.
 pub const CLAUDE_SIGN_IN: &str = "claude auth login";
@@ -1108,10 +1399,20 @@ impl Agents {
         let plan = found.and_then(|found| found.plan.as_deref());
         let row = self.sign_in_row(cli);
         let mut shown = shown(cli, self.found(cli), plan, &row);
-        if row == Row::SigningIn && self.tasks.sign_ins.in_a_tab.contains(&cli) {
+        let sign_ins = &self.tasks.sign_ins;
+        if row == Row::SigningIn && sign_ins.running.get(&cli).is_some_and(|run| run.here) {
+            shown.line = CHATGPT_WAITING.into();
+        } else if row == Row::SigningIn && sign_ins.in_a_tab.contains(&cli) {
             shown.line = CLAUDE_WAITING_IN_A_TAB.into();
+        } else if row == Row::Idle && shown.offer == Offer::SignedIn && self.signs_in_boxed(cli) {
+            shown.line = for_woven_only();
         }
         shown
+    }
+
+    /// Whether `cli`'s sign-in is woven's own, from a box of its own (#4497).
+    pub fn signs_in_boxed(&self, cli: Cli) -> bool {
+        self.clients.signs_in_boxed(cli)
     }
 
     /// Settings › Models' assistants: every one the app can run, in its state, whether agents

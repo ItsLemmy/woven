@@ -51,7 +51,7 @@ fn set(launch: &Launch) -> Vec<(String, String)> {
 }
 
 /// A thread's start sets nothing of its assistant's own helpers, which it has none of: Claude's
-/// sets the PATH alone, and Codex's the PATH and its token.
+/// sets the PATH alone, and Codex's the PATH, its token and its home of ilo's.
 #[test]
 fn a_threads_start_sets_none_of_its_assistants_helper_variables() {
     let names = |cli| -> Vec<String> {
@@ -63,7 +63,11 @@ fn a_threads_start_sets_none_of_its_assistants_helper_variables() {
         names
     };
     assert_eq!(names(Cli::Claude), ["PATH"]);
-    let mut codex = vec!["PATH".to_string(), crate::agents::bridge::TOKEN.to_string()];
+    let mut codex = vec![
+        "PATH".to_string(),
+        crate::agents::bridge::TOKEN.to_string(),
+        codex::HOME_VAR.to_string(),
+    ];
     codex.sort();
     assert_eq!(names(Cli::Codex), codex);
     for cli in [Cli::Claude, Cli::Codex] {
@@ -363,16 +367,17 @@ fn a_failure_says_why_in_words_never_a_code() {
     );
 }
 
+/// Codex runs in its home of ilo's, never the user's own: a start names it, a box keeps the name
+/// and its rules name the same home, so no thread of ilo's is in the user's history (#4507).
 #[test]
-fn codex_turns_off_the_users_servers_by_name() {
-    let config = &format!(
-        "model = \"x\"\n[mcp_servers.linear]\ncommand = \"a\"\n[mcp_servers.linear.env]\n\
-         [mcp_servers.\"my.server\"]\n[mcp_servers.{SERVER}]\n[profiles.fast]\n"
-    );
-    assert_eq!(
-        codex::servers_in(config),
-        vec!["linear".to_string(), "my.server".to_string()]
-    );
+fn codex_starts_in_its_home_of_ilos() {
+    let home = (set(&launch(Cli::Codex)).into_iter())
+        .find(|(name, _)| name == codex::HOME_VAR)
+        .map(|(_, home)| PathBuf::from(home));
+    assert_eq!(home, Some(codex::home()));
+    assert_ne!(codex::home(), crate::agents::clients::home().join(".codex"));
+    assert!(kept(Cli::Codex).contains(&codex::HOME_VAR));
+    assert_eq!(crate::agents::wall::cli_home(Cli::Codex).0, codex::home());
 }
 
 #[test]
@@ -427,7 +432,8 @@ fn codexs_thread_has_the_browser_alone() {
     assert_eq!(params["approvalPolicy"], json!("never"));
     assert_eq!(params["permissions"], json!(NAME));
     assert!(params.get("sandbox").is_none(), "{params}");
-    assert_eq!(params["ephemeral"], json!(true));
+    // A start sets it by what the run keeps, and a thread gone on with takes none (codex.rs).
+    assert_eq!(params.get("ephemeral"), None);
     assert_eq!(params["cwd"], json!("/tmp/Tasks/task-1"));
     assert_eq!(params["model"], json!("haiku"));
 }
@@ -702,7 +708,7 @@ fn codexs_messages_limits_and_failures() {
         read(
             json!({ "method": "item/completed", "params": { "item": { "type": "agentMessage", "text": "On it." } } })
         ),
-        vec![Out::Said("On it.".into())]
+        vec![]
     );
     read(
         json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": {
@@ -722,7 +728,10 @@ fn codexs_messages_limits_and_failures() {
         read(
             json!({ "method": "turn/completed", "params": { "turn": { "id": "u1", "status": "failed" } } })
         ),
-        vec![Out::Ended(Some(Failure::Limit(Some(1_800_000_000))))]
+        vec![
+            Out::Said("On it.".into()),
+            Out::Ended(Some(Failure::Limit(Some(1_800_000_000))))
+        ]
     );
     assert_eq!(
         read(
@@ -737,6 +746,103 @@ fn codexs_messages_limits_and_failures() {
         ),
         vec![Out::Ended(None)]
     );
+}
+
+/// One turn's stream from Codex's app-server, in its 0.172.0 shapes, its params cut to what's read:
+/// one message from the user, and its reply's lines. `item` is an agentMessage of the turn's.
+fn codex_turn(lines: &[Value]) -> Vec<Out> {
+    let state = codex::State::default();
+    let stdin = std::sync::Mutex::new(None);
+    let launch = launch(Cli::Codex);
+    let read = |line: Value| codex::read(&line, &state, &stdin, &launch);
+    assert_eq!(read(INITIALIZED.clone()), vec![]);
+    let thread = json!({ "id": 2, "result": { "thread": { "id": "t1" },
+        "activePermissionProfile": { "id": state.profile() } } });
+    assert_eq!(read(thread), vec![]);
+    let mut outs = Vec::new();
+    for line in lines {
+        outs.extend(read(line.clone()));
+    }
+    outs
+}
+
+fn codex_message(method: &str, id: &str, text: &str) -> Value {
+    json!({ "method": method, "params": { "threadId": "t1", "turnId": "u1", "item": {
+        "type": "agentMessage", "id": id, "text": text, "phase": null, "moderation": null,
+        "memoryCitation": null, "delivery": null, "questions": null,
+    } } })
+}
+
+fn codex_said(outs: &[Out]) -> Vec<String> {
+    (outs.iter())
+        .filter_map(|out| match out {
+            Out::Said(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A turn's reply is said once (#4508): Codex completes a message again under the same id to
+/// correct it, which replaces it (its own history upserts items by id,
+/// app-server-protocol/src/protocol/thread_history.rs:1878-1880, 4428-4463 at rust-v0.172.0), and
+/// a sampling it retries after its stream broke off says the turn's reply again under a new id,
+/// with the one before kept (core/src/session/turn.rs:2058-2221, responses_retry.rs:160-180).
+#[test]
+fn a_codex_turn_says_its_reply_once() {
+    let started = json!({ "method": "turn/started", "params": { "threadId": "t1",
+        "turn": { "id": "u1", "status": "inProgress", "items": [] } } });
+    let completed = json!({ "method": "turn/completed", "params": { "threadId": "t1",
+        "turn": { "id": "u1", "status": "completed", "items": [], "error": null } } });
+    let delta = |id: &str, delta: &str| {
+        json!({ "method": "item/agentMessage/delta", "params": {
+            "threadId": "t1", "turnId": "u1", "itemId": id, "delta": delta } })
+    };
+    let usage = json!({ "method": "thread/tokenUsage/updated", "params": { "threadId": "t1",
+        "turnId": "u1", "tokenUsage": { "total": { "totalTokens": 900 } } } });
+    let retrying = json!({ "method": "error", "params": { "threadId": "t1", "turnId": "u1",
+        "willRetry": true, "error": { "message": "Reconnecting... 2/5", "codexErrorInfo": null } } });
+    let hi = "Hi! What would you like to work on?";
+    let hey = "Hey! What would you like to work on?";
+    let corrected = vec![
+        started.clone(),
+        codex_message("item/started", "msg_1", ""),
+        delta("msg_1", "Hi!"),
+        delta("msg_1", " What would you like to work on?"),
+        codex_message("item/completed", "msg_1", hi),
+        codex_message("item/completed", "msg_1", hey),
+        usage.clone(),
+        completed.clone(),
+    ];
+    let retried = vec![
+        started.clone(),
+        codex_message("item/started", "msg_1", ""),
+        codex_message("item/completed", "msg_1", hi),
+        retrying,
+        codex_message("item/started", "msg_2", ""),
+        codex_message("item/completed", "msg_2", hey),
+        usage,
+        completed.clone(),
+    ];
+    for (name, lines) in [("corrected", corrected), ("retried", retried)] {
+        let outs = codex_turn(&lines);
+        assert_eq!(codex_said(&outs), [hey], "{name}: {outs:?}");
+        assert_eq!(outs.last(), Some(&Out::Ended(None)), "{name}");
+    }
+
+    // A message before a call is said along the way, and the one after it is the reply.
+    let call = |method: &str| {
+        json!({ "method": method, "params": { "threadId": "t1", "turnId": "u1", "item": {
+            "type": "mcpToolCall", "id": "call_1", "server": "browser", "tool": "open" } } })
+    };
+    let outs = codex_turn(&[
+        started,
+        codex_message("item/completed", "msg_1", "Opening it."),
+        call("item/started"),
+        call("item/completed"),
+        codex_message("item/completed", "msg_2", "It's open."),
+        completed,
+    ]);
+    assert_eq!(codex_said(&outs), ["Opening it.", "It's open."]);
 }
 
 #[test]
@@ -1092,6 +1198,21 @@ fn only_a_walled_claude_is_started_with_the_walls_knobs() {
     let settings: Value = serde_json::from_str(&args[at + 1]).unwrap();
     assert_eq!(settings, json!({ "sandbox": { "enabled": false } }));
     assert!(args.iter().any(|arg| arg == "--no-session-persistence"));
+
+    // Its home is woven's, the profile's folder, never the user's own (#4497); a start with no
+    // wall keeps the user's.
+    let home = (
+        "CLAUDE_CONFIG_DIR".to_string(),
+        crate::agents::wall::claude_home()
+            .to_string_lossy()
+            .into_owned(),
+    );
+    assert!(knobs.contains(&home), "{knobs:?}");
+    assert!(
+        !set(&plain)
+            .iter()
+            .any(|(name, _)| name == "CLAUDE_CONFIG_DIR")
+    );
 
     // A wall with no folder for them names none, and Codex's start is as it was.
     let bare = set(&walled(Cli::Claude, None));

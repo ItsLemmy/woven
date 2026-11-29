@@ -24,16 +24,23 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "browser_core/agent_autofill.h"
+#include "browser_core/agent_page_area.h"
 #include "browser_core/agent_session.h"
+#include "browser_core/agent_space_page.h"
+#include "browser_core/agent_space_rule.h"
+#include "browser_core/agent_tabs_close.h"
 #include "browser_core/archive.h"
 #include "browser_core/auto_archive.h"
 #include "browser_core/boost_colors.h"
 #include "browser_core/browser_window_stand_in.h"
+#include "browser_core/closed_rule.h"
+#include "browser_core/closed_windows.h"
 #include "browser_core/closing_way_back.h"
 #include "browser_core/dialog_keys.h"
 #include "browser_core/extensions.h"
 #include "browser_core/favorites.h"
 #include "browser_core/focus_leaving_rule.h"
+#include "browser_core/handed.h"
 #include "browser_core/host.h"
 #include "browser_core/idle_unload.h"
 #include "browser_core/install_question.h"
@@ -43,12 +50,14 @@
 #include "browser_core/platform/window_views.h"
 #include "browser_core/profiles.h"
 #include "browser_core/script_dialog.h"
+#include "browser_core/secure_connections_rule.h"
 #include "browser_core/session.h"
 #include "browser_core/side_panel.h"
 #include "browser_core/space.h"
 #include "browser_core/suggest.h"
 #include "browser_core/sync.h"
 #include "browser_core/tab.h"
+#include "browser_core/tile.h"
 #include "browser_core/window_frames.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -88,6 +97,7 @@
 #include "components/sessions/core/serialized_user_agent_override.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
@@ -138,27 +148,13 @@ std::map<bc_id, std::unique_ptr<Window>>& Windows() {
 class AgentDialogHold {
  public:
   explicit AgentDialogHold(content::WebContents* contents) {
-    tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(contents);
-    tabs::TabFeatures* features = tab ? tab->GetTabFeatures() : nullptr;
-    tabs::TabDialogManager* dialogs = features ? features->tab_dialog_manager() : nullptr;
-    if (!dialogs) {
+    views::Widget* dialog = Window::TabDialog(contents);
+    if (!dialog || !dialog->widget_delegate()) {
       return;
     }
-    // A page coming from another window has its dialog over that one until Chrome moves it.
-    for (const auto& [id, window] : Windows()) {
-      views::Widget* parent = window->widget();
-      if (!parent) {
-        continue;
-      }
-      for (views::Widget* child : views::Widget::GetAllChildWidgets(parent->GetNativeView())) {
-        if (dialogs->IsDialogManaged(child) && child->widget_delegate()) {
-          could_ = child->widget_delegate()->CanActivate();
-          child->widget_delegate()->SetCanActivate(false);
-          dialog_ = child->GetWeakPtr();
-          return;
-        }
-      }
-    }
+    could_ = dialog->widget_delegate()->CanActivate();
+    dialog->widget_delegate()->SetCanActivate(false);
+    dialog_ = dialog->GetWeakPtr();
   }
   AgentDialogHold(const AgentDialogHold&) = delete;
   AgentDialogHold& operator=(const AgentDialogHold&) = delete;
@@ -194,6 +190,8 @@ struct ClosedTab {
   // The id it had.
   bc_id id = 0;
   bc_id space = 0;
+  // The node of that Space, which finds it after a relaunch, when |space| is 0.
+  base::Uuid space_node;
   // Its place in the Space's Today tabs.
   size_t index = 0;
   SavedTab saved;
@@ -210,8 +208,8 @@ struct ClosedTab {
   std::string profile;
 };
 
-// As many as Chrome keeps.
-constexpr size_t kMaxClosedTabs = 25;
+// As many Delete Spaces as a window can undo, as many as Chrome's recently closed keeps.
+constexpr size_t kMaxDeletedSpaces = 25;
 
 // How many Clears a window can undo.
 constexpr size_t kMaxClears = 10;
@@ -268,10 +266,25 @@ std::set<bc_id>& DeletingSpaces() {
   return *deleting;
 }
 
-// Newest last.
+// Each for as long as the archive keeps its history (ArchiveWithHistory), which ReopenClosedTab
+// reads them by.
 std::vector<ClosedTab>& ClosedTabs() {
   static base::NoDestructor<std::vector<ClosedTab>> closed;
   return *closed;
+}
+
+// A private window's, by its Space, newest last, kept only while it's open and reopened only in it
+// (#4408): never archived, nor seen by another window.
+std::map<bc_id, std::vector<ClosedTab>>& PrivateClosed() {
+  static base::NoDestructor<std::map<bc_id, std::vector<ClosedTab>>> closed;
+  return *closed;
+}
+
+// The tabs auto-archive is closing, which go in the archive but not among those ⇧⌘T brings back:
+// only what the user closed comes back (#4408). Until they close, or their page keeps them.
+std::set<bc_id>& TimerClosing() {
+  static base::NoDestructor<std::set<bc_id>> closing;
+  return *closing;
 }
 
 // A Space deleted, for UndoDeleteSpace.
@@ -300,6 +313,7 @@ std::map<bc_id, GURL>& ForgottenPages() {
 
 // Keeps |id|, a tab closing, for ReopenClosedTab, and archives it.
 void KeepClosed(bc_id id) {
+  const bool by_user = !TimerClosing().erase(id);
   Tab* tab = Tab::Get(id);
   // A sign-in's callback page, whose address carries a single-use code, leaves nothing to reopen
   // (#2527); a tab that has gone on from it closes as any does.
@@ -307,28 +321,38 @@ void KeepClosed(bc_id id) {
       forgotten && tab && tab->Url() == forgotten.mapped()) {
     return;
   }
+  // Nor does one that keeps nothing of any of its pages (bc_tab_keep_nothing), as a sign-in
+  // window's.
+  if (tab && tab->keeps_nothing()) {
+    return;
+  }
   Space* space = Space::Holding(id);
-  // One not in a Space never showed, a pinned tab closes only when its page closes itself, and a
-  // private window's leaves nothing behind. An agent's pages aren't the user's to find again
-  // (#1408). A Little ilo window's goes in the archive, as Arc's Little Arc's do, and ⇧⌘T reopens
-  // it in another.
-  if (!tab || !space || space->IsPinned(id) || space->off_the_record() || space->agent()) {
+  // One not in a Space never showed, and a pinned tab closes only when its page closes itself. An
+  // agent's pages aren't the user's to find again (#1408). A Little ilo window's goes in the
+  // archive, as Arc's Little Arc's do, and ⇧⌘T reopens it in another.
+  if (!tab || !space || space->IsPinned(id) || space->agent()) {
     return;
   }
   SavedTab saved = tab->Save();
   if (saved.history.empty()) {
     return;
   }
+  const size_t index = std::ranges::find(space->today(), id) - space->today().begin();
+  // A private window's leaves nothing behind it, but ⇧⌘T brings it back while the window's open.
+  if (space->off_the_record()) {
+    PrivateClosed()[space->id()].push_back(
+        {.id = id, .space = space->id(), .index = index, .saved = std::move(saved)});
+    return;
+  }
   // A Blank Window's goes in the archive, so nothing closed is lost, but not in the closed tabs
   // ⇧⌘T reopens, whose Space went with its window.
   if (space->blank()) {
     Archive(id, saved.history[saved.current].virtual_url(), tab->Title(), space->node().id,
-            /*little=*/false);
+            /*little=*/false, /*reopens=*/false, space->profile());
     return;
   }
   Archive(id, saved.history[saved.current].virtual_url(), tab->Title(), space->node().id,
-          space->little());
-  const size_t index = std::ranges::find(space->today(), id) - space->today().begin();
+          space->little(), by_user, space->profile());
   const std::vector<bc_id> panes = space->Panes(id);
   const size_t split_index = std::ranges::find(panes, id) - panes.begin();
   ClosedTabs().push_back({.id = id,
@@ -342,9 +366,17 @@ void KeepClosed(bc_id id) {
                           .split_icon = space->SplitIcon(id),
                           .little = space->little(),
                           .profile = space->profile()});
-  if (ClosedTabs().size() > kMaxClosedTabs) {
-    ClosedTabs().erase(ClosedTabs().begin());
-  }
+  // As long as its row, or the Delete that took the row, which ⌘Z puts back with its history. Of
+  // the user's, only the newest 25, as Chrome's: the rest come back at their page.
+  const std::vector<bc_id> with_history = ArchiveWithHistory();
+  std::erase_if(ClosedTabs(), [&with_history](const ClosedTab& closed) {
+    if (!ArchiveHolds(closed.id)) {
+      return true;
+    }
+    auto row = std::ranges::find(Archived(), closed.id, &ArchivedTab::tab);
+    return row != Archived().end() && row->reopens &&
+           !std::ranges::contains(with_history, closed.id);
+  });
 }
 
 // The closed tab |id|, taken from those ReopenClosedTab brings back, and from the archive.
@@ -392,9 +424,10 @@ bool OffTheRecord(const Tab* tab) {
 void Seen(bc_id tab) {
   if (Tab* seen = Tab::Get(tab)) {
     seen->set_last_seen(base::Time::Now());
-    seen->LeftWindow();
+    seen->LeftSight();
   }
   ScheduleAutoArchive();
+  ThreadTabHidden(tab);
 }
 
 // Has |contents|'s page, and its docked DevTools, stretch the frame they last drew to fill their
@@ -436,23 +469,44 @@ base::TimeTicks g_handover_click;
 // pane it had in the window it left, for the handover lines.
 bc_id g_adopted = 0;
 gfx::Size g_left_size;
+// The size the last window that closed gave a watched thread's page, which an agent's page takes
+// with none open.
+gfx::Size g_last_agent_page_size;
 
 std::string Handing(bc_id window, bc_id tab) {
   return base::StrCat(
       {"window ", base::NumberToString(window), ", tab ", base::NumberToString(tab)});
 }
 
+// The load an agent's open started in the tab it made, while that open asks (OpenHeld).
+secure_connections_rule::Started g_started;
+
 // What a tab MakeHeldBy made loads, and the Space holding it, kept on its page until its tab strip
 // has it.
 class HeldLoad : public content::WebContentsUserData<HeldLoad> {
  public:
   // Starts the page of |contents|, held by its Space first, if MakeHeldBy made it and it hasn't
-  // started. Chrome's tab helpers are on it by now: its tab strip took it, or Navigate, which
+  // started, and tells the open that asks, if one does, the navigation it started or that it
+  // started none. Chrome's tab helpers are on it by now: its tab strip took it, or Navigate, which
   // inserts it, has returned.
   static void Start(content::WebContents* contents) {
-    HeldLoad* held = contents ? FromWebContents(contents) : nullptr;
+    const Begun begun = contents ? Begin(contents) : Begun();
+    secure_connections_rule::Keep(g_started, begun.tab, begun.load);
+  }
+
+ private:
+  friend class content::WebContentsUserData<HeldLoad>;
+
+  // What a start began: the navigation's id in its tab, both 0 if it began none.
+  struct Begun {
+    bc_id tab = 0;
+    int64_t load = 0;
+  };
+
+  static Begun Begin(content::WebContents* contents) {
+    HeldLoad* held = FromWebContents(contents);
     if (!held) {
-      return;
+      return {};
     }
     const bc_id space_id = held->space_;
     content::NavigationController::LoadURLParams load = std::move(held->load_);
@@ -463,7 +517,7 @@ class HeldLoad : public content::WebContentsUserData<HeldLoad> {
     // A Space gone before its tab had a page leaves the tab without one.
     Space* space = Space::FromId(space_id);
     if (!space) {
-      return;
+      return {};
     }
     const bc_id tab = Tab::IdOf(contents);
     if (!Space::Holding(tab)) {
@@ -477,11 +531,10 @@ class HeldLoad : public content::WebContentsUserData<HeldLoad> {
       ui_data->set_navigation_initiated_from_sync(from_sync);
       load.navigation_ui_data = std::move(ui_data);
     }
-    contents->GetController().LoadURLWithParams(load);
+    const base::WeakPtr<content::NavigationHandle> started =
+        contents->GetController().LoadURLWithParams(load);
+    return {.tab = tab, .load = started ? started->GetNavigationId() : 0};
   }
-
- private:
-  friend class content::WebContentsUserData<HeldLoad>;
 
   HeldLoad(content::WebContents* contents, bc_id space, NavigateParams& params)
       : content::WebContentsUserData<HeldLoad>(*contents),
@@ -503,23 +556,6 @@ class HeldLoad : public content::WebContentsUserData<HeldLoad> {
 };
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(HeldLoad);
-
-// The page area of a new window at its default size, in CSS pixels: the app's 1280 by 800
-// (window_opening.rs, WINDOW_SIZE) less the sidebar's 228 and the card's inset of 10 at the right
-// and 10 above and below (tokens.toml, [shell]). An agent's tab has it until a window shows it:
-// Chromium's tab strip gives a tab added behind the active one that tab's size, and with no active
-// tab none, which nothing can picture (#3788).
-constexpr gfx::Size kAgentPageSize(1042, 780);
-
-// Sizes |contents| to kAgentPageSize unless a window shows it, whose page area it then has. Its
-// view saying it shows isn't enough: on the Mac a pop-up its page made starts shown, and a view no
-// window holds is never hidden, so it would keep the size the tab strip gave it, the user's page's.
-void SizeForAgent(content::WebContents* contents) {
-  content::RenderWidgetHostView* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
-  if (contents && !(view && view->IsShowing() && Window::Showing(Tab::IdOf(contents)))) {
-    contents->Resize(gfx::Rect(kAgentPageSize));
-  }
-}
 
 // Makes the new tab |params| asks for as Chrome's Navigate makes it (CreateTargetContents), for
 // |space| to hold from when its tab strip has it until the window places it, and leaves it to
@@ -549,15 +585,29 @@ void MakeHeldBy(Space& space, NavigateParams& params) {
   std::unique_ptr<content::WebContents> made = content::WebContents::Create(create);
   HeldLoad::CreateForWebContents(made.get(), space.id(), params);
   // A tab strip no window watches still loads it, once Navigate has inserted it. The tab strip
-  // sizes a tab added behind the active one to that tab's page, so it takes its own size back.
+  // sizes a tab added behind the active one to that tab's page, so it takes the agent's size.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(
                      [](base::WeakPtr<content::WebContents> contents) {
-                       SizeForAgent(contents.get());
+                       Window::GiveAgentPageItsSize(contents.get());
                        HeldLoad::Start(contents.get());
                      },
                      made->GetWeakPtr()));
   params.contents_to_insert = std::move(made);
+}
+
+// The Space |tab|, a tab just made, was made for, or 0: the one expecting it (Space::Expect), which
+// the agent's Space of |source|, the tab whose page opened it, becomes here if none does yet. So a
+// tab a page in an agent's Space opens is that Space's before any page of its own starts, whatever
+// its address (#2660), and its listing never asks where its opener is by then.
+bc_id MadeFor(bc_id tab, bc_id source) {
+  Space* space = Space::Holding(tab);
+  Space* sources = !space && source ? Space::Holding(source) : nullptr;
+  if (sources && sources->agent()) {
+    sources->Expect(tab);
+    space = sources;
+  }
+  return space ? space->id() : 0;
 }
 
 // The tabs the user closed whose pages haven't let them go yet (#3890).
@@ -630,6 +680,9 @@ Window* Window::OpenOwn(const gfx::Rect& bounds, void* ui_view, Profile* profile
     return nullptr;
   }
   window->own_space_ = true;
+  if (own == Space::Own::kLittle) {
+    platform::SetLittle(window->widget_.get(), true);
+  }
   if (own == Space::Own::kPrivate) {
     window->off_the_record_ = true;
     // Its Browser now, which holds the private session for as long as the window is open.
@@ -683,6 +736,49 @@ Window* Window::Showing(bc_id tab) {
     }
   }
   return nullptr;
+}
+
+// static
+void Window::GiveAgentPageItsSize(content::WebContents* contents) {
+  // Its view saying it shows isn't enough: on the Mac a pop-up its page made starts shown, and a
+  // view no window holds is never hidden, so it would keep the size the tab strip gave it, that of
+  // the user's page, or of one pane of their split view.
+  content::RenderWidgetHostView* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
+  if (!contents || (view && view->IsShowing() && Showing(Tab::IdOf(contents)))) {
+    return;
+  }
+  std::vector<gfx::Size> front_to_back;
+  for (bc_id id : Order()) {
+    // A Little ilo or Blank Window is no place a thread's page is watched.
+    if (Window* window = FromId(id); window && !window->own_space_) {
+      front_to_back.push_back(window->AgentPageSize());
+    }
+  }
+  const gfx::Size area = AgentPageArea(front_to_back, g_last_agent_page_size);
+  if (area.IsEmpty()) {
+    return;
+  }
+  // A tile's page hears no size from its views, which the tile scales.
+  if (tiles::Holds(Tab::IdOf(contents))) {
+    platform::ResizeTilePage(contents, area);
+  } else {
+    contents->Resize(gfx::Rect(area));
+  }
+}
+
+void Window::SetAgentPageSize(const gfx::Size& size) {
+  if (agent_page_size_ == size) {
+    return;
+  }
+  agent_page_size_ = size;
+  // The pages made before follow, as a resize by the user carries through to them (#4355), so the
+  // watched tile shows its page at the page's own size (#4441).
+  for (Tab* tab : Tab::All()) {
+    content::WebContents* contents = tab->web_contents();
+    if (contents && IsAgentTab(contents)) {
+      GiveAgentPageItsSize(contents);
+    }
+  }
 }
 
 // static
@@ -758,8 +854,15 @@ Window* Window::Holding(bc_id tab) {
     return in ? ForBrowser(in->GetBrowserWindowInterface()) : nullptr;
   }
   const Space* space = Space::Holding(tab);
+  // An agent's in a private session, in a private window of its profile.
+  const bool private_session = space && space->private_session();
   for (Window* window : All()) {
-    if (window->closing_ || window->off_the_record_ != OffTheRecord(held) ||
+    const Space* shown = private_session ? Space::FromId(window->space_) : nullptr;
+    if (private_session && !window->closing_ && window->off_the_record_ && shown &&
+        shown->profile() == space->profile()) {
+      return window;
+    }
+    if (private_session || window->closing_ || window->off_the_record_ != OffTheRecord(held) ||
         window->own_space_ != (space && space->own())) {
       continue;
     }
@@ -832,6 +935,15 @@ void Window::OnPageClicked(bc_id tab) {
   for (auto& [id, window] : Windows()) {
     if (window->selected_ != tab && std::ranges::contains(window->panes_, tab)) {
       window->Select(tab);
+      // The press gave its page the keyboard, but a window it made key gave it since to the pane
+      // shown before, as FocusPage does on activation, and Select leaves an agent's tab unfocused.
+      // The page pressed keeps it, an agent's too, as the press takes that tab over (#3243), or its
+      // keys go to the pane before, which ignores them while its dialog is up.
+      content::WebContents* pressed = Tab::FromId(tab);
+      if (pressed && window->widget_ && window->widget_->IsActive() &&
+          platform::KeyboardForPage(window->widget_.get())) {
+        Tab::FocusPage(pressed);
+      }
     }
   }
 }
@@ -860,9 +972,7 @@ void Window::DialogPressed(views::Widget* window, views::Widget* dialog) {
       if (!IsAgentTab(contents)) {
         continue;
       }
-      tabs::TabInterface* model = tabs::TabInterface::MaybeGetFromContents(contents);
-      tabs::TabFeatures* features = model ? model->GetTabFeatures() : nullptr;
-      tabs::TabDialogManager* dialogs = features ? features->tab_dialog_manager() : nullptr;
+      tabs::TabDialogManager* dialogs = DialogsOf(contents);
       if (dialogs && dialogs->IsDialogManaged(dialog)) {
         PagePressed(contents);
         return;
@@ -872,14 +982,56 @@ void Window::DialogPressed(views::Widget* window, views::Widget* dialog) {
   }
 }
 
+tabs::TabDialogManager* Window::DialogsOf(content::WebContents* contents) {
+  tabs::TabInterface* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  tabs::TabFeatures* features = tab ? tab->GetTabFeatures() : nullptr;
+  return features ? features->tab_dialog_manager() : nullptr;
+}
+
+views::Widget* Window::TabDialog(content::WebContents* contents) {
+  tabs::TabDialogManager* dialogs = DialogsOf(contents);
+  if (!dialogs) {
+    return nullptr;
+  }
+  // A page coming from another window has its dialog over that one until Chrome moves it. Views
+  // lists a window's child widgets hidden too, as one is before Chrome first shows it.
+  for (const auto& [id, window] : Windows()) {
+    views::Widget* parent = window->widget();
+    if (!parent) {
+      continue;
+    }
+    for (views::Widget* child : views::Widget::GetAllChildWidgets(parent->GetNativeView())) {
+      if (dialogs->IsDialogManaged(child)) {
+        return child;
+      }
+    }
+  }
+  return nullptr;
+}
+
 // static
-void Window::ActivateContents(content::WebContents* contents) {
+bool Window::ActivateContents(content::WebContents* contents) {
   const bc_id tab = Tab::IdOf(contents);
+  // A tile is watched, never used: its page's focus() doesn't bring its tab to a window.
+  if (tiles::Holds(tab)) {
+    fprintf(stderr, "browser: tile %llu refused focus (page)\n",
+            static_cast<unsigned long long>(tab));
+    return false;
+  }
+  // Nor an agent's tab the user doesn't hold, shown in a window or not: it never takes the user's
+  // focus, so it isn't selected, its Space isn't shown and its window isn't made key. A tab the
+  // user holds is theirs, and comes forward as any other.
+  if (IsAgentTab(contents)) {
+    fprintf(stderr, "browser: agent's tab %llu refused focus (page)\n",
+            static_cast<unsigned long long>(tab));
+    return false;
+  }
   // A tab the window shows already stays as it is: a notification's click brings its tab forward,
   // and the page's own window.focus() in its click handler then asks again (#685).
   if (Window* window = tab ? Holding(tab) : nullptr; window && window->selected_ != tab) {
     window->Select(tab);
   }
+  return true;
 }
 
 // static
@@ -1063,6 +1215,7 @@ void Window::AdjustNavigate(NavigateParams& params) {
               source_space && source_space->agent());
   }
   window->agent_opener_ = 0;
+  window->agents_source_ = 0;
   if (for_agent && (params.disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB ||
                     params.disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB ||
                     params.disposition == WindowOpenDisposition::NEW_POPUP ||
@@ -1073,13 +1226,14 @@ void Window::AdjustNavigate(NavigateParams& params) {
     // Windows, showing a window already on screen gives the window itself the user's keyboard.
     params.window_action = NavigateParams::WindowAction::kNoAction;
     window->agent_opener_ = source_id;
+    window->ForgetNextTabsOpenerSoon();
     // A pop-up content made doesn't pass MakeHeldBy, and Navigate's tab strip sizes it as it does
     // any tab added behind, so it takes the agent's size the task after (#3788).
     if (params.contents_to_insert) {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(
                          [](base::WeakPtr<content::WebContents> contents) {
-                           SizeForAgent(contents.get());
+                           Window::GiveAgentPageItsSize(contents.get());
                          },
                          params.contents_to_insert->GetWeakPtr()));
     }
@@ -1113,14 +1267,17 @@ void Window::AdjustNavigate(NavigateParams& params) {
   }
   // ⇧-click on a web link, which Chrome opens in a new window: the app may open it in a link
   // preview instead (the owner, 2026-11-02, #1370). Not a page's window.open(), which holds the
-  // page it made, or a form sent.
+  // page it made, or a form sent. Nor from a page in an agent's Space the user doesn't hold, whose
+  // link opens as any it opens does, in that Space.
   if (source && params.disposition == WindowOpenDisposition::NEW_WINDOW &&
       !params.started_from_context_menu && params.user_gesture && !params.contents_to_insert &&
-      !params.post_data && params.url.SchemeIsHTTPOrHTTPS() && Host().tab_link_to_preview) {
+      !params.post_data && params.url.SchemeIsHTTPOrHTTPS() && Host().tab_link_to_preview &&
+      !RefusesInAgentSpace(agent_space_rule::Ask::kLinkPreview, params.source_contents)) {
     const gfx::PointF click = source->last_click();
     // The app only answers here: it opens the preview after this call, outside the navigation.
     if (Host().tab_link_to_preview(Host().context, Tab::IdOf(params.source_contents),
                                    params.url.spec().c_str(), click.x(), click.y())) {
+      source->link_preview_ask().Keep(params.url.spec());
       params.disposition = WindowOpenDisposition::IGNORE_ACTION;
       return;
     }
@@ -1153,9 +1310,9 @@ void Window::AdjustNavigate(NavigateParams& params) {
     // Posted, as for the tabs Chrome opens.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&Window::ReportTabOpened, window->weak_factory_.GetWeakPtr(),
-                                  Tab::IdOf(contents), Tab::IdOf(params.source_contents),
-                                  /*foreground=*/false, /*split_with=*/0,
-                                  /*popup=*/std::nullopt, /*popup_placed=*/false));
+                                  Tab::IdOf(contents), source_id, /*foreground=*/false,
+                                  /*split_with=*/0, /*popup=*/std::nullopt,
+                                  /*popup_placed=*/false, MadeFor(Tab::IdOf(contents), source_id)));
     params.disposition = WindowOpenDisposition::IGNORE_ACTION;
   }
   // Chrome's downloads page, which it opens after the user stopped a quit to let downloads finish,
@@ -1177,11 +1334,28 @@ void Window::AdjustNavigate(NavigateParams& params) {
   // content made, the opener's Tab held as content made it (Tab::DidOpenRequestedURL).
   if (source_space && source_space->agent() && !params.contents_to_insert &&
       (params.disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB ||
-       params.disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB) &&
-      !params.url.is_empty() && !params.url.SchemeIs(url::kAboutScheme) &&
-      !params.url.SchemeIs(content::kChromeUIScheme)) {
-    MakeHeldBy(*Space::Holding(source_id), params);
+       params.disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB)) {
+    if (!params.url.is_empty() && !params.url.SchemeIs(url::kAboutScheme) &&
+        !params.url.SchemeIs(content::kChromeUIScheme)) {
+      MakeHeldBy(*Space::Holding(source_id), params);
+    } else {
+      // One with no page to start, which Navigate makes itself, is the agent's Space's as its tab
+      // strip takes it (MadeFor).
+      window->agents_source_ = source_id;
+      // Navigate may yet add no tab, and the next one added must not be taken for this page's.
+      window->ForgetNextTabsOpenerSoon();
+    }
   }
+}
+
+void Window::ForgetNextTabsOpenerSoon() {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&Window::ForgetNextTabsOpener, weak_factory_.GetWeakPtr()));
+}
+
+void Window::ForgetNextTabsOpener() {
+  agent_opener_ = 0;
+  agents_source_ = 0;
 }
 
 // static
@@ -1378,6 +1552,76 @@ void Window::MoveSplitToFavorites(bc_id tab, size_t index) {
 }
 
 // static
+bc_id Window::GiveFavorite(bc_id tab, bc_id space) {
+  Tab* giving = Tab::Get(tab);
+  Space* to = Space::FromId(space);
+  if (!giving || !to || !to->agent() || DeletingSpaces().contains(space) ||
+      Favorites::Panes(tab).size() != 1 || Favorites::ProfileOf(tab) != to->profile()) {
+    return 0;
+  }
+  const bc_id keeper = Favorites::StandIn(tab);
+  if (!keeper) {
+    return 0;
+  }
+  // Another tab first in each window that shows it, as when a favorite unloads: no window goes
+  // with a tab the user gives an agent.
+  for (Window* window : All()) {
+    if (window->selected_ == tab) {
+      const Space* shown = Space::FromId(window->space_);
+      if (const bc_id next = shown ? shown->NextAfterLeaving(tab, &Tab::Loaded) : 0) {
+        window->Pick(next);
+      } else {
+        window->ShowNothing();
+      }
+    }
+    std::erase_if(window->selected_in_space_,
+                  [tab](const auto& entry) { return entry.second == tab; });
+  }
+  // In a Space it's the agent's to work in, and its page closes it no longer.
+  giving->SetPageMayClose(false);
+  // In the agent's Space before it leaves the favorites, so the UI never hears of it in neither
+  // and forgets its title.
+  to->AddAt(tab, 0);
+  // Not reached: StandIn made |keeper| just now, in the profile of a favorite that isn't going,
+  // which is all Replace asks. If it were, the windows above would stay on the tab they went to
+  // and the page's own close stay off.
+  if (!Favorites::Replace(tab, keeper)) {
+    to->Remove(tab);
+    CloseTab(keeper, /*discard=*/true);
+    return 0;
+  }
+  PanesChanged();
+  giving->StateChanged();
+  return keeper;
+}
+
+// static
+bool Window::ReturnFavorite(bc_id tab, bc_id keeper) {
+  Tab* returning = Tab::Get(tab);
+  Space* in = Space::Holding(tab);
+  if (!returning || !in || !in->agent()) {
+    return false;
+  }
+  const bc_id next = in->NextAfterLeaving(tab, &Tab::Loaded);
+  // A favorite again before it leaves the agent's Space, as above.
+  if (!Favorites::Replace(keeper, tab)) {
+    return false;
+  }
+  in->Remove(tab);
+  // Out of an agent's Space, it's the user's, as in MoveToSpace.
+  EndTabSession(tab, BC_AGENT_SESSION_RELEASED);
+  handed::Left(tab);
+  FollowMove(tab, tab, in->id(), 0, next, /*follows=*/false);
+  tiles::End(tab);
+  // The tab that kept the tile is in no Space and no favorite now, and never had a page.
+  CloseTab(keeper, /*discard=*/true);
+  PanesChanged();
+  // Whether it's away from its URL.
+  returning->StateChanged();
+  return true;
+}
+
+// static
 void Window::Unfavorite(bc_id tab, bool pinned, bc_id folder, size_t index) {
   Window* window = Holding(tab);
   Space* shown = window ? Space::FromId(window->space_) : nullptr;
@@ -1509,6 +1753,43 @@ void Window::CloseTab(bc_id tab, bool discard) {
 // static
 void Window::ClosingKept(bc_id tab) {
   UserClosing().Stayed(tab);
+  // Its page kept it, so the user's close next is the user's.
+  TimerClosing().erase(tab);
+}
+
+// static
+const SavedTab* Window::ClosedHistory(bc_id tab, size_t* index) {
+  auto closed = std::ranges::find(ClosedTabs(), tab, &ClosedTab::id);
+  if (closed == ClosedTabs().end()) {
+    return nullptr;
+  }
+  *index = closed->index;
+  return &closed->saved;
+}
+
+// static
+void Window::LoadClosedHistory(const ArchivedTab& row, size_t index, SavedTab saved) {
+  ClosedTabs().push_back({.id = row.tab,
+                          .space_node = row.space,
+                          .index = index,
+                          .saved = std::move(saved),
+                          .little = row.little,
+                          .profile = row.profile});
+}
+
+// static
+void Window::CloseForArchive(bc_id tab) {
+  TimerClosing().insert(tab);
+  CloseTab(tab);
+}
+
+void Window::CloseUnused() {
+  if (const Space* own = Space::FromId(space_)) {
+    for (bc_id tab : own->today()) {
+      TimerClosing().insert(tab);
+    }
+  }
+  Close();
 }
 
 void Window::KeepWayBack(const Space& left) const {
@@ -1575,14 +1856,51 @@ bc_id Window::TakeTab(bc_id tab) {
 }
 
 // static
-void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent) {
+void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   Space* from = Space::Holding(tab);
   Space* to = Space::FromId(space);
-  // No tab moves into an agent's Space, which would put it in the agent's reach, unless the user
-  // gives it, and Chrome never moves a page between incognito and regular windows. A tab leaves a
-  // Little ilo window's Space for the user's, as ⌘O moves it, and none goes into one.
-  if (!from || !to || from == to || to->agent().has_value() != to_agent ||
-      from->off_the_record() || to->own() || DeletingSpaces().contains(space)) {
+  if (!from || !to || from == to || DeletingSpaces().contains(space)) {
+    return;
+  }
+  // A page of an agent's in a private session leaves it only as the user keeps it, for a private
+  // window of its profile while the session runs (#4465).
+  const bool keeps_private = from->private_session();
+  // And a page of a private window's goes into one only as the user gives one they kept back. Not
+  // a give: the page was the agent's, in the session it has never left.
+  bool from_runs = false;
+  for (const Window* window : All()) {
+    if (window->space_ == from->id()) {
+      from_runs = window->off_the_record_ && !window->closing_;
+    }
+  }
+  const bool gives_back_private =
+      !to_agent &&
+      agent_space_rule::MovesIntoPrivate(
+          {.from_private_window = from->own() && from->off_the_record() && !from->private_session(),
+           .to_private_agents = to->agent().has_value() && to->private_session(),
+           .same_profile = from->profile() == to->profile(),
+           .session_runs = from_runs});
+  if (keeps_private) {
+    bool session_runs = false;
+    for (const Window* window : All()) {
+      if (window->space_ == space) {
+        session_runs = !window->closing_ && !DeletingSpaces().contains(from->id());
+      }
+    }
+    if (to_agent ||
+        !agent_space_rule::MovesOutOfPrivate(
+            {.to_agents = to->agent().has_value(),
+             .to_private_window = to->own() && to->off_the_record() && !to->private_session(),
+             .same_profile = to->profile() == from->profile(),
+             .session_runs = session_runs})) {
+      return;
+    }
+  } else if (!gives_back_private &&
+             (to->agent().has_value() != to_agent || from->off_the_record() || to->own() ||
+              to->private_session())) {
+    // No tab moves into an agent's Space, which would put it in the agent's reach, unless the user
+    // gives it, and Chrome never moves a page between incognito and regular windows. A tab leaves
+    // a Little ilo window's Space for the user's, as ⌘O moves it, and none goes into one.
     return;
   }
   // A page can't take its cookies and logins to another profile, so it opens there again.
@@ -1590,7 +1908,10 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent) {
   if (!moved) {
     return;
   }
-  const bool pinned = from->IsPinned(tab);
+  // A pinned tab the user gives an agent goes as a tab alone: its pin stays the user's, kept with
+  // where it left (handed.h), and the agent's Space has it as any tab the agent works in. A
+  // window's own Space has no pinned tabs, so one kept for a private window goes as a Today tab.
+  const bool pinned = from->IsPinned(tab) && !to_agent && !to->own();
   const GURL url = from->PinnedUrl(tab);
   const bc_id next = from->NextAfterLeaving(tab, &Tab::Loaded);
   // In a Space it's the user's or the agent's, and its page closes it no longer.
@@ -1600,8 +1921,10 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent) {
     }
   }
   // A Today tab keeps its node's id, so sync moves it on the account's other devices rather than
-  // closing it into their archives and opening it again there.
-  const Space::Node* node = pinned ? nullptr : from->NodeOf(tab);
+  // closing it into their archives and opening it again there. So does a pinned tab given to an
+  // agent, whose node is the user's still (handed.h). Nothing of a private session's goes to sync.
+  const Space::Node* node =
+      pinned || keeps_private || gives_back_private ? nullptr : from->NodeOf(tab);
   const base::Uuid kept = node ? node->id : base::Uuid();
   // In its new Space before it leaves the old, so the UI never hears of it in neither and forgets
   // its title.
@@ -1615,12 +1938,21 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent) {
   // the agent started in it, which would land in the user's page.
   if (from->agent()) {
     EndTabSession(tab, BC_AGENT_SESSION_RELEASED);
+    // And one the user had handed the agent is handed no longer.
+    handed::Left(tab);
   }
   if (kept.is_valid()) {
     // Its place was among the old Space's tabs, so it gets one at the top of the new one's.
     to->RestoreNodes(to->node(), {{moved, Space::Node{kept, syncer::UniquePosition()}}});
   }
-  FollowMove(tab, moved, from->id(), space, next);
+  // No window goes with a tab the user gives an agent: the agent's Space isn't theirs to be taken
+  // to by a give.
+  FollowMove(tab, moved, from->id(), space, next, follows && !to_agent && !gives_back_private);
+  // A tile is an agent's tab's alone (TileRule), so a page still in one, live or parked, leaves it
+  // with the agent's Space. Nothing if a window took it as it followed the tab.
+  if (from->agent()) {
+    tiles::End(tab);
+  }
   // Out of its Space, it isn't kept for ReopenClosedTab or archived.
   if (moved != tab) {
     CloseTab(tab);
@@ -1636,7 +1968,7 @@ void Window::MoveFolderToSpace(bc_id folder, bc_id space) {
   if (!from || !to || from == to || to->agent() || to->own() || DeletingSpaces().contains(space)) {
     return;
   }
-  std::vector<bc_id> tabs;
+  std::vector<bc_id> tabs = from->TodayFolderTabs(folder);
   for (bc_id row : from->pinned_rows()) {
     if (!from->IsFolder(row) && from->Within(row, folder)) {
       tabs.push_back(row);
@@ -1670,14 +2002,15 @@ void Window::MoveFolderToSpace(bc_id folder, bc_id space) {
 }
 
 // static
-void Window::FollowMove(bc_id tab, bc_id moved, bc_id from, bc_id space, bc_id next) {
+void Window::FollowMove(bc_id tab, bc_id moved, bc_id from, bc_id space, bc_id next, bool follows) {
   for (auto& [id, window] : Windows()) {
     if (window->selected_ == tab && window->let_go_) {
       // Its page went to another window, which takes it along.
       window->Pick(next);
-    } else if (window->selected_ == tab && window->own_space_) {
+    } else if (window->selected_ == tab && (window->own_space_ || !follows)) {
       // Only its own window shows a window's own Space, so the page waits for the window the app
-      // shows it in next (bc_window_select), as ⌘O does.
+      // shows it in next (bc_window_select), as ⌘O does. And a window that doesn't follow the tab
+      // shows what closing it would show next.
       window->selected_ = next;
       if (next) {
         window->Pick(next);
@@ -1696,6 +2029,38 @@ void Window::FollowMove(bc_id tab, bc_id moved, bc_id from, bc_id space, bc_id n
 }
 
 // static
+void Window::GiveBack(bc_id tab) {
+  Space* in = Space::Holding(tab);
+  if (!handed::Of(tab) || !in || !in->agent() || handed::Return(tab)) {
+    return;
+  }
+  std::vector<Space*> users = Space::All();
+  std::erase_if(users, [](Space* each) {
+    return each->agent() || each->own() || DeletingSpaces().contains(each->id());
+  });
+  // In its own profile first, where the page goes as it is.
+  auto other = std::ranges::find(users, in->profile(), &Space::profile);
+  if (other == users.end()) {
+    other = users.begin();
+  }
+  if (other == users.end()) {
+    return;
+  }
+  // The user's was a Today tab, whatever the agent made of it.
+  if (in->IsPinned(tab)) {
+    in->Unpin(tab);
+  }
+  // Into another profile it goes as a new tab without its page (CopyToProfile), and no window
+  // goes with it: the address is one the thread chose, and loads with that profile's logins only
+  // once the user shows the tab themselves.
+  MoveToSpace(tab, (*other)->id(), /*to_agent=*/false,
+              /*follows=*/(*other)->profile() == in->profile());
+  if (Space::Holding(tab) == *other) {
+    handed::UsersAgain(tab);
+  }
+}
+
+// static
 bool Window::DeleteSpace(bc_id space) {
   std::vector<Space*> staying = Space::All();
   std::erase_if(staying, [](Space* each) { return DeletingSpaces().contains(each->id()); });
@@ -1704,18 +2069,34 @@ bool Window::DeleteSpace(bc_id space) {
     return false;
   }
   Space* neighbour = it != staying.begin() ? *(it - 1) : *(it + 1);
-  // Before the windows leave it, so it keeps the tab the one active last showed there.
-  DeletedSpace& deleted = DeletedSpaces().emplace_back();
-  deleted.id = space;
-  const std::vector<Space*> all = Space::All();
-  deleted.at = static_cast<size_t>(std::ranges::find(all, space, &Space::id) - all.begin());
-  // With no window left, as at quit once the last has closed, it shows nothing (#1687).
-  const std::vector<Window*> windows = All();
-  deleted.shown = windows.empty() ? 0 : windows.front()->SelectedIn(space);
-  deleted.saved = SaveSpace(**it, deleted.shown, &deleted.today);
-  if (DeletedSpaces().size() > kMaxClosedTabs) {
-    // |deleted| is the last, which stays.
-    DeletedSpaces().erase(DeletedSpaces().begin());
+  // A tab the user handed the agent whose Space this is is the user's, and never closes with the
+  // Space: it goes back where it left, or to the first Space of the user's if that one is gone.
+  if ((*it)->agent()) {
+    std::vector<bc_id> users;
+    for (const auto& [tab, mark] : handed::All()) {
+      if (Space::Holding(tab) == *it) {
+        users.push_back(tab);
+      }
+    }
+    for (bc_id tab : users) {
+      GiveBack(tab);
+    }
+  }
+  // Before the windows leave it, so it keeps the tab the one active last showed there. A private
+  // session's keeps nothing, and isn't one to bring back.
+  if (!(*it)->private_session()) {
+    DeletedSpace& deleted = DeletedSpaces().emplace_back();
+    deleted.id = space;
+    const std::vector<Space*> all = Space::All();
+    deleted.at = static_cast<size_t>(std::ranges::find(all, space, &Space::id) - all.begin());
+    // With no window left, as at quit once the last has closed, it shows nothing (#1687).
+    const std::vector<Window*> windows = All();
+    deleted.shown = windows.empty() ? 0 : windows.front()->SelectedIn(space);
+    deleted.saved = SaveSpace(**it, deleted.shown, &deleted.today);
+    if (DeletedSpaces().size() > kMaxDeletedSpaces) {
+      // |deleted| is the last, which stays.
+      DeletedSpaces().erase(DeletedSpaces().begin());
+    }
   }
   for (auto& [id, window] : Windows()) {
     if (window->space_ == space) {
@@ -1883,6 +2264,16 @@ bc_id Window::RemoveHistory(Profile* profile, const GURL& url, base::Time begin,
   return suggestions_->RemoveVisits(url, begin, end);
 }
 
+bc_id Window::ClearHistory(Profile* profile, base::Time begin, base::Time end) {
+  if (closing_ || !profile) {
+    return 0;
+  }
+  if (!suggestions_ || suggestions_->profile() != profile) {
+    suggestions_ = std::make_unique<Suggestions>(id_, profile);
+  }
+  return suggestions_->ClearVisits(begin, end);
+}
+
 content::WebContents* Window::OpenTab(Profile* profile,
                                       const GURL& url,
                                       bool when_shown,
@@ -1903,7 +2294,11 @@ content::WebContents* Window::OpenTab(Profile* profile,
   return params.navigated_or_inserted_contents;
 }
 
-content::WebContents* Window::OpenHeld(Space& space, Profile* profile, const GURL& url) {
+content::WebContents* Window::OpenHeld(Space& space,
+                                       Profile* profile,
+                                       const GURL& url,
+                                       int64_t* load) {
+  *load = 0;
   BrowserWindowInterface* browser = BrowserFor(profile);
   if (!browser) {
     return nullptr;
@@ -1913,10 +2308,17 @@ content::WebContents* Window::OpenHeld(Space& space, Profile* profile, const GUR
   MakeHeldBy(space, params);
   // The app hears only of the tabs it didn't open.
   base::AutoReset<bool> opening(&opening_tab_, true);
+  // The start below makes the load, once the page has its size; where another window watches the
+  // strip, it may have started the page as Navigate inserted the tab, and the start below finds it
+  // started: the load is read from whichever start made it, and from none before this open or after
+  // it.
+  secure_connections_rule::Ask(g_started);
   Navigate(&params);
-  SizeForAgent(params.navigated_or_inserted_contents);
-  HeldLoad::Start(params.navigated_or_inserted_contents);
-  return params.navigated_or_inserted_contents;
+  content::WebContents* made = params.navigated_or_inserted_contents;
+  GiveAgentPageItsSize(made);
+  HeldLoad::Start(made);
+  *load = secure_connections_rule::TakeFor(g_started, made ? Tab::IdOf(made) : 0);
+  return made;
 }
 
 content::WebContents* Window::OpenFromPinned(bc_id pinned, const GURL& url, bool typed_http) {
@@ -1926,8 +2328,11 @@ content::WebContents* Window::OpenFromPinned(bc_id pinned, const GURL& url, bool
       from && from->profile() ? OpenTab(from->profile(), url, /*when_shown=*/false, typed_http)
                               : nullptr;
   if (contents) {
-    ReportTabOpened(Tab::IdOf(contents), pinned, /*foreground=*/true, /*split_with=*/0,
-                    /*popup=*/std::nullopt, /*popup_placed=*/false);
+    const bc_id tab = Tab::IdOf(contents);
+    ReportTabOpened(tab, pinned, /*foreground=*/true, /*split_with=*/0, /*popup=*/std::nullopt,
+                    /*popup_placed=*/false, MadeFor(tab, pinned));
+    // Closed, if it had nowhere to be listed.
+    contents = Tab::FromId(tab);
   }
   return contents;
 }
@@ -1973,9 +2378,13 @@ content::WebContents* Window::OpenPreview(content::WebContents& opener,
   // Inserting a background tab sized it to the active tab's page.
   preview->Resize(gfx::Rect(size));
   NavigateParams load(browser, url, ui::PAGE_TRANSITION_LINK);
-  // What the page would have sent with the link, by the policy Chrome's pages default to.
-  load.referrer = content::Referrer(
-      opener.GetLastCommittedURL(), network::mojom::ReferrerPolicy::kStrictOriginWhenCrossOrigin);
+  // What the page would have sent with its link, by the policy Chrome's pages default to. A
+  // preview the user opens from elsewhere, as the Library's, is no page's link and sends none.
+  Tab* asker = Tab::FromWebContents(&opener);
+  if (asker && asker->link_preview_ask().Take(url.spec())) {
+    load.referrer = content::Referrer(opener.GetLastCommittedURL(),
+                                      network::mojom::ReferrerPolicy::kStrictOriginWhenCrossOrigin);
+  }
   preview->GetController().LoadURLWithParams(LoadURLParamsFromNavigateParams(preview, &load));
   return preview;
 }
@@ -2010,6 +2419,10 @@ void Window::Show(content::WebContents* contents, const gfx::Rect& frame) {
     if (!std::ranges::contains(panes, pane)) {
       Seen(pane);
     }
+  }
+  // The window takes a tile's page, with its input, from the tile.
+  for (bc_id pane : panes) {
+    tiles::TakenByWindow(pane);
   }
   panes_ = std::move(panes);
   const bool newly_shown = shown_.get() != contents;
@@ -2184,8 +2597,11 @@ void Window::LayOutPage() {
 
 void Window::ShowSpace(bc_id space, bool page) {
   const Space* in = Space::FromId(space);
-  // A window with a Space of its own shows it alone, and no other window shows it.
-  if (!in || space == space_ || in->own() != own_space_ || (own_space_ && space_)) {
+  // A window with a Space of its own shows it alone, and no other window shows it. None shows an
+  // agent's in a private session, whose pages only a private window's Browser may hold: tiles show
+  // them (bc_tab_show_tile).
+  if (!in || space == space_ || in->own() != own_space_ || (own_space_ && space_) ||
+      in->private_session()) {
     return;
   }
   const bc_id tab = page ? TabToShowIn(space) : 0;
@@ -2511,6 +2927,9 @@ bc_id Window::Clear() {
     return 0;
   }
   std::vector<Cleared> frame;
+  std::vector<SavedFolder> folders;
+  // Each today's folder the Clear closes tabs of, to where it is among them.
+  std::map<bc_id, int> folder_at;
   const std::vector<bc_id>& today = space->today();
   // While the window shows every Today tab, there's nothing else to clear, so they go too (Arc).
   const bool last = std::ranges::all_of(
@@ -2519,7 +2938,19 @@ bc_id Window::Clear() {
     if (last || !Showing(today[index])) {
       const bool split = index > 0 && std::ranges::contains(space->Panes(today[index]),
                                                             today[index - 1]);
-      frame.push_back({today[index], index, split, today[index] == selected_});
+      int folder = -1;
+      if (const bc_id in = space->FolderOf(today[index]); space->IsTodayFolder(in)) {
+        auto [at, added] = folder_at.try_emplace(in, static_cast<int>(folders.size()));
+        if (added) {
+          const Space::Node* node = space->NodeOf(in);
+          folders.push_back({.name = space->FolderName(in),
+                             .icon = space->FolderIcon(in),
+                             .open = space->IsOpen(in),
+                             .node = node ? *node : Space::Node()});
+        }
+        folder = at->second;
+      }
+      frame.push_back({today[index], index, split, today[index] == selected_, folder});
     }
   }
   // Bottom up, so ReopenClosedTab brings back the top one first, at its place.
@@ -2530,7 +2961,7 @@ bc_id Window::Clear() {
     return 0;
   }
   const bc_id id = NewId();
-  cleared_.push_back({id, std::move(frame)});
+  cleared_.push_back({id, std::move(frame), std::move(folders)});
   if (cleared_.size() > kMaxClears) {
     cleared_.erase(cleared_.begin());
   }
@@ -2543,7 +2974,11 @@ size_t Window::UndoClear(bc_id clear) {
     return 0;
   }
   std::vector<Cleared> frame = std::move(it->tabs);
+  const std::vector<SavedFolder> folders = std::move(it->folders);
   cleared_.erase(it);
+  // The tabs back in each today's folder, and the Space they're back in.
+  std::vector<std::vector<bc_id>> in_folder(folders.size());
+  Space* folders_space = nullptr;
   size_t reopened = 0;
   bc_id above = 0;
   bc_id shown = 0;
@@ -2562,8 +2997,20 @@ size_t Window::UndoClear(bc_id clear) {
       if (cleared.selected) {
         shown = id;
       }
+      if (cleared.folder >= 0 && cleared.folder < static_cast<int>(folders.size())) {
+        in_folder[cleared.folder].push_back(id);
+        folders_space = Space::Holding(id);
+      }
     }
     above = id;
+  }
+  // Each folder around those of its tabs that came back, if two did, as it was.
+  for (size_t j = 0; folders_space && j < folders.size(); ++j) {
+    if (bc_id folder = folders_space->AddTodayFolder(folders[j].name, in_folder[j])) {
+      folders_space->SetOpen(folder, folders[j].open);
+      folders_space->SetFolderIcon(folder, folders[j].icon);
+      folders_space->RestoreNodes(Space::Node(), {{folder, folders[j].node}});
+    }
   }
   // A Clear that closed the tab shown shows it again, with its split.
   if (shown) {
@@ -2621,16 +3068,107 @@ bc_id Window::UndoDeleteSpace(bc_id id) {
   return space.id;
 }
 
+std::optional<closed_rule::Closed> Window::NextClosed() const {
+  // What the user closed in the profile of the Space shown, newest first: the archive's tabs, so it
+  // outlasts a relaunch, and the windows that closed while another stayed (#4408).
+  const Space* shown = Space::FromId(space_);
+  if (!shown) {
+    return std::nullopt;
+  }
+  std::vector<closed_rule::Closed> tabs;
+  for (const ArchivedTab& row : Archived()) {
+    tabs.push_back(
+        {.id = row.id, .at = row.archived, .profile = row.profile, .by_user = row.reopens});
+  }
+  // Windows only for an app that opens them, or one would stand in front of the tabs.
+  std::vector<closed_rule::Closed> windows;
+  if (Host().window_reopen) {
+    for (const ClosedWindow& window : ClosedWindows()) {
+      windows.push_back({.id = window.id,
+                         .window = true,
+                         .at = window.closed,
+                         .profile = window.profile,
+                         .by_user = true});
+    }
+  }
+  const std::vector<closed_rule::Closed> list = closed_rule::Merged(tabs, windows);
+  const std::optional<size_t> next = closed_rule::Next(list, shown->profile());
+  if (!next) {
+    return std::nullopt;
+  }
+  return list[*next];
+}
+
+bc_closed_next Window::ClosedNext() const {
+  // As ReopenClosedTab decides, so the words say what ⇧⌘T will do.
+  if (off_the_record_) {
+    auto own = PrivateClosed().find(space_);
+    return own == PrivateClosed().end() || own->second.empty() ? BC_CLOSED_NEXT_NONE
+                                                               : BC_CLOSED_NEXT_TAB;
+  }
+  const std::optional<closed_rule::Closed> next = NextClosed();
+  if (!next) {
+    return BC_CLOSED_NEXT_NONE;
+  }
+  if (next->window) {
+    return own_space_ ? BC_CLOSED_NEXT_NONE : BC_CLOSED_NEXT_WINDOW;
+  }
+  const ArchivedTab& row = *std::ranges::find(Archived(), next->id, &ArchivedTab::id);
+  const bool held = row.tab && std::ranges::contains(ClosedTabs(), row.tab, &ClosedTab::id);
+  if (row.little && held && UserSettings().little_windows) {
+    return BC_CLOSED_NEXT_TAB;
+  }
+  return own_space_ ? BC_CLOSED_NEXT_NONE : BC_CLOSED_NEXT_TAB;
+}
+
 bc_id Window::ReopenClosedTab() {
-  // A private window keeps none of its own and reopens none of the others'.
-  if (ClosedTabs().empty() || off_the_record_) {
+  // A private window brings back only its own, which it keeps while it's open.
+  if (off_the_record_) {
+    auto own = PrivateClosed().find(space_);
+    if (own == PrivateClosed().end() || own->second.empty()) {
+      return 0;
+    }
+    const ClosedTab closed = std::move(own->second.back());
+    own->second.pop_back();
+    const bc_id tab = Reopen(space_, closed.index, closed.saved);
+    if (tab) {
+      Select(tab);
+    }
+    return tab;
+  }
+  const std::optional<closed_rule::Closed> next = NextClosed();
+  if (!next) {
     return 0;
   }
-  const ClosedTab& last = ClosedTabs().back();
+  // A window comes back as a new one, which the app opens (bc_window_open_closed). Posted, as a
+  // Little ilo window's below.
+  if (next->window) {
+    if (own_space_) {
+      return 0;
+    }
+    const ClosedWindow& window = *std::ranges::find(ClosedWindows(), next->id, &ClosedWindow::id);
+    const bc_rect frame{static_cast<double>(window.bounds.x()),
+                        static_cast<double>(window.bounds.y()),
+                        static_cast<double>(window.bounds.width()),
+                        static_cast<double>(window.bounds.height())};
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](base::WeakPtr<Window> from, bc_id closed, bc_rect frame, bool maximized) {
+                         if (from && Host().window_reopen) {
+                           Host().window_reopen(Host().context, from->id(), closed, frame,
+                                                maximized);
+                         }
+                       },
+                       weak_factory_.GetWeakPtr(), window.id, frame, window.maximized));
+    return 0;
+  }
+  // A copy: reopening it changes the archive.
+  const ArchivedTab row = *std::ranges::find(Archived(), next->id, &ArchivedTab::id);
+  const bool held = row.tab && std::ranges::contains(ClosedTabs(), row.tab, &ClosedTab::id);
   // A Little ilo window's comes back in a new one, which the app opens, as Arc's ⇧⌘T reopens it in
   // Little Arc. Posted, so the app hears of it once its own call has returned. With Little ilo off
   // it comes back as a Today tab, as a regular window's does.
-  if (last.little && UserSettings().little_windows) {
+  if (row.little && held && UserSettings().little_windows) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(
                        [](base::WeakPtr<Window> window, bc_id closed, bc_id profile) {
@@ -2639,14 +3177,21 @@ bc_id Window::ReopenClosedTab() {
                                                        profile);
                          }
                        },
-                       weak_factory_.GetWeakPtr(), last.id, ProfileId(last.profile)));
+                       weak_factory_.GetWeakPtr(), row.tab, ProfileId(row.profile)));
     return 0;
   }
   // The rest are the regular windows', which a window of its own never shows.
   if (own_space_) {
     return 0;
   }
-  return ReopenClosed(last.id, /*show=*/true);
+  // With its history at its place while the core holds it, else, as after a relaunch, at its page
+  // at the top of its Space. A Little ilo window's with Little ilo off comes back so too.
+  if (held) {
+    if (const bc_id tab = ReopenClosed(row.tab, /*show=*/true)) {
+      return tab;
+    }
+  }
+  return RestoreArchived(row.id);
 }
 
 bc_id Window::ReopenClosed(bc_id id, bool show) {
@@ -2664,8 +3209,11 @@ bc_id Window::ReopenClosed(bc_id id, bool show) {
   }
   const ClosedTab closed = std::move(*taken);
   // In this Little ilo window's Space, not the one it closed in, which may still be open.
+  // After a relaunch its Space has a new id, which its node finds.
+  const Space* by_node = closed.space ? nullptr : Space::WithNode(closed.space_node);
   const bc_id tab = own_space_ ? Reopen(space_, 0, closed.saved)
-                               : Reopen(closed.space, closed.index, closed.saved);
+                               : Reopen(by_node ? by_node->id() : closed.space, closed.index,
+                                        closed.saved);
   if (!tab) {
     return 0;
   }
@@ -2887,6 +3435,11 @@ bc_id Window::RestoreArchived(bc_id id) {
 }
 
 bc_id Window::Duplicate(bc_id tab) {
+  // A copy of a tab the user handed an agent, or gave back to a private thread, would be the
+  // agent's own, with the history that stays the user's in it (handed_history.h).
+  if (handed::HistoryBound(tab)) {
+    return 0;
+  }
   const Tab* from = Tab::Get(tab);
   Space* space = Favorites::Has(tab) ? Space::FromId(space_) : Space::Holding(tab);
   if (!from || !from->profile() || !space || DirOf(from->profile()) != space->profile() ||
@@ -2914,6 +3467,10 @@ bc_id Window::Duplicate(bc_id tab) {
 }
 
 bc_id Window::OpenHistory(bc_id tab, int offset) {
+  // As Duplicate: the new tab would have all of a bound tab's history.
+  if (handed::HistoryBound(tab)) {
+    return 0;
+  }
   const Tab* from = Tab::Get(tab);
   Space* space = Favorites::Has(tab) ? Space::FromId(space_) : Space::Holding(tab);
   if (!from || !from->profile() || !space || DirOf(from->profile()) != space->profile() ||
@@ -3039,6 +3596,36 @@ void Window::Close() {
   if (to && own_space_ && !off_the_record_ && !browser_shutdown::IsTryingToQuit()) {
     HandOver(*to, /*others_only=*/true);
   }
+  // A private window's Browser holds the pages of an agent's Space in its session too, which go on
+  // in another private window of the profile while one is open, and close with the last.
+  if (off_the_record_ && !browser_shutdown::IsTryingToQuit()) {
+    const Space* shown = Space::FromId(space_);
+    for (Window* window : All()) {
+      const Space* its = Space::FromId(window->space_);
+      if (window != this && !window->closing_ && window->off_the_record_ && shown && its &&
+          its->profile() == shown->profile()) {
+        HandOver(*window, /*others_only=*/true);
+        break;
+      }
+    }
+  }
+  // The user's close of a regular window while another stays, which ⇧⌘T opens again (#4408). Its
+  // tabs stay in their Spaces, so what comes back is the window, its Space and its tab. The last
+  // regular window is the session's instead.
+  if (const Space* shown = hand_over ? Space::FromId(space_) : nullptr) {
+    const Space::Node* tab = shown->NodeOf(selected_);
+    views::Widget* widget = widget_.get();
+    KeepClosedWindow({.closed = base::Time::Now(),
+                      .bounds = RestoredFrame(),
+#if !BUILDFLAG(IS_MAC)
+                      .maximized = widget && widget->IsMaximized() && !widget->IsFullscreen(),
+#endif
+                      .fullscreen = widget && widget->IsFullscreen() && !FullScreenForPage(),
+                      .sidebar_width = sidebar_width_,
+                      .space = shown->node().id,
+                      .tab = tab ? tab->id : base::Uuid(),
+                      .profile = shown->profile()});
+  }
   if (hand_over) {
     for (bc_id pane : panes_) {
       HoldWhileMoving(Tab::FromId(pane));
@@ -3157,6 +3744,14 @@ void Window::Destroy() {
       }
     }
   }
+  // An agent's page made with no window open takes the last one's size.
+  if (!own_space_ && !AgentPageSize().IsEmpty()) {
+    g_last_agent_page_size = AgentPageSize();
+  }
+  // A private window's closed tabs go with it.
+  if (off_the_record_) {
+    PrivateClosed().erase(space_);
+  }
   // Out of the list first, so the app can't reach the window from its callback.
   std::erase(Order(), id_);
   auto it = Windows().find(id_);
@@ -3220,6 +3815,9 @@ bool Window::ShouldConstrainDialogBoundsByHost() {
 
 void Window::AddObserver(web_modal::ModalDialogHostObserver* observer) {
   dialog_observers_.AddObserver(observer);
+  // Before Chrome shows a tab's dialog, as it's made or its page becomes visible: a tile's is held
+  // off the screen.
+  tiles::DialogComing();
   // A tab's dialog places itself through this as it's made, so its keys are asked about from its
   // first, and again once it shows: the Mac lists a child window only once it's on screen.
   dialog_keys::Watch(widget_.get());
@@ -3262,11 +3860,18 @@ void Window::OnTabStripModelChanged(TabStripModel* tab_strip_model,
     return;
   }
   // Each tab has Chrome's tab helpers now: a tab made before them observes theirs, and a tab
-  // MakeHeldBy made is its Space's and starts its page, one this window opens itself too.
+  // MakeHeldBy made is its Space's and starts its page. One this window opens itself starts once
+  // Navigate has returned and the page has its size (OpenHeld): the tab strip sizes a tab added
+  // behind only after telling its observers, and a page started here is made at the user's page's
+  // size and laid out again at the agent's (#4355).
   for (const TabStripModelChange::ContentsWithIndex& inserted : change.GetInsert()->contents) {
     Tab::HelpersArrived(inserted.contents);
-    HeldLoad::Start(inserted.contents);
+    if (!opening_tab_) {
+      HeldLoad::Start(inserted.contents);
+    }
   }
+  // Whichever tab comes next, so it never marks a later one.
+  const bc_id agents_source = std::exchange(agents_source_, 0);
   if (opening_tab_) {
     return;
   }
@@ -3288,13 +3893,17 @@ void Window::OnTabStripModelChanged(TabStripModel* tab_strip_model,
     if (!opened_by && opener) {
       opened_by = Tab::IdOf(opener->GetContents());
     }
+    // The tab strip names the tab it had active as the opener of a tab opened from a link, which
+    // says where one of the user's is listed and never makes one an agent's: only the page that
+    // opened it does, here, before any page of its own starts.
+    const bc_id tab = Tab::IdOf(inserted.contents);
+    const bc_id made_for = MadeFor(tab, agents_source);
     // Posted: the app shows the tab, and a tab strip can't change while it reports a change.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
-        base::BindOnce(&Window::ReportTabOpened, weak_factory_.GetWeakPtr(),
-                       Tab::IdOf(inserted.contents), opened_by,
+        base::BindOnce(&Window::ReportTabOpened, weak_factory_.GetWeakPtr(), tab, opened_by,
                        !agent_opener && tab_strip_model->active_index() == inserted.index,
-                       split_with, popup, popup_placed));
+                       split_with, popup, popup_placed, made_for));
   }
 }
 
@@ -3332,6 +3941,8 @@ void Window::OnWidgetActivationChanged(views::Widget* widget, bool active) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&Window::CheckLeft, weak_factory_.GetWeakPtr()));
   }
+  // An agent's page in a field holds the agent's next act only while its window is key.
+  Tab::InFieldsMayChange();
   ReportActiveBrowser();
 }
 
@@ -3608,7 +4219,13 @@ void Window::FocusPage() {
     devtools->SetInitialFocus();
     return;
   }
-  if (std::exchange(page_had_keyboard_, false) || platform::KeyboardForPage(widget_.get())) {
+  const bool had = std::exchange(page_had_keyboard_, false);
+  // Never an agent's tab the user doesn't hold, whose page never takes the user's keyboard (#3164),
+  // as its window becomes key too.
+  if (IsAgentTab(shown_.get())) {
+    return;
+  }
+  if (had || platform::KeyboardForPage(widget_.get())) {
     Tab::FocusPage(shown_.get());
   }
 }
@@ -3646,12 +4263,48 @@ Space* Window::SpaceOf(content::WebContents* contents) {
   const int index = tab_strip_model->GetIndexOfWebContents(contents);
   tabs::TabInterface* opener =
       index == TabStripModel::kNoTab ? nullptr : tab_strip_model->GetOpenerOfTabAt(index);
-  return window->SpaceForOpened(opener ? Tab::IdOf(opener->GetContents()) : 0);
+  return window->SpaceForOpened(contents, opener ? Tab::IdOf(opener->GetContents()) : 0,
+                                /*made_for=*/0);
 }
 
-Space* Window::SpaceForOpened(bc_id opener) const {
-  Space* space = opener ? Space::Holding(opener) : nullptr;
-  return space ? space : Space::FromId(space_);
+Space* Window::SpaceForOpened(content::WebContents* contents, bc_id opener, bc_id made_for) const {
+  using agent_space_rule::Listed;
+  Space* openers = opener ? Space::Holding(opener) : nullptr;
+  Space* shown = Space::FromId(space_);
+  // A private page's Space is its window's own, which the window shows.
+  Space* first = nullptr;
+  if (!contents->GetBrowserContext()->IsOffTheRecord()) {
+    const std::string dir = DirOf(contents);
+    for (Space* space : Space::All()) {
+      if (agent_space_rule::TakesATabWithNowhereElse({
+              .agents = space->agent().has_value(),
+              .a_windows_own = space->own(),
+              .of_the_tabs_profile = space->profile() == dir,
+          })) {
+        first = space;
+        break;
+      }
+    }
+  }
+  switch (agent_space_rule::ListedIn({
+      .made_for_a_space = made_for != 0,
+      .its_space_is_there = Space::FromId(made_for) != nullptr,
+      .opener_in_users_space = openers && !openers->agent(),
+      .window_shows_users_space = shown && !shown->agent(),
+      .profile_has_users_space = first != nullptr,
+  })) {
+    case Listed::kInTheSpaceItWasMadeFor:
+      return Space::FromId(made_for);
+    case Listed::kInItsOpenersSpace:
+      return openers;
+    case Listed::kInTheSpaceShown:
+      return shown;
+    case Listed::kInTheUsersFirstSpace:
+      return first;
+    case Listed::kClosed:
+      return nullptr;
+  }
+  return nullptr;
 }
 
 void Window::ReportTabOpened(bc_id tab,
@@ -3659,7 +4312,8 @@ void Window::ReportTabOpened(bc_id tab,
                              bool foreground,
                              bc_id split_with,
                              std::optional<bc_rect> popup,
-                             bool popup_placed) {
+                             bool popup_placed,
+                             bc_id made_for) {
   // A popup can close itself at once.
   content::WebContents* contents = Tab::FromId(tab);
   if (!contents) {
@@ -3668,7 +4322,7 @@ void Window::ReportTabOpened(bc_id tab,
   // A page's pop-up waits for the ad blocker's pop-up filters, which may close it (#2806).
   if (HoldPopupReport(contents, base::BindOnce(&Window::ReportTabOpened, weak_factory_.GetWeakPtr(),
                                                tab, opener, foreground, split_with, popup,
-                                               popup_placed))) {
+                                               popup_placed, made_for))) {
     return;
   }
   // How long after the press in its page a tab a page opened is listed, which the pop-up hold adds
@@ -3683,18 +4337,23 @@ void Window::ReportTabOpened(bc_id tab,
               static_cast<unsigned long long>(opener));
     }
   }
-  if (Space* space = SpaceForOpened(opener)) {
-    space->Add(tab, opener, foreground);
-    // Beside the page it came from, unless that page's split view is full.
-    const bool split = split_with && space->Split(tab, split_with, Tab::PageUrl(Tab::FromId(tab)),
-                                                  /*left=*/false);
-    // A page in a Space the window doesn't show doesn't bring its tabs to the front.
-    if (foreground && space->id() == space_) {
-      Select(tab);
-    }
-    if (split) {
-      PanesChanged();
-    }
+  Space* space = SpaceForOpened(contents, opener, made_for);
+  if (!space) {
+    // The Space it was made for is gone, or it's no agent's and its profile has no Space of the
+    // user's: closed, and the app never hears of it.
+    CloseTab(tab, /*discard=*/true);
+    return;
+  }
+  space->Add(tab, opener, foreground);
+  // Beside the page it came from, unless that page's split view is full.
+  const bool split = split_with && space->Split(tab, split_with, Tab::PageUrl(Tab::FromId(tab)),
+                                                /*left=*/false);
+  // A page in a Space the window doesn't show doesn't bring its tabs to the front.
+  if (foreground && space->id() == space_) {
+    Select(tab);
+  }
+  if (split) {
+    PanesChanged();
   }
   if (popup && Host().tab_popup) {
     Host().tab_popup(Host().context, id_, tab, opener, *popup, popup_placed);

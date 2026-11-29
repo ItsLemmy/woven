@@ -213,7 +213,14 @@ pub(crate) unsafe extern "C" fn window_selected(_: *mut c_void, window: bc::bc_i
         "window shows the tab",
         &format!("window {window}, tab {tab}"),
     );
+    // A tab that wasn't shown had no event for its page's colour, so what the core kept is read
+    // here: a value it holds, which asks the page nothing.
+    let mut color = 0;
+    let background = unsafe { bc::bc_tab_background_color(tab, &mut color) }.then_some(color);
     update_window(window, |shell, cx| {
+        if tab != 0 {
+            shell.set_tab_background(tab, background, cx);
+        }
         shell.set_selected(tab, cx);
         find_bar::tab_shown(window, tab, cx);
         zoom_hud::tab_shown(tab, cx);
@@ -397,18 +404,25 @@ pub(crate) unsafe extern "C" fn tab_state_changed(
     browser::title_log::page(tab, &page.url);
     update_app(|cx| {
         browser::agents::tab_at(tab, &page.url, cx);
-        browser::agents::tab_state(tab, &page.url, page.loading, cx);
+        let fine = matches!(page.trouble, Trouble::Fine);
+        browser::agents::tab_state(tab, &page.url, page.loading, fine, cx);
     });
     if unsafe { bc::bc_tab_window(tab) } == 0 {
         update_app(|cx| link_preview::set_url(tab, page.url.clone(), cx));
     }
     // What a sort of today's tabs counts changes only when a page turns web or not (#4252).
     let flipped = Cell::new(false);
+    let developer_mode = Cell::new(false);
     update_shells(|shell, cx| {
-        let counted = shell.broom_counts(tab);
+        let (counted, was) = (shell.broom_counts(tab), shell.page(tab).developer_mode);
         shell.set_page(tab, page.clone(), cx);
         flipped.set(flipped.get() || counted != shell.broom_counts(tab));
+        developer_mode.set(developer_mode.get() || was != page.developer_mode);
     });
+    // The list of sites in Developer Mode in Settings follows the mode, with no timer.
+    if developer_mode.get() {
+        update_app(settings::developer_mode_changed);
+    }
     if flipped.get() {
         update_app(broom_host::page_counts_changed);
     }
@@ -422,6 +436,8 @@ pub(crate) unsafe extern "C" fn tab_title_changed(
     let title = unsafe { CStr::from_ptr(title) }
         .to_string_lossy()
         .into_owned();
+    // A sign-in's tab keeps the title ilo gave it: its page's can be its address (#4497).
+    let title = browser::agents::sign_in::quiet_title(tab).unwrap_or(title);
     browser::title_log::title(tab, &title);
     update_shells(|shell, cx| shell.set_title(tab, title.clone().into(), cx));
 }
@@ -442,6 +458,20 @@ pub(crate) unsafe extern "C" fn tab_favicon_changed(
         update_app(|cx| link_preview::set_favicon(tab, favicon.clone(), cx));
     }
     update_shells(|shell, cx| shell.set_favicon(tab, favicon.clone(), cx));
+}
+
+pub(crate) unsafe extern "C" fn tab_background_color_changed(
+    _: *mut c_void,
+    tab: bc::bc_id,
+    has_color: bool,
+    color: u32,
+) {
+    // No log line: a page's colour stays out of the logs. Only the window showing the tab draws
+    // its line in it.
+    let window = unsafe { bc::bc_tab_window(tab) };
+    update_window(window, |shell, cx| {
+        shell.set_tab_background(tab, has_color.then_some(color), cx)
+    });
 }
 
 pub(crate) unsafe extern "C" fn tab_history(

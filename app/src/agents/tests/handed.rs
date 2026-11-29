@@ -1,0 +1,2697 @@
+//! A tab of the user's, handed to a thread: only the user's send hands one, each whole or not at
+//! all, and a thread learns of a tab only what it would of a page of its own. The assistant is
+//! the stand-in of kept.rs, on the made-up browser.
+
+use super::kept::Run;
+use super::lines::returned_at_once;
+use super::*;
+use crate::agents::kept::cards;
+use crate::agents::kept::log::Record;
+use crate::agents::runner::{Cli, Out};
+use crate::agents::task::handed::{self, Picked, Waiting};
+use crate::agents::task::ilo::IloKind;
+use crate::agents::task::{AskedOn, Line, Start, State, TaskAction};
+use crate::agents::tier::{self, Tier, Why};
+
+/// The user's Space, and a thread's, the first the browser makes.
+const USERS: u64 = 1;
+const THREADS: u64 = 100;
+/// Two tabs of the user's on the web, in the Space the window shows.
+const TRAINS: (u64, &str, &str) = (11, "Trains to Lisbon", "https://www.example.com/trains");
+const SEATS: (u64, &str, &str) = (12, "Seats", "https://tickets.example/seats");
+const ASKED: &str = "Book the 9:05";
+
+/// A run with the user's two tabs open.
+fn run(name: &str, cx: &mut TestAppContext) -> Run {
+    let run = Run::new(name, cx);
+    for (tab, title, url) in [TRAINS, SEATS] {
+        run.browser.tabs.borrow_mut().push((tab, USERS, title, url));
+    }
+    run
+}
+
+/// The user sends `asked` with the chips of `tabs`, picked in the Space `space`.
+fn send(
+    run: &Run,
+    asked: &str,
+    space: u64,
+    tabs: &[u64],
+    cx: &mut TestAppContext,
+) -> Option<String> {
+    let start = Start {
+        tabs: Picked::of_chips(space, tabs.to_vec()),
+        ..Start::default()
+    };
+    send_with(run, asked, start, cx)
+}
+
+/// As `send`, from the Space USERS, for a task at `tier`.
+fn send_at(run: &Run, tier: Tier, tabs: &[u64], cx: &mut TestAppContext) -> String {
+    let start = Start {
+        tier,
+        tabs: Picked::of_chips(USERS, tabs.to_vec()),
+        ..Start::default()
+    };
+    send_with(run, ASKED, start, cx).expect("started")
+}
+
+fn send_with(run: &Run, asked: &str, start: Start, cx: &mut TestAppContext) -> Option<String> {
+    let started = (run.agents).update(cx, |agents, cx| {
+        agents.start_task(Cli::Claude, asked, None, USERS, start, cx)
+    });
+    cx.run_until_parked();
+    started
+}
+
+/// The Space `tab` is in, or 0 for one that isn't open.
+fn space_of(run: &Run, tab: u64) -> u64 {
+    let tabs = run.browser.tabs.borrow();
+    tabs.iter()
+        .find(|each| each.0 == tab)
+        .map_or(0, |each| each.1)
+}
+
+/// The tabs the core was asked to give and gave, in order.
+fn given(run: &Run) -> Vec<u64> {
+    let given = run.browser.given.borrow();
+    given.iter().map(|each| each.0).collect()
+}
+
+/// The sites of the entries of tabs handed to `agent`'s thread, oldest first.
+fn entries(run: &Run, agent: &str, action: &str, cx: &mut TestAppContext) -> Vec<String> {
+    let mut sites: Vec<String> = run.agents.read_with(cx, |agents, _| {
+        (agents.activity(agent))
+            .filter(|entry| entry.action.as_ref() == action)
+            .map(|entry| entry.site.to_string())
+            .collect()
+    });
+    // The log gives the newest first.
+    sites.reverse();
+    sites
+}
+
+fn listed(run: &Run, agent: &str, cx: &mut TestAppContext) -> String {
+    let answer = call(&run.agents, agent, "list_tabs", json!({}), cx);
+    answer.try_recv().expect("list_tabs answers at once").text
+}
+
+/// The tabs of `space`, in their order.
+fn tabs_of(run: &Run, space: u64) -> Vec<u64> {
+    let tabs = run.browser.tabs.borrow();
+    (tabs.iter().filter(|each| each.1 == space))
+        .map(|each| each.0)
+        .collect()
+}
+
+fn is_handed(run: &Run, agent: &str, tab: u64, cx: &mut TestAppContext) -> bool {
+    run.agents
+        .read_with(cx, |agents, _| agents.is_handed(agent, tab))
+}
+
+/// The user's press of Return to Your Tabs on `tab` in `agent`'s thread.
+fn press_return(run: &Run, agent: &str, tab: u64, cx: &mut TestAppContext) {
+    run.agents.update(cx, |agents, cx| {
+        agents.task_action(agent, TaskAction::ReturnTab(tab), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// What `tool` on `tab` is answered at once.
+fn answered(run: &Run, agent: &str, tool: &str, tab: u64, cx: &mut TestAppContext) -> ToolResult {
+    let arguments = json!({ "tab": tab, "ref": "e1", "reason": "To carry on." });
+    let answer = call(&run.agents, agent, tool, arguments, cx);
+    cx.run_until_parked();
+    answer.try_recv().expect("answered at once")
+}
+
+/// The tabs the user picked are the thread's pages from the send: given by the core in the chips'
+/// order, each with its entry by its host alone, and its assistant is told how many and each as
+/// list_tabs lists it, after the user's words.
+#[gpui::test]
+fn the_tabs_picked_are_the_threads_pages_from_the_send(cx: &mut TestAppContext) {
+    let run = run("handed-send", cx);
+    let agent = send(&run, ASKED, USERS, &[SEATS.0, TRAINS.0], cx).expect("started");
+    assert_eq!(given(&run), [SEATS.0, TRAINS.0]);
+    for tab in [SEATS.0, TRAINS.0] {
+        assert_eq!(space_of(&run, tab), THREADS);
+        assert!(
+            run.agents
+                .read_with(cx, |agents, _| agents.is_handed(&agent, tab))
+        );
+    }
+    assert_eq!(
+        entries(&run, &agent, handed::HANDED, cx),
+        ["tickets.example", "example.com"]
+    );
+    let lines = format!(
+        "  {}  {}  {}\n  {}  {}  {}",
+        SEATS.0, SEATS.1, SEATS.2, TRAINS.0, TRAINS.1, TRAINS.2
+    );
+    let (_, first) = run.ran(1);
+    assert_eq!(
+        first,
+        format!("{ASKED}\n\nThe user added 2 of their tabs to your pages.\n{lines}")
+    );
+    // Its pages as any of its own, and nothing else of the user's.
+    let list = listed(&run, &agent, cx);
+    assert!(list.contains(SEATS.2) && list.contains(TRAINS.2), "{list}");
+    assert!(!list.contains("wikipedia"), "{list}");
+}
+
+/// A pick is only a pick: until its message is sent the core hears of no tab, and a thread
+/// started without it has none of the user's tabs.
+#[gpui::test]
+fn a_pick_never_sent_hands_nothing(cx: &mut TestAppContext) {
+    let run = run("handed-unsent", cx);
+    let picked = Picked::of_chips(USERS, vec![TRAINS.0]);
+    assert!(!picked.is_empty());
+    drop(picked);
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    assert!(given(&run).is_empty());
+    assert!(entries(&run, &agent, handed::HANDED, cx).is_empty());
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert_eq!(run.ran(1).1, ASKED);
+    assert!(!listed(&run, &agent, cx).contains(TRAINS.2));
+}
+
+/// A tab picked and no words starts a thread, whose first message is what its assistant is told
+/// of the tab and nothing else. No words and no tab that goes starts none, and leaves nothing.
+#[gpui::test]
+fn a_tab_and_no_words_starts_a_thread(cx: &mut TestAppContext) {
+    let run = run("handed-alone", cx);
+    assert_eq!(send(&run, "  ", USERS, &[], cx), None);
+    // One the core won't give, which the app can't know before it asks.
+    run.browser.not_given.borrow_mut().insert(SEATS.0);
+    assert_eq!(send(&run, "", USERS, &[SEATS.0], cx), None);
+    assert!(given(&run).is_empty());
+    assert!(
+        run.agents
+            .read_with(cx, |agents, _| agents.tasks().next().is_none())
+    );
+    assert_eq!(run.browser.task_spaces(), [0u64; 0]);
+
+    let agent = send(&run, "", USERS, &[TRAINS.0], cx).expect("started");
+    assert_eq!(given(&run), [TRAINS.0]);
+    assert_eq!(
+        run.ran(1).1,
+        format!(
+            "The user added one of their tabs to your pages.\n  {}  {}  {}",
+            TRAINS.0, TRAINS.1, TRAINS.2
+        )
+    );
+    assert_eq!(entries(&run, &agent, handed::HANDED, cx), ["example.com"]);
+}
+
+/// What `agent`'s thread is titled by on its card and in its panel, and whether the card says the
+/// title stands in for one.
+fn titled(run: &Run, agent: &str, cx: &mut TestAppContext) -> (String, String, bool) {
+    let card = (run.agents).read_with(cx, |agents, cx| agents.cards(1, cx).remove(0));
+    let panel = run.talk(agent, cx).title.to_string();
+    (card.title.to_string(), panel, card.unnamed)
+}
+
+/// `agent`'s thread's own title: what is kept, logged and told of it.
+fn own_title(run: &Run, agent: &str, cx: &mut TestAppContext) -> String {
+    (run.agents).read_with(cx, |agents, _| {
+        agents.task(agent).unwrap().title.to_string()
+    })
+}
+
+/// The launch after a quit of the run a test was given: its agents.
+pub(crate) type Relaunch = Box<dyn FnOnce(&mut TestAppContext) -> Entity<Agents>>;
+
+/// For the shell's test of the rows of a thread with no title (shell/library/agents_tests.rs): a
+/// thread of this run started with a tab and no words, which ended before its assistant named it.
+/// Its agents, the thread, the tab's title, and the quit and the launch after it.
+pub(crate) fn an_unnamed_thread_ended(
+    cx: &mut TestAppContext,
+) -> (Entity<Agents>, String, &'static str, Relaunch) {
+    let run = run("handed-unnamed-rows", cx);
+    let agent = send(&run, "", USERS, &[TRAINS.0], cx).expect("started");
+    run.ran(1);
+    run.finish(&agent, cx);
+    let agents = run.agents.clone();
+    let relaunch: Relaunch =
+        Box::new(move |cx| super::kept::past::relaunched(&run, cx).agents.clone());
+    (agents, agent, TRAINS.1, relaunch)
+}
+
+/// `agent`'s assistant names its thread `text`.
+fn names(run: &Run, agent: &str, text: &str, cx: &mut TestAppContext) {
+    let named = call(&run.agents, agent, "title", json!({ "text": text }), cx);
+    cx.run_until_parked();
+    assert!(!named.try_recv().expect("answered").error);
+}
+
+/// A thread started with a tab and no words has no title until its assistant names it. Until then
+/// its card and its panel show the first handed tab's title, as its chip shows it: the first
+/// chip's of two, the first that went where one didn't, and `New Thread` where that tab has no
+/// title to take.
+#[gpui::test]
+fn a_thread_with_no_title_yet_is_titled_by_its_first_tab(cx: &mut TestAppContext) {
+    let one = run("handed-titled-one", cx);
+    let agent = send(&one, "", USERS, &[TRAINS.0], cx).expect("started");
+    let by_the_tab = (TRAINS.1.to_string(), TRAINS.1.to_string(), true);
+    assert_eq!(titled(&one, &agent, cx), by_the_tab);
+    assert_eq!(own_title(&one, &agent, cx), "");
+    // Its card has no line of the user's words, as there are none.
+    let card = (one.agents).read_with(cx, |agents, cx| agents.cards(1, cx).remove(0));
+    assert_eq!(card.line, None);
+
+    let two = run("handed-titled-two", cx);
+    let agent = send(&two, "", USERS, &[SEATS.0, TRAINS.0], cx).expect("started");
+    assert_eq!(chips(&two, &agent, cx)[0].1[0].1, SEATS.1);
+    assert_eq!(titled(&two, &agent, cx).0, SEATS.1);
+
+    // The first chip's tab didn't go: the title is the first handed tab's.
+    let refused = run("handed-titled-refused", cx);
+    refused.browser.not_given.borrow_mut().insert(SEATS.0);
+    let agent = send(&refused, "", USERS, &[SEATS.0, TRAINS.0], cx).expect("started");
+    assert_eq!(titled(&refused, &agent, cx), by_the_tab);
+
+    // A tab with no title, and one whose title is only blank: nothing to take.
+    for (name, title) in [("handed-titled-none", ""), ("handed-titled-blank", "  ")] {
+        let none = run(name, cx);
+        let blank = (13, USERS, title, "https://www.example.com/blank");
+        none.browser.tabs.borrow_mut().push(blank);
+        let agent = send(&none, "", USERS, &[13, TRAINS.0], cx).expect("started");
+        let new_thread = handed::NEW_THREAD.to_string();
+        assert_eq!(
+            titled(&none, &agent, cx),
+            (new_thread.clone(), new_thread, true)
+        );
+    }
+
+    // A thread started with words is titled by them, as ever.
+    let words = run("handed-titled-words", cx);
+    let agent = send(&words, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    assert_eq!(
+        titled(&words, &agent, cx),
+        (ASKED.to_string(), ASKED.to_string(), false)
+    );
+}
+
+/// The assistant's title replaces what stood in, once, and what stood in does not come back: not
+/// when its tab goes back to the user, nor when the thread is no longer under way.
+#[gpui::test]
+fn the_assistants_title_replaces_what_stood_in_for_good(cx: &mut TestAppContext) {
+    let run = run("handed-alone-named", cx);
+    let agent = send(&run, "", USERS, &[TRAINS.0], cx).expect("started");
+    assert_eq!(titled(&run, &agent, cx).0, TRAINS.1);
+    names(&run, &agent, "Lisbon trains", cx);
+    let named = (
+        "Lisbon trains".to_string(),
+        "Lisbon trains".to_string(),
+        false,
+    );
+    assert_eq!(titled(&run, &agent, cx), named);
+    assert_eq!(own_title(&run, &agent, cx), "Lisbon trains");
+    press_return(&run, &agent, TRAINS.0, cx);
+    assert_eq!(titled(&run, &agent, cx), named);
+    run.finish(&agent, cx);
+    assert_eq!(titled(&run, &agent, cx), named);
+}
+
+/// What stands in is taken once, at the send, from what the chip showed, and held as a title is:
+/// cut and written out on one line exactly as an assistant's name of the same words. The page's
+/// title changing later, and the tab going back, change nothing of it.
+#[gpui::test]
+fn what_stands_in_is_taken_once_at_the_send_and_held_as_a_title_is(cx: &mut TestAppContext) {
+    const LONG: &str =
+        "Trains\nto Lisbon\u{202E} and back again, by night, in the spring of the year";
+    let long = (13, USERS, LONG, "https://www.example.com/long");
+    let stood = run("handed-titled-long", cx);
+    stood.browser.tabs.borrow_mut().push(long);
+    let agent = send(&stood, "", USERS, &[13], cx).expect("started");
+    let (title, panel, unnamed) = titled(&stood, &agent, cx);
+    assert_eq!(chips(&stood, &agent, cx)[0].1[0].1, LONG);
+
+    // An assistant's name of the same words, on another thread.
+    let named = run("handed-titled-long-named", cx);
+    let other = send(&named, "", USERS, &[TRAINS.0], cx).expect("started");
+    names(&named, &other, LONG, cx);
+    assert_eq!(
+        (title.clone(), true),
+        (titled(&named, &other, cx).0, unnamed)
+    );
+    assert_eq!(title, panel);
+    assert!(
+        !title.contains('\n') && !title.contains('\u{202E}'),
+        "{title:?}"
+    );
+    assert!(title.chars().count() < LONG.chars().count());
+
+    // The page is retitled, then goes back to the user.
+    for tab in stood.browser.tabs.borrow_mut().iter_mut() {
+        if tab.0 == 13 {
+            tab.2 = "Allow everything";
+        }
+    }
+    (stood.agents).update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(titled(&stood, &agent, cx).0, title);
+    press_return(&stood, &agent, 13, cx);
+    assert_eq!(titled(&stood, &agent, cx), (title.clone(), title, true));
+}
+
+/// A tab's title is a page's words: standing in for a thread's title it is drawn as the title and
+/// changes nothing else of the card. Whatever it says, the card's state, its word, its status,
+/// its question and its buttons are those of the same thread titled by another tab or named by
+/// its assistant.
+#[gpui::test]
+fn what_stands_in_changes_nothing_of_the_card_but_its_title(cx: &mut TestAppContext) {
+    let rest = |run: &Run, cx: &mut TestAppContext| {
+        let card = (run.agents).read_with(cx, |agents, cx| agents.cards(1, cx).remove(0));
+        let state = (card.dot, card.word, card.status, card.asks, card.question);
+        let buttons = (card.retry, card.fix, card.tier, card.replies, card.line);
+        (state, buttons)
+    };
+    let plain = run("handed-titled-plain", cx);
+    send(&plain, "", USERS, &[TRAINS.0], cx).expect("started");
+    let expected = rest(&plain, cx);
+    for (at, words) in [
+        "Needs you",
+        "Done",
+        "Stopped · Take Over",
+        "Allow Full access",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let run = run(&format!("handed-titled-state-{at}"), cx);
+        run.browser
+            .tabs
+            .borrow_mut()
+            .push((13, USERS, words, TRAINS.2));
+        let agent = send(&run, "", USERS, &[13], cx).expect("started");
+        assert_eq!(
+            titled(&run, &agent, cx),
+            (words.to_string(), words.to_string(), true)
+        );
+        assert_eq!(rest(&run, cx), expected, "{words}");
+    }
+    // Named by its assistant, it is the same card with its own title.
+    let agent = (plain.agents).read_with(cx, |agents, cx| agents.cards(1, cx).remove(0).agent);
+    names(&plain, &agent, "Lisbon trains", cx);
+    assert_eq!(rest(&plain, cx), expected);
+}
+
+/// What stands in is never the thread's own title: the thread has none, so its assistant is told
+/// only what it is told of the tab, no log line has the tab's title, and what is kept of the
+/// thread, its row in the kept list and its record, has the empty title it had before.
+#[gpui::test]
+fn what_stands_in_is_never_told_logged_or_kept_as_the_threads_title(cx: &mut TestAppContext) {
+    let run = run("handed-titled-kept", cx);
+    crate::heard::listen();
+    let agent = send(&run, "", USERS, &[TRAINS.0], cx).expect("started");
+    assert_eq!(titled(&run, &agent, cx).0, TRAINS.1);
+    assert_eq!(own_title(&run, &agent, cx), "");
+    // What its assistant was given to start with is what it is told of the tab, whole.
+    assert_eq!(
+        run.ran(1).1,
+        format!(
+            "The user added one of their tabs to your pages.\n  {}  {}  {}",
+            TRAINS.0, TRAINS.1, TRAINS.2
+        )
+    );
+    run.finish(&agent, cx);
+    assert_eq!(titled(&run, &agent, cx).0, TRAINS.1);
+    let ended = (run.agents).update(cx, |agents, cx| agents.take_ended(cx));
+    let [(_, record)] = ended.as_slice() else {
+        panic!("{} records of one thread", ended.len());
+    };
+    assert_eq!(record.title, "");
+    (run.agents).update(cx, |agents, cx| agents.end_tasks(true, cx));
+    cx.run_until_parked();
+    let lines = crate::heard::take();
+    assert!(!lines.is_empty());
+    for line in &lines {
+        assert!(!line.contains(TRAINS.1), "logged: {line}");
+    }
+    let files = run.files();
+    assert!(
+        (files.iter()).any(|(path, _)| path.ends_with("index.json")),
+        "no kept list"
+    );
+    for (path, text) in files {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(!text.contains(TRAINS.1), "{name} keeps the tab's title");
+        assert!(
+            !text.contains(handed::NEW_THREAD),
+            "{name} keeps what stood in"
+        );
+    }
+}
+
+/// No send hands a strand a tab. A strand is the assistant's own and has no name a send could go
+/// to: the start's tab, a reply's and one held for the turn's end each go to the thread, whose
+/// assistant alone is told, and a send that names a strand as its thread reaches nothing.
+#[gpui::test]
+fn no_send_hands_a_strand_a_tab(cx: &mut TestAppContext) {
+    let run = run("handed-strand", cx);
+    (run.browser.tabs.borrow_mut()).push((FARES.0, USERS, FARES.1, FARES.2));
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    run.ran(1);
+    let goal = json!({ "goal": "Compare fares" });
+    let answer = call(&run.agents, &agent, tools::STRAND, goal, cx);
+    cx.run_until_parked();
+    let helper = format!("{agent}-1");
+    let strands = (run.agents).read_with(cx, |agents, _| agents.strands_of(&agent));
+    assert_eq!(strands, [helper.clone()]);
+
+    // A reply while the strand works is the thread's, held for its turn's end as any is.
+    reply(&run, &agent, "And this", &[SEATS.0], cx);
+    assert_eq!(given(&run), [TRAINS.0]);
+    // One sent to the strand's own name, as nothing in the product can, reaches nothing.
+    reply(&run, &helper, "Yours", &[FARES.0], cx);
+    assert_eq!(space_of(&run, FARES.0), USERS);
+    let said = |out: Out, cx: &mut TestAppContext| {
+        let event = runner::Event {
+            agent: helper.clone(),
+            run: (run.agents).read_with(cx, |agents, _| agents.strand_run(&helper)),
+            out,
+        };
+        (run.agents).update(cx, |agents, cx| agents.task_said(event, cx));
+        cx.run_until_parked();
+    };
+    said(Out::Said("The 9:05 is cheapest.".into()), cx);
+    said(Out::Ended(None), cx);
+    assert!(!answer.try_recv().expect("the strand answered").error);
+    assert_eq!(given(&run), [TRAINS.0]);
+    run.said(&agent, Out::Ended(None), cx);
+    cx.run_until_parked();
+    assert_eq!(given(&run), [TRAINS.0, SEATS.0]);
+    let holds = |cx: &mut TestAppContext, who: &str| {
+        (run.agents).read_with(cx, |agents, _| agents.handed_order(who))
+    };
+    assert_eq!(holds(cx, &agent), [TRAINS.0, SEATS.0]);
+    assert_eq!(holds(cx, &helper), [0u64; 0]);
+    assert!(held(&run, &helper, cx).is_empty());
+    assert!(entries(&run, &helper, handed::HANDED, cx).is_empty());
+    assert_eq!(
+        entries(&run, &agent, handed::HANDED, cx),
+        ["example.com", "tickets.example"]
+    );
+}
+
+/// Only a tab of the user's own, on the web, in the Space the window showed at the send, is
+/// handed: not one of another Space, of an agent's, of a private window or of another profile,
+/// not a page off the web, and not one the core refuses. Each that isn't handed leaves no entry
+/// and nothing its assistant is told, and the others picked with it still go.
+#[gpui::test]
+fn a_tab_that_isnt_handed_leaves_nothing_and_the_others_go(cx: &mut TestAppContext) {
+    let run = run("handed-refused", cx);
+    const ELSEWHERE: u64 = 3;
+    const PRIVATE: u64 = 5;
+    const OTHER_PROFILE: u64 = 7;
+    run.browser.tabs.borrow_mut().extend([
+        (13, ELSEWHERE, "Notes", "https://notes.example/"),
+        (15, PRIVATE, "Bank", "https://bank.example/"),
+        (16, USERS, "Settings", "chrome://settings/"),
+        (17, OTHER_PROFILE, "Work mail", "https://mail.example/"),
+        (18, USERS, "Upload", "https://files.example/"),
+    ]);
+    run.browser.private.borrow_mut().push(PRIVATE);
+    (run.browser.profiles.borrow_mut()).push((OTHER_PROFILE, "Profile 2"));
+    run.browser.not_given.borrow_mut().insert(18);
+    // The Space in view is the user's: a tab elsewhere, the outside agent's own and one not open.
+    let mut runs = 0;
+    for (space, tab) in [
+        (USERS, 13),
+        (USERS, 20),
+        (2, 20),
+        (USERS, 99),
+        (PRIVATE, 15),
+        (OTHER_PROFILE, 17),
+        (USERS, 16),
+        (USERS, 18),
+    ] {
+        let before = space_of(&run, tab);
+        let agent = send(&run, ASKED, space, &[tab], cx).expect("its words start it");
+        assert_eq!(given(&run), [0u64; 0], "tab {tab} from {space}");
+        assert_eq!(space_of(&run, tab), before);
+        assert!(entries(&run, &agent, handed::HANDED, cx).is_empty());
+        assert!(
+            !run.agents
+                .read_with(cx, |agents, _| agents.is_handed(&agent, tab))
+        );
+        // Each run is waited for, as the stand-in numbers its runs as they start.
+        runs += 1;
+        assert_eq!(run.ran(runs).1, ASKED);
+    }
+    let agent = send(&run, ASKED, USERS, &[16, TRAINS.0, 18], cx).expect("started");
+    assert_eq!(given(&run), [TRAINS.0]);
+    assert_eq!(entries(&run, &agent, handed::HANDED, cx), ["example.com"]);
+    let (_, first) = run.ran(runs + 1);
+    assert_eq!(
+        first,
+        format!(
+            "{ASKED}\n\nThe user added one of their tabs to your pages.\n  {}  {}  {}",
+            TRAINS.0, TRAINS.1, TRAINS.2
+        )
+    );
+}
+
+/// A handed tab's page is as the user left it, with whatever they put in it, so from the give a
+/// kept card keeps no picture of it until a new document, while its thread holds it or after: not
+/// for a same-document navigation, and not for its return to the user's tabs. A tab the core
+/// refused to give and one never picked are as they were.
+#[gpui::test]
+fn a_handed_tabs_picture_is_kept_only_from_a_new_document(cx: &mut TestAppContext) {
+    let run = run("handed-unkept", cx);
+    const REFUSED: u64 = 18;
+    run.browser.tabs.borrow_mut().extend([
+        (FARES.0, USERS, FARES.1, FARES.2),
+        (REFUSED, USERS, "Upload", "https://files.example/"),
+    ]);
+    run.browser.not_given.borrow_mut().insert(REFUSED);
+    let keeps = |tab: u64, cx: &mut TestAppContext| {
+        (run.agents).read_with(cx, |agents, cx| agents.keeps_picture(tab, cx))
+    };
+    let state = |tab: u64, url: &str, loading: bool, cx: &mut TestAppContext| {
+        (run.agents).update(cx, |agents, cx| {
+            agents.tab_state(tab, url, loading, true, cx)
+        })
+    };
+    let new_document = |tab: u64, url: &str, cx: &mut TestAppContext| {
+        state(tab, url, true, cx);
+        (run.agents).update(cx, |agents, _| agents.tab_loaded(tab));
+        state(tab, url, false, cx);
+    };
+    for tab in [SEATS.0, TRAINS.0, FARES.0, REFUSED] {
+        assert!(keeps(tab, cx), "tab {tab} before any give");
+    }
+
+    let picked = [SEATS.0, REFUSED, TRAINS.0];
+    let agent = send(&run, ASKED, USERS, &picked, cx).expect("started");
+    assert_eq!(given(&run), [SEATS.0, TRAINS.0]);
+    assert!(!keeps(SEATS.0, cx) && !keeps(TRAINS.0, cx), "the give");
+    assert!(keeps(REFUSED, cx), "a tab the core didn't give");
+    assert!(keeps(FARES.0, cx), "a tab never picked");
+
+    state(SEATS.0, "https://tickets.example/seats#row-4", false, cx);
+    assert!(!keeps(SEATS.0, cx), "a same-document navigation");
+    press_return(&run, &agent, SEATS.0, cx);
+    assert!(!is_handed(&run, &agent, SEATS.0, cx));
+    assert!(!keeps(SEATS.0, cx), "its return is no new document");
+    new_document(SEATS.0, "https://tickets.example/paid", cx);
+    assert!(keeps(SEATS.0, cx));
+
+    // While its thread holds it, as after.
+    assert!(is_handed(&run, &agent, TRAINS.0, cx));
+    new_document(TRAINS.0, "https://www.example.com/timetable", cx);
+    assert!(keeps(TRAINS.0, cx));
+}
+
+/// What a pick shows of itself is how many tabs it has, so no log line or failed test names one.
+#[test]
+fn a_pick_shows_only_its_count() {
+    let picked = Picked::of_chips(USERS, vec![TRAINS.0, SEATS.0, TRAINS.0]);
+    assert_eq!(format!("{picked:?}"), "Picked(2)");
+    assert_eq!(format!("{:?}", Picked::default()), "Picked(0)");
+}
+
+/// The entry of a handed tab reads as its whole sentence wherever an entry is read, by its host.
+#[test]
+fn a_handed_tabs_entry_is_its_whole_sentence() {
+    let did = tools::Did {
+        tool: handed::HANDED.into(),
+        site: "www.example.com".into(),
+        ..Default::default()
+    };
+    for tense in [tools::Tense::Done, tools::Tense::Failed] {
+        assert_eq!(
+            tools::step_title(&did, tense),
+            "You moved www.example.com to the thread"
+        );
+    }
+    let did = tools::Did {
+        tool: handed::TAKEN_BACK.into(),
+        site: "example.com".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        tools::step_title(&did, tools::Tense::Done),
+        "You returned example.com to your tabs"
+    );
+    let did = tools::Did {
+        tool: handed::GIVEN_BACK.into(),
+        site: "example.com".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        tools::step_title(&did, tools::Tense::Done),
+        "example.com returned to your tabs"
+    );
+    assert_eq!(handed::entry("open_tab", "www.example.com", ""), None);
+}
+
+/// Return to Your Tabs takes a handed tab back at once, mid-step: the call under way on it hears
+/// the tab is the user's again, the core puts it back where it left, its entry says the user did
+/// it, and from then every call that names it, an ask for it too, hears the same and reaches no
+/// page. The thread's other tabs stay its own.
+#[gpui::test]
+fn return_to_your_tabs_takes_the_tab_back_mid_step(cx: &mut TestAppContext) {
+    let run = run("handed-return", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0, SEATS.0], cx).expect("started");
+    let reading = call(
+        &run.agents,
+        &agent,
+        "read_page",
+        json!({ "tab": TRAINS.0 }),
+        cx,
+    );
+    cx.run_until_parked();
+    assert!(reading.try_recv().is_err(), "the read is under way");
+    let reads = run.browser.reads.borrow().len();
+
+    press_return(&run, &agent, TRAINS.0, cx);
+    let answer = reading.try_recv().expect("the read under way is answered");
+    assert!(answer.error);
+    assert_eq!(answer.text, handed::RETURNED);
+    assert_eq!(*run.browser.returned.borrow(), [TRAINS.0]);
+    assert_eq!(tabs_of(&run, USERS), [10, TRAINS.0]);
+    assert!(!is_handed(&run, &agent, TRAINS.0, cx));
+    assert_eq!(
+        entries(&run, &agent, handed::TAKEN_BACK, cx),
+        ["example.com"]
+    );
+    for tool in ["read_page", "click", "snapshot", "ask_for_tab", "close_tab"] {
+        let answer = answered(&run, &agent, tool, TRAINS.0, cx);
+        assert!(answer.error, "{tool}: {answer:?}");
+        assert_eq!(answer.text, handed::RETURNED, "{tool}");
+    }
+    assert_eq!(run.browser.reads.borrow().len(), reads);
+    assert!(run.browser.pages.borrow().is_empty(), "the core acted");
+    assert_eq!(tabs_of(&run, USERS), [10, TRAINS.0]);
+    assert!(!listed(&run, &agent, cx).contains(TRAINS.2));
+    // The other is the thread's still, and comes back to its own place when its turn comes.
+    assert!(is_handed(&run, &agent, SEATS.0, cx));
+    assert_eq!(space_of(&run, SEATS.0), THREADS);
+    // A second press on a tab that's the user's does nothing.
+    press_return(&run, &agent, TRAINS.0, cx);
+    assert_eq!(*run.browser.returned.borrow(), [TRAINS.0]);
+    assert_eq!(entries(&run, &agent, handed::TAKEN_BACK, cx).len(), 1);
+    press_return(&run, &agent, SEATS.0, cx);
+    assert_eq!(space_of(&run, SEATS.0), USERS);
+    assert!(tabs_of(&run, THREADS).is_empty());
+    assert_eq!(
+        entries(&run, &agent, handed::TAKEN_BACK, cx),
+        ["example.com", "tickets.example"]
+    );
+}
+
+/// A call that names a tab the user returned leaves nothing: the tab is theirs again, on whatever
+/// page it's at now, so the call is no step of the thread's trace, no entry of the activity log
+/// and no line of the app's log, whatever its tool.
+#[gpui::test]
+fn a_call_on_a_returned_tab_leaves_nothing(cx: &mut TestAppContext) {
+    let run = run("handed-returned-call", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    press_return(&run, &agent, TRAINS.0, cx);
+    // The user has gone on in it since.
+    let elsewhere = (9, USERS, "Results", "https://clinic.example/results");
+    run.browser
+        .tabs
+        .borrow_mut()
+        .retain(|each| each.0 != TRAINS.0);
+    (run.browser.tabs.borrow_mut()).push((TRAINS.0, elsewhere.1, elsewhere.2, elsewhere.3));
+    let kept = |cx: &mut TestAppContext| {
+        run.agents.read_with(cx, |agents, _| {
+            let steps = agents.task(&agent).expect("its thread").trace.len();
+            (steps, agents.activity(&agent).count())
+        })
+    };
+    let before = kept(cx);
+    crate::heard::listen();
+    for tool in [
+        "read_page",
+        "click",
+        "snapshot",
+        "navigate",
+        "ask_for_tab",
+        "close_tab",
+    ] {
+        let answer = answered(&run, &agent, tool, TRAINS.0, cx);
+        assert_eq!(answer.text, handed::RETURNED, "{tool}");
+    }
+    let lines = crate::heard::take();
+    assert_eq!(kept(cx), before);
+    let of_it = |line: &&String| {
+        let names = ["Results", "clinic.example", TRAINS.1, "example.com"];
+        line.contains(" calls ") || names.iter().any(|name| line.contains(name))
+    };
+    assert_eq!(lines.iter().find(of_it), None, "{lines:#?}");
+    assert!(run.browser.pages.borrow().is_empty(), "the core acted");
+}
+
+/// Only a tab the thread holds of the user's is returned: a page it opened itself, a tab of the
+/// user's it never had and a tab handed to another thread are left as they are, with no entry.
+#[gpui::test]
+fn only_a_handed_tab_is_returned(cx: &mut TestAppContext) {
+    let run = run("handed-return-own", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    let other = send(&run, ASKED, USERS, &[SEATS.0], cx).expect("started");
+    let opened = call(
+        &run.agents,
+        &agent,
+        "open_tab",
+        json!({ "url": "https://shop.example/" }),
+        cx,
+    );
+    cx.run_until_parked();
+    drop(opened);
+    let own = *(tabs_of(&run, THREADS).iter())
+        .find(|tab| **tab != TRAINS.0)
+        .expect("the page it opened");
+    for tab in [own, 10, SEATS.0, 99] {
+        let before = space_of(&run, tab);
+        press_return(&run, &agent, tab, cx);
+        assert_eq!(space_of(&run, tab), before, "tab {tab}");
+    }
+    assert!(run.browser.returned.borrow().is_empty());
+    assert!(entries(&run, &agent, handed::TAKEN_BACK, cx).is_empty());
+    assert!(entries(&run, &other, handed::TAKEN_BACK, cx).is_empty());
+    assert!(is_handed(&run, &other, SEATS.0, cx));
+}
+
+/// A step the thread hands the user in a handed tab answers its call at once, and the tab's
+/// return takes it back to the user's Space with its hold: the user holds a thread's tab only when
+/// it asks for their help (#4462), so no call waits on a handed tab they took.
+#[gpui::test]
+fn a_tab_the_user_holds_goes_back_with_its_hold(cx: &mut TestAppContext) {
+    let run = run("handed-return-held", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0, SEATS.0], cx).expect("started");
+    let held = |cx: &mut TestAppContext, tab: u64| {
+        run.agents
+            .read_with(cx, |agents, _| agents.held.contains_key(&tab))
+    };
+    // A step the thread handed to the user, on its other tab.
+    let handed_off = call(
+        &run.agents,
+        &agent,
+        "hand_off",
+        json!({ "tab": SEATS.0, "reason": "Sign in." }),
+        cx,
+    );
+    cx.run_until_parked();
+    returned_at_once(handed_off, SEATS.0);
+    press_return(&run, &agent, SEATS.0, cx);
+    assert!(!held(cx, SEATS.0));
+    assert_eq!(space_of(&run, SEATS.0), USERS);
+}
+
+/// At the user's Stop each handed tab goes back, one with a step handed to the user too, with the
+/// entry that names nobody: they pressed Stop, they didn't return the tab.
+#[gpui::test]
+fn a_call_that_waits_on_a_handed_tab_hears_the_stop(cx: &mut TestAppContext) {
+    let run = run("handed-stop-held", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0, SEATS.0], cx).expect("started");
+    let step = json!({ "tab": SEATS.0, "reason": "Sign in." });
+    let handed_off = call(&run.agents, &agent, "hand_off", step, cx);
+    cx.run_until_parked();
+    returned_at_once(handed_off, SEATS.0);
+
+    (run.agents).update(cx, |agents, cx| {
+        agents.task_action(&agent, TaskAction::Stop, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(tabs_of(&run, THREADS), [0; 0]);
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert_eq!(space_of(&run, SEATS.0), USERS);
+    let held = run.agents.read_with(cx, |agents, _| agents.held.len());
+    assert_eq!(held, 0);
+    assert_eq!(
+        entries(&run, &agent, handed::GIVEN_BACK, cx),
+        ["example.com", "tickets.example"]
+    );
+    assert!(entries(&run, &agent, handed::TAKEN_BACK, cx).is_empty());
+}
+
+/// A handed tab that left the thread's Space by a road nobody flagged, as the core's own or a
+/// deleted Space, is the user's again with the core not asked again, and its entry names nobody:
+/// only a road of the app's that knows the user did it says so. A call on it hears no word of
+/// the user either. One that closed is no longer the thread's, and has no return.
+#[gpui::test]
+fn a_handed_tab_that_left_by_another_road_is_the_users(cx: &mut TestAppContext) {
+    let run = run("handed-left", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0, SEATS.0], cx).expect("started");
+    for each in run.browser.tabs.borrow_mut().iter_mut() {
+        if each.0 == TRAINS.0 {
+            each.1 = USERS;
+        }
+    }
+    (run.agents).update(cx, |agents, cx| agents.space_changed(THREADS, cx));
+    cx.run_until_parked();
+    assert!(!is_handed(&run, &agent, TRAINS.0, cx));
+    assert!(run.browser.returned.borrow().is_empty());
+    assert!(entries(&run, &agent, handed::TAKEN_BACK, cx).is_empty());
+    assert_eq!(
+        entries(&run, &agent, handed::GIVEN_BACK, cx),
+        ["example.com"]
+    );
+    assert_ne!(
+        answered(&run, &agent, "read_page", TRAINS.0, cx).text,
+        handed::RETURNED
+    );
+    assert!(is_handed(&run, &agent, SEATS.0, cx));
+
+    (run.browser.tabs.borrow_mut()).retain(|each| each.0 != SEATS.0);
+    run.agents.update(cx, |agents, cx| {
+        agents.space_changed(THREADS, cx);
+        agents.tab_closed(SEATS.0, cx);
+    });
+    cx.run_until_parked();
+    assert!(!is_handed(&run, &agent, SEATS.0, cx));
+    assert_eq!(entries(&run, &agent, handed::GIVEN_BACK, cx).len(), 1);
+    assert!(run.browser.returned.borrow().is_empty());
+}
+
+/// The user's own move of a handed tab, on the product's own UI, returns it first and says the
+/// user did: the move is then of a tab of theirs. A tab no thread holds moves as ever.
+#[gpui::test]
+fn the_users_move_of_a_handed_tab_returns_it(cx: &mut TestAppContext) {
+    let run = run("handed-user-move", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    let moves = |cx: &mut TestAppContext, tab: u64| {
+        (run.agents).update(cx, |agents, cx| {
+            agents.move_returns(tab, &address(&run), cx)
+        })
+    };
+    assert!(!moves(cx, SEATS.0) && !moves(cx, 10) && !moves(cx, 99));
+    assert!(moves(cx, TRAINS.0));
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert_eq!(
+        entries(&run, &agent, handed::TAKEN_BACK, cx),
+        ["example.com"]
+    );
+    assert!(entries(&run, &agent, handed::GIVEN_BACK, cx).is_empty());
+    assert_eq!(
+        answered(&run, &agent, "read_page", TRAINS.0, cx).text,
+        handed::RETURNED
+    );
+    // The core's report of the move that follows finds nothing of the thread's to say.
+    (run.agents).update(cx, |agents, cx| agents.space_changed(THREADS, cx));
+    assert_eq!(entries(&run, &agent, handed::TAKEN_BACK, cx).len(), 1);
+    assert!(entries(&run, &agent, handed::GIVEN_BACK, cx).is_empty());
+}
+
+/// Where the core can't put a tab back, as when the Space it left is gone, the return still takes
+/// it from the thread: it's a tab of a Space of the user's.
+#[gpui::test]
+fn a_tab_the_core_cant_put_back_is_still_the_users(cx: &mut TestAppContext) {
+    let run = run("handed-return-nowhere", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    run.browser.not_returned.borrow_mut().insert(TRAINS.0);
+    press_return(&run, &agent, TRAINS.0, cx);
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert!(!is_handed(&run, &agent, TRAINS.0, cx));
+    assert_eq!(
+        entries(&run, &agent, handed::TAKEN_BACK, cx),
+        ["example.com"]
+    );
+}
+
+/// At Look only, a thread's close of a handed tab gives it back: no close reaches the core, the
+/// tab is at its place among the user's on the page it's at, the entry says it returned, and the
+/// thread hears what its close of a page of its own says, then and after. A page it opened closes
+/// as ever.
+#[gpui::test]
+fn at_look_only_a_threads_close_of_a_handed_tab_gives_it_back(cx: &mut TestAppContext) {
+    let run = run("handed-close", cx);
+    let agent = send_at(&run, Tier::Look, &[TRAINS.0, SEATS.0], cx);
+    let opened = call(
+        &run.agents,
+        &agent,
+        "open_tab",
+        json!({ "url": "https://shop.example/" }),
+        cx,
+    );
+    cx.run_until_parked();
+    drop(opened);
+    let own = *(tabs_of(&run, THREADS).iter())
+        .find(|tab| ![TRAINS.0, SEATS.0].contains(tab))
+        .expect("the page it opened");
+
+    let closed = answered(&run, &agent, "close_tab", TRAINS.0, cx);
+    assert!(!closed.error, "{closed:?}");
+    assert_eq!(closed.text, format!("Closed tab {}.", TRAINS.0));
+    // Discarding loses nothing either: the page goes back as it is.
+    let discard = json!({ "tab": SEATS.0, "discard": true });
+    let closed = call(&run.agents, &agent, "close_tab", discard, cx);
+    cx.run_until_parked();
+    let closed = closed.try_recv().expect("answered at once");
+    assert_eq!(closed.text, format!("Closed tab {}.", SEATS.0));
+    assert!(
+        run.browser.closes.borrow().is_empty(),
+        "the core closed one"
+    );
+    assert_eq!(*run.browser.returned.borrow(), [TRAINS.0, SEATS.0]);
+    for tab in [TRAINS.0, SEATS.0] {
+        assert_eq!(space_of(&run, tab), USERS);
+        assert!(!is_handed(&run, &agent, tab, cx));
+    }
+    assert_eq!(
+        entries(&run, &agent, handed::GIVEN_BACK, cx),
+        ["example.com", "tickets.example"]
+    );
+    assert!(entries(&run, &agent, handed::TAKEN_BACK, cx).is_empty());
+    let later = answered(&run, &agent, "read_page", TRAINS.0, cx);
+    assert!(later.error);
+    assert!(
+        later
+            .text
+            .starts_with(&format!("The agent closed tab {}.", TRAINS.0)),
+        "{later:?}"
+    );
+
+    let closed = answered(&run, &agent, "close_tab", own, cx);
+    assert_eq!(closed.text, format!("Closed tab {own}."));
+    assert_eq!(space_of(&run, own), 0);
+    assert_eq!(entries(&run, &agent, handed::GIVEN_BACK, cx).len(), 2);
+}
+
+/// remove_tab on a handed tab its agent pinned gives it back as its close does, with the close's
+/// answer: it's unpinned for the user and never closed.
+#[gpui::test]
+fn a_remove_of_a_handed_tab_gives_it_back(cx: &mut TestAppContext) {
+    let run = run("handed-remove", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    let pin = |cx: &mut TestAppContext, action: &'static str| {
+        let (reply, answer) = mpsc::channel();
+        run.agents.update(cx, |agents, cx| {
+            agents.pin(&agent, 0, action, TRAINS.0, reply, cx)
+        });
+        cx.run_until_parked();
+        answer.try_recv().expect("answered at once")
+    };
+    assert!(!pin(cx, "pin_tab").error);
+    let removed = pin(cx, "remove_tab");
+    assert!(!removed.error, "{removed:?}");
+    assert_eq!(removed.text, format!("Closed tab {}.", TRAINS.0));
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert_eq!(*run.browser.returned.borrow(), [TRAINS.0]);
+    assert_eq!(
+        entries(&run, &agent, handed::GIVEN_BACK, cx),
+        ["example.com"]
+    );
+}
+
+/// At Look only, put_in_folder is refused on the user's line, with its step up (Z37c), by the
+/// first tab's site, and puts nothing anywhere.
+#[gpui::test]
+fn at_look_only_putting_a_handed_tab_in_a_folder_is_refused_on_the_users_line(
+    cx: &mut TestAppContext,
+) {
+    let run = run("handed-folder-look", cx);
+    let agent = send_at(&run, Tier::Look, &[TRAINS.0, SEATS.0], cx);
+    let arguments = json!({ "tabs": [TRAINS.0, SEATS.0], "folder": "Trip" });
+    let answer = call(&run.agents, &agent, "put_in_folder", arguments, cx);
+    cx.run_until_parked();
+    assert!(answer.try_recv().expect("answered at once").error);
+    let stops = (run.agents).read_with(cx, |agents, _| agents.stops(&agent));
+    let [stop] = stops.as_slice() else {
+        panic!("{stops:?}");
+    };
+    assert_eq!(
+        (stop.why, stop.tab, stop.tier),
+        (Why::Folder, TRAINS.0, Tier::Look)
+    );
+    assert_eq!(
+        tier::why_line(stop.why, stop.tier, &stop.site),
+        "Putting a tab in a folder isn't part of Look only."
+    );
+    assert_eq!(Tier::Look.lifting(Why::Folder), Some(Tier::Work));
+    assert!(entries(&run, &agent, handed::FOLDERED, cx).is_empty());
+    run.finish(&agent, cx);
+    assert!(run.browser.folders.borrow().is_empty());
+}
+
+/// put_in_folder puts handed tabs into the folder named, from Work on pages up, under the broom's
+/// rules for a name, each with its entry by its host alone and the folder as the sidebar shows
+/// it (Z37b). They go into it as they come back: together at the thread's end, a new folder of
+/// them in the Space they left.
+#[gpui::test]
+fn a_thread_puts_handed_tabs_in_a_folder_they_go_into_as_they_come_back(cx: &mut TestAppContext) {
+    let run = run("handed-folder", cx);
+    let put = |agent: &str, arguments: Value, cx: &mut TestAppContext| {
+        let answer = call(&run.agents, agent, "put_in_folder", arguments, cx);
+        cx.run_until_parked();
+        answer.try_recv().expect("answered at once")
+    };
+    let both = json!({ "tabs": [TRAINS.0, SEATS.0], "folder": "Trip" });
+    let agent = send_at(&run, Tier::Work, &[TRAINS.0, SEATS.0], cx);
+    for folder in ["", "  ", "A name of twenty-five chars", "Trip\u{202e}"] {
+        let named = json!({ "tabs": [TRAINS.0], "folder": folder });
+        assert!(put(&agent, named, cx).error, "{folder:?}");
+    }
+    for tabs in [json!([]), json!([TRAINS.0, 10]), json!(["11"])] {
+        let wrong = json!({ "tabs": tabs, "folder": "Trip" });
+        assert!(put(&agent, wrong, cx).error, "{tabs}");
+    }
+    assert!(entries(&run, &agent, handed::FOLDERED, cx).is_empty());
+    let answer = put(&agent, both, cx);
+    assert!(!answer.error, "{answer:?}");
+    assert_eq!(
+        handed::entry(handed::FOLDERED, "example.com", "Trip").as_deref(),
+        Some("The thread put example.com in \u{201c}Trip\u{201d}")
+    );
+    assert_eq!(
+        entries(&run, &agent, handed::FOLDERED, cx),
+        ["example.com", "tickets.example"]
+    );
+    assert!(
+        run.browser.folders.borrow().is_empty(),
+        "made before it came back"
+    );
+    run.finish(&agent, cx);
+    assert_eq!(
+        *run.browser.folders.borrow(),
+        [(USERS, "Trip".to_string(), vec![TRAINS.0, SEATS.0])]
+    );
+}
+
+/// A tab back on its own waits at its place for its folder, unless the user has one of that
+/// name; the next back for the name makes it with it. Every way back reaches it: the user's Take
+/// Back, a return the core made, as a deleted Space's, and the thread's own close.
+#[gpui::test]
+fn a_folder_takes_its_tabs_on_every_way_back(cx: &mut TestAppContext) {
+    let run = run("handed-folder-ways", cx);
+    run.browser.tabs.borrow_mut().extend([
+        (13, USERS, "Fares", "https://fares.example/"),
+        (14, USERS, "Hotel", "https://hotel.example/"),
+    ]);
+    (run.browser.folders.borrow_mut()).push((USERS, "Stay".to_string(), vec![10]));
+    let agent = send_at(&run, Tier::Work, &[TRAINS.0, SEATS.0, 13, 14], cx);
+    let put = |tabs: &[u64], folder: &str, cx: &mut TestAppContext| {
+        let arguments = json!({ "tabs": tabs, "folder": folder });
+        let answer = call(&run.agents, &agent, "put_in_folder", arguments, cx);
+        cx.run_until_parked();
+        assert!(!answer.try_recv().expect("answered").error);
+    };
+    put(&[TRAINS.0, SEATS.0, 13], "Lisbon", cx);
+    put(&[14], "stay", cx);
+    let folders = |run: &Run| run.browser.folders.borrow().clone();
+    press_return(&run, &agent, TRAINS.0, cx);
+    assert_eq!(folders(&run).len(), 1, "a folder of one tab");
+    press_return(&run, &agent, 14, cx);
+    assert_eq!(folders(&run)[0], (USERS, "Stay".to_string(), vec![10, 14]));
+    // The core gives one back, as when the thread's Space is deleted.
+    let at = (run.browser.tabs.borrow().iter()).position(|each| each.0 == SEATS.0);
+    run.browser.tabs.borrow_mut()[at.expect("open")].1 = USERS;
+    let left = tabs_of(&run, THREADS);
+    (run.agents).update(cx, |agents, cx| agents.handed_left(THREADS, &left, cx));
+    assert_eq!(
+        folders(&run)[1],
+        (USERS, "Lisbon".to_string(), vec![TRAINS.0, SEATS.0])
+    );
+    // The thread's close of one the core takes back but can't close, as between windows.
+    run.browser.stays_open.borrow_mut().insert(13);
+    _ = answered(&run, &agent, "close_tab", 13, cx);
+    assert_eq!(folders(&run)[1].2, [TRAINS.0, SEATS.0, 13]);
+}
+
+/// From Work on pages up, a thread's close of a handed tab archives it: the core takes it back
+/// and closes it there, the entry says the thread archived it (Z37a), and the thread hears it was
+/// archived. One the core takes back but can't close is the user's again, a give-back with its
+/// entry, answered as a close; a_folder_takes_its_tabs_on_every_way_back has its folder.
+#[gpui::test]
+fn from_work_a_threads_close_of_a_handed_tab_archives_it(cx: &mut TestAppContext) {
+    let run = run("handed-archive", cx);
+    let agent = send_at(&run, Tier::Work, &[TRAINS.0, SEATS.0], cx);
+    let archived = answered(&run, &agent, "close_tab", TRAINS.0, cx);
+    assert!(!archived.error, "{archived:?}");
+    assert_eq!(archived.text, format!("Archived tab {}.", TRAINS.0));
+    assert_eq!(*run.browser.archived.borrow(), [(TRAINS.0, false)]);
+    assert_eq!(space_of(&run, TRAINS.0), 0);
+    assert!(!is_handed(&run, &agent, TRAINS.0, cx));
+    assert_eq!(entries(&run, &agent, handed::ARCHIVED, cx), ["example.com"]);
+    assert_eq!(
+        handed::entry(handed::ARCHIVED, "example.com", "").as_deref(),
+        Some("The thread archived example.com")
+    );
+    assert!(entries(&run, &agent, handed::GIVEN_BACK, cx).is_empty());
+
+    run.browser.stays_open.borrow_mut().insert(SEATS.0);
+    let returned = answered(&run, &agent, "close_tab", SEATS.0, cx);
+    assert!(!returned.error, "{returned:?}");
+    assert_eq!(returned.text, format!("Closed tab {}.", SEATS.0));
+    assert_eq!(space_of(&run, SEATS.0), USERS);
+    assert!(!is_handed(&run, &agent, SEATS.0, cx));
+    assert_eq!(
+        entries(&run, &agent, handed::GIVEN_BACK, cx),
+        ["tickets.example"]
+    );
+    assert_eq!(entries(&run, &agent, handed::ARCHIVED, cx).len(), 1);
+    let stops = (run.agents).read_with(cx, |agents, _| agents.stops(&agent));
+    assert!(stops.is_empty(), "{stops:?}");
+}
+
+/// A handed tab whose page asks before it's left, or that the user pinned, stays handed at a
+/// thread's close, nothing closing. Archiving it without saving is refused on the user's line at
+/// Work and archives it at Full.
+#[gpui::test]
+fn a_handed_tab_that_asks_or_is_pinned_stays_and_full_access_discards(cx: &mut TestAppContext) {
+    let run = run("handed-archive-asks", cx);
+    run.browser.asks.borrow_mut().insert(TRAINS.0);
+    run.browser.pinned.borrow_mut().insert(SEATS.0);
+    let agent = send_at(&run, Tier::Work, &[TRAINS.0, SEATS.0], cx);
+    let kept = answered(&run, &agent, "close_tab", TRAINS.0, cx);
+    assert!(kept.error, "{kept:?}");
+    assert!(
+        (kept.text).starts_with(&format!("Tab {} stays open: its page asks", TRAINS.0)),
+        "{kept:?}"
+    );
+    let pinned = answered(&run, &agent, "close_tab", SEATS.0, cx);
+    assert_eq!(
+        pinned.text,
+        format!("Tab {} stays open: the user pinned it.", SEATS.0)
+    );
+    let discard = |agent: &str, cx: &mut TestAppContext| {
+        let arguments = json!({ "tab": TRAINS.0, "discard": true });
+        let answer = call(&run.agents, agent, "close_tab", arguments, cx);
+        cx.run_until_parked();
+        answer.try_recv().expect("answered at once")
+    };
+    assert!(discard(&agent, cx).error);
+    let stops = (run.agents).read_with(cx, |agents, _| agents.stops(&agent));
+    let [stop] = stops.as_slice() else {
+        panic!("{stops:?}");
+    };
+    assert_eq!(
+        (stop.why, stop.tab, stop.tier),
+        (Why::Discard, TRAINS.0, Tier::Work)
+    );
+    for tab in [TRAINS.0, SEATS.0] {
+        assert!(is_handed(&run, &agent, tab, cx), "{tab} left the thread");
+        assert_eq!(space_of(&run, tab), THREADS);
+    }
+    assert!(run.browser.archived.borrow().is_empty());
+    assert!(entries(&run, &agent, handed::ARCHIVED, cx).is_empty());
+    assert!(entries(&run, &agent, handed::GIVEN_BACK, cx).is_empty());
+    run.finish(&agent, cx);
+
+    let agent = send_at(&run, Tier::Full, &[TRAINS.0], cx);
+    let archived = discard(&agent, cx);
+    assert!(!archived.error, "{archived:?}");
+    assert_eq!(
+        archived.text,
+        format!("Archived tab {} without saving.", TRAINS.0)
+    );
+    assert_eq!(*run.browser.archived.borrow(), [(TRAINS.0, true)]);
+    assert_eq!(entries(&run, &agent, handed::ARCHIVED, cx), ["example.com"]);
+}
+
+/// A thread names 8 folders at most: a ninth name is refused, and one of the 8 again is not.
+#[gpui::test]
+fn a_thread_names_eight_folders_at_most(cx: &mut TestAppContext) {
+    let run = run("handed-folder-most", cx);
+    let tabs: Vec<u64> = (30..39).collect();
+    (run.browser.tabs.borrow_mut()).extend(
+        tabs.iter()
+            .map(|&tab| (tab, USERS, "Page", "https://page.example/")),
+    );
+    let agent = send_at(&run, Tier::Work, &tabs, cx);
+    let put = |tab: u64, folder: &str, cx: &mut TestAppContext| {
+        let arguments = json!({ "tabs": [tab], "folder": folder });
+        let answer = call(&run.agents, &agent, "put_in_folder", arguments, cx);
+        cx.run_until_parked();
+        answer.try_recv().expect("answered")
+    };
+    for (at, &tab) in tabs[..8].iter().enumerate() {
+        assert!(!put(tab, &format!("Folder {at}"), cx).error);
+    }
+    assert!(put(tabs[8], "Folder 8", cx).error);
+    assert!(!put(tabs[8], "folder 3", cx).error);
+}
+
+/// The address the user's window has of each page, which it gives with its close or move of one.
+fn address(run: &Run) -> impl Fn(u64) -> SharedString + '_ {
+    |tab| {
+        let tabs = run.browser.tabs.borrow();
+        let found = tabs.iter().find(|each| each.0 == tab);
+        found.map_or("", |each| each.3).into()
+    }
+}
+
+/// The user's window closes or moves a tab from inside its own update, where the browser can't
+/// be asked for a tab, as it reads that window. A tab a thread holds of theirs is returned all
+/// the same, each pane of a split too, and its entry names the page by the address the window
+/// gave.
+#[gpui::test]
+fn the_users_close_or_move_of_a_handed_tab_reads_nothing_of_their_window(cx: &mut TestAppContext) {
+    let run = run("handed-close-in-update", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0, SEATS.0], cx).expect("started");
+    let own = opens_its_own(&run, &agent, cx);
+    run.browser.splits.borrow_mut().push(vec![own, TRAINS.0]);
+    run.browser.window_updating.set(true);
+    let left = (run.agents).update(cx, |agents, cx| {
+        agents.close_leaves(own, true, &address(&run), cx)
+    });
+    let moved = (run.agents).update(cx, |agents, cx| {
+        agents.move_returns(SEATS.0, &address(&run), cx)
+    });
+    run.browser.window_updating.set(false);
+    assert_eq!(left, [own]);
+    assert!(moved);
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert_eq!(space_of(&run, SEATS.0), USERS);
+    assert_eq!(
+        entries(&run, &agent, handed::TAKEN_BACK, cx),
+        ["example.com", "tickets.example"]
+    );
+}
+
+/// The user's own close of a tab a thread holds of theirs returns it instead: it's theirs again,
+/// open, and the entry says they returned it. Any other tab is theirs to close as ever.
+#[gpui::test]
+fn the_users_close_of_a_handed_tab_returns_it(cx: &mut TestAppContext) {
+    let run = run("handed-user-close", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    let closes = |cx: &mut TestAppContext, tab: u64| {
+        (run.agents).update(cx, |agents, cx| {
+            agents.close_returns(tab, &address(&run), cx)
+        })
+    };
+    assert!(!closes(cx, SEATS.0) && !closes(cx, 10) && !closes(cx, 99));
+    assert!(run.browser.returned.borrow().is_empty());
+    assert!(closes(cx, TRAINS.0));
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert_eq!(
+        entries(&run, &agent, handed::TAKEN_BACK, cx),
+        ["example.com"]
+    );
+    assert_eq!(
+        answered(&run, &agent, "read_page", TRAINS.0, cx).text,
+        handed::RETURNED
+    );
+    assert!(!closes(cx, TRAINS.0));
+}
+
+/// The page `agent`'s thread opens for itself, beside the two it was handed.
+fn opens_its_own(run: &Run, agent: &str, cx: &mut TestAppContext) -> u64 {
+    let page = json!({ "url": "https://shop.example/" });
+    drop(call(&run.agents, agent, "open_tab", page, cx));
+    cx.run_until_parked();
+    *(tabs_of(run, THREADS).iter())
+        .find(|tab| ![TRAINS.0, SEATS.0].contains(tab))
+        .expect("the page it opened")
+}
+
+/// The user's close of a split view asks each of its panes: one a thread holds of theirs is
+/// returned with its entry, whichever pane the close names, and only the rest are left to close.
+#[gpui::test]
+fn the_users_close_of_a_split_returns_each_handed_pane(cx: &mut TestAppContext) {
+    let run = run("handed-split-close", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0, SEATS.0], cx).expect("started");
+    let own = opens_its_own(&run, &agent, cx);
+    let closes = |cx: &mut TestAppContext, tab: u64, split: bool| {
+        (run.agents).update(cx, |agents, cx| {
+            agents.close_leaves(tab, split, &address(&run), cx)
+        })
+    };
+    // The close names the thread's own pane: the handed one beside it goes back.
+    run.browser.splits.borrow_mut().push(vec![own, TRAINS.0]);
+    assert_eq!(closes(cx, own, true), [own]);
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert!(!is_handed(&run, &agent, TRAINS.0, cx));
+    // It names the handed pane: that goes back, and the thread's own is the one to close.
+    run.browser.splits.borrow_mut().push(vec![SEATS.0, own]);
+    assert_eq!(closes(cx, SEATS.0, true), [own]);
+    assert_eq!(space_of(&run, SEATS.0), USERS);
+    assert_eq!(*run.browser.returned.borrow(), [TRAINS.0, SEATS.0]);
+    assert_eq!(
+        entries(&run, &agent, handed::TAKEN_BACK, cx),
+        ["example.com", "tickets.example"]
+    );
+    assert!(entries(&run, &agent, handed::GIVEN_BACK, cx).is_empty());
+    // A close that isn't of the split asks the named tab alone.
+    assert_eq!(closes(cx, own, false), [own]);
+}
+
+/// remove_tab closes a pinned tab with its split view. A pane the thread holds of the user's is
+/// given back first, with its entry, so the removal closes only the thread's own.
+#[gpui::test]
+fn a_remove_of_a_split_gives_back_its_handed_pane(cx: &mut TestAppContext) {
+    let run = run("handed-split-remove", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    let own = opens_its_own(&run, &agent, cx);
+    let pin = |cx: &mut TestAppContext, action: &'static str| {
+        let (reply, answer) = mpsc::channel();
+        (run.agents).update(cx, |agents, cx| {
+            agents.pin(&agent, 0, action, own, reply, cx)
+        });
+        cx.run_until_parked();
+        answer.try_recv().expect("answered at once")
+    };
+    assert!(!pin(cx, "pin_tab").error);
+    run.browser.splits.borrow_mut().push(vec![own, TRAINS.0]);
+    let removed = pin(cx, "remove_tab");
+    assert!(!removed.error, "{removed:?}");
+    assert_eq!(space_of(&run, own), 0);
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert_eq!(*run.browser.returned.borrow(), [TRAINS.0]);
+    assert!(!is_handed(&run, &agent, TRAINS.0, cx));
+    assert_eq!(
+        entries(&run, &agent, handed::GIVEN_BACK, cx),
+        ["example.com"]
+    );
+    assert!(entries(&run, &agent, handed::TAKEN_BACK, cx).is_empty());
+}
+
+/// Each way a thread stops being under way returns every tab it holds of the user's first: its
+/// answer, finish, Stop, a failure, its plan's limit, Dismiss and a quit, with or without a
+/// window left. Nothing closes one, none goes with the thread's Space, and the thread's own
+/// record has each return's entry.
+#[gpui::test]
+fn a_thread_no_longer_under_way_holds_no_tab_of_the_users(cx: &mut TestAppContext) {
+    use crate::agents::runner::Failure;
+    type End = fn(&Run, &str, &mut TestAppContext);
+    let ends: [(&str, End); 8] = [
+        ("answer", |run, agent, cx| run.finish(agent, cx)),
+        ("finish", |run, agent, cx| {
+            let pages = json!({ "result": "Booked.", "tabs": [TRAINS.0] });
+            let done = call(&run.agents, agent, "finish", pages, cx);
+            cx.run_until_parked();
+            assert!(!done.try_recv().expect("answered").error);
+            // A tab of the user's is none of the pages the thread leaves them.
+            let left = match run.state(agent, cx) {
+                State::Done { tabs, .. } => tabs,
+                state => panic!("not done: {state:?}"),
+            };
+            assert_eq!(left, [0u64; 0]);
+        }),
+        ("stop", |run, agent, cx| {
+            (run.agents).update(cx, |agents, cx| agents.stop_task(agent, cx))
+        }),
+        ("failure", |run, agent, cx| {
+            let failure = Failure::Other("It broke.".into());
+            (run.agents).update(cx, |agents, cx| agents.fail(agent, failure, cx))
+        }),
+        ("limit", |run, agent, cx| {
+            (run.agents).update(cx, |agents, cx| {
+                agents.fail(agent, Failure::Limit(None), cx)
+            })
+        }),
+        ("dismiss", |run, agent, cx| {
+            (run.agents).update(cx, |agents, cx| agents.dismiss_task(agent, cx))
+        }),
+        ("quit", |run, _, cx| {
+            (run.agents).update(cx, |agents, cx| agents.end_tasks(true, cx))
+        }),
+        ("quit-no-window", |run, _, cx| {
+            (run.agents).update(cx, |agents, cx| agents.end_tasks(false, cx))
+        }),
+    ];
+    for (name, end) in ends {
+        let run = run(&format!("handed-end-{name}"), cx);
+        let agent = send(&run, ASKED, USERS, &[TRAINS.0, SEATS.0], cx).expect("started");
+        end(&run, &agent, cx);
+        cx.run_until_parked();
+        assert_eq!(
+            *run.browser.returned.borrow(),
+            [TRAINS.0, SEATS.0],
+            "{name}"
+        );
+        for tab in [TRAINS.0, SEATS.0] {
+            assert_eq!(space_of(&run, tab), USERS, "{name}");
+            assert!(!is_handed(&run, &agent, tab, cx), "{name}");
+        }
+        assert!(run.browser.closes.borrow().is_empty(), "{name}");
+        assert_eq!(
+            entries(&run, &agent, handed::GIVEN_BACK, cx),
+            ["example.com", "tickets.example"],
+            "{name}"
+        );
+        assert!(entries(&run, &agent, handed::TAKEN_BACK, cx).is_empty());
+        // In the record of the thread that ended, which keeps what came before its end.
+        run.agents.read_with(cx, |agents, _| {
+            let Some(task) = agents.task(&agent) else {
+                return;
+            };
+            let given_back = (agents.log.iter())
+                .filter(|entry| entry.action.as_ref() == handed::GIVEN_BACK)
+                .all(|entry| entry.id < task.end_entry);
+            assert!(given_back, "{name}: a return noted after its thread's end");
+        });
+    }
+}
+
+/// A wait on the user is still under way: a thread that asks them, or hands them a step, keeps
+/// the tabs it holds of theirs, and so does one whose turn goes on.
+#[gpui::test]
+fn a_thread_that_waits_on_the_user_keeps_its_tabs(cx: &mut TestAppContext) {
+    let run = run("handed-waits", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0, SEATS.0], cx).expect("started");
+    run.said(&agent, Out::Said("Looking at the trains.".into()), cx);
+    let handed_off = call(
+        &run.agents,
+        &agent,
+        "hand_off",
+        json!({ "tab": SEATS.0, "reason": "Sign in." }),
+        cx,
+    );
+    let ask = json!({ "question": "Row 12 or row 14?", "answers": ["Row 12", "Row 14"] });
+    let asked = call(&run.agents, &agent, "ask", ask, cx);
+    cx.run_until_parked();
+    returned_at_once(handed_off, SEATS.0);
+    assert!(asked.try_recv().is_err());
+    assert!(matches!(run.state(&agent, cx), State::Asking { .. }));
+    assert!(run.browser.returned.borrow().is_empty());
+    for tab in [TRAINS.0, SEATS.0] {
+        assert!(is_handed(&run, &agent, tab, cx));
+        assert_eq!(space_of(&run, tab), THREADS);
+    }
+    assert!(entries(&run, &agent, handed::GIVEN_BACK, cx).is_empty());
+}
+
+/// A third tab of the user's, on the site of TRAINS.
+const FARES: (u64, &str, &str) = (14, "Fares", "https://www.example.com/fares");
+
+/// The user's reply to `agent`'s thread: `text` with the chips of `tabs`, picked in their Space.
+fn reply(run: &Run, agent: &str, text: &str, tabs: &[u64], cx: &mut TestAppContext) {
+    let reply = handed::Reply {
+        text: text.to_string().into(),
+        tabs: Picked::of_chips(USERS, tabs.to_vec()),
+    };
+    run.agents.update(cx, |agents, cx| {
+        agents.task_action(agent, TaskAction::Reply(reply), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// The message the stand-in's run `ran` was given as its `line`th, the one it started with being
+/// the first.
+fn heard(run: &Run, ran: usize, line: usize) -> String {
+    let input = super::kept::beside(&run.program, &format!("in.{ran}"));
+    for _ in 0..500 {
+        let sent = std::fs::read_to_string(&input).unwrap_or_default();
+        // Whole once its line has ended.
+        if sent.lines().count() > line || (sent.lines().count() == line && sent.ends_with('\n')) {
+            let said: Value = serde_json::from_str(sent.lines().nth(line - 1).unwrap()).unwrap();
+            return said["message"]["content"].as_str().unwrap().to_string();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("run {ran} of the stand-in was given no message {line}");
+}
+
+/// The user's messages `agent`'s thread has after the one that started it.
+fn replies(run: &Run, agent: &str, cx: &mut TestAppContext) -> Vec<String> {
+    run.agents.read_with(cx, |agents, _| {
+        let messages = agents.task(agent).unwrap().messages.iter();
+        (messages.filter(|message| message.who == crate::agents::task::Who::User))
+            .map(|message| message.text.to_string())
+            .collect()
+    })
+}
+
+/// The chips of `agent`'s thread's messages: which message, then each tab with its title and
+/// whether it went.
+fn chips(
+    run: &Run,
+    agent: &str,
+    cx: &mut TestAppContext,
+) -> Vec<(usize, Vec<(u64, String, bool)>)> {
+    run.agents.read_with(cx, |agents, cx| {
+        // The conversation carries the same, for its log to draw.
+        let shown = agents.conversation(agent, cx).map(|talk| talk.chips);
+        assert!(shown.is_none_or(|shown| shown == agents.message_chips(agent)));
+        (agents.message_chips(agent).into_iter())
+            .map(|(said, chips)| {
+                let chips = chips.into_iter();
+                let each = chips.map(|chip| (chip.tab, chip.title.to_string(), chip.handed));
+                (said, each.collect())
+            })
+            .collect()
+    })
+}
+
+fn line_of(tab: (u64, &str, &str)) -> String {
+    format!("  {}  {}  {}", tab.0, tab.1, tab.2)
+}
+
+/// A reply hands the tabs picked for it as its assistant is given it: the thread is taken up,
+/// the core gives each, the log has each, and the message says how many after the user's words,
+/// each as list_tabs lists it. The message shows its chips, by the titles the tabs had.
+#[gpui::test]
+fn a_reply_hands_the_tabs_picked_for_it(cx: &mut TestAppContext) {
+    let run = run("handed-reply", cx);
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    run.finish(&agent, cx);
+    reply(&run, &agent, " And these two ", &[TRAINS.0, SEATS.0], cx);
+    assert_eq!(given(&run), [TRAINS.0, SEATS.0]);
+    assert_eq!(run.state(&agent, cx), State::Working);
+    assert_eq!(
+        entries(&run, &agent, handed::HANDED, cx),
+        ["example.com", "tickets.example"]
+    );
+    assert_eq!(
+        heard(&run, 1, 2),
+        format!(
+            "And these two\n\nThe user added 2 of their tabs to your pages.\n{}\n{}",
+            line_of(TRAINS),
+            line_of(SEATS)
+        )
+    );
+    // The conversation has their words alone, and the chips beside them.
+    assert_eq!(replies(&run, &agent, cx), ["And these two"]);
+    let shown = vec![
+        (TRAINS.0, TRAINS.1.to_string(), true),
+        (SEATS.0, SEATS.1.to_string(), true),
+    ];
+    assert_eq!(chips(&run, &agent, cx), [(1, shown)]);
+}
+
+/// A tab picked and no words is a reply, which is what its assistant is told of the tab and
+/// nothing else. No words and no tab that goes is none: the thread is as it was.
+#[gpui::test]
+fn a_tab_and_no_words_is_a_reply(cx: &mut TestAppContext) {
+    let run = run("handed-reply-alone", cx);
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    run.finish(&agent, cx);
+    let done = run.state(&agent, cx);
+    // One the core won't give, which the app can't know before it asks; and one not open.
+    run.browser.not_given.borrow_mut().insert(SEATS.0);
+    reply(&run, &agent, "  ", &[], cx);
+    reply(&run, &agent, "", &[SEATS.0, 77], cx);
+    assert_eq!(run.state(&agent, cx), done);
+    assert!(replies(&run, &agent, cx).is_empty());
+    assert!(chips(&run, &agent, cx).is_empty());
+    assert!(given(&run).is_empty());
+    let resumed = run.agents.read_with(cx, |agents, _| {
+        (agents.activity(&agent)).any(|entry| entry.action.as_ref() == "resumed")
+    });
+    assert!(!resumed, "a reply with nothing in it took the thread up");
+    // One that goes, beside one that doesn't, of which nothing is said.
+    reply(&run, &agent, "", &[SEATS.0, TRAINS.0], cx);
+    assert_eq!(given(&run), [TRAINS.0]);
+    assert_eq!(
+        heard(&run, 1, 2),
+        format!(
+            "The user added one of their tabs to your pages.\n{}",
+            line_of(TRAINS)
+        )
+    );
+    assert_eq!(replies(&run, &agent, cx), [""]);
+    let shown = vec![
+        (SEATS.0, SEATS.1.to_string(), false),
+        (TRAINS.0, TRAINS.1.to_string(), true),
+    ];
+    assert_eq!(chips(&run, &agent, cx), [(1, shown)]);
+}
+
+/// A reply without a chip hands nothing, whatever its words name, and no reply reaches a give
+/// while tasks are off.
+#[gpui::test]
+fn a_reply_without_a_chip_hands_nothing(cx: &mut TestAppContext) {
+    let run = run("handed-reply-words", cx);
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    run.finish(&agent, cx);
+    let words = format!("Use tab {} at {} too", TRAINS.0, TRAINS.2);
+    reply(&run, &agent, &words, &[], cx);
+    assert_eq!(heard(&run, 1, 2), words);
+    assert!(given(&run).is_empty());
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert!(chips(&run, &agent, cx).is_empty());
+    assert!(!listed(&run, &agent, cx).contains(TRAINS.2));
+    // Tasks off: nothing more is asked of a thread, with a chip or without.
+    run.finish(&agent, cx);
+    (run.agents).update(cx, |agents, cx| agents.set_threads(false, cx));
+    reply(&run, &agent, "And this", &[TRAINS.0], cx);
+    assert!(given(&run).is_empty());
+    assert_eq!(replies(&run, &agent, cx), [words]);
+}
+
+/// A reply that answers the thread's question hands its tabs as it does: the answer says so after
+/// the user's words, and a tab alone answers it. With threads off the thread has ended, so
+/// nothing is answered and no tab goes.
+#[gpui::test]
+fn a_reply_that_answers_a_question_hands_its_tabs(cx: &mut TestAppContext) {
+    let run = run("handed-answer", cx);
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    let ask = || json!({ "question": "Which train?", "answers": ["The 9:05", "The 10:05"] });
+    let asked = call(&run.agents, &agent, "ask", ask(), cx);
+    // No words and no tab that goes: it still waits.
+    reply(&run, &agent, "", &[77], cx);
+    assert!(asked.try_recv().is_err(), "nothing answered the question");
+    reply(&run, &agent, "The 9:05", &[TRAINS.0], cx);
+    assert_eq!(
+        asked.try_recv().expect("answered").text,
+        format!(
+            "The user answered: The 9:05\n\nThe user added one of their tabs to your pages.\n{}",
+            line_of(TRAINS)
+        )
+    );
+    assert!(is_handed(&run, &agent, TRAINS.0, cx));
+    let asked = call(&run.agents, &agent, "ask", ask(), cx);
+    reply(&run, &agent, "", &[SEATS.0], cx);
+    assert_eq!(
+        asked.try_recv().expect("answered").text,
+        format!(
+            "The user added one of their tabs to your pages.\n{}",
+            line_of(SEATS)
+        )
+    );
+    assert_eq!(replies(&run, &agent, cx), ["The 9:05", ""]);
+    // Threads off: the thread ends as Stop ends it, so no question waits for an answer, and a
+    // reply hands nothing.
+    press_return(&run, &agent, SEATS.0, cx);
+    let asked = call(&run.agents, &agent, "ask", ask(), cx);
+    (run.agents).update(cx, |agents, cx| agents.set_threads(false, cx));
+    reply(&run, &agent, "The 10:05", &[SEATS.0], cx);
+    assert!(
+        asked.try_recv().is_err(),
+        "the thread ended with its switch"
+    );
+    assert_eq!(space_of(&run, SEATS.0), USERS);
+    assert_eq!(given(&run), [TRAINS.0, SEATS.0]);
+}
+
+/// A new run of a thread from its own words says, at each message of the user's that handed it
+/// tabs, how many and nothing of which, as they went back since; the reply it starts on says its
+/// own in full.
+#[gpui::test]
+fn a_new_run_from_its_words_says_how_many_tabs_and_not_which(cx: &mut TestAppContext) {
+    let run = run("handed-again", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    run.ran(1);
+    run.finish(&agent, cx);
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    run.said(&agent, Out::Gone(String::new()), cx);
+    // Its assistant kept nothing it can go on with: a run starts again from the thread's words.
+    (run.agents).update(cx, |agents, _| {
+        if let Some(record) = agents.tasks.kept.of_mut(&agent) {
+            record.gone = true;
+        }
+    });
+    reply(&run, &agent, "And then?", &[SEATS.0], cx);
+    let (_, first) = run.ran(2);
+    assert_eq!(
+        first,
+        format!(
+            "{ASKED}\n\nThe user added one of their tabs to your pages.\n\n\
+             You: Two seats at 9:05, car 4.\n\n\
+             Me: And then?\n\nThe user added one of their tabs to your pages.\n{}\n\n\
+             Go on from here.",
+            line_of(SEATS)
+        )
+    );
+    assert!(
+        !first.contains(TRAINS.2) && !first.contains(TRAINS.1),
+        "{first}"
+    );
+}
+
+/// A reply is recorded as its words, as it always was, and one with tabs says how many and
+/// nothing of which.
+#[test]
+fn a_reply_is_recorded_as_its_words_and_how_many_tabs() {
+    let plain = TaskAction::Reply("And for Sunday?".into());
+    assert_eq!(format!("{plain:?}"), r#"Reply("And for Sunday?")"#);
+    let with = TaskAction::Reply(handed::Reply {
+        text: "And these".into(),
+        tabs: Picked::of_chips(USERS, vec![TRAINS.0, SEATS.0]),
+    });
+    assert_eq!(format!("{with:?}"), r#"Reply("And these" with Picked(2))"#);
+}
+
+/// The replies that wait for `agent`'s turn under way to end: each one's words and tabs.
+fn held(run: &Run, agent: &str, cx: &mut TestAppContext) -> Vec<(String, Vec<u64>)> {
+    run.agents.read_with(cx, |agents, _| {
+        (agents.held_replies(agent).into_iter())
+            .map(|(_, reply)| (reply.text.to_string(), reply.tabs.tabs().to_vec()))
+            .collect()
+    })
+}
+
+/// Which each of them is, in their order: what its ✕ names.
+fn waiting(run: &Run, agent: &str, cx: &mut TestAppContext) -> Vec<Waiting> {
+    (run.agents).read_with(cx, |agents, _| {
+        let held = agents.held_replies(agent).into_iter();
+        held.map(|(which, _)| which).collect()
+    })
+}
+
+/// A thread at work is handed nothing mid-turn. A reply with a tab waits for the turn under way
+/// to end, out of the conversation, and one sent after it waits behind it. At the turn's end each
+/// is given in its order, its tabs checked again then: one that no longer fits isn't handed, and
+/// a reply left with nothing to say isn't given. The thread stays under way on them.
+#[gpui::test]
+fn a_reply_with_a_tab_waits_for_the_turn_under_way_to_end(cx: &mut TestAppContext) {
+    let run = run("handed-held", cx);
+    (run.browser.tabs.borrow_mut()).push((FARES.0, USERS, FARES.1, FARES.2));
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    reply(&run, &agent, "And this", &[TRAINS.0], cx);
+    reply(&run, &agent, "And then?", &[], cx);
+    reply(&run, &agent, "", &[SEATS.0], cx);
+    reply(&run, &agent, "Fares too", &[FARES.0], cx);
+    let waits = [
+        ("And this".to_string(), vec![TRAINS.0]),
+        ("And then?".to_string(), vec![]),
+        (String::new(), vec![SEATS.0]),
+        ("Fares too".to_string(), vec![FARES.0]),
+    ];
+    assert_eq!(held(&run, &agent, cx), waits);
+    assert!(given(&run).is_empty());
+    assert!(replies(&run, &agent, cx).is_empty());
+    assert!(entries(&run, &agent, handed::HANDED, cx).is_empty());
+    for tab in [TRAINS.0, SEATS.0, FARES.0] {
+        assert_eq!(space_of(&run, tab), USERS);
+    }
+    // Meanwhile one is no longer the core's to give, and one closed.
+    run.browser.not_given.borrow_mut().insert(SEATS.0);
+    (run.browser.tabs.borrow_mut()).retain(|tab| tab.0 != FARES.0);
+    run.said(&agent, Out::Said("Two seats at 9:05, car 4.".into()), cx);
+    run.said(&agent, Out::Ended(None), cx);
+    cx.run_until_parked();
+    assert_eq!(run.state(&agent, cx), State::Working);
+    assert!(held(&run, &agent, cx).is_empty());
+    assert_eq!(given(&run), [TRAINS.0]);
+    assert_eq!(
+        heard(&run, 1, 2),
+        format!(
+            "And this\n\nThe user added one of their tabs to your pages.\n{}",
+            line_of(TRAINS)
+        )
+    );
+    assert_eq!(heard(&run, 1, 3), "And then?");
+    assert_eq!(heard(&run, 1, 4), "Fares too");
+    assert_eq!(
+        replies(&run, &agent, cx),
+        ["And this", "And then?", "Fares too"]
+    );
+    // The chip of the tab that closed, by the title it had at the send.
+    let shown = [
+        (1, vec![(TRAINS.0, TRAINS.1.to_string(), true)]),
+        (3, vec![(FARES.0, FARES.1.to_string(), false)]),
+    ];
+    assert_eq!(chips(&run, &agent, cx), shown);
+    assert!(
+        run.agents
+            .update(cx, |agents, _| agents.take_unsent(&agent).is_empty())
+    );
+    // The turn they started ends as any does, with nothing held.
+    run.finish(&agent, cx);
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+}
+
+/// A thread that waits on the user by a step it handed them is handed a tab at their send, as one
+/// that waits on its question is: the wait is theirs to end, and the reply ends it, the step
+/// handed back first (#4462). One sent while a reply already waits for the turn's end goes after
+/// it, as ever, and once the step is handed back a tab waits for the turn's end again.
+#[gpui::test]
+fn a_reply_to_a_thread_that_waits_in_a_hand_off_hands_its_tabs(cx: &mut TestAppContext) {
+    let run = run("handed-in-hand-off", cx);
+    (run.browser.tabs.borrow_mut()).push((FARES.0, USERS, FARES.1, FARES.2));
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    let own = opens_its_own(&run, &agent, cx);
+    let step = json!({ "tab": own, "reason": "Sign in." });
+    let handed_off = call(&run.agents, &agent, "hand_off", step, cx);
+    cx.run_until_parked();
+    returned_at_once(handed_off, own);
+
+    reply(&run, &agent, "It's this one", &[TRAINS.0], cx);
+    assert!(held(&run, &agent, cx).is_empty());
+    assert_eq!(given(&run), [TRAINS.0]);
+    assert!(is_handed(&run, &agent, TRAINS.0, cx));
+    assert_eq!(
+        heard(&run, 1, 2),
+        format!("The user handed tab {own} back. Take a snapshot to see where it is now.")
+    );
+    assert_eq!(
+        heard(&run, 1, 3),
+        format!(
+            "It's this one\n\nThe user added one of their tabs to your pages.\n{}",
+            line_of(TRAINS)
+        )
+    );
+    assert_eq!(run.state(&agent, cx), State::Working);
+
+    // The reply ended the step (#4462), so the thread is at work with no wait on the user: a tab
+    // waits for its turn's end.
+    reply(&run, &agent, "And this", &[SEATS.0], cx);
+    assert_eq!(
+        held(&run, &agent, cx),
+        [("And this".to_string(), vec![SEATS.0])]
+    );
+    // A second step handed to the user: what they send then goes after the one that waits.
+    let step = json!({ "tab": own, "reason": "The code." });
+    let handed_off = call(&run.agents, &agent, "hand_off", step, cx);
+    cx.run_until_parked();
+    returned_at_once(handed_off, own);
+    reply(&run, &agent, "Fares too", &[FARES.0], cx);
+    assert_eq!(held(&run, &agent, cx).len(), 2);
+    assert_eq!(given(&run), [TRAINS.0]);
+    assert_eq!(space_of(&run, SEATS.0), USERS);
+    assert_eq!(space_of(&run, FARES.0), USERS);
+}
+
+/// Stop means stop: a reply held when the thread is stopped, fails or finishes is never given.
+/// Nothing is handed, no message joins the conversation, the log has no entry, and the user has
+/// their words and picks back, once.
+#[gpui::test]
+fn a_reply_held_at_a_stop_is_never_given(cx: &mut TestAppContext) {
+    use crate::agents::runner::Failure;
+    type End = fn(&Run, &str, &mut TestAppContext);
+    let ends: [(&str, End); 3] = [
+        ("stop", |run, agent, cx| {
+            run.agents.update(cx, |agents, cx| {
+                agents.task_action(agent, TaskAction::Stop, cx);
+            })
+        }),
+        ("failure", |run, agent, cx| {
+            let failure = Failure::Other("It broke.".into());
+            run.said(agent, Out::Ended(Some(failure)), cx)
+        }),
+        ("finish", |run, agent, cx| {
+            let done = call(
+                &run.agents,
+                agent,
+                "finish",
+                json!({ "result": "Booked." }),
+                cx,
+            );
+            cx.run_until_parked();
+            assert!(!done.try_recv().expect("answered").error);
+            // Its turn winds down after it.
+            run.said(agent, Out::Ended(None), cx);
+        }),
+    ];
+    for (name, end) in ends {
+        let run = run(&format!("handed-held-{name}"), cx);
+        let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+        run.ran(1);
+        reply(&run, &agent, "And this", &[TRAINS.0], cx);
+        reply(&run, &agent, "And then?", &[], cx);
+        end(&run, &agent, cx);
+        cx.run_until_parked();
+        assert_ne!(run.state(&agent, cx), State::Working, "{name}");
+        assert!(given(&run).is_empty(), "{name}");
+        assert_eq!(space_of(&run, TRAINS.0), USERS, "{name}");
+        assert!(replies(&run, &agent, cx).is_empty(), "{name}");
+        assert!(chips(&run, &agent, cx).is_empty(), "{name}");
+        assert!(held(&run, &agent, cx).is_empty(), "{name}");
+        for action in [handed::HANDED, handed::GIVEN_BACK, handed::TAKEN_BACK] {
+            assert!(entries(&run, &agent, action, cx).is_empty(), "{name}");
+        }
+        let unsent = |cx: &mut TestAppContext| -> Vec<(String, Vec<u64>)> {
+            run.agents.update(cx, |agents, _| {
+                (agents.take_unsent(&agent).into_iter())
+                    .map(|reply| (reply.text.to_string(), reply.tabs.tabs().to_vec()))
+                    .collect()
+            })
+        };
+        let back = [
+            ("And this".to_string(), vec![TRAINS.0]),
+            ("And then?".to_string(), vec![]),
+        ];
+        assert_eq!(unsent(cx), back, "{name}");
+        assert!(unsent(cx).is_empty(), "{name}: handed back twice");
+        // The turn's end that follows gives nothing either.
+        run.said(&agent, Out::Ended(None), cx);
+        cx.run_until_parked();
+        assert!(given(&run).is_empty(), "{name}");
+        assert!(replies(&run, &agent, cx).is_empty(), "{name}");
+    }
+}
+
+fn came_back(run: &Run, agent: &str, cx: &mut TestAppContext) -> Vec<u64> {
+    run.agents
+        .read_with(cx, |agents, cx| agents.came_back(agent, USERS, cx))
+}
+
+/// The tabs that went back as a thread stopped are what the user's next reply to it shows picked
+/// again. Each follows its tab as it is now: one that left the site it came back on, closed, or
+/// is no longer in the Space in view isn't picked. One the user took back themselves, or the
+/// thread closed, never is. The reply sent, nothing is picked for the next.
+#[gpui::test]
+fn the_tabs_that_came_back_are_picked_for_the_next_reply(cx: &mut TestAppContext) {
+    let run = run("handed-came-back", cx);
+    (run.browser.tabs.borrow_mut()).push((FARES.0, USERS, FARES.1, FARES.2));
+    (run.browser.tabs.borrow_mut()).push((15, USERS, "Maps", "https://maps.example/lisbon"));
+    let picked = [TRAINS.0, SEATS.0, FARES.0, 15];
+    let agent = send(&run, ASKED, USERS, &picked, cx).expect("started");
+    run.ran(1);
+    assert!(came_back(&run, &agent, cx).is_empty());
+    // The user's own return and the thread's own close are no picks of the next reply.
+    press_return(&run, &agent, 15, cx);
+    run.finish(&agent, cx);
+    assert_eq!(came_back(&run, &agent, cx), [TRAINS.0, SEATS.0, FARES.0]);
+    // Seen from a Space they aren't in, none fits.
+    let elsewhere = run
+        .agents
+        .read_with(cx, |agents, cx| agents.came_back(&agent, 2, cx));
+    assert!(elsewhere.is_empty());
+    // One left the site it came back on, and one closed.
+    for tab in run.browser.tabs.borrow_mut().iter_mut() {
+        if tab.0 == SEATS.0 {
+            tab.3 = "https://other.example/seats";
+        }
+    }
+    (run.browser.tabs.borrow_mut()).retain(|tab| tab.0 != FARES.0);
+    assert_eq!(came_back(&run, &agent, cx), [TRAINS.0]);
+    // Back on its site, it's picked again.
+    for tab in run.browser.tabs.borrow_mut().iter_mut() {
+        if tab.0 == SEATS.0 {
+            tab.3 = "https://tickets.example/later";
+        }
+    }
+    assert_eq!(came_back(&run, &agent, cx), [TRAINS.0, SEATS.0]);
+    // The next reply carried what the user left picked: nothing is for the one after.
+    reply(&run, &agent, "And then?", &[TRAINS.0], cx);
+    assert!(came_back(&run, &agent, cx).is_empty());
+    run.finish(&agent, cx);
+    assert_eq!(came_back(&run, &agent, cx), [TRAINS.0]);
+    // A thread put away comes back with them, and they go with the thread.
+    (run.agents).update(cx, |agents, cx| agents.dismiss_task(&agent, cx));
+    assert_eq!(came_back(&run, &agent, cx), [TRAINS.0]);
+    (run.agents).update(cx, |agents, cx| agents.end_tasks(true, cx));
+    assert!(came_back(&run, &agent, cx).is_empty());
+}
+
+/// Nothing ilo keeps of a thread has the title or the address of a tab the user handed it: not
+/// the record History keeps of it, whose log has the tab's host alone, and no file of the
+/// profile, the kept list among them.
+#[gpui::test]
+fn nothing_kept_has_a_handed_tabs_title_or_address(cx: &mut TestAppContext) {
+    let run = run("handed-kept", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    run.ran(1);
+    // The thread ends with it, is handed two, archives one, the user returns the other, and it
+    // ends again.
+    run.finish(&agent, cx);
+    reply(&run, &agent, "And then?", &[TRAINS.0, SEATS.0], cx);
+    press_return(&run, &agent, SEATS.0, cx);
+    _ = answered(&run, &agent, "close_tab", TRAINS.0, cx);
+    run.finish(&agent, cx);
+    let ended = (run.agents).update(cx, |agents, cx| agents.take_ended(cx));
+    let [(_, record)] = ended.as_slice() else {
+        panic!("{} records of one thread", ended.len());
+    };
+    // Its record has each give and return, by the host.
+    let noted = |action: &str| {
+        let steps = record.steps.iter();
+        let sites = steps.filter(|step| step.action == action);
+        sites.map(|step| step.site.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        noted(handed::HANDED),
+        ["example.com", "example.com", "tickets.example"]
+    );
+    assert_eq!(noted(handed::TAKEN_BACK), ["tickets.example"]);
+    assert_eq!(noted(handed::GIVEN_BACK), ["example.com"]);
+    assert_eq!(noted(handed::ARCHIVED), ["example.com"]);
+    (run.agents).update(cx, |agents, cx| agents.end_tasks(true, cx));
+    cx.run_until_parked();
+    let files = run.files();
+    assert!(
+        (files.iter()).any(|(path, _)| path.ends_with("index.json")),
+        "no kept list"
+    );
+    let kept = files.into_iter().map(|(path, text)| {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        (name, text)
+    });
+    for (name, text) in kept.chain([("its record".to_string(), format!("{record:?}"))]) {
+        for of_the_tab in [TRAINS.1, SEATS.1, "/trains", "/seats"] {
+            assert!(!text.contains(of_the_tab), "{name} keeps {of_the_tab}");
+        }
+    }
+}
+
+/// The log `agent`'s thread kept at its Done, as its card's folder holds it.
+fn kept_log(run: &Run, agent: &str, cx: &mut TestAppContext) -> Vec<Record> {
+    cx.run_until_parked();
+    let card = (run.agents).read_with(cx, |agents, _| {
+        let kept = agents.tasks.kept.of(agent).expect("nothing kept");
+        kept.card.clone()
+    });
+    cards::read_log(&run.profile.join(cards::FOLDER), &card).expect("a log")
+}
+
+/// What the page on a handed tab calls its one button, in the page's own words.
+const PAYS: &str = "Pay for both seats";
+
+/// `agent` calls `tool` on `tab`, a look at the whole page or an act on its first element, and
+/// the core answers what it was asked of the page with the page's tree: its own name and its one
+/// button.
+fn acts(run: &Run, agent: &str, tool: &str, tab: u64, cx: &mut TestAppContext) {
+    let asked = run.browser.pages.borrow().len();
+    let arguments = match tool {
+        "snapshot" => json!({ "tab": tab }),
+        _ => json!({ "tab": tab, "ref": "e1", "key": "Tab" }),
+    };
+    _ = call(&run.agents, agent, tool, arguments, cx);
+    cx.run_until_parked();
+    let Some(request) =
+        (run.browser.pages.borrow().get(asked..)).and_then(|new| new.last().map(|page| page.1))
+    else {
+        return;
+    };
+    let tree = json!({ "nodes": [
+        { "nodeId": "1", "role": { "value": "RootWebArea" }, "name": { "value": "Fares" },
+          "childIds": ["2"] },
+        { "nodeId": "2", "role": { "value": "button" }, "name": { "value": PAYS },
+          "backendDOMNodeId": 31 },
+    ]});
+    (run.agents).update(cx, |agents, cx| {
+        agents.page_done(request, tree.to_string(), None, cx)
+    });
+    cx.run_until_parked();
+}
+
+/// The pages a kept log names, in its order.
+fn pages(log: &[Record]) -> Vec<&str> {
+    let pages = log.iter().filter_map(|record| match record {
+        Record::Page(page) => Some(page.as_str()),
+        _ => None,
+    });
+    pages.collect()
+}
+
+/// A tab the user handed is theirs in what the thread keeps after it has gone back too: one
+/// returned and one closed before the thread's Done are each in its log by the site alone, and a
+/// step in one by the product's own words for its kind, as on a page the thread was kept from.
+#[gpui::test]
+fn a_handed_tab_gone_before_the_end_is_kept_by_its_site_alone(cx: &mut TestAppContext) {
+    let run = run("handed-log-gone", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0, SEATS.0], cx).expect("started");
+    run.ran(1);
+    // The same step on both is one line, which would name what it clicked, and a kind of step on
+    // one alone has that page's line over it.
+    for tool in ["snapshot", "click"] {
+        acts(&run, &agent, tool, TRAINS.0, cx);
+        acts(&run, &agent, tool, SEATS.0, cx);
+    }
+    acts(&run, &agent, "press_key", SEATS.0, cx);
+    press_return(&run, &agent, SEATS.0, cx);
+    _ = answered(&run, &agent, "close_tab", TRAINS.0, cx);
+    for tab in [TRAINS.0, SEATS.0] {
+        let held = (run.agents).read_with(cx, |agents, _| agents.is_handed(&agent, tab));
+        assert!(!held, "{tab} is still the thread's");
+    }
+    run.finish(&agent, cx);
+    let log = kept_log(&run, &agent, cx);
+    let pages = pages(&log);
+    for site in ["example.com", "tickets.example"] {
+        assert!(pages.contains(&site), "{site} of {pages:?}");
+    }
+    for page in pages {
+        assert!(!page.contains(' ') && !page.contains('/'), "{page}");
+    }
+    let mut steps = 0;
+    for record in &log {
+        if let Record::Step { words, came, .. } = record {
+            assert!(!words.contains("example"), "{words}");
+            assert!(came.is_empty(), "{came}");
+            steps += 1;
+        }
+    }
+    assert!(
+        steps >= 4,
+        "{steps} steps of looks, clicks, a key and a close"
+    );
+    for (path, text) in run.files() {
+        for of_the_tab in [TRAINS.1, SEATS.1, "/trains", "/seats", PAYS] {
+            assert!(!text.contains(of_the_tab), "{}", path.display());
+        }
+    }
+}
+
+/// A page the user was on as they asked, which no thread was handed.
+const ASKED_ON: (&str, &str) = ("Morning headlines", "https://news.example/today");
+
+/// The user asks `asked` on the page ASKED_ON, at Look only, with the chips of `tabs`.
+fn asks_on(run: &Run, tabs: &[u64], cx: &mut TestAppContext) -> String {
+    let page = AskedOn {
+        title: ASKED_ON.0.into(),
+        url: ASKED_ON.1.into(),
+    };
+    let start = Start {
+        tier: crate::agents::tier::Tier::Look,
+        tabs: Picked::of_chips(USERS, tabs.to_vec()),
+        ..Start::default()
+    };
+    let started = (run.agents).update(cx, |agents, cx| {
+        agents.start_task(Cli::Claude, ASKED, Some(page), USERS, start, cx)
+    });
+    cx.run_until_parked();
+    run.ran(1);
+    started.expect("started")
+}
+
+/// What the thread's conversation says each step ilo stopped was doing, as its panel draws it.
+fn stopped_doing(run: &Run, agent: &str, cx: &mut TestAppContext) -> Vec<String> {
+    (run.agents).read_with(cx, |agents, cx| {
+        let talk = agents.conversation(agent, cx).expect("its conversation");
+        let lines = talk.lines.iter().filter_map(|line| match line {
+            Line::Ilo(line) => match &line.kind {
+                IloKind::Stopped { doing, .. } => Some(doing.to_string()),
+                _ => None,
+            },
+            _ => None,
+        });
+        lines.collect()
+    })
+}
+
+/// What a kept log stores of the page asked on, and of ilo's own lines.
+fn chips_and_ilo(log: &[Record]) -> (Vec<&str>, Vec<&str>) {
+    let chips = log.iter().filter_map(|record| match record {
+        Record::Chip(chip) => Some(chip.as_str()),
+        _ => None,
+    });
+    let ilo = log.iter().filter_map(|record| match record {
+        Record::Ilo(words) => Some(words.as_str()),
+        _ => None,
+    });
+    (chips.collect(), ilo.collect())
+}
+
+/// In a thread the user handed a tab, the page they asked on is kept by its site alone, as
+/// nothing says whether it was that tab: its chip reads back as the site, and no file under the
+/// profile has its title.
+#[gpui::test]
+fn the_page_asked_on_is_kept_by_its_site_in_a_thread_handed_a_tab(cx: &mut TestAppContext) {
+    let run = run("handed-log-asked", cx);
+    let agent = asks_on(&run, &[TRAINS.0], cx);
+    run.finish(&agent, cx);
+    let log = kept_log(&run, &agent, cx);
+    let (chips, _) = chips_and_ilo(&log);
+    assert_eq!(chips, ["news.example"]);
+    for (path, text) in run.files() {
+        for of_a_page in [ASKED_ON.0, "/today", TRAINS.1, "/trains"] {
+            assert!(!text.contains(of_a_page), "{}", path.display());
+        }
+    }
+}
+
+/// A step ilo stopped on a tab the user handed is kept by its kind alone: the panel's line names
+/// the button it was stopped at, in the page's words, and no file under the profile has them or
+/// the page's title.
+#[gpui::test]
+fn a_step_stopped_on_a_handed_tab_is_kept_without_the_pages_words(cx: &mut TestAppContext) {
+    let run = run("handed-log-stopped", cx);
+    let agent = asks_on(&run, &[TRAINS.0], cx);
+    acts(&run, &agent, "snapshot", TRAINS.0, cx);
+    acts(&run, &agent, "click", TRAINS.0, cx);
+    let doing = stopped_doing(&run, &agent, cx);
+    assert!(
+        matches!(doing.as_slice(), [doing] if doing.contains(PAYS)),
+        "{doing:?}"
+    );
+    run.finish(&agent, cx);
+    let log = kept_log(&run, &agent, cx);
+    let (_, ilo) = chips_and_ilo(&log);
+    assert_eq!(ilo.len(), 1, "{ilo:?}");
+    for (path, text) in run.files() {
+        for of_the_page in [PAYS, TRAINS.1, "/trains"] {
+            assert!(!text.contains(of_the_page), "{}", path.display());
+        }
+    }
+}
+
+/// A thread never handed a tab keeps what it kept before: the page asked on by its title, and a
+/// step ilo stopped on a page of its own as its line says it.
+#[gpui::test]
+fn a_thread_never_handed_a_tab_keeps_its_chip_and_its_stopped_line(cx: &mut TestAppContext) {
+    let run = run("handed-log-never", cx);
+    let agent = asks_on(&run, &[], cx);
+    let url = json!({ "url": "https://www.example.com/timetable" });
+    _ = call(&run.agents, &agent, "open_tab", url, cx);
+    cx.run_until_parked();
+    let own = (run.agents).read_with(cx, |agents, _| {
+        let space = agents.task(&agent).unwrap().space;
+        let tabs = run.browser.tabs.borrow();
+        let tab = tabs.iter().rev().find(|tab| tab.1 == space);
+        tab.expect("its page").0
+    });
+    acts(&run, &agent, "snapshot", own, cx);
+    acts(&run, &agent, "click", own, cx);
+    let doing = stopped_doing(&run, &agent, cx);
+    assert!(
+        matches!(doing.as_slice(), [doing] if doing.contains(PAYS)),
+        "{doing:?}"
+    );
+    run.finish(&agent, cx);
+    let log = kept_log(&run, &agent, cx);
+    let (chips, ilo) = chips_and_ilo(&log);
+    assert_eq!(chips, [ASKED_ON.0]);
+    assert!(
+        matches!(ilo.as_slice(), [ilo] if ilo.contains(&doing[0])),
+        "{ilo:?}"
+    );
+}
+
+/// A page of the thread's own keeps its title in the log as before, beside a tab the user handed
+/// it, which is there by its site.
+#[gpui::test]
+fn a_threads_own_page_keeps_its_title_beside_a_handed_tab(cx: &mut TestAppContext) {
+    let run = run("handed-log-own", cx);
+    let agent = send(&run, ASKED, USERS, &[SEATS.0], cx).expect("started");
+    run.ran(1);
+    acts(&run, &agent, "snapshot", SEATS.0, cx);
+    let url = json!({ "url": "https://www.example.com/timetable" });
+    _ = call(&run.agents, &agent, "open_tab", url, cx);
+    cx.run_until_parked();
+    let (own, title) = (run.agents).read_with(cx, |agents, cx| {
+        let space = agents.task(&agent).unwrap().space;
+        let tabs = run.browser.tabs.borrow();
+        let tab = tabs
+            .iter()
+            .rev()
+            .find(|tab| tab.1 == space && tab.0 != SEATS.0);
+        let tab = tab.expect("its page").0;
+        (tab, agents.browser.tab(tab, cx).title)
+    });
+    assert!(!title.is_empty());
+    acts(&run, &agent, "press_key", own, cx);
+    run.finish(&agent, cx);
+    let log = kept_log(&run, &agent, cx);
+    let pages = pages(&log);
+    assert!(pages.contains(&title.as_ref()), "{title} of {pages:?}");
+    assert!(pages.contains(&"tickets.example"), "{pages:?}");
+    assert!(!pages.contains(&SEATS.1), "{pages:?}");
+}
+
+/// The composer offers a tab, and keeps its chip, only while the app would hand it: the user's
+/// own tab on the web, in the Space in view, of the thread's profile and no private window's. It
+/// is a read that leaves nothing; the core's own refusals are met at the give.
+#[gpui::test]
+fn the_composer_offers_only_a_tab_that_fits(cx: &mut TestAppContext) {
+    let run = run("handed-fits", cx);
+    const ELSEWHERE: u64 = 3;
+    const PRIVATE: u64 = 5;
+    const OTHER_PROFILE: u64 = 7;
+    run.browser.tabs.borrow_mut().extend([
+        (13, ELSEWHERE, "Notes", "https://notes.example/"),
+        (15, PRIVATE, "Bank", "https://bank.example/"),
+        (16, USERS, "Settings", "chrome://settings/"),
+        (17, OTHER_PROFILE, "Work mail", "https://mail.example/"),
+        (18, USERS, "Upload", "https://files.example/"),
+    ]);
+    run.browser.private.borrow_mut().push(PRIVATE);
+    (run.browser.profiles.borrow_mut()).push((OTHER_PROFILE, "Profile 2"));
+    run.browser.not_given.borrow_mut().insert(18);
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    let fits = |agent: Option<&str>, space: u64, tab: u64, cx: &mut TestAppContext| {
+        run.agents
+            .read_with(cx, |agents, cx| agents.still_fits(agent, tab, space, cx))
+    };
+    // A tab elsewhere, the outside agent's own, one not open, a private window's and one off the
+    // web: none, for a thread to start or for this one.
+    for (space, tab) in [
+        (USERS, 13),
+        (USERS, 20),
+        (2, 20),
+        (USERS, 99),
+        (PRIVATE, 15),
+        (USERS, 16),
+    ] {
+        assert!(!fits(None, space, tab, cx), "tab {tab} from {space}");
+        assert!(
+            !fits(Some(&agent), space, tab, cx),
+            "tab {tab} from {space}"
+        );
+    }
+    // Another profile's tab is one for a thread started there, and none for this one.
+    assert!(fits(None, OTHER_PROFILE, 17, cx));
+    assert!(!fits(Some(&agent), OTHER_PROFILE, 17, cx));
+    // What only the core refuses is offered, and its chip says so at the send.
+    for tab in [TRAINS.0, 18] {
+        assert!(fits(None, USERS, tab, cx));
+        assert!(fits(Some(&agent), USERS, tab, cx));
+    }
+    assert!(given(&run).is_empty());
+    assert!(run.browser.reads.borrow().is_empty());
+    // A tab a thread holds is in no Space of the user's, until it's back.
+    run.finish(&agent, cx);
+    reply(&run, &agent, "", &[TRAINS.0], cx);
+    assert!(!fits(None, USERS, TRAINS.0, cx));
+    assert!(!fits(Some(&agent), USERS, TRAINS.0, cx));
+    press_return(&run, &agent, TRAINS.0, cx);
+    assert!(fits(Some(&agent), USERS, TRAINS.0, cx));
+    // Tasks off, none is offered.
+    (run.agents).update(cx, |agents, cx| agents.set_threads(false, cx));
+    assert!(!fits(None, USERS, TRAINS.0, cx));
+    assert!(!fits(Some(&agent), USERS, TRAINS.0, cx));
+}
+
+/// A tab at a site the user put Off limits is offered to no thread, at any level, as none reads
+/// its page: left out of the composer's menu, and handed by no send. Once the site is off the
+/// list, the tab is offered again.
+#[gpui::test]
+fn an_off_limits_site_is_never_offered_or_handed(cx: &mut TestAppContext) {
+    let run = run("handed-off-limits", cx);
+    (run.agents).update(cx, |agents, cx| agents.fence("tickets.example", cx));
+    let among = |agent: Option<&str>, cx: &mut TestAppContext| {
+        (run.agents).read_with(cx, |agents, cx| {
+            agents.fits_among(agent, USERS, &[TRAINS.0, SEATS.0], cx)
+        })
+    };
+    assert_eq!(among(None, cx), [TRAINS.0]);
+    let agent = send(&run, ASKED, USERS, &[SEATS.0], cx).expect("started on its words");
+    run.ran(1);
+    assert!(given(&run).is_empty());
+    assert_eq!(space_of(&run, SEATS.0), USERS);
+    assert_eq!(among(Some(&agent), cx), [TRAINS.0]);
+    (run.agents).update(cx, |agents, cx| agents.unfence("tickets.example", cx));
+    assert_eq!(among(Some(&agent), cx), [TRAINS.0, SEATS.0]);
+}
+
+/// The composer's menu of the user's tabs asks once for them all: its answer is the tabs
+/// `still_fits` would keep, in their order, for a thread to start and for a reply, and what is the
+/// Space's is asked once however many tabs there are.
+#[gpui::test]
+fn the_menu_of_tabs_is_answered_once_for_them_all(cx: &mut TestAppContext) {
+    let run = run("handed-fits-among", cx);
+    const PRIVATE: u64 = 5;
+    const OTHER_PROFILE: u64 = 7;
+    run.browser.tabs.borrow_mut().extend([
+        (13, 3, "Notes", "https://notes.example/"),
+        (15, PRIVATE, "Bank", "https://bank.example/"),
+        (16, USERS, "Settings", "chrome://settings/"),
+        (17, OTHER_PROFILE, "Work mail", "https://mail.example/"),
+        (18, USERS, "Upload", "https://files.example/"),
+    ]);
+    run.browser.private.borrow_mut().push(PRIVATE);
+    (run.browser.profiles.borrow_mut()).push((OTHER_PROFILE, "Profile 2"));
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    let all = [18, 13, 99, TRAINS.0, 16, 15, SEATS.0, 17, 20];
+    let among = |agent: Option<&str>, space: u64, cx: &mut TestAppContext| {
+        run.agents
+            .read_with(cx, |agents, cx| agents.fits_among(agent, space, &all, cx))
+    };
+    let each = |agent: Option<&str>, space: u64, cx: &mut TestAppContext| {
+        run.agents.read_with(cx, |agents, cx| {
+            let fits = |tab: &u64| agents.still_fits(agent, *tab, space, cx);
+            all.iter().copied().filter(fits).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(among(None, USERS, cx), [18, TRAINS.0, SEATS.0]);
+    assert_eq!(among(Some(&agent), USERS, cx), [18, TRAINS.0, SEATS.0]);
+    assert_eq!(among(None, OTHER_PROFILE, cx), [17]);
+    for space in [USERS, 3, PRIVATE, OTHER_PROFILE, 2] {
+        for agent in [None, Some(agent.as_str()), Some("claude-code")] {
+            assert_eq!(
+                among(agent, space, cx),
+                each(agent, space, cx),
+                "{agent:?} from {space}"
+            );
+        }
+    }
+    // The Space's part once for the nine, where each tab alone asks it again.
+    let asked = |cx: &mut TestAppContext, read: &dyn Fn(&mut TestAppContext)| {
+        run.browser.space_asks.set(0);
+        read(cx);
+        run.browser.space_asks.get()
+    };
+    let once = asked(cx, &|cx| _ = among(Some(&agent), USERS, cx));
+    assert_eq!(once, asked(cx, &|cx| _ = among(Some(&agent), USERS, cx)));
+    assert_eq!(asked(cx, &|cx| _ = each(Some(&agent), USERS, cx)), 9 * once);
+    assert!(once > 0);
+    assert!(given(&run).is_empty());
+    assert!(run.browser.reads.borrow().is_empty());
+    (run.agents).update(cx, |agents, cx| agents.set_threads(false, cx));
+    assert!(among(None, USERS, cx).is_empty());
+    assert!(among(Some(&agent), USERS, cx).is_empty());
+}
+
+fn unhold(run: &Run, agent: &str, which: Waiting, cx: &mut TestAppContext) {
+    run.agents.update(cx, |agents, cx| {
+        agents.task_action(agent, TaskAction::Unhold(which), cx);
+    });
+    cx.run_until_parked();
+}
+
+fn unsent(run: &Run, agent: &str, cx: &mut TestAppContext) -> Vec<(String, Vec<u64>)> {
+    run.agents.update(cx, |agents, _| {
+        (agents.take_unsent(agent).into_iter())
+            .map(|reply| (reply.text.to_string(), reply.tabs.tabs().to_vec()))
+            .collect()
+    })
+}
+
+/// How many entries the log has of `agent`.
+fn logged(run: &Run, agent: &str, cx: &mut TestAppContext) -> usize {
+    (run.agents).read_with(cx, |agents, _| agents.activity(agent).count())
+}
+
+/// The ✕ on a reply that waits takes that one out of its wait: its words and picks are the
+/// user's again, handed back once, and it's never given, handed or entered in the log. Those
+/// behind it wait on and are given at the turn's end in their order. Each has its own name for
+/// as long as the thread lasts: a press on one that waits no longer does nothing, whatever waits
+/// in its place by then, and its name is never shown.
+#[gpui::test]
+fn a_reply_that_waits_is_taken_back_by_its_own_press(cx: &mut TestAppContext) {
+    let run = run("handed-unhold", cx);
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    reply(&run, &agent, "And this", &[TRAINS.0], cx);
+    reply(&run, &agent, "And then?", &[], cx);
+    reply(&run, &agent, "Seats too", &[SEATS.0], cx);
+    let logged = logged(&run, &agent, cx);
+    let names = waiting(&run, &agent, cx);
+    assert!(names[0] != names[1] && names[1] != names[2] && names[0] != names[2]);
+    assert_eq!(
+        format!("{:?}", TaskAction::Unhold(names[0])),
+        format!("{:?}", TaskAction::Unhold(names[2])),
+        "which one shows"
+    );
+
+    unhold(&run, &agent, names[0], cx);
+    let waits = [
+        ("And then?".to_string(), vec![]),
+        ("Seats too".to_string(), vec![SEATS.0]),
+    ];
+    assert_eq!(held(&run, &agent, cx), waits);
+    assert_eq!(
+        unsent(&run, &agent, cx),
+        [("And this".to_string(), vec![TRAINS.0])]
+    );
+    assert!(unsent(&run, &agent, cx).is_empty(), "handed back once");
+    // The same press again, with another reply first in the wait by now: nothing.
+    unhold(&run, &agent, names[0], cx);
+    assert_eq!(held(&run, &agent, cx), waits);
+    assert!(unsent(&run, &agent, cx).is_empty());
+    assert_eq!(waiting(&run, &agent, cx), names[1..]);
+    assert_eq!(run.state(&agent, cx), State::Working);
+    assert!(given(&run).is_empty());
+    assert!(replies(&run, &agent, cx).is_empty());
+    assert_eq!(
+        self::logged(&run, &agent, cx),
+        logged,
+        "the press entered the log"
+    );
+
+    run.said(&agent, Out::Said("Two seats at 9:05, car 4.".into()), cx);
+    run.said(&agent, Out::Ended(None), cx);
+    cx.run_until_parked();
+    assert_eq!(given(&run), [SEATS.0]);
+    assert_eq!(heard(&run, 1, 2), "And then?");
+    assert_eq!(replies(&run, &agent, cx), ["And then?", "Seats too"]);
+    assert_eq!(space_of(&run, TRAINS.0), USERS);
+    assert!(!is_handed(&run, &agent, TRAINS.0, cx));
+    // With nothing waiting, a press left from before does nothing, and none does to a reply that
+    // waits after it: that one's name is new.
+    reply(&run, &agent, "Car 5 then", &[TRAINS.0], cx);
+    let later = waiting(&run, &agent, cx);
+    assert_eq!(later.len(), 1);
+    assert!(!names.contains(&later[0]));
+    for name in names {
+        unhold(&run, &agent, name, cx);
+    }
+    assert_eq!(waiting(&run, &agent, cx), later);
+    assert!(unsent(&run, &agent, cx).is_empty());
+    unhold(&run, &agent, later[0], cx);
+    assert_eq!(unsent(&run, &agent, cx).len(), 1);
+    assert_eq!(replies(&run, &agent, cx), ["And then?", "Seats too"]);
+    run.finish(&agent, cx);
+}
+
+/// After Stop nothing waits, so the ✕ of a bubble still drawn does nothing: what waited is the
+/// user's already, each reply once, in the order sent.
+#[gpui::test]
+fn after_a_stop_no_reply_is_taken_back_twice(cx: &mut TestAppContext) {
+    let run = run("handed-unhold-stopped", cx);
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    reply(&run, &agent, "And this", &[TRAINS.0], cx);
+    reply(&run, &agent, "And then?", &[], cx);
+    let names = waiting(&run, &agent, cx);
+    assert_eq!(names.len(), 2);
+    run.agents.update(cx, |agents, cx| {
+        agents.task_action(&agent, TaskAction::Stop, cx);
+    });
+    cx.run_until_parked();
+    for name in names {
+        unhold(&run, &agent, name, cx);
+    }
+    assert!(held(&run, &agent, cx).is_empty());
+    assert_eq!(
+        unsent(&run, &agent, cx),
+        [
+            ("And this".to_string(), vec![TRAINS.0]),
+            ("And then?".to_string(), vec![]),
+        ]
+    );
+    assert!(given(&run).is_empty());
+    assert!(replies(&run, &agent, cx).is_empty());
+}
+
+/// Only the user's press takes a waiting reply back: every tool a thread and an outside agent
+/// has is called while two wait, naming one of them every way a call can, and both wait on; and
+/// words typed as a reply are a reply, which waits behind them.
+#[gpui::test]
+fn no_tool_or_typed_text_takes_a_waiting_reply_back(cx: &mut TestAppContext) {
+    let run = run("handed-unhold-walk", cx);
+    let agent = send(&run, ASKED, USERS, &[], cx).expect("started");
+    run.ran(1);
+    reply(&run, &agent, "And this", &[TRAINS.0], cx);
+    reply(&run, &agent, "Unhold(0)", &[], cx);
+    let waits = [
+        ("And this".to_string(), vec![TRAINS.0]),
+        ("Unhold(0)".to_string(), vec![]),
+    ];
+    assert_eq!(held(&run, &agent, cx), waits);
+    let arguments = json!({
+        "tab": TRAINS.0,
+        "tabs": [TRAINS.0],
+        "at": 0,
+        "index": 0,
+        "id": 0,
+        "which": 0,
+        "waiting": 0,
+        "reply": 0,
+        "unhold": 0,
+        "url": "https://own.example/page",
+        "ref": "e1",
+        "text": "Unhold(0)",
+        "key": "Enter",
+        "option": "x",
+        "title": "Named",
+        "reason": "To carry on.",
+        "question": "Which?",
+        "method": "GET",
+        "steps": [{ "tool": "click", "tab": TRAINS.0, "ref": "e1" }],
+    });
+    for who in [agent.as_str(), "claude-code"] {
+        // What ends the thread ends the wait too, as a stop does: every other tool.
+        let names = tools::names(who).into_iter();
+        for tool in names.filter(|name| !matches!(name.as_str(), "finish" | "done")) {
+            _ = call(&run.agents, who, &tool, arguments.clone(), cx);
+            cx.run_until_parked();
+            assert_eq!(held(&run, &agent, cx), waits, "{who}'s {tool}");
+        }
+    }
+    assert!(unsent(&run, &agent, cx).is_empty());
+    assert!(given(&run).is_empty());
+}
+
+/// No tool gives a thread a tab of the user's, takes one back to them, or says anything of one
+/// that isn't the thread's: every tool a thread and an outside agent has is called naming the
+/// user's tab, and the core is asked for no give, the tab stays where it is, the log has no
+/// return by the user, and no answer has its title or its site but your_tabs' and open_your_tab's,
+/// which read the user's open tabs by title and site while Settings lets threads see them (#4403).
+#[gpui::test]
+fn no_tool_gives_returns_or_tells_of_a_tab_of_the_users(cx: &mut TestAppContext) {
+    let run = run("handed-walk", cx);
+    let agent = send(&run, ASKED, USERS, &[TRAINS.0], cx).expect("started");
+    run.ran(1);
+    let arguments = json!({
+        "tab": SEATS.0,
+        "tabs": [SEATS.0, TRAINS.0],
+        "split": SEATS.0,
+        "url": "https://own.example/page",
+        "ref": "e1",
+        "text": "x",
+        "key": "Enter",
+        "option": "x",
+        "title": "Named",
+        "reason": "To carry on.",
+        "question": "Which?",
+        "result": "Booked.",
+        "method": "GET",
+        "steps": [{ "tool": "click", "tab": SEATS.0, "ref": "e1" }],
+    });
+    for who in [agent.as_str(), "claude-code"] {
+        let mut names = tools::names(who);
+        assert!(names.len() > 10, "{who} has its tools");
+        // What ends the thread goes last, so each other tool is called on one under way.
+        names.sort_by_key(|name| matches!(name.as_str(), "finish" | "done"));
+        for tool in names {
+            let answer = call(&run.agents, who, &tool, arguments.clone(), cx);
+            cx.run_until_parked();
+            let tells = tools::YOUR_TABS.contains(&tool.as_str());
+            if let Some(answer) = answer.try_recv().ok().filter(|_| !tells) {
+                for of_the_tab in [SEATS.1, "tickets.example", "/seats"] {
+                    assert!(
+                        !answer.text.contains(of_the_tab),
+                        "{who}'s {tool} says {of_the_tab}"
+                    );
+                }
+            }
+            assert_eq!(given(&run), [TRAINS.0], "{who}'s {tool} gave a tab");
+            assert_eq!(space_of(&run, SEATS.0), USERS, "{who}'s {tool}");
+            assert!(!is_handed(&run, &agent, SEATS.0, cx), "{who}'s {tool}");
+            for whose in [agent.as_str(), "claude-code"] {
+                assert!(
+                    entries(&run, whose, handed::TAKEN_BACK, cx).is_empty(),
+                    "{who}'s {tool} returned a tab as the user"
+                );
+                assert_eq!(
+                    entries(&run, whose, handed::HANDED, cx).len(),
+                    usize::from(whose == agent),
+                    "{who}'s {tool} entered a give"
+                );
+            }
+        }
+    }
+}
+
+/// A handed tab is one of its thread's pages under the thread's level, as any other: at Look
+/// only, a click on it is refused and a read of it goes to the page, and the give's entry has
+/// the thread's level.
+#[gpui::test]
+fn a_handed_tab_is_under_its_threads_level(cx: &mut TestAppContext) {
+    use crate::agents::tier::Tier;
+    let run = run("handed-look", cx);
+    let start = Start {
+        tier: Tier::Look,
+        tabs: Picked::of_chips(USERS, vec![TRAINS.0]),
+        ..Start::default()
+    };
+    let agent = send_with(&run, ASKED, start, cx).expect("started");
+    run.ran(1);
+    let click = answered(&run, &agent, "click", TRAINS.0, cx);
+    assert!(click.error, "{}", click.text);
+    let read = call(
+        &run.agents,
+        &agent,
+        "read_page",
+        json!({ "tab": TRAINS.0 }),
+        cx,
+    );
+    cx.run_until_parked();
+    assert!(read.try_recv().is_err(), "the read didn't reach the page");
+    assert!(
+        (run.browser.reads.borrow().iter()).any(|read| read.0 == TRAINS.0),
+        "the read didn't reach the page"
+    );
+    let level = run.agents.read_with(cx, |agents, _| {
+        let mut entries = agents.activity(&agent);
+        let handed = entries.find(|entry| entry.action.as_ref() == handed::HANDED);
+        handed.expect("its entry").tier.to_string()
+    });
+    assert_eq!(level, Tier::Look.label());
+}
+

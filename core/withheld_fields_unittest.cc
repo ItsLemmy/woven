@@ -1,7 +1,10 @@
 #include "browser_core/withheld_fields.h"
 
+#include <optional>
+#include <string>
 #include <vector>
 
+#include "base/values.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -97,6 +100,97 @@ TEST(WithheldFieldsTest, WhatTheAgentSees) {
   EXPECT_EQ(SeenOf(Holding(u"")), Seen::kEmpty);
 }
 
+// A field's kind is read from its type and autocomplete alone, whatever it holds or wherever it
+// came from: a password field by its type, in any case, and secret, which a card's number, its
+// code, its expiry and a one-time code's field are too.
+TEST(WithheldFieldsTest, AFieldsKindIsItsMarkups) {
+  EXPECT_TRUE(KindOf("password", std::nullopt).password);
+  EXPECT_TRUE(KindOf("PassWord", std::nullopt).secret);
+  for (const char* autocomplete :
+       {"cc-number", "cc-csc", "CC-EXP", "cc-exp-month", "one-time-code", "new-password"}) {
+    const FieldKind kind = KindOf("text", std::string(autocomplete));
+    EXPECT_FALSE(kind.password) << autocomplete;
+    EXPECT_TRUE(kind.secret) << autocomplete;
+  }
+  // No type, as a textarea has none, and no autocomplete.
+  EXPECT_FALSE(KindOf(std::nullopt, std::nullopt).secret);
+  EXPECT_FALSE(KindOf("email", std::string("email")).secret);
+  EXPECT_FALSE(KindOf("tel", std::string("off")).password);
+}
+
+// Which secret a field that isn't a password field is for, by its autocomplete alone: a card's
+// by any "cc-" token, a one-time code's, or another; a password field is a password's, with no
+// kind, and a field with no autocomplete is no secret.
+TEST(WithheldFieldsTest, ASecretsKindIsItsAutocompletes) {
+  EXPECT_EQ(KindOf("text", std::string("cc-number")).kind, SecretKind::kCard);
+  EXPECT_EQ(KindOf("tel", std::string("section-pay billing CC-CSC")).kind, SecretKind::kCard);
+  EXPECT_EQ(KindOf("text", std::string("cc-exp-month")).kind, SecretKind::kCard);
+  EXPECT_EQ(KindOf("text", std::string("one-time-code")).kind, SecretKind::kCode);
+  EXPECT_TRUE(KindOf("text", std::string("one-time-code")).secret);
+  EXPECT_EQ(KindOf("text", std::string("current-password")).kind, SecretKind::kOther);
+  // A card's token wins over any other in the same attribute.
+  EXPECT_EQ(SecretKindOf("one-time-code cc-number"), SecretKind::kCard);
+  EXPECT_EQ(SecretKindOf("new-password one-time-code"), SecretKind::kCode);
+
+  const FieldKind password = KindOf("password", std::string("current-password"));
+  EXPECT_TRUE(password.password);
+  EXPECT_EQ(password.kind, SecretKind::kNone);
+  EXPECT_EQ(KindOf("password", std::string("one-time-code")).kind, SecretKind::kNone);
+
+  const FieldKind plain = KindOf("text", std::nullopt);
+  EXPECT_FALSE(plain.secret);
+  EXPECT_EQ(plain.kind, SecretKind::kNone);
+  EXPECT_EQ(KindOf("email", std::string("email")).kind, SecretKind::kNone);
+  EXPECT_EQ(SecretKindOf(""), SecretKind::kNone);
+}
+
+// The app is told a secret's kind by the header's number, and only of a secret with one; never
+// anything of what the field holds.
+TEST(WithheldFieldsTest, TheAppIsToldASecretsKind) {
+  base::DictValue card;
+  TellKinds(card, /*secret=*/true, /*autofilled=*/false, SecretKind::kCard);
+  EXPECT_EQ(card.FindInt("secret_kind"), 1);
+  EXPECT_EQ(card.size(), 3u);
+
+  base::DictValue code;
+  TellKinds(code, /*secret=*/true, /*autofilled=*/true, SecretKind::kCode);
+  EXPECT_EQ(code.FindInt("secret_kind"), 2);
+
+  base::DictValue other;
+  TellKinds(other, /*secret=*/true, /*autofilled=*/false, SecretKind::kOther);
+  EXPECT_EQ(other.FindInt("secret_kind"), 3);
+
+  base::DictValue password;
+  TellKinds(password, /*secret=*/true, /*autofilled=*/false);
+  EXPECT_FALSE(password.FindInt("secret_kind"));
+
+  base::DictValue plain;
+  TellKinds(plain, /*secret=*/false, /*autofilled=*/false, SecretKind::kCard);
+  EXPECT_FALSE(plain.FindInt("secret_kind"));
+}
+
+// The app is told both of a text field as true or false, never by a key's absence, and they
+// leave what the node shows of the field as it was.
+TEST(WithheldFieldsTest, TheAppIsToldYesOrNoOfATextField) {
+  base::DictValue plain = base::DictValue().Set("holds", "Ada");
+  TellKinds(plain, /*secret=*/false, /*autofilled=*/false);
+  EXPECT_EQ(plain.FindBool("secret"), false);
+  EXPECT_EQ(plain.FindBool("autofilled"), false);
+  EXPECT_EQ(*plain.FindString("holds"), "Ada");
+  EXPECT_EQ(plain.size(), 3u);
+
+  base::DictValue card = base::DictValue().Set("contents", "filled");
+  TellKinds(card, /*secret=*/true, /*autofilled=*/false);
+  EXPECT_EQ(card.FindBool("secret"), true);
+  EXPECT_EQ(card.FindBool("autofilled"), false);
+
+  base::DictValue filled = base::DictValue().Set("contents", "filled");
+  TellKinds(filled, /*secret=*/false, /*autofilled=*/true);
+  EXPECT_EQ(filled.FindBool("secret"), false);
+  EXPECT_EQ(filled.FindBool("autofilled"), true);
+  EXPECT_EQ(*filled.FindString("contents"), "filled");
+}
+
 // Only a field that may show what it holds is worth asking the page about.
 TEST(WithheldFieldsTest, OnlyAFieldThatMayShowIsDescribed) {
   FieldFacts typed = Holding(u"Ada");
@@ -116,6 +210,28 @@ TEST(WithheldFieldsTest, OnlyAFieldThatMayShowIsDescribed) {
   empty.value.clear();
   for (const FieldFacts& field : {Holding(u"ada@example.com"), password, autofilled, empty}) {
     EXPECT_FALSE(CouldShow(field));
+  }
+}
+
+// Every list not yet known to be secret or filled is read, even one holding nothing, as its
+// autocomplete alone says whether a choice in it is a secret's; a text field only where it could
+// show what it holds, as its kind was read already (CheckPasswords).
+TEST(WithheldFieldsTest, EveryListIsReadForItsKind) {
+  FieldFacts list = Holding(u"12");
+  list.select = true;
+  FieldFacts empty = list;
+  empty.value.clear();
+  FieldFacts typed = Holding(u"Ada");
+  typed.typed = u"Ada";
+  for (const FieldFacts& field : {list, empty, typed}) {
+    EXPECT_TRUE(Described(field));
+  }
+  FieldFacts secret = list;
+  secret.secret = true;
+  FieldFacts autofilled = empty;
+  autofilled.autofilled = true;
+  for (const FieldFacts& field : {secret, autofilled, Holding(u"ada@example.com")}) {
+    EXPECT_FALSE(Described(field));
   }
 }
 
