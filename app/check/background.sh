@@ -73,9 +73,14 @@ launch behind
 await '^browser: launched behind, by the system, active 0$' ||
   fail "the launch by open -g didn't stay behind: $(grep -m1 '^browser: launched ' "$log")"
 await '^browser: first frame at ' || fail "the window launched behind didn't draw"
+# The UI out from under the launch picture, the launch's last step, by which Chromium has shown the
+# window and the tabs it brought back.
+await '^browser: UI shown at ' || fail "the UI launched behind didn't come out from under the launch picture"
 [ "$(app_active)" = 0 ] || fail "the app launched by open -g made itself active"
 front=$(frontmost)
 [ "$front" = "$finder" ] || fail "the launch by open -g took the front from Finder, to $front"
+# What asked for an activation, which waited.
+grep '^browser: activation held, ' "$log" | head -5
 quit_launched
 
 finder_in_front
