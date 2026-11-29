@@ -78,6 +78,23 @@ fn codex_signs_in_in_a_sign_in_window_that_closes_as_it_ends(cx: &mut TestAppCon
     assert_eq!(ready, Ready::SignedIn);
 }
 
+/// The page is quiet from its open on: what the core reports of its tab while it opens, before
+/// the tab is known, names none of its address (#4536).
+#[gpui::test]
+fn the_sign_ins_page_is_quiet_as_it_opens(cx: &mut TestAppContext) {
+    let (agents, browser, configs) = signed_out(None, cx);
+    sign_in(&agents, cx);
+    hear(&configs, 0, Heard::Page(PAGE.into()), cx);
+    assert_eq!(
+        *browser.sign_in_quiet.borrow(),
+        [true],
+        "its open was logged"
+    );
+    assert_eq!(sign_in::logged(page(&browser), PAGE), "(a sign-in's page)");
+    // Once open, only its tab is quiet.
+    assert!(!quiet(20));
+}
+
 /// No line logged while the sign-in's page shows names its address or any part of it: not the
 /// page's reports as it loads, not the URL field's words, its host neither.
 #[gpui::test]
