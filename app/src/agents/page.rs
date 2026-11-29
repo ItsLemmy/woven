@@ -94,6 +94,12 @@ const STATES: &[&str] = &[
 ];
 /// A frame's element, under which the core puts its document.
 const FRAMES: &[&str] = &["Iframe", "IframePresentational"];
+/// The core's "secret_kind" for a card's field, BC_SECRET_KIND_CARD, which dev/rework's header
+/// doesn't declare yet: a core that sends no kind leaves `Element::card` unsaid.
+#[cfg(header_secret_kind)]
+const SECRET_KIND_CARD: u64 = crate::bc::BC_SECRET_KIND_CARD as u64;
+#[cfg(not(header_secret_kind))]
+const SECRET_KIND_CARD: u64 = 1;
 /// The outline's characters at most, leaving room under the answer's cap (`tools::MAX_ANSWER`)
 /// for what the action did and the outline's notes.
 pub const MAX_OUTLINE: usize = 10_000;
@@ -138,6 +144,10 @@ pub struct Element {
     /// its security code or expiry, a one-time code, a new or current password. None while the core
     /// doesn't say. Read by `shows_typed` alone: never put into an outline, an answer or a log.
     pub secret: Option<bool>,
+    /// Whether the secret is a card's (`BC_SECRET_KIND_CARD`, any `cc-*` autofill kind), as a
+    /// one-time code's isn't. None while the core doesn't say which secret: only its kind, never
+    /// what the field holds. Read by `asks_for_card` alone.
+    pub card: Option<bool>,
     /// Whether the browser itself filled the field. None while the core doesn't say; read by
     /// `shows_typed` alone.
     pub autofilled: Option<bool>,
@@ -427,10 +437,13 @@ impl Outline {
     }
 
     /// Whether the form of the element on the DOM node `node`, or the page where it names none,
-    /// asks for a card's details: a field the page marks by its autofill kind (`Element::secret`,
-    /// `cc-*` in the core) that isn't a password's, as `money_forms` reads a card (#4369).
+    /// asks for a card's details: a field the page marks by its autofill kind as a card's
+    /// (`Element::card`, `cc-*` in the core), never a one-time code's (#4410). A core that can't
+    /// say which secret takes any that isn't a password's for a card's, as `money_forms` reads a
+    /// card (#4369).
     pub fn asks_for_card(&self, node: i64) -> bool {
-        let card = |each: &&Element| each.secret == Some(true) && !each.password;
+        let card =
+            |each: &&Element| !each.password && (each.card).unwrap_or(each.secret == Some(true));
         match self.elements.iter().find(|each| each.node == node) {
             Some(control) => (self.elements.iter())
                 .filter(|each| each.form == control.form)
@@ -767,6 +780,8 @@ impl<'a> Walk<'a> {
                 password,
                 form: self.form,
                 secret: node.get("secret").and_then(Value::as_bool),
+                card: (node.get("secret_kind").and_then(Value::as_u64))
+                    .map(|kind| kind == SECRET_KIND_CARD),
                 autofilled: node.get("autofilled").and_then(Value::as_bool),
             };
             if state(node, "focused") {
