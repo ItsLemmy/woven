@@ -168,6 +168,20 @@ pub fn model_choices(
     };
     let mut items = vec![MenuEntry::search(SEARCH_MODELS)];
     let mut picks: Vec<ModelPick> = vec![ModelPick::Nothing];
+    // The one the composer names while it's signed out comes first, as one row with its mark
+    // (Z54a), the others after it.
+    let (mark, words) = sign_in_words(agents, picked);
+    let first = (on.is_none())
+        .then(|| named(agents, picked))
+        .flatten()
+        .filter(|id| agents.signed_out.iter().any(|(each, _)| each == id));
+    if let Some(id) = &first {
+        items.push(MenuEntry {
+            maker_mark: mark,
+            ..MenuEntry::named(words, true).offer().out()
+        });
+        picks.push(ModelPick::SignIn(id.clone()));
+    }
     // Settings' name for the assistant, so the two never say it differently.
     let label = |id: &SharedString, name: &SharedString| -> SharedString {
         match crate::agents::runner::Cli::from_id(id) {
@@ -206,7 +220,7 @@ pub fn model_choices(
             picks.push(ModelPick::Model(agent.id.clone(), id));
         }
     }
-    for (id, name) in &agents.signed_out {
+    for (id, name) in (agents.signed_out.iter()).filter(|(id, _)| first.as_ref() != Some(id)) {
         items.push(heading(label(id, name)));
         picks.push(ModelPick::Nothing);
         items.push(MenuEntry::named(SIGN_IN, true).offer().out());
