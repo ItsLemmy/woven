@@ -152,7 +152,7 @@ impl Shell {
     pub fn page_pressed(&mut self, tab: u64, cx: &mut Context<Self>) {
         // The core keeps a task's split views: what the window shows of the task watched is the
         // page watched and those beside it.
-        let Some((space, _)) = self.agent_page() else {
+        let Some((space, shown)) = self.agent_page() else {
             return;
         };
         if !space.pinned.contains(&tab) && !space.today.contains(&tab) {
@@ -169,6 +169,12 @@ impl Shell {
         // check.sh reads this line.
         log!("browser: agent page pressed in {tab}");
         self.browser.take_over(agent, tab, cx);
+        // The page is the user's now, so typing follows their press, whether or not the press
+        // itself reached the page (#4518). Not under a dialog of ilo's over it, which keeps the
+        // keys it was pressed for.
+        if tab == shown && !self.page_dialogs.contains_key(&tab) {
+            self.browser.focus_page(cx);
+        }
     }
 
     /// The bar of the agent's page the window shows (`agent_page`), if the agent is at work in its

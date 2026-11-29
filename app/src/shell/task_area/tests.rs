@@ -1298,7 +1298,7 @@ fn a_press_in_the_agents_page_takes_it_over_and_hand_back_gives_it_back(cx: &mut
     shell.update(cx, |shell, cx| shell.page_pressed(31, cx));
     assert_eq!(host.take(), ["take over task-1 31"]);
     shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
-    assert_eq!(host.take(), ["take over task-1 30"]);
+    assert_eq!(host.take(), ["take over task-1 30", "focus page"]);
 
     shell.update(cx, |shell, cx| {
         shell.set_agent_status(status(vec![(30, "".into()), (31, "".into())]), cx)
@@ -1319,6 +1319,57 @@ fn a_press_in_the_agents_page_takes_it_over_and_hand_back_gives_it_back(cx: &mut
         host.take().is_empty(),
         "a press with no agent at work took a page"
     );
+}
+
+/// The press that takes the agent's page watched over gives it the keyboard, with the sidebar
+/// shown or hidden (#4518): the page is the user's now, so typing follows the press, as in any tab
+/// of theirs. The agent acting there asks for none, as its tab never takes the keyboard by itself,
+/// and neither does a press in a page the user already holds, which is the page's own click.
+#[gpui::test]
+fn the_press_that_takes_the_agents_page_over_gives_it_the_keyboard(cx: &mut TestAppContext) {
+    for hidden in [false, true] {
+        let (shell, host, cx) = shell_with_task(cx);
+        watching(&shell, &host, cx);
+        if hidden {
+            shell.update(cx, |shell, cx| shell.run(Command::ToggleSidebar, "key", cx));
+            assert!(shell.read_with(cx, |shell, _| shell.sidebar_hidden));
+        }
+        let status = |held: Vec<(u64, SharedString)>| {
+            vec![Status {
+                agent: "task-1".into(),
+                name: "Claude".into(),
+                space: 3,
+                doing: "Typed · flights.example".into(),
+                held,
+            }]
+        };
+        shell.update(cx, |shell, cx| {
+            shell.set_agent_status(status(Vec::new()), cx);
+            shell.agent_acted("task-1".into(), 30, cx);
+        });
+        assert!(
+            !host
+                .take()
+                .iter()
+                .any(|call| call.starts_with("focus page")),
+            "the agent acting in its page gave it the keyboard, sidebar hidden {hidden}"
+        );
+        shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
+        assert_eq!(
+            host.take(),
+            ["take over task-1 30", "focus page"],
+            "sidebar hidden {hidden}"
+        );
+        shell.update(cx, |shell, cx| {
+            shell.set_agent_status(status(vec![(30, "".into())]), cx)
+        });
+        host.take();
+        shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
+        assert!(
+            host.take().is_empty(),
+            "a press in the page the user holds asked the core for more, sidebar hidden {hidden}"
+        );
+    }
 }
 
 /// Whose tab it is decides, not where the agent acted last (#3503): a press in the tab it acted in
@@ -1353,7 +1404,7 @@ fn a_press_takes_over_each_of_the_agents_tabs_after_the_one_it_acted_in(cx: &mut
     shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
     assert_eq!(
         host.take(),
-        ["take over task-1 30"],
+        ["take over task-1 30", "focus page"],
         "a press in the agent's other tab took nothing once the tab it acted in last was taken over"
     );
 }
@@ -1959,7 +2010,10 @@ fn a_press_on_the_crash_card_of_the_agents_page_takes_it_over(cx: &mut TestAppCo
         "{reload:?} is in the page's place {place:?}"
     );
     cx.simulate_click(reload.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["take over task-1 30", "reload 30"]);
+    assert_eq!(
+        host.take(),
+        ["take over task-1 30", "focus page", "reload 30"]
+    );
 }
 
 /// An agent's tab never takes the user's keyboard with its page's alert (#3461): split in its own

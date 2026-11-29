@@ -3545,6 +3545,12 @@ fn main() {
             {
                 preview_edge_knot(shell, bounds, cx);
             }
+            // PREVIEW_REVEAL=1 hides the sidebar and brings it out over the page, as ⌥ does, in a
+            // window of its own as the app's host gives it.
+            if let Some(shell) = shell_window.filter(|_| states::var_os("PREVIEW_REVEAL").is_some())
+            {
+                preview_reveal(shell, bounds, cx);
+            }
             // PREVIEW_SITE_CONTROLS=1 opens the Site Controls of the tab shown, once the shell has
             // drawn the URL field they hang from.
             let site_controls = states::var_os("PREVIEW_SITE_CONTROLS").is_some();
@@ -4176,6 +4182,61 @@ fn preview_edge_knot(window: gpui::WindowHandle<Shell>, bounds: Bounds<Pixels>, 
                 .is_ok()
             {
                 log!("preview: edge knot shown");
+            }
+        });
+    })
+    .detach();
+}
+
+struct PreviewReveal(Entity<Shell>);
+
+impl Render for PreviewReveal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0
+            .update(cx, |shell, cx| shell.render_reveal(window, cx))
+    }
+}
+
+/// Hides the sidebar of the preview's window at `bounds`, then brings it out with ⌥ and opens the
+/// reveal's window at the window's left edge, as the app's host does.
+fn preview_reveal(window: gpui::WindowHandle<Shell>, bounds: Bounds<Pixels>, cx: &mut App) {
+    use browser::shell::SIDEBAR_WIDTH;
+    use browser::tokens::shell::REVEAL_INSET;
+    let Ok(shell) = window.update(cx, |_, _, cx| cx.entity()) else {
+        return;
+    };
+    shell.update(cx, |shell, cx| {
+        shell.run(Command::ToggleSidebar, "preview", cx)
+    });
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(1000))
+            .await;
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| shell.option_tapped(cx));
+            if !shell.read(cx).reveal_shown() {
+                log!("preview: reveal not shown");
+                return;
+            }
+            // Room for the panel at its inset either side and its overshoot.
+            let width = SIDEBAR_WIDTH + 4. * REVEAL_INSET;
+            let at = Bounds::new(bounds.origin, size(px(width), bounds.size.height));
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(at)),
+                titlebar: None,
+                kind: WindowKind::PopUp,
+                focus: false,
+                window_background: WindowBackgroundAppearance::Transparent,
+                ..Default::default()
+            };
+            let opened = cx.open_window(options, |_, cx| {
+                cx.new(|cx| {
+                    cx.observe(&shell, |_, _, cx| cx.notify()).detach();
+                    PreviewReveal(shell.clone())
+                })
+            });
+            if opened.is_ok() {
+                log!("preview: reveal shown");
             }
         });
     })

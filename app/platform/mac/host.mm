@@ -1558,6 +1558,15 @@ bool SystemIsLight() {
 // starts, and the sidebar's picture in it, which the browser window takes over.
 NSWindow* g_launch_window;
 NSView* g_launch_picture;
+// From a launch LaunchServices made until the app is first active (#4519). LaunchServices starts
+// the app from the Dock, Finder or `open` as launchd's child, and activates it unless the launch
+// asked it not to (`open -g`, NSWorkspaceOpenConfiguration's activates), so the app leaves that to
+// it, and the activations Chromium asks for as it shows its windows wait. Its activation reaches
+// NSApp in the run loop's first turn, after the launch window shows and before the browser window
+// does, so the browser window goes behind the app the user is in if it hasn't come. A shell starts
+// the app as its own child, as check.sh's driven runs do, and only the app's own activation brings
+// it forward.
+bool g_awaiting_activation;
 
 // The picture of a |width| by |height| window's sidebar, named for the size, as a window opens at
 // another size than the one it quit at.
@@ -1597,6 +1606,100 @@ void CaptureLaunchWindow() {
 }
 
 }  // namespace
+
+static void Replace(Class kind, SEL selector, IMP replacement, IMP* original);
+
+// NSApplication's own, which an activation not held goes on to.
+static IMP g_activate_ignoring_other_apps;
+static IMP g_activate;
+
+// An activation the app asks for before the system's waits for it, and the windows ordered in
+// with it go back behind the app the user is in: Chromium shows a browser window as it makes it,
+// and again as it adds a tab, ordering it to the front and activating the app.
+static bool HeldActivation() {
+  if (!g_awaiting_activation) {
+    return false;
+  }
+  NSWindow* in_front = nil;
+  for (NSWindow* window in NSApp.orderedWindows) {
+    if (window.parentWindow || window.level != NSNormalWindowLevel) {
+      continue;
+    }
+    if (in_front) {
+      [window orderWindow:NSWindowBelow relativeTo:in_front.windowNumber];
+    } else {
+      [window orderBack:nil];
+    }
+    in_front = window;
+  }
+  // What asked, for an activation a check didn't expect.
+  if (Checked()) {
+    void* calls[5];
+    const int count = backtrace(calls, 5);
+    fprintf(stderr, "browser: activation held for the system's, from");
+    for (int i = 2; i < count; ++i) {
+      Dl_info info;
+      fprintf(stderr, " %s",
+              dladdr(calls[i], &info) && info.dli_sname ? info.dli_sname : "unknown");
+    }
+    fprintf(stderr, "\n");
+  }
+  return true;
+}
+
+static void ActivateIgnoringOtherApps(NSApplication* self, SEL selector, BOOL ignoring) {
+  if (!HeldActivation()) {
+    ((void (*)(id, SEL, BOOL))g_activate_ignoring_other_apps)(self, selector, ignoring);
+  }
+}
+
+static void Activate(NSApplication* self, SEL selector) {
+  if (!HeldActivation()) {
+    ((void (*)(id, SEL))g_activate)(self, selector);
+  }
+}
+
+// NSRunningApplication's, the other way to ask for the app's own activation.
+static IMP g_activate_with_options;
+
+static BOOL ActivateWithOptions(NSRunningApplication* self,
+                                SEL selector,
+                                NSApplicationActivationOptions options) {
+  if ([self isEqual:NSRunningApplication.currentApplication] && HeldActivation()) {
+    return NO;
+  }
+  return ((BOOL(*)(id, SEL, NSApplicationActivationOptions))g_activate_with_options)(
+      self, selector, options);
+}
+
+// Holds the app's own activations until the system first activates it: for the launch, or later
+// as the user comes to it from the Dock, a click on its window or its notification's banner.
+static void HoldActivationsUntilActive() {
+  g_awaiting_activation = true;
+  Replace(NSApp.class, @selector(activateIgnoringOtherApps:), (IMP)ActivateIgnoringOtherApps,
+          &g_activate_ignoring_other_apps);
+  // macOS 14's, which Chromium may ask for in place of the other.
+  if ([NSApp respondsToSelector:@selector(activate)]) {
+    Replace(NSApp.class, @selector(activate), (IMP)Activate, &g_activate);
+  }
+  Replace(NSRunningApplication.class, @selector(activateWithOptions:), (IMP)ActivateWithOptions,
+          &g_activate_with_options);
+  static id watching;
+  watching = [NSNotificationCenter.defaultCenter
+      addObserverForName:NSApplicationDidBecomeActiveNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification*) {
+                g_awaiting_activation = false;
+                // check.sh reads this line.
+                if (Checked()) {
+                  fprintf(stderr, "browser: activated by the system at %.1f ms\n",
+                          host_since_launch());
+                }
+                [NSNotificationCenter.defaultCenter removeObserver:watching];
+                watching = nil;
+              }];
+}
 
 // Never maximized, which is Windows' alone: a zoomed window's frame is the one it has.
 void host_show_launch_window(const char* profile_dir, double x, double y, double width,
@@ -1670,8 +1773,17 @@ void host_show_launch_window(const char* profile_dir, double x, double y, double
     // check.sh reads this line.
     fprintf(stderr, "browser: launch picture shown\n");
   }
+  // In front, whether or not the system's activation comes: it isn't known until the run loop
+  // turns, and a launch it activates shows its picture at once.
   [window makeKeyAndOrderFront:nil];
-  [NSApp activateIgnoringOtherApps:YES];
+  const bool by_system = getppid() == 1;
+  if (by_system) {
+    HoldActivationsUntilActive();
+  } else {
+    [NSApp activateIgnoringOtherApps:YES];
+  }
+  // check.sh reads this line.
+  fprintf(stderr, "browser: launched by %s\n", by_system ? "the system" : "its parent");
   // On screen now, as Chromium's startup holds the main thread for a while before its run loop.
   [CATransaction flush];
   g_launch_window = window;
@@ -2380,10 +2492,20 @@ static void ShowWindow(void* ui_view, NSWindow* above, bool unseen) {
       browser->grows = false;
       HoldLittleWindow(browser, window);
     }
-    [window makeKeyAndOrderFront:nil];
+    // A launch the system hasn't activated by now asked it not to, and its window goes behind the
+    // app the user is in, without the keyboard, until the user comes to the app.
+    if (g_awaiting_activation) {
+      [window orderBack:nil];
+      // check.sh reads this line.
+      if (g_launch_window) {
+        fprintf(stderr, "browser: launched behind\n");
+      }
+    } else {
+      [window makeKeyAndOrderFront:nil];
+      [NSApp activateIgnoringOtherApps:YES];
+    }
     [g_launch_window orderOut:nil];
     g_launch_window = nil;
-    [NSApp activateIgnoringOtherApps:YES];
     RevealUnseenOverlays(window);
   }
 

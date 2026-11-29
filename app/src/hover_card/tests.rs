@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use gpui::{TestAppContext, point};
 
 use super::*;
+use crate::motion::SMALL;
 
 #[derive(Default)]
 struct Recorder(RefCell<Vec<String>>);
@@ -382,16 +383,22 @@ fn near(pose: Pose, scale: f32, opacity: f32) -> bool {
     (pose.scale - scale).abs() < 0.001 && (pose.opacity - opacity).abs() < 0.001
 }
 
+/// A small surface (motion.rs): it fades in over `SMALL` as it grows from 0.92.
 #[test]
-fn it_grows_from_0_92_as_it_fades_in_over_100_ms() {
+fn it_grows_from_0_92_as_it_fades_in_as_a_small_surface() {
     let start = Pose::arriving(0.);
     assert!(near(start, 0.92, 0.), "{start:?}");
-    let half = Pose::arriving(0.05);
+    let half = Pose::arriving(SMALL / 2.);
     assert!(
         half.opacity > 0.5 && half.opacity < 1.,
         "it eases out: {half:?}"
     );
-    let faded_in = Pose::arriving(0.1);
+    let nearly = Pose::arriving(SMALL * 0.95);
+    assert!(
+        nearly.opacity < 0.999,
+        "it was in before its time: {nearly:?}"
+    );
+    let faded_in = Pose::arriving(SMALL);
     assert!((faded_in.opacity - 1.).abs() < 0.001, "{faded_in:?}");
     assert!(
         faded_in.scale > 0.92 && faded_in.scale < 1.,
@@ -402,14 +409,19 @@ fn it_grows_from_0_92_as_it_fades_in_over_100_ms() {
     assert!(near(Pose::arriving(1.), 1., 1.));
 }
 
+/// It fades out over a small surface's `SMALL`, and its window hides then (FADE).
 #[test]
-fn it_springs_back_toward_0_92_as_it_fades_out_over_100_ms() {
+fn it_springs_back_toward_0_92_as_it_fades_out_as_a_small_surface() {
     let rest = Pose {
         scale: 1.,
         opacity: 1.,
     };
     assert!(near(rest.going(0.), 1., 1.));
-    let gone = rest.going(FADE.as_secs_f32());
+    assert!(
+        rest.going(SMALL * 0.9).opacity > 0.001,
+        "it went before its time"
+    );
+    let gone = rest.going(SMALL);
     assert!(gone.opacity.abs() < 0.001, "{gone:?}");
     // The 0.2 s spring has reached 0.92 and swung a little past it by then.
     assert!(gone.scale < 0.92 && gone.scale > 0.9, "{gone:?}");

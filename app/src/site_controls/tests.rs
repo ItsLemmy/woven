@@ -329,7 +329,7 @@ impl Panel {
     fn calls(&mut self) -> Vec<String> {
         self.cx
             .executor()
-            .advance_clock(Duration::from_secs_f32(CLOSE));
+            .advance_clock(Duration::from_secs_f32(SMALL));
         self.cx.run_until_parked();
         self.host.calls.take()
     }
@@ -1668,4 +1668,23 @@ fn voiceover_reads_the_panel(cx: &mut TestAppContext) {
         .simulate_a11y_action(notes, Action::ShowContextMenu);
     panel.cx.run_until_parked();
     assert!(!menu(&mut panel).is_empty(), "the extension's menu");
+}
+
+/// The Site Controls are a small surface (motion.rs): they open over `SMALL`, and close back into
+/// the beak the way they came, over the same time (#4413).
+#[test]
+fn they_close_the_way_they_open_as_a_small_surface() {
+    assert!(opened(0.).abs() < 1e-6);
+    assert!(opened(SMALL * 0.9) < 1., "open before their time");
+    assert!((opened(SMALL) - 1.).abs() < 1e-6);
+    for t in [0.01, 0.03, 0.055, 0.08, 0.1] {
+        let (closing, opening) = (closed(1., t), opened(SMALL - t));
+        assert!(
+            (closing - opening).abs() < 0.005,
+            "{t} s in, closing at {closing} where opening is at {opening}"
+        );
+    }
+    assert!(closed(1., SMALL).abs() < 1e-6);
+    // Closed halfway open, they go from there.
+    assert!((closed(0.5, 0.) - 0.5).abs() < 1e-6);
 }
