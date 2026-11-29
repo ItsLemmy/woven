@@ -18,7 +18,7 @@ use super::{Card, KEPT, Line, State, Task, Who, finding, last_tab, seconds};
 use crate::agents::Agents;
 use crate::agents::helpers::Helpers;
 use crate::agents::kept::cards::{self, Picture};
-use crate::agents::kept::{self, Keep, Keeps, Nowhere};
+use crate::agents::kept::{self, Keep, Nowhere};
 use crate::agents::runner::Cli;
 use crate::agents::tier::Tier;
 use crate::tokens::shell::composer::CARDS;
@@ -150,7 +150,7 @@ impl Agents {
             // A thread moved onto `cli` from another road starts a conversation of its own there.
             Some(record) if record.road != super::Road::Program(cli) => Keep::New(kept::Id::new()),
             Some(record) => Keep::Resume(record.id.clone()),
-            None => kept::decide(cli),
+            None => kept::decide(),
         };
         let folder = match &keep {
             Keep::Nothing => None,
@@ -342,8 +342,8 @@ impl Agents {
     /// that its assistant still has them, and over a reply that took a task up at another access
     /// or after a quit (`pick_up`), the access it came back at. Then, last, the line that stands in
     /// the reply field's place once a task is done, stopped, or failed as its conversation went,
-    /// and can't take a reply: its assistant keeps none, didn't keep this one as it has files, or
-    /// no longer has it. One that ended in this run with its conversation kept has no
+    /// and can't take a reply: its assistant didn't keep this one as it has files, or no longer
+    /// has it. One that ended in this run with its conversation kept has no
     /// line: its messages are there, over its reply field. An outside agent's session has none.
     pub(super) fn kept_lines(&self, task: &Task, lines: &mut Vec<Line>, kept: usize) {
         if task.session.is_some() {
@@ -403,12 +403,11 @@ impl Agents {
             Some(_) => lines.push(line(IN_FIELD, IloKind::Gone)),
             None => lines.push(line(
                 IN_FIELD,
-                match kept::keeps(cli) {
-                    Keeps::Never => IloKind::KeepsNothing,
+                match self.tasks.kept.had(&task.agent) {
                     // Remove All took it from under the task.
-                    Keeps::Always if self.tasks.kept.had(&task.agent) => IloKind::Gone,
+                    true => IloKind::Gone,
                     // The task has files, so its assistant kept none (wall.rs).
-                    Keeps::Always => IloKind::NotKept,
+                    false => IloKind::NotKept,
                 },
             )),
         }
@@ -930,10 +929,12 @@ impl Agents {
         // program's is left to remove.
         let removing: Vec<_> = (self.tasks.kept.removing(which).into_iter())
             .map(|(id, road)| {
-                let found = road.cli().map(|cli| self.tasks.found.get(&cli).cloned());
-                let found = found.map(Option::unwrap_or_default);
+                let found = (road.cli()).map(|cli| {
+                    let found = self.tasks.found.get(&cli).cloned().unwrap_or_default();
+                    (cli, found.program, found.path)
+                });
                 let projects = self.tasks.kept.projects_of(&id);
-                (id, found.map(|found| (found.program, found.path)), projects)
+                (id, found, projects)
             })
             .collect();
         if removing.is_empty() {
@@ -959,11 +960,12 @@ impl Agents {
                 if !projects.is_empty() {
                     return kept::remove_projects(projects, &folder, id);
                 }
-                let Some((program, path)) = program else {
+                let Some((cli, program, path)) = program else {
                     return true;
                 };
-                (program.as_ref())
-                    .is_some_and(|program| kept::remove(program, path.as_deref(), &folder, id))
+                (program.as_ref()).is_some_and(|program| {
+                    kept::remove(*cli, program, path.as_deref(), &folder, id)
+                })
             });
             (removed.into_iter())
                 .map(|((id, ..), removed)| (id, removed))

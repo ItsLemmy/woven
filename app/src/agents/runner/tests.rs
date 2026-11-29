@@ -51,7 +51,7 @@ fn set(launch: &Launch) -> Vec<(String, String)> {
 }
 
 /// A thread's start sets nothing of its assistant's own helpers, which it has none of: Claude's
-/// sets the PATH alone, and Codex's the PATH and its token.
+/// sets the PATH alone, and Codex's the PATH, its token and its home of ilo's.
 #[test]
 fn a_threads_start_sets_none_of_its_assistants_helper_variables() {
     let names = |cli| -> Vec<String> {
@@ -63,7 +63,11 @@ fn a_threads_start_sets_none_of_its_assistants_helper_variables() {
         names
     };
     assert_eq!(names(Cli::Claude), ["PATH"]);
-    let mut codex = vec!["PATH".to_string(), crate::agents::bridge::TOKEN.to_string()];
+    let mut codex = vec![
+        "PATH".to_string(),
+        crate::agents::bridge::TOKEN.to_string(),
+        codex::HOME_VAR.to_string(),
+    ];
     codex.sort();
     assert_eq!(names(Cli::Codex), codex);
     for cli in [Cli::Claude, Cli::Codex] {
@@ -363,16 +367,17 @@ fn a_failure_says_why_in_words_never_a_code() {
     );
 }
 
+/// Codex runs in its home of ilo's, never the user's own: a start names it, a box keeps the name
+/// and its rules name the same home, so no thread of ilo's is in the user's history (#4507).
 #[test]
-fn codex_turns_off_the_users_servers_by_name() {
-    let config = &format!(
-        "model = \"x\"\n[mcp_servers.linear]\ncommand = \"a\"\n[mcp_servers.linear.env]\n\
-         [mcp_servers.\"my.server\"]\n[mcp_servers.{SERVER}]\n[profiles.fast]\n"
-    );
-    assert_eq!(
-        codex::servers_in(config),
-        vec!["linear".to_string(), "my.server".to_string()]
-    );
+fn codex_starts_in_its_home_of_ilos() {
+    let home = (set(&launch(Cli::Codex)).into_iter())
+        .find(|(name, _)| name == codex::HOME_VAR)
+        .map(|(_, home)| PathBuf::from(home));
+    assert_eq!(home, Some(codex::home()));
+    assert_ne!(codex::home(), crate::agents::clients::home().join(".codex"));
+    assert!(kept(Cli::Codex).contains(&codex::HOME_VAR));
+    assert_eq!(crate::agents::wall::cli_home(Cli::Codex).0, codex::home());
 }
 
 #[test]
@@ -427,7 +432,8 @@ fn codexs_thread_has_the_browser_alone() {
     assert_eq!(params["approvalPolicy"], json!("never"));
     assert_eq!(params["permissions"], json!(NAME));
     assert!(params.get("sandbox").is_none(), "{params}");
-    assert_eq!(params["ephemeral"], json!(true));
+    // A start sets it by what the run keeps, and a thread gone on with takes none (codex.rs).
+    assert_eq!(params.get("ephemeral"), None);
     assert_eq!(params["cwd"], json!("/tmp/Tasks/task-1"));
     assert_eq!(params["model"], json!("haiku"));
 }

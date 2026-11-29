@@ -858,7 +858,6 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
                 ]),
                 "gone" => lines.push(line(100, IloKind::Gone)),
                 "not-kept" => lines.push(line(100, IloKind::NotKept)),
-                "codex-ended" => lines.push(line(100, IloKind::KeepsNothing)),
                 _ => {}
             }
             lines

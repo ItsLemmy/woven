@@ -30,6 +30,8 @@ pub const MARK: &str = "MARK";
 pub const PROJECTS: &str = "PROJECTS";
 pub const PROJECT: &str = "PROJECT";
 pub(crate) const PROJECTS_NAME: &str = "projects";
+/// Where Codex files its kept threads in its home.
+pub(super) const SESSIONS_NAME: &str = "sessions";
 /// The task's own of ilo's: its folder, its MCP config and the instructions beside it (ilo_reads).
 pub const TASK_DIR: &str = "TASK_DIR";
 pub const CONFIG: &str = "CONFIG";
@@ -273,7 +275,7 @@ fn hardening() -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
     pub cli: Cli,
-    /// Whether the run keeps its conversation, in its own folder under the home's `projects`.
+    /// Whether the run keeps its conversation, where its assistant files it in its home.
     pub project: bool,
     /// Whether the program's folder is named whole, or the program alone.
     pub program_folder: bool,
@@ -339,10 +341,11 @@ pub fn text(shape: &Shape) -> String {
     text
 }
 
-/// What a kept run's Claude Code reads and writes of its home's `projects`, after the home's
-/// denies, which refuse `projects` whole: its own folder there, plain files and folders alone, so
-/// no link or pipe there leads the user's own later start somewhere else; and `projects` itself
-/// made as a folder where it isn't yet, and nothing else of it.
+/// What a kept run reads and writes of where its assistant files kept conversations, after the
+/// home's denies, which refuse that whole: Claude Code's own folder in its home's `projects`, or
+/// Codex's home's `sessions`, plain files and folders alone, so no link or pipe there leads a
+/// later start somewhere else; and the folder above it made as a folder where it isn't yet, and
+/// nothing else of it.
 fn project() -> String {
     format!(
         "(allow file-read* file-test-existence file-write* (subpath (param \"{PROJECT}\")))\n\
@@ -395,8 +398,8 @@ pub struct Paths<'a> {
     pub cli_home: &'a Path,
     /// Claude Code's `~/.claude.json`, which Codex has none of.
     pub claude_config: Option<&'a Path>,
-    /// A kept run's own folder under the home's `projects`, resolved, which the rules name with
-    /// `projects`.
+    /// Where a kept run's conversation is filed, resolved, which the rules name with the folder
+    /// above it: its own under Claude Code's home's `projects`, or Codex's home's `sessions`.
     pub project: Option<&'a Path>,
     /// An app's Developer folder, as developer.rs takes it.
     pub developer: Option<&'a Path>,
