@@ -1862,12 +1862,15 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   if (!from || !to || from == to || DeletingSpaces().contains(space)) {
     return;
   }
-  // The user gives a private thread's page they kept back to it (#4465). Not a give: the page was
-  // the agent's, in the session it has never left.
-  bool session_runs = false;
+  // A page of an agent's in a private session leaves it only as the user keeps it, for a private
+  // window of its profile while the session runs (#4465).
+  const bool keeps_private = from->private_session();
+  // And a page of a private window's goes into one only as the user gives one they kept back. Not
+  // a give: the page was the agent's, in the session it has never left.
+  bool from_runs = false;
   for (const Window* window : All()) {
     if (window->space_ == from->id()) {
-      session_runs = window->off_the_record_ && !window->closing_;
+      from_runs = window->off_the_record_ && !window->closing_;
     }
   }
   const bool gives_back_private =
@@ -1876,12 +1879,28 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
           {.from_private_window = from->own() && from->off_the_record() && !from->private_session(),
            .to_private_agents = to->agent().has_value() && to->private_session(),
            .same_profile = from->profile() == to->profile(),
-           .session_runs = session_runs});
-  // No tab moves into an agent's Space, which would put it in the agent's reach, unless the user
-  // gives it, and Chrome never moves a page between incognito and regular windows. A tab leaves a
-  // Little ilo window's Space for the user's, as ⌘O moves it, and none goes into one.
-  if (!gives_back_private && (to->agent().has_value() != to_agent || from->off_the_record() ||
-                              to->own() || to->private_session())) {
+           .session_runs = from_runs});
+  if (keeps_private) {
+    bool session_runs = false;
+    for (const Window* window : All()) {
+      if (window->space_ == space) {
+        session_runs = !window->closing_ && !DeletingSpaces().contains(from->id());
+      }
+    }
+    if (to_agent ||
+        !agent_space_rule::MovesOutOfPrivate(
+            {.to_agents = to->agent().has_value(),
+             .to_private_window = to->own() && to->off_the_record() && !to->private_session(),
+             .same_profile = to->profile() == from->profile(),
+             .session_runs = session_runs})) {
+      return;
+    }
+  } else if (!gives_back_private &&
+             (to->agent().has_value() != to_agent || from->off_the_record() || to->own() ||
+              to->private_session())) {
+    // No tab moves into an agent's Space, which would put it in the agent's reach, unless the user
+    // gives it, and Chrome never moves a page between incognito and regular windows. A tab leaves
+    // a Little ilo window's Space for the user's, as ⌘O moves it, and none goes into one.
     return;
   }
   // A page can't take its cookies and logins to another profile, so it opens there again.
@@ -1890,8 +1909,9 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
     return;
   }
   // A pinned tab the user gives an agent goes as a tab alone: its pin stays the user's, kept with
-  // where it left (handed.h), and the agent's Space has it as any tab the agent works in.
-  const bool pinned = from->IsPinned(tab) && !to_agent;
+  // where it left (handed.h), and the agent's Space has it as any tab the agent works in. A
+  // window's own Space has no pinned tabs, so one kept for a private window goes as a Today tab.
+  const bool pinned = from->IsPinned(tab) && !to_agent && !to->own();
   const GURL url = from->PinnedUrl(tab);
   const bc_id next = from->NextAfterLeaving(tab, &Tab::Loaded);
   // In a Space it's the user's or the agent's, and its page closes it no longer.
@@ -1903,7 +1923,8 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   // A Today tab keeps its node's id, so sync moves it on the account's other devices rather than
   // closing it into their archives and opening it again there. So does a pinned tab given to an
   // agent, whose node is the user's still (handed.h). Nothing of a private session's goes to sync.
-  const Space::Node* node = pinned || gives_back_private ? nullptr : from->NodeOf(tab);
+  const Space::Node* node =
+      pinned || keeps_private || gives_back_private ? nullptr : from->NodeOf(tab);
   const base::Uuid kept = node ? node->id : base::Uuid();
   // In its new Space before it leaves the old, so the UI never hears of it in neither and forgets
   // its title.

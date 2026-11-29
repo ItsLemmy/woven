@@ -1146,7 +1146,7 @@ size_t bc_agent_list_tabs(const char* agent, bc_id* tabs, size_t capacity) {
   // The agent's Space, found here as bc_agent_open_tab finds it, so no other Space is listed.
   const browser_core::Space* space = nullptr;
   for (const browser_core::Space* each : browser_core::Space::All()) {
-    if (each->agent() && each->agent()->id == agent) {
+    if (each->agent() && browser_core::agent_space_rule::AgentHas(agent, each->agent()->id)) {
       space = each;
     }
   }

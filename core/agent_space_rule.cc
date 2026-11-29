@@ -82,6 +82,14 @@ int HostIn(const std::vector<HostWindow>& windows, Session session) {
   return found;
 }
 
+bool MovesOutOfPrivate(const PrivateMove& move) {
+  return !move.to_agents && move.to_private_window && move.same_profile && move.session_runs;
+}
+
+bool AgentHas(std::string_view agent, std::string_view holder) {
+  return !agent.empty() && agent == holder;
+}
+
 bool MovesIntoPrivate(const PrivateGiveBack& move) {
   return move.from_private_window && move.to_private_agents && move.same_profile &&
          move.session_runs;
