@@ -6297,4 +6297,3 @@ fn a_full_width_at_committed_opens_the_add_menu_as_an_at_does(cx: &mut TestAppCo
     assert_eq!(bar.composer().1, "pack for the trip ");
     assert_eq!(bar.chips()[0].0, "Seats");
 }
-mod picks;
