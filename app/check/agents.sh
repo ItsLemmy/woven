@@ -1353,7 +1353,11 @@ PY
     files=$(find "$cache" -type f 2> /dev/null | wc -l | tr -d ' ')
     pages=$(grep -rlF 'claude.com/cai/oauth/authorize' "$cache" 2> /dev/null | wc -l | tr -d ' ')
     hops=$(grep -rlF '/callback?' "$cache" 2> /dev/null | wc -l | tr -d ' ')
-    fail "the sign-in left open never had its page in the profile's cache, which holds $files files, $pages of a sign-in page and $hops of a hop to its callback"
+    # Where the profile keeps it instead, by the paths alone: its folders, and the files holding the
+    # page's mark, which is no part of its state.
+    folders=$(cd "$marked" && find . -maxdepth 3 -type d | sort | tr '\n' ' ')
+    marks=$(cd "$marked" && grep -rlF 'hold=1' . 2> /dev/null | tr '\n' ' ')
+    fail "the sign-in left open never had its page in the profile's cache, which holds $files files, $pages of a sign-in page and $hops of a hop to its callback; the profile's folders: $folders; its files with the page's mark: ${marks:-none}"
   fi
   quit
   kill "$tls" 2> /dev/null || true
