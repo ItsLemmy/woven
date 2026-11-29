@@ -1981,62 +1981,24 @@ fn a_page_in_its_tile_is_logged_where_the_tile_is_once_in_place(cx: &mut TestApp
 
     host.take();
     cx.simulate_click(place.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["take over task-1 30"]);
+    assert_eq!(host.take(), ["focus page"]);
 }
 
-/// A press on the watched tile takes the page over and reaches nothing in it: it, and any press in
-/// the ARM after it, are the tile's, so the page has no click; once the ARM is past and the user
-/// holds the page, it's the window's page, the user's tab, with the keyboard. Hand Back gives the
-/// agent its tile again.
+/// A press on the watched tile is using its page, never taking it (#4462): the page has the
+/// keyboard and stays the agent's, in its tile, the ARM past too.
 #[gpui::test]
-fn a_press_on_the_tile_takes_over_and_reaches_nothing(cx: &mut TestAppContext) {
+fn a_press_on_the_tile_uses_its_page_and_leaves_it_in_its_tile(cx: &mut TestAppContext) {
     let (shell, host, cx) = shell_with_task(cx);
     watching_tile(&shell, &host, cx);
     host.take();
     let place = tile_place(&shell, cx);
     cx.simulate_click(place.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["take over task-1 30"]);
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(at_work(vec![(30, "".into())]), cx)
-    });
-    cx.simulate_click(place.center(), gpui::Modifiers::none());
+    assert_eq!(host.take(), ["focus page"]);
     draw(&shell, cx);
-    assert_eq!(
-        host.take(),
-        Vec::<String>::new(),
-        "a tile still, in the ARM"
-    );
-    assert_eq!(
-        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
-        Some(30)
-    );
-
     shell.update(cx, |shell, _| shell.age_watch_press());
     draw(&shell, cx);
     let asked = host.take();
-    assert_eq!(
-        asked[..3],
-        ["end tile 30", "select 30", "focus page"],
-        "{asked:?}"
-    );
-    assert_eq!(
-        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
-        None
-    );
-
-    shell.update(cx, |shell, cx| {
-        shell.run(Command::BackToPinnedUrl, "page", cx)
-    });
-    assert_eq!(host.take(), ["hand back 30", "focus ui"]);
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(at_work(Vec::new()), cx)
-    });
-    draw(&shell, cx);
-    let asked = host.take();
-    assert!(
-        asked.iter().any(|line| line.starts_with(&tile_line(place))),
-        "{asked:?}"
-    );
+    assert!(!asked.contains(&"end tile 30".to_string()), "{asked:?}");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
         Some(30)
@@ -2079,7 +2041,7 @@ fn a_watched_tiles_page_that_died_shows_its_card_where_the_tile_is(cx: &mut Test
     assert!(!asked.contains(&"end tile 30".to_string()), "{asked:?}");
 
     cx.simulate_click(reload.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["take over task-1 30", "reload 30"]);
+    assert_eq!(host.take(), ["focus page", "reload 30"]);
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
         Some(30),
@@ -2176,25 +2138,6 @@ fn a_handoff_while_a_tile_is_watched_asks_no_focus_page(cx: &mut TestAppContext)
             None
         );
     }
-}
-
-/// Taken over from the bar while watched, the user's own act, the page is the window's at once and
-/// has the keyboard.
-#[gpui::test]
-fn a_take_over_while_a_tile_is_watched_gives_the_page_the_keyboard(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell_with_task(cx);
-    watching_tile(&shell, &host, cx);
-    host.take();
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(at_work(vec![(30, "".into())]), cx)
-    });
-    draw(&shell, cx);
-    let asked = host.take();
-    assert_eq!(
-        asked[..3],
-        ["end tile 30", "select 30", "focus page"],
-        "{asked:?}"
-    );
 }
 
 /// A page ilo opens by itself where the core shows tiles: one the agent has is its tile grown to
