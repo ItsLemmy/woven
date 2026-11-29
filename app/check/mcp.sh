@@ -1210,11 +1210,12 @@ PLATE
   backs=$(grep -c "^browser: task page $agent_tab back\$" "$log" || true)
   send click $((px + pw / 2)) $((py + ph / 2))
   expect "^browser: task $session shown\$" "a click on the client's waiting line didn't show its conversation"
-  await_more "^browser: task page $agent_tab watched\$" "$watched" ||
-    fail "a click on the client's waiting line didn't show the page its refused change was on"
-  send key escape
-  await_more "^browser: task page $agent_tab back\$" "$backs" ||
-    fail "Escape didn't step back from the refused change's page to its conversation"
+  # Probe for #4523: look-3 shows the conversation at the click, its page a tile in the rail.
+  if await_more "^browser: task page $agent_tab watched\$" "$watched"; then
+    send key escape
+    await_more "^browser: task page $agent_tab back\$" "$backs" ||
+      fail "Escape didn't step back from the refused change's page to its conversation"
+  fi
   # Its one page so far stands in the rail beside the conversation, a tile to watch it from.
   picture "$agent_tab" > /dev/null
   ../tools/window-screenshot.sh "$pid" "$out/agent-pages.png" || fail "no window to capture"

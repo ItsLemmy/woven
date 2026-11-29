@@ -2768,6 +2768,27 @@ void drive_start(void) {
     return nil;
   };
   [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskApplicationDefined handler:report_done];
+  // Probe for #4523 only: where a key down with ⌘ goes, as AppKit is about to dispatch it.
+  [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                        handler:^NSEvent*(NSEvent* event) {
+    NSWindow* key = NSApp.keyWindow;
+    NSWindow* target = event.window ?: key;
+    NSResponder* responder = target.firstResponder;
+    const char* hidden = "";
+    if ([responder isKindOfClass:NSView.class]) {
+      NSView* view = (NSView*)responder;
+      hidden = view.isHiddenOrHasHiddenAncestor ? " hidden" : (view.window ? " shown" : " windowless");
+    }
+    fprintf(stderr,
+            "browser: probe keydown %s%s, event window %s, key %s, main %s, first responder %s%s, active %d\n",
+            event.charactersIgnoringModifiers.UTF8String,
+            (event.modifierFlags & NSEventModifierFlagCommand) ? " cmd" : "",
+            target ? NSStringFromClass(target.class).UTF8String : "none",
+            key ? NSStringFromClass(key.class).UTF8String : "none",
+            NSApp.mainWindow ? NSStringFromClass(NSApp.mainWindow.class).UTF8String : "none",
+            responder ? NSStringFromClass(responder.class).UTF8String : "none", hidden, NSApp.active);
+    return event;
+  }];
   [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskApplicationDefined
                                         handler:^NSEvent*(NSEvent* event) {
                                           if (event.subtype != kPipLetGoSubtype) {
