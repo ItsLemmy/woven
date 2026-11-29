@@ -22,8 +22,9 @@ pub const KEEP_AS_MY_TAB: &str = "Keep as My Tab";
 /// The activity log's actions for the user's keep and its way back, as its other entries for a
 /// tab the user kept and one they gave name them.
 pub const KEPT: &str = "kept";
-const GIVEN: &str = "given";
-/// Why the log has a keep refused: the core left the tab where it was. Its entry's title says it
+pub const GIVEN: &str = "given";
+/// Why the log has a keep or a private thread's give-back refused: the core left the tab where it
+/// was. Its entry's title says it
 /// (`tools::words`), so these words are the log's alone.
 const NOT_MOVED: &str = "the core didn't move the tab";
 
@@ -40,8 +41,7 @@ impl Agents {
     /// Keep as My Tab on `tab`, one of the task `key`'s pages: it moves to the top of the Today
     /// tabs of the user's Space in view, the user's now, with its sound on, and the task never
     /// acts on it again unless the user gives it back. A private window's thread's goes into that
-    /// window's Space, the one place the core lets a tab leave a private session for (#4465),
-    /// and has no way back, as the core gives no tab into a private session's Space.
+    /// window's Space, the one place the core lets a tab leave a private session for (#4465).
     pub(super) fn keep_as_mine(&mut self, key: &str, tab: u64, cx: &mut Context<Self>) {
         let Some(task) = self.task(key) else {
             return;
@@ -78,7 +78,7 @@ impl Agents {
             log!("browser: task {key} keeps {tab}, refused");
             return;
         };
-        if let Some(task) = self.task_mut(key).filter(|_| !private) {
+        if let Some(task) = self.task_mut(key) {
             task.kept_tabs.retain(|each| *each != tab);
             task.kept_tabs.push(tab);
         }
@@ -100,11 +100,26 @@ impl Agents {
         let Some(task) = self.task(key).filter(|task| task.kept_tabs.contains(&tab)) else {
             return;
         };
-        let space = task.space;
+        let (space, private) = (task.space, task.private);
         let Some((agent, connection)) = self.acting_as(key) else {
             return;
         };
-        if !self.browser.give_tab(tab, space, cx) {
+        // A private session's Space takes no given tab: the page goes back by the one move the
+        // core lets into it, from a private window of its profile while the session runs (#4465).
+        let back = match private {
+            true => {
+                self.browser.move_tab(tab, space, cx);
+                self.browser.space_tab_ids(space, cx).contains(&tab)
+            }
+            false => self.browser.give_tab(tab, space, cx),
+        };
+        if !back {
+            // Refused, as once the session has ended: the tab stays the user's, kept.
+            if private {
+                let url = self.browser.tab(tab, cx).url;
+                self.note_on(&agent, connection, GIVEN, &site(&url), "", NOT_MOVED);
+                log!("browser: task {key} takes {tab} back, refused");
+            }
             return;
         }
         self.gone.remove(&tab);

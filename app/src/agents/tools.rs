@@ -1208,8 +1208,9 @@ pub fn refusal_shown<'a>(action: &str, refused: &'a str) -> &'a str {
         Some(_) => "",
         // Its title is the refusal already (`words`).
         None if action == super::keep::GIVE_TO_USER => "",
-        // A keep the core refused: its title says what was tried, and its reason is the log's.
-        None if action == super::keep::KEPT => "",
+        // A keep or a give-back the core refused: its title says what was tried, and its reason
+        // is the log's.
+        None if action == super::keep::KEPT || action == super::keep::GIVEN => "",
         None => refused,
     }
 }

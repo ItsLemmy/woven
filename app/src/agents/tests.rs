@@ -424,15 +424,22 @@ impl Browser for Made {
     }
 
     /// As the core's: to the top of the Space's Today, which is first in `tabs`. A tab of a
-    /// private session's task Space moves only into a private window's while the session runs.
+    /// private session's task Space moves only into a private window's while the session runs,
+    /// and into one only from a private window's, the user giving back a page they kept.
     fn move_tab(&self, tab: u64, space: u64, _: &mut App) {
         self.moves.borrow_mut().push((tab, space));
         let mut tabs = self.tabs.borrow_mut();
-        let private = (tabs.iter().find(|each| each.0 == tab))
-            .is_some_and(|each| self.private_tasks.borrow().contains(&each.1));
-        if private && (!self.private_space(space) || self.session_ended.get()) {
+        let from = (tabs.iter().find(|each| each.0 == tab)).map_or(0, |each| each.1);
+        let private_tasks = self.private_tasks.borrow();
+        let out = private_tasks.contains(&from);
+        if out && (!self.private_space(space) || self.session_ended.get()) {
             return;
         }
+        let into = private_tasks.contains(&space);
+        if into && (!self.private_space(from) || self.session_ended.get()) {
+            return;
+        }
+        drop(private_tasks);
         if let Some(at) = tabs.iter().position(|each| each.0 == tab) {
             let mut moved = tabs.remove(at);
             moved.1 = space;

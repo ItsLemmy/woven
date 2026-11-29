@@ -258,8 +258,8 @@ fn keeps(run: &Run, thread: &str, cx: &mut TestAppContext) -> usize {
 /// A private window's thread's tab, kept, goes into that window's own Space, the one move the core
 /// allows out of a private session, and never into a Space of the profile, whose history and
 /// cookies it would keep. The thread says so as any does (KT2), its later calls on the tab are
-/// refused (KT3), and the assistant still can't take one out itself (KT4). Its card offers no way
-/// back, as the core gives no tab into a private session's Space.
+/// refused (KT3), and the assistant still can't take one out itself (KT4). Its card has the tab,
+/// for the way back.
 #[cfg(header_space_private)]
 #[gpui::test]
 fn a_private_threads_tab_is_kept_in_its_own_private_window(cx: &mut TestAppContext) {
@@ -288,9 +288,66 @@ fn a_private_threads_tab_is_kept_in_its_own_private_window(cx: &mut TestAppConte
         Some(ONLY_THE_USER)
     );
     assert_eq!(space_of(&run.browser, MAP), SPACE);
-    assert!(card(&run.agents, &thread, cx).kept.is_empty(), "a way back");
+    assert_eq!(card(&run.agents, &thread, cx).kept, [SEATS]);
+}
+
+/// The way back for a private thread: the kept tab dragged onto its card goes back into the
+/// thread's Space in the private session, by the one move the core allows into it, never a give,
+/// and its calls on it go on. The log has the give-back as a normal thread's has it. A tab it never
+/// had isn't taken.
+#[cfg(header_space_private)]
+#[gpui::test]
+fn a_private_threads_kept_tab_given_back_is_in_its_private_space_again(cx: &mut TestAppContext) {
+    let (run, thread) = started_private("keep-private-back", cx);
+    act(&run.agents, &thread, TaskAction::KeepAsMyTab(SEATS), cx);
+    run.browser
+        .tabs
+        .borrow_mut()
+        .push((12, PRIVATE, "Mine", "https://mine.example/"));
+    act(&run.agents, &thread, TaskAction::GiveBack(12), cx);
+    assert_eq!(space_of(&run.browser, 12), PRIVATE, "a tab it never had");
+    act(&run.agents, &thread, TaskAction::GiveBack(SEATS), cx);
+    assert_eq!(
+        *run.browser.moves.borrow(),
+        [(SEATS, PRIVATE), (SEATS, SPACE)]
+    );
+    assert_eq!(space_of(&run.browser, SEATS), SPACE);
+    assert_eq!(refusal(&run.agents, &thread, "read_page", SEATS, cx), None);
+    assert!(card(&run.agents, &thread, cx).kept.is_empty());
+    assert!(
+        log(&run.agents, &thread, cx).contains(&(
+            "given".into(),
+            "tickets.example".into(),
+            "".into()
+        )),
+        "{:?}",
+        log(&run.agents, &thread, cx)
+    );
+}
+
+/// Where the core refuses the give-back, as once the private session has ended, the tab stays in
+/// the user's private window, still kept, the thread's calls on it still refused, and the activity
+/// log has the refusal, whose reason is the log's alone.
+#[cfg(header_space_private)]
+#[gpui::test]
+fn a_refused_give_back_leaves_the_tab_in_the_users_private_window(cx: &mut TestAppContext) {
+    let (run, thread) = started_private("keep-private-back-refused", cx);
+    act(&run.agents, &thread, TaskAction::KeepAsMyTab(SEATS), cx);
+    run.browser.session_ended.set(true);
     act(&run.agents, &thread, TaskAction::GiveBack(SEATS), cx);
     assert_eq!(space_of(&run.browser, SEATS), PRIVATE);
+    assert_eq!(card(&run.agents, &thread, cx).kept, [SEATS]);
+    assert_eq!(
+        refusal(&run.agents, &thread, "read_page", SEATS, cx).as_deref(),
+        Some(KEPT_THEIRS)
+    );
+    let logged = log(&run.agents, &thread, cx);
+    let refused = (logged.iter()).find(|entry| entry.0 == "given" && !entry.2.is_empty());
+    let Some((_, site, why)) = refused else {
+        panic!("no refused give-back: {logged:?}");
+    };
+    assert_eq!(site, "tickets.example");
+    assert_eq!(crate::agents::tools::refusal_shown("given", why), "");
 }
 
 /// Where the core refuses the keep, as once the private session has ended or on an engine without
