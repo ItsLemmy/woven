@@ -82,7 +82,7 @@ use crate::tokens::shell::conversation::{
     TRACE_HANG, TRACE_HOVER, TRACE_INK, TRACE_LINE, TRACE_PICTURE_HEIGHT, TRACE_PICTURE_RADIUS,
     TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TURN_GAP, WORDS,
 };
-use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT, RAIL};
+use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT};
 use crate::tokens::shell::task::{
     LIGHT_TILE_FILL, LIGHT_TILE_LINE, LIGHT_TILE_LINE_ON, RAIL_BREAKPOINT, RAIL_EDGE, RAIL_FAVICON,
     RAIL_GAP, RAIL_HEAD, RAIL_HEAD_GAP, RAIL_HEAD_X, RAIL_TITLE, RAIL_TITLE_LINE, RAIL_WIDTH,
@@ -2680,8 +2680,9 @@ impl TalkView {
             {
                 let mut line = TraceLine::new(LineKey::Split(step.key), split.into(), "".into());
                 line.glyph = Some(SPLIT_GLYPH);
-                let line = trace_line(look, line).into_any_element();
-                nest = nest.child(risen(line, self.motion.came(Key::Step(step.key)), look));
+                let line = trace_line(look, line);
+                let line = lifted(line, self.motion.came(Key::Step(step.key)), RISE, look);
+                nest = nest.child(line);
             }
             let (index, item) = match each {
                 pages::Paged::Page(page) => {
@@ -2729,7 +2730,7 @@ impl TalkView {
                         HelperRow::Nothing => nest,
                     }
                 }
-                TraceItem::Thinking => nest.child(self.between(trace.key, look)),
+                TraceItem::Thinking => nest.child(self.between(trace.key, 1., look)),
                 TraceItem::Said(_) if notes_hidden.contains(&index) => nest,
                 TraceItem::Said(text) => {
                     // Said words are in the text's ink, between steps as in the answer: only a
@@ -2797,10 +2798,12 @@ impl TalkView {
     }
 
     /// The Thinking under a stretch's last line while the model works between its steps, which
-    /// shimmers as the step under way does and holds still under Reduce Motion (#4527).
-    fn between(&self, key: usize, look: &Look) -> gpui::AnyElement {
+    /// shimmers as the step under way does and holds still under Reduce Motion (#4527), at
+    /// `alpha` as the step after it takes its row.
+    fn between(&self, key: usize, alpha: f32, look: &Look) -> gpui::AnyElement {
         let line = TraceLine {
             shimmers: Some(look.shimmer(self.made)),
+            alpha,
             ..TraceLine::new(LineKey::Thinking(key), "Thinking".into(), "".into())
         };
         trace_line(look, line).into_any_element()
@@ -2902,30 +2905,36 @@ impl TalkView {
         self.step_line(step, glyph, look, cx)
     }
 
-    /// How open the pages' rail is this frame, from 0 to 1, and whether it's still sliding: the
-    /// thread's first page brings it in and its last page closing takes it out, over `RAIL`. Where
-    /// it `fits` beside the column it's open while there are `pages`; a resize, full screen, a
-    /// page beside the panel or the thread coming to show moves nothing, and under Reduce Motion
-    /// it's at once where it goes. `pages` is None while no thread shows.
-    fn rail_open(&self, pages: Option<bool>, fits: bool, now: Instant, still: bool) -> (f32, bool) {
+    /// How open the pages' rail is this frame, from 0 to 1, how opaque the conversation is, and
+    /// whether either still moves: the thread's first page brings the rail in and its last page
+    /// closing takes it out, as `rail_slid` has it. Where it `fits` beside the column it's open
+    /// while there are `pages`; a resize, full screen, a page beside the panel or the thread
+    /// coming to show moves nothing. `pages` is None while no thread shows.
+    fn rail_open(
+        &self,
+        pages: Option<bool>,
+        fits: bool,
+        now: Instant,
+        still: bool,
+    ) -> (f32, f32, bool) {
         let had = self.drawn_pages.replace(pages);
         let pages = pages.unwrap_or(false);
         if had
             .zip(self.drawn_pages.get())
             .is_some_and(|(had, has)| had != has)
             && fits
-            && !still
         {
             self.rail_slide.set(Some((pages, now)));
         }
         let at = if pages && fits { 1. } else { 0. };
         let slid = (self.rail_slide.get())
-            .filter(|(opening, _)| *opening == pages && fits && !still)
-            .and_then(|(opening, since)| rail_slid(opening, since, now));
+            .filter(|(opening, _)| *opening == pages && fits)
+            .and_then(|(opening, since)| rail_slid(opening, since, now, still));
         if slid.is_none() {
             self.rail_slide.set(None);
         }
-        (slid.unwrap_or(at), slid.is_some())
+        let (open, opacity) = slid.unwrap_or((at, 1.));
+        (open, opacity, slid.is_some())
     }
 
     /// How far round the running ring is now, on the shell's breath, which draws the next frame
@@ -2963,6 +2972,15 @@ impl TalkView {
         line.shimmers = step.running.then(|| look.shimmer(self.made));
         self.crossfade(Fold::Step(step.key), &mut line, look);
         line.note_alpha = line.note_alpha.min(self.motion.note(step.key, look.now));
+        // Where it took Thinking's row, it comes in as Thinking goes, in its place.
+        let thought = self.motion.thought(step.key);
+        let took = thought.map(|(_, since)| motion::crossfaded(since, look.now));
+        if let Some(took) = took {
+            line.alpha *= took;
+            line.note_alpha *= took;
+            line.chevron_alpha *= took;
+            line.glyph_alpha = took;
+        }
         // Its words are one group the user can select: its title, the line under it and the text
         // it opens to. A drag over them selects rather than opens it.
         let words = group(&("step", step.key));
@@ -2975,8 +2993,21 @@ impl TalkView {
                 }
             }));
         }
+        // The line itself rises, so its words lay out whole from its first frame (#4527).
+        let line = match thought.zip(took) {
+            Some(((trace, _), took)) => line.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(TRACE_HANG))
+                    .right(px(TRACE_HANG))
+                    .flex()
+                    .child(self.between(trace, 1. - took, look)),
+            ),
+            None => lifted(line, self.motion.came(Key::Step(step.key)), RISE, look),
+        };
         let line = line.into_any_element();
-        let line = risen(line, self.motion.came(Key::Step(step.key)), look);
         let palette = look.palette;
         // What a line opens to starts under its title.
         let under = if glyph { TRACE_GLYPH + TRACE_GAP } else { 0. };
@@ -4785,6 +4816,7 @@ struct TraceLine {
     alpha: f32,
     note_alpha: f32,
     chevron_alpha: f32,
+    glyph_alpha: f32,
     /// Its count of steps before the last came, and since when, which rolls up out of it.
     rolled: Option<(SharedString, Instant)>,
     /// Its note follows its title as one string, a middle dot between them: a stretch's summary,
@@ -4814,6 +4846,7 @@ impl TraceLine {
             alpha: 1.,
             note_alpha: 1.,
             chevron_alpha: 1.,
+            glyph_alpha: 1.,
             rolled: None,
             joined: false,
             selects: None,
@@ -5067,6 +5100,7 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
         alpha,
         note_alpha,
         chevron_alpha,
+        glyph_alpha,
         rolled,
         joined,
         selects,
@@ -5125,7 +5159,8 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
     let ilos = mark.is_some();
     let glyph = glyph.map(|glyph| {
         let size = if ilos { ILO_GLYPH } else { TRACE_GLYPH };
-        let color = glyph_ink;
+        let mut color = glyph_ink;
+        color.a *= glyph_alpha;
         let path = if failed { "icons/x.svg" } else { glyph };
         svg()
             .flex_none()
@@ -5326,13 +5361,25 @@ fn drawn_as(rows: &RowsDrawn, name: String) -> impl IntoElement {
     .size_full()
 }
 
-/// How open a rail sliding in (`opening`) or out since `since` is at `now`, on the sidebar's
-/// ease-out cubic, or None once it's there.
-fn rail_slid(opening: bool, since: Instant, now: Instant) -> Option<f32> {
-    let t = now.saturating_duration_since(since).as_secs_f32() / RAIL;
-    (t < 1.).then(|| {
-        let eased = 1. - (1. - t).powi(3);
-        if opening { eased } else { 1. - eased }
+/// How open a rail sliding in (`opening`) or out since `since` is at `now`, and how opaque the
+/// conversation is, or None once it's there. The column moves as a large surface does, over
+/// `motion::LARGE` on its curve, so nothing in a conversation cuts sideways (#4527); under Reduce
+/// Motion it fades out where it was and back in where it goes over the same.
+fn rail_slid(opening: bool, since: Instant, now: Instant, still: bool) -> Option<(f32, f32)> {
+    let gone = now.saturating_duration_since(since).as_secs_f32();
+    let part = gone / crate::motion::LARGE;
+    (part < 1.).then(|| match still {
+        false => {
+            let moved = crate::motion::large(gone);
+            (if opening { moved } else { 1. - moved }, 1.)
+        }
+        true => {
+            let there = part >= 0.5;
+            (
+                if opening == there { 1. } else { 0. },
+                (1. - 2. * part).abs(),
+            )
+        }
     })
 }
 
@@ -5721,7 +5768,7 @@ impl Render for TalkView {
             .filter(|_| !was_standing)
             .map_or(window.viewport_size().width, |area| area.size.width);
         let across = pages && !standing && f32::from(wide) < RAIL_BREAKPOINT;
-        let (rail_open, sliding) = self.rail_open(
+        let (rail_open, opacity, sliding) = self.rail_open(
             self.shown.as_ref().map(|_| pages),
             !across && !standing,
             now,
@@ -5811,7 +5858,12 @@ impl Render for TalkView {
         if !pages {
             self.drawn.borrow_mut().clear();
         }
-        let column = div().size_full().flex().child(column).children(rail);
+        let column = div()
+            .size_full()
+            .flex()
+            .when(opacity < 1., |column| column.opacity(opacity))
+            .child(column)
+            .children(rail);
         let drawn = self.drawn_at.clone();
         let root = div()
             .id("conversation")
