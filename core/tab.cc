@@ -81,6 +81,7 @@
 #include "content/public/browser/focused_node_details.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_details.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/reload_type.h"
@@ -728,17 +729,26 @@ void Tab::KeepNothing() {
   forgetting_.emplace();
   // What it's at or on its way to already: its first page may have started before the call.
   forgetting_->Asked(Url());
-  if (content::WebContents* contents = web_contents()) {
-    content::NavigationController& controller = contents->GetController();
-    for (int i = 0; i < controller.GetEntryCount(); ++i) {
-      for (const GURL& hop : controller.GetEntryAtIndex(i)->GetRedirectChain()) {
-        forgetting_->Asked(hop);
-      }
-      forgetting_->Asked(controller.GetEntryAtIndex(i)->GetURL());
+  NoteKept();
+}
+
+void Tab::NoteKept() {
+  content::WebContents* contents = web_contents();
+  if (!forgetting_ || !contents) {
+    return;
+  }
+  content::NavigationController& controller = contents->GetController();
+  for (int i = 0; i < controller.GetEntryCount(); ++i) {
+    const content::NavigationEntry* entry = controller.GetEntryAtIndex(i);
+    for (const GURL& hop : entry->GetRedirectChain()) {
+      forgetting_->Asked(hop);
     }
-    if (const content::NavigationEntry* pending = controller.GetPendingEntry()) {
-      forgetting_->Asked(pending->GetURL());
-    }
+    forgetting_->Asked(entry->GetURL());
+    forgetting_->Kept(entry->GetUniqueID());
+  }
+  if (const content::NavigationEntry* pending = controller.GetPendingEntry()) {
+    forgetting_->Asked(pending->GetURL());
+    forgetting_->Kept(pending->GetUniqueID());
   }
 }
 
@@ -856,6 +866,8 @@ content::WebContents* Tab::Wake(Window& window) {
   DCHECK_EQ(web_contents(), contents);
   // Its history came back as new entries: one the user handed an agent is bound among them.
   handed::BoundHistory(id_);
+  // As are the ones of a tab that keeps nothing, with ids of their own.
+  NoteKept();
   const bool muted = std::exchange(unloaded_, std::nullopt)->muted;
   if (muted) {
     SetMuted(true);
@@ -1594,6 +1606,13 @@ void Tab::DidFinishNavigation(content::NavigationHandle* navigation) {
     ReportTitle();
   }
   StateChanged();
+}
+
+void Tab::NavigationEntryCommitted(const content::LoadCommittedDetails& details) {
+  // Each entry its history gains, a frame's and a same-page one's among them.
+  if (forgetting_ && details.entry) {
+    forgetting_->Kept(details.entry->GetUniqueID());
+  }
 }
 
 void Tab::DidStartLoading() {

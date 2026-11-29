@@ -1,5 +1,7 @@
 #include "browser_core/pages_to_forget.h"
 
+#include <set>
+
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -26,6 +28,15 @@ TEST(PagesToForgetTest, OnlyWebPagesAreNotedAsNeitherHistoryNorTheCacheKeepsOthe
   pages.Asked(GURL());
   EXPECT_TRUE(pages.pages().empty());
   EXPECT_TRUE(pages.origins().empty());
+}
+
+TEST(PagesToForgetTest, EachNavigationIsNotedOnceAndNoneForNoEntry) {
+  PagesToForget pages;
+  pages.Kept(7);
+  pages.Kept(7);
+  pages.Kept(0);
+  pages.Kept(8);
+  EXPECT_EQ(pages.navigations(), (std::set<int>{7, 8}));
 }
 
 }  // namespace
