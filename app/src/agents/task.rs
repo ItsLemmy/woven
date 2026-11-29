@@ -3620,6 +3620,8 @@ impl Agents {
             self.answer_ask(agent, text, tabs, titles, cx);
             return cx.notify();
         }
+        // Whether the thread waited on the user, read before the reply ends that wait.
+        let waits_on_user = self.waits_on_a_hold(agent);
         // Any other reply ends each step the thread handed them, as its page moving past it does
         // (#4462).
         for tab in self.held_from(agent) {
@@ -3636,8 +3638,7 @@ impl Agents {
         }
         // A thread at work is handed nothing mid-turn: a reply with a tab of the user's waits for
         // the turn under way to end, out of the conversation until then, and one sent while it
-        // waits goes after it. One that waits on the user is handed it at their send.
-        let waits_on_user = self.waits_on_a_hold(agent);
+        // waits goes after it. One that waited on the user is handed it at their send.
         if let Some(task) = self.task_mut(agent)
             && task.state == State::Working
             && task.sends.holds(&tabs, waits_on_user)

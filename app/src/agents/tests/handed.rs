@@ -1813,6 +1813,10 @@ fn a_reply_with_a_tab_waits_for_the_turn_under_way_to_end(cx: &mut TestAppContex
     assert_eq!(given(&run), [TRAINS.0]);
     assert_eq!(
         heard(&run, 1, 2),
+        format!("The user handed tab {own} back. Take a snapshot to see where it is now.")
+    );
+    assert_eq!(
+        heard(&run, 1, 3),
         format!(
             "And this\n\nThe user added one of their tabs to your pages.\n{}",
             line_of(TRAINS)
@@ -1840,9 +1844,9 @@ fn a_reply_with_a_tab_waits_for_the_turn_under_way_to_end(cx: &mut TestAppContex
 }
 
 /// A thread that waits on the user by a step it handed them is handed a tab at their send, as one
-/// that waits on its question is: the wait is theirs to end, and the tab may be what ends it. One
-/// sent while a reply already waits for the turn's end goes after it, as ever, and once the step
-/// is handed back a tab waits for the turn's end again.
+/// that waits on its question is: the wait is theirs to end, and the reply ends it, the step
+/// handed back first (#4462). One sent while a reply already waits for the turn's end goes after
+/// it, as ever, and once the step is handed back a tab waits for the turn's end again.
 #[gpui::test]
 fn a_reply_to_a_thread_that_waits_in_a_hand_off_hands_its_tabs(cx: &mut TestAppContext) {
     let run = run("handed-in-hand-off", cx);
@@ -1868,9 +1872,8 @@ fn a_reply_to_a_thread_that_waits_in_a_hand_off_hands_its_tabs(cx: &mut TestAppC
     );
     assert_eq!(run.state(&agent, cx), State::Working);
 
-    // Handed back, the thread is at work with no wait on the user: a tab waits for its turn's end.
-    (run.agents).update(cx, |agents, cx| agents.let_go(own, crate::agents::held::Event::HandBack, cx));
-    cx.run_until_parked();
+    // The reply ended the step (#4462), so the thread is at work with no wait on the user: a tab
+    // waits for its turn's end.
     reply(&run, &agent, "And this", &[SEATS.0], cx);
     assert_eq!(
         held(&run, &agent, cx),
