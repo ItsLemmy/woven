@@ -333,6 +333,11 @@ pub(super) struct TaskList {
     pub(super) strip_open: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// When the ring's turns began.
     epoch: Instant,
+    /// The card under the pointer, by its number, whose line shows its ✕ as a tab's row does.
+    hovered: Option<u64>,
+    /// Where each archived card stood in each Space's list, the Today tab it stood above, so
+    /// bringing it back puts it in its place.
+    stood: HashMap<SharedString, Vec<(u64, Option<u64>)>>,
 }
 
 impl Default for TaskList {
@@ -355,6 +360,8 @@ impl Default for TaskList {
             rested: Rc::default(),
             strip_open: Rc::default(),
             epoch: clock(),
+            hovered: None,
+            stood: HashMap::new(),
         }
     }
 }
@@ -578,10 +585,16 @@ impl Shell {
                     let form = Form::of(card, list.unseen.contains(&card.agent));
                     let away = card.home != space.id;
                     let stood = (space.placed.iter()).find(|was| was.agent == card.agent);
+                    // One brought back from the Archive stands where it stood, while that tab is
+                    // still in Today.
+                    let back = (list.stood.get(&card.agent).into_iter().flatten())
+                        .find(|(id, _)| *id == space.id)
+                        .map(|(_, above)| *above)
+                        .filter(|above| above.is_none_or(|tab| space.today.contains(&tab)));
                     Placed {
                         agent: card.agent.clone(),
                         n: number(&card.agent),
-                        above: stood.map_or(top, |was| was.above),
+                        above: stood.map_or(back.unwrap_or(top), |was| was.above),
                         lead: away.then_some(0),
                         form,
                         room: room(form),
@@ -1119,8 +1132,20 @@ impl Shell {
         cx.notify();
     }
 
-    /// ⌘W in its conversation: the task goes, as ⌘Z and ⇧⌘T bring back.
+    /// The ✕ on its line or Archive Thread: the thread goes to the Archive, stopped first if it's
+    /// working, as ⌘Z and ⇧⌘T bring back to its place. Shown, it leaves for what was used before
+    /// it, as ⌘W does. The user's own act on their own thread, so the activity log has nothing.
     pub(super) fn dismiss_task(&mut self, agent: SharedString, cx: &mut Context<Self>) {
+        let stood = (self.spaces.iter())
+            .filter_map(|space| {
+                let card = space.placed.iter().find(|card| card.agent == agent)?;
+                Some((space.id, card.above))
+            })
+            .collect();
+        self.task_list.stood.insert(agent.clone(), stood);
+        if self.talk_agent().as_ref() == Some(&agent) {
+            self.close_task(cx);
+        }
         self.browser.task(agent.clone(), TaskAction::Dismiss, cx);
         self.keep(
             What::DISMISS_TASK,
