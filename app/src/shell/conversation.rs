@@ -293,6 +293,11 @@ pub struct TalkView {
     heights: Rc<RefCell<HashMap<Fold, f32>>>,
     /// When it was made, which the shimmer's band sweeps from.
     made: Instant,
+    /// The redraw at the head's next whole second, out only while a stretch runs and its view
+    /// draws: dropped as it ends or the view goes, so an idle thread wakes nothing (#4527).
+    tick: Option<gpui::Task<()>>,
+    /// Where the title was last drawn.
+    title_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// What moves as it changes, and where what it moves from and to was drawn last, in the
     /// window: the reply field, the chips of a question's answers, the plate of what the user sent
     /// as it lands, and the view.
@@ -570,6 +575,8 @@ impl Shell {
                         folding: HashMap::new(),
                         heights: Rc::default(),
                         made: Instant::now(),
+                        tick: None,
+                        title_drawn: Default::default(),
                         motion: Motion::default(),
                         reply_drawn: Rc::default(),
                         sign: Default::default(),
@@ -1442,7 +1449,7 @@ impl TalkView {
                     (trace.items.iter())
                         .filter_map(|item| match item {
                             TraceItem::Step(step) | TraceItem::Helper { step, .. } => Some(step),
-                            TraceItem::Said(_) => None,
+                            TraceItem::Said(_) | TraceItem::Thinking => None,
                         })
                         .collect()
                 }
@@ -1564,13 +1571,15 @@ impl TalkView {
             .flex_col()
             .child(
                 div()
+                    .relative()
                     .truncate()
                     .text_size(px(TITLE_SIZE))
                     .line_height(px(TITLE_LINE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.text(TITLE))
                     .children(noted(|| "title header".into()))
-                    .child(title),
+                    .child(title)
+                    .child(self.title_place()),
             )
             .child(
                 div()
@@ -1599,6 +1608,15 @@ impl TalkView {
             .gap(px(BUBBLE_X))
             .child(words)
             .children(stop)
+    }
+
+    /// Where the title is drawn, in the stage's header or the panel's, for the tests that it
+    /// holds its place as the agent's name takes the request's (#4527).
+    fn title_place(&self) -> gpui::Canvas<()> {
+        let drawn = self.title_drawn.clone();
+        canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+            .absolute()
+            .size_full()
     }
 
     /// The head of the panel beside a page, in the stage's header's place: the thread's title, then
@@ -1705,6 +1723,7 @@ impl TalkView {
                             .flex_col()
                             .child(
                                 div()
+                                    .relative()
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(text::BODY))
@@ -1712,7 +1731,8 @@ impl TalkView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(palette.text(TITLE))
                                     .children(noted(|| "title header".into()))
-                                    .child(title),
+                                    .child(title)
+                                    .child(self.title_place()),
                             )
                             .children(from),
                     ),
@@ -2784,6 +2804,7 @@ impl TalkView {
                         HelperRow::Nothing => nest,
                     }
                 }
+                TraceItem::Thinking => nest.child(self.between(trace.key, look)),
                 TraceItem::Said(text) => {
                     // Said words are in the text's ink, between steps as in the answer: only a
                     // thought is quiet, with its dots.
@@ -2854,6 +2875,38 @@ impl TalkView {
             .into_any_element()
     }
 
+    /// The Thinking under a stretch's last line while the model works between its steps, which
+    /// shimmers as the step under way does and holds still under Reduce Motion (#4527).
+    fn between(&self, key: usize, look: &Look) -> gpui::AnyElement {
+        let line = TraceLine {
+            shimmers: Some(look.shimmer(self.made)),
+            ..TraceLine::new(LineKey::Thinking(key), "Thinking".into(), "".into())
+        };
+        trace_line(look, line).into_any_element()
+    }
+
+    /// When the head's time next reads a new second, while a shown stretch runs: None once each
+    /// is over, so nothing is out to draw it.
+    fn next_second(&self, now: Instant) -> Option<Duration> {
+        let shown = self.shown.as_ref()?;
+        (shown.lines.iter())
+            .filter_map(|line| match line {
+                Line::Trace(trace) if trace.running && trace.took.is_none() => trace.started,
+                _ => None,
+            })
+            .map(|started| {
+                let so_far = now.saturating_duration_since(started);
+                Duration::from_secs(so_far.as_secs() + 1) - so_far
+            })
+            .min()
+    }
+
+    /// Whether a redraw is out for the head's next second.
+    #[cfg(test)]
+    pub(super) fn ticking(&self) -> bool {
+        self.tick.is_some()
+    }
+
     /// How open a line's chevron is, from 0 folded to 1 open: it turns as the line opens or folds,
     /// by the user's click or as its turn ends.
     fn chevron(&self, fold: Fold, open: bool, look: &Look) -> f32 {
@@ -2899,6 +2952,7 @@ impl TalkView {
                 Line::Trace(trace) => {
                     let under_way = |item: &TraceItem| match item {
                         TraceItem::Step(step) | TraceItem::Helper { step, .. } => step.running,
+                        TraceItem::Thinking => true,
                         TraceItem::Said(_) => false,
                     };
                     trace.running
@@ -5083,7 +5137,7 @@ fn trace_steps(trace: &Trace) -> impl Iterator<Item = &TraceStep> {
     (trace.items.iter())
         .filter_map(|item| match item {
             TraceItem::Step(step) | TraceItem::Helper { step, .. } => Some(step),
-            TraceItem::Said(_) => None,
+            TraceItem::Said(_) | TraceItem::Thinking => None,
         })
         .flat_map(|step| match &step.opens {
             Opens::Steps(tabs) => std::iter::once(step).chain(tabs.iter()).collect(),
@@ -5095,6 +5149,8 @@ fn trace_steps(trace: &Trace) -> impl Iterator<Item = &TraceStep> {
 #[derive(Clone, Copy)]
 enum LineKey {
     Fold(Fold),
+    /// A stretch's Thinking between its steps, by the stretch's key.
+    Thinking(usize),
     Ilo(usize),
     /// The split's line over a run of helpers, by the first one's key.
     Split(usize),
@@ -5148,6 +5204,10 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
     });
     let (id, group): (ElementId, SharedString) = match key {
         LineKey::Ilo(key) => (("ilo", key).into(), format!("ilo-{key}").into()),
+        LineKey::Thinking(key) => (
+            ("trace-thinking", key).into(),
+            format!("trace-thinking-{key}").into(),
+        ),
         LineKey::Split(key) => (
             ("trace-split", key).into(),
             format!("trace-split-{key}").into(),
@@ -5710,6 +5770,21 @@ impl Render for TalkView {
         {
             shell.read(cx).breath.keep();
             cx.defer(move |cx| shell.update(cx, |shell, cx| shell.breath.arm(cx)));
+        }
+        // The head's time moves on its own second while a stretch runs, unless the shimmer's
+        // frames draw it already; once each is over, or the view isn't drawn, nothing is out.
+        match self.next_second(now).filter(|_| !(shimmers && !still)) {
+            Some(wait) if self.tick.is_none() => {
+                self.tick = Some(cx.spawn(async move |view, cx| {
+                    cx.background_executor().timer(wait).await;
+                    _ = view.update(cx, |view, cx| {
+                        view.tick = None;
+                        cx.notify();
+                    });
+                }));
+            }
+            Some(_) => {}
+            None => self.tick = None,
         }
         if std::mem::replace(&mut self.shimmering, shimmers) != shimmers {
             // check.sh reads these lines.

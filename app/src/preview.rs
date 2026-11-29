@@ -2389,6 +2389,38 @@ fn preview_tone() -> Option<Tone> {
     }
 }
 
+/// PREVIEW_TASK_THINKING=run (with PREVIEW_TASKS=open) opens the working task's thread at its
+/// send, THINKING_LEAD after the first frame so a recording that starts late still has the
+/// moment, then moves its first turn on a stage at a time after its gap, as the Agents send its
+/// conversation again at each step (#4527).
+fn preview_thinking_run(shell: WeakEntity<Shell>, agent: SharedString, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(THINKING_LEAD))
+            .await;
+        let send = shell.update(cx, |shell, cx| shell.show_task(agent.clone(), cx));
+        if send.is_err() {
+            return;
+        }
+        // A capture lines its frames up with these.
+        eprintln!("preview: thinking run stage 0");
+        for (stage, gap) in (1..).zip(THINKING_GAPS) {
+            cx.background_executor()
+                .timer(Duration::from_millis(gap))
+                .await;
+            THINKING_STAGE.store(stage, std::sync::atomic::Ordering::Relaxed);
+            let shown = shell.update(cx, |shell, cx| {
+                shell.set_conversation(Some(task_conversation(agent.clone())), cx)
+            });
+            if shown.is_err() {
+                return;
+            }
+            eprintln!("preview: thinking run stage {stage}");
+        }
+    })
+    .detach();
+}
+
 /// PREVIEW_TASK_RING=<stop> (with PREVIEW_TASKS=open) watches the working task's page, and
 /// rings the stop named, as Tab from the window does: none, header, back, page or stop (#3220). PREVIEW_TASK's bench stands on its page the same way, with no ring.
 fn preview_task_ring(shell: WeakEntity<Shell>, cx: &mut App) {
@@ -3317,6 +3349,11 @@ fn main() {
                             let agent = format!("task-{}", FIRST_TASK + at as u64);
                             let shown = cx.weak_entity();
                             window.on_next_frame(move |_, cx| {
+                                // The scripted run opens its thread at its send, after the lead.
+                                if thinking_runs() {
+                                    preview_thinking_run(shown, agent.into(), cx);
+                                    return;
+                                }
                                 shown
                                     .update(cx, |shell, cx| shell.show_task(agent.into(), cx))
                                     .ok();
