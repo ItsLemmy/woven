@@ -50,6 +50,7 @@ fn conversation(lines: Vec<Line>) -> Conversation {
         title: "Museums in Lisbon".into(),
         about: format!("{PRODUCT} · Haiku · Working").into(),
         asked: "what's on at maat".into(),
+        asked_images: Vec::new(),
         page: None,
         lines,
         tabs: Vec::new(),
@@ -63,6 +64,9 @@ fn conversation(lines: Vec<Line>) -> Conversation {
         tier: Default::default(),
         finished: Vec::new(),
         folder: None,
+        files: Vec::new(),
+        adds_files: false,
+        images_in: true,
         model: None,
         effort: None,
         queued: Vec::new(),
@@ -108,14 +112,14 @@ fn a_turns_answer_comes_once_its_trace_has_folded() {
         live: true,
         ..Motion::default()
     };
-    let old = conversation(vec![Line::You("what's on".into()), trace(true, 2)]);
+    let old = conversation(vec![Line::you("what's on"), trace(true, 2)]);
     let answer = "Two shows.\n\nBoth close at six.".into();
     let new = Conversation {
         about: format!("{PRODUCT} · Haiku · 13:31").into(),
         stoppable: false,
         live: Default::default(),
         ..conversation(vec![
-            Line::You("what's on".into()),
+            Line::you("what's on"),
             trace(false, 2),
             Line::Said(answer),
         ])
@@ -296,13 +300,13 @@ fn thinking_becomes_the_turns_trace_and_its_steps_rise_in() {
         ..Motion::default()
     };
     let old = conversation(vec![
-        Line::You("go".into()),
+        Line::you("go"),
         Line::Thinking {
             key: 0,
             failed: None,
         },
     ]);
-    let new = conversation(vec![Line::You("go".into()), trace(true, 1)]);
+    let new = conversation(vec![Line::you("go"), trace(true, 1)]);
     motion.changed(&old, &new, &HashMap::new(), start);
     let was = motion
         .swapped(Fold::Trace(0))

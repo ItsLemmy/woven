@@ -91,6 +91,7 @@ pub(super) fn conversation(steps: usize) -> Conversation {
         title: "Flight to Lisbon".into(),
         about: format!("{PRODUCT} · Haiku · Working").into(),
         asked: "a flight to Lisbon next Friday".into(),
+        asked_images: Vec::new(),
         page: None,
         lines: vec![Line::Trace(Trace {
             key: 0,
@@ -110,6 +111,9 @@ pub(super) fn conversation(steps: usize) -> Conversation {
         tier: Default::default(),
         finished: Vec::new(),
         folder: None,
+        files: Vec::new(),
+        adds_files: false,
+        images_in: true,
         model: None,
         effort: None,
         queued: Vec::new(),
@@ -1462,7 +1466,7 @@ fn a_sent_reply_thinks_until_the_first_step(cx: &mut TestAppContext) {
     );
     // The Agents' conversation on the reply, before the CLI says anything.
     talk.lines.extend([
-        Line::You("What is my name?".into()),
+        Line::you("What is my name?"),
         Line::Thinking {
             key: 1,
             failed: None,
@@ -2196,6 +2200,27 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
         IloKind::Revoked {
             folder: "Trip".into(),
         },
+        IloKind::Added {
+            what: LeftOut::Folder("Trip".into()),
+        },
+        IloKind::Added {
+            what: LeftOut::File("seats.pdf".into()),
+        },
+        IloKind::Added {
+            what: LeftOut::Files(3),
+        },
+        IloKind::Removed {
+            what: LeftOut::File("seats.pdf".into()),
+        },
+        IloKind::Removed {
+            what: LeftOut::Files(2),
+        },
+        IloKind::NotCopiedHere {
+            what: LeftOut::File("seats.pdf".into()),
+        },
+        IloKind::NotCopiedHere {
+            what: LeftOut::Files(2),
+        },
         IloKind::FolderGone {
             folder: "Trip".into(),
         },
@@ -2246,6 +2271,9 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             | IloKind::StartedWithout { .. }
             | IloKind::EndedLeft
             | IloKind::Revoked { .. }
+            | IloKind::Added { .. }
+            | IloKind::Removed { .. }
+            | IloKind::NotCopiedHere { .. }
             | IloKind::FolderGone { .. }
             | IloKind::NotCopied { .. }
             | IloKind::Resumed { .. }
@@ -3179,6 +3207,7 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
         },
         efforts: &["brisk", "thorough"],
         effort_defaults: &[("Glide 3", "thorough")],
+        images_in: true,
     };
     let (shell, host, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
@@ -3970,7 +3999,7 @@ fn folder_chip_with(
 }
 
 /// The folder a live task holds is under its reply field by its name, and its one act, Revoke,
-/// takes it back (#4101). A reply carries no files or folder, so nothing there adds one.
+/// takes it back (#4101).
 #[gpui::test]
 fn the_folder_a_task_holds_is_under_its_reply_field_with_revoke(cx: &mut TestAppContext) {
     let talk = Conversation {
@@ -6345,7 +6374,7 @@ fn the_users_message_takes_its_share_of_the_column(cx: &mut TestAppContext) {
         trousers that aren't jeans, shoes I can walk in on cobbles, and a knit to go under the coat \
         on a cold evening by the river."
         .into();
-    talk.lines.push(Line::You("Menswear".into()));
+    talk.lines.push(Line::you("Menswear"));
     shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
     let drawn = |wide: f32, cx: &mut VisualTestContext| {
@@ -6794,3 +6823,5 @@ fn an_ask_from_cmd_t_over_a_thread_shows_the_thread_it_starts(cx: &mut TestAppCo
         "the old thread was stopped: {told:?}"
     );
 }
+
+mod composer_rows;

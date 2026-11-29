@@ -6,6 +6,7 @@
 //! Claude Code runs in print mode with stream-json both ways, so a reply is one more line on its
 //! stdin. Codex runs as `codex app-server`, which speaks newline JSON-RPC (see codex.rs).
 
+use super::picture::Picture;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -133,6 +134,8 @@ pub struct Launch {
     /// What Codex's commands may read under its own sandbox (codex.rs): the folder the user
     /// granted and ilo's copies of the files attached, which a task with pages alone has none of.
     pub reads: Vec<PathBuf>,
+    /// The images pasted with the first message, which go with it.
+    pub pictures: Vec<super::picture::Picture>,
 }
 
 /// What a task's CLI says, as the reader thread hands it to the UI thread.
@@ -206,9 +209,18 @@ impl Running {
         }
     }
 
-    pub fn steer(&mut self, text: &str) -> std::io::Result<bool> {
+    /// As `say`, with the images pasted into the message. ilo's own loop takes none, so its
+    /// composer holds none to send (`Conversation::images_in`).
+    pub fn say_with(&mut self, text: &str, pictures: &[Picture]) -> std::io::Result<()> {
         match self {
-            Running::Program(process) => process.steer(text),
+            Running::Program(process) => process.say_with(text, pictures),
+            Running::Loop(looped) => looped.say(text),
+        }
+    }
+
+    pub fn steer(&mut self, text: &str, pictures: &[Picture]) -> std::io::Result<bool> {
+        match self {
+            Running::Program(process) => process.steer(text, pictures),
             Running::Loop(looped) => looped.steer(text),
         }
     }
@@ -402,10 +414,10 @@ impl Process {
             })?;
         let mut process = process;
         let began = match launch.cli {
-            Cli::Claude => process.say(first),
+            Cli::Claude => process.say_with(first, &launch.pictures),
             Cli::Codex => {
                 let state = process.codex.as_ref().expect("Codex's");
-                super::codex::begin(&process.stdin, state, first)
+                super::codex::begin(&process.stdin, state, first, &launch.pictures)
             }
         };
         // A launcher that ended has closed its input, and Walled says why: one account of it.
@@ -430,12 +442,19 @@ impl Process {
 
     /// Sends the user's message, which the agent reads once its turn under way ends.
     pub fn say(&mut self, text: &str) -> std::io::Result<()> {
+        self.say_with(text, &[])
+    }
+
+    /// Sends the user's message with the images pasted into it, in each CLI's own input: both
+    /// take images (`Caps::images_in`).
+    pub fn say_with(&mut self, text: &str, pictures: &[Picture]) -> std::io::Result<()> {
         match (self.cli, &self.codex) {
-            (Cli::Codex, Some(state)) => super::codex::say(&self.stdin, state, text),
+            (Cli::Codex, Some(state)) => super::codex::say(&self.stdin, state, text, pictures),
             _ => {
+                let content = super::picture::claude_content(text, pictures);
                 let message = json!({
                     "type": "user",
-                    "message": { "role": "user", "content": text },
+                    "message": { "role": "user", "content": content },
                 });
                 write_line(&self.stdin, &message)
             }
@@ -446,12 +465,12 @@ impl Process {
     /// queued one): Codex takes it into that turn, unless its model was changed since; Claude Code
     /// has no such call, so its turn is interrupted and the message goes next, which ends that turn
     /// first. Says whether a turn ends for it, which its task doesn't count as its own end.
-    pub fn steer(&mut self, text: &str) -> std::io::Result<bool> {
+    pub fn steer(&mut self, text: &str, pictures: &[Picture]) -> std::io::Result<bool> {
         match (self.cli, &self.codex) {
-            (Cli::Codex, Some(state)) => super::codex::steer(&self.stdin, state, text),
+            (Cli::Codex, Some(state)) => super::codex::steer(&self.stdin, state, text, pictures),
             _ => {
                 self.interrupt();
-                self.say(text).map(|_| true)
+                self.say_with(text, pictures).map(|_| true)
             }
         }
     }
@@ -1005,4 +1024,4 @@ pub(super) fn plain_failure(name: &str, text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
