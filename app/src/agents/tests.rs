@@ -407,6 +407,28 @@ impl Browser for Made {
         }
     }
 
+    /// As the core's: one of the user's tabs, into an agent's Space, at its end.
+    fn give_tab(&self, tab: u64, space: u64, _: &mut App) -> bool {
+        let mut tabs = self.tabs.borrow_mut();
+        let users = |space: u64| {
+            !self
+                .agent_spaces
+                .borrow()
+                .values()
+                .any(|each| *each == space)
+                && !self.task_spaces.borrow().contains(&space)
+        };
+        match tabs.iter().position(|each| each.0 == tab && users(each.1)) {
+            Some(at) if !users(space) => {
+                let mut given = tabs.remove(at);
+                given.1 = space;
+                tabs.push(given);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The user's Space is 1, or the one a test moved the user to.
     fn user_space(&self, _: u64) -> u64 {
         self.user.get().unwrap_or(1)
@@ -3877,7 +3899,7 @@ fn every_tool_and_step_is_in_one_class() {
         "run_steps",
     ];
     // Arranges the agent's own tabs. A close that would lose what a page holds is judged Discard.
-    const ARRANGES: [&str; 8] = [
+    const ARRANGES: [&str; 9] = [
         "close_tab",
         "split_tabs",
         "add_to_split",
@@ -3886,6 +3908,7 @@ fn every_tool_and_step_is_in_one_class() {
         "unpin_tab",
         "remove_tab",
         "sort_tabs_by_site",
+        crate::agents::keep::GIVE_TO_USER,
     ];
     // Asks the user, who does the step.
     const ASKS: [&str; 4] = ["hand_off", "upload", "ask_for_tab", "ask"];
@@ -6480,6 +6503,7 @@ fn agents_get_only_the_allowlisted_tools(cx: &mut TestAppContext) {
             "upload",
             "hand_off",
             "ask_for_tab",
+            "give_tab_to_user",
             "pin_tab",
             "unpin_tab",
             "remove_tab",
@@ -16413,6 +16437,8 @@ mod fenced;
 mod folders;
 mod holds;
 mod installs;
+#[cfg(unix)]
+mod keep_my_tab;
 pub(crate) mod kept;
 #[cfg(unix)]
 mod lines;

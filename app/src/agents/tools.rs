@@ -919,6 +919,16 @@ fn shared() -> Value {
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
+        {
+            "name": super::keep::GIVE_TO_USER,
+            "title": "Keep as My Tab",
+            "description": "Only the user can take a tab out of your tabs and keep it as theirs, from its tile's menu, so this is always refused and moves nothing. Once they have, a call on that tab is refused: open a new tab if you still need the page.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "tab": tab },
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
     ])
 }
 
@@ -1196,6 +1206,8 @@ pub const NO_SITE: &str = "a page";
 pub fn refusal_shown<'a>(action: &str, refused: &'a str) -> &'a str {
     match stopped_kind(action) {
         Some(_) => "",
+        // Its title is the refusal already (`words`).
+        None if action == super::keep::GIVE_TO_USER => "",
         None => refused,
     }
 }
@@ -1234,6 +1246,10 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
     // A permission the browser refused the page: its one sentence, whatever the tense.
     if let Some(stopped) = permission_stopped(&did.tool, &did.site) {
         return stopped;
+    }
+    // Always refused, so its one sentence is what it came to, whatever the tense (KT4).
+    if did.tool == super::keep::GIVE_TO_USER {
+        return super::keep::ONLY_THE_USER.into();
     }
     let site = |none: &str| match did.site.is_empty() {
         true => none.to_string(),
@@ -1785,6 +1801,8 @@ pub fn describe(action: &str) -> &'static str {
         "passkey" => "Handed you a tab for your passkey",
         "ask_for_tab" => "Asked for a tab back",
         "kept" => "You kept the tab",
+        // Always refused, so what it did is that it couldn't (KT4).
+        super::keep::GIVE_TO_USER => super::keep::ONLY_THE_USER,
         MOVED_ON => "Took the tab back when the page moved on",
         TYPED => "Waited while you typed",
         "run_steps" => "Ran steps",

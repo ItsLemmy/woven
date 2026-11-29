@@ -597,6 +597,9 @@ pub struct Task {
     /// The user's tabs its last your_tabs listed, by their numbers there less one, which
     /// open_your_tab reads (#4403). Kept in memory only, and dropped as it ends.
     pub(super) seen_tabs: Vec<u64>,
+    /// The tabs the user kept from it as their own (keep.rs), which a drag onto its card gives
+    /// back.
+    pub(super) kept_tabs: Vec<u64>,
 }
 
 /// The message an agent is writing as the turn's last, which shows under its trace as it comes,
@@ -777,6 +780,8 @@ pub struct Card {
     pub retry: bool,
     /// A failure's fix, its assistant's row's own button: Sign in to …, Cancel or Get ….
     pub fix: Option<(Cli, Offer)>,
+    /// The tabs the user kept from it with Keep as My Tab, which a drag onto its card gives back.
+    pub kept: Vec<u64>,
 }
 
 impl Card {
@@ -969,6 +974,11 @@ pub enum TaskAction {
     /// Revoke on the folder's chip under the reply field: only the user's press takes a folder
     /// back, as on Settings › Agents › Folders in use.
     RevokeFolder,
+    /// Keep as My Tab in a tile's ⋯ menu: the tab is the user's, in the Space they're in. Only
+    /// the user's press takes a tab out of a thread.
+    KeepAsMyTab(u64),
+    /// A tab the user kept, dragged back onto the thread's card: its again.
+    GiveBack(u64),
 }
 
 /// What the composer starts a task with beside what was asked: the user's picks on its line, which
@@ -1424,6 +1434,8 @@ impl Agents {
             TaskAction::PagesBack => self.pages_back(agent, cx),
             TaskAction::NotNow(key) => self.not_now(agent, key, cx),
             TaskAction::RevokeFolder => self.revoke_folder(agent, cx),
+            TaskAction::KeepAsMyTab(tab) => self.keep_as_mine(agent, tab, cx),
+            TaskAction::GiveBack(tab) => self.give_back(agent, tab, cx),
             TaskAction::PickModel(id) => self.pick_model(agent, &id, cx),
             TaskAction::PickEffort(level) => self.pick_effort(agent, level.as_deref(), cx),
             TaskAction::SendQueued(at) => self.send_queued(agent, at, cx),
@@ -1828,6 +1840,7 @@ impl Agents {
                 ) => self.card_offer(cli).map(|offer| (cli, offer)),
                 _ => None,
             },
+            kept: task.kept_tabs.clone(),
         }
     }
 
@@ -2294,6 +2307,7 @@ impl Agents {
             files: self.files_at_start(),
             names: self.names_at_start(),
             seen_tabs: Vec::new(),
+            kept_tabs: Vec::new(),
             ran_boxed: Vec::new(),
             copying: false,
             queued: Vec::new(),
@@ -4188,6 +4202,7 @@ impl Agents {
             files: Given::default(),
             names: Default::default(),
             seen_tabs: Vec::new(),
+            kept_tabs: Vec::new(),
             ran_boxed: Vec::new(),
             copying: false,
             queued: Vec::new(),

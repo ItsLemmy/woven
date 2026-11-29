@@ -1006,6 +1006,7 @@ impl Task {
             helpers: Helpers::default(),
             files: crate::agents::files::Given::default(),
             seen_tabs: Vec::new(),
+            kept_tabs: Vec::new(),
             ran_boxed: Vec::new(),
             copying: false,
             queued: Vec::new(),
