@@ -1791,8 +1791,11 @@ typedef struct bc_host {
   // once more each time a later form or frame of that page turns one of its facts true. Held
   // tabs only, never the page the hold began on, and nothing while the tab isn't held. A page the
   // password manager sees nothing of, one not over http or https or an empty one, isn't reported.
-  // Last, so the slots before it keep their places.
   void (*held_page)(void* context, bc_id tab, const bc_held_page* page);
+  // The user put files into a file field of held |tab|'s page through the page's own Choose File…,
+  // the page the hold began on included. Never a file's name, path or count.
+  // Last, so the slots before it keep their places.
+  void (*held_files_chosen)(void* context, bc_id tab);
 } bc_host;
 
 // Runs Chromium in this process with these arguments (Chromium's switches) and returns its exit
