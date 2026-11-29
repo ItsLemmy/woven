@@ -1186,3 +1186,132 @@ fn a_ringed_row_removed_gives_the_ring_to_the_row_in_its_place(cx: &mut TestAppC
     cx.run_until_parked();
     assert_eq!(ringed(&shell, cx).as_deref(), Some("visited mail"));
 }
+
+/// Clear History… on History's right-click, beside Clear Archive, asks how far back in the lead's
+/// words (#4084), the last hour first, and deletes everything the Space shown's profile visited
+/// since the chosen span's start as one removal: the note after names ⌘Z, whose undo puts it all
+/// back and its redo takes it out again, History asking for what's there after each. The Edit menu
+/// says Undo and Redo before the title it's given.
+#[gpui::test]
+fn clear_history_asks_how_far_back_and_one_undo_puts_it_back(cx: &mut TestAppContext) {
+    let (shell, host, cx) = history(Vec::new(), cx);
+    next_frame(cx);
+    let (first, _) = one_ask(&host);
+    answer(&shell, first, vec![page("mail", at(9, 14))], false, cx);
+    let button = shell.read_with(cx, |shell, _| {
+        shell.buttons_drawn.borrow()["archive"].center()
+    });
+    cx.simulate_mouse_down(button, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(button, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    let menu = host.menus.borrow().last().cloned().unwrap_or_default();
+    let titles: Vec<String> = menu.iter().map(|(title, _)| title.to_string()).collect();
+    assert_eq!(titles, ["Clear Archive", "Clear History…"]);
+    cx.update(|_, cx| host.choose("Clear History…", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        host.told.borrow().as_slice(),
+        ["Clear history?: Clear History / Cancel / "]
+    );
+    let (detail, choice) = host
+        .told_choice
+        .borrow_mut()
+        .take()
+        .expect("no range to choose");
+    let undo = crate::shell::keystroke_label("cmd-z");
+    assert_eq!(
+        detail,
+        format!(
+            "Pages you visited in this profile are removed from History and address bar \
+             suggestions. Cookies, passwords, open tabs and the Archive stay. You can undo with \
+             {undo} until this window closes."
+        )
+    );
+    assert_eq!(choice.label.as_ref(), "Clear:");
+    let options: Vec<&str> = choice
+        .options
+        .iter()
+        .map(|option| option.as_ref())
+        .collect();
+    assert_eq!(
+        options,
+        ["Last hour", "Today", "Today and yesterday", "All history"]
+    );
+    assert_eq!(choice.chosen.get(), 0, "it doesn't start at the last hour");
+    choice.chosen.set(1);
+    host.take();
+    host.take_edits();
+    let confirmed = host.told_action.borrow_mut().take().expect("no action");
+    cx.update(|_, cx| confirmed(Vec::new(), cx));
+    cx.run_until_parked();
+    let today = super::history_list::day_span(Local::now().date_naive())
+        .unwrap()
+        .0;
+    let edits = host.take_edits();
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    let removal = (edits[0].strip_prefix(&format!("clear history 7 {today} {} as ", i64::MAX)))
+        .unwrap_or_else(|| panic!("not today's clear: {edits:?}"))
+        .to_string();
+    assert_eq!(
+        host.toasts.borrow().last().map(String::as_str),
+        Some("History cleared ·")
+    );
+    assert_eq!(
+        host.edit_titles.borrow().0.as_deref(),
+        Some("Clear History")
+    );
+
+    shell.update(cx, |shell, cx| shell.history_forgotten(PROFILE, cx));
+    cx.run_until_parked();
+    let (again, _) = one_ask(&host);
+    answer(&shell, again, Vec::new(), false, cx);
+    assert!(items(&shell, cx).is_empty(), "{:?}", items(&shell, cx));
+
+    assert!(
+        shell.update(cx, |shell, cx| shell.undo(cx)),
+        "⌘Z has nothing to undo"
+    );
+    cx.run_until_parked();
+    assert_eq!(host.take_edits(), [format!("put back removal {removal}")]);
+    assert_eq!(asked(&host).len(), 1, "History didn't ask for what's back");
+    assert_eq!(
+        host.edit_titles.borrow().1.as_deref(),
+        Some("Clear History")
+    );
+    assert!(
+        shell.update(cx, |shell, cx| shell.redo(cx)),
+        "⇧⌘Z has nothing to redo"
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        host.take_edits(),
+        [format!("remove again removal {removal}")]
+    );
+}
+
+/// The spans start an hour back, at today's midnight, at yesterday's, and at the start.
+#[test]
+fn clear_history_spans_start_where_they_say() {
+    let now = Local
+        .from_local_datetime(
+            &NaiveDate::from_ymd_opt(2026, 11, 9)
+                .unwrap()
+                .and_hms_opt(14, 30, 0)
+                .unwrap(),
+        )
+        .earliest()
+        .unwrap();
+    let micros = |ms: f64| (ms * 1000.) as i64;
+    let starts: Vec<Option<i64>> = (0..4)
+        .map(|chosen| super::history_list::clear_since(chosen, now))
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            Some(now.timestamp_micros() - 3_600_000_000),
+            Some(micros(at(9, 0))),
+            Some(micros(at(8, 0))),
+            Some(0)
+        ]
+    );
+}

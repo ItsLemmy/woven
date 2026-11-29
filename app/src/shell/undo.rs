@@ -82,6 +82,8 @@ impl What {
     pub const DELETE_ARCHIVED: What = What::said("Delete from Archive", "Deleted from Archive");
     pub const DELETE_BOARD: What = What::said("Delete Board", "Board Deleted");
     pub const CLEAR_ARCHIVE: What = What::said("Clear Archive", "Archive Cleared");
+    /// Its note names ⌘Z in the lead's words, after the dialog said how long it lasts (#4084).
+    pub const CLEAR_HISTORY: What = What::quiet("Clear History");
     /// The command bar's trash, ⇧⌦ or ⌥⌘⌫ on a page or search from history. The row going from
     /// the list under the pointer is what it did, so there's no toast.
     pub const REMOVE_FROM_HISTORY: What = What::quiet("Remove from History");
@@ -813,10 +815,16 @@ impl Edit {
                 .then_some(Edit::ClosePreview(closed)),
             Edit::ClosePreview(closed) => (shell.browser.close_preview(closed.over, cx))
                 .then_some(Edit::ReopenPreview(closed)),
-            Edit::PutBackSuggestion(removal) => (shell.browser.undo_remove_suggestion(removal, cx))
-                .then_some(Edit::RemoveSuggestion(removal)),
-            Edit::RemoveSuggestion(removal) => (shell.browser.redo_remove_suggestion(removal, cx))
-                .then_some(Edit::PutBackSuggestion(removal)),
+            Edit::PutBackSuggestion(removal) => {
+                let back = shell.browser.undo_remove_suggestion(removal, cx);
+                shell.history_put_back(back, cx);
+                back.then_some(Edit::RemoveSuggestion(removal))
+            }
+            Edit::RemoveSuggestion(removal) => {
+                let again = shell.browser.redo_remove_suggestion(removal, cx);
+                shell.history_put_back(again, cx);
+                again.then_some(Edit::PutBackSuggestion(removal))
+            }
         }
     }
 }
@@ -1537,6 +1545,37 @@ impl Shell {
             id: Some(id),
         });
         self.keep(What::DELETE_ARCHIVED, edit, cx);
+    }
+
+    /// Deletes what `profile` visited from `begin`, in microseconds since 1970, on, as Clear
+    /// History does, which one ⌘Z puts back while the window is open, as the note after says.
+    pub(super) fn clear_history(&mut self, profile: u64, begin: i64, cx: &mut Context<Self>) {
+        let removal = self.browser.clear_history(profile, begin, i64::MAX, cx);
+        if removal == 0 {
+            return;
+        }
+        log!("browser: history cleared");
+        self.keep(
+            What::CLEAR_HISTORY,
+            Some(Edit::PutBackSuggestion(removal)),
+            cx,
+        );
+        let undo = super::keystroke_label("cmd-z");
+        (self.browser).toast(
+            "History cleared ·",
+            Some((&undo, "to undo")),
+            OFFER_TIME,
+            cx,
+        );
+        self.undo_offered = true;
+    }
+
+    /// Whether the core put back or took out again what a removal from history took, in which
+    /// case History lists what's there now, as the core says nothing of a put back.
+    fn history_put_back(&mut self, changed: bool, cx: &mut Context<Self>) {
+        if let Some(profile) = self.learning_profile().filter(|_| changed) {
+            self.history_forgotten(profile, cx);
+        }
     }
 
     /// Empties the archive: its tabs, and the tasks it lists, which leave it as Delete from Archive

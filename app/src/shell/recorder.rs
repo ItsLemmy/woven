@@ -209,6 +209,8 @@ pub(crate) struct Recorder {
     /// Each tab the shell muted or unmuted, in order.
     pub(super) muted: RefCell<Vec<(u64, bool)>>,
     pub(super) told_action: RefCell<Option<Box<dyn FnOnce(Vec<String>, &mut App)>>>,
+    /// The last told question's pop-up, with its detail.
+    pub(super) told_choice: RefCell<Option<(String, crate::dialog::Choice)>>,
     /// The dialog asks something else, so `tell` doesn't ask.
     pub(super) dialog_busy: Cell<bool>,
     /// It warns before a move to another profile's Space, as `warn_moving_profiles` answers.
@@ -960,6 +962,15 @@ impl Browser for Recorder {
         !self.history_unloaded.get()
     }
 
+    fn clear_history(&self, profile: u64, begin: i64, end: i64, _: &mut App) -> u64 {
+        if self.history_unloaded.get() {
+            return 0;
+        }
+        let id = self.core.ticket();
+        self.edit(format!("clear history {profile} {begin} {end} as {id}"));
+        id
+    }
+
     fn act_on_download(&self, id: u64, action: DownloadAction, _: &mut App) {
         self.record(format!("act on download {id} {action:?}"));
     }
@@ -1611,6 +1622,9 @@ impl Browser for Recorder {
             .also
             .as_ref()
             .map_or("", |(title, _)| title.as_ref());
+        *self.told_choice.borrow_mut() = question
+            .choice
+            .map(|choice| (question.detail.to_string(), choice));
         let (message, action, cancel) = (question.message, question.action, question.cancel);
         self.told
             .borrow_mut()
