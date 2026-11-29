@@ -90,6 +90,11 @@ bool AgentHas(std::string_view agent, std::string_view holder) {
   return !agent.empty() && agent == holder;
 }
 
+bool MovesIntoPrivate(const PrivateGiveBack& move) {
+  return move.from_private_window && move.to_private_agents && move.same_profile &&
+         move.session_runs;
+}
+
 bool OpensIn(std::string_view profile, std::string_view given) {
   return !profile.empty() && profile == given;
 }

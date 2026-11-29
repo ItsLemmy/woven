@@ -1865,6 +1865,21 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   // A page of an agent's in a private session leaves it only as the user keeps it, for a private
   // window of its profile while the session runs (#4465).
   const bool keeps_private = from->private_session();
+  // And a page of a private window's goes into one only as the user gives one they kept back. Not
+  // a give: the page was the agent's, in the session it has never left.
+  bool from_runs = false;
+  for (const Window* window : All()) {
+    if (window->space_ == from->id()) {
+      from_runs = window->off_the_record_ && !window->closing_;
+    }
+  }
+  const bool gives_back_private =
+      !to_agent &&
+      agent_space_rule::MovesIntoPrivate(
+          {.from_private_window = from->own() && from->off_the_record() && !from->private_session(),
+           .to_private_agents = to->agent().has_value() && to->private_session(),
+           .same_profile = from->profile() == to->profile(),
+           .session_runs = from_runs});
   if (keeps_private) {
     bool session_runs = false;
     for (const Window* window : All()) {
@@ -1880,8 +1895,9 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
              .session_runs = session_runs})) {
       return;
     }
-  } else if (to->agent().has_value() != to_agent || from->off_the_record() || to->own() ||
-             to->private_session()) {
+  } else if (!gives_back_private &&
+             (to->agent().has_value() != to_agent || from->off_the_record() || to->own() ||
+              to->private_session())) {
     // No tab moves into an agent's Space, which would put it in the agent's reach, unless the user
     // gives it, and Chrome never moves a page between incognito and regular windows. A tab leaves
     // a Little ilo window's Space for the user's, as ⌘O moves it, and none goes into one.
@@ -1907,7 +1923,8 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   // A Today tab keeps its node's id, so sync moves it on the account's other devices rather than
   // closing it into their archives and opening it again there. So does a pinned tab given to an
   // agent, whose node is the user's still (handed.h). Nothing of a private session's goes to sync.
-  const Space::Node* node = pinned || keeps_private ? nullptr : from->NodeOf(tab);
+  const Space::Node* node =
+      pinned || keeps_private || gives_back_private ? nullptr : from->NodeOf(tab);
   const base::Uuid kept = node ? node->id : base::Uuid();
   // In its new Space before it leaves the old, so the UI never hears of it in neither and forgets
   // its title.
@@ -1930,7 +1947,7 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   }
   // No window goes with a tab the user gives an agent: the agent's Space isn't theirs to be taken
   // to by a give.
-  FollowMove(tab, moved, from->id(), space, next, follows && !to_agent);
+  FollowMove(tab, moved, from->id(), space, next, follows && !to_agent && !gives_back_private);
   // A tile is an agent's tab's alone (TileRule), so a page still in one, live or parked, leaves it
   // with the agent's Space. Nothing if a window took it as it followed the tab.
   if (from->agent()) {
@@ -3418,9 +3435,9 @@ bc_id Window::RestoreArchived(bc_id id) {
 }
 
 bc_id Window::Duplicate(bc_id tab) {
-  // A copy of a tab the user handed an agent would be the agent's own, with the history that
-  // stays the user's in it (handed_history.h).
-  if (handed::Of(tab)) {
+  // A copy of a tab the user handed an agent, or gave back to a private thread, would be the
+  // agent's own, with the history that stays the user's in it (handed_history.h).
+  if (handed::HistoryBound(tab)) {
     return 0;
   }
   const Tab* from = Tab::Get(tab);
@@ -3450,8 +3467,8 @@ bc_id Window::Duplicate(bc_id tab) {
 }
 
 bc_id Window::OpenHistory(bc_id tab, int offset) {
-  // As Duplicate: the new tab would have all of a handed tab's history.
-  if (handed::Of(tab)) {
+  // As Duplicate: the new tab would have all of a bound tab's history.
+  if (handed::HistoryBound(tab)) {
     return 0;
   }
   const Tab* from = Tab::Get(tab);
