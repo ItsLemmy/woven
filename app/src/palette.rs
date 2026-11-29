@@ -1951,6 +1951,16 @@ pub fn over(base: Rgba, color: Rgba, alpha: f32) -> Rgba {
     }
 }
 
+/// `colour` over opaque `ground` as a tint: at `most` of it, less where `colour` would stand under
+/// `ratio` against the tint, and None once that's under `least`, too faint to tell from `ground`.
+pub fn tint(ground: Rgba, colour: Rgba, most: f32, least: f32, ratio: f32) -> Option<Rgba> {
+    const STEP: f32 = 0.02;
+    let steps = ((most - least) / STEP).floor() as usize;
+    (0..=steps)
+        .map(|step| over(ground, colour, most - step as f32 * STEP))
+        .find(|tint| contrast(*tint, colour) >= ratio)
+}
+
 /// `color` as a screen shows it, each channel one of 8 bits' 256 levels.
 pub fn drawn(color: Rgba) -> Rgba {
     rgb(theme::packed(color))

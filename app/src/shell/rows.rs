@@ -6,8 +6,8 @@ use std::{cell::Cell, f32::consts::FRAC_PI_2, time::Duration};
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, FontWeight, Global, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, Radians, Rgba, Role, SharedString,
-    Transformation, Window, canvas, div, prelude::*, px, svg,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, Radians, Role, SharedString, Transformation,
+    Window, canvas, div, prelude::*, px, svg,
 };
 
 use super::Space;
@@ -427,25 +427,6 @@ impl Shell {
         }
     }
 
-    /// The page's own colour for the tile of favourite `tab`, once its page has reported one: the
-    /// tab shown, alone in the page area beside the docked sidebar, not in Developer Mode. A
-    /// tab's line wears none: it's the pane (pane.rs).
-    pub(super) fn page_fill(&self, tab: u64) -> Option<Rgba> {
-        let shown = tab == self.selected && self.shown_has_plate() && self.favorites.contains(&tab);
-        let color = self.tab_background(tab).filter(|_| shown)?;
-        let own = self.panes(tab).len() == 1 && !self.page(tab).developer_mode;
-        (self.beside_page_area() && own).then(|| gpui::rgb(color))
-    }
-
-    /// The inks of `tab`'s line or tile: the window's, or on an open favourite's page colour the
-    /// ink that reads there, so no page makes its own tile unreadable.
-    pub(super) fn line_palette(&self, tab: u64) -> Palette {
-        match self.page_fill(tab) {
-            Some(fill) => self.palette.on_fill(fill),
-            None => self.palette,
-        }
-    }
-
     /// Whether the open tab's line, or its split view's, is the pane: beside the docked sidebar,
     /// with the page area beside it. Developer Mode's line keeps its own look, and a hidden
     /// sidebar's line, brought out over the page, the plain plate.
@@ -460,10 +441,7 @@ impl Shell {
     /// split view's has no one icon, and no light.
     fn open_pane(&self, tab: u64, depth: usize, opacity: f32, hover: f32) -> Div {
         let inset = (ROW_HEIGHT - PLATE_HEIGHT) / 2.;
-        let each = self.tabs.get(&tab).filter(|_| self.panes(tab).len() == 1);
-        let glow = (each.filter(|each| !crate::space_icon::has_icon(&each.page.icon)))
-            .and_then(|each| each.favicon.as_deref())
-            .and_then(super::tile_theme::main_colour)
+        let glow = (self.icon_colour(tab))
             .map(|colour| (colour, FAVICON_X - PLATE_INSET + FAVICON_SIZE / 2.));
         let look = super::pane::Pane {
             tone: self.palette.tone,
@@ -692,7 +670,7 @@ impl Shell {
             true => SEPARATE.into(),
             false => super::assets::bars_path(angle),
         };
-        let palette = self.line_palette(row);
+        let palette = self.palette;
         let name = match (separate, unload) {
             (true, _) => "Separate All Tabs",
             (false, true) => "Unload Tab",
@@ -772,7 +750,7 @@ impl Shell {
     /// (owner, 2026-11-02, #1349). It names itself after a moment, as a header button does.
     fn remove_button(&self, tabs: Vec<u64>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let row = tabs[0];
-        let palette = self.line_palette(row);
+        let palette = self.palette;
         div()
             .id(("remove", row))
             .when(self.a11y, |button| button.button_named(REMOVE_TIP))
@@ -849,7 +827,7 @@ impl Shell {
     fn speaker(&self, tab: u64, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         let page = self.page(tab);
         let icon = speaker_glyph(page.muted);
-        let palette = self.line_palette(tab);
+        let palette = self.palette;
         (page.audible || page.muted).then(|| {
             div()
                 .id(("speaker", tab))
@@ -904,7 +882,7 @@ impl Shell {
                     svg()
                         .path(glyph)
                         .size(px(SPEAKER_DRAWN))
-                        .text_color(self.line_palette(tab).text(SECONDARY)),
+                        .text_color(self.palette.text(SECONDARY)),
                 ),
         )
     }
@@ -1544,7 +1522,7 @@ impl Shell {
         };
         let open = Some(Row::Tab(tab)) == self.selected_row();
         let bright = open || page.developer_mode;
-        let palette = self.line_palette(tab);
+        let palette = self.palette;
         // A tab opened from a Live Folder is its item's row: its title and place, and its state's
         // glyph, merged or closed too, while the tab stays.
         let item = self.live_item_of(tab).filter(|_| !back).cloned();
@@ -2236,7 +2214,7 @@ impl Shell {
         let dot = div()
             .size(px(STATUS_DOT))
             .rounded_full()
-            .bg(self.line_palette(tab).text(STATUS_LOADING));
+            .bg(self.palette.text(STATUS_LOADING));
         let strength = self.breath.strength(self.clock.now());
         Some(
             div()

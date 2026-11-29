@@ -8,23 +8,23 @@ use gpui::{Entity, Hsla, Image, TestAppContext, VisualTestContext};
 
 use super::{Drawn, PANES, stronger};
 use crate::{
-    palette::Tone,
+    palette::{Tone, contrast},
     shell::{
         Command, Folders, PAGE_OUTLINES, Page, SHOWN_FILL, Shell, SidebarRight,
         browser::Split,
+        favorites::{favorite_tint, plain_tile, tile_fill},
         recorder::Recorder,
         tile_theme::{MAIN_COLOURS_FOUND, main_colour},
     },
     theme::{self, Appearance},
-    tokens::palette::SHOWN,
     tokens::selected::pane::{DARK_TOP, HOVERED, LIGHT_FILL},
     tokens::shell::{
-        DIVIDER, FAVICON_SIZE, FAVICON_X, HAIRLINE, PAGE_OUTLINE, PAGE_OUTLINE_LIGHT, PLATE_HEIGHT,
-        PLATE_INSET,
+        FAVICON_SIZE, FAVICON_X, PAGE_OUTLINE, PAGE_OUTLINE_LIGHT, PLATE_HEIGHT, PLATE_INSET,
     },
 };
 
-/// Made-up pages' colours: a white one, a dark one and a blue one.
+/// Made-up pages' colours: a white one, a dark one and a blue one, which reach nothing of the
+/// sidebar.
 const WHITE: u32 = 0xffffff;
 const DARK: u32 = 0x1d1d21;
 const BLUE: u32 = 0x336699;
@@ -316,10 +316,6 @@ fn a_pages_colour_doesnt_reach_its_tabs_line(cx: &mut TestAppContext) {
     for color in [WHITE, DARK, BLUE] {
         show(&shell, cx, 10, Some(color));
         assert_eq!(the_pane(&shell, cx), plain, "{color:06x}");
-        shell.read_with(cx, |shell, _| {
-            assert_eq!(shell.page_fill(10), None);
-            assert_eq!(shell.line_palette(10), shell.palette);
-        });
     }
 }
 
@@ -354,22 +350,160 @@ fn nothing_of_the_page_area_moves_for_its_tabs_pane(cx: &mut TestAppContext) {
     }
 }
 
+/// A YouTube-like icon: a red rounded box with a white play mark in it, on nothing.
+fn red_player() -> Arc<Image> {
+    icon(|x, y| {
+        let (x, y) = (x as f32, y as f32);
+        let in_box = (2.0..30.).contains(&x) && (7.0..25.).contains(&y);
+        let mark = x >= 12. && x <= 21. && (y - 16.).abs() <= (21. - x) / 2.;
+        match (in_box, mark) {
+            (true, true) => [255, 255, 255, 255],
+            (true, false) => [255, 0, 0, 255],
+            _ => [0; 4],
+        }
+    })
+}
+
+/// A four-colour icon, a quarter each but for blue, which has more than the others.
+fn four_colours() -> Arc<Image> {
+    icon(|x, y| match (x < 18, y < 16) {
+        (true, _) => [66, 133, 244, 255],
+        (false, true) => [234, 67, 53, 255],
+        (false, false) if y < 24 => [251, 188, 5, 255],
+        _ => [52, 168, 83, 255],
+    })
+}
+
+/// A one-colour mark of black, with white inside it: a GitHub-like icon.
+fn monochrome() -> Arc<Image> {
+    icon(|x, y| {
+        let d = (x as f32 - 15.5).hypot(y as f32 - 15.5);
+        match d {
+            d if d <= 7. => [255, 255, 255, 255],
+            d if d <= 14. => [24, 23, 23, 255],
+            _ => [0; 4],
+        }
+    })
+}
+
+/// The colour an icon gives is its main one: the red of a red player with a white mark, the blue
+/// of four colours where blue has the most, and none for a black-and-white mark.
+#[test]
+fn the_main_colour_of_a_red_player_a_four_colour_icon_and_a_black_mark() {
+    let red = main_colour(&red_player()).expect("the player's red");
+    assert!(is(red, [255, 0, 0]), "{red:?}");
+    let blue = main_colour(&four_colours()).expect("the most common colour");
+    assert!(is(blue, [66, 133, 244]), "{blue:?}");
+    assert_eq!(main_colour(&monochrome()), None);
+}
+
+/// The favourite shown takes a soft tint of its icon's colour, at least 3:1 from it in either
+/// look; the ones not shown, and the shown one with a colourless icon, keep the plain tile.
 #[gpui::test]
-fn an_open_favorites_tile_still_fills_with_its_pages_colour(cx: &mut TestAppContext) {
+fn the_shown_favorite_is_tinted_by_its_icon_and_the_others_are_plain(cx: &mut TestAppContext) {
     let (shell, cx) = window(cx);
-    show(&shell, cx, 20, Some(WHITE));
-    // A tile is its own shape already: no pane.
-    assert_eq!(drawn(&shell, cx).0, vec![]);
-    let look = |shell: &Shell| shell.open_look(shell.page_fill(20), None);
-    let (fill, width, _) = shell.read_with(cx, |shell, _| look(shell));
-    assert_eq!((hex(fill), width), (WHITE, HAIRLINE));
-    // A dark page's tile has a hairline of the ink a dark page's shape has, firmer than a line's,
-    // which the idle tiles beside it would hide.
-    show(&shell, cx, 20, Some(DARK));
-    let (fill, width, ring) = shell.read_with(cx, |shell, _| look(shell));
-    let on = shell.read_with(cx, |shell, _| shell.line_palette(20));
-    assert_eq!((hex(fill), width, ring), (DARK, HAIRLINE, on.faint(SHOWN)));
-    assert!(ring.a > on.faint(DIVIDER).a);
-    show(&shell, cx, 20, None);
-    shell.read_with(cx, |shell, _| assert_eq!(shell.page_fill(20), None));
+    shell.update(cx, |shell, cx| {
+        shell.set_favorites(vec![(20, 1), (21, 1)], cx);
+        shell.set_favicon(20, Some(red_player()), cx);
+        shell.set_favicon(21, Some(disc([40, 90, 220])), cx);
+    });
+    for appearance in [Appearance::Dark, Appearance::Light] {
+        shell.update(cx, |shell, cx| {
+            shell.run(Command::Appearance(appearance), "ui", cx);
+            shell.set_selected(20, cx);
+        });
+        cx.run_until_parked();
+        let (shown, other, plain, idle) = shell.read_with(cx, |shell, _| {
+            (
+                shell.resting_tile(20),
+                shell.resting_tile(21),
+                Hsla::from(plain_tile(shell.palette.tone)),
+                tile_fill(&shell.palette, false, 0.),
+            )
+        });
+        let red = gpui::Rgba {
+            r: 1.,
+            g: 0.,
+            b: 0.,
+            a: 1.,
+        };
+        let tint = shown.0.to_rgb();
+        assert_ne!(
+            shown.0, plain,
+            "{appearance:?}: the shown favourite is tinted"
+        );
+        assert_ne!(
+            hex(shown.0),
+            0xff0000,
+            "{appearance:?}: never the raw colour"
+        );
+        let ratio = contrast(tint, red);
+        assert!(ratio >= 3., "{appearance:?}: {ratio:.2}:1 from its icon");
+        // Its red shows: redder than the plain tile.
+        assert!(tint.r - tint.g > 0.05, "{appearance:?}: {tint:?}");
+        assert_eq!(
+            other.0, idle,
+            "{appearance:?}: a favourite not shown is plain"
+        );
+        // A colourless icon's tile, shown, is the plain shown tile.
+        shell.update(cx, |shell, cx| {
+            shell.set_favicon(20, Some(monochrome()), cx)
+        });
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.resting_tile(20)).0,
+            plain
+        );
+        shell.update(cx, |shell, cx| {
+            shell.set_favicon(20, Some(red_player()), cx)
+        });
+    }
+}
+
+/// The tint holds 3:1 against its icon for any colour, in either look, and where no tint can, the
+/// plain tile stays.
+#[test]
+fn every_tint_keeps_three_to_one_from_its_icon() {
+    for tone in [Tone::Dark, Tone::Light] {
+        let plain = gpui::Rgba::from(plain_tile(tone));
+        for hue in 0..36 {
+            for (s, l) in [(1., 0.5), (0.7, 0.4), (0.9, 0.65), (0.5, 0.3)] {
+                let colour = gpui::hsla(hue as f32 / 36., s, l, 1.).to_rgb();
+                let Some(tint) = favorite_tint([colour.r, colour.g, colour.b], tone) else {
+                    continue;
+                };
+                let ratio = contrast(tint, colour);
+                assert!(ratio >= 3., "{tone:?} {colour:?}: {ratio:.2}:1");
+                assert_ne!(tint, plain, "{tone:?} {colour:?}");
+            }
+        }
+        // A pure red, YouTube's, is tinted in both looks.
+        assert!(favorite_tint([1., 0., 0.], tone).is_some(), "{tone:?}");
+    }
+}
+
+/// Each icon's colour is found once, when it arrives, and never as tabs switch or draw: the
+/// decodes are the icons there are, whatever is shown and however often.
+#[gpui::test]
+fn the_colour_is_found_once_per_icon_when_it_arrives(cx: &mut TestAppContext) {
+    let (shell, cx) = window(cx);
+    let before = MAIN_COLOURS_FOUND.get();
+    // A new icon, not yet drawn: found as it arrives.
+    shell.update(cx, |shell, cx| {
+        shell.set_favicon(11, Some(red_player()), cx)
+    });
+    assert_eq!(MAIN_COLOURS_FOUND.get(), before + 1);
+    // The same icon on another tab is the same picture, found already.
+    shell.update(cx, |shell, cx| {
+        shell.set_favorites(vec![(20, 1)], cx);
+        shell.set_favicon(20, Some(red_player()), cx);
+    });
+    assert_eq!(MAIN_COLOURS_FOUND.get(), before + 1);
+    let found = MAIN_COLOURS_FOUND.get();
+    for _ in 0..5 {
+        for tab in [10, 11, 20, 12, 5] {
+            select(&shell, cx, tab);
+            drawn(&shell, cx);
+        }
+    }
+    assert_eq!(MAIN_COLOURS_FOUND.get(), found);
 }

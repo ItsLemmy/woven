@@ -93,9 +93,9 @@ const READING: [(&str, &str); 4] = [
     ("Wikipedia", "https://www.wikipedia.org/"),
 ];
 
-// The favorites, which every Space shows above its tabs, with made-up icons that theme a selected
-// tile each way (docs/ux-spec.md › Favorites): colourful twice, one colour, white, and none.
-// PREVIEW_FAVORITE=<index> shows one selected.
+// The favorites, which every Space shows above its tabs, with made-up icons whose main colour
+// tints a selected tile, or doesn't (docs/ux-spec.md › Favorites): red twice, four colours, a dark
+// disc and a white one with no colour, and no icon. PREVIEW_FAVORITE=<index> shows one selected.
 const FAVORITES: [(&str, &str, Icon); 6] = [
     ("Gmail", "https://mail.google.com/", Icon::Envelope),
     ("Calendar", "https://calendar.google.com/", Icon::Blocks),

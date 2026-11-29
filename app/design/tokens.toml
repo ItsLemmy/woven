@@ -2048,15 +2048,20 @@ clear-hovered = 0.81
 sleeping-favicon = 0.5
 # A favorite's tile: a quiet plate with no shadow (#4091), the ink at 0.07 in both looks (#4276),
 # with the resting level's rim, and under the pointer the ladder's
-# hover over that (palette's `state-hovered`). The one shown is
-# themed by its icon (tile_theme.rs), and black with Dia's default selection ring, white 0.45,
-# where the icon gives no theme. A light window's is unthemed whatever its icon until
-# the light theme is built (ours).
+# hover over that (palette's `state-hovered`). The one shown is black, white in a light window,
+# with Dia's default selection ring, white 0.45.
 tile = 0.07
 tile-ring = 0.45
 keyed = 0.45
 tile-unthemed = 0x0000_00ff
 tile-unthemed-light = 0xffff_ffff
+# The shown one takes a soft tint of its icon's main colour (#4398, Proposed), the colour the open
+# tab's light is: `tile-tint` of it over the plain shown tile at most, less where that would leave
+# the icon under `tile-tint-contrast` against it (WCAG 1.4.11's 3:1 for graphics), and none under
+# `tile-tint-least`, where the tint would barely show and the plain tile stays.
+tile-tint = 0.32
+tile-tint-least = 0.1
+tile-tint-contrast = 3.0
 # A tab in Developer Mode (docs/ux-spec.md › Developer Mode; ours, as Arc's isn't recorded and its
 # yellow and black aren't ilo's). The one shown has a dashed outline, a work in progress, in the
 # ink, so it reads on every theme, over its row's fill, which stays the one every shown tab has (a
@@ -3731,29 +3736,10 @@ pick-fade = 0.12
 opaque = 0.975
 # The mean distance from the mean colour at which an icon is colourful.
 colourful = 0.055
-# Above this relative luminance a one-colour icon is near-white.
-near-white = 0.88
 # A one-colour icon under this contrast with the window's tint, black or white, which the sidebar
-# lies under, is drawn in the ink on every tile and row, as the shown tile draws it in white
+# lies under, is drawn in the ink on every tile and row
 # (ours: WCAG 1.4.11's 3:1 for graphics; Arc and Dia weren't recorded with a black favicon).
 legible-icon = 3.0
-blur-sigma = 5.0
-# The blurred icon is aspect-filled to this many tiles, centred.
-blur-scale = 2.5
-blur-opacity = 0.22
-# The ring of a colourful tile shows the blurred icon at this opacity over black, with
-# saturation 2 and brightness -0.1.
-ring-opacity = 0.75
-ring-saturation = 2.0
-ring-brightness = -0.1
-# Dia's `itemStrokeWidth`: the width of every themed ring.
-ring-width = 3.0
-# The ring's image is made for a tile this wide and stretched to fit, in points, and baked at
-# this many pixels to the point, a Retina display's, so its pixels are the screen's.
-ring-baked-width = 88.0
-ring-scale = 2.0
-near-white-ring = 0xffff_ff4d
-black = 0x0000_00ff
 
 [shell.trouble]
 # The empty card's line is body, as the sidebar's New Tab row.
