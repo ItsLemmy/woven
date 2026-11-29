@@ -73,6 +73,7 @@ pub(crate) const STATES: &[State] = &[
     State { name: "PREVIEW_PEEK", values: "1", shows: "a link of the page shown in Peek" },
     State { name: "PREVIEW_PRESS", values: "<x>,<y>[,<ms>]", shows: "a press there, held that long" },
     State { name: "PREVIEW_PROFILES", values: "<name>,<name>…", shows: "those profiles, the Spaces' the first" },
+    State { name: "PREVIEW_PURE", values: "1", shows: "the sidebar hidden, the page the whole window" },
     State { name: "PREVIEW_RECENT", values: "rows, none, draft, signedout, failed, stale, loading, on, off", shows: "a site's Recent card with that answer, or its switch" },
     State { name: "PREVIEW_REVEAL", values: "1", shows: "the sidebar hidden and brought out over the page, as ⌥ does" },
     State { name: "PREVIEW_SAFE_START", values: "1, unblocked", shows: "a safe start's card at the sidebar's foot" },

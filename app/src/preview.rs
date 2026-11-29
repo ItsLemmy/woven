@@ -3555,6 +3555,15 @@ fn main() {
             {
                 preview_edge_knot(shell, bounds, cx);
             }
+            // PREVIEW_PURE=1 hides the sidebar, so the page, a web page's or ilo's own, is the
+            // whole window.
+            if let Some(shell) = shell_window.filter(|_| states::var_os("PREVIEW_PURE").is_some()) {
+                shell
+                    .update(cx, |shell, _, cx| {
+                        shell.run(Command::ToggleSidebar, "preview", cx)
+                    })
+                    .ok();
+            }
             // PREVIEW_REVEAL=1 hides the sidebar and brings it out over the page, as ⌥ does, in a
             // window of its own as the app's host gives it.
             if let Some(shell) = shell_window.filter(|_| states::var_os("PREVIEW_REVEAL").is_some())

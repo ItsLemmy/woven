@@ -75,9 +75,10 @@ fn up_and_down_bring_back_the_threads_own_messages(cx: &mut TestAppContext) {
     assert!(reply.read_with(cx, |input, _| input.composing()));
 }
 
-/// The plus under a thread that takes files offers the bar's File… and Folder…, and what the user
-/// picks in the system's panel goes to the thread as theirs: each file, and a folder only where
-/// ilo would give it. Under one that takes none the plus is disabled and opens nothing.
+/// The plus under a thread that takes files offers the bar's rows, No open tabs with no web page
+/// open, then File… and Folder…, and what the user picks in the system's panel goes to the thread
+/// as theirs: each file, and a folder only where ilo would give it. Under one that takes none, with
+/// no web page open, the plus is disabled and opens nothing.
 #[gpui::test]
 fn the_plus_adds_a_folder_or_files_to_a_thread_that_takes_them(cx: &mut TestAppContext) {
     type Shown = Rc<RefCell<Option<Vec<MenuEntry>>>>;
@@ -108,9 +109,14 @@ fn the_plus_adds_a_folder_or_files_to_a_thread_that_takes_them(cx: &mut TestAppC
             true => assert_eq!(
                 rows,
                 Some(
-                    [crate::plus::FILE, crate::plus::FOLDER]
-                        .map(|row| MenuEntry::label(row).to_string())
-                        .to_vec()
+                    [
+                        crate::plus::NO_OPEN_TABS,
+                        "",
+                        crate::plus::FILE,
+                        crate::plus::FOLDER
+                    ]
+                    .map(|row| MenuEntry::label(row).to_string())
+                    .to_vec()
                 )
             ),
         }
@@ -380,6 +386,7 @@ fn edit_on_a_queued_message_brings_its_chips_back(cx: &mut TestAppContext) {
             queued: vec![crate::agents::task::Queued {
                 text: "Also these".into(),
                 pictures: vec![picture(None), picture(Some("plan.png"))],
+                pages: Vec::new(),
             }],
             ..conversation(1)
         };
@@ -492,9 +499,10 @@ fn a_removal_and_a_failed_copy_are_quiet_lines_by_name_or_count() {
     );
 }
 
-/// An @ in a thread's reply opens the plus's menu on its search (AT1): File… and Folder…, as the
-/// thread takes files, no tab, as a thread going takes none. A pick takes the @ out and opens
-/// the system's panel; where the thread takes no files the @ opens nothing and stays.
+/// An @ in a thread's reply opens the plus's menu on its search (AT1): with no web page open, No
+/// open tabs, then File… and Folder… as the thread takes files. A pick takes the @ out and opens
+/// the system's panel; where the thread takes no files and no tab is open the @ opens nothing and
+/// stays.
 #[gpui::test]
 fn an_at_in_the_reply_opens_the_add_menu_on_its_search(cx: &mut TestAppContext) {
     type Shown = Rc<RefCell<Option<(Vec<MenuEntry>, crate::text_input::Chosen)>>>;
@@ -531,12 +539,14 @@ fn an_at_in_the_reply_opens_the_add_menu_on_its_search(cx: &mut TestAppContext) 
         let titles: Vec<String> = items.iter().map(|item| item.title.to_string()).collect();
         let rows = [
             crate::plus::ADD_TO_THREAD,
+            crate::plus::NO_OPEN_TABS,
+            "",
             crate::plus::FILE,
             crate::plus::FOLDER,
         ];
         assert_eq!(titles, rows.map(|row| MenuEntry::label(row).to_string()));
         assert!(items[0].field);
-        cx.update(|window, cx| chosen(crate::menu::Closed::Chose(1), window, cx));
+        cx.update(|window, cx| chosen(crate::menu::Closed::Chose(3), window, cx));
         cx.run_until_parked();
         assert_eq!(typed(&reply, cx), "Sum these ");
         assert!(cx.did_prompt_for_paths(), "no panel opened");
@@ -545,4 +555,179 @@ fn an_at_in_the_reply_opens_the_add_menu_on_its_search(cx: &mut TestAppContext) 
             None
         });
     }
+}
+
+/// What the add menu was shown with, once `act` showed it.
+type ShownMenu = Rc<RefCell<Option<(Vec<MenuEntry>, crate::text_input::Chosen)>>>;
+
+fn menu_shown(cx: &mut VisualTestContext) -> ShownMenu {
+    let shown: ShownMenu = Rc::default();
+    let into = shown.clone();
+    cx.update(|_, cx| {
+        cx.set_global(crate::menu::EntriesMenu(Rc::new(
+            move |items, _, _, _, chosen, _| *into.borrow_mut() = Some((items, chosen)),
+        )))
+    });
+    shown
+}
+
+/// The parks, a web page open in the Space beside the thread, as tab 11.
+const PARKS: &str = "https://www.atlas.example/parks";
+
+fn parks_open(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    shell.update(cx, |shell, cx| {
+        let page = crate::shell::Page {
+            url: PARKS.into(),
+            ..Default::default()
+        };
+        shell.set_page(11, page, cx);
+        shell.set_title(11, "Parks".into(), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// The reply's field, focused, reading `text`.
+fn reply_reading(
+    shell: &Entity<Shell>,
+    text: &str,
+    cx: &mut VisualTestContext,
+) -> (Entity<super::super::TalkView>, Entity<TextInput>) {
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    let caret = text.len();
+    reply.update_in(cx, |input, window, cx| {
+        input.set_text(text.to_string().into(), caret, window, cx)
+    });
+    cx.run_until_parked();
+    (view, reply)
+}
+
+/// The reply's add menu lists the Space's tabs, as ⌘T's composer does (AT2), a thread going too:
+/// a pick is a chip in the reply, and the message gives the thread the tab by its address alone,
+/// with its title and site for the message's chip. The next message, with no pick, gives none.
+#[gpui::test]
+fn the_replys_menu_lists_the_spaces_tabs_and_a_pick_goes_with_that_message(
+    cx: &mut TestAppContext,
+) {
+    let (shell, host, cx) = shown(cx);
+    let shown_menu = menu_shown(cx);
+    parks_open(&shell, cx);
+    let (view, reply) = reply_reading(&shell, "Compare ", cx);
+    cx.simulate_input("@");
+    cx.run_until_parked();
+    let (items, chosen) = shown_menu
+        .borrow_mut()
+        .take()
+        .expect("the @ opened nothing");
+    let rows: Vec<(String, Option<String>)> = (items.iter())
+        .filter(|item| !item.unmatched)
+        .map(|item| {
+            (
+                item.title.to_string(),
+                item.detail.as_ref().map(|d| d.to_string()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                MenuEntry::label(crate::plus::ADD_TO_THREAD).to_string(),
+                None
+            ),
+            ("Parks".into(), Some("atlas.example".into())),
+        ]
+    );
+    let parks = items
+        .iter()
+        .position(|item| item.page)
+        .expect("the tab's row");
+    cx.update(|window, cx| chosen(crate::menu::Closed::Chose(parks), window, cx));
+    cx.run_until_parked();
+    assert_eq!(typed(&reply, cx), "Compare ", "the @ stayed");
+    let chips: Vec<String> = view.read_with(cx, |view, _| {
+        (view.pastes.chips().into_iter())
+            .map(|chip| chip.spoken.to_string())
+            .collect()
+    });
+    assert_eq!(chips, ["Parks, atlas.example, tab"]);
+
+    host.take();
+    cx.simulate_input("these");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let picked = crate::agents::task::PickedPage {
+        url: PARKS.into(),
+        title: "Parks".into(),
+        site: "atlas.example".into(),
+    };
+    assert_eq!(
+        host.take(),
+        [
+            format!("task task-1 Pages([{picked:?}])"),
+            "task task-1 Reply(\"Compare these\")".to_string(),
+        ]
+    );
+    assert!(view.read_with(cx, |view, _| view.pastes.is_empty()));
+    cx.simulate_input("And the trains");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(host.take(), ["task task-1 Reply(\"And the trains\")"]);
+}
+
+/// A ＠ an input method commits opens the reply's add menu as an @ does, at a word's start alone;
+/// while it composes, nothing opens. A pick takes the ＠ out.
+#[gpui::test]
+fn a_full_width_at_committed_in_the_reply_opens_the_add_menu(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    let shown_menu = menu_shown(cx);
+    parks_open(&shell, cx);
+    let (_, reply) = reply_reading(&shell, "pack", cx);
+    let compose = |text: &str, cx: &mut VisualTestContext| {
+        reply.update_in(cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, text, None, window, cx)
+        });
+        cx.run_until_parked();
+    };
+    let commit = |text: &str, cx: &mut VisualTestContext| {
+        reply.update_in(cx, |input, window, cx| {
+            input.replace_text_in_range(None, text, window, cx)
+        });
+        cx.run_until_parked();
+    };
+    // Inside a word, as in an address, it opens nothing.
+    compose("\u{ff20}", cx);
+    commit("\u{ff20}", cx);
+    assert!(shown_menu.borrow_mut().take().is_none(), "inside a word");
+    assert_eq!(typed(&reply, cx), "pack\u{ff20}");
+
+    let (_, reply) = reply_reading(&shell, "pack ", cx);
+    let compose = |text: &str, cx: &mut VisualTestContext| {
+        reply.update_in(cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, text, None, window, cx)
+        });
+        cx.run_until_parked();
+    };
+    compose("\u{ff20}", cx);
+    assert!(reply.read_with(cx, |input, _| input.composing()));
+    assert!(
+        shown_menu.borrow_mut().take().is_none(),
+        "opened while composing"
+    );
+    reply.update_in(cx, |input, window, cx| {
+        input.replace_text_in_range(None, "\u{ff20}", window, cx)
+    });
+    cx.run_until_parked();
+    let (items, chosen) = shown_menu
+        .borrow_mut()
+        .take()
+        .expect("the ＠ opened nothing");
+    let parks = items
+        .iter()
+        .position(|item| item.page)
+        .expect("the tab's row");
+    cx.update(|window, cx| chosen(crate::menu::Closed::Chose(parks), window, cx));
+    cx.run_until_parked();
+    assert_eq!(typed(&reply, cx), "pack ", "the ＠ stayed");
 }

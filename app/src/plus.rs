@@ -140,12 +140,17 @@ fn panel_row(title: &'static str, icon: &'static str, folder: bool, added: Added
     })
 }
 
-/// Where an @ was just typed in a field that read `before` and reads `now`, its caret at `caret`:
-/// one character added, an @ before the caret, at the start or after a space or line, so an
-/// address such as name@example.com opens nothing.
+/// What opens the add menu typed alone: @, and the full-width ＠ an input method commits.
+pub const AT_SIGNS: [char; 2] = ['@', '\u{ff20}'];
+
+/// Where an @ or ＠ was just typed in a field that read `before` and reads `now`, its caret at
+/// `caret`, by its byte: one character added before the caret, at the start or after a space or
+/// line, so an address such as name@example.com opens nothing. The field calls this only once an
+/// input method has committed, so a ＠ still composing opens nothing.
 pub fn at_typed(before: &str, now: &str, caret: usize) -> Option<usize> {
-    let at = caret.checked_sub(1)?;
-    let typed = now.get(at..caret)? == "@" && now.len() == before.len() + 1;
+    let sign = now.get(..caret)?.chars().next_back()?;
+    let at = caret - sign.len_utf8();
+    let typed = AT_SIGNS.contains(&sign) && now.len() == before.len() + sign.len_utf8();
     let added = typed && before.get(..at) == now.get(..at) && before.get(at..) == now.get(caret..);
     let alone = now[..at]
         .chars()

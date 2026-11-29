@@ -2737,10 +2737,10 @@ impl CommandBar {
         self.plus.open(rows, view, CHOICES_MENU_DROP, window, cx);
     }
 
-    /// The @ that opened the add menu goes from the composer, the caret where it was.
+    /// The @ or ＠ that opened the add menu goes from the composer, the caret where it was.
     fn take_at(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let mut text = self.input.read(cx).text().to_string();
-        if text.get(at..at + 1) != Some("@") {
+        if !(text.get(at..)).is_some_and(|rest| rest.starts_with(crate::plus::AT_SIGNS)) {
             return;
         }
         text.remove(at);

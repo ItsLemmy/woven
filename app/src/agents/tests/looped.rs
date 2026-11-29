@@ -357,3 +357,69 @@ fn a_loop_threads_header_names_the_model_its_chip_checks(cx: &mut TestAppContext
         "{about:?}"
     );
 }
+
+/// A tab picked in a reply to a thread in the loop goes with that message as its address, as a
+/// start's pages do, whether it waits for the turn or is steered in; a message with no pick gives
+/// none.
+#[gpui::test]
+fn a_tab_picked_in_a_reply_goes_to_the_loops_model_with_that_message(cx: &mut TestAppContext) {
+    use crate::agents::task::{PickedPage, TaskAction, with_added};
+    cx.executor().allow_parking();
+    const PARKS: &str = "https://www.atlas.example/parks";
+    let stop = || events(&[json!({ "say": "Noted." }), json!({ "done": "stop" })]);
+    let stand = stand(vec![listing(), stop(), stop(), stop(), stop()]);
+    let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+    let agents = agents(&browser, &configs, None, cx);
+    agents.update(cx, |agents, cx| {
+        agents.set_threads(true, cx);
+        agents.tasks.accounts.push(account(&stand));
+    });
+    let road = agents.read_with(cx, |agents, _| agents.loop_road("fake-key", None));
+    let start = Start::from(Tier::default());
+    let agent = agents
+        .update(cx, |agents, cx| {
+            agents.start_task(road.unwrap(), "Plan a walk", None, 1, start, cx)
+        })
+        .expect("started");
+    let parks = PickedPage {
+        url: PARKS.into(),
+        title: "Parks".into(),
+        site: "atlas.example".into(),
+    };
+    let reply = |text: &str, picked: bool, cx: &mut TestAppContext| {
+        agents.update(cx, |agents, cx| {
+            if picked {
+                agents.task_action(&agent, TaskAction::Pages(vec![parks.clone()]), cx);
+            }
+            agents.reply(&agent, text, cx)
+        })
+    };
+    let done = |cx: &mut TestAppContext| {
+        agents.read_with(cx, |agents, _| {
+            matches!(agents.task(&agent).unwrap().state, State::Done { .. })
+        })
+    };
+    // Mid-turn, it waits for the turn (Q3's default).
+    reply("Also these parks", true, cx);
+    until(cx, done);
+    // Between turns it goes, with no pick; then one steered into that turn, with the pick.
+    reply("And the trains", false, cx);
+    agents.update(cx, |agents, cx| agents.set_goes_in_now(true, cx));
+    reply("Look at these too", true, cx);
+    until(cx, |cx| done(cx) && stand.seen.lock().unwrap().len() >= 5);
+    let seen = stand.seen.lock().unwrap();
+    let last: Value = serde_json::from_str(&seen.last().unwrap().body).unwrap();
+    let users: Vec<&str> = (last["log"].as_array().unwrap().iter())
+        .filter_map(|item| item["user"].as_str())
+        .collect();
+    let parked = |text: &str| with_added(text.into(), &[PARKS.into()]);
+    assert_eq!(
+        users,
+        [
+            "Plan a walk",
+            parked("Also these parks").as_str(),
+            "And the trains",
+            parked("Look at these too").as_str(),
+        ]
+    );
+}

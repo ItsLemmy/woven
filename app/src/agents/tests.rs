@@ -60,6 +60,8 @@ struct Made {
     splits: RefCell<Vec<Vec<u64>>>,
     /// Each mute or unmute asked of a tab, in order.
     muted: RefCell<Vec<(u64, bool)>>,
+    /// The task agents whose tabs' media was paused, in order.
+    paused: RefCell<Vec<String>>,
     /// Tabs the core holds in a Space that its list of the Space's tabs leaves out.
     unlisted: RefCell<HashSet<u64>>,
     /// The file fields the agents dropped.
@@ -377,6 +379,10 @@ impl Browser for Made {
 
     fn set_muted(&self, tab: u64, muted: bool) {
         self.muted.borrow_mut().push((tab, muted));
+    }
+
+    fn pause_media(&self, agent: &str) {
+        self.paused.borrow_mut().push(agent.into());
     }
 
     /// A task's Space is 100 and up, in the order they're made, where `from` says. As the core's,
@@ -10617,6 +10623,7 @@ mod tasks {
             text: text.to_string().into(),
             at: at(seconds),
             images: Vec::new(),
+            pages: Vec::new(),
         };
         let step = |tool: &str, after, started, ended: Option<u64>| Traced {
             call: 1,
@@ -10708,6 +10715,7 @@ mod tasks {
             text: text.to_string().into(),
             at: at(seconds),
             images: Vec::new(),
+            pages: Vec::new(),
         };
         let step = |tool: &str, started, ended: u64| Traced {
             call: 1,
@@ -10771,6 +10779,7 @@ mod tasks {
             text: text.to_string().into(),
             at: at(seconds),
             images: Vec::new(),
+            pages: Vec::new(),
         };
         let messages = vec![
             message(Who::User, "A table for two", 0),
@@ -10867,6 +10876,7 @@ mod tasks {
             text: text.to_string().into(),
             at: at(seconds),
             images: Vec::new(),
+            pages: Vec::new(),
         };
         let trace = vec![Traced {
             call: 1,
@@ -10948,6 +10958,7 @@ mod tasks {
             text: "Close cases 1 to 10".into(),
             at: at(0),
             images: Vec::new(),
+            pages: Vec::new(),
         }];
         let lines = |trace: &[Traced]| {
             let lines = fold(
@@ -16513,6 +16524,7 @@ pub(crate) mod kept;
 #[cfg(unix)]
 mod lines;
 mod looped;
+mod media_paused;
 #[cfg(unix)]
 mod not_our_tools;
 mod notes;
@@ -16521,6 +16533,8 @@ mod paused;
 mod permission_stopped;
 mod private;
 mod replied;
+#[cfg(unix)]
+mod reply_tabs;
 #[cfg(unix)]
 mod searches;
 mod sensitive;

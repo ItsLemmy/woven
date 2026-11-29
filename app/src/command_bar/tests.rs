@@ -6263,3 +6263,32 @@ fn a_thread_sent_at_rest_leaves_the_bar_saying_e1(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(placeholder, "Search or enter address");
 }
+
+/// A ＠ an input method commits opens the add menu as an @ does, at a word's start alone; while it
+/// composes, nothing opens. A pick takes the ＠ out, as it takes an @.
+#[gpui::test]
+fn a_full_width_at_committed_opens_the_add_menu_as_an_at_does(cx: &mut TestAppContext) {
+    let mut bar = composing_over(cx, trip_tabs());
+    let commit = |bar: &mut Bar| {
+        bar.input_method(|input, window, cx| {
+            input.replace_text_in_range(None, "\u{ff20}", window, cx)
+        })
+    };
+    let inside = bar.menu_after(|bar| {
+        bar.compose("\u{ff20}");
+        commit(bar);
+    });
+    assert!(inside.is_none(), "inside a word, as in an address");
+    assert_eq!(bar.composer().1, "pack for the trip\u{ff20}");
+    bar.keys("backspace");
+    bar.type_text(" ");
+    let composing = bar.menu_after(|bar| bar.compose("\u{ff20}"));
+    assert!(composing.is_none(), "opened while composing");
+    assert!(bar.composing());
+    let (rows, chosen) = bar.menu_after(commit).expect("the ＠ opened nothing");
+    assert_eq!(rows[0], "? Add to thread");
+    assert_eq!(rows[2], "Seats (airline.test)");
+    bar.pick(chosen, 2);
+    assert_eq!(bar.composer().1, "pack for the trip ");
+    assert_eq!(bar.chips()[0].0, "Seats");
+}

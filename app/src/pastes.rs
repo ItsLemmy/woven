@@ -13,6 +13,7 @@ use std::sync::Arc;
 use gpui::{ClipboardEntry, ClipboardItem, ImageFormat, SharedString};
 
 use crate::agents::picture::{Kind, Picture};
+use crate::agents::task::PickedPage;
 
 /// A paste of this many lines or more is folded into a chip (ours: a screenful of the field).
 pub const LONG_LINES: usize = 10;
@@ -250,9 +251,20 @@ impl Pastes {
 
     /// The addresses of the tabs picked, in order, for the thread to open copies of.
     pub fn pages(&self) -> Vec<String> {
+        (self.picked_pages().into_iter())
+            .map(|page| page.url)
+            .collect()
+    }
+
+    /// The tabs picked, in order, as a reply's message carries them.
+    pub fn picked_pages(&self) -> Vec<PickedPage> {
         (self.items.iter())
             .filter_map(|item| match item {
-                Paste::Page { url, .. } => Some(url.clone()),
+                Paste::Page { title, site, url } => Some(PickedPage {
+                    url: url.clone(),
+                    title: title.clone(),
+                    site: site.clone(),
+                }),
                 _ => None,
             })
             .collect()
@@ -385,14 +397,7 @@ impl Pastes {
                 image: true,
                 page: false,
             },
-            Paste::Page { title, site, .. } => Chip {
-                title: title.clone(),
-                spoken: format!("{title}, {site}, tab").into(),
-                remove: format!("Remove {title}").into(),
-                help: None,
-                image: false,
-                page: true,
-            },
+            Paste::Page { title, site, .. } => page_chip(title, site),
             Paste::Image(Picture { name: None, .. }) => Chip {
                 title: format!("Image{number}").into(),
                 spoken: format!("Image{number}").into(),
@@ -406,6 +411,19 @@ impl Pastes {
 }
 
 /// The chips of a message's images, as its composer had them (`Pastes::chip`): a sent message's.
+/// A tab's chip, by its `title`, said with its `site` as a tab (AT2), in a composer and on the
+/// message it went with.
+pub fn page_chip(title: &SharedString, site: &SharedString) -> Chip {
+    Chip {
+        title: title.clone(),
+        spoken: format!("{title}, {site}, tab").into(),
+        remove: format!("Remove {title}").into(),
+        help: None,
+        image: false,
+        page: true,
+    }
+}
+
 pub fn image_chips(pictures: &[Picture]) -> Vec<Chip> {
     let mut pastes = Pastes::default();
     pastes.put_back(pictures.to_vec());

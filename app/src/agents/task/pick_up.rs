@@ -291,7 +291,7 @@ impl Agents {
         }
         log!("browser: task {agent} picked up");
         // The activity log's entry for it, under the task's own name.
-        self.note(agent, 0, "resumed", "", "");
+        self.note(agent, 0, crate::agents::tools::REPLIED, "", "");
     }
 
     /// `agent`'s run went, saying `said`. If it was to go on with a conversation its assistant no
@@ -1061,6 +1061,7 @@ impl Task {
             told: None,
             copies: Vec::new(),
             pictures: Vec::new(),
+            pages_picked: Vec::new(),
             asked_images: Vec::new(),
             reach_changed: false,
             helpers: Helpers::default(),

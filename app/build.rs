@@ -45,6 +45,12 @@ fn main() {
     {
         println!("cargo:rustc-cfg=header_space_private");
     }
+    // Pausing a thread's media (#4530) is in the build line's header before dev/rework's, as
+    // above.
+    println!("cargo::rustc-check-cfg=cfg(header_agent_pause_media)");
+    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("bc_agent_pause_media")) {
+        println!("cargo:rustc-cfg=header_agent_pause_media");
+    }
     native(&root, &header, &os);
     if os == "macos" {
         wall_launcher(&root);
