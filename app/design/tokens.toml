@@ -1031,7 +1031,9 @@ small-ease = [0.33, 1.0, 0.68, 1.0]
 # A large one (the dialog, Peek) moves over `large` on `large-ease`, and is opaque after its first
 # `large-opaque`: the delete dialog's, ease-in-out (Arc 1.170 rec at 2×; ux-principles, Under the
 # fingers). Under Reduce Motion it fades over the same, in its place. The Library's push stays the
-# fingers' spring (ux-spec, Library push).
+# fingers' spring (ux-spec, Library push). A thread's column slides the same way as its pages'
+# rail comes or goes, so nothing in a conversation cuts sideways (#4527); under Reduce Motion it
+# fades out and back in at its new place.
 large = 0.275
 large-opaque = 0.135
 large-ease = [0.42, 0.0, 0.58, 1.0]
@@ -3340,11 +3342,6 @@ content = 0.15
 # A group grows to its content, its pages' rows as it opens, or folds to nothing as it goes, and
 # fades as it comes and goes.
 height = 0.28
-# The thread's first page brings the rail in from the right over `rail` and its last page closing
-# takes it out, on the sidebar's ease-out cubic, as the column slides to the middle of the room
-# left of it. Proposed: the sidebar's show time until the lead has a recording of the reference's
-# (#4396). A resize, full screen or coming back from a page moves nothing.
-rail = 0.1
 fade = 0.2
 # A new status rolls in from under the old, which goes up; a new title crossfades.
 roll = 0.2

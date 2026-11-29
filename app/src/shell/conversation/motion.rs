@@ -105,6 +105,9 @@ pub(super) struct Motion {
     swaps: HashMap<Fold, Was>,
     /// When each step finished, which its note fades in after.
     notes: HashMap<usize, Instant>,
+    /// A step that came in its trace's Thinking's row, by its key: its trace's key, and since
+    /// when the two crossfade there.
+    thought: HashMap<usize, (usize, Instant)>,
     status: Option<(SharedString, Instant)>,
     stop: Option<Instant>,
     /// The traces folding as their turn ended, by their keys.
@@ -142,6 +145,12 @@ pub(super) fn rise(
     let Some(since) = since else { return (1., 0.) };
     let done = eased(since, now, length);
     (done, if still { 0. } else { by * (1. - done) })
+}
+
+/// How far a step that takes Thinking's row has come in, `since` it came, from 0 to 1: Thinking
+/// goes as it comes, so between them the row is always whole.
+pub(super) fn crossfaded(since: Instant, now: Instant) -> f32 {
+    eased(since, now, CROSSFADE)
 }
 
 /// New words rolling in from under old ones, which go up, from `since`: the old's opacity and how
@@ -395,6 +404,23 @@ impl Motion {
         now: Instant,
     ) -> Option<Instant> {
         self.steps_changed(steps(was), steps(trace), now);
+        // A step that comes where Thinking stood takes its row: the two crossfade there, the
+        // step's glyph and words where they'll rest, with no rise.
+        let took = match (
+            was.items.last(),
+            trace.items.get(was.items.len().wrapping_sub(1)),
+        ) {
+            (Some(TraceItem::Thinking), Some(TraceItem::Step(step)))
+                if !steps(was).any(|each| each.key == step.key) =>
+            {
+                Some(step.key)
+            }
+            _ => None,
+        };
+        if let Some(step) = took {
+            self.came.remove(&Key::Step(step));
+            self.thought.insert(step, (trace.key, now));
+        }
         for (index, item) in trace.items.iter().enumerate() {
             let new = !matches!(was.items.get(index), Some(TraceItem::Said(_)));
             if matches!(item, TraceItem::Said(_)) && new {
@@ -479,6 +505,11 @@ impl Motion {
         self.came.get(&key).copied()
     }
 
+    /// The trace whose Thinking step `key` took the row of, and since when, while they crossfade.
+    pub(super) fn thought(&self, key: usize) -> Option<(usize, Instant)> {
+        self.thought.get(&key).copied()
+    }
+
     pub(super) fn swapped(&self, fold: Fold) -> Option<&Was> {
         self.swaps.get(&fold)
     }
@@ -523,6 +554,8 @@ impl Motion {
             !over(*since, length)
         });
         self.swaps.retain(|_, was| !over(was.since, CROSSFADE));
+        self.thought
+            .retain(|_, (_, since)| !over(*since, CROSSFADE));
         self.notes.retain(|_, since| !over(*since, SWAP + FADE));
         self.status = self.status.take().filter(|(_, since)| !over(*since, ROLL));
         self.stop = self.stop.filter(|since| !over(*since, RISE));
@@ -550,6 +583,7 @@ impl Motion {
             .any(|written| !written.runs.is_empty());
         !self.came.is_empty()
             || !self.swaps.is_empty()
+            || !self.thought.is_empty()
             || !self.notes.is_empty()
             || self.status.is_some()
             || self.stop.is_some()

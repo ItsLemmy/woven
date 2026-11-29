@@ -876,94 +876,6 @@ fn a_resize_moves_the_column_with_no_slide(cx: &mut TestAppContext) {
     }
 }
 
-/// The thread's first page brings the rail in from the right as the column slides from the
-/// area's middle to the room left of it, on the sidebar's ease-out cubic over `rail` (Proposed);
-/// its last page closing takes it out again. Under Reduce Motion each is at once where it goes.
-#[gpui::test]
-fn the_column_slides_over_as_the_rail_comes_and_goes(cx: &mut TestAppContext) {
-    use super::rail_slid;
-    use crate::tokens::shell::task::motion::RAIL;
-    use crate::tokens::shell::task::{RAIL_EDGE, RAIL_WIDTH};
-    use std::time::{Duration, Instant};
-    let now = Instant::now();
-    let at =
-        |opening, part: f32| rail_slid(opening, now - Duration::from_secs_f32(RAIL * part), now);
-    assert_eq!(at(true, 0.), Some(0.));
-    let (quarter, half) = (at(true, 0.25).unwrap(), at(true, 0.5).unwrap());
-    assert!(
-        0. < quarter && quarter < half && half < 1.,
-        "{quarter} {half}"
-    );
-    // Out of a cubic: most of the way by halfway.
-    assert_eq!(half, 1. - 0.5f32.powi(3));
-    assert_eq!(at(false, 0.5), Some(0.5f32.powi(3)));
-    assert_eq!(at(true, 1.), None);
-
-    let (shell, _, cx) = shown(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(false));
-    let mut talk = conversation(1);
-    talk.tabs = Vec::new();
-    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
-    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
-    let (area, shut, _) = stage_drawn(1572., &shell, &view, cx);
-    let middle =
-        |column: gpui::Bounds<gpui::Pixels>| f32::from(column.left() + column.right()) / 2.;
-    let column = |cx: &mut VisualTestContext| {
-        redraw(&shell, &view, cx);
-        (view.read_with(cx, |view, _| view.composer_drawn.get())).expect("no column")
-    };
-    let pages = |tabs: Vec<(u64, gpui::SharedString)>, cx: &mut VisualTestContext| {
-        let mut talk = conversation(1);
-        talk.tabs = tabs;
-        shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
-    };
-    pages(vec![(30, "tickets.example".into())], cx);
-    let came = column(cx);
-    assert!(
-        matches!(
-            view.read_with(cx, |view, _| view.rail_slide.get()),
-            Some((true, _))
-        ),
-        "the first page brought no slide"
-    );
-    // On its way, then where it goes once `rail` has gone by.
-    let room = f32::from(area.size.width) - RAIL_WIDTH - RAIL_EDGE;
-    let left_of_rail = f32::from(area.left()) + room / 2.;
-    assert!(
-        middle(came) <= middle(shut) && middle(came) >= left_of_rail,
-        "{came:?}"
-    );
-    let ago = Instant::now() - Duration::from_secs_f32(RAIL);
-    view.update(cx, |view, _| view.rail_slide.set(Some((true, ago))));
-    let there = column(cx);
-    assert_eq!(there.size.width, shut.size.width, "the column narrowed");
-    assert!((middle(there) - left_of_rail).abs() < 0.5, "{there:?}");
-    assert!(
-        view.read_with(cx, |view, _| view.rail_slide.get())
-            .is_none()
-    );
-
-    // The last page closing takes it out.
-    pages(Vec::new(), cx);
-    column(cx);
-    assert!(
-        matches!(
-            view.read_with(cx, |view, _| view.rail_slide.get()),
-            Some((false, _))
-        ),
-        "the last page took no slide"
-    );
-    // Under Reduce Motion, at once.
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    pages(vec![(30, "tickets.example".into())], cx);
-    let at_once = column(cx);
-    assert!(
-        view.read_with(cx, |view, _| view.rail_slide.get())
-            .is_none()
-    );
-    assert!((middle(at_once) - left_of_rail).abs() < 0.5, "{at_once:?}");
-}
-
 /// While its task works every page says Working, where each reads `page_mark`: the rail's tile.
 /// A page that has finished loading, or that the task isn't in, is still Working: Done comes only with the task.
 #[gpui::test]
@@ -7411,3 +7323,4 @@ fn an_ask_from_cmd_t_over_a_thread_shows_the_thread_it_starts(cx: &mut TestAppCo
 
 mod composer_rows;
 mod trace_rows;
+mod trace_slide;
