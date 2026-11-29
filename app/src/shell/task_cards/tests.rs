@@ -1963,6 +1963,8 @@ fn a_threads_line_shows_a_tabs_x_and_its_click_archives(cx: &mut TestAppContext)
 #[gpui::test]
 fn undo_brings_an_archived_thread_back_to_its_place(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Working)]);
+    // The rows make room for the new tab at once, so the line is where it's drawn.
+    still(cx);
     shell.update(cx, |shell, cx| {
         let today = vec![12, 10, 11];
         shell.set_tabs(1, Vec::new(), today, Vec::new(), Folders::default(), cx)
