@@ -4496,8 +4496,10 @@ BC_EXPORT void bc_tab_close_below(bc_id tab);
 // in it (#4465). The way back: a tab of a private window's Space moves into an agent's Space of
 // that profile's private session while the session runs, its page as it is, and the agent may act
 // in it from then on. No window goes with it, and as a given tab it has no media card, Picture in
-// Picture or dialog, at an agent's page's size. Never into one from the profile's own Spaces or
-// another profile's. The user's: agents never move a tab.
+// Picture or dialog, at an agent's page's size, and its history is the user's as a given tab's is
+// (bc_tab_give_to_agent): nothing takes it to an entry it had before the move other than the one
+// it moved on, its state and bc_tab_history list none, and no copy of it is made. Never into one
+// from the profile's own Spaces or another profile's. The user's: agents never move a tab.
 BC_EXPORT void bc_tab_move_to_space(bc_id tab, bc_id space);
 
 // Zooms the tab's page in (|step| 1) or out (-1) to Chrome's next level, or back to 100 % (0), for

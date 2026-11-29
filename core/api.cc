@@ -3553,9 +3553,12 @@ void bc_tab_move_to_space(bc_id id, bc_id space) {
     browser_core::FillForUser(id);
   }
   // A private thread's page the user gave back (#4465) is the agent's again, as a given tab is:
-  // with none of the user's media card, Picture in Picture or dialogs, at an agent's page's size.
+  // the pages the user went to while it was theirs are theirs, out of the agent's back and forward,
+  // and it has none of the user's media card, Picture in Picture or dialogs, at an agent's page's
+  // size.
   if (!agents && to && to->agent() && to != from) {
     content::WebContents* contents = browser_core::Tab::FromId(id);
+    browser_core::handed::BindHistory(id);
     browser_core::EndCardVideo(id);
     ClosePictureInPicture(contents);
     browser_core::ClosePrintPreview(contents);

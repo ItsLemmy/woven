@@ -27,6 +27,11 @@ std::map<bc_id, Mark>& Marks() {
   return *marks;
 }
 
+handed_history::Bounds& Bounds() {
+  static base::NoDestructor<handed_history::Bounds> bounds;
+  return *bounds;
+}
+
 // What the page of |tab| asks before it's taken to the entry at |index| of its history, by a page
 // (|from_page|) or by the browser.
 bool MayTraverse(bc_id tab, int index, bool from_page) {
@@ -57,7 +62,7 @@ void Given(bc_id tab, Mark left) {
     left.given_on = contents->GetPrimaryMainFrame()->GetLastCommittedOrigin();
   }
   Marks().insert_or_assign(tab, std::move(left));
-  BoundHistory(tab);
+  BindHistory(tab);
   PassedOn(tab);
 }
 
@@ -101,7 +106,8 @@ const std::map<bc_id, Mark>& All() {
 }
 
 void Left(bc_id tab) {
-  if (!Marks().erase(tab)) {
+  Marks().erase(tab);
+  if (!Bounds().Free(tab)) {
     return;
   }
   // Its history is all the user's again, and they go through it as they like.
@@ -159,10 +165,10 @@ void UsersAgain(bc_id tab) {
   FillForUser(tab);
 }
 
-void BoundHistory(bc_id tab) {
-  auto mark = Marks().find(tab);
+void BindHistory(bc_id tab) {
   content::WebContents* contents = Tab::FromId(tab);
-  if (mark == Marks().end() || !contents) {
+  if (!contents) {
+    Bounds().Set(tab, {}, 0);
     return;
   }
   content::NavigationController& controller = contents->GetController();
@@ -173,23 +179,31 @@ void BoundHistory(bc_id tab) {
   }
   // No entry has the id 0, so a page on none yet keeps all it has for the user.
   const content::NavigationEntry* on = controller.GetLastCommittedEntry();
-  mark->second.history.Set(entries, on ? on->GetUniqueID() : 0);
+  Bounds().Set(tab, entries, on ? on->GetUniqueID() : 0);
   // By the tab's id, so it holds nothing that could be gone when it's asked.
   content::SetHistoryTraversalFilter(contents, base::BindRepeating(&MayTraverse, tab));
 }
 
+void BoundHistory(bc_id tab) {
+  if (Bounds().Has(tab) && Tab::FromId(tab)) {
+    BindHistory(tab);
+  }
+}
+
+bool HistoryBound(bc_id tab) {
+  return Bounds().Has(tab);
+}
+
 bool MayGoTo(bc_id tab, int entry, bool from_page) {
-  const Mark* mark = Of(tab);
-  return !mark || mark->history.MayGoTo(entry, IsHeld(tab), from_page);
+  return Bounds().MayGoTo(tab, entry, IsHeld(tab), from_page);
 }
 
 bool AgentMayGoTo(bc_id tab, int entry) {
-  const Mark* mark = Of(tab);
-  return !mark || mark->history.MayGoTo(entry, /*held=*/false, /*from_page=*/false);
+  return Bounds().MayGoTo(tab, entry, /*held=*/false, /*from_page=*/false);
 }
 
 bool MayStep(bc_id tab, int offset) {
-  if (!Of(tab)) {
+  if (!HistoryBound(tab)) {
     return true;
   }
   content::WebContents* contents = Tab::FromId(tab);
