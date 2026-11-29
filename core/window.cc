@@ -320,6 +320,11 @@ void KeepClosed(bc_id id) {
       forgotten && tab && tab->Url() == forgotten.mapped()) {
     return;
   }
+  // Nor does one that keeps nothing of any of its pages (bc_tab_keep_nothing), as a sign-in
+  // window's.
+  if (tab && tab->keeps_nothing()) {
+    return;
+  }
   Space* space = Space::Holding(id);
   // One not in a Space never showed, and a pinned tab closes only when its page closes itself. An
   // agent's pages aren't the user's to find again (#1408). A Little ilo window's goes in the

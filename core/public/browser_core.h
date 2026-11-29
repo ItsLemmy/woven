@@ -4535,6 +4535,16 @@ BC_EXPORT void bc_tab_set_page_may_close(bc_id tab, bool may);
 // The user's alone: an agent's tab never shows such a page.
 BC_EXPORT void bc_tab_forget_page(bc_id tab);
 
+// Keeps nothing of any page the tab has been at or goes to, as the UI asks for an assistant's
+// sign-in page in a sign-in window, whose addresses carry its state and, on a redirect's hop, its
+// code. The core holds each address its page asks for, every redirect's hop among them, in memory
+// alone. As the tab closes, by its window, bc_tab_close or the quit, each leaves the profile's
+// history, with its visits, visited link and favicon, and the disk cache of each of their origins
+// is cleared, the cache alone: their cookies and storage stay, so a login the page made carries
+// over. The tab isn't archived or among those bc_window_reopen_closed_tab reopens. A private
+// profile keeps none of it already. The user's alone: an agent's tab never has it.
+BC_EXPORT void bc_tab_keep_nothing(bc_id tab);
+
 // Windows. Every window shows the same Spaces, and a tab's page is live in one window at a time:
 // the one that showed it last. The reads are for the UI and agents alike.
 
