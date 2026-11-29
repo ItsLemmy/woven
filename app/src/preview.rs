@@ -3103,10 +3103,7 @@ fn main() {
                         }
                     }
                     let reading: Vec<u64> = (folder + 1..).take(READING.len()).collect();
-                    // The move's rich profile keeps its pinned tabs in the Space its picture puts
-                    // in front, so the picture shows each one its chip counts.
-                    let kept = if moved_rich { 0 } else { 1 };
-                    let (pinned, today) = (reading[..kept].to_vec(), reading[kept..].to_vec());
+                    let (pinned, today) = (reading[..1].to_vec(), reading[1..].to_vec());
                     shell.set_tabs(
                         first_space + 1,
                         pinned,

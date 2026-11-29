@@ -2703,13 +2703,12 @@ moved-rows = [9.0, 4.0, 4.0]
 # with the knot.
 moved-arrive = [0.275, 0.07, 8.0]
 moved-ease = [0.42, 0.0, 0.58, 1.0]
-# Then the knot, this size in the page's middle, ties them off over `moved-loop`'s first on DRAW;
-# the finished picture holds its second, and its pass fades over its third into the same picture
-# at `moved-ghost`, which stays under the next pass as it builds again, so the plane is never
-# empty. With Reduce Motion it's the finished sidebar, still.
+# Then the knot, this size in the page's middle, ties them off over `moved-tie` on DRAW, and the
+# picture holds, finished, for as long as the step is open: it plays once. The front window is
+# lifted as the open tab's pane is ([elevation] resting), so the sheets read as Spaces behind it.
+# With Reduce Motion it's the finished sidebar, still.
 moved-knot = 44.0
-moved-loop = [0.9, 6.0, 0.2]
-moved-ghost = 0.3
+moved-tie = 0.9
 # Bring your stuff (v9 §5). The browsers found: their icons' top, size and cell width, the names'
 # size, line and gap under the icon, and how many show before More….
 bring-row = [102.0, 44.0, 72.0]

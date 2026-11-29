@@ -4069,6 +4069,85 @@ fn the_foots_plates_sit_alike_and_the_knot_between_them(cx: &mut TestAppContext)
     );
 }
 
+/// The main button sits in one place on every step: at its foot's end, on the foot's line, so
+/// Start Browsing on You're woven in is where it is on the move's Other apps, and Next on a split
+/// step at its pane's end (#4510).
+#[gpui::test]
+fn the_main_button_sits_in_one_place_on_every_step(cx: &mut TestAppContext) {
+    use crate::agents::Client;
+    let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() <= 1., "{what}: {a} against {b}");
+    let mut frames: Vec<(Step, gpui::Bounds<gpui::Pixels>)> = Vec::new();
+    let mut measure = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        for _ in 0..12 {
+            let Some(at) = step(shell, cx) else {
+                break;
+            };
+            let card = placed("card", cx).expect("the card is drawn");
+            if let Some(main) = placed("main", cx) {
+                let mut main = main;
+                main.origin -= card.origin;
+                frames.push((at, main));
+            }
+            if at == Step::Done {
+                break;
+            }
+            match at {
+                Step::Account => click("not-now", cx),
+                Step::Assistant => click("just-the-browser", cx),
+                Step::Import if placed("skip", cx).is_some() => click("skip", cx),
+                Step::Reconnect => click("main", cx),
+                _ => cx.simulate_keystrokes("enter"),
+            }
+            settle(shell, cx);
+        }
+    };
+    let (shell, cx, host) = first_window(cx);
+    host.threads.set(Some(false));
+    cx.update(|_, cx| crate::agents::tests::stand_in(Vec::new(), cx));
+    started(&shell, cx);
+    measure(&shell, cx);
+    // The move, with an app connected under ilo's name, so it ends at Other apps.
+    let (shell, cx, host) = first_window(cx);
+    host.threads.set(Some(false));
+    let (agents, _) = cx.update(|_, cx| {
+        crate::agents::tests::stand_in_with(Vec::new(), vec![Client::ClaudeCode], cx)
+    });
+    let saved = format!(
+        r#"{{ "agents": [{{ "client": "{}", "token": "before" }}] }}"#,
+        Client::ClaudeCode.id()
+    );
+    agents.update(cx, |agents, cx| agents.load(&saved, cx));
+    moved(&shell, cx);
+    measure(&shell, cx);
+    let steps: Vec<Step> = frames.iter().map(|(step, _)| *step).collect();
+    for needed in [Step::Moved, Step::Reconnect, Step::Done, Step::Space] {
+        assert!(
+            steps.contains(&needed),
+            "{needed:?} was measured: {steps:?}"
+        );
+    }
+    let line = f32::from(frames[0].1.center().y);
+    for (step, main) in &frames {
+        let (_, end) = super::card::foot_span(*step);
+        near(
+            f32::from(main.right()),
+            end,
+            &format!("{step:?}'s button at its foot's end"),
+        );
+        near(
+            f32::from(main.center().y),
+            line,
+            &format!("{step:?}'s button on the foot's line"),
+        );
+    }
+    let of = |wanted: Step| frames.iter().find(|(step, _)| *step == wanted).unwrap().1;
+    assert_eq!(
+        of(Step::Done),
+        of(Step::Reconnect),
+        "Start Browsing, the same frame"
+    );
+}
+
 /// The move's Welcome `seconds` into its picture, drawn.
 fn picture_at(
     shell: &Entity<Shell>,
@@ -4129,10 +4208,11 @@ fn rich(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     });
 }
 
-/// The picture shows what the chips count: a Space for each, in front of one another, and every
-/// pinned tab with the folder it's in, under the favourites, as the sidebar lists them.
+/// The chips count what moved across all the user's Spaces, as the promise is everything; the
+/// picture shows the Space they land in: its pinned tabs with the folder they're in, under the
+/// favourites, as the sidebar lists them, and the other Spaces behind it.
 #[gpui::test]
-fn the_moves_picture_shows_what_its_chips_count(cx: &mut TestAppContext) {
+fn the_moves_chips_count_every_space_and_its_picture_the_front_one(cx: &mut TestAppContext) {
     let (shell, cx, _host) = first_window(cx);
     rich(&shell, cx);
     shell.update(cx, |shell, cx| {
@@ -4149,19 +4229,27 @@ fn the_moves_picture_shows_what_its_chips_count(cx: &mut TestAppContext) {
             folders,
             cx,
         );
+        // A pinned tab in a Space behind: counted, not in the picture.
+        shell.set_tabs(3, vec![15], Vec::new(), Vec::new(), Folders::default(), cx);
         shell.set_title(21, "Hacker News".into(), cx);
         shell.set_favorites(vec![(30, 0), (31, 0), (32, 0)], cx);
     });
     moved(&shell, cx);
     let drawn = picture_at(&shell, cx, 0.);
-    let counted = |kind: &str| {
-        let words = drawn.chips.iter().map(|(words, _)| words);
-        let chip = words.filter(|words| words.ends_with(kind)).next().unwrap();
-        chip.split(' ').next().unwrap().parse::<usize>().unwrap()
-    };
-    assert_eq!(drawn.spaces.len(), counted(" Spaces"), "{drawn:?}");
-    assert_eq!(drawn.pinned, counted(" pinned tabs"), "{drawn:?}");
-    assert_eq!(drawn.folders, ["Docs"], "the folder it's in");
+    let words: Vec<&str> = drawn
+        .chips
+        .iter()
+        .map(|(words, _)| words.as_str())
+        .collect();
+    assert_eq!(
+        words[..2],
+        ["3 Spaces", "4 pinned tabs"],
+        "every Space of the user's, not the agent's"
+    );
+    let spaces: Vec<u64> = drawn.spaces.iter().map(|(space, _)| *space).collect();
+    assert_eq!(spaces, [3, 1, 2], "the front Space before the others");
+    assert_eq!(drawn.pinned, 3, "the front Space's pinned tabs only");
+    assert_eq!(drawn.folders, ["Docs"], "the folder they're in");
     let favorites = shell.read_with(cx, |shell, _| shell.favorites.len());
     assert_eq!(drawn.tiles.len(), favorites, "every favourite");
     let rows: Vec<&str> = drawn.rows.iter().map(|(title, _)| title.as_ref()).collect();
@@ -4172,26 +4260,67 @@ fn the_moves_picture_shows_what_its_chips_count(cx: &mut TestAppContext) {
     );
 }
 
-/// The picture is never empty: every frame of the loop, past its first pass and into the next,
-/// draws the finished picture under the pass, and the pass starts again from nothing over it.
+/// The picture plays once: its parts arrive and the knot ties, and from then on it holds,
+/// finished, for as long as the step is open. Nothing goes back or builds again, and once it's
+/// finished no frame is asked for.
 #[gpui::test]
-fn no_frame_of_the_moves_loop_has_an_empty_picture(cx: &mut TestAppContext) {
+fn the_moves_picture_plays_once_and_holds(cx: &mut TestAppContext) {
     let (shell, cx, _host) = first_window(cx);
     rich(&shell, cx);
     moved(&shell, cx);
-    let pass = shell.read_with(cx, |shell, _| shell.moved_picture_parts().unwrap().pass());
-    let mut restarted = false;
-    for index in 0..=60 {
-        let at = 2.2 * pass * index as f32 / 60.;
-        let drawn = picture_at(&shell, cx, at);
-        assert!(drawn.under >= t::MOVED_GHOST, "at {at}: {drawn:?}");
+    let finished = shell.read_with(cx, |shell, _| {
+        shell.moved_picture_parts().unwrap().finished_at()
+    });
+    let level = |drawn: &super::moved::Drawn| {
+        let parts = drawn.spaces.iter().chain(&drawn.tiles).map(|(_, at)| *at);
+        let rows = drawn.rows.iter().map(|(_, at)| *at);
+        parts.chain(rows).chain([drawn.knot]).collect::<Vec<f32>>()
+    };
+    picture_at(&shell, cx, finished / 2.);
+    assert!(
+        asks_for_frames(&shell, cx),
+        "it plays on frames as it arrives"
+    );
+    let mut last = level(&picture_at(&shell, cx, 0.));
+    for index in 1..=80 {
+        let at = 4. * finished * index as f32 / 80.;
+        let now = level(&picture_at(&shell, cx, at));
         assert!(
-            !drawn.spaces.is_empty() && !drawn.rows.is_empty(),
-            "at {at}"
+            now.iter().zip(&last).all(|(now, before)| now >= before),
+            "nothing goes back, at {at}: {now:?} after {last:?}"
         );
-        restarted |= at > pass && drawn.spaces[0].1 < 1.;
+        if at >= finished {
+            assert!(now.iter().all(|&at| at == 1.), "finished at {at}: {now:?}");
+        }
+        last = now;
     }
-    assert!(restarted, "a later pass builds again over the picture");
+    picture_at(&shell, cx, finished + 60.);
+    assert!(
+        !asks_for_frames(&shell, cx),
+        "finished, it holds without a frame"
+    );
+    assert!(
+        level(&picture_at(&shell, cx, finished + 600.))
+            .iter()
+            .all(|&at| at == 1.)
+    );
+}
+
+/// The picture follows the sidebar's own rule for the Space's name: a lone Space with the name
+/// woven gave it has no name row, so the picture shows none either; with more Spaces it does.
+#[gpui::test]
+fn the_moves_picture_names_its_space_only_where_the_sidebar_does(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    moved(&shell, cx);
+    let lone = picture_at(&shell, cx, 0.);
+    assert!(shell.read_with(cx, |shell, _| shell.name_row_hidden()));
+    assert_eq!(lone.name, None, "one Space: no name, as the sidebar");
+    shell.update(cx, |shell, _| shell.onboarding = None);
+    rich(&shell, cx);
+    moved(&shell, cx);
+    let many = picture_at(&shell, cx, 0.);
+    assert!(!shell.read_with(cx, |shell, _| shell.name_row_hidden()));
+    assert_eq!(many.name.as_deref(), Some("Space 2"));
 }
 
 /// The move's Welcome has its two halves: its words and chips in a column at the left, centred
@@ -4299,14 +4428,13 @@ fn the_moves_chips_come_up_as_their_parts_arrive(cx: &mut TestAppContext) {
         "History is up once the knot ties"
     );
     assert!(tied.knot > 0.);
-    // After the first pass the chips stay up as the picture plays again.
-    let [knot, hold, out] = t::MOVED_LOOP;
-    let again = picture_at(&shell, cx, tie + knot + hold + out + 0.01);
-    assert!(again.spaces[0].1 < 1., "the picture plays again");
+    // Once it's finished the chips stay up with it.
+    let held = picture_at(&shell, cx, tie + t::MOVED_TIE + 30.);
+    assert!(held.spaces.iter().all(|(_, at)| *at == 1.));
     assert!(
-        again.chips.iter().all(|(_, lit)| *lit == 1.),
+        held.chips.iter().all(|(_, lit)| *lit == 1.),
         "{:?}",
-        again.chips
+        held.chips
     );
 }
 
@@ -4332,7 +4460,7 @@ fn with_reduce_motion_the_moves_welcome_is_the_finished_sidebar_still(cx: &mut T
             drawn.rows.iter().all(|(_, shown)| *shown == 1.),
             "{drawn:?}"
         );
-        assert_eq!((drawn.knot, drawn.shown), (1., 1.));
+        assert_eq!(drawn.knot, 1.);
         assert!(drawn.chips.iter().all(|(_, lit)| *lit == 1.));
     }
     assert!(
@@ -4345,6 +4473,6 @@ fn with_reduce_motion_the_moves_welcome_is_the_finished_sidebar_still(cx: &mut T
     assert_eq!(step(&shell, cx), Some(Step::Assistant));
     assert!(
         !asks_for_frames(&shell, cx),
-        "once the Welcome has gone, its loop stops"
+        "once the Welcome has gone, its picture asks for no frame"
     );
 }

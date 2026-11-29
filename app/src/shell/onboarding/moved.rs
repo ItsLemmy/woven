@@ -1,8 +1,9 @@
 //! The move's Welcome (#4510): its words and what the update kept, as a chip for each thing there
 //! is of it (MV3), beside the user's own sidebar, drawn by the sidebar's parts. Their Spaces,
 //! favourites and pinned tabs arrive into it one after another, each chip coming up as its part
-//! does, then the knot ties them off and the picture holds; the next pass builds again over it,
-//! so the plane is never empty. With Reduce Motion it's the finished sidebar, still.
+//! does, then the knot ties them off and the picture holds for as long as the step is open: it
+//! plays once, as a picture that doesn't change has nothing to restart. With Reduce Motion it's
+//! the finished sidebar, still.
 
 use gpui::{
     AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, div, px, svg,
@@ -16,8 +17,8 @@ use super::{Shell, Step, cubic_bezier};
 use crate::elevation::Level;
 use crate::tokens::shell::onboarding::card as t;
 use crate::tokens::shell::{
-    BLOCK_TOP, FAVICON_DRAWN, FOLDER_INDENT, HAIRLINE, PLATE_INSET, SIDEBAR_WIDTH, TILE_HEIGHT,
-    TILE_RADIUS,
+    BLOCK_GAP, BLOCK_TOP, FAVICON_DRAWN, FOLDER_INDENT, HAIRLINE, PLATE_INSET, SIDEBAR_WIDTH,
+    TILE_HEIGHT, TILE_RADIUS,
 };
 
 /// What the profile ilo last opened still has.
@@ -86,16 +87,12 @@ pub(super) struct Picture {
     pub parts: Vec<Part>,
 }
 
-/// The picture `at` seconds into its loop: how far each part has arrived, how far the knot is
-/// tied, how much of this pass shows, and how strongly the finished picture shows under it.
+/// The picture `at` seconds after it started: how far each part has arrived and how far the knot
+/// is tied.
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Frame {
     pub parts: Vec<f32>,
     pub knot: f32,
-    pub shown: f32,
-    /// The finished picture under the pass: `moved-ghost` while it plays, so the plane is never
-    /// empty, and none when it's still, as the pass is the finished picture then.
-    pub under: f32,
 }
 
 /// The large surfaces' curve each part arrives on.
@@ -132,10 +129,9 @@ impl Picture {
         Self::start(self.parts.len().saturating_sub(1)) + arrive
     }
 
-    /// One pass of the loop: the parts, the knot, the hold and the fade into the picture under.
-    pub(super) fn pass(&self) -> f32 {
-        let [tie, hold, out] = t::MOVED_LOOP;
-        self.tie_at() + tie + hold + out
+    /// When the picture is finished: the parts in and the knot tied. It holds from then on.
+    pub(super) fn finished_at(&self) -> f32 {
+        self.tie_at() + t::MOVED_TIE
     }
 
     /// The picture `at` seconds after it started, or finished and still, with Reduce Motion.
@@ -144,28 +140,22 @@ impl Picture {
             return Frame {
                 parts: vec![1.; self.parts.len()],
                 knot: 1.,
-                shown: 1.,
-                under: 0.,
             };
         };
         let [arrive, _, _] = t::MOVED_ARRIVE;
-        let [tie, hold, out] = t::MOVED_LOOP;
-        let at = at.max(0.) % self.pass();
-        let tie_at = self.tie_at();
+        let at = at.max(0.);
         Frame {
             parts: (0..self.parts.len())
                 .map(|index| ease((at - Self::start(index)) / arrive))
                 .collect(),
-            knot: draw((at - tie_at) / tie),
-            shown: 1. - ((at - tie_at - tie - hold) / out).clamp(0., 1.),
-            under: t::MOVED_GHOST,
+            knot: draw((at - self.tie_at()) / t::MOVED_TIE),
         }
     }
 
     /// How far `chip` has come up `at` seconds after the picture started: with its part's first
-    /// arrival, or the knot for what the sidebar doesn't show; lit for good after the first pass.
+    /// arrival, or the knot for what the sidebar doesn't show.
     pub(super) fn lit(&self, chip: Chip, at: Option<f32>) -> f32 {
-        let Some(at) = at.filter(|&at| at < self.pass()) else {
+        let Some(at) = at.filter(|&at| at < self.finished_at()) else {
             return 1.;
         };
         let first = |of: fn(&Part) -> bool| self.parts.iter().position(of).map(Self::start);
@@ -194,9 +184,8 @@ pub(super) struct Drawn {
     /// How many of those rows are pinned tabs.
     pub pinned: usize,
     pub knot: f32,
-    pub shown: f32,
-    /// The finished picture's strength under the pass.
-    pub under: f32,
+    /// The front Space's name over its rows, none where the sidebar hides it.
+    pub name: Option<SharedString>,
     /// Each chip and how far it has come up.
     pub chips: Vec<(String, f32)>,
 }
@@ -206,16 +195,14 @@ thread_local! {
     pub(super) static DRAWN: std::cell::RefCell<Drawn> = std::cell::RefCell::default();
 }
 
-/// Writes what the pass draws, for a test; the picture under it is the same, finished.
+/// Writes what the picture draws, for a test.
 #[cfg(test)]
-fn drawn(record: bool, write: impl FnOnce(&mut Drawn)) {
-    if record {
-        DRAWN.with_borrow_mut(write)
-    }
+fn drawn(write: impl FnOnce(&mut Drawn)) {
+    DRAWN.with_borrow_mut(write)
 }
 
 #[cfg(not(test))]
-fn drawn(_: bool, _: impl FnOnce(&mut Drawn)) {}
+fn drawn(_: impl FnOnce(&mut Drawn)) {}
 
 impl Shell {
     /// What the user's own Spaces, extensions and account have. An agent's Space is its own, and
@@ -276,6 +263,15 @@ impl Shell {
             behind,
             parts,
         })
+    }
+
+    /// Whether the Welcome's picture is still arriving, so wants frames; once finished it holds
+    /// still for as long as the step is open.
+    pub(super) fn moved_playing(&self, cx: &App) -> bool {
+        let (Some(picture), Some(at)) = (self.moved_picture_parts(), self.moved_at(cx)) else {
+            return false;
+        };
+        at < picture.finished_at()
     }
 
     /// The picture's seconds since it started, from the step's content coming; None with Reduce
@@ -352,8 +348,7 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The picture in the plane: this pass over the finished picture held under it, so the plane
-    /// never empties between passes.
+    /// The picture in the plane, as far as it has arrived.
     pub(super) fn moved_picture(&self, cx: &App) -> Option<gpui::Div> {
         let picture = self.moved_picture_parts()?;
         let frame = picture.frame(self.moved_at(cx));
@@ -362,38 +357,24 @@ impl Shell {
             *drawn = Drawn {
                 chips: std::mem::take(&mut drawn.chips),
                 knot: frame.knot,
-                shown: frame.shown,
-                under: frame.under,
                 ..Drawn::default()
             }
         });
-        let finished = vec![1.; picture.parts.len()];
-        let under = (frame.under > 0.)
-            .then(|| (self.moved_layer(&picture, &finished, 1., false)).opacity(frame.under));
-        let pass =
-            (self.moved_layer(&picture, &frame.parts, frame.knot, true)).opacity(frame.shown);
         Some(
             div()
                 .absolute()
                 .inset_0()
                 .overflow_hidden()
                 .rounded(px(t::PLANE_RADIUS))
-                .children(under)
-                .child(pass),
+                .child(self.moved_layer(&picture, &frame.parts, frame.knot)),
         )
     }
 
     /// The user's sidebar with each part `arrived` as far as it has: the Spaces behind as sheets
     /// of their own colours, and in front the first's sidebar as the sidebar draws it, on the
     /// plane's ground: the favourites, the pinned rows and folders, and Today's; then the knot,
-    /// tied `knot` of the way, in the page's middle. `record` writes it down for a test.
-    fn moved_layer(
-        &self,
-        picture: &Picture,
-        arrived: &[f32],
-        knot: f32,
-        record: bool,
-    ) -> gpui::Div {
+    /// tied `knot` of the way, in the page's middle.
+    fn moved_layer(&self, picture: &Picture, arrived: &[f32], knot: f32) -> gpui::Div {
         let [_, _, rise] = t::MOVED_ARRIVE;
         let [_, step] = t::MOVED_SHEETS;
         let [inset, _, _] = t::SPACE_PIECE;
@@ -414,7 +395,7 @@ impl Shell {
             let shown = arrived(part);
             let drawn_row = match front.folders.folders.get(&row) {
                 Some((name, open)) => {
-                    drawn(record, |drawn| drawn.folders.push(name.clone()));
+                    drawn(|drawn| drawn.folders.push(name.clone()));
                     let glyph = svg()
                         .path(super::super::swap::folder_glyph(*open, false))
                         .size(px(FAVICON_DRAWN))
@@ -424,7 +405,7 @@ impl Shell {
                 }
                 None => {
                     let label = self.title(row);
-                    drawn(record, |drawn| {
+                    drawn(|drawn| {
                         drawn.rows.push((label.clone(), shown));
                         drawn.pinned += usize::from(matches!(part, Part::Pinned(_)));
                     });
@@ -467,7 +448,7 @@ impl Shell {
                 .zip(places)
                 .map(|(&tab, [left, top, width])| {
                     let shown = arrived(Part::Favorite(tab));
-                    drawn(record, |drawn| drawn.tiles.push((tab, shown)));
+                    drawn(|drawn| drawn.tiles.push((tab, shown)));
                     div()
                         .absolute()
                         .left(px(left))
@@ -494,7 +475,14 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        list.push(piece_name(&palette, front.name.clone()).into_any_element());
+        // The name over the rows, where the sidebar shows it: not for a lone unnamed Space.
+        match self.name_row_hidden() {
+            true => list.push(div().h(px(BLOCK_GAP)).into_any_element()),
+            false => {
+                drawn(|drawn| drawn.name = Some(front.name.clone()));
+                list.push(piece_name(&palette, front.name.clone()).into_any_element());
+            }
+        }
         let parts = || picture.parts.iter().copied();
         list.extend(
             parts()
@@ -529,18 +517,20 @@ impl Shell {
         let sheets: Vec<gpui::Div> = (picture.behind.iter().enumerate().rev())
             .map(|(at, &space)| {
                 let shown = arrived(Part::Space(space));
-                drawn(record, |drawn| drawn.spaces.push((space, shown)));
+                drawn(|drawn| drawn.spaces.push((space, shown)));
                 let inset = inset - (at + 1) as f32 * step;
                 (self.piece_sheet(space, inset))
                     .top(px(inset + risen(shown)))
                     .opacity(shown)
             })
             .collect();
-        drawn(record, |drawn| drawn.spaces.push((front.id, shown)));
-        // Over the sheets, the front window stands on its own ground.
+        drawn(|drawn| drawn.spaces.push((front.id, shown)));
+        // Over the sheets, the front window stands on its own ground, lifted as the open tab's
+        // pane is, so the sheets read as Spaces behind it.
         let backing = (self.piece_backing(front.id, inset))
             .top(px(inset + risen(shown)))
-            .opacity(shown);
+            .opacity(shown)
+            .shadow(Level::Resting.shadow());
         (div().absolute().inset_0())
             .children(sheets)
             .child(backing)
@@ -593,13 +583,8 @@ mod tests {
         assert!(chips(Kept::default()).is_empty());
     }
 
-    /// The parts arrive one after another on the large surfaces' timing, then the knot ties, the
-    /// picture holds and the pass fades into the picture under it, and the loop plays again.
-    #[test]
-    fn the_parts_arrive_in_turn_then_the_knot_ties_and_it_plays_again() {
-        let [arrive, stagger, _] = t::MOVED_ARRIVE;
-        let [tie, hold, out] = t::MOVED_LOOP;
-        let picture = Picture {
+    fn picture() -> Picture {
+        Picture {
             front: 1,
             behind: vec![2],
             parts: vec![
@@ -608,7 +593,14 @@ mod tests {
                 Part::Pinned(10),
                 Part::Today(11),
             ],
-        };
+        }
+    }
+
+    /// The parts arrive one after another on the large surfaces' timing, then the knot ties.
+    #[test]
+    fn the_parts_arrive_in_turn_then_the_knot_ties() {
+        let [arrive, stagger, _] = t::MOVED_ARRIVE;
+        let picture = picture();
         let at = |seconds: f32| picture.frame(Some(seconds));
         assert_eq!(at(0.).parts, [0., 0., 0., 0.]);
         let first_in = at(arrive);
@@ -617,76 +609,37 @@ mod tests {
             first_in.parts[1] > 0. && first_in.parts[1] < 1.,
             "the next is on its way"
         );
-        assert_eq!(at(stagger * 3. + arrive).parts, [1.; 4], "all in");
-        assert_eq!(
-            at(stagger * 3. + arrive).knot,
-            0.,
-            "the knot ties after the last"
-        );
-        let tied = stagger * 3. + arrive + tie;
-        assert_eq!(at(tied).knot, 1.);
-        assert_eq!(at(tied + hold).shown, 1., "it holds");
-        assert!(
-            at(tied + hold + out * 0.99).shown < 0.02,
-            "then the pass fades"
-        );
-        assert_eq!(picture.pass(), tied + hold + out);
-        assert_eq!(at(picture.pass()).parts, [0.; 4], "and plays again");
+        let all_in = stagger * 3. + arrive;
+        assert_eq!(at(all_in).parts, [1.; 4], "all in");
+        assert_eq!(at(all_in).knot, 0., "the knot ties after the last");
+        assert_eq!(at(all_in + t::MOVED_TIE).knot, 1.);
+        assert_eq!(picture.finished_at(), all_in + t::MOVED_TIE);
         let still = picture.frame(None);
         assert_eq!(
-            (still.parts, still.knot, still.shown, still.under),
-            (vec![1.; 4], 1., 1., 0.),
-            "still, the pass is the finished picture, alone"
+            (still.parts, still.knot),
+            (vec![1.; 4], 1.),
+            "still, it's the finished picture"
         );
     }
 
-    /// No frame of the loop leaves the plane empty: the finished picture is under every pass, so
-    /// as one pass fades and the next starts from nothing, each part still shows.
+    /// It plays once: no part or the knot ever goes back, and from the moment it's finished every
+    /// frame is the finished picture, however long the step stays open.
     #[test]
-    fn no_frame_of_the_loop_has_an_empty_picture() {
-        let picture = Picture {
-            front: 1,
-            behind: vec![2],
-            parts: vec![
-                Part::Space(2),
-                Part::Space(1),
-                Part::Favorite(5),
-                Part::Pinned(10),
-                Part::Today(11),
-            ],
-        };
-        let pass = picture.pass();
-        let frames = 600;
-        for index in 0..=frames {
-            let at = 3. * pass * index as f32 / frames as f32;
+    fn the_picture_plays_once_and_never_restarts() {
+        let picture = picture();
+        let finished = picture.frame(None);
+        let mut last = picture.frame(Some(0.));
+        for index in 1..=6000 {
+            let at = index as f32 / 100.;
             let frame = picture.frame(Some(at));
-            for (part, arrived) in picture.parts.iter().zip(&frame.parts) {
-                let seen = frame.under.max(arrived * frame.shown);
-                assert!(seen >= t::MOVED_GHOST, "{part:?} at {at}: {frame:?}");
+            for (now, before) in frame.parts.iter().zip(&last.parts) {
+                assert!(now >= before, "a part went back at {at}: {frame:?}");
             }
+            assert!(frame.knot >= last.knot, "the knot went back at {at}");
+            if at >= picture.finished_at() {
+                assert_eq!(frame, finished, "it holds at {at}");
+            }
+            last = frame;
         }
-        // Each pass still starts from nothing over it, so the build is seen.
-        assert_eq!(picture.frame(Some(pass)).parts, [0.; 5]);
-    }
-
-    /// The picture holds, finished, for the hold its token gives before the next pass.
-    #[test]
-    fn the_finished_picture_holds_before_the_next_pass() {
-        let picture = Picture {
-            front: 1,
-            behind: Vec::new(),
-            parts: vec![Part::Space(1), Part::Today(11)],
-        };
-        let [_, hold, _] = t::MOVED_LOOP;
-        let tied = (0..1000)
-            .map(|index| index as f32 / 100.)
-            .find(|&at| picture.frame(Some(at)).knot == 1.)
-            .unwrap();
-        let fades = (0..2000)
-            .map(|index| tied + index as f32 / 100.)
-            .find(|&at| picture.frame(Some(at)).shown < 1.)
-            .unwrap();
-        assert!(((fades - tied) - hold).abs() <= 0.02, "{}", fades - tied);
-        assert!(hold >= 5., "about 6 s, as the lead asked");
     }
 }

@@ -1510,6 +1510,7 @@ impl Shell {
         let grown_fill = self.window_tint();
         let viewport = window.viewport_size();
         let viewport = (f32::from(viewport.width), f32::from(viewport.height));
+        let moved_playing = self.moved_playing(cx);
         let onboarding = self.onboarding.as_mut()?;
         let light = onboarding.light.unwrap_or_else(|| {
             matches!(
@@ -1654,8 +1655,9 @@ impl Shell {
             !still && onboarding.secs_since(onboarding.progress.2) < t::PROGRESS_MOTION;
         let ending = onboarding.ending.map(|at| onboarding.secs_since(at));
         let bringing = onboarding.bring.moving || onboarding.ways.moving;
-        // The move's Welcome plays its picture on frames while it's on screen, and only then.
-        let picturing = step == Step::Moved && !still && window.is_visible();
+        // The move's Welcome plays its picture on frames while it's on screen and arriving, and
+        // then holds it still.
+        let picturing = step == Step::Moved && window.is_visible() && moved_playing;
         onboarding.drawing = !came
             || entry.is_some()
             || ending.is_some()
@@ -2598,14 +2600,13 @@ impl Shell {
     }
 
     /// You're woven in (v9 §9): the knot whole, the heading, the default browser's row and Help
-    /// improve, then Start Browsing on the foot's line, Back at its start.
+    /// improve, then Start Browsing at the foot's end, Back at its start.
     fn done(&mut self, inks: Inks, first: bool, cx: &mut Context<Self>) -> gpui::Div {
         let os = self.onboarding.as_ref().map_or(Os::Mac, |o| o.os);
         let (title, _) = Step::Done.message(os);
         let [knot, knot_top] = t::DONE_KNOT;
         let [_, _, size, height] = t::HEADING;
         let [group_top, group_width] = t::DONE_GROUP;
-        let [foot_top, foot_height] = t::FOOT;
         let mut rows: Vec<AnyElement> = Vec::new();
         let shown = self.onboarding.as_ref().is_some_and(|o| o.default_row);
         if shown {
@@ -2640,19 +2641,16 @@ impl Shell {
                     )),
                 )
             })
-            .child(
-                card::at(0., foot_top)
-                    .w(px(t::WIDTH))
-                    .h(px(foot_height))
-                    .flex()
-                    .justify_center()
-                    .child(main),
-            )
-            .children(back.map(|back| {
-                card::at(t::FOOT_SIDE, foot_top)
-                    .h(px(foot_height))
-                    .child(back)
-            }))
+            // Start Browsing sits at the foot's end, as every step's main button does; the centre
+            // is empty, as nothing is left to count.
+            .child(card::foot(
+                card::foot_span(Step::Done),
+                back.map(IntoElement::into_any_element),
+                None,
+                None,
+                vec![main],
+                inks,
+            ))
     }
 
     /// The default browser's row: Make Default while the system can be asked, a check disc once the
