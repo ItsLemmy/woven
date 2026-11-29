@@ -668,20 +668,20 @@ expect "^browser: task page $agent_tab watched\$" \
 press escape
 expect "^browser: task page $agent_tab back\$" \
   "Escape didn't step back from the refused change's page to its conversation"
-expect '^browser: ilo line [0-9]* Take Over at ' "the refused change's line drew no Take Over"
+expect '^browser: ilo line [0-9]* Show Page at ' "the refused change's line drew no Show Page"
 at=$(wc -l < "$nvda_log")
 press a ctrl shift
 chord=$step
-expect '^browser: ilo keys on [0-9]* TakeOver$' \
-  "Focus Agent Question's key didn't give ilo's line the keyboard on Take Over"
-says "$at" "'Take Over'" "NVDA didn't say Take Over when Focus Agent Question's key gave ilo's line the keyboard"
+expect '^browser: ilo keys on [0-9]* ShowPage$' \
+  "Focus Agent Question's key didn't give ilo's line the keyboard on Show Page"
+says "$at" "'Show Page'" "NVDA didn't say Show Page when Focus Agent Question's key gave ilo's line the keyboard"
 landing=$(tail -n "+$((at + 1))" "$nvda_log" | grep '^Speaking ' | tr '\n' ' ')
 echo "note: NVDA on Focus Agent Question's key: $landing"
 expect '^browser: ilo keys ready on [0-9]*$' "the app never said a key on ilo's line would press"
 press escape
 expect '^browser: ilo keys back by escape$' "Escape on ilo's line didn't give the keyboard back"
 sed -n "/^browser: drive $chord: /,\$p" "$log" |
-  grep -E '^browser: ilo key pressed |^browser: agent mcp-client taken over |^browser: task [^ ]* access ' &&
+  grep -E '^browser: ilo key pressed |^browser: task page [0-9]* watched$|^browser: task [^ ]* access ' &&
   fail "Focus Agent Question's key or Escape pressed a button of ilo's line"
 # The conversation is put away, so the steps after start from a page as they did.
 press escape

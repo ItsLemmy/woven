@@ -95,7 +95,7 @@ pub(crate) const STATES: &[State] = &[
     State { name: "PREVIEW_TASK", values: "working, refused, off-limits, yours, tab-back, signed-in, raised, notes, you-stopped, helpers, helper, helpers-limit, helpers-ended, not-our-tools, ended, …", shows: "the working task's conversation beside its page, in that state" },
     State { name: "PREVIEW_TASK_PAGES", values: "<n>", shows: "the working task keeping its first n pages: 0 shows it with no rail" },
     State { name: "PREVIEW_TASK_QUEUED", values: "1", shows: "the working task with a message waiting for its turn to end, in its row above the composer" },
-    State { name: "PREVIEW_TASK_RING", values: "none, header, back, page, take-over, stop", shows: "the working task's page watched, that stop rung" },
+    State { name: "PREVIEW_TASK_RING", values: "none, header, back, page, stop", shows: "the working task's page watched, that stop rung" },
     State { name: "PREVIEW_TASK_STEP", values: "long", shows: "a step line too long for a narrow strip" },
     State { name: "PREVIEW_TASK_THINKING", values: "1", shows: "the working task between two steps, Thinking under its last" },
     State { name: "PREVIEW_TASKS", values: "1, open, done, needs-you, stopped, interrupted, not-installed, two", shows: "tasks' cards in Today: three, the working one's conversation, or one state's" },

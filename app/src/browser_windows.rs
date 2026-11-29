@@ -209,7 +209,7 @@ pub(crate) fn ui_keyboard_left_in(id: bc::bc_id) {
 }
 
 /// The user pressed a mouse button on the page of the agent's tab `tab`, or on its dialog, which
-/// the window watching it as a task's page takes as the user taking it over (Shell::page_pressed).
+/// gives the page the keyboard in the window watching it as a task's page (Shell::page_pressed).
 /// After the press, which the page has: it comes as the core hands the press on.
 pub(crate) unsafe extern "C" fn tab_page_pressed(_: *mut c_void, tab: bc::bc_id) {
     update_app_later(move |cx| {
