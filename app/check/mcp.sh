@@ -1231,10 +1231,13 @@ PLATE
   # notification's route showed it while the user's page had the keyboard and after another app
   # was in front. ⌘ goes down on its own first, as a keyboard sends it.
   thread_t() {
+    # As a keyboard sends it, ⌘ down on its own first and up after T; the bar may show before
+    # ⌘'s release is done, so it's looked for from T on.
     send flags cmd
+    local t=$((step + 1))
     send key t cmd
     send flags
-    expect '^browser: command bar shown$' "⌘T over the thread $1 didn't open the command bar"
+    expect '^browser: command bar shown$' "⌘T over the thread $1 didn't open the command bar" "$t"
     send key escape
     expect '^browser: command bar hidden$' "Escape didn't close the command bar opened over the thread $1"
   }
