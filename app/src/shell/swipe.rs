@@ -1330,11 +1330,11 @@ mod tests {
         let centre = rest[0] + rest[2] / 2. + page;
         let at = f32::from(tile_at.center().x);
         assert!((at - centre).abs() < 0.5, "the tile isn't with the rows");
-        // The field is where the page puts it: a press in its drawn part opens the command bar.
+        // The field is where the page puts it: a press in its drawn part is the URL field's, which
+        // with no page shown goes to the page's own field (#4542).
         cx.simulate_click(point(px(100.), px(64.)), Modifiers::none());
-        assert_eq!(
-            host.command_bars.take().len(),
-            1,
+        assert!(
+            cx.update(|window, cx| shell.read(cx).field_asked(window, cx)),
             "the URL field wasn't drawn"
         );
 
@@ -1453,9 +1453,8 @@ mod tests {
         // The shown field's part still in the sidebar, at its left.
         let x = shell.read_with(cx, |shell, _| shell.top_offset());
         cx.simulate_click(point(px((x + width) / 2.), px(64.)), Modifiers::none());
-        assert_eq!(
-            host.command_bars.take().len(),
-            1,
+        assert!(
+            cx.update(|window, cx| shell.read(cx).field_asked(window, cx)),
             "the URL field isn't with its page"
         );
         move_by(&shell, cx, TouchPhase::Ended, 0.);

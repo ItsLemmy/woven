@@ -54,7 +54,7 @@ enum Owed {
     /// The Space came to show no page: the field takes the keyboard only from the window itself,
     /// never from a field or form the user is in.
     Shown,
-    /// ⌘T or ⌘L asked for it.
+    /// ⌘T, ⌘L or a new window asked for it.
     Asked,
 }
 
@@ -132,8 +132,8 @@ impl Shell {
         self.give_resting_keys(window, cx);
     }
 
-    /// ⌘T and ⌘L while the Space shows no page: the field takes the keyboard, and no bar opens
-    /// over it (#4140). Whether it did.
+    /// ⌘T, ⌘L, a new window and the other ways to ⌘T's bar while the Space shows no page: the
+    /// field takes the keyboard, and no bar opens over it (#4140, #4542). Whether it did.
     pub(in crate::shell) fn keys_to_resting(&mut self, cx: &mut Context<Self>) -> bool {
         // The field stays until the next frame drops it, so a page shown since isn't one.
         if !self.rests_on_bar() {
@@ -191,6 +191,16 @@ impl Shell {
             self.hold_keyboard_for_page(cx);
         }
         log!("browser: resting field has the keyboard");
+    }
+
+    /// Whether a way to ⌘T's bar went to the field: it has the keyboard, or an ask owes it that
+    /// once the window is free to give it, as after a swipe settles.
+    #[cfg(test)]
+    pub(in crate::shell) fn field_asked(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.resting.as_ref().is_some_and(|resting| {
+            resting.wants_keys == Owed::Asked
+                || resting.bar.read(cx).field_focus(cx).is_focused(window)
+        })
     }
 
     /// Gives the resting field the keyboard, as a click on the page does.

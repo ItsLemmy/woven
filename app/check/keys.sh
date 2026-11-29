@@ -163,14 +163,14 @@ send key f cmd
 expect '^browser: title [0-9]* page saw cmd-f$' "⌘F with the page focused didn't reach the page"
 # One ⌘N opens one window: since step $1, which $2 names, new-window ran once. Under Wayland GPUI
 # holds the keys after a ⌘F the page kept, for a find bar, and the ⌘N the app answered would run
-# again in the new window's command bar, which takes them (#3135). Read once escape has closed
-# that bar, which comes after the keys held.
+# again in the new window's resting bar, which takes them (#3135). Read once that bar has the
+# caret, which comes after the keys held.
 one_window_since() {
   ran=$(since "$1" | grep -c '^browser: command new-window via ')
   [ "$ran" = 1 ] || fail "$2 ran new-window $ran times"
 }
-# ⌘N from the page opens a window with no page and its command bar, which escape closes, leaving
-# its UI the keyboard, and ⇧⌘W there closes it. ⌘F's hold is on as it comes.
+# ⌘N from the page opens a window with no page and the caret in its resting bar, leaving its UI
+# the keyboard, and ⇧⌘W there closes it (#4542). ⌘F's hold is on as it comes.
 page_shortcut n new-window
 pressed=$step
 expect '^browser: window opened [0-9]' "⌘N with the page focused didn't open a window"

@@ -2454,6 +2454,19 @@ impl CommandBar {
         true
     }
 
+    /// Empties a resting bar's field and its rows, asking the core nothing for the empty field, so
+    /// the page shows its recents again under it.
+    fn empty_at_rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input.read(cx).text().is_empty() {
+            return;
+        }
+        self.asked.clear();
+        self.completion.clear();
+        self.input
+            .update(cx, |input, cx| input.set_text("".into(), 0, window, cx));
+        self.set_rows(String::new(), Vec::new(), window, cx);
+    }
+
     /// Ends the ask, if there is one, and closes Today's slot. Returns whether there was one.
     fn end_ask(&mut self, cx: &mut App) -> bool {
         if self.ask.take().is_none() {
@@ -3941,9 +3954,12 @@ impl CommandBar {
         if self.leave_commands(window, cx) {
             return;
         }
-        // At rest the bar stays: Esc leaves the composer with its words, as ⇧⇥ does.
+        // At rest the bar stays: Esc leaves the composer with its words, as ⇧⇥ does, and in
+        // search empties the field, the caret staying in it (#4542).
         if self.surface == Surface::InPlace {
-            self.leave_ask(window, cx);
+            if !self.leave_ask(window, cx) {
+                self.empty_at_rest(window, cx);
+            }
             return;
         }
         // The composer closes as the bar does, its words with it (P3).
@@ -4604,6 +4620,12 @@ impl CommandBar {
     /// What the user typed, without a completion still selected after it.
     pub fn typed_text(&self, cx: &App) -> String {
         self.typed(cx)
+    }
+
+    /// The pages its rows are for, for the shell's tests of the bar at rest.
+    #[cfg(test)]
+    pub(crate) fn row_urls(&self) -> Vec<String> {
+        self.rows.iter().map(|row| row.url.clone()).collect()
     }
 
     /// Whether ⇥ grew it into the composer.

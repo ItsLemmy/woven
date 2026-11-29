@@ -466,9 +466,9 @@ mod tests {
     use std::{rc::Rc, time::Duration};
 
     use gpui::{
-        Bounds, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+        Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext,
         accesskit::{Action, HasPopup, Node, NodeId, Role},
-        point, px, size,
+        point, px,
     };
     use std::time::Instant;
 
@@ -813,8 +813,9 @@ mod tests {
         mid_leave(&shell, cx, &host);
         host.command_bars.take();
         cx.simulate_click(point(px(100.), px(64.)), Modifiers::none());
-        let field = Bounds::new(point(px(8.), px(44.)), size(px(212.), px(36.)));
-        assert_eq!(host.command_bars.take(), [Some(field)]);
+        // The new Space shows no page, so the URL field's click is its page's field's (#4542).
+        assert!(cx.update(|window, cx| shell.read(cx).field_asked(window, cx)));
+        assert_eq!(host.command_bars.take(), []);
     }
 
     /// Holds the leaving form at its first frame, for as long as the test needs it: a start ahead

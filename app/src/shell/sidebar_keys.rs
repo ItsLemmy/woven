@@ -634,7 +634,8 @@ mod tests {
     }
 
     /// In a Space with no tabs, Tab rings New Tab's row, which a screen reader names, and return
-    /// on it opens a new tab as its click does (#3151). Its menu key and Close Tab do nothing.
+    /// on it opens a new tab as its click does (#3151), in the Space's field (#4542). Its menu key
+    /// and Close Tab do nothing.
     #[gpui::test]
     fn tab_in_an_empty_space_rings_new_tab(cx: &mut TestAppContext) {
         let (shell, cx, host) = window(cx);
@@ -668,7 +669,10 @@ mod tests {
         );
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
-        assert!(host.bar_open.get(), "return opened no new tab");
+        assert!(
+            cx.update(|window, cx| shell.read(cx).field_asked(window, cx)),
+            "return opened no new tab"
+        );
         assert_eq!(ringed(&shell, cx), (None, None));
     }
 
@@ -713,7 +717,11 @@ mod tests {
         assert_eq!(ringed(&shell, cx).0, Some(NEW_TAB));
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
-        assert!(host.bar_open.take(), "return opened no new tab");
+        // With no page, the new tab is the Space's field's (#4542).
+        assert!(
+            cx.update(|window, cx| shell.read(cx).field_asked(window, cx)),
+            "return opened no new tab"
+        );
         assert_eq!(ringed(&shell, cx), (None, None));
         shows(&shell, &[], &[31], 31, cx);
         cx.simulate_keystrokes("tab");
@@ -721,15 +729,15 @@ mod tests {
         assert_eq!(ringed(&shell, cx), (Some(31), Some(31)));
     }
 
-    /// Escape in the bar return on New Tab's row opened from the ring leaves the window holding the
-    /// keyboard, and Tab from there rings a row again: New Tab's, in an empty Space, which a screen
-    /// reader names. (In an empty Space ⌘T gives the Space's field the keyboard instead, #4140.)
+    /// Escape in the bar return on New Tab's row opened from the ring, over a page, leaves the
+    /// window holding the keyboard, and Tab from there rings a row again: the page's. (With no
+    /// page the new tab is the Space's field's, and no bar opens, #4140, #4542.)
     #[gpui::test]
     fn escape_from_a_new_tab_leaves_tab_a_row_to_ring(cx: &mut TestAppContext) {
         let (shell, cx, host) = window(cx);
-        cx.simulate_a11y_activation();
-        shows(&shell, &[], &[], 0, cx);
-        cx.simulate_keystrokes("tab");
+        shell.update(cx, |shell, cx| shell.run(Command::FocusSidebar, "ui", cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("up");
         cx.run_until_parked();
         assert_eq!(ringed(&shell, cx).0, Some(NEW_TAB));
         cx.simulate_keystrokes("enter");
@@ -741,16 +749,7 @@ mod tests {
         assert!(root, "the window doesn't hold the keyboard");
         cx.simulate_keystrokes("tab");
         cx.run_until_parked();
-        assert_eq!(ringed(&shell, cx), (Some(NEW_TAB), Some(NEW_TAB)));
-        let tree = cx.a11y_tree().expect("GPUI built a tree");
-        let (_, node) = (tree.nodes.iter())
-            .find(|(id, _)| *id == tree.focus)
-            .expect("something has the keyboard");
-        assert_eq!(
-            (node.role(), node.label().unwrap_or_default().to_string()),
-            (Role::Button, "New Tab".into()),
-            "what a screen reader says"
-        );
+        assert_eq!(ringed(&shell, cx), (Some(20), Some(20)));
     }
 
     /// Focus Sidebar rings the tab shown's row, the arrows move the ring over the rows, stopping at

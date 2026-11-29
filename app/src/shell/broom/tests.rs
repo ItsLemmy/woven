@@ -412,7 +412,11 @@ fn a_click_starts_a_sort_only_where_the_broom_says_it_would(cx: &mut TestAppCont
     answer(&shell, cx, &host, Some(Broom::NothingToSort));
     let asked = click(cx, &host, glyph);
     assert!(!asked.contains(&"start broom".to_owned()), "{asked:?}");
-    assert!(shell.read_with(cx, |shell, _| shell.new_tab));
+    // With no page, the new tab is the Space's field's (#4542).
+    assert!(
+        cx.update(|window, cx| shell.read(cx).field_asked(window, cx)),
+        "the click opened no new tab"
+    );
 }
 
 /// The browser's start reads the Shell back, as the app's does for the Space to sort, so the

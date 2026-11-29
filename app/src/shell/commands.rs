@@ -1518,11 +1518,12 @@ impl Shell {
         if matches!(command, Command::Stop) && key && self.escape_unused(cx) {
             return;
         }
-        // With no page the Space rests on its field, which ⌘T and ⌘L give the keyboard rather than
-        // opening a bar over it. The other ways to a new tab (the sidebar's row, a new window,
-        // Start Again's ask) open the bar, as they did.
-        if matches!(command, Command::NewTab | Command::EditUrl) && key && self.keys_to_resting(cx)
-        {
+        // With no page the Space rests on its field, which every way to ⌘T's bar gives the
+        // keyboard: the floating bar opens only over a page (#4542). Start Again's ask fills the
+        // bar's composer with its words, so it opens the bar still.
+        let to_field =
+            matches!(command, Command::NewTab | Command::EditUrl) && from != "start again";
+        if to_field && self.keys_to_resting(cx) {
             self.leave_keys("new tab", cx);
             return;
         }

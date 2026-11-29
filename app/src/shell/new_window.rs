@@ -1,7 +1,8 @@
-//! ⌘N's and ⇧⌘N's window opens with ⌘T's command bar, as Arc's does, so typing goes straight to a
-//! page: once the window's first frame is on screen, and with the window it came from full screen,
-//! once it's full screen too, and if the user has gone to another window by then, once they come
-//! back (docs/ux-spec.md › Window › New window).
+//! ⌘N's and ⇧⌘N's window opens with the caret in the field its empty page rests on, as ⌘T's there
+//! does, so typing goes straight to a page: once the window's first frame is on screen, and with
+//! the window it came from full screen, once it's full screen too, and if the user has gone to
+//! another window by then, once they come back (docs/ux-spec.md › Window › New window). A window
+//! with no field, as the first run's welcome or a Little ilo window, opens ⌘T's bar instead.
 
 use std::time::Instant;
 
@@ -126,7 +127,8 @@ impl Shell {
     }
 }
 
-/// ⌘T's bar, after this frame, as running it updates the shell.
+/// What ⌘T does, after this frame, as running it updates the shell: the field the page rests on,
+/// or the bar where there's none.
 fn open_bar(window: &mut Window, cx: &mut Context<Shell>) {
     cx.defer_in(window, |shell, _, cx| {
         shell.run(Command::NewTab, "new window", cx)
@@ -141,6 +143,8 @@ mod tests {
 
     use crate::shell::{Folders, Shell, recorder::Recorder};
 
+    /// A key window on an empty Space, whose field has spent the keyboard it takes for being
+    /// shown, so only the new window's ask gives it the caret.
     fn window(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext, Rc<Recorder>) {
         let host = Rc::new(Recorder::default());
         let browser = host.clone();
@@ -158,113 +162,133 @@ mod tests {
                 cx,
             );
         });
+        cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
+        cx.update(|window, cx| window.blur(cx));
         host.take();
         (shell, cx, host)
     }
 
-    fn bars(host: &Recorder) -> usize {
-        host.command_bars.borrow().len()
+    /// Whether the caret is in the field the window's empty page rests on, and no floating bar
+    /// opened over it (#4542).
+    fn in_field(shell: &Entity<Shell>, cx: &mut VisualTestContext, host: &Recorder) -> bool {
+        assert!(
+            host.command_bars.take().is_empty(),
+            "the new window opened the floating bar over its field"
+        );
+        cx.update(|window, cx| {
+            let resting = shell.read(cx).resting.as_ref().expect("no field");
+            resting.bar.read(cx).field_focus(cx).is_focused(window)
+        })
     }
 
-    /// ⌘N's window opens ⌘T's bar once it's drawn on screen, once, with "+ New Tab" selected as
-    /// ⌘T's does, and Esc gives back the empty card.
+    /// The caret leaves the field, as at a click elsewhere, to tell whether it's given again.
+    fn leave(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.blur(cx));
+    }
+
+    fn frame(cx: &mut VisualTestContext) {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+
+    /// ⌘N's window puts the caret in its field once it's drawn on screen, once, and gives the
+    /// sidebar's New Tab no plate, as no bar is open.
     #[gpui::test]
-    fn a_new_window_opens_the_command_bar_once_its_drawn(cx: &mut TestAppContext) {
+    fn a_new_window_puts_the_caret_in_its_field_once_its_drawn(cx: &mut TestAppContext) {
         let (shell, cx, host) = window(cx);
         shell.update(cx, |shell, _| {
             shell.open_bar_when_shown(Instant::now(), false, false)
         });
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        assert_eq!(bars(&host), 1, "the new window's bar didn't open");
+        frame(cx);
+        assert!(in_field(&shell, cx, &host), "the caret isn't in the field");
         assert!(
-            shell.read_with(cx, |shell, _| shell.new_tab),
-            "the bar opened as ⌘L's, not ⌘T's"
+            shell.read_with(cx, |shell, _| !shell.new_tab),
+            "New Tab took the bar's plate"
         );
+        leave(cx);
+        frame(cx);
         assert!(
-            host.bar_edits.borrow().last() == Some(&None),
-            "the new window's bar edits a tab"
-        );
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        assert_eq!(bars(&host), 1, "the bar opened again on the next frame");
-        shell.update(cx, |shell, cx| shell.command_bar_dismissed(cx));
-        cx.run_until_parked();
-        assert!(
-            shell.read_with(cx, |shell, _| !shell.new_tab && shell.selected() == 0),
-            "closing the bar didn't leave the empty card"
+            !in_field(&shell, cx, &host),
+            "the field took the caret again on the next frame"
         );
     }
 
-    /// A window the user left before its bar opened, as by clicking back into the window ⌘N came
-    /// from while the new one was slow to come on screen, doesn't open the bar over there and take
-    /// their keys (#3879). The bar waits for them, and is there when they come back to the window.
+    /// A window the user left before its field took the caret, as by clicking back into the window
+    /// ⌘N came from while the new one was slow to come on screen, doesn't take their keys there
+    /// (#3879). The field waits for them, and has the caret when they come back to the window.
     #[gpui::test]
-    fn a_new_window_left_before_its_bar_opens_it_on_coming_back(cx: &mut TestAppContext) {
+    fn a_new_window_left_before_its_field_takes_the_caret_on_coming_back(cx: &mut TestAppContext) {
         let (shell, cx, host) = window(cx);
         shell.update(cx, |shell, cx| {
             shell.open_bar_when_shown(Instant::now(), false, false);
             shell.set_window_main(false, cx);
         });
         for _ in 0..2 {
-            cx.update(|window, _| window.refresh());
-            cx.run_until_parked();
+            frame(cx);
         }
-        assert_eq!(
-            bars(&host),
-            0,
-            "the bar opened in a window the user had left"
-        );
-        shell.update(cx, |shell, cx| shell.set_window_main(true, cx));
-        cx.run_until_parked();
-        assert_eq!(bars(&host), 1, "the bar wasn't there as the user came back");
         assert!(
-            shell.read_with(cx, |shell, _| shell.new_tab),
-            "the bar opened as ⌘L's, not ⌘T's"
+            !in_field(&shell, cx, &host),
+            "the field took the keys of a window the user had left"
         );
-        shell.update(cx, |shell, cx| shell.set_window_main(false, cx));
-        cx.run_until_parked();
         shell.update(cx, |shell, cx| shell.set_window_main(true, cx));
-        cx.run_until_parked();
-        assert_eq!(bars(&host), 1, "the bar opened again on another return");
+        frame(cx);
+        assert!(
+            in_field(&shell, cx, &host),
+            "the caret wasn't in the field as the user came back"
+        );
+        leave(cx);
+        shell.update(cx, |shell, cx| shell.set_window_main(false, cx));
+        frame(cx);
+        shell.update(cx, |shell, cx| shell.set_window_main(true, cx));
+        frame(cx);
+        assert!(
+            !in_field(&shell, cx, &host),
+            "the field took the caret again on another return"
+        );
     }
 
-    /// A page shown in the window the user left before its bar opened, as one a link from another
-    /// app opens there, is what they come back to: the bar isn't put over it.
+    /// A page shown in the window the user left before its field took the caret, as one a link
+    /// from another app opens there, is what they come back to: no bar is put over it.
     #[gpui::test]
-    fn a_new_window_left_before_its_bar_keeps_a_page_shown_since(cx: &mut TestAppContext) {
+    fn a_new_window_left_before_its_field_keeps_a_page_shown_since(cx: &mut TestAppContext) {
         let (shell, cx, host) = window(cx);
         shell.update(cx, |shell, cx| {
             shell.open_bar_when_shown(Instant::now(), false, false);
             shell.set_window_main(false, cx);
         });
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        frame(cx);
         shell.update(cx, |shell, cx| shell.set_selected(7, cx));
         cx.run_until_parked();
         shell.update(cx, |shell, cx| shell.set_window_main(true, cx));
         cx.run_until_parked();
-        assert_eq!(bars(&host), 0, "the bar opened over the page shown since");
+        assert!(
+            host.command_bars.take().is_empty(),
+            "the bar opened over the page shown since"
+        );
         assert!(
             shell.read_with(cx, |shell, _| shell.opening.is_none()),
-            "the window still owes a bar"
+            "the window still owes the caret"
         );
     }
 
-    /// A window that came on screen with its first frame drawn, as on the Mac (#2141), still
-    /// opens its bar, once.
+    /// A window that came on screen with its first frame drawn, as on the Mac (#2141), still puts
+    /// the caret in its field.
     #[gpui::test]
-    fn a_new_window_drawn_as_it_came_on_screen_opens_the_command_bar(cx: &mut TestAppContext) {
+    fn a_new_window_drawn_as_it_came_on_screen_puts_the_caret_in_its_field(
+        cx: &mut TestAppContext,
+    ) {
         let (shell, cx, host) = window(cx);
         shell.update(cx, |shell, _| {
             shell.open_bar_when_shown(Instant::now(), false, true)
         });
         for _ in 0..2 {
-            cx.update(|window, _| window.refresh());
-            cx.run_until_parked();
+            frame(cx);
         }
-        assert_eq!(bars(&host), 1, "the drawn window's bar didn't open once");
+        assert!(
+            in_field(&shell, cx, &host),
+            "the drawn window's caret isn't in its field"
+        );
     }
 
     /// A window that has gone full screen is, for ⌘N, before the shell has heard so, and isn't while
@@ -284,19 +308,17 @@ mod tests {
         );
     }
 
-    /// From a full-screen window, it goes full screen first, and the bar waits for that.
+    /// From a full-screen window, it goes full screen first, and the field waits for that.
     #[gpui::test]
-    fn a_new_window_from_full_screen_goes_full_screen_before_its_bar(cx: &mut TestAppContext) {
+    fn a_new_window_from_full_screen_goes_full_screen_before_its_field(cx: &mut TestAppContext) {
         let (shell, cx, host) = window(cx);
         shell.update(cx, |shell, _| {
             shell.open_bar_when_shown(Instant::now(), true, false)
         });
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        assert_eq!(
-            bars(&host),
-            0,
-            "the bar opened before the window went full screen"
+        frame(cx);
+        assert!(
+            !in_field(&shell, cx, &host),
+            "the field took the caret before the window went full screen"
         );
         assert_eq!(
             host.take()
@@ -306,36 +328,34 @@ mod tests {
             1,
             "the window didn't ask once to go full screen"
         );
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        frame(cx);
         assert!(
             !host.take().iter().any(|call| call == "enter full screen"),
             "it asked again"
         );
         shell.update(cx, |shell, cx| shell.set_full_screen(true, cx));
-        cx.run_until_parked();
-        assert_eq!(
-            bars(&host),
-            1,
-            "the bar didn't open once it was full screen"
+        frame(cx);
+        assert!(
+            in_field(&shell, cx, &host),
+            "the caret wasn't in the field once it was full screen"
         );
     }
 
     /// A window AppKit took full screen itself, as it does one opened from a full-screen window,
-    /// isn't asked again, which would take it out, and opens its bar at once.
+    /// isn't asked again, which would take it out, and puts the caret in its field at once.
     #[gpui::test]
-    fn a_new_window_already_full_screen_opens_its_bar_at_once(cx: &mut TestAppContext) {
+    fn a_new_window_already_full_screen_puts_the_caret_in_its_field_at_once(
+        cx: &mut TestAppContext,
+    ) {
         let (shell, cx, host) = window(cx);
         host.full_screen.set(true);
         shell.update(cx, |shell, _| {
             shell.open_bar_when_shown(Instant::now(), true, false)
         });
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        assert_eq!(
-            bars(&host),
-            1,
-            "the bar waited for a full screen the window had"
+        frame(cx);
+        assert!(
+            in_field(&shell, cx, &host),
+            "the field waited for a full screen the window had"
         );
         assert!(
             shell.read_with(cx, |shell, _| shell.full_screen),
@@ -351,10 +371,10 @@ mod tests {
     }
 
     /// A window the shell heard was full screen before its first frame, as from the window's
-    /// bounds when AppKit took it there as it opened, opens its bar at once, never asking, which
-    /// would take it out (#2482).
+    /// bounds when AppKit took it there as it opened, puts the caret in its field at once, never
+    /// asking, which would take it out (#2482).
     #[gpui::test]
-    fn a_new_window_heard_full_screen_before_its_frame_opens_its_bar_at_once(
+    fn a_new_window_heard_full_screen_before_its_frame_puts_the_caret_in_its_field_at_once(
         cx: &mut TestAppContext,
     ) {
         let (shell, cx, host) = window(cx);
@@ -362,12 +382,10 @@ mod tests {
             shell.open_bar_when_shown(Instant::now(), true, false);
             shell.set_full_screen(true, cx);
         });
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        assert_eq!(
-            bars(&host),
-            1,
-            "the bar waited for a full screen the shell had"
+        frame(cx);
+        assert!(
+            in_field(&shell, cx, &host),
+            "the field waited for a full screen the shell had"
         );
         assert!(
             !host.take().iter().any(|call| call == "enter full screen"),
@@ -380,13 +398,14 @@ mod tests {
     }
 
     /// While the command bar is open over the empty card, the card draws nothing, as its one offer
-    /// is the bar; Esc brings it back, fading in as when the card first showed (#669). The bar is
-    /// the sidebar's: ⌘T and ⌘L give the card's field the keyboard instead (#4140).
+    /// is the bar; Esc brings it back, fading in as when the card first showed (#669). Only a card
+    /// with no field to rest on has the bar over it, as the first run's welcome (#4140, #4542).
     #[gpui::test]
     fn the_empty_card_draws_nothing_under_the_bar(cx: &mut TestAppContext) {
         use crate::shell::{Command, empty::FADE};
         use std::time::Duration;
         let (shell, cx, _) = window(cx);
+        shell.update(cx, |shell, cx| shell.set_welcome(cx));
         // The fade's clock is the executor's, which only the test moves on.
         let later = |cx: &mut VisualTestContext| cx.executor().now() + Duration::from_secs(1);
         cx.update(|window, _| window.refresh());

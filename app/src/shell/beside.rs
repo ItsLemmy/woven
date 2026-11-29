@@ -317,8 +317,8 @@ mod tests {
     }
 
     /// ⌃1, from the second Space: a click mid-slide where the first Space's URL field rests, at
-    /// its end, with the second Space's field drawn there on its way out, opens the command bar
-    /// on the shown Space's URL, as it does once the slide has settled (#486).
+    /// its end, with the second Space's field drawn there on its way out, is the shown Space's, as
+    /// it is once the slide has settled (#486): with no page, it goes to that Space's field (#4542).
     #[gpui::test]
     fn a_click_while_spaces_slide_opens_the_url_field_at_rest(cx: &mut TestAppContext) {
         let (shell, host, cx) = sliding_back(cx);
@@ -332,10 +332,10 @@ mod tests {
         slide_until(&shell, cx, at, AtRest::Field, None);
         host.command_bars.borrow_mut().clear();
         click_mid_slide(&shell, cx, at);
-        assert_eq!(
-            host.command_bars.borrow().len(),
-            1,
-            "the click mid-slide opened no bar"
+        assert!(
+            cx.update(|window, cx| shell.read(cx).field_asked(window, cx)),
+            "the click mid-slide wasn't the shown Space's field's"
         );
+        assert!(host.command_bars.borrow().is_empty());
     }
 }

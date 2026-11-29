@@ -175,6 +175,7 @@ mod walled {
             tmp: None,
             place: None,
             listener: None,
+            project: None,
         }
     }
 

@@ -911,15 +911,13 @@ click_in_sight() {
   in_sight "$1" "${3:-}" || fail "Settings didn't draw $1"
   send "${2:-clickkey}" $at
 }
-# ⌘N's and ⇧⌘N's window opens with ⌘T's command bar once it's on screen, as Arc's (window.sh
-# checks it). Escape closes it, leaving the window with no page that the steps after expect. With
-# a path, the windows are captured there while it's open.
+# ⌘N's and ⇧⌘N's window opens with the caret in the bar its empty page rests on, once it's on
+# screen (#4542; window.sh checks it), and with no page, as the steps after expect. With a path,
+# the windows are captured there once it has the caret.
 new_window_bar() {
-  expect '^browser: command new-tab via new window$' "the new window didn't open the command bar"
-  expect '^browser: command bar shown$' "the new window's command bar didn't show"
+  expect '^browser: command new-tab via new window$' "the new window didn't ask for ⌘T's bar"
+  expect '^browser: resting field has the keyboard$' "the new window's resting bar didn't take the caret"
   [ -z "${1:-}" ] || ../tools/window-screenshot.sh "$pid" "$1" all || fail "no window to capture"
-  send key escape
-  expect '^browser: command bar hidden$' "escape didn't close the new window's command bar"
 }
 # ⌘$1 in a window whose Space shows no page gives the bar it rests on the keyboard, where ⌘T's bar
 # opened over the card before (#4140). $2 names the window in the fail line.
