@@ -40,12 +40,16 @@ enum class Ask {
   // Picture in Picture: a video's or a document's window floating on the user's screen, and the
   // video at the app's media card.
   kPictureInPicture,
+  // Media playing of the page's own accord, heard or muted, and not from a click on the page just
+  // before, as one on a play control is (#4530): it would wake the browser, and may land in the
+  // site's history of what the user watched.
+  kAutoplay,
 };
 
 // Whether the browser refuses |ask| from a page in |tab|. Nothing in a tab of the user's. In an
-// agent's Space the picker, a device and Picture in Picture always, and a paste, a copy and a link
-// preview unless the user holds the tab, so their own paste, copy and click work at a step they do
-// themselves.
+// agent's Space the picker, a device and Picture in Picture always, and a paste, a copy, a link
+// preview and autoplay unless the user holds the tab, so their own paste, copy, click and page work
+// at a step they do themselves.
 bool Refuses(Ask ask, const Tab& tab);
 
 // Whether the page's menu has its row that opens a link in a preview, for a link that could open
