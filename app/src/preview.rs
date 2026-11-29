@@ -2389,6 +2389,37 @@ fn preview_tone() -> Option<Tone> {
     }
 }
 
+/// The agent of the task at `at` in `TASKS`, as the core names a task's.
+fn agent_of(at: usize) -> SharedString {
+    format!("task-{}", FIRST_TASK + at as u64).into()
+}
+
+/// PREVIEW_TASK_THINKING=run (with PREVIEW_TASKS=open) moves the working task's first turn on a
+/// stage at a time after its gap, as the Agents send its conversation again at each step (#4527).
+fn preview_thinking_run(shell: WeakEntity<Shell>, agent: SharedString, cx: &mut App) {
+    if !thinking_runs() {
+        return;
+    }
+    // A capture lines its frames up with these.
+    eprintln!("preview: thinking run stage 0");
+    cx.spawn(async move |cx| {
+        for (stage, gap) in (1..).zip(THINKING_GAPS) {
+            cx.background_executor()
+                .timer(Duration::from_millis(gap))
+                .await;
+            THINKING_STAGE.store(stage, std::sync::atomic::Ordering::Relaxed);
+            let shown = shell.update(cx, |shell, cx| {
+                shell.set_conversation(Some(task_conversation(agent.clone())), cx)
+            });
+            if shown.is_err() {
+                return;
+            }
+            eprintln!("preview: thinking run stage {stage}");
+        }
+    })
+    .detach();
+}
+
 /// PREVIEW_TASK_RING=<stop> (with PREVIEW_TASKS=open) watches the working task's page, and
 /// rings the stop named, as Tab from the window does: none, header, back, page or stop (#3220). PREVIEW_TASK's bench stands on its page the same way, with no ring.
 fn preview_task_ring(shell: WeakEntity<Shell>, cx: &mut App) {
@@ -3276,7 +3307,8 @@ fn main() {
                                 shown
                                     .update(cx, |shell, cx| shell.show_task(agent.into(), cx))
                                     .ok();
-                                preview_task_ring(shown, cx);
+                                preview_task_ring(shown.clone(), cx);
+                                preview_thinking_run(shown, agent_of(at), cx);
                             });
                         }
                     }
