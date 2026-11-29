@@ -683,7 +683,7 @@ send choose "$(cased 'Delete from Archive')"
 expect '^browser: remove archived [0-9][0-9]*$' "Delete from Archive didn't run"
 expect "^browser: archive $((archived - 1)) tabs\$" "Delete from Archive didn't take the tab out"
 none_since '^browser: library hidden$' || fail "Delete from Archive closed the Library"
-# A right-click on the Archived Tabs section offers Clear Archive, as Arc's does, which asks as
+# A right-click on the Archived Tabs section offers Clear Archive, as Arc's does, and Clear History… (#4084); Clear Archive asks as
 # the menu's does, and ⌘Z brings the tabs back. Its button is clicked at its middle, where the
 # column's line says it drew it, so a section added to the column doesn't move the click.
 read -r bx by bw bh << EOF
@@ -692,8 +692,8 @@ EOF
 [ -n "$bh" ] || fail "the Library's column said nothing of where it drew the Archived Tabs button"
 archive_section="$((bx + bw / 2)) $((by + bh / 2))"
 post rightclick $archive_section
-expect "^browser: menu shown $(cased 'Clear Archive')\$" \
-  "a right-click on the Archived Tabs section didn't offer Clear Archive"
+expect "^browser: menu shown $(cased 'Clear Archive, Clear History…')\$" \
+  "a right-click on the Archived Tabs section didn't offer Clear Archive and Clear History…"
 ../tools/window-screenshot.sh "$pid" "$out/archive-section-menu.png" || fail "no window to capture"
 send choose "$(cased 'Clear Archive')"
 expect '^browser: command clear-archive via library$' "Clear Archive from the section didn't run"
@@ -709,7 +709,7 @@ expect '^browser: archive 0 tabs$' "Clear Archive didn't empty the archive"
 ../tools/window-screenshot.sh "$pid" "$out/library-empty.png" || fail "no window to capture"
 # With nothing in the archive, the section's Clear Archive has nothing to do.
 post rightclick $archive_section
-expect "^browser: menu shown $(cased 'Clear Archive (disabled)')\$" \
+expect "^browser: menu shown $(cased 'Clear Archive (disabled), Clear History…')\$" \
   "the section's Clear Archive wasn't dimmed with the archive empty"
 send dismiss
 send click 24 $((height - 24))
