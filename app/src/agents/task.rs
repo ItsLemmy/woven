@@ -5200,17 +5200,27 @@ impl Agents {
                 let Some(task) = self.task_mut(agent) else {
                     return;
                 };
-                // The answer written just before finish is its result, which shows once.
-                if (task.messages.last())
-                    .is_some_and(|last| last.who == Who::Agent && last.text.trim() == result)
-                {
-                    task.messages.pop();
-                    let messages = task.messages.len();
-                    for step in &mut task.trace {
-                        step.after = step.after.min(messages);
+                // What it wrote after its last call is the answer, which finish's result only sums
+                // up (#4525): the reply is the answer, the result under it unless it says the
+                // same, so the summary never stands in for it.
+                let answer = replied(&task.messages, &task.trace);
+                let result = page::clip(result, 2000);
+                let result: SharedString = match answer {
+                    Some(at) => {
+                        let said: Vec<Message> = task.messages.drain(at..).collect();
+                        let answer = (said.iter().map(|message| message.text.trim()))
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
+                        for step in &mut task.trace {
+                            step.after = step.after.min(at);
+                        }
+                        match answer.contains(result.trim()) {
+                            true => answer.into(),
+                            false => format!("{answer}\n\n{}", result.trim()).into(),
+                        }
                     }
-                }
-                let result: SharedString = page::clip(result, 2000).into();
+                    None => result.into(),
+                };
                 task.messages
                     .push(Message::new(Who::Result, result.clone()));
                 task.state = State::Done {
@@ -5229,6 +5239,22 @@ impl Agents {
         }
         cx.notify();
     }
+}
+
+/// Where the answer the agent wrote before finishing starts among `messages`: what it said after
+/// the user last wrote and after its last call, in as many messages as it came in. A thought
+/// between isn't a call, so what it said before one is still the answer.
+fn replied(messages: &[Message], trace: &[Traced]) -> Option<usize> {
+    let called = (trace.iter().filter(|step| step.did.tool != "thought"))
+        .map(|step| step.after)
+        .max()
+        .unwrap_or(0);
+    let spoke = (messages
+        .iter()
+        .rposition(|message| message.who != Who::Agent))
+    .map_or(0, |at| at + 1);
+    let at = called.max(spoke);
+    (at < messages.len()).then_some(at)
 }
 
 /// An ask's line on the card: the question alone. An agent that put what the user needs to know
