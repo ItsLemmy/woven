@@ -329,7 +329,7 @@ impl Panel {
     fn calls(&mut self) -> Vec<String> {
         self.cx
             .executor()
-            .advance_clock(Duration::from_secs_f32(CLOSE));
+            .advance_clock(Duration::from_secs_f32(SMALL));
         self.cx.run_until_parked();
         self.host.calls.take()
     }
@@ -1668,4 +1668,28 @@ fn voiceover_reads_the_panel(cx: &mut TestAppContext) {
         .simulate_a11y_action(notes, Action::ShowContextMenu);
     panel.cx.run_until_parked();
     assert!(!menu(&mut panel).is_empty(), "the extension's menu");
+}
+
+/// The Site Controls are a small surface (motion.rs): they open and close in 110 ms on ease-out
+/// cubic, both ways, closing from however far they had opened (#4413).
+#[test]
+fn they_open_and_close_on_ease_out_cubic_over_110_ms() {
+    use crate::motion::tests::ease_out_cubic;
+    for step in 0..=12 {
+        let t = step as f32 * 0.01;
+        let (opening, closing) = (opened(t), closed(1., t));
+        let way = ease_out_cubic(t / 0.11);
+        assert!(
+            (opening - way).abs() < 0.01,
+            "{t} s in, opened {opening}, not {way}"
+        );
+        assert!(
+            (closing - (1. - way)).abs() < 0.01,
+            "{t} s in, still open {closing}, not {}",
+            1. - way
+        );
+    }
+    // Closed halfway open, they go from there.
+    assert!((closed(0.5, 0.) - 0.5).abs() < 1e-6);
+    assert!((closed(0.5, 0.055) - 0.5 * (1. - ease_out_cubic(0.5))).abs() < 0.005);
 }

@@ -315,7 +315,7 @@ fn a_reply_takes_an_ended_task_up_at_the_level_it_ended_at(cx: &mut TestAppConte
     // The reply follows the first run's work and answer, with no line over it.
     let talk = run.talk(&agent, cx);
     let at = (talk.lines.iter())
-        .position(|line| matches!(line, Line::You(said) if said.as_ref() == reply))
+        .position(|line| matches!(line, Line::You(said, _) if said.as_ref() == reply))
         .expect("the reply");
     let answer = (talk.lines[..at].iter())
         .any(|line| matches!(line, Line::Said(said) if said.contains("9:05")));
@@ -650,7 +650,8 @@ fn a_conversation_its_assistant_no_longer_has_says_so(cx: &mut TestAppContext) {
     assert_eq!(run.state(&agent, cx), done);
     let talk = run.talk(&agent, cx);
     assert!(
-        !(talk.lines.iter()).any(|line| matches!(line, Line::You(said) if said.contains("Sunday")))
+        !(talk.lines.iter())
+            .any(|line| matches!(line, Line::You(said, _) if said.contains("Sunday")))
     );
     assert_eq!(run.ilo_lines(&agent, cx), []);
     (run.agents).update(cx, |agents, cx| {
@@ -835,7 +836,7 @@ fn the_id_is_in_nothing_an_agent_or_a_client_is_told(cx: &mut TestAppContext) {
             }
         }
     }
-    assert!(!names(tools::TASK_INSTRUCTIONS));
+    assert!(!names(&tools::TASK_INSTRUCTIONS));
 
     // Ended, replied to and ended again: what the user sees, the log and the record have none.
     run.finish(&agent, cx);

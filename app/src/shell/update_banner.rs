@@ -14,7 +14,7 @@ use std::time::Instant;
 use gpui::{Context, MouseButton, SharedString, div, prelude::*, px, svg};
 
 use super::{HOVERED, PRESSED, Shell, access::Accessible, permission::card_listener, plate};
-use crate::dialog::{MOVE, ease_in_out};
+use crate::motion::{LARGE, large};
 use crate::tokens::settings::{CONTROL_HEIGHT, CONTROL_RADIUS};
 use crate::tokens::shell::{
     FAVICON_DRAWN, FAVICON_SIZE, FAVICON_X, PLATE_INSET, PLATE_RADIUS, SECONDARY, TITLE_GAP,
@@ -87,10 +87,7 @@ impl Shell {
     pub(super) fn update_banner_height(&self) -> f32 {
         let rest = self.update_banner_rest();
         match self.update_motion {
-            Some((from, start)) => {
-                let t = (start.elapsed().as_secs_f32() / MOVE).min(1.);
-                from + (rest - from) * ease_in_out(t)
-            }
+            Some((from, start)) => from + (rest - from) * large(start.elapsed().as_secs_f32()),
             None => rest,
         }
     }
@@ -114,7 +111,7 @@ impl Shell {
         let Some((_, start)) = self.update_motion else {
             return;
         };
-        if start.elapsed().as_secs_f32() < MOVE {
+        if start.elapsed().as_secs_f32() < LARGE {
             window.request_animation_frame();
         } else {
             self.update_motion = None;

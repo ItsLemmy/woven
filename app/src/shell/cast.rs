@@ -22,8 +22,8 @@ use crate::tokens::shell::cast::{
 };
 
 /// One turn of a ring that shows something at work, a card looking for devices or the broom
-/// sorting (ours: a turn a second reads as busy without hurrying).
-pub(super) const TURN: Duration = Duration::from_secs(1);
+/// sorting: a loop (motion.rs).
+pub(super) const TURN: Duration = crate::motion::LOOP_PERIOD;
 
 /// A tab's Cast dialog, as the core reports it.
 #[derive(Clone, PartialEq, Debug)]

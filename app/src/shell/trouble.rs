@@ -170,6 +170,8 @@ impl Shell {
                             cx.listener(move |shell, _, _, cx| {
                                 // Not the window's background, whose drag moves the window.
                                 cx.stop_propagation();
+                                // The core hears no press here, as the page has no renderer.
+                                shell.page_pressed(tab, cx);
                                 // A task's page stays watched: selecting it would leave the area.
                                 if shell.task_area.is_none() && shell.selected != tab {
                                     shell.select(tab, cx);

@@ -1,4 +1,4 @@
-//! The UI's reads of the clipboard's text: its fields' paste, Paste and Go and a pasted URL as a
+//! The UI's reads of the clipboard's text, and a composer's of its images too: its fields' paste, Paste and Go and a pasted URL as a
 //! tab. GPUI reads it, except where the browser gives a reader of its own: under Wayland, where the
 //! UI shares Chromium's connection to the compositor, it reads through Chromium's clipboard
 //! (bc_clipboard_read_text). There GPUI can't read a selection Chromium holds, as Chromium would
@@ -11,7 +11,7 @@
 
 use std::cell::Cell;
 
-use gpui::App;
+use gpui::{App, ClipboardItem};
 
 /// What a read hands on: the clipboard's text, or None if it holds none.
 pub type Done = Box<dyn FnOnce(Option<String>, &mut App)>;
@@ -35,6 +35,21 @@ pub fn read_text(cx: &mut App, done: impl FnOnce(Option<String>, &mut App) + 'st
         None => {
             let text = cx.read_from_clipboard().and_then(|item| item.text());
             cx.defer(move |cx| done(text, cx));
+        }
+    }
+}
+
+/// Hands what the clipboard holds, or None if nothing, to `done`, never during the call, for a
+/// composer's paste, which takes images too. The browser's reader reads text alone, so there a
+/// paste holds no image (#2463).
+pub fn read(cx: &mut App, done: impl FnOnce(Option<ClipboardItem>, &mut App) + 'static) {
+    match READER.get() {
+        Some(read) => read(Box::new(move |text, cx| {
+            done(text.map(ClipboardItem::new_string), cx)
+        })),
+        None => {
+            let item = cx.read_from_clipboard();
+            cx.defer(move |cx| done(item, cx));
         }
     }
 }
