@@ -207,6 +207,62 @@ TEST(AgentSpaceRuleTest, APickReadsThePagesHostItsSiteAndTheSitesWwwHostOnce) {
   EXPECT_TRUE(PickHosts("", "").empty());
 }
 
+TEST(AgentSpaceRuleTest, AnAgentWithNoSpaceInAProfileGetsOneInTheSessionAsked) {
+  EXPECT_EQ(MakingIn(Session::kNone, Session::kProfiles), Making::kMakes);
+  EXPECT_EQ(MakingIn(Session::kNone, Session::kPrivate), Making::kMakes);
+}
+
+TEST(AgentSpaceRuleTest, AnAgentGetsTheSpaceItHasInTheSessionAsked) {
+  EXPECT_EQ(MakingIn(Session::kProfiles, Session::kProfiles), Making::kGivesItsOwn);
+  EXPECT_EQ(MakingIn(Session::kPrivate, Session::kPrivate), Making::kGivesItsOwn);
+}
+
+// A private window's thread never works in the profile's history and cookies, and no call for the
+// profile's own Space hands out one whose pages are private (#4465).
+TEST(AgentSpaceRuleTest, NoCallGivesAnAgentsSpaceOfTheProfilesOtherSession) {
+  EXPECT_EQ(MakingIn(Session::kProfiles, Session::kPrivate), Making::kRefuses);
+  EXPECT_EQ(MakingIn(Session::kPrivate, Session::kProfiles), Making::kRefuses);
+}
+
+TEST(AgentSpaceRuleTest, AnAgentsSpaceOfTheProfileIsHeldByAWindowOfTheUsersSpaces) {
+  // The first window of the user's Spaces, as none shows the agent's.
+  EXPECT_EQ(HostIn({{.private_window = true, .own = true, .of_the_profile = true},
+                    {.of_the_profile = true},
+                    {}},
+                   Session::kProfiles),
+            1);
+  // The last that shows the agent's Space.
+  EXPECT_EQ(
+      HostIn({{}, {.shows_the_space = true}, {}, {.shows_the_space = true}}, Session::kProfiles),
+      3);
+  // Never a Little ilo window or a private one.
+  EXPECT_EQ(HostIn({{.own = true}, {.private_window = true, .own = true}}, Session::kProfiles), -1);
+}
+
+TEST(AgentSpaceRuleTest, AnAgentsPrivateSpaceIsHeldByAPrivateWindowOfItsProfile) {
+  EXPECT_EQ(HostIn({{.of_the_profile = true, .shows_the_space = true},
+                    {.own = true, .of_the_profile = true},
+                    {.private_window = true, .own = true},
+                    {.private_window = true, .own = true, .closing = true, .of_the_profile = true},
+                    {.private_window = true, .own = true, .of_the_profile = true},
+                    {.private_window = true, .own = true, .of_the_profile = true}},
+                   Session::kPrivate),
+            4);
+}
+
+// With no private window of its profile open, its session has ended, and nothing holds its pages.
+TEST(AgentSpaceRuleTest, AnAgentsPrivateSpaceIsHeldByNoOtherWindow) {
+  EXPECT_EQ(HostIn({{.of_the_profile = true, .shows_the_space = true},
+                    {.own = true, .of_the_profile = true},
+                    {.private_window = true, .own = true},
+                    {.private_window = true, .own = true, .closing = true, .of_the_profile = true}},
+                   Session::kPrivate),
+            -1);
+  EXPECT_EQ(HostIn({}, Session::kPrivate), -1);
+  EXPECT_EQ(HostIn({{.private_window = true, .own = true, .of_the_profile = true}}, Session::kNone),
+            -1);
+}
+
 TEST(AgentSpaceRuleTest, AProfilesAnswerComesOnceWithTheVisitItRead) {
   std::vector<int64_t> heard;
   {

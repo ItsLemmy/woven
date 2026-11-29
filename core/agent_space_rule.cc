@@ -60,6 +60,28 @@ int AgentSpaceIn(const std::vector<AgentSpace>& spaces,
   return found;
 }
 
+Making MakingIn(Session has, Session asked) {
+  if (has == Session::kNone) {
+    return Making::kMakes;
+  }
+  return has == asked ? Making::kGivesItsOwn : Making::kRefuses;
+}
+
+int HostIn(const std::vector<HostWindow>& windows, Session session) {
+  int found = -1;
+  for (size_t at = 0; at < windows.size(); ++at) {
+    const HostWindow& each = windows[at];
+    if (session == Session::kPrivate) {
+      if (each.private_window && !each.closing && each.of_the_profile) {
+        return static_cast<int>(at);
+      }
+    } else if (session == Session::kProfiles && !each.own && (found < 0 || each.shows_the_space)) {
+      found = static_cast<int>(at);
+    }
+  }
+  return found;
+}
+
 bool OpensIn(std::string_view profile, std::string_view given) {
   return !profile.empty() && profile == given;
 }
