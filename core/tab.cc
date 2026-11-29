@@ -63,6 +63,7 @@
 #include "chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.h"
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "components/error_page/content/browser/net_error_auto_reloader.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/favicon/core/favicon_service.h"
@@ -2286,10 +2287,60 @@ void Tab::Media(int action) {
   }
 }
 
-void Tab::MediaStartedPlaying(const MediaPlayerInfo&, const content::MediaPlayerId&) {
+namespace {
+
+// Pauses the media elements of |frame|'s document, in the browser's own world, where the page's
+// script can't stop it. Media of no element, as new Audio() makes, the session pauses if it's
+// heard, and nothing need if it's muted.
+void PauseMediaIn(content::RenderFrameHost* frame) {
+  if (!frame || !frame->IsRenderFrameLive()) {
+    return;
+  }
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      u"for (const media of document.querySelectorAll('video, audio')) media.pause();",
+      content::RenderFrameHost::JavaScriptResultCallback(), ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+}  // namespace
+
+void Tab::MediaStartedPlaying(const MediaPlayerInfo&, const content::MediaPlayerId& id) {
   if (!media_observer_.is_bound()) {
     content::MediaSession::Get(web_contents())
         ->AddObserver(media_observer_.BindNewPipeAndPassRemote());
+  }
+  playing_.insert(id);
+  // A page in an agent's Space plays only what a click on it just before started, as one on a
+  // play control does, the agent's or the user's: what plays of its own accord pauses as it
+  // starts (#4530). The click's activation lasts a few seconds, as Chrome's popups go by.
+  content::RenderFrameHost* frame = content::RenderFrameHost::FromID(id.frame_routing_id);
+  if (frame && !frame->HasTransientUserActivation() &&
+      RefusesInAgentSpace(agent_space_rule::Ask::kAutoplay, web_contents())) {
+    LOG(ERROR) << "browser: tab " << id_ << " autoplay paused";
+    PauseMediaIn(frame);
+  }
+}
+
+void Tab::MediaStoppedPlaying(const MediaPlayerInfo&,
+                              const content::MediaPlayerId& id,
+                              MediaStoppedReason) {
+  playing_.erase(id);
+}
+
+void Tab::PauseMedia() {
+  if (playing_.empty()) {
+    return;
+  }
+  LOG(ERROR) << "browser: tab " << id_ << " media paused";
+  std::set<content::GlobalRenderFrameHostId> frames;
+  for (const content::MediaPlayerId& player : playing_) {
+    frames.insert(player.frame_routing_id);
+  }
+  for (const content::GlobalRenderFrameHostId& frame : frames) {
+    PauseMediaIn(content::RenderFrameHost::FromID(frame));
+  }
+  if (content::MediaSession* session =
+          web_contents() ? content::MediaSession::GetIfExists(web_contents()) : nullptr) {
+    session->Suspend(media_session::mojom::MediaSession::SuspendType::kUI);
   }
 }
 

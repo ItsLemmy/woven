@@ -13,6 +13,7 @@ bool Refuses(Ask ask, const Tab& tab) {
     case Ask::kPaste:
     case Ask::kCopy:
     case Ask::kLinkPreview:
+    case Ask::kAutoplay:
       return !tab.held;
     case Ask::kFilePicker:
     case Ask::kDevice:

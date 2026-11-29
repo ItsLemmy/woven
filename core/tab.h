@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,7 @@
 #include "components/favicon/core/favicon_driver.h"
 #include "components/favicon/core/favicon_driver_observer.h"
 #include "components/infobars/core/infobar_manager.h"
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/session_storage_namespace_handle.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -238,6 +240,9 @@ class Tab : public content::WebContentsObserver,
   void ShareInstead();
   // Plays, pauses or skips the page's media, as bc_tab_media.
   void Media(int action);
+  // Pauses each video and sound playing in the page and its frames, heard or muted, as the page's
+  // own pause control does, for bc_agent_pause_media. Nothing if none plays.
+  void PauseMedia();
   bool muted() const;
 
   // Whether the page may close the tab with window.close(), as bc_tab_set_page_may_close.
@@ -385,6 +390,9 @@ class Tab : public content::WebContentsObserver,
   void OnWebContentsLostFocus(content::RenderWidgetHost* render_widget_host) override;
   void OnFocusChangedInPage(const content::FocusedNodeDetails& details) override;
   void MediaStartedPlaying(const MediaPlayerInfo& info, const content::MediaPlayerId& id) override;
+  void MediaStoppedPlaying(const MediaPlayerInfo& info,
+                           const content::MediaPlayerId& id,
+                           MediaStoppedReason reason) override;
   void BeforeUnloadFired(bool proceed) override;
   void WebContentsDestroyed() override;
 
@@ -555,6 +563,9 @@ class Tab : public content::WebContentsObserver,
       infobar_observation_{this};
   // Bound once the page first plays media, as only then has it a session to hear from.
   mojo::Receiver<media_session::mojom::MediaSessionObserver> media_observer_{this};
+  // The players playing, heard or muted, which PauseMedia pauses: a muted tab, as a thread's are,
+  // has no media session to pause them by.
+  std::set<content::MediaPlayerId> playing_;
   std::unique_ptr<content::NavigationController::LoadURLParams> waiting_;
   bool crashed_ = false;
   // While the page is hung: Chrome's Wait, and the id of the renderer that hung, which Reload ends.

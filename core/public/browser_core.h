@@ -2125,6 +2125,15 @@ BC_EXPORT void bc_set_agent_tabs_close_after(double seconds);
 // run is under way nothing counts. The app names each of its threads at launch, with false for
 // one not running, whose count starts then.
 BC_EXPORT void bc_agent_set_working(const char* agent, bool working);
+// The app's ⌘T thread with the id |agent| finished, was stopped or handed back to the user: each
+// video and sound playing in the tabs of its Spaces pauses, heard or muted, as the page's own pause
+// control does, and the tabs stay as they are (#4530). Never one the user handed it or holds,
+// which plays on as theirs, nor one of the user's; a tab with nothing playing gets nothing. A
+// thread's tabs are muted, so they have no media session bc_tab_media could pause. Nor does a
+// page in an agent's Space play of its own accord: media that starts without a click on the page
+// just before, the agent's or the user's, as one on a play control is, pauses as it starts,
+// unless the user holds the tab. The app's own: agents get none.
+BC_EXPORT void bc_agent_pause_media(const char* agent);
 
 // Opens a tab loading the http(s) |url| at the top of the Today tabs of the Space in |profile| of
 // the agent with the id |agent|, or with 0 of its Space made last, without showing it: no window
