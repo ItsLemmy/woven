@@ -97,7 +97,9 @@ use crate::tokens::shell::library::TITLE_SIZE;
 use crate::tokens::shell::library::TITLE_TOP;
 use crate::tokens::shell::library::TITLE_X;
 
+use super::noted::noted;
 use crate::elevation::Level;
+use crate::tokens::shell::FAVICON_DRAWN;
 use crate::tokens::shell::library::CARD_BRUSH;
 use crate::tokens::shell::library::CARD_BRUSH_COLOR;
 use crate::tokens::shell::library::CARD_BRUSH_GLYPH;
@@ -123,7 +125,7 @@ use crate::tokens::shell::library::PLUS_SIZE;
 use crate::tokens::shell::library::SPACES_INSET;
 use crate::tokens::shell::library::SPACES_LEFT;
 use crate::tokens::shell::library::SPACES_PAGE;
-use crate::tokens::shell::library::{CARD_GAP, CARD_LIFT_SCALE};
+use crate::tokens::shell::library::{CARD_GAP, CARD_LIFT_SCALE, HISTORY_GAP, HISTORY_PAD};
 use crate::tokens::shell::library::{CARD_MORE_X, CARD_MORE_Y};
 use crate::tokens::shell::{FOOT_GLYPH, FOOT_ROW, LIBRARY_BUTTON};
 use crate::tokens::shell::{
@@ -2784,7 +2786,7 @@ impl Shell {
             Item::Download(download) => return self.download_item(download, cx),
             Item::Media(row) => return self.media_row(row, window, cx),
         };
-        let row = Item::Tab(tab);
+        let (row, index) = (Item::Tab(tab), tab);
         let Some(tab) = self.archive.get(tab) else {
             return div().into_any_element();
         };
@@ -2799,10 +2801,12 @@ impl Shell {
             self.page_favicons.insert(url.clone(), None);
             self.browser.page_favicon(&url, cx);
         }
-        let icon = favicon(
-            &self.palette,
-            self.page_favicons.get(&url).cloned().flatten(),
-        );
+        let icon = div()
+            .children(noted(move || format!("favicon archived-tab {index}")))
+            .child(favicon(
+                &self.palette,
+                self.page_favicons.get(&url).cloned().flatten(),
+            ));
         // When it closed, and in Little ilo while others' are listed; under the pointer, Reopen
         // in its place, as drawn, which restores it as Open as Tab does.
         let named = self.library.as_ref().is_some_and(|library| library.named);
@@ -2888,7 +2892,15 @@ impl Shell {
             task.title.clone()
         };
         let about = SharedString::from(self.archived_task_about(task));
-        let mark = self.status_mark(task.dot);
+        // Its knot at rest, as a thread in the Archive isn't at work, in its title's ink.
+        let number = task_number(&agent);
+        let mark = (div())
+            .child(super::knot::listed(
+                &self.palette,
+                self.palette.text(UNSELECTED_TITLE),
+                None,
+            ))
+            .children(noted(move || format!("knot archived-task {number}")));
         let menu_agent = agent.clone();
         div()
             .h(px(ARCHIVED_PITCH))
@@ -2918,11 +2930,11 @@ impl Shell {
                             shell.archived_task_menu(menu_agent.clone(), event.position, cx)
                         }),
                     )
-                    // Centred where a favicon is.
+                    // Where a closed tab's favicon is in the rows beside it, its title on theirs.
                     .child(
                         div()
                             .absolute()
-                            .left(px(ARCHIVED_FAVICON_X + (FAVICON_SIZE - TASK_GLYPH) / 2.))
+                            .left(px(HISTORY_PAD))
                             .top_0()
                             .bottom_0()
                             .flex()
@@ -2935,14 +2947,17 @@ impl Shell {
                             .flex()
                             .flex_col()
                             .justify_center()
-                            .pl(px(ARCHIVED_TEXT_X))
+                            .pl(px(HISTORY_PAD + FAVICON_DRAWN + HISTORY_GAP))
                             .pr(px(12.))
-                            .child(text_line(
-                                title,
-                                text::BODY,
-                                17.,
-                                self.palette.text(UNSELECTED_TITLE),
-                            ))
+                            .child(
+                                text_line(
+                                    title,
+                                    text::BODY,
+                                    17.,
+                                    self.palette.text(UNSELECTED_TITLE),
+                                )
+                                .children(noted(move || format!("title archived-task {number}"))),
+                            )
                             .child(text_line(
                                 about,
                                 text::SMALL,
@@ -3032,18 +3047,46 @@ impl Shell {
         };
         let id = past.id.clone();
         let opened = id.clone();
+        let noted_id = id.clone();
         let drawn = (self.library.as_ref()).map(|library| {
             crate::settings_rows::drawn(format!("library past {id}"), library.drawn.clone())
         });
         let group: SharedString = format!("past-{index}").into();
         // How its last turn ended and when, as its card and Settings say it (W4), and no more.
         let about = SharedString::from(past.ended(&crate::agents::time_or_day(past.ended)));
-        // Its mark says the same: a tick for one done, the ring of one that ended otherwise.
+        // A thread of the user's own has the knot in a favicon's place, still, as it's over, and
+        // its line says how it ended. A session's mark says that too: a tick for one done, the
+        // ring of one that ended otherwise.
         let dot = match past.end {
             Some(crate::agents::kept::End::Done) | None => crate::agents::task::Dot::Done,
             Some(_) => crate::agents::task::Dot::Ended,
         };
-        let mark = self.status_mark(dot);
+        let ink = self.palette.text(UNSELECTED_TITLE);
+        let (mark, mark_x) = match past.thread() {
+            true => (
+                div()
+                    .size(px(FAVICON_SIZE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .relative()
+                            .child(super::knot::listed(&self.palette, ink, None))
+                            .children(noted(|| format!("knot past {id}"))),
+                    )
+                    .into_any_element(),
+                ARCHIVED_FAVICON_X,
+            ),
+            false => (
+                div()
+                    .relative()
+                    .child(self.status_mark(dot))
+                    .children(noted(|| format!("mark past {id}")))
+                    .into_any_element(),
+                ARCHIVED_FAVICON_X + (FAVICON_SIZE - TASK_GLYPH) / 2.,
+            ),
+        };
         let close = div()
             .id(("past-delete", index))
             .absolute()
@@ -3085,7 +3128,7 @@ impl Shell {
                     .child(
                         div()
                             .absolute()
-                            .left(px(ARCHIVED_FAVICON_X + (FAVICON_SIZE - TASK_GLYPH) / 2.))
+                            .left(px(mark_x))
                             .top_0()
                             .bottom_0()
                             .flex()
@@ -3100,18 +3143,14 @@ impl Shell {
                             .justify_center()
                             .pl(px(ARCHIVED_TEXT_X))
                             .pr(px(30.))
-                            .child(text_line(
-                                past.title.clone().into(),
-                                text::BODY,
-                                17.,
-                                self.palette.text(UNSELECTED_TITLE),
-                            ))
-                            .child(text_line(
-                                about,
-                                text::SMALL,
-                                15.,
-                                self.palette.gray(SECONDARY),
-                            )),
+                            .child(
+                                text_line(past.title.clone().into(), text::BODY, 17., ink)
+                                    .children(noted(|| format!("title past {noted_id}"))),
+                            )
+                            .child(
+                                text_line(about, text::SMALL, 15., self.palette.gray(SECONDARY))
+                                    .children(noted(|| format!("about past {noted_id}"))),
+                            ),
                     )
                     .child(close),
             )

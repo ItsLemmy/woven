@@ -565,3 +565,17 @@ fn a_found_rows_place_lies_inside_what_the_card_shows(cx: &mut TestAppContext) {
         "{found} at {y}, the card shows {top} to {bottom}"
     );
 }
+
+/// Settings' page lies on ilo's own page's plane where a browser window's page card lies beside its
+/// sidebar: from the column's edge, at the card's inset, in the own page's fill.
+#[gpui::test]
+fn the_page_is_on_the_plane_a_web_page_is(cx: &mut TestAppContext) {
+    let (_view, cx) = cx.add_window_view(|_, _| Section {
+        card: Card::default(),
+    });
+    let window = size(px(720.), px(480.));
+    cx.simulate_resize(window);
+    cx.run_until_parked();
+    let card = crate::shell::page_frame(window, 208., CARD_INSET, 0.);
+    assert_eq!(PLANE.get(), Some((card, rgba(OWN_PAGE))));
+}

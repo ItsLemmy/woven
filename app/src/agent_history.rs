@@ -85,6 +85,12 @@ pub struct Sorted {
 }
 
 impl Past {
+    /// Whether it was one of the user's own threads, asked from ⌘T, whose id is its task's,
+    /// task-N, and its start: an outside app's session's is session-N's.
+    pub fn thread(&self) -> bool {
+        self.id.starts_with("task-")
+    }
+
     /// A sort's entry, by `assistant`'s id, such as "claude", from `started` to `ended`.
     pub fn sort(assistant: &str, started: u64, ended: u64, sorted: Sorted) -> Past {
         Past {

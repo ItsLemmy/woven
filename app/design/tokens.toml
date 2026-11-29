@@ -455,6 +455,29 @@ window-margin = 40.0
 dark = 0.2
 light = 0.16
 
+# Where you are, the open tab's line, its split view's and the shown thread's card, is this pane
+# lifted out of the sidebar's glass (#4398), at the lifted level by [elevation]'s resting shadow
+# alone: a plate, never an outline (#4401), so it has no rim. On a dark window its fill is brighter
+# at its top than its foot, under a lit top edge; on a light window it's the white Settings'
+# selected section had. Under the pointer its fill is `hovered` stronger.
+[selected.pane]
+dark-top = 0xffffff2e
+dark-bottom = 0xffffff1c
+dark-edge = 0xffffff29
+light-fill = 0xffffffd9
+hovered = 0.04
+# A faint light in the icon's main colour behind it: full at the icon's middle, gone `glow-reach`
+# past it, at `glow-dark` on a dark window and `glow-light` on a light one.
+glow-reach = 42.0
+glow-dark = 0.33
+glow-light = 0.2
+# The main colour is the most common hue of the icon's opaque pixels past `glow-saturation` and
+# `glow-value`, in twelve buckets, if at least `glow-share` of them are in it; an icon of no
+# colour, or of colours scattered too thin, gives no light.
+glow-saturation = 0.35
+glow-value = 0.25
+glow-share = 0.1
+
 # A group, Settings' or the sidebar's thread cards, is a plate, the address field's, never an
 # outline (#4401); the only line is a hairline between its rows.
 [group]
@@ -1620,18 +1643,9 @@ foot-word-line = 14.0
 chromium-row = 28.0
 chromium-gap = 6.0
 chromium-glyph = 10.0
-# The page's plane: 8 from the window's top, right and bottom, at radius 10, with an inner line.
-panel-margin = 8.0
-panel-radius = 10.0
 # The page's title, 22 on 28 at the drawing's 600, semibold, in the heading face.
 title-size = 22.0
 title-line = 28.0
-own-page = 0x1d1d21a8
-light-own-page = 0xfafa_fba8
-# The drawing's #FFFFFF0F, 1 wide inside its edge; in light the ink at the drawn tiles' strength.
-page-line-width = 1.0
-page-line = 0xffffff0f
-light-page-line = 0x0000000d
 # The column's text, glyphs, field and buttons are the palette's neutrals and the sidebar's icon
 # ink. The page shown is on [selected.plate], the keyboard's.
 
@@ -1688,6 +1702,12 @@ card-inset = 8.0
 # The radius of the card's corners and the page's in it, the same in every window on every OS: the
 # drawing's, whatever corner the OS gives the window.
 card-radius = 10.0
+# The plane ilo's own pages lie on (a thread's conversation, the empty window's card, Settings' page)
+# where a page's card is: Paper's own page, darker and calmer than the sidebar's glass with a little
+# of the wallpaper through it, never near-black. Its fill and corners are its edge, with no line
+# (LOOK-3: plates, not outlines).
+own-page = 0x1d1d21a8
+light-own-page = 0xfafa_fba8
 # The strip along the window's sides the UI keeps over a page that reaches them: where the pointer
 # brings out the hidden sidebar and, on Linux, resizes the window. The core leaves a page's input
 # out of it at the same width (core/page_edge_strips.h, kPageEdgeStrip).
@@ -2027,15 +2047,18 @@ clear-hovered = 0.81
 sleeping-favicon = 0.5
 # A favorite's tile: a quiet plate with no shadow (#4091), the ink at 0.07 in both looks (#4276),
 # with the resting level's rim, and under the pointer the ladder's
-# hover over that (palette's `state-hovered`). The one shown is
-# themed by its icon (tile_theme.rs), and black with Dia's default selection ring, white 0.45,
-# where the icon gives no theme. A light window's is unthemed whatever its icon until
-# the light theme is built (ours).
+# hover over that (palette's `state-hovered`). The one shown is the open tab's pane,
+# [selected.pane], with no ring: lifted, never sunk, and never an outline (#4401).
 tile = 0.07
-tile-ring = 0.45
 keyed = 0.45
-tile-unthemed = 0x0000_00ff
-tile-unthemed-light = 0xffff_ffff
+# The shown one takes a soft tint of its icon's main colour (#4398, Proposed), the colour the open
+# tab's light is: `tile-tint` of it over the pane at most, less where over the window's darkest or
+# lightest backdrop that would leave the icon under `tile-tint-contrast` against it (WCAG 1.4.11's
+# 3:1 for graphics) or the tile darker than one not shown, and none under `tile-tint-least`, where
+# the tint would barely show and the plain pane stays.
+tile-tint = 0.32
+tile-tint-least = 0.06
+tile-tint-contrast = 3.0
 # A tab in Developer Mode (docs/ux-spec.md › Developer Mode; ours, as Arc's isn't recorded and its
 # yellow and black aren't ilo's). The one shown has a dashed outline, a work in progress, in the
 # ink, so it reads on every theme, over its row's fill, which stays the one every shown tab has (a
@@ -3690,24 +3713,6 @@ bubble-x = 12.0
 bubble-text = 13.0
 bubble-line = 18.0
 
-[shell.conversation.sign]
-# The sign above the composer (docs/ux-spec.md › Spaces › Threads): the product's mark at
-# the brand's small form, `size` across in the mark's ink, its right edge `right` in from the
-# composer's and its foot `above` over it, in the stage and in the panel beside a page alike. While
-# the thread works, a gap `working-gap` of the cord's length travels round it, a lap in `lap` at an
-# even pace; while it waits on the user, at the top of the upper right loop a gap opens to
-# `waiting-gap` over `open`, holds `hold`, closes over `open`, and the knot rests `rest` before the
-# next. In seconds. Neither working nor waiting: no sign.
-size = 22.0
-right = 4.0
-above = 6.0
-working-gap = 0.16
-lap = 1.5
-waiting-gap = 0.14
-open = 0.35
-hold = 0.14
-rest = 1.0
-
 [shell.conversation.motion]
 # Ours, in seconds on the task's ease ([shell.task.motion], whose roll, chips and crossfade it
 # shares): only what changes while the conversation shows moves. What the user sent goes from the
@@ -3736,29 +3741,10 @@ pick-fade = 0.12
 opaque = 0.975
 # The mean distance from the mean colour at which an icon is colourful.
 colourful = 0.055
-# Above this relative luminance a one-colour icon is near-white.
-near-white = 0.88
 # A one-colour icon under this contrast with the window's tint, black or white, which the sidebar
-# lies under, is drawn in the ink on every tile and row, as the shown tile draws it in white
+# lies under, is drawn in the ink on every tile and row
 # (ours: WCAG 1.4.11's 3:1 for graphics; Arc and Dia weren't recorded with a black favicon).
 legible-icon = 3.0
-blur-sigma = 5.0
-# The blurred icon is aspect-filled to this many tiles, centred.
-blur-scale = 2.5
-blur-opacity = 0.22
-# The ring of a colourful tile shows the blurred icon at this opacity over black, with
-# saturation 2 and brightness -0.1.
-ring-opacity = 0.75
-ring-saturation = 2.0
-ring-brightness = -0.1
-# Dia's `itemStrokeWidth`: the width of every themed ring.
-ring-width = 3.0
-# The ring's image is made for a tile this wide and stretched to fit, in points, and baked at
-# this many pixels to the point, a Retina display's, so its pixels are the screen's.
-ring-baked-width = 88.0
-ring-scale = 2.0
-near-white-ring = 0xffff_ff4d
-black = 0x0000_00ff
 
 [shell.trouble]
 # The empty card's line is body, as the sidebar's New Tab row.
