@@ -1264,7 +1264,8 @@ if (back && !asked.has("hold")) location.replace(back + "?code='"$code"'&state="
   # Its page came from the run's server, and its way back is the stand-in's: it ends signed in
   # only once its server took the code with its own state. The browser closes the window as the
   # program ends, so the page the program's answer sends it on to may never load.
-  grep -q '^claude-sign-in: GET https://claude.com/cai/oauth/authorize?' "$out/claude-sign-in-tls.log" ||
+  # Unanchored: the server's threads print at once, so a line can start inside another's.
+  grep -q 'claude-sign-in: GET https://claude.com/cai/oauth/authorize?' "$out/claude-sign-in-tls.log" ||
     fail "the sign-in window didn't load Claude's sign-in page from the run's server: $(tail -3 "$out/claude-sign-in-tls.log")"
   # The browser logs no line of its addresses, and keeps the code in no file of its profile.
   said=$(grep -n -e 'code=' -e "$code" -e 'made-up-state' -e '/callback' "$log" | head -3)
