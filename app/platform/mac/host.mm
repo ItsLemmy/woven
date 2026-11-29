@@ -1632,17 +1632,9 @@ static bool HeldActivation() {
     }
     in_front = window;
   }
-  // What asked, for an activation a check didn't expect.
+  // So a check can tell a held activation from one that never came.
   if (Checked()) {
-    void* calls[5];
-    const int count = backtrace(calls, 5);
-    fprintf(stderr, "browser: activation held for the system's, from");
-    for (int i = 2; i < count; ++i) {
-      Dl_info info;
-      fprintf(stderr, " %s",
-              dladdr(calls[i], &info) && info.dli_sname ? info.dli_sname : "unknown");
-    }
-    fprintf(stderr, "\n");
+    fprintf(stderr, "browser: activation held for the system's\n");
   }
   return true;
 }
