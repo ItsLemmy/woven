@@ -247,7 +247,7 @@ fn steps(trace: &Trace) -> impl Iterator<Item = &TraceStep> {
                 let row = (!steps.iter().any(|each| each.key == step.key)).then_some(step);
                 row.into_iter().chain(steps).collect()
             }
-            TraceItem::Said(_) => Vec::new(),
+            TraceItem::Said(_) | TraceItem::Thinking => Vec::new(),
         })
         .flat_map(and_inner)
 }

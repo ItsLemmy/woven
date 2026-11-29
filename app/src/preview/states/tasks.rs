@@ -530,6 +530,19 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
     if states::var("PREVIEW_TASK_QUEUED").is_ok() {
         talk.queued = vec!["And check whether the circle has two together".into()];
     }
+    // PREVIEW_TASK_THINKING=1 shows it mid-run between two steps: the last one done, Thinking
+    // under it, and the head counting from the send (#4527).
+    if states::var("PREVIEW_TASK_THINKING").is_ok()
+        && let Some(Line::Trace(trace)) = talk.lines.last_mut()
+    {
+        trace.started = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(12));
+        for item in &mut trace.items {
+            if let TraceItem::Step(step) = item {
+                step.running = false;
+            }
+        }
+        trace.items.push(TraceItem::Thinking);
+    }
     // PREVIEW_TASK_PAGES=<n> keeps its first n pages: 0 shows it with no rail (#4396).
     if let Some(count) = states::var("PREVIEW_TASK_PAGES")
         .ok()

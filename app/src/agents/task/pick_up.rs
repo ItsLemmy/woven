@@ -1047,6 +1047,7 @@ impl Task {
             helpers: Helpers::default(),
             files: crate::agents::files::Given::default(),
             seen_tabs: Vec::new(),
+            asked_at: std::time::Instant::now(),
             ran_boxed: Vec::new(),
             copying: false,
             queued: Vec::new(),

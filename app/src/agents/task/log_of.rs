@@ -68,6 +68,8 @@ impl Agents {
                             | Paged::Item(_, TraceItem::Helper { step, .. }) => {
                                 records.push(self.on_its_page(task, step, cx))
                             }
+                            // Work under way, which no log keeps.
+                            Paged::Item(_, TraceItem::Thinking) => {}
                         }
                     }
                 }

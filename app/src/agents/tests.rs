@@ -7375,6 +7375,9 @@ mod tasks {
     use crate::agents::sign_in::Offer;
     use crate::agents::task::{AskedOn, Dot, State, TITLE_KEPT, TaskAction, Wait};
 
+    #[cfg(unix)]
+    mod from_send;
+
     /// A stand-in for `claude` that keeps what it's sent beside itself, and never answers. Each
     /// is in a folder of its own: tests running at once that shared one would rewrite the script
     /// under each other's CLI, and each CLI's start would empty the other's `.in`.
@@ -8623,12 +8626,13 @@ mod tasks {
     }
 
     /// A turn the user sends says Thinking at once, under their message and on the card, before
-    /// the CLI says anything; the agent's first step or message takes its place, and its result
-    /// folds it. Nothing waits on the CLI once it has answered.
+    /// the CLI says anything: under its stretch's head, which stands from the send (#4527). The
+    /// agent's first step takes its place in the stretch, and its result folds it. Nothing waits
+    /// on the CLI once it has answered.
     #[cfg(unix)]
     #[gpui::test]
     fn a_sent_turn_thinks_until_the_agent_answers(cx: &mut TestAppContext) {
-        use crate::agents::task::{Line, NO_ANSWER};
+        use crate::agents::task::{Line, NO_ANSWER, TraceItem};
         let (agents, _) = ready(Some(fake_cli("thinking")), cx);
         let agent = start(&agents, "What is my name?", cx);
         let lines = |cx: &mut TestAppContext| {
@@ -8641,13 +8645,16 @@ mod tasks {
                 agents.task(&agent).unwrap().waiting.is_some()
             })
         };
-        assert_eq!(
-            lines(cx),
-            [Line::Thinking {
-                key: 0,
-                failed: None
-            }],
-            "Run ↩ shows nothing"
+        let thinking = |key| {
+            move |line: &Line| {
+                matches!(line, Line::Trace(trace) if trace.key == key && trace.running
+                    && trace.items == [TraceItem::Thinking])
+            }
+        };
+        assert!(
+            matches!(&lines(cx)[..], [line] if thinking(0)(line)),
+            "Run ↩ shows nothing: {:?}",
+            lines(cx)
         );
         let card = card_of(&agents, cx);
         assert_eq!(
@@ -8684,16 +8691,8 @@ mod tasks {
         // A reply: Thinking again at once, under it, and the card's glyph goes back to working.
         agents.update(cx, |agents, cx| agents.reply(&agent, "It's Ada.", cx));
         let shown = lines(cx);
-        assert_eq!(
-            shown[shown.len() - 2..],
-            [
-                Line::You("It's Ada.".into()),
-                Line::Thinking {
-                    key: 1,
-                    failed: None
-                }
-            ]
-        );
+        assert_eq!(shown[shown.len() - 2], Line::You("It's Ada.".into()));
+        assert!(thinking(1)(&shown[shown.len() - 1]), "{shown:?}");
         let card = card_of(&agents, cx);
         assert_eq!(
             (card.status.as_ref(), card.dot),
@@ -8726,7 +8725,7 @@ mod tasks {
     /// thread's news, which a test's clock can't wait for, so the task here has none.
     #[gpui::test]
     fn a_turn_the_cli_never_answers_says_why(cx: &mut TestAppContext) {
-        use crate::agents::task::{Line, NO_ANSWER};
+        use crate::agents::task::{Line, NO_ANSWER, TraceItem};
         let (agents, _) = ready(None, cx);
         let agent = start(&agents, "What is my name?", cx);
         // As though its CLI started, and says nothing.
@@ -8747,14 +8746,11 @@ mod tasks {
         cx.executor()
             .advance_clock(NO_ANSWER - Duration::from_secs(1));
         cx.run_until_parked();
-        assert_eq!(
-            last(cx),
-            Line::Thinking {
-                key: 0,
-                failed: None
-            },
-            "it gave up early"
-        );
+        let thinks = |line: Line| {
+            matches!(line, Line::Trace(trace) if trace.running
+                && trace.items == [TraceItem::Thinking])
+        };
+        assert!(thinks(last(cx)), "it gave up early");
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         assert_eq!(
@@ -8787,13 +8783,7 @@ mod tasks {
             agents.task_mut(&agent).unwrap().state = State::Working;
             agents.wait_for_answer(&agent, cx);
         });
-        assert_eq!(
-            last(cx),
-            Line::Thinking {
-                key: 0,
-                failed: None
-            }
-        );
+        assert!(thinks(last(cx)), "{:?}", last(cx));
         said(&agents, &agent, Out::Gone(String::new()), cx);
         assert_eq!(
             last(cx),
@@ -10017,7 +10007,7 @@ mod tasks {
         let says: Vec<_> = (trace.items.iter())
             .filter_map(|item| match item {
                 TraceItem::Step(step) => Some(step.says.as_ref().to_string()),
-                TraceItem::Said(_) | TraceItem::Helper { .. } => None,
+                TraceItem::Said(_) | TraceItem::Helper { .. } | TraceItem::Thinking => None,
             })
             .collect();
         let [read, typed, refused, bare] = says.as_slice() else {
@@ -10377,7 +10367,7 @@ mod tasks {
         let steps: Vec<_> = (trace.items.iter())
             .filter_map(|item| match item {
                 TraceItem::Step(step) => Some(step),
-                TraceItem::Said(_) | TraceItem::Helper { .. } => None,
+                TraceItem::Said(_) | TraceItem::Helper { .. } | TraceItem::Thinking => None,
             })
             .collect();
         let titles: Vec<_> = steps
@@ -10524,7 +10514,8 @@ mod tasks {
         let [Line::Trace(trace)] = conversation.lines.as_slice() else {
             panic!("{:?}", conversation.lines)
         };
-        let [TraceItem::Step(step)] = trace.items.as_slice() else {
+        // Done, with the model at work after it: Thinking under it (#4527).
+        let [TraceItem::Step(step), TraceItem::Thinking] = trace.items.as_slice() else {
             panic!("{:?}", trace.items)
         };
         assert_eq!(
@@ -10878,7 +10869,8 @@ mod tasks {
     }
 
     /// The stretch under way is an open trace with what the agent said along the way in it; its
-    /// turn's message folds it to how long it worked, from its first step to that message.
+    /// turn's message folds it to how long it worked, from the user's send to that message
+    /// (#4527).
     #[test]
     fn a_stretch_folds_when_its_turns_message_comes() {
         use crate::agents::task::{Line, Message, TraceItem, Traced, Who, fold};
@@ -10951,7 +10943,7 @@ mod tasks {
         assert!(!worked.running);
         assert_eq!(
             worked.summary(),
-            ("Worked for 40 s".into(), "2 steps".into())
+            ("Worked for 41 s".into(), "2 steps".into())
         );
         assert_eq!(said.as_ref(), "MAAT opens at 10:00.");
         assert_eq!(
@@ -11230,6 +11222,7 @@ mod tasks {
                     TraceItem::Step(step) => step.clone(),
                     TraceItem::Said(said) => panic!("{said}"),
                     TraceItem::Helper { step, .. } => panic!("{}", step.title),
+                    TraceItem::Thinking => panic!("Thinking"),
                 })
                 .collect::<Vec<_>>()
         };

@@ -331,7 +331,7 @@ impl Trace {
     pub fn folded(&self) -> Folded {
         folded((self.items.iter()).flat_map(|item| match item {
             TraceItem::Step(step) => vec![step],
-            TraceItem::Said(_) | TraceItem::Helper { .. } => Vec::new(),
+            TraceItem::Said(_) | TraceItem::Helper { .. } | TraceItem::Thinking => Vec::new(),
         }))
     }
 }
@@ -428,6 +428,9 @@ pub enum TraceItem {
         /// one it's on. Its row lists them as they happen (#4464).
         steps: Vec<TraceStep>,
     },
+    /// The model works between steps: Thinking, last, while nothing is under way and the turn
+    /// isn't over (#4527).
+    Thinking,
 }
 
 /// A line of a trace: a step, in one sentence.
@@ -584,6 +587,9 @@ pub struct Task {
     pub title: SharedString,
     /// When the agent last named it, which a new name waits RENAMING after.
     pub(super) named: Option<Instant>,
+    /// When the user sent the first turn, on the browser's clock: its stretch's head counts from
+    /// here, never from the first step, as each later turn's counts from its message (#4527).
+    pub(super) asked_at: Instant,
     /// The model it runs on, by name, or empty for its CLI's own default.
     pub model: SharedString,
     /// The model it was started on by the user's pick in the composer, by id, empty for its CLI's
@@ -1605,7 +1611,8 @@ impl Agents {
         // work went on past the wait, by the steps' own order and states (set 4, find 5).
         // A question's wait is a wait as a hand-off's is, so a step under way moves through it too.
         let at_work = !ended && (live == Live::Working || went_on(task, &live, &self.held));
-        let mut lines = fold(
+        let mut lines = fold_from(
+            Some(task.asked_at),
             &task.messages,
             &task.trace,
             ended,
@@ -1622,6 +1629,23 @@ impl Agents {
         hold_waits(&mut lines, |key| {
             (task.trace.get(key)).is_some_and(|step| waiting(step, &self.held))
         });
+        // From the moment the user sends, the turn's stretch heads the work, counting from the
+        // send, and Thinking stands under it while nothing is under way (#4527).
+        let headed = working && at_work && task.session.is_none();
+        if headed {
+            let sent = (task.messages.iter().rev())
+                .find(|message| message.who == Who::User)
+                .map_or(task.asked_at, |message| message.at);
+            // A call's start writes nothing yet: only words that came are the work.
+            let writes = (task.writing.as_ref()).is_some_and(|writing| !writing.text.is_empty());
+            think(
+                &mut lines,
+                task.trace.len(),
+                sent,
+                writes,
+                !task.from_before(),
+            );
+        }
         // A session's conversation is in its agent's terminal: here, only its steps, one by one.
         if task.session.is_some() {
             lines = steps(lines);
@@ -1631,6 +1655,8 @@ impl Agents {
         // One a run before left has no turn here to say it of.
         if task.heard_nothing() && !task.from_before() {
             let failed = match &task.state {
+                // Thinking under the stretch's head, which stands from the send.
+                State::Working if headed => None,
                 State::Working => Some(None),
                 State::Failed { why, .. } => Some(Some(why.trim_end_matches('.').to_string())),
                 State::Limit { resets } => Some(Some(limit_words(&task.name, resets))),
@@ -2553,7 +2579,9 @@ impl Agents {
             log!("browser: no space for task {agent}");
             return None;
         }
-        let title: SharedString = page::clip(asked, 80).into();
+        // Its first line until the agent names it, so the header holds one line from the send.
+        let first = (asked.lines().map(str::trim)).find(|line| !line.is_empty());
+        let title: SharedString = page::clip(first.unwrap_or_default(), 80).into();
         let task = Task {
             agent: agent.clone(),
             road: Some(road),
@@ -2597,6 +2625,7 @@ impl Agents {
             files: self.files_at_start(),
             names: self.names_at_start(),
             seen_tabs: Vec::new(),
+            asked_at: Instant::now(),
             ran_boxed: Vec::new(),
             copying: false,
             queued: Vec::new(),
@@ -4527,6 +4556,7 @@ impl Agents {
             files: Given::default(),
             names: Default::default(),
             seen_tabs: Vec::new(),
+            asked_at: Instant::now(),
             ran_boxed: Vec::new(),
             copying: false,
             queued: Vec::new(),
@@ -5687,6 +5717,56 @@ fn waiting<T>(step: &Traced, held: &HashMap<u64, T>) -> bool {
     step.ended.is_none() && (waits(step) || step.did.tab.is_some_and(|tab| held.contains_key(&tab)))
 }
 
+/// The turn under way's stretch in `lines`, made at once with nothing in it if no step has come
+/// and `head` says, counting from `sent`, the key `next` its first step will have; with Thinking
+/// last in it while nothing in it is under way and the agent isn't `writing` (#4527). A turn's
+/// lines are those after the user's last message.
+fn think(lines: &mut Vec<Line>, next: usize, sent: Instant, writing: bool, head: bool) {
+    let turn = (lines.iter())
+        .rposition(|line| matches!(line, Line::You(_)))
+        .map_or(0, |at| at + 1);
+    let running = (lines[turn..].iter())
+        .position(|line| matches!(line, Line::Trace(trace) if trace.running))
+        .map(|at| turn + at);
+    let at = match running {
+        Some(at) => at,
+        None if head => {
+            // Above what it writes and ilo's lines at the end, as its steps will be.
+            let mut at = lines.len();
+            while at > turn && matches!(lines[at - 1], Line::Said(_) | Line::Ilo(_)) {
+                at -= 1;
+            }
+            lines.insert(
+                at,
+                Line::Trace(Trace {
+                    key: next,
+                    running: true,
+                    took: None,
+                    started: Some(sent),
+                    items: Vec::new(),
+                }),
+            );
+            at
+        }
+        None => return,
+    };
+    let Line::Trace(trace) = &mut lines[at] else {
+        return;
+    };
+    let under_way = |step: &TraceStep| match &step.opens {
+        Opens::Steps(tabs) => step.running || tabs.iter().any(|tab| tab.running),
+        _ => step.running,
+    };
+    let busy = trace.items.iter().any(|item| match item {
+        TraceItem::Step(step) => under_way(step),
+        TraceItem::Helper { step, steps, .. } => under_way(step) || steps.iter().any(under_way),
+        TraceItem::Said(_) | TraceItem::Thinking => false,
+    });
+    if !busy && !writing {
+        trace.items.push(TraceItem::Thinking);
+    }
+}
+
 /// Stills each step of `lines` that is `waiting`, by its place in the task's trace: a line of
 /// several tabs' same step moves while one of them does.
 fn hold_waits(lines: &mut [Line], waiting: impl Fn(usize) -> bool) {
@@ -5813,6 +5893,25 @@ pub fn fold(
     stopped: &[usize],
     marks: Vec<Mark>,
 ) -> Vec<Line> {
+    fold_from(
+        None, messages, trace, ended, working, writing, helpers, stopped, marks,
+    )
+}
+
+/// As `fold`, the first turn sent at `asked`: the stretch after each send counts from it, so
+/// its head's time is the user's wait, not the agent's first step's (#4527).
+#[allow(clippy::too_many_arguments)]
+pub fn fold_from(
+    asked: Option<Instant>,
+    messages: &[Message],
+    trace: &[Traced],
+    ended: bool,
+    working: bool,
+    writing: Option<&Writing>,
+    helpers: &Helpers,
+    stopped: &[usize],
+    marks: Vec<Mark>,
+) -> Vec<Line> {
     #[cfg(test)]
     FOLDS.with(|folds| folds.set(folds.get() + 1));
     let writing = writing.filter(|_| !ended);
@@ -5843,6 +5942,7 @@ pub fn fold(
     let mut lines = Vec::new();
     let mut stretch = Stretch {
         helpers: Some(helpers),
+        sent: asked,
         ..Stretch::default()
     };
     let mut steps = trace.iter().enumerate().peekable();
@@ -5860,6 +5960,9 @@ pub fn fold(
         }
         let end = (message.who != Who::User).then_some(message.at);
         stretch.flush(&mut lines, false, end);
+        if message.who == Who::User {
+            stretch.sent = Some(message.at);
+        }
         lines.push(match message.who {
             Who::User => Line::You(message.text.clone()),
             _ => Line::Said(message.text.clone()),
@@ -5914,7 +6017,7 @@ fn steps(lines: Vec<Line>) -> Vec<Line> {
                         },
                         ..step
                     })),
-                    TraceItem::Said(_) | TraceItem::Helper { .. } => None,
+                    TraceItem::Said(_) | TraceItem::Helper { .. } | TraceItem::Thinking => None,
                 })
                 .collect(),
             // ilo's lines are a session's too.
@@ -5933,6 +6036,8 @@ struct Stretch<'a> {
     key: Option<usize>,
     started: Option<Instant>,
     ended: Option<Instant>,
+    /// When the user sent the turn it's the first stretch of, which it counts from.
+    sent: Option<Instant>,
     /// Its steps that waited on the user, from their start to their end, and the rest, which
     /// worked: what it took counts the time the first alone filled as none (`worked`).
     waits: Vec<(Instant, Instant)>,
@@ -6051,11 +6156,16 @@ impl<'a> Stretch<'a> {
             std::mem::take(&mut self.busy),
         );
         let Some(key) = key else {
+            // A turn that answered with no step keeps its send for the stretch after it, if any.
             lines.extend(gathered.into_iter().filter_map(|item| match item {
                 Gathered::Said(text) => Some(Line::Said(text)),
                 Gathered::Step(..) | Gathered::Helper(..) | Gathered::Began(_) => None,
             }));
             return;
+        };
+        let started = match self.sent.take() {
+            Some(sent) => Some(started.map_or(sent, |started| started.min(sent))),
+            None => started,
         };
         let mut items: Vec<TraceItem> = (together(gathered).into_iter())
             .map(|item| match item {

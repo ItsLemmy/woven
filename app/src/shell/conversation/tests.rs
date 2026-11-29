@@ -6655,3 +6655,88 @@ fn a_helpers_row_lists_its_newest_steps_and_folds_once_it_ends(cx: &mut TestAppC
         .collect();
     assert!(places.is_sorted() && row(&lines) < places[0], "{lines:?}");
 }
+
+/// Between two steps, Thinking stands under the last, shimmering on frames while it shows and
+/// still under Reduce Motion; the head's time moves on its own second while the stretch runs and
+/// its thread shows, and nothing is out once it's done or the thread has gone (#4527).
+#[gpui::test]
+fn thinking_between_steps_and_the_heads_second(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    let mut talk = conversation(1);
+    let running = |talk: &mut Conversation, items: Vec<TraceItem>| {
+        if let Line::Trace(trace) = &mut talk.lines[0] {
+            (trace.running, trace.took, trace.items) = (true, None, items);
+            trace.started = Some(std::time::Instant::now());
+        }
+    };
+    let between = vec![
+        TraceItem::Step(step(0, "Opened skyscanner.net", false)),
+        TraceItem::Thinking,
+    ];
+    running(&mut talk, between.clone());
+    let draw = |talk: &Conversation, cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| {
+            shell.set_conversation(Some(talk.clone()), cx)
+        });
+        cx.run_until_parked();
+    };
+    draw(&talk, cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let moving =
+        |still, cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.moving(still));
+    assert!(moving(false, cx), "Thinking doesn't shimmer");
+    assert!(!moving(true, cx), "Thinking moves under Reduce Motion");
+    let ticking = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.ticking());
+    // Motion is reduced here, so the head's second is the one thing out.
+    assert!(ticking(cx), "the head's time stands still while it runs");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1100));
+    cx.run_until_parked();
+    assert!(ticking(cx), "the next second has none out");
+
+    // Done: nothing is out.
+    if let Line::Trace(trace) = &mut talk.lines[0] {
+        (trace.running, trace.took) = (false, Some(4));
+        trace.items.pop();
+    }
+    draw(&talk, cx);
+    assert!(!ticking(cx), "a tick is out once it's done");
+    assert!(!moving(false, cx));
+
+    // Running again, then the thread goes: the one out ends and none follows.
+    running(&mut talk, between);
+    draw(&talk, cx);
+    assert!(ticking(cx));
+    shell.update(cx, |shell, cx| shell.close_task(cx));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    cx.run_until_parked();
+    assert!(!ticking(cx), "a tick is out while the thread is hidden");
+}
+
+/// The header's title holds its place as the agent's name takes the request's: the same line,
+/// the same left edge, no jump (#4527).
+#[gpui::test]
+fn the_title_holds_its_place_as_the_name_lands(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    let mut talk = conversation(1);
+    talk.title = "Find two tickets for Saturday's concert, in the stalls".into();
+    let at = |talk: &Conversation, cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| {
+            shell.set_conversation(Some(talk.clone()), cx)
+        });
+        cx.run_until_parked();
+        let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+        view.read_with(cx, |view, _| view.title_drawn.get())
+            .expect("the title")
+    };
+    let asked = at(&talk, cx);
+    talk.title = "Concert tickets".into();
+    let named = at(&talk, cx);
+    assert_eq!(
+        asked.origin, named.origin,
+        "the title moved as the name landed"
+    );
+    assert_eq!(asked.size.height, named.size.height);
+}
