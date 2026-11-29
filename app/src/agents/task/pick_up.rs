@@ -138,6 +138,20 @@ impl Agents {
         (self.tasks.kept.count(), self.tasks.kept.stuck())
     }
 
+    /// How many kept conversations Remove All takes, or with a `profile`, Clear: those of
+    /// tasks not at work, which is what the question says.
+    pub fn removable_kept(&self, profile: Option<&str>) -> usize {
+        self.tasks.kept.removable(&self.working_tasks(), profile)
+    }
+
+    /// The tasks still at work, whose conversations stay.
+    fn working_tasks(&self) -> Vec<String> {
+        (self.tasks.tasks.iter())
+            .filter(|task| !ended(task))
+            .map(|task| task.agent.clone())
+            .collect()
+    }
+
     /// What `agent`'s run that's about to start keeps, and the folder it runs in if it's kept. A
     /// task with a conversation kept goes on with it; a new one keeps what kept.rs decides.
     pub(super) fn keep_for(&self, agent: &str, cli: Cli) -> (Keep, Option<PathBuf>) {
@@ -690,10 +704,7 @@ impl Agents {
         for agent in &over {
             self.remove_copies(agent, cx);
         }
-        self.remove_kept(
-            move |record| !(record.task.as_ref()).is_some_and(|task| working.contains(task)),
-            cx,
-        );
+        self.remove_kept(move |record| kept::Kept::goes(record, &working, None), cx);
         // Every card goes, a task's at work too: it has none to show until it's done, and is
         // written again then. What was read back of them goes from the cards shown.
         self.tasks.came_back.clear();
@@ -734,10 +745,7 @@ impl Agents {
         log!("browser: kept tasks of a profile cleared");
         let profile = profile.to_string();
         self.remove_kept(
-            move |record| {
-                let at_work = (record.task.as_ref()).is_some_and(|task| working.contains(task));
-                record.profile == profile && !at_work
-            },
+            move |record| kept::Kept::goes(record, &working, Some(&profile)),
             cx,
         );
     }

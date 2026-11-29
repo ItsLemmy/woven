@@ -339,6 +339,22 @@ impl Kept {
         self.records.len()
     }
 
+    /// Whether a Remove All (Settings) or Clear (Library › Threads, of one `profile`) removes
+    /// `record`: not one whose task is still at work, which keeps its own as its assistant is
+    /// writing it. The question and the removal both ask this, so what's counted is what goes
+    /// (#4537).
+    pub fn goes(record: &Record, working: &[String], profile: Option<&str>) -> bool {
+        let at_work = (record.task.as_ref()).is_some_and(|task| working.contains(task));
+        !at_work && profile.is_none_or(|profile| record.profile == profile)
+    }
+
+    /// How many `goes` takes, for the question before it.
+    pub fn removable(&self, working: &[String], profile: Option<&str>) -> usize {
+        (self.records.iter())
+            .filter(|record| Self::goes(record, working, profile))
+            .count()
+    }
+
     /// How many of them the last try couldn't remove.
     pub fn stuck(&self) -> usize {
         (self.records.iter()).filter(|record| record.stuck).count()
