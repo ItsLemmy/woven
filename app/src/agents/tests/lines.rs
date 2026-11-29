@@ -219,6 +219,59 @@ fn a_page_that_moved_on_tells_the_thread_as_hand_back_does(cx: &mut TestAppConte
     );
 }
 
+/// A thread's sign-in, handed to the user, ends as they sign in (#4520): the sign-in's page keeps
+/// the tab theirs and tells the thread nothing, and the page they go on to, with no password,
+/// code or CAPTCHA, gives the tab back, tells the thread what Hand Back does and logs it.
+#[gpui::test]
+fn a_threads_hand_off_ends_as_the_user_signs_in(cx: &mut TestAppContext) {
+    let (run, agent) = started("signs-in", 1, cx);
+    let tab = PAGES[0].0;
+    let reason = json!({ "tab": tab, "reason": "Sign in, please." });
+    returned_at_once(call(&run.agents, &agent, "hand_off", reason, cx), tab);
+    let answered = Event::Answered {
+        agent: agent.clone(),
+        id: 0,
+        at: std::time::Instant::now(),
+        error: None,
+        kind: None,
+        image: None,
+        notes: None,
+    };
+    (run.agents).update(cx, |agents, cx| agents.handle(answered, cx));
+    let moved_on = |run: &Run, cx: &mut TestAppContext| {
+        (run.agents).read_with(cx, |agents, _| {
+            (agents.activity(&agent)).any(|entry| entry.action == crate::agents::tools::MOVED_ON)
+        })
+    };
+
+    let sign_in = crate::agents::HeldPage {
+        document: 2,
+        password: true,
+        ..Default::default()
+    };
+    super::holds::core_read(&run.agents, tab, sign_in, cx);
+    assert!(
+        run.browser.held.borrow().contains(&tab),
+        "the sign-in ended it"
+    );
+    assert!(
+        !moved_on(&run, cx),
+        "the log says the sign-in's page moved on"
+    );
+
+    let signed_in = crate::agents::HeldPage {
+        document: 3,
+        ..Default::default()
+    };
+    super::holds::core_read(&run.agents, tab, signed_in, cx);
+    assert_eq!(sent(&run, 1, 2)[1], handed_back(tab));
+    assert!(
+        !run.browser.held.borrow().contains(&tab),
+        "the core still holds it"
+    );
+    assert!(moved_on(&run, cx), "the log doesn't say the tab came back");
+}
+
 /// Not Now leaves the tab the user's and tells the thread they won't do the step now; its line
 /// settles.
 #[gpui::test]

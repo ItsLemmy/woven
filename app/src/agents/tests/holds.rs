@@ -190,3 +190,67 @@ fn a_kept_tab_stays_the_users_as_its_page_moves_on(cx: &mut TestAppContext) {
     assert_eq!(held_tabs(&agents, cx), [20]);
     assert_eq!(log(&agents, "claude-code", cx).len(), entries);
 }
+
+/// What the core read of held `tab`'s page, given to the app's Agents as the host's held_page
+/// callback gives it (agent_events.rs), with nothing of a view's between.
+pub(super) fn core_read(
+    agents: &Entity<Agents>,
+    tab: u64,
+    page: HeldPage,
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        cx.set_global(GlobalAgents(agents.clone()));
+        crate::agents::held_page(tab, page, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// An outside app's sign-in, handed to the user, ends as they sign in (#4520): the sign-in's page
+/// and its code's keep the app's call waiting, and the page they go on to, with neither, answers it
+/// as Hand Back would, hands the tab back and logs that the page moved on.
+#[gpui::test]
+fn an_outside_apps_hand_off_ends_as_the_user_signs_in(cx: &mut TestAppContext) {
+    let (agents, browser, handed) = handed_off(cx);
+    let password = HeldPage {
+        document: 2,
+        password: true,
+        ..HeldPage::default()
+    };
+    core_read(&agents, 20, password, cx);
+    // The code's step comes on the same page, as a later form turns it true.
+    let code = HeldPage {
+        one_time_code: true,
+        ..password
+    };
+    core_read(&agents, 20, code, cx);
+    assert!(handed.try_recv().is_err(), "the sign-in's steps ended it");
+    assert!(browser.held.borrow().contains(&20));
+    assert_eq!(held_tabs(&agents, cx), [20]);
+    let moved_on = |agents: &Entity<Agents>, cx: &mut TestAppContext| {
+        (log(agents, "claude-code", cx).iter())
+            .any(|(action, ..)| action == crate::agents::tools::MOVED_ON)
+    };
+    assert!(
+        !moved_on(&agents, cx),
+        "the log says the sign-in's page moved on"
+    );
+
+    let signed_in = HeldPage {
+        document: 3,
+        ..HeldPage::default()
+    };
+    core_read(&agents, 20, signed_in, cx);
+    let answer = handed.try_recv().expect("the app's call still waits");
+    assert!(!answer.error);
+    assert_eq!(
+        answer.text,
+        "The user handed tab 20 back. Take a snapshot to see where it is now."
+    );
+    assert!(browser.held.borrow().is_empty(), "the core still holds it");
+    assert!(held_tabs(&agents, cx).is_empty(), "the bar still lists it");
+    assert_eq!(
+        log(&agents, "claude-code", cx)[0].0,
+        crate::agents::tools::MOVED_ON
+    );
+}

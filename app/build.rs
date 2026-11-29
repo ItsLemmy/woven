@@ -27,6 +27,11 @@ fn main() {
     if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("tab_page_in_field")) {
         println!("cargo:rustc-cfg=header_page_in_field");
     }
+    // So is the held page's (#4520), which ends a hand-off once its page moves on.
+    println!("cargo::rustc-check-cfg=cfg(header_held_page)");
+    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("bc_held_page")) {
+        println!("cargo:rustc-cfg=header_held_page");
+    }
     native(&root, &header, &os);
     if os == "macos" {
         wall_launcher(&root);
