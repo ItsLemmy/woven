@@ -83,6 +83,10 @@ struct Made {
     /// Whether the private windows' session has ended, their windows still closing, as a test
     /// says: the core then makes a thread none there.
     session_ended: std::cell::Cell<bool>,
+    /// The task Spaces made in a private session, whose tabs move only into a private window's.
+    private_tasks: RefCell<Vec<u64>>,
+    /// Each move asked of the core, the tab and where to, in order.
+    moves: RefCell<Vec<(u64, u64)>>,
     /// The user's Space in view, where a test moves it from 1.
     user: std::cell::Cell<Option<u64>>,
     /// The tabs whose page was reached by sending a form.
@@ -392,6 +396,9 @@ impl Browser for Made {
             TaskSpace::PrivateSessionOf(_) => return 0,
         };
         let space = 100 + self.task_spaces.borrow().len() as u64;
+        if matches!(from, TaskSpace::PrivateSessionOf(_)) {
+            self.private_tasks.borrow_mut().push(space);
+        }
         self.made
             .borrow_mut()
             .push((agent.into(), format!("{name} like {like}")));
@@ -416,13 +423,46 @@ impl Browser for Made {
             .collect()
     }
 
-    /// As the core's: to the top of the Space's Today, which is first in `tabs`.
+    /// As the core's: to the top of the Space's Today, which is first in `tabs`. A tab of a
+    /// private session's task Space moves only into a private window's while the session runs.
     fn move_tab(&self, tab: u64, space: u64, _: &mut App) {
+        self.moves.borrow_mut().push((tab, space));
         let mut tabs = self.tabs.borrow_mut();
+        let private = (tabs.iter().find(|each| each.0 == tab))
+            .is_some_and(|each| self.private_tasks.borrow().contains(&each.1));
+        if private && (!self.private_space(space) || self.session_ended.get()) {
+            return;
+        }
         if let Some(at) = tabs.iter().position(|each| each.0 == tab) {
             let mut moved = tabs.remove(at);
             moved.1 = space;
             tabs.insert(0, moved);
+        }
+    }
+
+    /// As the core's: one of the user's tabs, into an agent's Space, at its end; never into a
+    /// private session's.
+    fn give_tab(&self, tab: u64, space: u64, _: &mut App) -> bool {
+        if self.private_tasks.borrow().contains(&space) {
+            return false;
+        }
+        let mut tabs = self.tabs.borrow_mut();
+        let users = |space: u64| {
+            !self
+                .agent_spaces
+                .borrow()
+                .values()
+                .any(|each| *each == space)
+                && !self.task_spaces.borrow().contains(&space)
+        };
+        match tabs.iter().position(|each| each.0 == tab && users(each.1)) {
+            Some(at) if !users(space) => {
+                let mut given = tabs.remove(at);
+                given.1 = space;
+                tabs.push(given);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -3896,7 +3936,7 @@ fn every_tool_and_step_is_in_one_class() {
         "run_steps",
     ];
     // Arranges the agent's own tabs. A close that would lose what a page holds is judged Discard.
-    const ARRANGES: [&str; 8] = [
+    const ARRANGES: [&str; 9] = [
         "close_tab",
         "split_tabs",
         "add_to_split",
@@ -3905,6 +3945,7 @@ fn every_tool_and_step_is_in_one_class() {
         "unpin_tab",
         "remove_tab",
         "sort_tabs_by_site",
+        crate::agents::keep::GIVE_TO_USER,
     ];
     // Asks the user, who does the step.
     const ASKS: [&str; 4] = ["hand_off", "upload", "ask_for_tab", "ask"];
@@ -6499,6 +6540,7 @@ fn agents_get_only_the_allowlisted_tools(cx: &mut TestAppContext) {
             "upload",
             "hand_off",
             "ask_for_tab",
+            "give_tab_to_user",
             "pin_tab",
             "unpin_tab",
             "remove_tab",
@@ -16470,6 +16512,8 @@ mod fenced;
 mod folders;
 mod holds;
 mod installs;
+#[cfg(unix)]
+mod keep_my_tab;
 pub(crate) mod kept;
 #[cfg(unix)]
 mod lines;

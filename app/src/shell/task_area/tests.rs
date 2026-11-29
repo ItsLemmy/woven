@@ -1645,6 +1645,7 @@ fn watching_working(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
+        kept: Vec::new(),
     };
     shell.update(cx, |shell, cx| {
         shell.set_task_cards(vec![card], cx);

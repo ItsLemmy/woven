@@ -398,6 +398,10 @@ impl Browser for Core {
         unsafe { bc::bc_tab_move_to_space(tab, space) }
     }
 
+    fn give_tab(&self, tab: u64, space: u64, _: &mut App) -> bool {
+        unsafe { bc::bc_tab_give_to_agent(tab, space) }
+    }
+
     fn user_space(&self, like: u64) -> u64 {
         let profile = unsafe { bc::bc_space_profile(like) };
         // A private window's is never one: agents get no path into it.

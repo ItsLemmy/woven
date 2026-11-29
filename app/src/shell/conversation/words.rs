@@ -136,6 +136,8 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
         IloKind::TierChanged { to, .. } => {
             (format!("· You set this thread to {}", to.label()), None)
         }
+        // KT2: the page's own title, quoted, then where it went.
+        IloKind::KeptTab { title } => ("· You kept".into(), Some(title.to_string())),
         // AP9 (batch 30): the model's name as its listing gives it, set apart as a name is.
         IloKind::Switched { model } => ("· You switched to".into(), Some(model.to_string())),
         // The pages it held then, by their count alone (Z17).
@@ -307,6 +309,7 @@ pub fn tail(kind: &IloKind) -> Option<String> {
             ..
         } => Some(format!(": {PRODUCT} keeps it from threads")),
         IloKind::FolderGone { .. } => Some(format!(": {PRODUCT} couldn't find it")),
+        IloKind::KeptTab { .. } => Some(" as your tab".into()),
         IloKind::NotCopiedHere {
             what: LeftOut::File(_) | LeftOut::Folder(_),
         } => Some(" to this thread".into()),
@@ -362,7 +365,7 @@ pub fn body(kind: &IloKind, at: &str) -> Option<String> {
         | IloKind::KeepsNothing
         | IloKind::NoProfile
         | IloKind::NoSpace => None,
-        IloKind::Kept { .. } => None,
+        IloKind::Kept { .. } | IloKind::KeptTab { .. } => None,
     }
 }
 

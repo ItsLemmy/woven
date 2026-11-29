@@ -914,6 +914,7 @@ fn sample(name: SharedString, dot: Dot) -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
+        kept: Vec::new(),
     }
 }
 

@@ -3,7 +3,9 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Entity, Modifiers, SharedString, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext as _, Entity, Modifiers, SharedString, TestAppContext, VisualTestContext, point, px,
+};
 
 use super::card::{Look, look, second_line, spoken};
 use super::glyph::Mark;
@@ -13,7 +15,7 @@ use crate::agents::task::Wait;
 use crate::agents::task::{FINDING_KEPT, Message, Who, Word, finding};
 use crate::agents::tier::{Pause, Tier, Why};
 use crate::shell::page_ends::{STOPS_DRAWN, StripStop};
-use crate::shell::{Command, Folders, Shell, Slot, recorder::Recorder};
+use crate::shell::{Command, Folders, ROW_HEIGHT, Shell, Slot, recorder::Recorder};
 
 pub(in crate::shell) fn card(n: u64, dot: Dot) -> Card {
     Card {
@@ -40,6 +42,7 @@ pub(in crate::shell) fn card(n: u64, dot: Dot) -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
+        kept: Vec::new(),
     }
 }
 
@@ -731,6 +734,44 @@ fn a_dragged_tab_leaves_the_card_where_it_stands(cx: &mut TestAppContext) {
     // Another tab, dragged to the end.
     tabs(vec![11, 10, 12], &shell, cx);
     assert_eq!(today(&shell, cx), ["task-1", "11", "10", "12"]);
+}
+
+/// The way back from Keep as My Tab: the tab the user kept from a thread, dragged onto that
+/// thread's card, lights the card and, let go there, goes back to the thread. A tab not kept from
+/// it passes the card by as any row, and takes nothing.
+#[gpui::test]
+fn a_kept_tab_dragged_onto_its_threads_card_goes_back(cx: &mut TestAppContext) {
+    use crate::shell::drag::detents::{X, row_y};
+    let kept = Card {
+        kept: vec![11],
+        ..card(1, Dot::Done)
+    };
+    let (shell, host, cx) = shell_with(cx, vec![kept]);
+    draw(&shell, cx);
+    assert_eq!(today(&shell, cx), ["task-1", "10", "11"]);
+    let onto_card = |tab: u64, shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| {
+            let from = row_y(shell, tab);
+            let card = shell.drawn_list_top() + shell.layout()[&Slot::Task(1)] + ROW_HEIGHT / 2.;
+            shell.press_row(tab, point(px(X), px(from)));
+            shell.drag_to(point(px(X), px(from - 6.)), cx);
+            shell.drag_to(point(px(X), px(card)), cx);
+            let lit = shell.drag.as_ref().and_then(|drag| drag.onto_card);
+            shell.drop_row(cx);
+            lit
+        })
+    };
+    assert_eq!(onto_card(10, &shell, cx), None);
+    let took: Vec<String> = (host.take().into_iter())
+        .filter(|line| line.starts_with("task "))
+        .collect();
+    assert!(took.is_empty(), "{took:?}");
+    draw(&shell, cx);
+    assert_eq!(onto_card(11, &shell, cx), Some(1));
+    let took: Vec<String> = (host.take().into_iter())
+        .filter(|line| line.starts_with("task "))
+        .collect();
+    assert_eq!(took, ["task task-1 GiveBack(11)"]);
 }
 
 /// The walkers go over the tabs and pass the cards by: ⌘1–9, the next and previous tab, recent
