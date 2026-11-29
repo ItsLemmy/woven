@@ -11,7 +11,7 @@ use super::{Card, Chip, Cli, Dot, Form, Offer, PageMark, PageWord, chip};
 use crate::agents::Step;
 use crate::agents::task::Wait;
 use crate::agents::task::{FINDING_KEPT, Message, Who, Word, finding};
-use crate::agents::tier::{Tier, Why};
+use crate::agents::tier::{Pause, Tier, Why};
 use crate::shell::page_ends::{STOPS_DRAWN, StripStop};
 use crate::shell::{Command, Folders, Shell, Slot, recorder::Recorder};
 
@@ -277,7 +277,9 @@ fn a_card_says_the_agents_words_only_as_its_title(cx: &mut TestAppContext) {
 /// A waiting line's second line is picked by its kind of wait, in the product's words, its reason
 /// first so a long host cuts and never the reason, in at most 30 characters before the site. The
 /// page's button and field words, which the card's status and question carry, never reach it, nor
-/// do the agent's, whatever the wait (words table, N1, N1a–N1k).
+/// do the agent's, whatever the wait (words table, N1, N1a–N1k). A step ilo refused waits only
+/// once the user takes it over, as theirs, by the refusal's kind: paying only for a card's form
+/// (#4410).
 #[test]
 fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
     let (order, field, reason) = ("Place order", "Résumé", "Sign in, please");
@@ -299,6 +301,7 @@ fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
         line.to_string()
     };
     let refused = |why: Why, level: Option<Tier>| Wait::Refused(why, level);
+    let users = |pause: Pause| Wait::Step(Step::Paused(pause));
     let cases = [
         (Wait::Asked, "Asked a question"),
         (Wait::Step(Step::SignIn), "Sign in · maat.pt"),
@@ -312,22 +315,11 @@ fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
         ),
         (Wait::Step(Step::HandOff), "Your step · maat.pt"),
         (Wait::Step(Step::Back), "Needs you · maat.pt"),
-        (
-            refused(Why::Order, Some(Tier::Full)),
-            "Paused before an order",
-        ),
-        (
-            refused(Why::Message, Some(Tier::Full)),
-            "Paused before sending",
-        ),
-        (
-            refused(Why::Download, Some(Tier::Work)),
-            "Paused before downloading",
-        ),
-        (
-            refused(Why::Discard, Some(Tier::Full)),
-            "Paused before discarding text",
-        ),
+        (users(Pause::Order), "Paused before an order"),
+        (users(Pause::Paying), "Paused before paying"),
+        (users(Pause::Message), "Paused before sending"),
+        (users(Pause::Download), "Paused before downloading"),
+        (users(Pause::Discard), "Paused before discarding text"),
         (refused(Why::SignIn, Some(Tier::Work)), "Sign in · maat.pt"),
         (
             refused(Why::SignInSensitive, Some(Tier::Full)),
@@ -1322,15 +1314,17 @@ fn one_thing_in_the_sidebar_is_shown_at_a_time(cx: &mut TestAppContext) {
 }
 
 /// A waiting line grows a second line that says so in the product's words for its kind of wait;
-/// never the page's own button words where the browser paused, and nothing on it to press. A screen reader hears it as drawn, a thread's row. Its
-/// click stands on the page it waits on and does nothing else: the task is told nothing and an
-/// agent's page isn't given the keyboard.
+/// never the page's own button words where the browser paused, and nothing on it to press. A
+/// screen reader hears it as drawn, a thread's row. Its click stands on the page it waits on and
+/// does nothing else: the task is told nothing and an agent's page isn't given the keyboard. The
+/// line is the card the Agents make once the user takes over an order ilo refused (#4410).
 #[gpui::test]
 fn a_waiting_lines_click_shows_its_page_and_nothing_else(cx: &mut TestAppContext) {
     use crate::tokens::shell::task_card::{LINE, NEEDS_LINE};
     let paused = Card {
-        status: "Stopped at Place order".into(),
-        wait: Wait::Refused(Why::Order, Some(Tier::Full)),
+        status: crate::agents::task::NEEDS_YOU.into(),
+        wait: Wait::Step(Step::Paused(Pause::Order)),
+        page_steps: vec![(1010, "Clicking “Place order”".into())],
         ..paged(1, Dot::Waiting, &[1010, 1011])
     };
     let (shell, host, cx) = with_task_spaces(cx, vec![paused]);

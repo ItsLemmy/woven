@@ -108,12 +108,18 @@ impl Agents {
             .map(|step| lowered(&tools::step_title(&step.did, tools::Tense::Now)))
             .unwrap_or_default();
         let key = self.judged_task(&act).map(|task| task.agent.clone());
+        // A refused order whose form asks for a card is paying, by its fields' autofill kinds.
+        let pays = why == Why::Order
+            && (self.outlines.get(&act.tab))
+                .is_some_and(|outline| outline.asks_for_card(act.element));
+        // A download's page is the one that started it, which Take Over takes.
+        let tab = act.page();
         if let Some(task) = key.as_deref().and_then(|key| self.task_mut(key)) {
             let (after, traced) = (task.messages.len(), task.trace.len());
-            match (task.stops.iter_mut()).find(|stop| stop.same(act.tab, &at, why, tier)) {
+            match (task.stops.iter_mut()).find(|stop| stop.same(tab, &at, why, tier)) {
                 Some(stop) => stop.count += 1,
                 None => task.stops.push(Stop {
-                    tab: act.tab,
+                    tab,
                     at: at.clone(),
                     site: tier::plain(&site),
                     doing,
@@ -124,6 +130,7 @@ impl Agents {
                     after,
                     traced,
                     settled: false,
+                    pays,
                 }),
             }
         }
@@ -201,20 +208,24 @@ impl Agents {
     }
 
     /// The user takes over `tab` from the task `key`'s line, as Take Over does: its refusals there
-    /// are settled and its access stays as it was.
+    /// are settled and its access stays as it was. A refused step it makes the user's
+    /// (`refused_step`) waits on them until they hand the page back or the step is done (#4410).
     pub(super) fn take_over_stopped(&mut self, key: &str, tab: u64, cx: &mut Context<Self>) {
-        let Some(task) = self.task_mut(key) else {
+        let Some(task) = self.task(key) else {
             return;
         };
-        for stop in (task.stops.iter_mut()).filter(|stop| stop.tab == tab) {
-            stop.settled = true;
-        }
         let agent = match &task.session {
             Some(session) => session.agent.clone(),
             None => task.agent.clone(),
         };
+        // Before its refusals there are settled, which say what the user's step is.
         if tab != 0 {
             self.take_over(&agent, tab, cx);
+        }
+        if let Some(task) = self.task_mut(key) {
+            for stop in (task.stops.iter_mut()).filter(|stop| stop.tab == tab) {
+                stop.settled = true;
+            }
         }
         cx.notify();
     }
