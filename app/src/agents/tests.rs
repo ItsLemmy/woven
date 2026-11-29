@@ -378,13 +378,16 @@ impl Browser for Made {
     }
 
     /// A task's Space is 100 and up, in the order they're made, where `from` says. As the core's,
-    /// one in a private session only while its window is open and the session runs.
+    /// one in a private session only while its window is open and the session runs, and only
+    /// where the header has it (build.rs), as the real adapter asks for one.
     fn make_task_space(&self, agent: &str, name: &str, from: TaskSpace, _: &mut App) -> u64 {
         self.task_from.borrow_mut().push(from);
         let like = match from {
             TaskSpace::ProfileOf(like) => like,
             TaskSpace::PrivateSessionOf(like)
-                if self.private_space(like) && !self.session_ended.get() =>
+                if cfg!(header_space_private)
+                    && self.private_space(like)
+                    && !self.session_ended.get() =>
             {
                 like
             }
