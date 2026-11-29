@@ -69,7 +69,36 @@ quit_launched() {
   ! pgrep -f "$procs" > /dev/null || fail "Chromium helper processes were left running"
 }
 
+# Diagnosis for #4519, to come out: whether this runner's `open -g` keeps TextEdit behind.
 finder_in_front
+open -g -a TextEdit
+echo "control: $(osascript -l JavaScript -e '
+  ObjC.import("AppKit");
+  let app = null;
+  for (let i = 0; i < 200 && !app; i++) {
+    const all = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.TextEdit");
+    if (all.count > 0 && all.objectAtIndex(0).isFinishedLaunching) app = all.objectAtIndex(0);
+    else delay(0.05);
+  }
+  delay(2);
+  app ? "TextEdit by open -g active " + (app.isActive ? 1 : 0) : "TextEdit didn'"'"'t launch"' 2>&1)"
+osascript -e 'tell application "TextEdit" to quit' > /dev/null 2>&1 || true
+
+finder_in_front
+# When the app comes forward, from open's start.
+osascript -l JavaScript -e "
+  ObjC.import('AppKit');
+  const start = Date.now();
+  let said = 'not active in 15 s';
+  for (let i = 0; i < 750; i++) {
+    const all = \$.NSRunningApplication.runningApplicationsWithBundleIdentifier('$app_id');
+    if (all.count > 0 && all.objectAtIndex(0).isActive) {
+      said = 'active ' + (Date.now() - start) + ' ms after open';
+      break;
+    }
+    delay(0.02);
+  }
+  said" > "$out/background-timing.txt" 2>&1 &
 launch behind
 # Whether the app was active at each step, for a failure to say when it came forward.
 steps=
@@ -84,6 +113,8 @@ steps="$steps drawn:$(app_active)"
 # window and the tabs it brought back.
 await '^browser: UI shown at ' || fail "the UI launched behind didn't come out from under the launch picture"
 steps="$steps ui:$(app_active)"
+wait $! || true
+echo "timing: $(cat "$out/background-timing.txt"), launch window at $(grep -m1 '^browser: launch window at ' "$log" | cut -d' ' -f5-)"
 [ "$(app_active)" = 0 ] ||
   fail "the app launched by open -g made itself active, by step$steps: $(grep -m1 '^browser: active after launching behind ' "$log")"
 front=$(frontmost)
