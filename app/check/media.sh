@@ -389,9 +389,11 @@ expect "^browser: title $f landed\$" "the floating call didn't come back with it
 send click $page_point
 
 # The call's Site Controls list the Automatic picture-in-picture it asked for. Blocked there, the
-# call stays in its tab as the tab hides, and allowed, it floats again. Back at Ask, Settings'
-# switch turns it off for every site the user hasn't allowed, and on again. The panel hangs from
-# the URL field's button at 206 64, and logs where it drew each line.
+# call stays in its tab as the tab hides, and allowed, it floats again. Settings' switch is the
+# default for every site the user hasn't set: before #3310 the menu offered Ask, and back at Ask
+# the switch turned the call off and on again. Since #3310 it offers Allow and Block alone, and a
+# site's own choice outranks the switch either way. The panel hangs from the URL field's button at
+# 206 64, and logs where it drew each line.
 # floats <value> [capture]: sets the call's Automatic picture-in-picture to <value> in its Site
 # Controls, capturing them first as <capture>.
 floats() {
@@ -548,16 +550,38 @@ fi
 shown "$f"
 expect "^browser: title $f landed\$" "the call allowed to float didn't come back with its tab"
 send click $page_point
-floats Ask
-mini_player off
-shown "$b"
-shown_again "$f"
-send key k
-expect "^browser: title $f asked 2\$" "with the Mini Player off in Settings, the call still floated"
-send click $page_point
-mini_player on
-shown "$b"
-expect "^browser: title $f floating\$" "with the Mini Player on again, the call didn't float"
+if engine_has ../core/mini_player_default.cc; then
+  # The switch off blocks only what the user left at the default, so the call they allowed floats.
+  mini_player off
+  shown "$b"
+  expect "^browser: title $f floating\$" "allowed in its Site Controls, the call didn't float with the Mini Player off"
+  kept_keys
+  shown "$f"
+  expect "^browser: title $f landed\$" "the call allowed with the switch off didn't come back with its tab"
+  send click $page_point
+  # And on, it allows only what the user left at the default, so the call they blocked stays put.
+  floats Block
+  mini_player on
+  shown "$b"
+  shown_again "$f"
+  send key k
+  expect "^browser: title $f asked 3\$" "blocked in its Site Controls, the call floated with the Mini Player on"
+  send click $page_point
+  floats Allow
+  shown "$b"
+  expect "^browser: title $f floating\$" "allowed again in its Site Controls, the call didn't float"
+else
+  floats Ask
+  mini_player off
+  shown "$b"
+  shown_again "$f"
+  send key k
+  expect "^browser: title $f asked 2\$" "with the Mini Player off in Settings, the call still floated"
+  send click $page_point
+  mini_player on
+  shown "$b"
+  expect "^browser: title $f floating\$" "with the Mini Player on again, the call didn't float"
+fi
 kept_keys
 shown "$f"
 expect "^browser: title $f landed\$" "the call floating again didn't come back with its tab"
