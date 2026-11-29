@@ -4,6 +4,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
+use gpui::{Modifiers, PlatformInput};
 
 /// A window showing a field 240 wide, focused, which says when ↩ reaches it.
 struct Composes {
@@ -162,4 +163,74 @@ fn back_to_one_line_its_lines_join(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&shows, &mut cx), "a b");
     assert_eq!(input.read_with(&cx, |input, _| input.rows_drawn()), 1);
+}
+
+/// Japanese IME: while it composes in a field of several lines, ↑ and ↓, with ⇧ or not, are its
+/// own, as ← and → are: the caret and the selection stay where it composes (#4539).
+#[gpui::test]
+fn up_and_down_while_composing_are_the_input_methods(cx: &mut TestAppContext) {
+    let (shows, mut cx) = composer(Some(8), cx);
+    let input = cx.read(|cx| shows.read(cx).input.clone());
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("def");
+    input.update_in(&mut cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "にほん", None, window, cx)
+    });
+    cx.run_until_parked();
+    let selected = |cx: &mut VisualTestContext| {
+        input.read_with(cx, |input, _| {
+            (input.selected_range.clone(), input.composing())
+        })
+    };
+    let before = selected(&mut cx);
+    assert_eq!(before, (16..16, true));
+    for keys in ["up", "shift-up", "down", "shift-down"] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(
+            selected(&mut cx),
+            before,
+            "{keys} moved out of the composition"
+        );
+    }
+}
+
+/// A press in a field of several lines right after an edit the frame hasn't drawn yet doesn't go
+/// by the rows drawn before, whose places are past the text or inside its characters now (#4539).
+#[gpui::test]
+fn a_press_right_after_an_edit_lands_in_the_lines(cx: &mut TestAppContext) {
+    let (shows, mut cx) = composer(Some(8), cx);
+    let input = cx.read(|cx| shows.read(cx).input.clone());
+    cx.simulate_input("aaaaaaaa");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("bbbbbbbb");
+    cx.run_until_parked();
+    let field = input.read_with(&cx, |input, _| input.last_bounds.expect("drawn"));
+    let row = input.read_with(&cx, |input, _| input.lines.as_ref().unwrap().line_height);
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| input.set_text("日本".into(), 0, window, cx));
+        let mut x = field.left();
+        while x < field.right() {
+            for y in [field.top() + row / 2., field.top() + row * 1.5] {
+                let down = MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: point(x, y),
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                    first_mouse: false,
+                };
+                window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                let landed = input.read(cx).selected_range.clone();
+                let text = input.read(cx).text();
+                assert!(
+                    landed.end <= text.len()
+                        && text.is_char_boundary(landed.start)
+                        && text.is_char_boundary(landed.end),
+                    "a press landed at {landed:?} in {text:?}"
+                );
+            }
+            x += px(3.);
+        }
+    });
+    cx.run_until_parked();
 }
