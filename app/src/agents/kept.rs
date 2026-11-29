@@ -652,12 +652,9 @@ pub fn is_project(path: &Path) -> bool {
         && projects
             .file_name()
             .is_some_and(|each| each == super::wall::rules::PROJECTS_NAME)
-        && !path.components().any(|each| {
-            matches!(
-                each,
-                std::path::Component::ParentDir | std::path::Component::CurDir
-            )
-        })
+        // By its text, as Windows reads `..` in a `\\?\` path as a name.
+        && !(path.to_str().unwrap_or_default().split(['/', '\\']))
+            .any(|each| each == ".." || each == ".")
 }
 
 /// Removes what boxed runs kept under `id` in `root`: each of `projects` the thread recorded, then
