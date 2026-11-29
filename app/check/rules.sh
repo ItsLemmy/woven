@@ -434,14 +434,25 @@ PLATE
   expect '^browser: ilo keys back by escape$' "Escape on the step's line didn't give the keyboard back"
   [ "$(grep -c '^browser: ilo key pressed ' "$log" || true)" = "$pressed" ] ||
     missed "Escape on the step's line pressed one of its buttons"
-  await "^browser: task picture $own_tab at " || fail "the conversation didn't picture the page handed to the user"
-  read -r wx wy ww wh << PICTURE
+  # The step's page opens by itself again as its picture turns to Needs you; while it hasn't, the
+  # user watches it from its picture.
+  if [ "$(grep "^browser: task page $own_tab \(watched\|back\)\$" "$log" | tail -1)" != "browser: task page $own_tab watched" ]; then
+    await "^browser: task picture $own_tab at " || fail "the conversation didn't picture the page handed to the user"
+    read -r wx wy ww wh << PICTURE
 $(grep "^browser: task picture $own_tab at " "$log" | tail -1 | cut -d' ' -f6-)
 PICTURE
-  placed=$(grep -c "^browser: task page $own_tab in place\$" "$log" || true)
-  send click $((wx + ww / 2)) $((wy + wh / 2))
-  await_more "^browser: task page $own_tab in place\$" "$placed" ||
-    fail "a click on the picture of the page handed to the user didn't watch it"
+    opens=$(grep -c "^browser: task page $own_tab watched\$" "$log" || true)
+    send click $((wx + ww / 2)) $((wy + wh / 2))
+    await_more "^browser: task page $own_tab watched\$" "$opens" ||
+      fail "a click on the picture of the page handed to the user didn't watch it"
+  fi
+  # In place since it was last watched, or once it comes to rest.
+  placed=$(awk -v w="browser: task page $own_tab watched" -v p="browser: task page $own_tab in place" \
+    '$0 == w { n = 0 } $0 == p { n++ } END { print n + 0 }' "$log")
+  if [ "$placed" = 0 ]; then
+    await_more "^browser: task page $own_tab in place\$" "$(grep -c "^browser: task page $own_tab in place\$" "$log" || true)" ||
+      fail "the page handed to the user didn't come to rest in place to do its step"
+  fi
   rows=$(grep -c '^browser: agent logged mcp-client moved on ' "$log" || true)
   go_from_bar "$local_site/rules-own.html?done"
   await "^browser: agent mcp-client held $own_tab moved on\$" ||

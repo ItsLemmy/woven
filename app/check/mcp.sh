@@ -943,8 +943,17 @@ picture() {
   await_log "^browser: task picture $1 at " "the conversation didn't picture tab $1"
   grep "^browser: task picture $1 at " "$log" | tail -1 | cut -d' ' -f6-
 }
-# Watches the agent's tab $1 from its picture, from the conversation.
+# Watches the agent's tab $1 from its picture, from the conversation. A step's page opens by
+# itself as its picture turns to Needs you, and one watched already is left as it is, once in place.
 watch() {
+  if [ "$(grep "^browser: task page $1 \(watched\|back\)\$" "$log" | tail -1)" = "browser: task page $1 watched" ]; then
+    placed=$(awk -v w="browser: task page $1 watched" -v p="browser: task page $1 in place" \
+      '$0 == w { n = 0 } $0 == p { n++ } END { print n + 0 }' "$log")
+    [ "$placed" != 0 ] && return 0
+    await_more "^browser: task page $1 in place\$" "$(grep -c "^browser: task page $1 in place\$" "$log" || true)" ||
+      fail "tab $1's page, open by itself, didn't come to rest in place"
+    return 0
+  fi
   read -r wx wy ww wh <<PICTURE
 $(picture "$1")
 PICTURE
