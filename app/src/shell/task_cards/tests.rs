@@ -1949,7 +1949,8 @@ fn a_threads_line_shows_a_tabs_x_and_its_click_archives(cx: &mut TestAppContext)
     let row = row_middle(&shell, 11, cx);
     pointer_to(row, cx);
     host.take();
-    cx.simulate_click(tab_x(&shell, row, cx), Modifiers::none());
+    let x = tab_x(&shell, row, cx);
+    cx.simulate_click(x, Modifiers::none());
     cx.run_until_parked();
     assert!(
         host.take().contains(&"close 11".to_string()),
