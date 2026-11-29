@@ -102,7 +102,7 @@ pub fn list(wire: &dyn Wire, endpoint: &Endpoint) -> Result<Vec<Listed>, Failure
 }
 
 /// What stops a turn: its connections, which a cancel closes, so a read blocked on a maker gone
-/// quiet ends at once, and a pause before a retry, which a cancel cuts short.
+/// quiet ends at once where the OS wakes it, and a pause before a retry, which a cancel cuts short.
 pub struct Cancel {
     agent: ureq::Agent,
     stopped: Mutex<bool>,
@@ -284,8 +284,24 @@ pub struct Remote {
     endpoint: Arc<Endpoint>,
     model: String,
     caps: Caps,
-    /// The turn under way and what stops it.
-    going: RefCell<Option<(u32, Arc<Cancel>)>>,
+    /// The turn under way.
+    going: RefCell<Option<Going>>,
+}
+
+/// A turn under way: what stops it, and where its deltas go until it's stopped.
+struct Going {
+    turn: u32,
+    cancel: Arc<Cancel>,
+    out: Arc<Mutex<Option<UnboundedSender<(u32, Delta)>>>>,
+}
+
+impl Going {
+    /// Its deltas end here, whatever its read does: a closed socket wakes a read blocked on it on
+    /// Linux and macOS but not on Windows, where the read ends at its next line or its silence.
+    fn stop(&self) {
+        self.cancel.cancel();
+        self.out.lock().unwrap().take();
+    }
 }
 
 impl Remote {
@@ -307,17 +323,25 @@ impl Model for Remote {
 
     fn turn(&self, turn: u32, request: Request, out: UnboundedSender<(u32, Delta)>) {
         let cancel = Arc::new(Cancel::new(self.endpoint.patience));
+        let failed = out.clone();
+        let out = Arc::new(Mutex::new(Some(out)));
+        let going = Going {
+            turn,
+            cancel: cancel.clone(),
+            out: out.clone(),
+        };
         // A conversation has one turn under way, so one before it is over.
-        if let Some((_, before)) = self.going.replace(Some((turn, cancel.clone()))) {
-            before.cancel();
+        if let Some(before) = self.going.replace(Some(going)) {
+            before.stop();
         }
         let (wire, endpoint, model) = (self.wire, self.endpoint.clone(), self.model.clone());
-        let failed = out.clone();
         let started = std::thread::Builder::new()
             .name("model turn".into())
             .spawn(move || {
                 stream(wire, &endpoint, &model, &request, &cancel, &mut |delta| {
-                    let _ = out.unbounded_send((turn, delta));
+                    if let Some(out) = &*out.lock().unwrap() {
+                        let _ = out.unbounded_send((turn, delta));
+                    }
                 });
             });
         if started.is_err() {
@@ -326,10 +350,10 @@ impl Model for Remote {
     }
 
     fn cancel(&self, turn: u32) {
-        if let Some((going, cancel)) = &*self.going.borrow()
-            && *going == turn
+        if let Some(going) = &*self.going.borrow()
+            && going.turn == turn
         {
-            cancel.cancel();
+            going.stop();
         }
     }
 }
