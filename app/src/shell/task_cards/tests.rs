@@ -481,6 +481,7 @@ fn the_finding_is_plain_and_capped() {
         text: text.to_string().into(),
         at: Instant::now(),
         images: Vec::new(),
+        pages: Vec::new(),
     };
     let answer = "## Booked\n\n**Taberna** for [two at 20:00](https://taberna.example/booking), \
                   by the `window`.\nSee <https://taberna.example/menu>.\u{202E}fdp.exe\n\n\
@@ -1286,13 +1287,21 @@ fn the_chip_is_the_conversations_never_the_lines(cx: &mut TestAppContext) {
 /// work draws, on the loading dots' clock, which holds still with motion reduced.
 #[gpui::test]
 fn an_idle_list_draws_nothing(cx: &mut TestAppContext) {
-    let (shell, _, cx) = shell_with(cx, cards(&[(1, Dot::Done), (2, Dot::Ended)]));
+    let waiting_session = Card {
+        replies: false,
+        ..card(4, Dot::Waiting)
+    };
+    let mut idle = cards(&[(1, Dot::Done), (2, Dot::Ended)]);
+    idle.insert(0, waiting_session);
+    let (shell, _, cx) = shell_with(cx, idle);
     draw(&shell, cx);
     shell.read_with(cx, |shell, _| {
         assert!(!shell.cards_moving(later()), "the list moves at rest");
         assert!(!shell.cards_live());
         assert!(!shell.breath.pending(), "a timer is out");
     });
+    let knots = super::KNOTS.take();
+    assert!(!knots.is_empty() && knots.iter().all(|(_, strength)| strength.is_none()));
     shell.update(cx, |shell, cx| {
         shell.set_task_cards(
             cards(&[(1, Dot::Done), (2, Dot::Ended), (3, Dot::Working)]),
@@ -1305,12 +1314,168 @@ fn an_idle_list_draws_nothing(cx: &mut TestAppContext) {
         assert!(shell.breath.pending());
         assert!(!shell.cards_moving(later()));
     });
+    // A thread waiting on the user moves its knot on the same clock.
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(cards(&[(1, Dot::Done), (5, Dot::Waiting)]), cx)
+    });
+    draw(&shell, cx);
+    assert!(
+        shell.read_with(cx, |shell, _| shell.cards_live()),
+        "the knot doesn't move"
+    );
     still(cx);
     draw(&shell, cx);
     assert!(
         !shell.read_with(cx, |shell, _| shell.cards_live()),
-        "the ring turns with motion reduced"
+        "the knot moves with motion reduced"
     );
+}
+
+/// A thread's line has the knot where a tab's row has its favicon, its title where the tab's title
+/// is: the knot at the favicon's drawn size, centred on the favicon's column and on its own
+/// title's line. An outside app's session keeps its own mark.
+#[gpui::test]
+fn a_threads_knot_and_title_stand_where_a_tabs_favicon_and_title_do(cx: &mut TestAppContext) {
+    use crate::tokens::shell::FAVICON_DRAWN;
+    let hey = Card {
+        title: "Hey".into(),
+        ..card(1, Dot::Working)
+    };
+    let session = Card {
+        replies: false,
+        ..card(2, Dot::Working)
+    };
+    let (shell, _, cx) = shell_with(cx, vec![session, hey]);
+    for motion in [false, true] {
+        cx.update(|_, cx| cx.set_reduce_motion(motion));
+        draw(&shell, cx);
+        let knot = crate::shell::noted::drawn("knot task-1").expect("a thread's line has no knot");
+        let favicon = crate::shell::noted::drawn("favicon 10").expect("a tab's row has no favicon");
+        let title = crate::shell::noted::drawn("title task-1").expect("no thread title");
+        let tab_title = crate::shell::noted::drawn("title 10").expect("no tab title");
+        let middle = |bounds: gpui::Bounds<gpui::Pixels>| {
+            (
+                f32::from(bounds.left() + bounds.size.width / 2.),
+                f32::from(bounds.top() + bounds.size.height / 2.),
+            )
+        };
+        assert_eq!(f32::from(knot.size.width), FAVICON_DRAWN);
+        assert_eq!(f32::from(knot.size.height), FAVICON_DRAWN);
+        assert_eq!(
+            middle(knot).0,
+            middle(favicon).0,
+            "off the favicon's column"
+        );
+        assert_eq!(middle(knot).1, middle(title).1, "off its title's line");
+        assert_eq!(title.left(), tab_title.left(), "the titles don't line up");
+        assert_eq!(
+            crate::shell::noted::drawn("knot task-2"),
+            None,
+            "a session has the knot"
+        );
+    }
+}
+
+/// A thread's knot breathes while it works and while it waits on the user, and stands still at
+/// full strength once it's done or stopped, and under Reduce Motion, where the amber dot after
+/// the title alone says it needs the user.
+#[gpui::test]
+fn a_threads_knot_moves_only_while_it_works_or_waits(cx: &mut TestAppContext) {
+    let breath = crate::motion::LOOP_PERIOD.as_secs_f32();
+    let (shell, _, cx) = shell_with(cx, cards(&[(1, Dot::Working)]));
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let drawn = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        super::KNOTS.take();
+        draw(shell, cx);
+        let knots = super::KNOTS.take();
+        let (_, strength) = (knots.iter().rev())
+            .find(|(agent, _)| agent.as_ref() == "task-1")
+            .expect("no knot drawn");
+        *strength
+    };
+    let full = drawn(&shell, cx).expect("the knot stands still at work");
+    tick(breath / 2.);
+    let low = drawn(&shell, cx).expect("the knot stands still at work");
+    assert!(
+        full - low > 0.5,
+        "the knot doesn't breathe: {full} to {low}"
+    );
+    assert_eq!(
+        crate::shell::noted::drawn("dot task-1"),
+        None,
+        "a dot at work"
+    );
+
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(cards(&[(1, Dot::Waiting)]), cx)
+    });
+    let full = drawn(&shell, cx).expect("the knot stands still while it waits");
+    tick(breath / 2.);
+    let low = drawn(&shell, cx).expect("the knot stands still while it waits");
+    assert!(
+        full - low > 0.5,
+        "the knot doesn't breathe: {full} to {low}"
+    );
+    assert!(
+        crate::shell::noted::drawn("dot task-1").is_some(),
+        "no amber dot"
+    );
+    assert!(shell.read_with(cx, |shell, _| shell.cards_live()));
+
+    still(cx);
+    assert_eq!(
+        drawn(&shell, cx),
+        None,
+        "the knot moves with motion reduced"
+    );
+    assert!(
+        crate::shell::noted::drawn("dot task-1").is_some(),
+        "no amber dot with motion reduced"
+    );
+    assert!(!shell.read_with(cx, |shell, _| shell.cards_live()));
+
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    for dot in [Dot::Done, Dot::Ended] {
+        shell.update(cx, |shell, cx| shell.set_task_cards(cards(&[(1, dot)]), cx));
+        assert_eq!(drawn(&shell, cx), None, "the knot moves at rest: {dot:?}");
+        assert!(
+            !shell.read_with(cx, |shell, _| shell.cards_live()),
+            "{dot:?}"
+        );
+    }
+}
+
+/// At 16 points an outline that changes reads as another glyph each frame, so every frame of a
+/// thread's knot at work or waiting draws the knot at rest, as the recents draw it, and only how
+/// strongly it's inked moves.
+#[gpui::test]
+fn every_frame_of_a_moving_knot_has_its_resting_outline(cx: &mut TestAppContext) {
+    use crate::shell::knot::DRAWN;
+    let rest = crate::product::mark_path(crate::tokens::shell::FAVICON_DRAWN);
+    let (shell, _, cx) = shell_with(cx, cards(&[(1, Dot::Working)]));
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    for dot in [Dot::Working, Dot::Waiting] {
+        shell.update(cx, |shell, cx| shell.set_task_cards(cards(&[(1, dot)]), cx));
+        let mut strengths = Vec::new();
+        // Three seconds of frames, 30 ms apart, as the breath's clock draws them.
+        for frame in 0..100 {
+            DRAWN.take();
+            draw(&shell, cx);
+            let drawn = DRAWN.take();
+            assert!(!drawn.is_empty(), "{dot:?}: no knot in frame {frame}");
+            for (path, strength) in drawn {
+                assert_eq!(path, rest, "{dot:?}: frame {frame} changes the outline");
+                strengths.push(strength);
+            }
+            tick(0.03);
+        }
+        let (low, high) =
+            (strengths.iter()).fold((1f32, 0f32), |(low, high), s| (low.min(*s), high.max(*s)));
+        assert!(
+            high - low > 0.5,
+            "{dot:?}: the knot doesn't breathe: {low} to {high}"
+        );
+    }
 }
 
 /// An outside agent's session is numbered with the tasks, so its card and its motion are its own,
@@ -1808,18 +1973,15 @@ fn the_joined_cards_title_reads_on_its_stage() {
     }
 }
 
-/// The shown thread's card is a shape of its own in its stage's colour (spec-sidebar, "Thread,
-/// shown"): it takes the stage's fill, has no outline of its own, is inset at both sides and has
-/// four round corners, with a hairline of light round it on a dark stage and none on a light one.
-/// A line not shown, a tab's, has no frame, and goes back to none once another thread is shown.
+/// The shown thread's card is the open tab's pane (#4398): the pane of the window's look, with no
+/// light, since a thread has no icon of its own, inset at both sides. A line not shown, a tab's,
+/// has no frame, and goes back to none once another thread is shown.
 #[gpui::test]
-fn the_shown_threads_card_is_a_shape_of_its_own_in_its_stages_colour(cx: &mut TestAppContext) {
+fn the_shown_threads_card_is_the_open_tabs_pane(cx: &mut TestAppContext) {
     use super::card::Framed;
-    use crate::palette::Tone;
-    use crate::shell::own_shape::OWN_SHAPE;
+    use crate::shell::pane::PANES;
     use crate::theme::Appearance;
-    use crate::tokens::shell::task_card::RADIUS;
-    use crate::tokens::shell::{DIVIDER, PLATE_INSET};
+    use crate::tokens::shell::PLATE_INSET;
     let two = vec![
         paged(2, Dot::Done, &[1020]),
         paged(1, Dot::Working, &[1010]),
@@ -1861,9 +2023,9 @@ fn the_shown_threads_card_is_a_shape_of_its_own_in_its_stages_colour(cx: &mut Te
             shell.run(Command::Appearance(appearance), "ui", cx)
         });
         cx.run_until_parked();
-        OWN_SHAPE.set(None);
+        PANES.take();
         draw(&shell, cx);
-        let own = OWN_SHAPE.take().expect("the card's own shape");
+        let panes = PANES.take();
         let (edge, plate, palette) = shell.read_with(cx, |shell, _| {
             (
                 shell.width(),
@@ -1877,22 +2039,12 @@ fn the_shown_threads_card_is_a_shape_of_its_own_in_its_stages_colour(cx: &mut Te
             edge - PLATE_INSET,
             "{appearance:?}: the shown card's right end"
         );
-        let stage = crate::shell::conversation::stage_fill(&palette);
-        assert_eq!(own.fill, gpui::Hsla::from(stage), "{appearance:?}");
-        assert_eq!(own.shape, plate, "{appearance:?}");
-        assert_eq!(
-            own.corners,
-            gpui::Corners::all(gpui::px(RADIUS)),
-            "{appearance:?}"
-        );
-        let on = palette.on_fill(stage);
-        let line = (on.tone == Tone::Dark).then(|| on.faint(DIVIDER));
-        assert_eq!(own.outline, line, "{appearance:?}");
-        assert_eq!(
-            own.outline.is_some(),
-            appearance == Appearance::Dark,
-            "{appearance:?}"
-        );
+        // The pane laid where the card is.
+        let card = (panes.iter())
+            .find(|pane| pane.shape == plate)
+            .unwrap_or_else(|| panic!("{appearance:?}: no pane on the card in {panes:?}"));
+        assert_eq!(card.look.tone, palette.tone, "{appearance:?}");
+        assert_eq!(card.look.glow, None, "{appearance:?}");
     }
     show(&shell, "task-1", cx);
     assert_eq!(framed(&shell, "task-1", cx), Framed::Own);

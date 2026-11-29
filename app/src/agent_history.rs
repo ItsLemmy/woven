@@ -85,6 +85,12 @@ pub struct Sorted {
 }
 
 impl Past {
+    /// Whether it was one of the user's own threads, asked from ⌘T, whose id is its task's,
+    /// task-N, and its start: an outside app's session's is session-N's.
+    pub fn thread(&self) -> bool {
+        self.id.starts_with("task-")
+    }
+
     /// A sort's entry, by `assistant`'s id, such as "claude", from `started` to `ended`.
     pub fn sort(assistant: &str, started: u64, ended: u64, sorted: Sorted) -> Past {
         Past {
@@ -343,6 +349,19 @@ pub fn outside(entries: Vec<Past>, begin: u64, end: u64) -> Vec<Past> {
     (entries.into_iter())
         .filter(|past| begin >= end || past.ended < begin || past.started > end)
         .collect()
+}
+
+/// `entries` with `past` back where it ended among them, newest first, unless one of its id is
+/// there.
+pub fn restored(mut entries: Vec<Past>, past: Past) -> Vec<Past> {
+    if entries.iter().any(|each| each.id == past.id) {
+        return entries;
+    }
+    let at = (entries.iter())
+        .position(|each| each.ended < past.ended)
+        .unwrap_or(entries.len());
+    entries.insert(at, past);
+    entries
 }
 
 /// `entries` without the one `id`.

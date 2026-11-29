@@ -50,6 +50,12 @@ fn main() {
     if header_text.contains("BC_SECRET_KIND_CARD") {
         println!("cargo:rustc-cfg=header_secret_kind");
     }
+    // Pausing a thread's media (#4530) is in the build line's header before dev/rework's, as
+    // above.
+    println!("cargo::rustc-check-cfg=cfg(header_agent_pause_media)");
+    if header_text.contains("bc_agent_pause_media") {
+        println!("cargo:rustc-cfg=header_agent_pause_media");
+    }
     native(&root, &header, &os);
     if os == "macos" {
         wall_launcher(&root);

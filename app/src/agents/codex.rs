@@ -661,6 +661,33 @@ mod tests {
         assert_eq!(lines[0]["params"]["input"][0]["text"], "Also Porto");
     }
 
+    /// A tab picked for a reply goes in Codex's input as the message task.rs gives every road, its
+    /// address after the words as a start's pages are (`with_added`): steered into the turn under
+    /// way, and as the next turn.
+    #[test]
+    fn a_tab_picked_for_a_reply_goes_in_its_input() {
+        let parks = ["https://www.atlas.example/parks".to_string()];
+        let given = crate::agents::task::with_added("Also these parks".into(), &parks);
+        assert!(
+            given.ends_with("\nhttps://www.atlas.example/parks"),
+            "{given}"
+        );
+        let state = super::State::default();
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.thread = Some("t1".into());
+            inner.turn = Some("turn-7".into());
+        }
+        let lines = sent(|stdin| assert!(!super::steer(stdin, &state, &given, &[]).unwrap()));
+        assert_eq!(lines[0]["method"], "turn/steer");
+        assert_eq!(lines[0]["params"]["input"][0]["text"], json!(given));
+
+        state.inner.lock().unwrap().turn = None;
+        let lines = sent(|stdin| super::say(stdin, &state, &given, &[]).unwrap());
+        assert_eq!(lines[0]["method"], "turn/start");
+        assert_eq!(lines[0]["params"]["input"][0]["text"], json!(given));
+    }
+
     /// A turn names the model only once the user picked one, and then its id.
     #[test]
     fn a_turn_names_the_model_the_user_picked() {

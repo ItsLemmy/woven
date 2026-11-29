@@ -21,11 +21,20 @@ use super::{
 };
 use crate::agent_history::{self, Past};
 use crate::shell::access::Accessible;
+use crate::shell::noted::noted;
 use crate::tokens::shell::library::{
     HISTORY_GAP, HISTORY_PAD, HISTORY_PITCH, HISTORY_POINTED_RIGHT, HISTORY_TIME_LINE,
     HISTORY_TIME_SIZE, HISTORY_TITLE_LINE, HISTORY_TITLE_SIZE, SEARCH_RIGHT, SEARCH_X,
 };
 use crate::tokens::shell::{CLOSE_GLYPH, CLOSE_HOVERED, CLOSE_SIZE, NAV_RADIUS};
+
+/// A closed tab's title's name for a test, as its favicon's is.
+fn selector(row: Item) -> Option<String> {
+    match row {
+        Item::Tab(index) => Some(format!("title archived-tab {index}")),
+        _ => None,
+    }
+}
 
 /// How many pages History asks for at a time: a few screens of its rows.
 const PAGE: usize = 60;
@@ -277,6 +286,7 @@ impl Shell {
                             .text_size(px(HISTORY_TITLE_SIZE))
                             .line_height(px(HISTORY_TITLE_LINE))
                             .text_color(self.palette.text(UNSELECTED_TITLE))
+                            .children(selector(row).and_then(|name| noted(|| name)))
                             .child(title),
                     )
                     .children(end),

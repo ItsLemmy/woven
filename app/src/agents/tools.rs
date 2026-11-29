@@ -102,7 +102,8 @@ pub static TASK_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
      When you're done, call finish with the result in a sentence or two, and its summary in one \
      short line, such as “Gulbenkian, Sat 10:00–21:00”. Give finish tabs only when the user must \
      act there themselves: pay, sign, submit, or take over a session. Otherwise give none. Keep \
-     what you say to the user short and plain."
+     what you say to the user short and plain. A fact you took from a page links to that page \
+     inline by its title, as [Title](address), never as a bare address."
         ),
         most = crate::tokens::agents::helpers::MOST,
     )
@@ -178,6 +179,9 @@ pub const YOUR_TABS: [&str; 2] = ["your_tabs", "open_your_tab"];
 /// The target of open_tab's step and entry for a copy of one of the user's tabs, which no call
 /// gives, as open_tab's target is its own to set.
 pub const FROM_YOUR_TABS: &str = "your tabs";
+/// The activity log's action for a reply of the user's (TF7): one that took the thread up, and
+/// one that went with tabs picked for it, which counts them as a start's entry does.
+pub const REPLIED: &str = "resumed";
 
 /// The characters an answer holds at most, whatever the tool: an agent uses little of a long one,
 /// which fills its context (#3657). Each tool's own cut comes first, where it can say how to get
@@ -1484,9 +1488,10 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
         }
         MOVED_ON => return format!("Took {} back when the page moved on", site(NO_SITE)),
         PROGRAM_SEARCHED => return "Searched the web".into(),
-        // The user's Hand Back on a stopped task, with how many pages: never a title or a site.
-        PAGES_BACK if !did.target.is_empty() => {
-            return format!("{} · {}", describe(PAGES_BACK), did.target);
+        // The user's Hand Back on a stopped task, and a reply with tabs picked for it, with how
+        // many pages: never a title or a site.
+        PAGES_BACK | REPLIED if !did.target.is_empty() => {
+            return format!("{} · {}", describe(&did.tool), did.target);
         }
         action => return describe(action).to_string(),
     };
@@ -1829,7 +1834,7 @@ pub fn describe(action: &str) -> &'static str {
         "title" => "Named the thread",
         "ask" => "Asked you",
         "answered" => "You answered",
-        "resumed" => "You replied",
+        REPLIED => "You replied",
         // AL1–AL3 (batch 28).
         "finish" => "Replied",
         "done" => "Went quiet",
