@@ -3323,6 +3323,100 @@ fn cmd_enter_sends_the_reply_the_other_way(cx: &mut TestAppContext) {
     );
 }
 
+/// A double-click on Send sends once: the Stop it turns into under the pointer takes no press for
+/// a moment, while ⌘. stops at once, and Stop takes a press again once the moment has gone. A
+/// word typed and sent at once isn't held: only a press that sent arms it.
+#[gpui::test]
+fn a_double_click_on_send_doesnt_stop_what_it_sent(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    cx.update(|_, cx| crate::shell::agent_bar::bind(cx));
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(conversation(3)), cx)
+    });
+    cx.run_until_parked();
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    cx.simulate_input("Ryanair");
+    cx.run_until_parked();
+    host.take();
+    view.update(cx, |view, _| view.stop_logged.set(None));
+    let round = view
+        .read_with(cx, |view, _| view.round_drawn.get())
+        .unwrap();
+    cx.simulate_click(round.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(host.take(), [r#"task task-1 Reply("Ryanair")"#.to_string()]);
+    let stop = view.read_with(cx, |view, _| view.stop_logged.get());
+    assert_eq!(
+        stop,
+        Some(round),
+        "Send didn't turn into Stop under the pointer"
+    );
+    cx.simulate_click(round.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(host.take().is_empty(), "the second press stopped it");
+    cx.simulate_keystrokes("cmd-.");
+    assert!(host.take().contains(&"task task-1 Stop".to_string()));
+    cx.executor().advance_clock(super::SENT_GUARD);
+    cx.simulate_click(round.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        host.take(),
+        ["task task-1 Stop".to_string()],
+        "Stop stayed held"
+    );
+}
+
+/// What's typed in a thread's composer waits while another thread shows, and is back as it shows
+/// again, the caret after it. It's kept in memory only, so nothing writes it.
+#[gpui::test]
+fn a_threads_draft_waits_while_another_thread_shows(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    let other = Card {
+        agent: "task-2".into(),
+        title: "Hotel in Porto".into(),
+        ..card()
+    };
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![card(), other.clone()], cx)
+    });
+    let reply = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            shell.talk.as_ref().unwrap().view.read(cx).reply.clone()
+        })
+    };
+    let typed = |cx: &mut VisualTestContext| {
+        let reply = reply(cx);
+        reply.read_with(cx, |reply, _| reply.text().to_string())
+    };
+    let field = reply(cx);
+    cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+    cx.simulate_input("Also Porto");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("under 150");
+    shell.update(cx, |shell, cx| shell.show_task("task-2".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(typed(cx), "", "the other thread's field is its own");
+    shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(typed(cx), "Also Porto\nunder 150");
+    let field = reply(cx);
+    cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+    cx.simulate_input("!");
+    assert_eq!(typed(cx), "Also Porto\nunder 150!", "the caret is after it");
+    // A thread that goes takes its draft with it.
+    shell.update(cx, |shell, cx| shell.show_task("task-2".into(), cx));
+    cx.run_until_parked();
+    let kept = |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.drafts.len());
+    assert_eq!(kept(cx), 1);
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![other.clone()], cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(kept(cx), 0, "a gone thread's draft stayed");
+}
+
 /// ⌘. stops the thread at work from its composer, with words typed in the field too, where ↩
 /// would send them and ⇧↩ start a line.
 #[gpui::test]
