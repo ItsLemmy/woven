@@ -888,7 +888,7 @@ void Tab::Close() {
 void Tab::ReportClosed() {
   // Closed, never only unloaded: what it asked for goes with it.
   if (const std::optional<PagesToForget> forgetting = std::exchange(forgetting_, std::nullopt)) {
-    forgetting->Forget(profile());
+    forgetting->Forget(profile(), id_);
   }
   if (const std::optional<bool> said = in_field_.Closed(); said && Host().tab_page_in_field) {
     Host().tab_page_in_field(Host().context, id_, *said);
