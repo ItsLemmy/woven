@@ -282,12 +282,12 @@ fn aboves(rules: &Rules) -> Vec<PathBuf> {
 /// character in a name of the user's widens it to another folder, one inside it or one above.
 #[test]
 fn the_regex_above_matches_each_folder_alone() {
-    let folders: Vec<PathBuf> = [
-        "/a/b.c", "/x|y", "/p(q)*", "/r\\s+", "/t[u]$", "/v^{2}?", "/w x",
-    ]
-    .iter()
-    .map(PathBuf::from)
-    .collect();
+    let mut names = vec!["/a/b.c", "/x|y", "/p(q)*", "/t[u]$", "/v^{2}?", "/w x"];
+    // A backslash is a separator on Windows, so there it names no one folder.
+    if cfg!(unix) {
+        names.push("/r\\s+");
+    }
+    let folders: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
     let regex = fancy_regex::Regex::new(&matching(&folders).unwrap()).unwrap();
     for folder in &folders {
         assert!(
