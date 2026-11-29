@@ -563,8 +563,10 @@ fn many_removals_each_ask_the_assistant() {
 /// run's own, under a folder named `projects`, by its whole path.
 #[test]
 fn the_file_keeps_each_threads_projects_folders_and_no_other() {
-    let root = profile("projects-file").join(FOLDER);
-    let projects = Path::new("/home/someone/.claude/projects");
+    let dir = profile("projects-file");
+    let root = dir.join(FOLDER);
+    let claude = dir.join(".claude");
+    let projects = claude.join("projects");
     let own = |id: &Id| projects.join(format!("-p-Kept-tasks-{}", id.as_str()));
     let mut kept = Kept::default();
     let id = Id::new();
@@ -582,12 +584,13 @@ fn the_file_keeps_each_threads_projects_folders_and_no_other() {
 
     let other = Id::new();
     let shaped = format!("-p-Kept-tasks-{}", other.as_str());
+    let path = |path: PathBuf| path.to_str().unwrap().to_string();
     let changed = json!([{ "id": other.as_str(), "cli": "claude", "projects": [
-        "/home/someone/.claude/projects/-Users-someone-Code-app",
-        format!("/home/someone/.claude/elsewhere/{shaped}"),
-        format!("relative/projects/{shaped}"),
-        format!("/home/someone/.claude/projects/../projects/{shaped}"),
-        format!("/home/someone/.claude/projects/{shaped}"),
+        path(projects.join("-Users-someone-Code-app")),
+        path(claude.join("elsewhere").join(&shaped)),
+        path(Path::new("relative/projects").join(&shaped)),
+        path(projects.join("..").join("projects").join(&shaped)),
+        path(projects.join(&shaped)),
     ]}]);
     std::fs::write(root.join(INDEX), changed.to_string()).unwrap();
     let mut after = Kept::default();
