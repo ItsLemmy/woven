@@ -2209,6 +2209,16 @@ bc_id Window::RemoveHistory(Profile* profile, const GURL& url, base::Time begin,
   return suggestions_->RemoveVisits(url, begin, end);
 }
 
+bc_id Window::ClearHistory(Profile* profile, base::Time begin, base::Time end) {
+  if (closing_ || !profile) {
+    return 0;
+  }
+  if (!suggestions_ || suggestions_->profile() != profile) {
+    suggestions_ = std::make_unique<Suggestions>(id_, profile);
+  }
+  return suggestions_->ClearVisits(begin, end);
+}
+
 content::WebContents* Window::OpenTab(Profile* profile,
                                       const GURL& url,
                                       bool when_shown,

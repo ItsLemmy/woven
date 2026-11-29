@@ -63,6 +63,10 @@ class Suggestions : public AutocompleteController::Observer, public ProfileObser
   // Remove's, or 0 if it can't (bc_window_remove_history).
   bc_id RemoveVisits(const GURL& url, base::Time begin, base::Time end);
 
+  // As RemoveVisits, every page's visits from |begin| to |end|, as the Library's History clears
+  // browsing history (bc_window_clear_history).
+  bc_id ClearVisits(base::Time begin, base::Time end);
+
  private:
   // A removal: the suggestion's URL, what Chrome's deletion took out, the pages and a search's
   // keyword and term, and the span of their visits it took, or all of them while |end| is null,
@@ -81,6 +85,8 @@ class Suggestions : public AutocompleteController::Observer, public ProfileObser
     std::vector<std::pair<TemplateURLID, std::u16string>> searches;
     base::Time begin;
     base::Time end;
+    // Every page's visits in the span, ClearVisits's, rather than |pages| and |searches|.
+    bool every_page = false;
     scoped_refptr<RemovedHistory> removed;
     State state = State::kTaking;
   };

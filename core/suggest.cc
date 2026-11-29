@@ -267,9 +267,12 @@ bool Suggestions::RemoveAgain(bc_id id) {
   removal->second.removed = base::MakeRefCounted<RemovedHistory>();
   history->ScheduleDBTask(
       FROM_HERE,
-      std::make_unique<KeepHistory>(removal->second.removed, removal->second.pages,
-                                    removal->second.searches, removal->second.begin,
-                                    removal->second.end, /*take_out=*/true, ListAgain()),
+      removal->second.every_page
+          ? std::make_unique<KeepHistory>(removal->second.removed, removal->second.begin,
+                                          removal->second.end, ListAgain())
+          : std::make_unique<KeepHistory>(removal->second.removed, removal->second.pages,
+                                          removal->second.searches, removal->second.begin,
+                                          removal->second.end, /*take_out=*/true, ListAgain()),
       &history_tasks_);
   return true;
 }
@@ -298,6 +301,30 @@ bc_id Suggestions::RemoveVisits(const GURL& url, base::Time begin, base::Time en
       std::make_unique<KeepHistory>(removal.removed, removal.pages, removal.searches, begin, end,
                                     /*take_out=*/true, ListAgain()),
       &history_tasks_);
+  const bc_id id = NextRemoval();
+  Hold(id, std::move(removal));
+  return id;
+}
+
+bc_id Suggestions::ClearVisits(base::Time begin, base::Time end) {
+  history::HistoryService* history =
+      profile_->IsOffTheRecord()
+          ? nullptr
+          : HistoryServiceFactory::GetForProfile(profile_, ServiceAccessType::EXPLICIT_ACCESS);
+  if (!history || !history->BackendLoaded() || begin >= end) {
+    return 0;
+  }
+  Removal removal;
+  removal.begin = begin;
+  removal.end = end;
+  removal.every_page = true;
+  // As RemoveVisits: read and taken out in one task, so it's out at once. What it read stays only
+  // in this removal, in memory, until it's put back or the window lets it go.
+  removal.state = Removal::State::kOut;
+  removal.removed = base::MakeRefCounted<RemovedHistory>();
+  history->ScheduleDBTask(FROM_HERE,
+                          std::make_unique<KeepHistory>(removal.removed, begin, end, ListAgain()),
+                          &history_tasks_);
   const bc_id id = NextRemoval();
   Hold(id, std::move(removal));
   return id;
