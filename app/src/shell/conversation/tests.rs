@@ -2351,10 +2351,7 @@ fn no_key_presses_an_ilo_lines_button(cx: &mut TestAppContext) {
         cx.simulate_keystrokes(keys);
     }
     assert!(
-        !host
-            .take()
-            .iter()
-            .any(|line| line.contains("SetTier")),
+        !host.take().iter().any(|line| line.contains("SetTier")),
         "a key pressed an ilo line's button"
     );
 }
@@ -2602,10 +2599,7 @@ fn keys_ended_by_a_window_over_the_line_leave_the_windows_keys_heard(cx: &mut Te
     cx.simulate_keystrokes("enter");
     assert_eq!(view.read_with(cx, |view, _| view.ilo_ring(7)), None);
     assert!(
-        !host
-            .take()
-            .iter()
-            .any(|line| line.contains("SetTier")),
+        !host.take().iter().any(|line| line.contains("SetTier")),
         "a key after the window pressed an ilo line's button"
     );
     // The command's own key, through the window's bindings.

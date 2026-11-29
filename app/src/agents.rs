@@ -966,6 +966,12 @@ pub struct Agents {
     strand_calling: Option<String>,
     /// The tabs the user holds from agents, by tab.
     held: HashMap<u64, Held>,
+    /// The agents' tabs whose page has the user's keyboard in a field, as the core says
+    /// (`page_in_field`): a call on one waits until the field lets it go (#4462).
+    in_field: HashSet<u64>,
+    /// The calls waiting on a tab in `in_field`, in the order they came, each with the strand it's
+    /// of, if any (`strand_calling`).
+    typing: Vec<(Option<String>, Call)>,
     /// The pages whose picture a kept card can't keep for what was put in them (kept/unkept.rs).
     unkept: kept::unkept::Unkept,
     /// The tabs whose page shows its own dialog, such as its alert(), by tab, as the core reports
@@ -1198,6 +1204,8 @@ impl Agents {
             strand_calling: None,
             pins: HashMap::new(),
             held: HashMap::new(),
+            in_field: HashSet::new(),
+            typing: Vec::new(),
             unkept: Default::default(),
             dialogs: HashMap::new(),
             runs: Vec::new(),
@@ -2299,9 +2307,77 @@ impl Agents {
         // check.sh reads this line.
         log!("browser: agent {} calls {}", call.agent, call.tool);
         self.live.insert(call.agent.clone());
+        if let Some(call) = self.wait_while_typing(call, cx) {
+            self.go_on(call, cx);
+        }
+    }
+
+    /// `call`, past the wait for the user's typing: past the fence, it runs.
+    fn go_on(&mut self, call: Call, cx: &mut Context<Self>) {
         if let Some(call) = self.fence_call(call, cx) {
             self.dispatch(call, cx);
         }
+    }
+
+    /// The tabs `call` acts on: those it names, else the one its connection used last.
+    fn tabs_of(&self, call: &Call) -> Vec<u64> {
+        let named = tools::tabs_named(&call.arguments);
+        if !named.is_empty() || tools::NO_TAB_OF_ITS_OWN.contains(&call.tool.as_str()) {
+            return named;
+        }
+        let last = self.current.get(&(call.agent.clone(), call.connection));
+        last.copied().into_iter().collect()
+    }
+
+    /// Holds `call` while a tab it acts on has the user's keyboard in a field, so the agent never
+    /// types or clicks under them: its step says so (FW1), and nothing tells the agent (#4462).
+    /// Every other call goes on.
+    fn wait_while_typing(&mut self, call: Call, cx: &mut Context<Self>) -> Option<Call> {
+        let typed_in = |tab: &u64| self.in_field.contains(tab);
+        if self.in_field.is_empty() || !self.tabs_of(&call).iter().any(typed_in) {
+            return Some(call);
+        }
+        // check.sh reads this line.
+        log!(
+            "browser: agent {} call {} waits while the user types",
+            call.agent,
+            call.tool
+        );
+        self.mark_typing(&call.agent, call.id, true);
+        self.typing.push((self.strand_calling.clone(), call));
+        cx.notify();
+        None
+    }
+
+    /// Whether `tab`'s page has the user's keyboard in a field now, as the core says it as it
+    /// changes (tab_page_in_field), for an agent's tab alone. Once it doesn't, each call that
+    /// waited on it alone goes on, in the order they came, with its entry in the log (FW2).
+    pub fn page_in_field(&mut self, tab: u64, in_field: bool, cx: &mut Context<Self>) {
+        if in_field {
+            self.in_field.insert(tab);
+            return;
+        }
+        if !self.in_field.remove(&tab) {
+            return;
+        }
+        let waiting = std::mem::take(&mut self.typing);
+        let (go, wait): (Vec<_>, Vec<_>) = (waiting.into_iter()).partition(|(_, call)| {
+            !self
+                .tabs_of(call)
+                .iter()
+                .any(|tab| self.in_field.contains(tab))
+        });
+        self.typing = wait;
+        for (strand, call) in go {
+            self.mark_typing(&call.agent, call.id, false);
+            let site = site(&self.browser.tab(tab, cx).url);
+            let strand = strand.unwrap_or_default();
+            self.as_strand(&strand, |agents| {
+                agents.note_page(&call.agent, (call.connection, tab), tools::TYPED, &site, "");
+                agents.go_on(call, cx)
+            });
+        }
+        cx.notify();
     }
 
     /// Whether `call` is one of a task of an outside client's that the user stopped, and with
@@ -3750,6 +3826,9 @@ impl Agents {
         for (_, act) in self.describing.extract_if(|_, act| act.agent == agent) {
             _ = act.reply.send(stopped());
         }
+        for (_, call) in self.typing.extract_if(.., |(_, call)| call.agent == agent) {
+            _ = call.reply.send(stopped());
+        }
         for tab in self.held_from(agent) {
             self.let_go(tab, held::Event::Stop { holder: true }, cx);
         }
@@ -4536,6 +4615,8 @@ impl Agents {
         self.sending
             .retain(|_, sending| !theirs(&sending.agent, sending.connection));
         self.runs.retain(|run| !theirs(&run.agent, run.connection));
+        self.typing
+            .retain(|(_, call)| !theirs(&call.agent, call.connection));
         let held = (self.held.iter())
             .filter(|(_, held)| theirs(&held.agent, held.connection))
             .map(|(&tab, _)| tab)

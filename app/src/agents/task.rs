@@ -476,6 +476,9 @@ pub struct Traced {
     /// The site whose notes its call's answer carried (#4122), by its note's name. From the
     /// answer's own field, which only the app sets, never from the answer's text.
     pub notes: Option<&'static str>,
+    /// Whether its call waits for the user's keyboard to leave a field of its page (#4462), which
+    /// its line says (FW1) until it runs.
+    pub typing: bool,
 }
 
 impl Traced {
@@ -2807,6 +2810,7 @@ impl Agents {
                     picture: None,
                     close: None,
                     notes: None,
+                    typing: false,
                 });
             }
             Out::Swept(_) => {}
@@ -2992,14 +2996,15 @@ impl Agents {
         if text.is_empty() {
             return;
         }
-        // The user's reply ends each step the thread handed them, as its page moving past it does
+        // A reply answers the ask waiting, as a button would, and only that: a step handed to
+        // the user behind it waits its turn.
+        if self.task(agent).is_some_and(|task| task.asking.is_some()) {
+            return self.answer_ask(agent, text, cx);
+        }
+        // Any other reply ends each step the thread handed them, as its page moving past it does
         // (#4462).
         for tab in self.held_from(agent) {
             self.let_go(tab, super::held::Event::HandBack, cx);
-        }
-        // A reply answers the ask waiting, as a button would.
-        if self.task(agent).is_some_and(|task| task.asking.is_some()) {
-            return self.answer_ask(agent, text, cx);
         }
         // One a run before left comes back in its own profile, or not at all (#4105).
         if !self.goes_on(agent) {
@@ -3664,6 +3669,7 @@ impl Agents {
             picture: None,
             close: None,
             notes: None,
+            typing: false,
         });
         // Its first step: it's under way, and what it wrote before it was said along the way.
         task.waiting = None;
@@ -3744,6 +3750,18 @@ impl Agents {
             }
         }
         cx.notify();
+    }
+
+    /// Marks the step of `agent`'s call `call` as held while the user types in its page, or as
+    /// going on (#4462).
+    pub(super) fn mark_typing(&mut self, agent: &str, call: u64, typing: bool) {
+        let Some(task) = (self.tracer(agent, call)).and_then(|key| self.task_mut(&key)) else {
+            return;
+        };
+        let step = (task.trace.iter_mut()).rfind(|step| step.call == call && step.ended.is_none());
+        if let Some(step) = step {
+            step.typing = typing;
+        }
     }
 
     /// The card whose trace `agent`'s `call` goes in: its task's, or the session it came in.
@@ -5312,9 +5330,11 @@ fn waits(step: &Traced) -> bool {
 }
 
 /// Whether a step is waiting on the user now, which isn't work under way: a wait's own step till
-/// it's answered, and any step on a page the user holds, as a load that met a sign-in is.
+/// it's answered, one held while they type in its page, and any step on a page the user holds, as
+/// a load that met a sign-in is.
 fn waiting<T>(step: &Traced, held: &HashMap<u64, T>) -> bool {
-    step.ended.is_none() && (waits(step) || step.did.tab.is_some_and(|tab| held.contains_key(&tab)))
+    step.ended.is_none()
+        && (waits(step) || step.typing || step.did.tab.is_some_and(|tab| held.contains_key(&tab)))
 }
 
 /// Stills each step of `lines` that is `waiting`, by its place in the task's trace: a line of
@@ -5940,6 +5960,8 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
             tools::failed_account(&step.did, &description),
             String::new(),
         ),
+        // Held while the user types in its page, it says so and no site (FW1).
+        (_, None, None) if step.typing => (tools::TYPING.to_string(), String::new()),
         _ => (tools::step_title(&step.did, tense(step)), description),
     };
     TraceStep {

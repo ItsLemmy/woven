@@ -434,7 +434,9 @@ fn every_other_answer_about_a_tab_that_came_to_a_fenced_site_is_without_its_page
                         answer.try_recv().is_err(),
                         "{what} answered before the user"
                     );
-                    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+                    agents.update(cx, |agents, cx| {
+                        agents.let_go(20, held::Event::HandBack, cx)
+                    });
                     answer.recv().unwrap()
                 }
                 _ => answer.recv().unwrap(),

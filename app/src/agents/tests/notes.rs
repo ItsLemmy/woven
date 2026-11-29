@@ -319,7 +319,9 @@ fn a_note_is_only_for_the_callers_own_page_on_the_site(cx: &mut TestAppContext) 
     at(&browser, 20, "https://github.com/");
     passkey(&agents, &browser, "claude-code", 20, cx);
     assert_eq!(now(20, cx), None);
-    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(20, held::Event::HandBack, cx)
+    });
 
     // Site notes off: none, by any answer. On again: the next that shows the page.
     agents.update(cx, |agents, cx| agents.set_notes_on(false, cx));

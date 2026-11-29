@@ -194,8 +194,12 @@ fn a_card_goes_with_its_task_and_remove_all_leaves_none(cx: &mut TestAppContext)
 fn a_page_held_since_its_picture_keeps_none_at_the_done(cx: &mut TestAppContext) {
     let run = Run::new("card-held", cx);
     let hold = |agent: &str, tab: u64, cx: &mut TestAppContext| {
-        (run.agents).update(cx, |agents, cx| agents.session_ended(agent, tab, "passkey", cx));
-        (run.agents).update(cx, |agents, cx| agents.let_go(tab, held::Event::HandBack, cx));
+        (run.agents).update(cx, |agents, cx| {
+            agents.session_ended(agent, tab, "passkey", cx)
+        });
+        (run.agents).update(cx, |agents, cx| {
+            agents.let_go(tab, held::Event::HandBack, cx)
+        });
     };
     let (agent, tab) = at_work(&run, 1, cx);
     pictured(&run, &agent, tab, Some(picture()), cx);
@@ -213,8 +217,12 @@ fn a_page_held_since_its_picture_keeps_none_at_the_done(cx: &mut TestAppContext)
     assert_eq!(size(&card(&run, &other, cx)), Some((2, 2)));
     (run.agents).update(cx, |agents, cx| agents.reply(&other, "And for Sunday?", cx));
     assert_eq!(run.state(&other, cx), State::Working);
-    (run.agents).update(cx, |agents, cx| agents.session_ended(&other, tab, "passkey", cx));
-    (run.agents).update(cx, |agents, cx| agents.let_go(tab, held::Event::HandBack, cx));
+    (run.agents).update(cx, |agents, cx| {
+        agents.session_ended(&other, tab, "passkey", cx)
+    });
+    (run.agents).update(cx, |agents, cx| {
+        agents.let_go(tab, held::Event::HandBack, cx)
+    });
     run.finish(&other, cx);
     let after = card(&run, &other, cx);
     assert!(after.line.is_some());
@@ -318,9 +326,13 @@ fn a_picture_is_kept_only_while_an_agent_could_have_had_it(cx: &mut TestAppConte
     state("https://www.example.com/timetable", false, cx);
     assert!(keeps(cx));
 
-    (run.agents).update(cx, |agents, cx| agents.session_ended(&agent, tab, "passkey", cx));
+    (run.agents).update(cx, |agents, cx| {
+        agents.session_ended(&agent, tab, "passkey", cx)
+    });
     assert!(!keeps(cx));
-    (run.agents).update(cx, |agents, cx| agents.let_go(tab, held::Event::HandBack, cx));
+    (run.agents).update(cx, |agents, cx| {
+        agents.let_go(tab, held::Event::HandBack, cx)
+    });
     assert!(!keeps(cx), "letting go is no new document");
     state("https://www.example.com/timetable#seats", false, cx);
     assert!(!keeps(cx), "a same-document navigation");
