@@ -1489,13 +1489,14 @@ mod tests {
             _: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
             use crate::needs_you::{Notify, WHEN_TO_NOTIFY};
-            use crate::tokens::settings::form::{PANEL_MARGIN, SIDEBAR};
+            use crate::tokens::settings::form::SIDEBAR;
             use crate::tokens::settings::{MIN_WIDTH, PAGE_X};
+            use crate::tokens::shell::CARD_INSET;
             let look = Look::settings(true);
             let choices = Notify::ALL.map(|notify| SharedString::from(notify.title()));
             let a11y = window.is_a11y_active();
             let track = segmented(&look, "notify", &choices, Some(0), a11y, |_, each| each);
-            let page = MIN_WIDTH - SIDEBAR - PANEL_MARGIN - 2. * PAGE_X;
+            let page = MIN_WIDTH - SIDEBAR - CARD_INSET - 2. * PAGE_X;
             div().w(px(page)).child(
                 frame()
                     .child(text(&look, WHEN_TO_NOTIFY, None))
@@ -1510,14 +1511,15 @@ mod tests {
     #[gpui::test]
     fn every_notify_value_is_whole_at_the_least_width(cx: &mut gpui::TestAppContext) {
         use crate::needs_you::Notify;
-        use crate::tokens::settings::form::{PANEL_MARGIN, SIDEBAR};
+        use crate::tokens::settings::form::SIDEBAR;
         use crate::tokens::settings::{MIN_HEIGHT, MIN_WIDTH, PAGE_X};
+        use crate::tokens::shell::CARD_INSET;
         use gpui::accesskit::Role;
         let (_, cx) = cx.add_window_view(|_, _| NotifyRow);
         cx.simulate_resize(gpui::size(px(MIN_WIDTH), px(MIN_HEIGHT)));
         cx.simulate_a11y_activation();
         cx.run_until_parked();
-        let page = MIN_WIDTH - SIDEBAR - PANEL_MARGIN - 2. * PAGE_X;
+        let page = MIN_WIDTH - SIDEBAR - CARD_INSET - 2. * PAGE_X;
         let scale = cx.update(|window, _| f64::from(window.scale_factor()));
         let tree = cx.a11y_tree().expect("GPUI built a tree");
         let segments: Vec<(String, f32, f32)> = (tree.nodes.iter())

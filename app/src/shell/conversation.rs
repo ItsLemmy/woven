@@ -112,12 +112,12 @@ fn said_ink(palette: &super::Palette) -> Hsla {
     palette.text(WORDS)
 }
 
-/// The page's plate, which the shown thread's card in the sidebar takes, a shape of its own
-/// (task_cards.rs), until the lifted pane takes its place (#4398). The conversation itself draws
-/// no plate: its column is the chrome the user steers from, on the window's glass as the sidebar
-/// is, and the page is the one card (the owner, 27 Nov, #4396).
+/// The conversation's plane, ilo's own page's (`Shell::own_plane`), which the shown thread's card
+/// in the sidebar takes, a shape of its own (task_cards.rs), until the lifted pane takes its place
+/// (#4398). The conversation is a page, darker than the sidebar's glass, so the two read as two
+/// planes (the owner, LOOK-3).
 pub(super) fn stage_fill(palette: &super::Palette) -> gpui::Rgba {
-    palette.page
+    palette.own_page
 }
 
 /// A chip at the page's scale, the toast's: its words, and its key after them, fainter. The
