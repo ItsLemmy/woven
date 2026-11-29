@@ -13,7 +13,7 @@ use super::{Card, Chip, Cli, Dot, Form, Offer, PageMark, PageWord, chip};
 use crate::agents::Step;
 use crate::agents::task::Wait;
 use crate::agents::task::{FINDING_KEPT, Message, Who, Word, finding};
-use crate::agents::tier::{Tier, Why};
+use crate::agents::tier::{Pause, Tier, Why};
 use crate::shell::page_ends::{STOPS_DRAWN, StripStop};
 use crate::shell::{Command, Folders, ROW_HEIGHT, Shell, Slot, recorder::Recorder};
 
@@ -315,22 +315,11 @@ fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
         ),
         (Wait::Step(Step::HandOff), "Your step · maat.pt"),
         (Wait::Step(Step::Back), "Needs you · maat.pt"),
-        (
-            refused(Why::Order, Some(Tier::Full)),
-            "Paused before an order",
-        ),
-        (
-            refused(Why::Message, Some(Tier::Full)),
-            "Paused before sending",
-        ),
-        (
-            refused(Why::Download, Some(Tier::Work)),
-            "Paused before downloading",
-        ),
-        (
-            refused(Why::Discard, Some(Tier::Full)),
-            "Paused before discarding text",
-        ),
+        (Wait::Paused(Pause::Order), "Paused before an order"),
+        (Wait::Paused(Pause::Paying), "Paused before paying"),
+        (Wait::Paused(Pause::Message), "Paused before sending"),
+        (Wait::Paused(Pause::Download), "Paused before downloading"),
+        (Wait::Paused(Pause::Discard), "Paused before discarding text"),
         (refused(Why::SignIn, Some(Tier::Work)), "Sign in · maat.pt"),
         (
             refused(Why::SignInSensitive, Some(Tier::Full)),
@@ -1363,15 +1352,17 @@ fn one_thing_in_the_sidebar_is_shown_at_a_time(cx: &mut TestAppContext) {
 }
 
 /// A waiting line grows a second line that says so in the product's words for its kind of wait;
-/// never the page's own button words where the browser paused, and nothing on it to press. A screen reader hears it as drawn, a thread's row. Its
-/// click stands on the page it waits on and does nothing else: the task is told nothing and an
-/// agent's page isn't given the keyboard.
+/// never the page's own button words where the browser paused, and nothing on it to press. A
+/// screen reader hears it as drawn, a thread's row. Its click stands on the page it waits on and
+/// does nothing else: the task is told nothing and an agent's page isn't given the keyboard. The
+/// line is the card the Agents make once a thread hands the user an order ilo refused (#4410).
 #[gpui::test]
 fn a_waiting_lines_click_shows_its_page_and_nothing_else(cx: &mut TestAppContext) {
     use crate::tokens::shell::task_card::{LINE, NEEDS_LINE};
     let paused = Card {
-        status: "Stopped at Place order".into(),
-        wait: Wait::Refused(Why::Order, Some(Tier::Full)),
+        status: crate::agents::task::NEEDS_YOU.into(),
+        wait: Wait::Paused(Pause::Order),
+        page_steps: vec![(1010, "Clicking “Place order”".into())],
         ..paged(1, Dot::Waiting, &[1010, 1011])
     };
     let (shell, host, cx) = with_task_spaces(cx, vec![paused]);

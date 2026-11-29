@@ -208,6 +208,17 @@ pub enum Live {
     Asked,
 }
 
+impl Live {
+    /// Whether the thread waits on the user, as its knot says, exactly where its card does: a step
+    /// handed to them, or its question. A refusal alone doesn't (#4410).
+    pub fn waits(&self) -> bool {
+        match self {
+            Self::Working | Self::Refused => false,
+            Self::Handed | Self::Asked => true,
+        }
+    }
+}
+
 /// A line of a task's conversation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
@@ -865,6 +876,21 @@ pub enum Wait {
     /// A step its access refused, of what kind, and the lowest level that would allow it: None
     /// where no level does (Off limits, Never).
     Refused(tier::Why, Option<Tier>),
+    /// A step its access refused, of a kind the user does on the page, which it handed them
+    /// (N1f–N1i, #4410).
+    Paused(tier::Pause),
+}
+
+/// The refused step `task`'s hand-off `question` waits on: the last refusal on its page the user
+/// hasn't settled, where it's of a kind they do on the page (#4410). A refusal alone waits on
+/// nothing; the thread handing its page over is what makes it the user's step.
+fn paused(task: &Task, question: &super::Question) -> Option<tier::Pause> {
+    if question.back || question.step != super::Step::HandOff {
+        return None;
+    }
+    (task.stops.iter())
+        .rfind(|stop| !stop.settled && stop.tab == question.tab)
+        .and_then(tier::Pause::of)
 }
 
 /// A task's state in one word. Its card, the list of tasks, the Archive's rows and the strip under
@@ -1847,8 +1873,14 @@ impl Agents {
         let question = self.task_question(task);
         let asks = self.ask_shown(task);
         let refused = task.stops.iter().rfind(|stop| !stop.settled);
-        // Read from the same facts as the status, in the same order: a step handed over first.
+        // Read from the same facts as the status, in the same order: a step handed over first, as
+        // the refused step it is where it's one (#4410).
         let wait = match (&task.state, &question, refused) {
+            (State::Working | State::Asking { .. }, Some(question), _)
+                if let Some(pause) = paused(task, question) =>
+            {
+                Wait::Paused(pause)
+            }
             (State::Working | State::Asking { .. }, Some(question), _) => Wait::Step(question.step),
             (State::Working, None, Some(stop)) => {
                 Wait::Refused(stop.why, stop.tier.lifting(stop.why))
