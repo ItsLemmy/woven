@@ -319,11 +319,20 @@ void host_set_overlay_shrink(int overlay);
 
 // Makes the overlay that grows in (host_set_overlay_growth) grow from |from| of its size, rather
 // than near nothing, over |seconds|, fading in alongside, and fade out over |out| seconds as it
-// hides, shrinking back to |from| only if host_set_overlay_shrink asked: a folder's preview. Each
-// show takes the motion last set.
-void host_set_overlay_motion(int overlay, double from, double seconds, double out);
-// Under Reduce Motion the overlays that grow in and shrink back only fade, at their size. The UI
-// says so as its own Reduce Motion changes (main.rs, set_reduce_motion).
+// hides, shrinking back to |from| only if host_set_overlay_shrink asked: a folder's preview. Its
+// growth, shrink and fades all run on the cubic Bézier (|x1|, |y1|, |x2|, |y2|), a small floating
+// surface's one curve (motion.rs). Each show takes the motion last set.
+void host_set_overlay_motion(int overlay,
+                             double from,
+                             double seconds,
+                             double out,
+                             double x1,
+                             double y1,
+                             double x2,
+                             double y2);
+// Under Reduce Motion the overlays that grow in and shrink back only fade, at their size, and
+// Little ilo's window fades in where it would grow. The UI says so as its own Reduce Motion
+// changes (main.rs, set_reduce_motion).
 void host_set_overlays_still(bool still);
 
 // Shows the overlay over |ui_view|'s window and gives it the keyboard, |width| points wide: with

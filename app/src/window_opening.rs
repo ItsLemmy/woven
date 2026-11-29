@@ -1050,9 +1050,7 @@ pub(crate) unsafe extern "C" fn window_closed(_: *mut c_void, id: bc::bc_id) {
 /// system popover grows (Arc 1.170 rec at 2×, the Space's icon picker).
 const PICKER_FROM: f64 = 0.05;
 
-/// A picker the host grows in, `overlay`, comes in and goes out as a small surface does, over
-/// `motion::SMALL`, fading, so every host takes the time from the token file (#4413).
+/// A picker the host grows in, `overlay`, comes in and goes out as a small surface does.
 fn grows_small(overlay: c_int) {
-    let small = f64::from(browser::motion::SMALL);
-    unsafe { platform::host_set_overlay_motion(overlay, PICKER_FROM, small, small) };
+    platform::overlay_moves_small(overlay, PICKER_FROM);
 }
