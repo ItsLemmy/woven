@@ -93,9 +93,9 @@ const READING: [(&str, &str); 4] = [
     ("Wikipedia", "https://www.wikipedia.org/"),
 ];
 
-// The favorites, which every Space shows above its tabs, with made-up icons that theme a selected
-// tile each way (docs/ux-spec.md › Favorites): colourful twice, one colour, white, and none.
-// PREVIEW_FAVORITE=<index> shows one selected.
+// The favorites, which every Space shows above its tabs, with made-up icons whose main colour
+// tints a selected tile, or doesn't (docs/ux-spec.md › Favorites): red twice, four colours, a dark
+// disc and a white one with no colour, and no icon. PREVIEW_FAVORITE=<index> shows one selected.
 const FAVORITES: [(&str, &str, Icon); 6] = [
     ("Gmail", "https://mail.google.com/", Icon::Envelope),
     ("Calendar", "https://calendar.google.com/", Icon::Blocks),
@@ -3023,6 +3023,21 @@ fn main() {
                             ..Default::default()
                         };
                         shell.set_page(tab, page, cx);
+                    }
+                    // PREVIEW_ICONS=<rrggbb>,… gives today's tabs, in turn, favicons of a disc in
+                    // those colours, for the open tab's light (#4398).
+                    if let Ok(icons) = states::var("PREVIEW_ICONS") {
+                        for (index, hex) in icons.split(',').enumerate() {
+                            let Ok(rgb) = u32::from_str_radix(hex, 16) else {
+                                continue;
+                            };
+                            let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.;
+                            let icon = Icon::Disc([channel(16), channel(8), channel(0)]);
+                            let favicon = icon.png().map(|png| {
+                                Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
+                            });
+                            shell.set_favicon(index as u64 + 1, favicon, cx);
+                        }
                     }
                     // PREVIEW_DRM=1 has the first tab's page ask for video ilo can't play, so its
                     // note shows, offering what this system's does (#2468). =moved,

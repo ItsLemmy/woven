@@ -124,12 +124,12 @@ mod new_window;
 mod onboarding;
 #[cfg(test)]
 mod own_plane_tests;
-mod own_shape;
 mod page_dialog;
 mod page_ends;
 mod page_menu;
 mod page_motion;
 mod pair;
+mod pane;
 mod panes;
 mod permission;
 mod portrait;
@@ -253,7 +253,6 @@ pub use side_panel::SidePanel;
 pub use sidebar::{SidebarEdge, SidebarRight, edge_reveals, sidebar_right};
 use swap::{Swapped, Swaps};
 pub use themes::{AppAppearance, app_appearance};
-use tile_theme::TileTheme;
 pub use trace::{RECORDING, STOP, recorded as trace_recorded};
 pub use translate::{AlwaysTranslated, Translation};
 pub use trouble::{NOT_RESPONDING, RELOAD, WAIT};
@@ -566,9 +565,6 @@ use crate::tokens::shell::NAV;
 use crate::tokens::shell::NAV_HOVERED;
 use crate::tokens::shell::NAV_INACTIVE;
 use crate::tokens::shell::SPACE_NAME;
-use crate::tokens::shell::TILE_RING;
-use crate::tokens::shell::TILE_UNTHEMED;
-use crate::tokens::shell::TILE_UNTHEMED_LIGHT;
 // Create sends the form away from the bottom up, as Arc does (docs/ux-spec.md › Creating): the
 // buttons fade, then the rows, the field and the title fade as they sink, each over 150 ms.
 const FORM_LEAVE: f32 = 0.15;
@@ -628,9 +624,9 @@ struct Tab {
     page: Page,
     /// None for a page without one.
     favicon: Option<Arc<Image>>,
-    /// What the favicon (by its id) themes the tile with when the tab is a favorite shown, made
-    /// the first time that's drawn.
-    theme: RefCell<Option<(u64, Option<Rc<TileTheme>>)>>,
+    /// The favicon's main colour, 0…1, found as it arrives, never as the tab is shown or drawn:
+    /// what lights its open line's pane and tints its tile while it's a favorite shown (#4398).
+    colour: Option<[f32; 3]>,
     /// Its page is on another host than the URL it's pinned or a favorite at, which its row names.
     left_pinned_host: bool,
     /// Its page's own background colour, 0xRRGGBB in sRGB, which the open tab's line takes. None
@@ -645,7 +641,11 @@ impl Tab {
     }
 
     fn keep_favicon(&mut self, favicon: Option<Arc<Image>>) -> bool {
-        replace(&mut self.favicon, favicon)
+        let changed = replace(&mut self.favicon, favicon);
+        if changed {
+            self.colour = self.favicon.as_deref().and_then(tile_theme::main_colour);
+        }
+        changed
     }
 
     fn keep_page(&mut self, page: Page) -> bool {
@@ -3923,6 +3923,14 @@ impl Shell {
         self.tab_changed(tab, changed, cx);
     }
 
+    /// The main colour of `tab`'s icon, which lights its open line and tints its shown tile: none
+    /// for an emoji in the favicon's place or a split view, which has no one icon.
+    pub(super) fn icon_colour(&self, tab: u64) -> Option<[f32; 3]> {
+        let each = self.tabs.get(&tab).filter(|_| self.panes(tab).len() == 1)?;
+        each.colour
+            .filter(|_| !crate::space_icon::has_icon(&each.page.icon))
+    }
+
     /// The background colour of the page of `tab`, as set_tab_background last had it.
     pub fn tab_background(&self, tab: u64) -> Option<u32> {
         self.tabs.get(&tab)?.background
@@ -5240,21 +5248,13 @@ impl Shell {
         // sidebar has no line.
         let outlined = self.card_left() > 0.;
         let meets_sidebar = self.card_left() == self.width();
-        // A dark page of a colour of its own is told from a dark window by a hairline of the ink
-        // that reads on it, round the whole page, so down the sidebar's side too, as its tab's
-        // line has one round its own shape (own_shape.rs).
-        let own = self.page_fill(self.selected);
-        let lit = own
-            .map(|fill| self.palette.on_fill(fill))
-            .filter(|on| on.tone == Tone::Dark);
-        let outline = |bounds| match lit {
-            Some(on) => card_outline(scaled(bounds), radius, None, on.faint(DIVIDER)),
-            None => card_outline(
+        let outline = |bounds| {
+            card_outline(
                 scaled(bounds),
                 radius,
                 meets_sidebar.then_some(self.right),
                 self.page_outline_ink(),
-            ),
+            )
         };
         let panes = self.panes(self.selected);
         let glow = BoxShadow {
@@ -5279,10 +5279,7 @@ impl Shell {
             .filter(|_| outlined)
             .map(|&bounds| outline(bounds));
         let cards = frames.iter().enumerate().map(|(index, &bounds)| {
-            // Under a page of a colour of its own the card is that colour, so the page keeps
-            // its tab's line's colour while its view has nothing drawn.
-            let fill = own.filter(|_| index == 0).unwrap_or(self.palette.page);
-            card(bounds, fill).when(focused == Some(index), |card| {
+            card(bounds, self.palette.page).when(focused == Some(index), |card| {
                 card.shadow(vec![glow.clone()])
             })
         });
