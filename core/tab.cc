@@ -720,6 +720,27 @@ void Tab::ForgetPage() {
   }
 }
 
+void Tab::KeepNothing() {
+  if (forgetting_) {
+    return;
+  }
+  forgetting_.emplace();
+  // What it's at or on its way to already: its first page may have started before the call.
+  forgetting_->Asked(Url());
+  if (content::WebContents* contents = web_contents()) {
+    content::NavigationController& controller = contents->GetController();
+    for (int i = 0; i < controller.GetEntryCount(); ++i) {
+      for (const GURL& hop : controller.GetEntryAtIndex(i)->GetRedirectChain()) {
+        forgetting_->Asked(hop);
+      }
+      forgetting_->Asked(controller.GetEntryAtIndex(i)->GetURL());
+    }
+    if (const content::NavigationEntry* pending = controller.GetPendingEntry()) {
+      forgetting_->Asked(pending->GetURL());
+    }
+  }
+}
+
 std::string Tab::SessionStorageId() const {
   if (content::WebContents* contents = web_contents()) {
     return contents->GetController().GetDefaultSessionStorageNamespace()->id();
@@ -865,6 +886,10 @@ void Tab::Close() {
 }
 
 void Tab::ReportClosed() {
+  // Closed, never only unloaded: what it asked for goes with it.
+  if (const std::optional<PagesToForget> forgetting = std::exchange(forgetting_, std::nullopt)) {
+    forgetting->Forget(profile());
+  }
   if (const std::optional<bool> said = in_field_.Closed(); said && Host().tab_page_in_field) {
     Host().tab_page_in_field(Host().context, id_, *said);
   }
@@ -1505,6 +1530,9 @@ void Tab::DidOpenRequestedURL(content::WebContents* new_contents,
 
 void Tab::DidStartNavigation(content::NavigationHandle* navigation) {
   if (navigation->IsInPrimaryMainFrame()) {
+    if (forgetting_) {
+      forgetting_->Asked(navigation->GetURL());
+    }
     PasswordOffer::WatchKey(web_contents());
     StateChanged();
     // The page under the pointer is going; the new one tells where the pointer is on it. A link
@@ -1517,6 +1545,14 @@ void Tab::DidStartNavigation(content::NavigationHandle* navigation) {
           web_contents()->GetVisibility() == content::Visibility::VISIBLE,
           IsAgentTab(web_contents()));
     }
+  }
+}
+
+void Tab::DidRedirectNavigation(content::NavigationHandle* navigation) {
+  // Each hop, as a sign-in's callback on its way to the page after, which history keeps with the
+  // page the redirects end at.
+  if (navigation->IsInPrimaryMainFrame() && forgetting_) {
+    forgetting_->Asked(navigation->GetURL());
   }
 }
 

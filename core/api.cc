@@ -1649,6 +1649,12 @@ void bc_tab_forget_page(bc_id id) {
   }
 }
 
+void bc_tab_keep_nothing(bc_id id) {
+  if (browser_core::Tab* tab = browser_core::Tab::Get(id)) {
+    tab->KeepNothing();
+  }
+}
+
 bc_id bc_tab_profile(bc_id id) {
   const browser_core::Tab* tab = browser_core::Tab::Get(id);
   const std::string dir = tab ? tab->profile_dir() : std::string();
