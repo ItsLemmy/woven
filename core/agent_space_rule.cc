@@ -82,6 +82,11 @@ int HostIn(const std::vector<HostWindow>& windows, Session session) {
   return found;
 }
 
+bool MovesIntoPrivate(const PrivateGiveBack& move) {
+  return move.from_private_window && move.to_private_agents && move.same_profile &&
+         move.session_runs;
+}
+
 bool OpensIn(std::string_view profile, std::string_view given) {
   return !profile.empty() && profile == given;
 }

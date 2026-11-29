@@ -26,8 +26,9 @@
 #include "browser_core/agent_autofill.h"
 #include "browser_core/agent_page_area.h"
 #include "browser_core/agent_session.h"
-#include "browser_core/agent_tabs_close.h"
 #include "browser_core/agent_space_page.h"
+#include "browser_core/agent_space_rule.h"
+#include "browser_core/agent_tabs_close.h"
 #include "browser_core/archive.h"
 #include "browser_core/auto_archive.h"
 #include "browser_core/boost_colors.h"
@@ -1858,12 +1859,29 @@ bc_id Window::TakeTab(bc_id tab) {
 void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   Space* from = Space::Holding(tab);
   Space* to = Space::FromId(space);
+  if (!from || !to || from == to || DeletingSpaces().contains(space)) {
+    return;
+  }
+  // The user gives a private thread's page they kept back to it (#4465). Not a give: the page was
+  // the agent's, in the session it has never left.
+  bool session_runs = false;
+  for (const Window* window : All()) {
+    if (window->space_ == from->id()) {
+      session_runs = window->off_the_record_ && !window->closing_;
+    }
+  }
+  const bool gives_back_private =
+      !to_agent &&
+      agent_space_rule::MovesIntoPrivate(
+          {.from_private_window = from->own() && from->off_the_record() && !from->private_session(),
+           .to_private_agents = to->agent().has_value() && to->private_session(),
+           .same_profile = from->profile() == to->profile(),
+           .session_runs = session_runs});
   // No tab moves into an agent's Space, which would put it in the agent's reach, unless the user
   // gives it, and Chrome never moves a page between incognito and regular windows. A tab leaves a
   // Little ilo window's Space for the user's, as ⌘O moves it, and none goes into one.
-  if (!from || !to || from == to || to->agent().has_value() != to_agent ||
-      from->off_the_record() || to->own() || to->private_session() ||
-      DeletingSpaces().contains(space)) {
+  if (!gives_back_private && (to->agent().has_value() != to_agent || from->off_the_record() ||
+                              to->own() || to->private_session())) {
     return;
   }
   // A page can't take its cookies and logins to another profile, so it opens there again.
@@ -1884,8 +1902,8 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   }
   // A Today tab keeps its node's id, so sync moves it on the account's other devices rather than
   // closing it into their archives and opening it again there. So does a pinned tab given to an
-  // agent, whose node is the user's still (handed.h).
-  const Space::Node* node = pinned ? nullptr : from->NodeOf(tab);
+  // agent, whose node is the user's still (handed.h). Nothing of a private session's goes to sync.
+  const Space::Node* node = pinned || gives_back_private ? nullptr : from->NodeOf(tab);
   const base::Uuid kept = node ? node->id : base::Uuid();
   // In its new Space before it leaves the old, so the UI never hears of it in neither and forgets
   // its title.
@@ -1908,7 +1926,7 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   }
   // No window goes with a tab the user gives an agent: the agent's Space isn't theirs to be taken
   // to by a give.
-  FollowMove(tab, moved, from->id(), space, next, follows && !to_agent);
+  FollowMove(tab, moved, from->id(), space, next, follows && !to_agent && !gives_back_private);
   // A tile is an agent's tab's alone (TileRule), so a page still in one, live or parked, leaves it
   // with the agent's Space. Nothing if a window took it as it followed the tab.
   if (from->agent()) {
