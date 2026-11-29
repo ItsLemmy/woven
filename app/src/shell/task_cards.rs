@@ -1120,6 +1120,8 @@ impl Shell {
         self.closed_pinned = None;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         self.closed_task = Some((agent, now.unwrap_or_default().as_secs_f64() * 1000.));
+        // No tab changes, so the menu's item learns it here.
+        self.update_menus(cx);
     }
 
     /// The user left `agent`'s conversation: a finished task they've now seen ages from now, as a

@@ -821,6 +821,10 @@ impl Browser for Fake {
 
     fn reopen_closed_tab(&self, _: &mut App) {}
 
+    fn reopens_closed(&self) -> bool {
+        false
+    }
+
     fn open_preview(
         &self,
         _: u64,

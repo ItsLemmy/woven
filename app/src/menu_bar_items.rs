@@ -78,7 +78,7 @@ pub fn menus(
                 named(Command::NewPrivateWindow),
                 item(shell::BLANK_WINDOW_ITEM, Command::NewBlankWindow),
                 named(Command::NewBoard),
-                named(Command::ReopenClosedTab),
+                named(Command::ReopenClosedTab).disabled(!bar.reopen_offered),
                 MenuItem::separator(),
                 named(Command::EditUrl),
             ])

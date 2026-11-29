@@ -195,6 +195,10 @@ pub trait Browser {
     fn undo_delete_space(&self, space: u64, cx: &mut App) -> bool;
     /// Reopens the Today tab closed last, and shows it.
     fn reopen_closed_tab(&self, cx: &mut App);
+    /// Whether `reopen_closed_tab` would bring back a tab or a window now, for the File menu's
+    /// item and the command bar's row (#4408). The core tells no change of it, so it's asked as
+    /// they're drawn.
+    fn reopens_closed(&self) -> bool;
     /// Opens a link preview of `url` over the tab `over`, whose window's page is at `page` with
     /// corners of that radius, growing from its link at `link` in the window: one the user asked
     /// for, or one they closed, again at its page.
