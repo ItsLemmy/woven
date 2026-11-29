@@ -7279,7 +7279,7 @@ const UNSAVED: &str = "Its page may have unsaved changes, which closing it loses
 const FENCED: &str = "fenced";
 /// The tools whose call on a tab that came to a fenced site asks first: each reads or acts on its
 /// page. Leaving it, closing it, handing it to the user and arranging tabs don't.
-const FENCE_ASKS: [&str; 11] = [
+const FENCE_ASKS: [&str; 12] = [
     "read_page",
     "page_log",
     "snapshot",
