@@ -734,11 +734,11 @@ fn a_reply_to_a_codex_task_goes_on_with_the_thread_it_kept(cx: &mut TestAppConte
 }
 
 /// A Codex task is kept as Claude Code's is (#4507): no line names Codex as keeping nothing. One
-/// whose run never started has nothing kept, and says so where its reply field was, as any
-/// assistant's does, with Start Again.
+/// whose run never started has nothing kept, and, stopped, still takes a reply, given its
+/// conversation so far (#4465), with no line in its reply field's place.
 #[cfg(unix)]
 #[gpui::test]
-fn an_ended_codex_task_that_never_ran_says_it_kept_nothing(cx: &mut TestAppContext) {
+fn an_ended_codex_task_that_never_ran_takes_a_reply(cx: &mut TestAppContext) {
     let run = Run::new("codex", cx);
     let agent = run.start(Cli::Codex, cx);
     // Codex isn't installed here, so its task couldn't go on, and keeps its field for the fix.
@@ -748,7 +748,7 @@ fn an_ended_codex_task_that_never_ran_says_it_kept_nothing(cx: &mut TestAppConte
     (run.agents).update(cx, |agents, _| {
         agents.task_mut(&agent).unwrap().state = State::Stopped
     });
-    assert_eq!(run.ilo_lines(&agent, cx), [IloKind::NotKept]);
+    assert_eq!(run.ilo_lines(&agent, cx), []);
     let talk = run.talk(&agent, cx);
     assert!(
         !(talk.lines.iter()).any(|line| matches!(line, Line::Ilo(it) if ilo::in_field(&it.kind)))
