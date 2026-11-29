@@ -1139,8 +1139,10 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
 </script>' claude.com platform.claude.com
   # The PATH the Dock and Finder give an app, and zsh's files from the run's home. A boxed Claude
   # Code's home is woven's, in the profile, which woven gives each of its boxed starts (#4497).
+  # The user's own tab is on a page of the same site, which their history keeps after the sign-in.
+  users_page=https://claude.com/the-users-page
   HOME="$home" ZDOTDIR="$home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-    BROWSER_PROFILE_DIR="${BROWSER_PROFILE_DIR:-$profile_dir}" BROWSER_DRIVE=1 \
+    BROWSER_PROFILE_DIR="${BROWSER_PROFILE_DIR:-$profile_dir}" BROWSER_DRIVE=1 BROWSER_URL="$users_page" \
     "$browser" --host-resolver-rules="$tls_rules" --ignore-certificate-errors-spki-list="$tls_key" \
     < "$out/drive" > "$log" 2>&1 &
   pid=$!
@@ -1210,6 +1212,11 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
   # The browser logs no line of its addresses, and keeps the code in no file of its profile.
   said=$(grep -n -e 'code=' -e "$code" -e 'made-up-state' -e '/callback' "$log" | head -3)
   [ -z "$said" ] || fail "the browser's log holds claude's sign-in: $said"
+  # Its tab closed with its window, and the cache of its pages' origins is clear once the core says
+  # so, naming no address.
+  signed_in_tab=$(sed -n 's/^browser: sign-in page \([0-9]*\) in sign-in window [0-9]*$/\1/p' "$log" | tail -1)
+  await "browser: tab $signed_in_tab kept nothing\$" ||
+    fail "the sign-in window's tab $signed_in_tab closed without its pages' cache cleared"
   held=$(grep -rlF -e "$code" -e made-up-state "${BROWSER_PROFILE_DIR:-$profile_dir}" | head -3)
   [ -z "$held" ] || fail "the browser kept claude's sign-in in $held"
   kill "$tls" 2> /dev/null || true
@@ -1318,9 +1325,23 @@ PY
   # the user's own elsewhere.
   [ -e "$kept.logout-ran" ] && fail "Sign Out of claude's sign-in from its box ran its auth logout"
   quit
+  # Quit, its history, favicons, session and archive are on disk, and none holds the sign-in's code
+  # or state. No row of its history is a page of the sign-in window's, the redirect's hop to the
+  # callback among them, while the user's own page of the same site stays.
+  held=$(grep -rlF -e "$code" -e made-up-state "$marked" | head -3)
+  [ -z "$held" ] || fail "the browser kept claude's sign-in after it quit, in $held"
+  history_rows() {
+    sqlite3 -readonly "$marked/Default/History" "select count(*) from urls where $1;" ||
+      fail "the profile's history couldn't be read"
+  }
+  [ "$(history_rows "url = '$users_page'")" = 1 ] ||
+    fail "the profile's history lost the user's own page of the sign-in's site, $users_page"
+  rows=$(history_rows "url like '%/callback?%' or url like 'https://claude.com/cai/oauth/%' or url like 'https://platform.claude.com/oauth/%'")
+  [ "$rows" = 0 ] ||
+    fail "the profile's history kept $rows of the sign-in window's pages, its redirect's hop to the callback among them"
   rm -f "$agents_file"
   rm -rf "$home" "$marked" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
-  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own: a first sign-in its CLI fails shows on its row the CLI's plain sentence and none of the sentence after it that names its folder, and Try Again signs in through its server on localhost, its page in a sign-in window of its own that logs and keeps none of it, its sign-in landing in the profile's Assistants/Claude through Claude Code 2.1.332's own save, a lock folder taken and a new file renamed into place, neither left behind, which Sign Out takes away with no auth logout; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's, its profile in a folder named a+b (1) [x] café, whose name it sees while the metadata of its neighbours a+b (1) [x] cafe and aab (1) [x] café is denied"
+  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own: a first sign-in its CLI fails shows on its row the CLI's plain sentence and none of the sentence after it that names its folder, and Try Again signs in through its server on localhost, its page in a sign-in window of its own that logs and keeps none of it, its cache cleared as it closes and, after a quit, no file of the profile holding its code or state and no row of its history its redirect's hop to the callback, while the user's own page of the same site stays, its sign-in landing in the profile's Assistants/Claude through Claude Code 2.1.332's own save, a lock folder taken and a new file renamed into place, neither left behind, which Sign Out takes away with no auth logout; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's, its profile in a folder named a+b (1) [x] café, whose name it sees while the metadata of its neighbours a+b (1) [x] cafe and aab (1) [x] café is denied"
 fi
 if [ "$driven" = 1 ]; then
   echo "ok: $made, the Space button's menu and ⌃1 to ⌃9, as a task's does, refuses an agent the user's tab, ad blocking, passwords, DevTools, a profile's settings and any action agents lack, with why in the activity log, and comes back as no Space of the user's$session_page$connected$commanded$tasks_found$boxed. The user's tab came from the run's own server."
