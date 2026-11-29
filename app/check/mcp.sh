@@ -1279,18 +1279,24 @@ PAGE
     fail "Focus Agent Question's key from the page, or Escape after it, pressed a button or left the page"
   still_its "$agent_tab" "a click in the page Show Page showed"
   # With the keyboard the window's, given by a click on the sidebar as the user's would, the key
-  # goes back to the conversation, as the strip's Back does, and rings no button, none having been
-  # in sight.
+  # rings the same button from the UI, the refused change's line keeping it in sight beside the page
+  # watched (#4096), and Escape gives the window its keyboard back, nothing pressed and the page
+  # where it was.
   send click $sidebar_point
-  thumbs=$(grep -c '^browser: task page in its thumbnail$' "$log" || true)
+  ons=$(grep -c '^browser: ilo keys on ' "$log" || true)
+  readies=$(grep -c '^browser: ilo keys ready on ' "$log" || true)
   send key $card_key
   back_step=$step
-  expect "^browser: focus key leaves task page $agent_tab\$" \
-    "Focus Agent Question's key over the agent's page watched didn't go back to the conversation" "$back_step"
-  await_more '^browser: task page in its thumbnail$' "$thumbs" ||
-    fail "the page Focus Agent Question's key left didn't go back into its picture"
-  sed -n "/^browser: drive $back_step: /,\$p" "$log" | grep '^browser: ilo keys on ' &&
-    fail "Focus Agent Question's key over a page watched keyed a line"
+  await_more '^browser: ilo keys on ' "$ons" ||
+    fail "Focus Agent Question's key from the window beside the agent's page didn't give ilo's line the keyboard"
+  grep '^browser: ilo keys on ' "$log" | tail -1 | grep -q ' ShowPage$' ||
+    fail "Focus Agent Question's key from the window rang $(grep '^browser: ilo keys on ' "$log" | tail -1 | cut -d' ' -f5), not Show Page"
+  await_more '^browser: ilo keys ready on ' "$readies" || fail "the app never said a key on ilo's line would press"
+  send key escape
+  expect '^browser: ilo keys back by escape$' "Escape on ilo's line didn't give the window the keyboard back"
+  sed -n "/^browser: drive $back_step: /,\$p" "$log" |
+    grep -E "^browser: ilo key pressed |^browser: focus key leaves task page |^browser: task page $agent_tab back\$" &&
+    fail "Focus Agent Question's key from the window, or Escape after it, pressed a button or left the page"
   watch "$agent_tab"
   ../tools/window-screenshot.sh "$pid" "$out/agent-watched.png" || fail "no window to capture"
   # The agent's navigate in its tab the user watches leaves the keyboard where the user has it, here
