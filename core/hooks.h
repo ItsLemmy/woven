@@ -390,6 +390,11 @@ extern bool (*g_browser_core_activate_contents)(content::WebContents* contents);
 // The browser's own dialogs, as a download's Save As, aren't asked about.
 extern bool (*g_browser_core_page_file_dialog)(content::WebContents* contents, int kind);
 
+// chrome/browser/file_select_helper.cc: a file input's chooser in |contents|'s page ended and its
+// page is handed what the user chose, |any| file or none, after Chrome's own checks of them. The
+// core tells the app of a held tab's (bc_host's held_files_chosen).
+extern void (*g_browser_core_page_files_chosen)(content::WebContents* contents, bool any);
+
 // components/permissions/permission_context_base.cc: whether the page in |frame| is refused the
 // permission |type| whatever is saved for its site, asked in GetPermissionStatus before any setting
 // is read, by a read of the status as much as by a request; and RequestPermission's word that a

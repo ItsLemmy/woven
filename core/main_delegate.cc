@@ -813,6 +813,7 @@ void Install(const bc_host& host) {
   g_browser_core_permission_prompt = &PermissionQuestion::Create;
   g_browser_core_device_chooser = &DeviceChooser::Show;
   g_browser_core_page_file_dialog = &AgentFileField::PageMayOpen;
+  g_browser_core_page_files_chosen = &AgentFileField::PageChose;
   g_browser_core_bluetooth_pair = &BluetoothPair::Show;
   g_browser_core_extension_install_dialog = &InstallQuestion::Ask;
   g_browser_core_populate_frame_binders = &PopulateFrameBinders;

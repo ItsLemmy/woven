@@ -10,4 +10,10 @@ void PagesToForget::Asked(const GURL& url) {
   origins_.insert(url::Origin::Create(url));
 }
 
+void PagesToForget::Kept(int unique_id) {
+  if (unique_id != 0) {
+    navigations_.insert(unique_id);
+  }
+}
+
 }  // namespace browser_core

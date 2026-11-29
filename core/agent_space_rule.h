@@ -153,6 +153,30 @@ struct HostWindow {
 // Space of its own: the last that shows the agent's Space, else the first.
 int HostIn(const std::vector<HostWindow>& windows, Session session);
 
+// A move the user asks of a tab in an agent's Space in a private session, to a Space |to|.
+struct PrivateMove {
+  // |to| is an agent's.
+  bool to_agents = false;
+  // |to| is a private window's, whose pages are in its profile's private session.
+  bool to_private_window = false;
+  // |to| is of the agent's Space's profile.
+  bool same_profile = false;
+  // The session runs, with the window whose Space |to| is open and not closing.
+  bool session_runs = false;
+};
+
+// Whether the tab moves, which keeps it for the user (#4465): only into a private window's Space
+// of its profile while the session runs, its page as it is, as Chrome moves a tab between
+// incognito windows. Never into the profile's own Spaces, whose history and cookies its page would
+// reach, nor another profile's, nor an agent's, nor once the session has ended.
+bool MovesOutOfPrivate(const PrivateMove& move);
+
+// Whether a tab is the agent |agent|'s to list (bc_agent_list_tabs) and act on (bc_agent_may_act),
+// |holder| the agent's id of the Space it's in, empty for one of the user's: only while it's in
+// that agent's Space. So a tab the user has kept, moved to a Space of theirs, is the agent's no
+// longer.
+bool AgentHas(std::string_view agent, std::string_view holder);
+
 // Whether a tab may open in a Space of the profile whose folder is |profile| when Chrome gives the
 // profile whose folder is |given|: only that one. Chrome gives the first profile for one that
 // hasn't loaded, and a page opened there would use another profile's sign-ins.

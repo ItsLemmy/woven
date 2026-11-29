@@ -364,6 +364,7 @@ class Tab : public content::WebContentsObserver,
                            bool started_from_context_menu,
                            bool renderer_initiated) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
+  void NavigationEntryCommitted(const content::LoadCommittedDetails& details) override;
   void DidStartLoading() override;
   void DidStopLoading() override;
   void DidFirstVisuallyNonEmptyPaint() override;
@@ -464,6 +465,9 @@ class Tab : public content::WebContentsObserver,
   void LayOutSoon();
   // Unloads a page that died, now out of sight.
   void UnloadDead();
+  // Notes what its page's history holds for KeepNothing: each page, the hops to it, and the
+  // entries, which recently closed takes out.
+  void NoteKept();
   // Puts the core's error page on the pane's colour, and every other page back on Chrome's white.
   void ShowOnPageColor();
   // Drops the system page, and has the window show Chromium's view in its place.

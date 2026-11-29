@@ -8,10 +8,13 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/scoped_observation.h"
+#include "base/supports_user_data.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "browser_core/closed_pages.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "components/history/core/browser/history_service.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
@@ -61,10 +64,37 @@ class WhenClear : public content::BrowsingDataRemover::Observer {
       observation_{this};
 };
 
+// The profile's ClosedPages, which holds what it takes out of recently closed to the profile's end,
+// as a window that closes later can record it again.
+class ProfileClosedPages : public base::SupportsUserData::Data {
+ public:
+  explicit ProfileClosedPages(sessions::TabRestoreService* service) : pages_(service) {}
+
+  static ClosedPages& For(Profile* profile) {
+    static const char kKey = 0;
+    auto* held = static_cast<ProfileClosedPages*>(profile->GetUserData(&kKey));
+    if (!held) {
+      auto made =
+          std::make_unique<ProfileClosedPages>(TabRestoreServiceFactory::GetForProfile(profile));
+      held = made.get();
+      profile->SetUserData(&kKey, std::move(made));
+    }
+    return held->pages_;
+  }
+
+ private:
+  ClosedPages pages_;
+};
+
 }  // namespace
 
 void ForgetPages(const PagesToForget& pages, Profile* profile, bc_id tab) {
-  if (!profile || profile->IsOffTheRecord() || pages.pages().empty()) {
+  if (!profile || profile->IsOffTheRecord()) {
+    return;
+  }
+  // Out of recently closed first, as a window that closed with the tab in it has the tab there.
+  ProfileClosedPages::For(profile).Forget(pages.navigations());
+  if (pages.pages().empty()) {
     return;
   }
   // History's deletion tells its observers, so the visited links and the favicons the pages had go

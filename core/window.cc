@@ -26,8 +26,9 @@
 #include "browser_core/agent_autofill.h"
 #include "browser_core/agent_page_area.h"
 #include "browser_core/agent_session.h"
-#include "browser_core/agent_tabs_close.h"
 #include "browser_core/agent_space_page.h"
+#include "browser_core/agent_space_rule.h"
+#include "browser_core/agent_tabs_close.h"
 #include "browser_core/archive.h"
 #include "browser_core/auto_archive.h"
 #include "browser_core/boost_colors.h"
@@ -1858,12 +1859,32 @@ bc_id Window::TakeTab(bc_id tab) {
 void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   Space* from = Space::Holding(tab);
   Space* to = Space::FromId(space);
-  // No tab moves into an agent's Space, which would put it in the agent's reach, unless the user
-  // gives it, and Chrome never moves a page between incognito and regular windows. A tab leaves a
-  // Little ilo window's Space for the user's, as ⌘O moves it, and none goes into one.
-  if (!from || !to || from == to || to->agent().has_value() != to_agent ||
-      from->off_the_record() || to->own() || to->private_session() ||
-      DeletingSpaces().contains(space)) {
+  if (!from || !to || from == to || DeletingSpaces().contains(space)) {
+    return;
+  }
+  // A page of an agent's in a private session leaves it only as the user keeps it, for a private
+  // window of its profile while the session runs (#4465).
+  const bool keeps_private = from->private_session();
+  if (keeps_private) {
+    bool session_runs = false;
+    for (const Window* window : All()) {
+      if (window->space_ == space) {
+        session_runs = !window->closing_ && !DeletingSpaces().contains(from->id());
+      }
+    }
+    if (to_agent ||
+        !agent_space_rule::MovesOutOfPrivate(
+            {.to_agents = to->agent().has_value(),
+             .to_private_window = to->own() && to->off_the_record() && !to->private_session(),
+             .same_profile = to->profile() == from->profile(),
+             .session_runs = session_runs})) {
+      return;
+    }
+  } else if (to->agent().has_value() != to_agent || from->off_the_record() || to->own() ||
+             to->private_session()) {
+    // No tab moves into an agent's Space, which would put it in the agent's reach, unless the user
+    // gives it, and Chrome never moves a page between incognito and regular windows. A tab leaves
+    // a Little ilo window's Space for the user's, as ⌘O moves it, and none goes into one.
     return;
   }
   // A page can't take its cookies and logins to another profile, so it opens there again.
@@ -1872,8 +1893,9 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
     return;
   }
   // A pinned tab the user gives an agent goes as a tab alone: its pin stays the user's, kept with
-  // where it left (handed.h), and the agent's Space has it as any tab the agent works in.
-  const bool pinned = from->IsPinned(tab) && !to_agent;
+  // where it left (handed.h), and the agent's Space has it as any tab the agent works in. A
+  // window's own Space has no pinned tabs, so one kept for a private window goes as a Today tab.
+  const bool pinned = from->IsPinned(tab) && !to_agent && !to->own();
   const GURL url = from->PinnedUrl(tab);
   const bc_id next = from->NextAfterLeaving(tab, &Tab::Loaded);
   // In a Space it's the user's or the agent's, and its page closes it no longer.
@@ -1884,8 +1906,8 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   }
   // A Today tab keeps its node's id, so sync moves it on the account's other devices rather than
   // closing it into their archives and opening it again there. So does a pinned tab given to an
-  // agent, whose node is the user's still (handed.h).
-  const Space::Node* node = pinned ? nullptr : from->NodeOf(tab);
+  // agent, whose node is the user's still (handed.h). Nothing of a private session's goes to sync.
+  const Space::Node* node = pinned || keeps_private ? nullptr : from->NodeOf(tab);
   const base::Uuid kept = node ? node->id : base::Uuid();
   // In its new Space before it leaves the old, so the UI never hears of it in neither and forgets
   // its title.
