@@ -17,10 +17,15 @@ pub const KEPT_THEIRS: &str =
 pub const ONLY_THE_USER: &str = "Not done: only the user can take a tab out of a thread.";
 /// The tool an assistant would take a tab out of its thread with, which only says it can't.
 pub const GIVE_TO_USER: &str = "give_tab_to_user";
+/// A tile's ⋯ menu's one item (KT1), which also names a keep the core refused in the log.
+pub const KEEP_AS_MY_TAB: &str = "Keep as My Tab";
 /// The activity log's actions for the user's keep and its way back, as its other entries for a
 /// tab the user kept and one they gave name them.
-const KEPT: &str = "kept";
+pub const KEPT: &str = "kept";
 const GIVEN: &str = "given";
+/// Why the log has a keep refused: the core left the tab where it was. Its entry's title says it
+/// (`tools::words`), so these words are the log's alone.
+const NOT_MOVED: &str = "the core didn't move the tab";
 
 impl Agents {
     /// Who acts in the task `key`'s tabs, as the core knows it, and on which connection.
@@ -34,7 +39,9 @@ impl Agents {
 
     /// Keep as My Tab on `tab`, one of the task `key`'s pages: it moves to the top of the Today
     /// tabs of the user's Space in view, the user's now, with its sound on, and the task never
-    /// acts on it again unless the user gives it back.
+    /// acts on it again unless the user gives it back. A private window's thread's goes into that
+    /// window's Space, the one place the core lets a tab leave a private session for (#4465),
+    /// and has no way back, as the core gives no tab into a private session's Space.
     pub(super) fn keep_as_mine(&mut self, key: &str, tab: u64, cx: &mut Context<Self>) {
         let Some(task) = self.task(key) else {
             return;
@@ -42,7 +49,13 @@ impl Agents {
         if !self.pages(task, cx).contains(&tab) {
             return;
         }
-        let home = self.browser.user_space(task.space);
+        let (space, private) = (task.space, task.private);
+        // A private window shows its one Space alone, so the one it was asked from is the one in
+        // view; once the window has gone, there's none to keep it in.
+        let home = match private {
+            true => (self.browser.private_space(task.home)).then_some(task.home),
+            false => Some(self.browser.user_space(task.space)),
+        };
         let Some((agent, connection)) = self.acting_as(key) else {
             return;
         };
@@ -53,11 +66,22 @@ impl Agents {
         };
         // Before it moves, so the move doesn't read as one to any Space of the user's.
         self.went(tab, &agent, Gone::Kept);
-        if let Some(task) = self.task_mut(key) {
+        if let Some(home) = home {
+            self.browser.move_tab(tab, home, cx);
+        }
+        // The core refuses a private session's tab anywhere but a private window of it while the
+        // session runs, and an engine before #4465 refuses it there too: then it's the thread's.
+        let Some(home) = home.filter(|_| !self.browser.space_tab_ids(space, cx).contains(&tab))
+        else {
+            self.gone.remove(&tab);
+            self.note_on(&agent, connection, KEPT, &site(&page.url), "", NOT_MOVED);
+            log!("browser: task {key} keeps {tab}, refused");
+            return;
+        };
+        if let Some(task) = self.task_mut(key).filter(|_| !private) {
             task.kept_tabs.retain(|each| *each != tab);
             task.kept_tabs.push(tab);
         }
-        self.browser.move_tab(tab, home, cx);
         self.browser.set_muted(tab, false);
         self.place_in(
             key,

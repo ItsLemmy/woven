@@ -209,7 +209,7 @@ const KEY_CONTEXT: &str = "Conversation";
 /// The group a tile's ⋯ shows on hover of.
 const TILE_GROUP: &str = "conversation-page";
 /// A tile's ⋯ menu's one item (KT1), and its button's name, as the app's other ⋯ are named.
-pub(super) const KEEP_AS_MY_TAB: &str = "Keep as My Tab";
+pub(super) use crate::agents::keep::KEEP_AS_MY_TAB;
 const MORE: &str = "More";
 
 pub fn bind_keys(cx: &mut gpui::App) {

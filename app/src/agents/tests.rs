@@ -83,6 +83,10 @@ struct Made {
     /// Whether the private windows' session has ended, their windows still closing, as a test
     /// says: the core then makes a thread none there.
     session_ended: std::cell::Cell<bool>,
+    /// The task Spaces made in a private session, whose tabs move only into a private window's.
+    private_tasks: RefCell<Vec<u64>>,
+    /// Each move asked of the core, the tab and where to, in order.
+    moves: RefCell<Vec<(u64, u64)>>,
     /// The user's Space in view, where a test moves it from 1.
     user: std::cell::Cell<Option<u64>>,
     /// The tabs whose page was reached by sending a form.
@@ -392,6 +396,9 @@ impl Browser for Made {
             TaskSpace::PrivateSessionOf(_) => return 0,
         };
         let space = 100 + self.task_spaces.borrow().len() as u64;
+        if matches!(from, TaskSpace::PrivateSessionOf(_)) {
+            self.private_tasks.borrow_mut().push(space);
+        }
         self.made
             .borrow_mut()
             .push((agent.into(), format!("{name} like {like}")));
@@ -416,9 +423,16 @@ impl Browser for Made {
             .collect()
     }
 
-    /// As the core's: to the top of the Space's Today, which is first in `tabs`.
+    /// As the core's: to the top of the Space's Today, which is first in `tabs`. A tab of a
+    /// private session's task Space moves only into a private window's while the session runs.
     fn move_tab(&self, tab: u64, space: u64, _: &mut App) {
+        self.moves.borrow_mut().push((tab, space));
         let mut tabs = self.tabs.borrow_mut();
+        let private = (tabs.iter().find(|each| each.0 == tab))
+            .is_some_and(|each| self.private_tasks.borrow().contains(&each.1));
+        if private && (!self.private_space(space) || self.session_ended.get()) {
+            return;
+        }
         if let Some(at) = tabs.iter().position(|each| each.0 == tab) {
             let mut moved = tabs.remove(at);
             moved.1 = space;
@@ -426,8 +440,12 @@ impl Browser for Made {
         }
     }
 
-    /// As the core's: one of the user's tabs, into an agent's Space, at its end.
+    /// As the core's: one of the user's tabs, into an agent's Space, at its end; never into a
+    /// private session's.
     fn give_tab(&self, tab: u64, space: u64, _: &mut App) -> bool {
+        if self.private_tasks.borrow().contains(&space) {
+            return false;
+        }
         let mut tabs = self.tabs.borrow_mut();
         let users = |space: u64| {
             !self

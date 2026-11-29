@@ -1208,6 +1208,8 @@ pub fn refusal_shown<'a>(action: &str, refused: &'a str) -> &'a str {
         Some(_) => "",
         // Its title is the refusal already (`words`).
         None if action == super::keep::GIVE_TO_USER => "",
+        // A keep the core refused: its title says what was tried, and its reason is the log's.
+        None if action == super::keep::KEPT => "",
         None => refused,
     }
 }
@@ -1250,6 +1252,10 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
     // Always refused, so its one sentence is what it came to, whatever the tense (KT4).
     if did.tool == super::keep::GIVE_TO_USER {
         return super::keep::ONLY_THE_USER.into();
+    }
+    // A keep the core refused (#4465): what the user tried, by its own menu item's name (KT1).
+    if did.tool == super::keep::KEPT && tense == Tense::Failed {
+        return super::keep::KEEP_AS_MY_TAB.into();
     }
     let site = |none: &str| match did.site.is_empty() {
         true => none.to_string(),

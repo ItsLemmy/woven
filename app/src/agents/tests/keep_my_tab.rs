@@ -220,3 +220,96 @@ fn an_outside_apps_tab_is_kept_and_given_back_the_same(cx: &mut TestAppContext) 
         Some(ONLY_THE_USER)
     );
 }
+
+/// A private window's Space, which a private thread is asked from (#4465).
+#[cfg(header_space_private)]
+const PRIVATE: u64 = 9;
+
+/// A thread asked from the private window `PRIVATE`, with its two pages in its Space there.
+#[cfg(header_space_private)]
+fn started_private(name: &str, cx: &mut TestAppContext) -> (Run, String) {
+    let run = Run::new(name, cx);
+    run.browser.private.borrow_mut().push(PRIVATE);
+    let thread = (run.agents)
+        .update(cx, |agents, cx| {
+            let tier = crate::agents::tier::Tier::default();
+            agents.start_task(Cli::Claude, "Find seats", None, PRIVATE, tier, cx)
+        })
+        .expect("started");
+    let mut tabs = run.browser.tabs.borrow_mut();
+    tabs.extend([
+        (SEATS, SPACE, "Seats", "https://tickets.example/seats"),
+        (MAP, SPACE, "Seat map", "https://seatmap.example/"),
+    ]);
+    drop(tabs);
+    (run, thread)
+}
+
+/// The thread's quiet lines of a keep.
+#[cfg(header_space_private)]
+fn keeps(run: &Run, thread: &str, cx: &mut TestAppContext) -> usize {
+    (run.talk(thread, cx).lines.iter())
+        .filter(
+            |line| matches!(line, Line::Ilo(line) if matches!(line.kind, IloKind::KeptTab { .. })),
+        )
+        .count()
+}
+
+/// A private window's thread's tab, kept, goes into that window's own Space, the one move the core
+/// allows out of a private session, and never into a Space of the profile, whose history and
+/// cookies it would keep. The thread says so as any does (KT2), its later calls on the tab are
+/// refused (KT3), and the assistant still can't take one out itself (KT4). Its card offers no way
+/// back, as the core gives no tab into a private session's Space.
+#[cfg(header_space_private)]
+#[gpui::test]
+fn a_private_threads_tab_is_kept_in_its_own_private_window(cx: &mut TestAppContext) {
+    let (run, thread) = started_private("keep-private", cx);
+    run.browser.user.set(Some(7));
+    act(&run.agents, &thread, TaskAction::KeepAsMyTab(SEATS), cx);
+    assert_eq!(*run.browser.moves.borrow(), [(SEATS, PRIVATE)]);
+    assert_eq!(space_of(&run.browser, SEATS), PRIVATE);
+    assert_eq!(space_of(&run.browser, MAP), SPACE);
+    assert_eq!(keeps(&run, &thread, cx), 1);
+    assert!(
+        log(&run.agents, &thread, cx).contains(&(
+            "kept".into(),
+            "tickets.example".into(),
+            "".into()
+        )),
+        "{:?}",
+        log(&run.agents, &thread, cx)
+    );
+    assert_eq!(
+        refusal(&run.agents, &thread, "read_page", SEATS, cx).as_deref(),
+        Some(KEPT_THEIRS)
+    );
+    assert_eq!(
+        refusal(&run.agents, &thread, GIVE_TO_USER, MAP, cx).as_deref(),
+        Some(ONLY_THE_USER)
+    );
+    assert_eq!(space_of(&run.browser, MAP), SPACE);
+    assert!(card(&run.agents, &thread, cx).kept.is_empty(), "a way back");
+    act(&run.agents, &thread, TaskAction::GiveBack(SEATS), cx);
+    assert_eq!(space_of(&run.browser, SEATS), PRIVATE);
+}
+
+/// Where the core refuses the keep, as once the private session has ended or on an engine without
+/// the move, nothing moves: the tab stays the thread's, to act on, the thread says no keep, and
+/// the activity log has the refusal.
+#[cfg(header_space_private)]
+#[gpui::test]
+fn a_refused_keep_leaves_the_tab_with_the_private_thread(cx: &mut TestAppContext) {
+    let (run, thread) = started_private("keep-private-refused", cx);
+    run.browser.session_ended.set(true);
+    act(&run.agents, &thread, TaskAction::KeepAsMyTab(SEATS), cx);
+    assert_eq!(space_of(&run.browser, SEATS), SPACE);
+    assert!(!run.browser.muted.borrow().contains(&(SEATS, false)));
+    assert_eq!(keeps(&run, &thread, cx), 0);
+    assert_eq!(refusal(&run.agents, &thread, "read_page", SEATS, cx), None);
+    let logged = log(&run.agents, &thread, cx);
+    assert!(
+        (logged.iter()).any(|entry| entry.0 == "kept" && !entry.2.is_empty()),
+        "{logged:?}"
+    );
+    assert!(card(&run.agents, &thread, cx).kept.is_empty());
+}
