@@ -14,6 +14,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
+#include "browser_core/agent_space_rule.h"
 #include "browser_core/auto_archive.h"
 #include "browser_core/boost_colors.h"
 #include "browser_core/favorites.h"
@@ -226,7 +227,7 @@ Space* Space::HoldingFolder(bc_id folder) {
 // static
 bool Space::AgentMayAct(const std::string& agent, bc_id tab) {
   const Space* space = Holding(tab);
-  return space && space->agent() && space->agent()->id == agent;
+  return space && space->agent() && agent_space_rule::AgentHas(agent, space->agent()->id);
 }
 
 Space::Space(bc_id id, std::string name, std::optional<Agent> agent)
