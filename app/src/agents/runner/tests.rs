@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::agents::codex;
 
-fn launch(cli: Cli) -> Launch {
+pub(crate) fn launch(cli: Cli) -> Launch {
     Launch {
         cli,
         program: PathBuf::from("/usr/local/bin/claude"),
@@ -25,6 +25,7 @@ fn launch(cli: Cli) -> Launch {
         tools: vec!["open_tab".into(), "finish".into()],
         wall: None,
         reads: Vec::new(),
+        pictures: Vec::new(),
     }
 }
 

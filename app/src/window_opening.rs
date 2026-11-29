@@ -449,7 +449,7 @@ pub(crate) fn open_window_as(
             .is_ok();
     #[cfg(not(target_os = "macos"))]
     let drawn = false;
-    // First run is the only window on screen until it ends (spec-first-run.md), so a launch that
+    // First run is the only window on screen until it ends (docs/ux-spec.md › Onboarding), so a launch that
     // starts it keeps the browser window off screen till then; the timer below finishes opening.
     let held = first && window.read(cx).is_ok_and(|shell| shell.first_run_open());
     match (&from, saved) {
@@ -686,6 +686,9 @@ pub(crate) fn finish_opening(
         platform::host_watch_active(became_active);
     }
     follow_reduce_motion(cx);
+    if let Some((on, off)) = platform::caret_blink() {
+        browser::text_input::set_caret_blink(on, off);
+    }
     // After the first frame: no time shows before the Library opens.
     update_app_later(follow_clock);
     browser::shell::follow_scroll_bars(cx);

@@ -1030,7 +1030,7 @@ fn its_pinned_extensions_end_its_bars_title(cx: &mut TestAppContext) {
     assert!(overflow && shown < 40, "{shown} shown, overflow {overflow}");
 }
 
-/// With Little ilo off in Settings › Features: ⌥⌘N and the command bar's New Little ilo Window
+/// With Little ilo off in Settings › Features: ⌥⌘N and the command bar's New Little Window
 /// open nothing and aren't offered, File has none, and ⌥⌘-click on a Today tab's row is a click.
 /// On again, all of it comes back.
 #[gpui::test]

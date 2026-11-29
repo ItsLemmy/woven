@@ -9,7 +9,7 @@ use gpui::{
     accesskit::{HasPopup, Role, Toggled},
     canvas, div,
     prelude::*,
-    px, rgb, rgba, svg,
+    px, rgb, svg,
 };
 
 use crate::agents::request::Sent;
@@ -363,7 +363,7 @@ pub struct Look {
 }
 
 impl Look {
-    /// Settings' own, on its card, as drawn (spec-settings.md › Shared controls): the paper over
+    /// Settings' own, on its card, as drawn (docs/ux-spec.md › Settings): the paper over
     /// the overlay's fill in dark, the ink over the dialog's in light, as the window's other text
     /// is. Its groups are filled plates of the ink in both looks, [group]'s, with a hairline between
     /// rows and no outline (#4402). Its controls are neutral: a switch that's on is the text colour with the other look's
@@ -418,15 +418,17 @@ impl Look {
             hovered: mix(ON_HOVERED),
             pressed: mix(ON_PRESSED),
             switch_off: mix(ON_SWITCH_OFF),
-            knob: rgba(GROUND_KNOB),
+            // Off, the knob is the text's ink, as the one look's switch has it (#4401).
+            knob: ink,
             on: accent,
-            knob_on: rgba(GROUND_KNOB),
+            // GROUND_KNOB is a colour, 0xRRGGBB: read as rgba it was cyan.
+            knob_on: rgb(GROUND_KNOB),
             glyph_plate: mix(GLYPH_PLATE_FILL),
             glyph: mix(GLYPH_ON),
             heading: ink,
             edge: Some(line),
             primary: accent,
-            on_primary: rgba(GROUND_KNOB),
+            on_primary: rgb(GROUND_KNOB),
             primary_hovered: darker(accent, ACCENT_HOVERED),
             primary_pressed: darker(accent, ACCENT_PRESSED),
         }
@@ -1487,13 +1489,14 @@ mod tests {
             _: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
             use crate::needs_you::{Notify, WHEN_TO_NOTIFY};
-            use crate::tokens::settings::form::{PANEL_MARGIN, SIDEBAR};
+            use crate::tokens::settings::form::SIDEBAR;
             use crate::tokens::settings::{MIN_WIDTH, PAGE_X};
+            use crate::tokens::shell::CARD_INSET;
             let look = Look::settings(true);
             let choices = Notify::ALL.map(|notify| SharedString::from(notify.title()));
             let a11y = window.is_a11y_active();
             let track = segmented(&look, "notify", &choices, Some(0), a11y, |_, each| each);
-            let page = MIN_WIDTH - SIDEBAR - PANEL_MARGIN - 2. * PAGE_X;
+            let page = MIN_WIDTH - SIDEBAR - CARD_INSET - 2. * PAGE_X;
             div().w(px(page)).child(
                 frame()
                     .child(text(&look, WHEN_TO_NOTIFY, None))
@@ -1508,14 +1511,15 @@ mod tests {
     #[gpui::test]
     fn every_notify_value_is_whole_at_the_least_width(cx: &mut gpui::TestAppContext) {
         use crate::needs_you::Notify;
-        use crate::tokens::settings::form::{PANEL_MARGIN, SIDEBAR};
+        use crate::tokens::settings::form::SIDEBAR;
         use crate::tokens::settings::{MIN_HEIGHT, MIN_WIDTH, PAGE_X};
+        use crate::tokens::shell::CARD_INSET;
         use gpui::accesskit::Role;
         let (_, cx) = cx.add_window_view(|_, _| NotifyRow);
         cx.simulate_resize(gpui::size(px(MIN_WIDTH), px(MIN_HEIGHT)));
         cx.simulate_a11y_activation();
         cx.run_until_parked();
-        let page = MIN_WIDTH - SIDEBAR - PANEL_MARGIN - 2. * PAGE_X;
+        let page = MIN_WIDTH - SIDEBAR - CARD_INSET - 2. * PAGE_X;
         let scale = cx.update(|window, _| f64::from(window.scale_factor()));
         let tree = cx.a11y_tree().expect("GPUI built a tree");
         let segments: Vec<(String, f32, f32)> = (tree.nodes.iter())

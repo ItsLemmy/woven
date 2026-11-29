@@ -1536,7 +1536,7 @@ pub fn step_glyph(tool: &str) -> &'static str {
         "pin_tab" | "unpin_tab" => "icons/pin.svg",
         "ask" => "icons/circle-question-mark.svg",
         "upload" => "icons/file.svg",
-        // Three dots, as the log draws a thought (spec-thread-stage.md).
+        // Three dots, as the log draws a thought (docs/ux-spec.md › Spaces › Threads).
         "thought" => "icons/ellipsis.svg",
         SEARCHED | PROGRAM_SEARCHED => "icons/search.svg",
         _ => "icons/globe.svg",
@@ -1578,7 +1578,7 @@ const JUDGED_FIRST: [&str; 6] = [
 ];
 
 /// Whether a step's line is the product's account alone, whatever the assistant sent for it: the
-/// one list (window-and-threads.md, Whose words, limit b, as TS3 has it). That's a step that
+/// one list, so a line can't promise what the account won't. That's a step that
 /// changes something beyond its page (an order or a payment, a message sent, a request that may
 /// change something, a file saved, a sign-in, a bank's site, a tab closed or thrown away, a fenced
 /// site), one a page permission stopped, one that was `refused`, and one that waits on the user

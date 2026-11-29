@@ -123,12 +123,14 @@ mod new_space;
 mod new_window;
 mod noted;
 mod onboarding;
-mod own_shape;
+#[cfg(test)]
+mod own_plane_tests;
 mod page_dialog;
 mod page_ends;
 mod page_menu;
 mod page_motion;
 mod pair;
+mod pane;
 mod panes;
 mod permission;
 mod portrait;
@@ -252,7 +254,6 @@ pub use side_panel::SidePanel;
 pub use sidebar::{SidebarEdge, SidebarRight, edge_reveals, sidebar_right};
 use swap::{Swapped, Swaps};
 pub use themes::{AppAppearance, app_appearance};
-use tile_theme::TileTheme;
 pub use trace::{RECORDING, STOP, recorded as trace_recorded};
 pub use translate::{AlwaysTranslated, Translation};
 pub use trouble::{NOT_RESPONDING, RELOAD, WAIT};
@@ -565,9 +566,6 @@ use crate::tokens::shell::NAV;
 use crate::tokens::shell::NAV_HOVERED;
 use crate::tokens::shell::NAV_INACTIVE;
 use crate::tokens::shell::SPACE_NAME;
-use crate::tokens::shell::TILE_RING;
-use crate::tokens::shell::TILE_UNTHEMED;
-use crate::tokens::shell::TILE_UNTHEMED_LIGHT;
 // Create sends the form away from the bottom up, as Arc does (docs/ux-spec.md › Creating): the
 // buttons fade, then the rows, the field and the title fade as they sink, each over 150 ms.
 const FORM_LEAVE: f32 = 0.15;
@@ -627,9 +625,9 @@ struct Tab {
     page: Page,
     /// None for a page without one.
     favicon: Option<Arc<Image>>,
-    /// What the favicon (by its id) themes the tile with when the tab is a favorite shown, made
-    /// the first time that's drawn.
-    theme: RefCell<Option<(u64, Option<Rc<TileTheme>>)>>,
+    /// The favicon's main colour, 0…1, found as it arrives, never as the tab is shown or drawn:
+    /// what lights its open line's pane and tints its tile while it's a favorite shown (#4398).
+    colour: Option<[f32; 3]>,
     /// Its page is on another host than the URL it's pinned or a favorite at, which its row names.
     left_pinned_host: bool,
     /// Its page's own background colour, 0xRRGGBB in sRGB, which the open tab's line takes. None
@@ -644,7 +642,11 @@ impl Tab {
     }
 
     fn keep_favicon(&mut self, favicon: Option<Arc<Image>>) -> bool {
-        replace(&mut self.favicon, favicon)
+        let changed = replace(&mut self.favicon, favicon);
+        if changed {
+            self.colour = self.favicon.as_deref().and_then(tile_theme::main_colour);
+        }
+        changed
     }
 
     fn keep_page(&mut self, page: Page) -> bool {
@@ -1946,9 +1948,9 @@ pub struct Shell {
     /// The task's conversation shown in the page's place, and whether its field takes the keyboard
     /// once drawn (Agent task).
     talk: Option<conversation::Talk>,
-    /// What was typed in the composer of each thread the window showed before another, by its
-    /// agent, back in its field as it shows again: in memory only, never written anywhere.
-    drafts: HashMap<SharedString, SharedString>,
+    /// What was typed and pasted in the composer of each thread the window showed before another,
+    /// by its agent, back in its field as it shows again: in memory only, never written anywhere.
+    drafts: HashMap<SharedString, conversation::Draft>,
     focus_talk: bool,
     /// What the agents do and what the user holds from them, for a task's page's strip
     /// (agent_bar.rs).
@@ -1964,6 +1966,8 @@ pub struct Shell {
     task_live_logged: Option<u64>,
     /// Where the page watched was last placed, which check.sh reads to press in it.
     task_page_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where ilo's own page's plane was last drawn, as the log has it.
+    own_plane_at: Cell<Option<Bounds<Pixels>>>,
     /// The tabs whose player × put away until their page plays again.
     media_dismissed: HashSet<u64>,
     /// The players last drawn, as the log has them, and where the bottom one is.
@@ -2442,6 +2446,7 @@ impl Shell {
             task_core: 0,
             task_live_logged: None,
             task_page_at: Rc::default(),
+            own_plane_at: Cell::default(),
             media_dismissed: HashSet::new(),
             media_logged: RefCell::default(),
             media_stack: Default::default(),
@@ -3916,6 +3921,14 @@ impl Shell {
         self.tab_changed(tab, changed, cx);
     }
 
+    /// The main colour of `tab`'s icon, which lights its open line and tints its shown tile: none
+    /// for an emoji in the favicon's place or a split view, which has no one icon.
+    pub(super) fn icon_colour(&self, tab: u64) -> Option<[f32; 3]> {
+        let each = self.tabs.get(&tab).filter(|_| self.panes(tab).len() == 1)?;
+        each.colour
+            .filter(|_| !crate::space_icon::has_icon(&each.page.icon))
+    }
+
     /// The background colour of the page of `tab`, as set_tab_background last had it.
     pub fn tab_background(&self, tab: u64) -> Option<u32> {
         self.tabs.get(&tab)?.background
@@ -5224,26 +5237,22 @@ impl Shell {
         // At the pages' scale, as a tab or a link over them draws them smaller.
         let (scale, radius) = (self.content_scale.now(), self.card_radius());
         let scaled = |bounds| split_targets::scaled_about(bounds, frame.center(), scale);
+        // A window with no page shows ilo's own on its plane, the card's place and corners.
+        if self.selected == 0 && self.adding_pane.is_none() {
+            return vec![self.own_plane(scaled(frame))];
+        }
         let card = |bounds, fill| card(scaled(bounds), radius, fill);
         // A page that takes the window has no edge to keep, and the side that meets the docked
         // sidebar has no line.
         let outlined = self.card_left() > 0.;
         let meets_sidebar = self.card_left() == self.width();
-        // A dark page of a colour of its own is told from a dark window by a hairline of the ink
-        // that reads on it, round the whole page, so down the sidebar's side too, as its tab's
-        // line has one round its own shape (own_shape.rs).
-        let own = self.page_fill(self.selected);
-        let lit = own
-            .map(|fill| self.palette.on_fill(fill))
-            .filter(|on| on.tone == Tone::Dark);
-        let outline = |bounds| match lit {
-            Some(on) => card_outline(scaled(bounds), radius, None, on.faint(DIVIDER)),
-            None => card_outline(
+        let outline = |bounds| {
+            card_outline(
                 scaled(bounds),
                 radius,
                 meets_sidebar.then_some(self.right),
                 self.page_outline_ink(),
-            ),
+            )
         };
         let panes = self.panes(self.selected);
         let glow = BoxShadow {
@@ -5268,14 +5277,31 @@ impl Shell {
             .filter(|_| outlined)
             .map(|&bounds| outline(bounds));
         let cards = frames.iter().enumerate().map(|(index, &bounds)| {
-            // Under a page of a colour of its own the card is that colour, so the page keeps
-            // its tab's line's colour while its view has nothing drawn.
-            let fill = own.filter(|_| index == 0).unwrap_or(self.palette.page);
-            card(bounds, fill).when(focused == Some(index), |card| {
+            card(bounds, self.palette.page).when(focused == Some(index), |card| {
                 card.shadow(vec![glow.clone()])
             })
         });
         outlines.chain(cards).collect()
+    }
+
+    /// The plane ilo's own page lies on at `bounds`, a page's card's place: the card's corners in
+    /// the own-page fill, darker than the sidebar's glass, told from it by fill and corners alone,
+    /// with no line (LOOK-3).
+    pub(super) fn own_plane(&self, bounds: Bounds<Pixels>) -> gpui::Div {
+        let (radius, fill) = (self.card_radius(), self.palette.own_page);
+        #[cfg(test)]
+        OWN_PLANES.with_borrow_mut(|planes| planes.push((bounds, radius, fill)));
+        if self.own_plane_at.replace(Some(bounds)) != Some(bounds) {
+            // Once a change, so a capture can find the plane.
+            log!(
+                "browser: own page plane at {:.0} {:.0} {:.0} {:.0}",
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height)
+            );
+        }
+        card(bounds, radius, fill)
     }
 
     /// The line round a page's card where it faces the window, in either look.
@@ -6036,6 +6062,9 @@ thread_local! {
     /// What `card_outline` was asked for since a test last took it: each page's box, its corner,
     /// its side with no line and the line's colour, for a test of the page area's outline.
     static PAGE_OUTLINES: std::cell::RefCell<Vec<(Bounds<Pixels>, f32, Option<bool>, Hsla)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// What `own_plane` drew since a test last took it: each plane's box, its corner and its fill.
+    static OWN_PLANES: std::cell::RefCell<Vec<(Bounds<Pixels>, f32, Rgba)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 

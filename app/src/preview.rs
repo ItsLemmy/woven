@@ -93,9 +93,9 @@ const READING: [(&str, &str); 4] = [
     ("Wikipedia", "https://www.wikipedia.org/"),
 ];
 
-// The favorites, which every Space shows above its tabs, with made-up icons that theme a selected
-// tile each way (docs/ux-spec.md › Favorites): colourful twice, one colour, white, and none.
-// PREVIEW_FAVORITE=<index> shows one selected.
+// The favorites, which every Space shows above its tabs, with made-up icons whose main colour
+// tints a selected tile, or doesn't (docs/ux-spec.md › Favorites): red twice, four colours, a dark
+// disc and a white one with no colour, and no icon. PREVIEW_FAVORITE=<index> shows one selected.
 const FAVORITES: [(&str, &str, Icon); 6] = [
     ("Gmail", "https://mail.google.com/", Icon::Envelope),
     ("Calendar", "https://calendar.google.com/", Icon::Blocks),
@@ -2217,6 +2217,7 @@ impl command_bar::Host for PreviewBar {
         Some(command_bar::TaskAgents {
             agents: vec![claude],
             known: true,
+            first: Some("claude".into()),
             ..Default::default()
         })
     }
@@ -2237,6 +2238,7 @@ impl command_bar::Host for PreviewBar {
         _: Option<String>,
         _: Option<&'static str>,
         _: browser::agents::files::Picked,
+        _: Vec<browser::agents::picture::Picture>,
         _: &mut App,
     ) {
     }
@@ -2249,6 +2251,7 @@ impl command_bar::Host for PreviewBar {
         _: Option<String>,
         _: Option<&'static str>,
         _: browser::agents::files::Picked,
+        _: Vec<browser::agents::picture::Picture>,
         _: &mut App,
     ) {
     }
@@ -2876,6 +2879,13 @@ fn main() {
                             (id, name.into(), color, 0, icon.into(), agent, "".into())
                         })
                         .collect();
+                    // The move's rich profile is an ilo user's, whose Spaces each have a colour,
+                    // so its picture shows them behind one another in their own (#4510).
+                    let moved_rich =
+                        states::var("PREVIEW_ONBOARDING_MOVED").as_deref() == Ok("rich");
+                    if moved_rich {
+                        spaces[0].2 = Some(MORE_COLORS[0]);
+                    }
                     if let Some(theme) = preview_theme() {
                         spaces[0].2 = Some(theme.main_color());
                         spaces[0].6 = theme.to_text().into();
@@ -2957,7 +2967,13 @@ fn main() {
                     // PREVIEW_ONBOARDING=1, =light or =dark the onboarding over it first, and
                     // PREVIEW_ONBOARDING_STEP=<a step's number, 1 to 6 or 3b> opens it at that
                     // step.
-                    let onboarding_step = states::var("PREVIEW_ONBOARDING_STEP").ok();
+                    // PREVIEW_ONBOARDING_MOVED=rich opens the move's Welcome on the preview's
+                    // Spaces, and =sparse on one Space with no pinned tabs, as a profile with
+                    // little in it (#4510).
+                    let moved = states::var("PREVIEW_ONBOARDING_MOVED").ok();
+                    let onboarding_step = states::var("PREVIEW_ONBOARDING_STEP")
+                        .ok()
+                        .or(moved.as_ref().map(|_| "m1".into()));
                     let onboarding = states::var("PREVIEW_ONBOARDING")
                         .ok()
                         .or(onboarding_step.as_ref().map(|_| "1".into()));
@@ -3041,6 +3057,21 @@ fn main() {
                                 Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
                             });
                             shell.set_favicon(tab, favicon, cx);
+                        }
+                    }
+                    // PREVIEW_ICONS=<rrggbb>,… gives today's tabs, in turn, favicons of a disc in
+                    // those colours, for the open tab's light (#4398).
+                    if let Ok(icons) = states::var("PREVIEW_ICONS") {
+                        for (index, hex) in icons.split(',').enumerate() {
+                            let Ok(rgb) = u32::from_str_radix(hex, 16) else {
+                                continue;
+                            };
+                            let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.;
+                            let icon = Icon::Disc([channel(16), channel(8), channel(0)]);
+                            let favicon = icon.png().map(|png| {
+                                Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
+                            });
+                            shell.set_favicon(index as u64 + 1, favicon, cx);
                         }
                     }
                     // PREVIEW_DRM=1 has the first tab's page ask for video ilo can't play, so its
@@ -3335,6 +3366,9 @@ fn main() {
                     if welcome {
                         shell.set_welcome(cx);
                     }
+                    if moved.as_deref() == Some("sparse") {
+                        shell.onboarding_sparse(cx);
+                    }
                     // =dark:7 opens it at that step, and =dark:7:on turns Help improve on
                     // there.
                     if let Some(given) = &onboarding {
@@ -3570,6 +3604,15 @@ fn main() {
                 shell_window.filter(|_| states::var_os("PREVIEW_EDGE_KNOT").is_some())
             {
                 preview_edge_knot(shell, bounds, cx);
+            }
+            // PREVIEW_PURE=1 hides the sidebar, so the page, a web page's or ilo's own, is the
+            // whole window.
+            if let Some(shell) = shell_window.filter(|_| states::var_os("PREVIEW_PURE").is_some()) {
+                shell
+                    .update(cx, |shell, _, cx| {
+                        shell.run(Command::ToggleSidebar, "preview", cx)
+                    })
+                    .ok();
             }
             // PREVIEW_REVEAL=1 hides the sidebar and brings it out over the page, as ⌥ does, in a
             // window of its own as the app's host gives it.

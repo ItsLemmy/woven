@@ -3841,7 +3841,7 @@ void host_set_window_little(void* ui_view, bool grows) {
 void host_grow_little_window(void* ui_view) {}
 
 // Little ilo's Dock items alone hide windows, and Windows has no Dock menu: its taskbar's jump list
-// has New Little ilo Window (host_set_little_task), and there's no Show or Hide All.
+// has New Little Window (host_set_little_task), and there's no Show or Hide All.
 void host_set_window_shown(void* ui_view, bool shown) {}
 bool host_window_shown(void* ui_view) {
   return true;

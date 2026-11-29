@@ -7,7 +7,7 @@
 //! Only the user's own reply in the task's conversation takes a task up: no tool of an agent's
 //! and no outside client reaches any of this, to take one up, list them or remove one.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -180,6 +180,16 @@ impl Agents {
         // The one write a start makes says all a launch needs if the browser is killed before
         // the task ends: that it was under way, since when and in which profile (#4105).
         (self.tasks.kept).hold(agent, road, id.clone(), &profile, seconds(started));
+        self.tasks.kept.write(&root);
+    }
+
+    /// `agent`'s boxed run started, free to write `project` of its assistant's: the folder goes
+    /// with the thread from now, the file says so before the run writes it.
+    pub(super) fn kept_made(&mut self, agent: &str, project: &Path) {
+        let Some(root) = self.kept_root() else {
+            return;
+        };
+        self.tasks.kept.made(agent, project);
         self.tasks.kept.write(&root);
     }
 
@@ -371,7 +381,7 @@ impl Agents {
         // after the `kept` lines its kept log draws, whose messages a reply never counted.
         for (index, (said, tier)) in resumed.iter().enumerate().rev() {
             let at = (lines.iter().enumerate().skip(kept))
-                .filter(|(_, line)| matches!(line, Line::You(_)))
+                .filter(|(_, line)| matches!(line, Line::You(..)))
                 .nth(*said)
                 .map(|(at, _)| at);
             if let Some(at) = at {
@@ -881,7 +891,8 @@ impl Agents {
             .map(|(id, road)| {
                 let found = road.cli().map(|cli| self.tasks.found.get(&cli).cloned());
                 let found = found.map(Option::unwrap_or_default);
-                (id, found.map(|found| (found.program, found.path)))
+                let projects = self.tasks.kept.projects_of(&id);
+                (id, found.map(|found| (found.program, found.path)), projects)
             })
             .collect();
         if removing.is_empty() {
@@ -902,7 +913,11 @@ impl Agents {
         let folder = root.clone();
         // A few of the assistant's runs at once, as a launch may leave hundreds (#4446).
         let removed = cx.background_spawn(async move {
-            let removed = kept::remove_each(removing, kept::AT_ONCE, |(id, program)| {
+            let removed = kept::remove_each(removing, kept::AT_ONCE, |(id, program, projects)| {
+                // Its boxed runs' folders, recorded, are all they left of the assistant's.
+                if !projects.is_empty() {
+                    return kept::remove_projects(projects, &folder, id);
+                }
                 let Some((program, path)) = program else {
                     return true;
                 };
@@ -1044,6 +1059,10 @@ impl Task {
             picked_from: None,
             placed: Vec::new(),
             told: None,
+            copies: Vec::new(),
+            pictures: Vec::new(),
+            asked_images: Vec::new(),
+            reach_changed: false,
             helpers: Helpers::default(),
             files: crate::agents::files::Given::default(),
             seen_tabs: Vec::new(),

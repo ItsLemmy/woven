@@ -16,7 +16,6 @@ use crate::agents::task::{Card, Dot, NEEDS_YOU, Wait};
 use crate::agents::tier::{Pause, Why};
 use crate::motion::LOOP;
 use crate::palette::Palette;
-use crate::shell::conversation::stage_fill;
 use crate::shell::knot::Knot;
 use crate::shell::noted::noted;
 use crate::shell::page_ends::StripStop;
@@ -296,7 +295,13 @@ impl Shell {
             .cursor_pointer();
         let frame = match framed {
             Framed::Own => {
-                let shape = self.in_own_colour(stage_fill(&self.palette), 1., RADIUS);
+                // The open tab's pane, with no light: a thread has no icon of its own.
+                let look = crate::shell::pane::Pane {
+                    tone: self.palette.tone,
+                    glow: None,
+                    hovered: 0.,
+                };
+                let shape = crate::shell::pane::pane(look, RADIUS, 1.);
                 // Placed from the frame's corner: left to itself it starts inside the room.
                 frame.child(div().absolute().inset_0().child(shape))
             }

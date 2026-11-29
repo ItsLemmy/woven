@@ -181,7 +181,7 @@ fn a_line_finds_its_row_when_no_name_does() {
 }
 
 /// A group's heading finds the rows under it when no row is named by its words, and a name still
-/// finds its row alone (spec-settings.md › S15: labels, second lines and group headings).
+/// finds its row alone (docs/ux-spec.md › Settings: labels, second lines and group headings).
 #[test]
 fn a_heading_finds_its_groups_rows_when_no_name_does() {
     let headed = |name: &str, group: &str| Entry {

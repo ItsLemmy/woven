@@ -1639,28 +1639,42 @@ pub(crate) fn title_ink(entry: &MenuEntry, lit: bool, look: Look, on_fill: Rgba)
 /// The items of `entries` a search for `typed` leaves, by index: the field; each row whose title
 /// holds what's typed, ignoring case, and each a search keeps (`MenuEntry::kept`); a heading while
 /// a row under it stays; the lines between what's left; and what's in a kept row's submenu or
-/// takes its place while ⌥ is held. An offer (`MenuEntry::offer`) goes once anything is typed, so a
-/// heading over offers alone goes with them. Nothing typed leaves them all. A search that matches
-/// nothing leaves only the field and the kept rows, with no words of its own.
+/// takes its place while ⌥ is held. A page's row is found by its site too, its detail (AT2). An
+/// offer (`MenuEntry::offer`) goes once anything is typed, so a heading over offers alone goes
+/// with them. Nothing typed leaves them all but what says a search found nothing. A search that
+/// matches nothing leaves only the field and the kept rows, and the row that says so where the
+/// menu has one (`MenuEntry::unmatched`).
 pub(crate) fn narrowed(entries: &[MenuEntry], typed: &str) -> Vec<usize> {
     let typed = typed.trim().to_lowercase();
     if typed.is_empty() {
-        return (0..entries.len()).collect();
+        return (0..entries.len())
+            .filter(|&at| !entries[at].unmatched)
+            .collect();
     }
     let root: Vec<usize> = (0..entries.len())
         .filter(|&at| entries[at].parent.is_none() && !entries[at].alternate)
         .collect();
-    let row = |entry: &MenuEntry| !entry.header && !entry.title.is_empty() && !entry.field;
-    let matches = |entry: &MenuEntry| {
-        entry.field
-            || (row(entry)
-                && !entry.offer
-                && (entry.kept || entry.title.to_lowercase().contains(&typed)))
+    let row = |entry: &MenuEntry| {
+        !entry.header && !entry.title.is_empty() && !entry.field && !entry.unmatched
     };
+    let holds = |words: &str| words.to_lowercase().contains(&typed);
+    let found = |entry: &MenuEntry| {
+        row(entry)
+            && !entry.offer
+            && (holds(&entry.title) || (entry.page && entry.detail.as_deref().is_some_and(holds)))
+    };
+    let matches = |entry: &MenuEntry| {
+        entry.field || (row(entry) && !entry.offer && entry.kept) || found(entry)
+    };
+    let none_found = !root
+        .iter()
+        .any(|&at| !entries[at].kept && found(&entries[at]));
     let mut left: Vec<usize> = Vec::new();
     for (k, &at) in root.iter().enumerate() {
         let entry = &entries[at];
-        let stays = if entry.header {
+        let stays = if entry.unmatched {
+            none_found
+        } else if entry.header {
             // A heading heads the rows after it, up to the next heading or line.
             (root[k + 1..].iter())
                 .map(|&next| &entries[next])
@@ -1707,8 +1721,21 @@ pub(crate) fn narrowed(entries: &[MenuEntry], typed: &str) -> Vec<usize> {
     (0..entries.len()).filter(|&at| kept[at]).collect()
 }
 
+/// `entries` as a search for `typed` shows them: what says it found nothing says what was typed.
+pub(crate) fn searched_for(entries: Vec<MenuEntry>, typed: &str) -> Vec<MenuEntry> {
+    (entries.into_iter())
+        .map(|entry| match entry.unmatched {
+            true => MenuEntry {
+                title: entry.title.replace("{query}", typed.trim()).into(),
+                ..entry
+            },
+            false => entry,
+        })
+        .collect()
+}
+
 /// `entries` at the indices `left`, each submenu's items pointing at their parent's new place.
-fn kept_entries(entries: &[MenuEntry], left: &[usize]) -> Vec<MenuEntry> {
+pub(crate) fn kept_entries(entries: &[MenuEntry], left: &[usize]) -> Vec<MenuEntry> {
     (left.iter())
         .map(|&at| MenuEntry {
             parent: (entries[at].parent)
@@ -2019,9 +2046,16 @@ pub fn show(request: Request, cx: &mut App) {
         })
         .unwrap_or(false);
     update(cx, |menu, window, cx| {
-        let Some(request) = request.take() else {
+        let Some(mut request) = request.take() else {
             return;
         };
+        // A search opens on all its rows but the one that says it found nothing.
+        let unsearched = (request.items.iter().any(|item| item.unmatched)).then(|| {
+            let all = request.items.clone();
+            let left = narrowed(&all, "");
+            request.items = kept_entries(&all, &left);
+            (all, left)
+        });
         menu.close(Closing::Replaced, cx);
         let width_of = measure(window);
         let layout = lay_out_over(&request.items, request.at, request.area, &width_of);
@@ -2061,8 +2095,13 @@ pub fn show(request: Request, cx: &mut App) {
                     menu.narrow(window, cx)
                 }),
                 field,
-                all: request.items.clone(),
-                left: (0..request.items.len()).collect(),
+                all: unsearched
+                    .as_ref()
+                    .map_or_else(|| request.items.clone(), |(all, _)| all.clone()),
+                left: (unsearched.as_ref()).map_or_else(
+                    || (0..request.items.len()).collect(),
+                    |(_, left)| left.clone(),
+                ),
                 typed: String::new(),
                 root: layout.levels[0].bounds,
                 area: request.area,
@@ -2472,7 +2511,7 @@ impl ContextMenu {
             return;
         }
         search.left = narrowed(&search.all, &typed);
-        let entries = kept_entries(&search.all, &search.left);
+        let entries = searched_for(kept_entries(&search.all, &search.left), &typed);
         let width = f32::from(search.root.size.width);
         let layout = lay_out_wide(
             &entries,
@@ -2824,9 +2863,10 @@ impl ContextMenu {
         };
         let a11y = self.a11y;
         let title = entry.spoken.as_ref().unwrap_or(&entry.title);
+        // Words spoken in the title's place that already say its detail don't say it twice.
         let name = match &entry.detail {
-            Some(detail) => format!("{title}, {detail}").into(),
-            None => title.clone(),
+            Some(detail) if !title.contains(detail.as_ref()) => format!("{title}, {detail}").into(),
+            _ => title.clone(),
         };
         let enabled = entry.enabled || entry.header;
         let (checked, keys) = (entry.checked, shortcut.clone());
