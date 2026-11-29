@@ -449,6 +449,8 @@ impl Shell {
         list.unseen.retain(|agent| kept(agent));
         list.seen_at.retain(|agent, _| kept(agent));
         list.coming.retain(|agent, _| kept(agent));
+        // A thread that goes takes what was typed for it.
+        self.drafts.retain(|agent, _| kept(agent));
         let was: Vec<SharedString> = (self.task_cards.iter())
             .map(|card| card.agent.clone())
             .collect();

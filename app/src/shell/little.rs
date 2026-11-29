@@ -63,6 +63,9 @@ pub(super) struct Little {
     drew_actions: RefCell<Option<String>>,
     /// Whether it's about to close by itself, as a sign-in's page another app opened ends (#2327).
     closing: bool,
+    /// An assistant's sign-in window's own, which is a Little ilo window's shell less its bar
+    /// (sign_in_window.rs).
+    pub(super) sign_in: Option<super::sign_in_window::SignIn>,
 }
 
 /// One of the user's Spaces, as a Little ilo window knows it: enough to name and mark it in its
@@ -126,6 +129,7 @@ impl Shell {
             title: Cell::new(None),
             drew_actions: RefCell::new(None),
             closing: false,
+            sign_in: None,
         });
         shell.spaces = vec![Space {
             id: space,
@@ -175,7 +179,8 @@ impl Shell {
     /// The Spaces, as `set_spaces` has them, for a Little ilo window: only its home's look, which
     /// its own Space takes.
     pub(super) fn set_little_spaces(&mut self, spaces: Vec<SpaceEntry>, cx: &mut Context<Self>) {
-        let Some(home) = self.little() else {
+        // A sign-in window takes no Space's look.
+        let Some(home) = self.little().filter(|_| !self.is_sign_in()) else {
             return;
         };
         let users = (spaces.iter())
@@ -224,7 +229,12 @@ impl Shell {
     /// An Esc the page didn't use closes a Little ilo window, once there's no load for it to stop
     /// and no page full screen for it to leave (Arc), and says whether it did.
     pub fn escape_unused(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.little.is_none() || self.page(self.selected).loading || self.page_fullscreen {
+        // A sign-in window's closing cancels its sign-in, which Esc in a page is too easy for.
+        if self.little.is_none()
+            || self.is_sign_in()
+            || self.page(self.selected).loading
+            || self.page_fullscreen
+        {
             return false;
         }
         // check.sh reads this line.
@@ -324,7 +334,10 @@ impl Shell {
         };
         if window.is_visible() {
             little.drawn = true;
-            self.browser.little_drawn(cx);
+            // A sign-in window opens as a window does, not growing as Little ilo's.
+            if little.sign_in.is_none() {
+                self.browser.little_drawn(cx);
+            }
         }
     }
 
@@ -505,6 +518,7 @@ impl Shell {
             .flatten();
         let top = match asked {
             Some(question) => question.bottom() + px(CARD_INSET),
+            None if self.is_sign_in() => px(crate::tokens::shell::SIGN_IN_BAR),
             None => px(LITTLE_BAR),
         };
         Bounds::new(
@@ -533,7 +547,9 @@ impl Shell {
     /// Where a click on its bar's title opens the compact command bar in a Little ilo window: over
     /// the title, as a click on the URL field opens it over the field.
     pub(super) fn little_field_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {
-        self.little.as_ref().map(|_| self.little_title_bounds(cx))
+        (self.little.as_ref())
+            .filter(|little| little.sign_in.is_none())
+            .map(|_| self.little_title_bounds(cx))
     }
 
     /// Where ⌘L and ⌘T open the command bar in a Little ilo window: inside it, centred across it,
@@ -551,7 +567,7 @@ impl Shell {
     /// The bar, over the window's tint: the page's favicon, host and title, then the profile
     /// picker, Copy Link and Open in <Space> ⌘O | ⌄. None while the page is full screen.
     pub(super) fn little_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.little.is_none() || self.page_fullscreen {
+        if self.little.is_none() || self.is_sign_in() || self.page_fullscreen {
             return None;
         }
         let tab = self.selected;

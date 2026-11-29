@@ -69,6 +69,8 @@ struct Made {
     /// The sign-in pages opened, each with its tab, and the tabs and windows closed; and whether
     /// none can open.
     sign_in_pages: RefCell<Vec<(String, u64)>>,
+    /// The title each sign-in window was given, in order.
+    sign_in_titles: RefCell<Vec<String>>,
     sign_in_closed: RefCell<Vec<(u64, u64)>>,
     no_sign_in_page: std::cell::Cell<bool>,
     /// The user's Spaces outside the profile the others are in, "Default", each with the name of
@@ -470,13 +472,14 @@ impl Browser for Made {
 
     /// Each page in a tab of its own, 700 on across the tests, which share which tabs are quiet, in
     /// a window numbered as the tab less 600.
-    fn open_sign_in(&self, url: &str, _: &mut App) -> Option<(u64, u64)> {
+    fn open_sign_in(&self, url: &str, title: &str, _: &mut App) -> Option<(u64, u64)> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(700);
         if self.no_sign_in_page.get() {
             return None;
         }
         let tab = NEXT.fetch_add(1, Ordering::SeqCst);
         self.sign_in_pages.borrow_mut().push((url.into(), tab));
+        self.sign_in_titles.borrow_mut().push(title.into());
         Some((tab, tab - 600))
     }
 
@@ -884,6 +887,40 @@ fn log(
             })
             .collect()
     })
+}
+
+/// Each step of the one past task in `file`, as Library › Agents' file keeps it (FILE): its
+/// action, its site, and why it failed, or None for a step that didn't.
+fn kept_steps(file: &str) -> Vec<(String, String, Option<String>)> {
+    let line: Value = serde_json::from_str(file.lines().next().expect("a past task")).unwrap();
+    (line["steps"].as_array().expect("its steps").iter())
+        .map(|step| {
+            let text = |key: &str| step[key].as_str().map(str::to_string);
+            (
+                text("action").unwrap_or_default(),
+                text("site").unwrap_or_default(),
+                text("failed"),
+            )
+        })
+        .collect()
+}
+
+/// The core's answer to the agents' last request of it, failed as `failure` with `why`, and the
+/// call's answer.
+fn page_failed(
+    agents: &Entity<Agents>,
+    browser: &Made,
+    answer: mpsc::Receiver<ToolResult>,
+    failure: Failure,
+    why: &str,
+    cx: &mut TestAppContext,
+) -> ToolResult {
+    let request = browser.pages.borrow().last().unwrap().1;
+    let why = why.to_string();
+    agents.update(cx, |agents, cx| {
+        agents.page_done(request, why, Some(failure), cx)
+    });
+    answer.recv().unwrap()
 }
 
 /// The key of `agent`'s session under way, which its first call that opens or acts started.
@@ -9892,6 +9929,67 @@ mod tasks {
         }
     }
 
+    /// A thread's call that failed is a step of its 30-day record, which says why in a step's few
+    /// words: one the page failed, one the tab failed after its entry, and one that failed before
+    /// it had one. Nothing the call was given reaches the file (#3823).
+    #[gpui::test]
+    fn a_threads_failed_calls_are_steps_of_its_record_without_what_they_were_given(
+        cx: &mut TestAppContext,
+    ) {
+        const GIVEN: &str = "ZEBRA-4417";
+        let (agents, browser, agent) = at_work(cx);
+        let typing = json!({ "tab": 30, "ref": "e1", "text": GIVEN });
+        let typed = traced_by(&agents, &agent, "type", typing, cx, |answer, cx| {
+            let why = format!("No field took “{GIVEN}”.");
+            page_failed(
+                &agents,
+                &browser,
+                answer,
+                crate::agents::Failure::NoOption,
+                &why,
+                cx,
+            )
+        });
+        assert!(typed.error, "{}", typed.text);
+        *browser.cant_go.borrow_mut() = true;
+        let url = format!("https://shop.example/orders/{GIVEN}?q={GIVEN}");
+        let going = json!({ "tab": 30, "url": url });
+        let went = traced(&agents, &browser, &agent, "navigate", going, None, cx);
+        assert!(went.error, "{}", went.text);
+        let reading = json!({ "tab": 30, "from": GIVEN });
+        let read = traced(&agents, &browser, &agent, "read_page", reading, None, cx);
+        assert!(read.error, "{}", read.text);
+        let done = json!({ "result": "Couldn't.", "summary": "Not done", "tabs": [30] });
+        assert!(
+            !call(&agents, &agent, "finish", done, cx)
+                .recv()
+                .unwrap()
+                .error
+        );
+        let kept = agents.update(cx, |agents, cx| agents.take_ended(cx));
+        let [(_, past)] = kept.as_slice() else {
+            panic!("one record: {kept:?}");
+        };
+        let file = crate::agent_history::write(std::slice::from_ref(past));
+        assert!(!file.contains(GIVEN), "{file}");
+        let failed: Vec<(String, Option<String>)> = (kept_steps(&file).into_iter())
+            .map(|(action, _, failed)| (action, failed))
+            .collect();
+        let step =
+            |action: &str, failed: Option<&str>| (action.to_string(), failed.map(String::from));
+        assert_eq!(
+            failed,
+            [
+                step("access", None),
+                step("snapshot", None),
+                step("type", Some("not found")),
+                step("navigate", Some("")),
+                step("read_page", Some("")),
+            ],
+            "{file}"
+        );
+    }
+
     #[gpui::test]
     fn a_tasks_calls_are_its_trace_and_never_show_a_password(cx: &mut TestAppContext) {
         use crate::agents::task::{Line, Opens, TraceItem};
@@ -12430,6 +12528,7 @@ mod tasks {
             id: "heron",
             maker: "Heron Labs",
             assistant: "Heron",
+            provider: "Heron Plus",
             mark,
             efforts: &["brisk", "thorough"],
             // Glide 3 by name, and the rest of the Wade family.
@@ -13364,6 +13463,83 @@ mod sessions {
                 assert_eq!(sites, ["example.org"]);
             }
         }
+    }
+
+    /// The server says call `id` was answered with `result`, its failure's kind and all.
+    fn answered_with(
+        agents: &Entity<Agents>,
+        id: u64,
+        result: &ToolResult,
+        cx: &mut TestAppContext,
+    ) {
+        let event = Event::Answered {
+            agent: "claude-code".into(),
+            id,
+            at: std::time::Instant::now(),
+            error: result.error.then(|| result.text.clone()),
+            kind: result.kind,
+            image: None,
+            notes: None,
+        };
+        agents.update(cx, |agents, cx| agents.handle(event, cx));
+    }
+
+    /// An outside app's call that failed is a step of its session's 30-day record, which says why
+    /// in a step's few words: one the page failed, one the tab failed after its entry, and one
+    /// that failed before it had one. Nothing the call was given reaches the file (#3823).
+    #[gpui::test]
+    fn a_sessions_failed_calls_are_steps_of_its_record_without_what_they_were_given(
+        cx: &mut TestAppContext,
+    ) {
+        const GIVEN: &str = "ZEBRA-4417";
+        let (agents, browser) = at_work(cx);
+        let looked = call_as(&agents, 3, "snapshot", json!({ "tab": 20 }), cx);
+        assert!(!page_done(&agents, &browser, looked, shop_tree(), cx).error);
+        answered(&agents, 3, cx);
+        let typing = json!({ "tab": 20, "ref": "e1", "text": GIVEN });
+        let typing = call_as(&agents, 4, "type", typing, cx);
+        let why = format!("No field took “{GIVEN}”.");
+        let typed = page_failed(&agents, &browser, typing, Failure::NoOption, &why, cx);
+        assert!(typed.error, "{}", typed.text);
+        answered_with(&agents, 4, &typed, cx);
+        *browser.cant_go.borrow_mut() = true;
+        let url = format!("https://example.com/orders/{GIVEN}?q={GIVEN}");
+        let went = call_as(&agents, 5, "navigate", json!({ "tab": 20, "url": url }), cx);
+        let went = went.recv().unwrap();
+        assert!(went.error, "{}", went.text);
+        answered_with(&agents, 5, &went, cx);
+        let reading = json!({ "tab": 20, "from": GIVEN });
+        let read = call_as(&agents, 6, "read_page", reading, cx)
+            .recv()
+            .unwrap();
+        assert!(read.error, "{}", read.text);
+        answered_with(&agents, 6, &read, cx);
+        answered(&agents, 2, cx);
+        bye(&agents, cx);
+        let kept = agents.update(cx, |agents, cx| agents.take_ended(cx));
+        let [(_, past)] = kept.as_slice() else {
+            panic!("one record: {kept:?}");
+        };
+        let file = crate::agent_history::write(std::slice::from_ref(past));
+        assert!(!file.contains(GIVEN), "{file}");
+        let failed: Vec<(String, Option<String>)> = (kept_steps(&file).into_iter())
+            // Its connection's events are listed with its steps.
+            .filter(|(action, ..)| !matches!(action.as_str(), "connected" | "disconnected"))
+            .map(|(action, _, failed)| (action, failed))
+            .collect();
+        let step =
+            |action: &str, failed: Option<&str>| (action.to_string(), failed.map(String::from));
+        assert_eq!(
+            failed,
+            [
+                step("read_page", None),
+                step("snapshot", None),
+                step("type", Some("not found")),
+                step("navigate", Some("")),
+                step("read_page", Some("")),
+            ],
+            "{file}"
+        );
     }
 
     /// An outside app's agent gets none of the product's held abilities: its tools offer no
@@ -14800,6 +14976,73 @@ mod sessions {
                 .tier
         });
         assert_eq!(tier, Tier::Work);
+    }
+
+    /// An outside app's first connection (#4436): with Other apps on, Connect and the app's
+    /// valid token are the user's consent, so nothing asks. It's listed in Settings › Other apps
+    /// at once, at Work on pages, its connection is in the activity log, and Disconnect takes its
+    /// token away.
+    #[gpui::test]
+    fn an_outside_apps_first_connection_asks_nothing_and_disconnect_takes_its_token(
+        cx: &mut TestAppContext,
+    ) {
+        let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+        let agents = agents(&browser, &configs, None, cx);
+        assert!(!agents.read_with(cx, |agents, _| agents.is_connected(Client::ClaudeCode)));
+        agents.update(cx, |agents, cx| agents.connect(Client::ClaudeCode, cx));
+        cx.run_until_parked();
+
+        // Listed at once, at Work on pages, logged, with a token the server takes.
+        let token = agents.read_with(cx, |agents, _| {
+            assert!(
+                agents.is_connected(Client::ClaudeCode),
+                "listed once connected"
+            );
+            assert_eq!(agents.others_start(), Tier::Work);
+            let token = (agents.agents.iter())
+                .find(|agent| agent.client == Client::ClaudeCode)
+                .map(|agent| agent.token.clone())
+                .expect("its token");
+            let tokens = agents.tokens.lock().unwrap();
+            assert_eq!(tokens.get(&token).map(String::as_str), Some("claude-code"));
+            token
+        });
+        let connected = log(&agents, "claude-code", cx);
+        assert_eq!(connected.first().map(|entry| &*entry.0), Some("connected"));
+
+        // Its first hello is taken, live in its row, and its first call goes at once, at Work on
+        // pages, with nothing to answer first.
+        hello(&agents, "claude-code", "claude-code", cx);
+        assert!(agents.read_with(cx, |agents, _| agents.is_live(Client::ClaudeCode)));
+        let pages = browser.pages.borrow().len();
+        let answer = call_as(&agents, 1, "open_tab", json!({ "url": "example.com" }), cx);
+        assert_eq!(
+            browser.pages.borrow().len(),
+            pages + 1,
+            "went to the page, unasked"
+        );
+        let opened = page_done(&agents, &browser, answer, shop_tree(), cx);
+        assert!(opened.text.starts_with("Opened tab"), "{}", opened.text);
+        let tier = agents.read_with(cx, |agents, _| {
+            (agents.tasks.tasks.iter())
+                .find(|task| task.session.is_some() && task.ended.is_none())
+                .expect("its session")
+                .tier
+        });
+        assert_eq!(tier, Tier::Work);
+
+        // Disconnect takes its config entry and token: the server refuses it from then on.
+        agents.update(cx, |agents, cx| agents.disconnect(Client::ClaudeCode, cx));
+        cx.run_until_parked();
+        agents.read_with(cx, |agents, _| {
+            assert!(!agents.is_connected(Client::ClaudeCode));
+            assert!(!agents.tokens.lock().unwrap().contains_key(&token));
+        });
+        assert_eq!(
+            *configs.disconnected.lock().unwrap(),
+            [(Client::ClaudeCode, server_name())]
+        );
+        assert_eq!(log(&agents, "claude-code", cx)[0].0, "disconnected");
     }
 
     /// A session's card, once it ends, is its receipt (#1080): the orders it placed, done, and not

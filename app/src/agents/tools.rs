@@ -1218,6 +1218,16 @@ pub fn failed_account(did: &Did, reason: &str) -> String {
     }
 }
 
+/// A log entry's title, as the trace says its step: done, refused, or failed as TS2 says it,
+/// with why in a step's few words (#3823).
+pub fn entry_title(did: &Did, refused: bool, failed: Option<&str>) -> String {
+    match (refused, failed) {
+        (false, Some(reason)) => failed_account(did, reason),
+        (false, None) => step_title(did, Tense::Done),
+        (true, _) => step_title(did, Tense::Failed),
+    }
+}
+
 /// A step's words in a tense, and with `object`, what it acted on: a failed step's account leaves
 /// that out (TS2), so each verb's words before its object stay in its `on`.
 fn words(did: &Did, tense: Tense, object: bool) -> String {

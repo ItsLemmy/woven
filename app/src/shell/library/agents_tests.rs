@@ -264,6 +264,31 @@ fn a_past_tasks_page_lists_its_steps_and_sites_with_revoke(cx: &mut TestAppConte
     assert_eq!(listed(&shell, cx), ["clear", "2", "1"]);
 }
 
+/// A past task's failed step says so as the trace does (TS2): why in a step's few words, or with
+/// no known reason its verb alone, and a step that worked doesn't (#3823).
+#[gpui::test]
+fn a_past_tasks_failed_step_says_why_as_its_trace_does(cx: &mut TestAppContext) {
+    let (shell, _, cx) = agents(cx);
+    let titles = shell.update(cx, |shell, _| {
+        let past = &mut shell.agent_history[0];
+        let at = past.ended - 10;
+        let failed = |action: &str, why: &str| Step {
+            at,
+            action: action.into(),
+            site: "taberna.example".into(),
+            failed: Some(why.into()),
+            ..Default::default()
+        };
+        let steps = [failed("type", "not found"), failed("read_page", "")];
+        past.steps.extend(steps);
+        (0..3)
+            .map(|step| shell.past_step_title(0, step).unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(titles[1..], ["Couldn't type: not found", "Couldn't read"]);
+    assert!(!titles[0].starts_with("Couldn't"), "{titles:?}");
+}
+
 /// The node with `role` named `label` in what the window last told VoiceOver, if there's one.
 fn named(
     cx: &mut VisualTestContext,
