@@ -2389,20 +2389,21 @@ fn preview_tone() -> Option<Tone> {
     }
 }
 
-/// The agent of the task at `at` in `TASKS`, as the core names a task's.
-fn agent_of(at: usize) -> SharedString {
-    format!("task-{}", FIRST_TASK + at as u64).into()
-}
-
-/// PREVIEW_TASK_THINKING=run (with PREVIEW_TASKS=open) moves the working task's first turn on a
-/// stage at a time after its gap, as the Agents send its conversation again at each step (#4527).
+/// PREVIEW_TASK_THINKING=run (with PREVIEW_TASKS=open) opens the working task's thread at its
+/// send, THINKING_LEAD after the first frame so a recording that starts late still has the
+/// moment, then moves its first turn on a stage at a time after its gap, as the Agents send its
+/// conversation again at each step (#4527).
 fn preview_thinking_run(shell: WeakEntity<Shell>, agent: SharedString, cx: &mut App) {
-    if !thinking_runs() {
-        return;
-    }
-    // A capture lines its frames up with these.
-    eprintln!("preview: thinking run stage 0");
     cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(THINKING_LEAD))
+            .await;
+        let send = shell.update(cx, |shell, cx| shell.show_task(agent.clone(), cx));
+        if send.is_err() {
+            return;
+        }
+        // A capture lines its frames up with these.
+        eprintln!("preview: thinking run stage 0");
         for (stage, gap) in (1..).zip(THINKING_GAPS) {
             cx.background_executor()
                 .timer(Duration::from_millis(gap))
@@ -3304,11 +3305,15 @@ fn main() {
                             let agent = format!("task-{}", FIRST_TASK + at as u64);
                             let shown = cx.weak_entity();
                             window.on_next_frame(move |_, cx| {
+                                // The scripted run opens its thread at its send, after the lead.
+                                if thinking_runs() {
+                                    preview_thinking_run(shown, agent.into(), cx);
+                                    return;
+                                }
                                 shown
                                     .update(cx, |shell, cx| shell.show_task(agent.into(), cx))
                                     .ok();
-                                preview_task_ring(shown.clone(), cx);
-                                preview_thinking_run(shown, agent_of(at), cx);
+                                preview_task_ring(shown, cx);
                             });
                         }
                     }

@@ -595,6 +595,9 @@ pub(crate) fn thinking_runs() -> bool {
     states::var("PREVIEW_TASK_THINKING").as_deref() == Ok("run")
 }
 
+/// How long after the window's first frame that turn is sent.
+pub(crate) const THINKING_LEAD: u64 = 3000;
+
 /// The wait before each stage of that turn after the first, as a model's between its calls.
 pub(crate) const THINKING_GAPS: [u64; 4] = [2400, 1800, 2600, 1600];
 
