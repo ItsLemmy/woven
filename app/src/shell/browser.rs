@@ -282,6 +282,12 @@ pub trait Browser {
     ) -> bool {
         false
     }
+    /// Deletes every page `profile` visited from `begin` to `end`, in microseconds since 1970, and
+    /// returns the removal's id, which `undo_remove_suggestion` takes, or 0 if it couldn't: a
+    /// private profile, one whose history hasn't loaded, or an empty span.
+    fn clear_history(&self, _profile: u64, _begin: i64, _end: i64, _cx: &mut App) -> u64 {
+        0
+    }
     /// Does `action` to the download.
     fn act_on_download(&self, download: u64, action: DownloadAction, cx: &mut App);
     /// Takes the downloads that aren't running or paused off the list, keeping their files: those

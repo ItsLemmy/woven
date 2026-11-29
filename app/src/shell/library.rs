@@ -1784,7 +1784,10 @@ impl Shell {
     /// which asks first as the Archive menu's does.
     fn archive_section_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let full = !self.archive.is_empty() || !self.archived_tasks.is_empty();
-        let entries = vec![MenuEntry::new("Clear Archive", full)];
+        let entries = vec![
+            MenuEntry::new("Clear Archive", full),
+            MenuEntry::new("Clear History…", self.history_to_clear()),
+        ];
         let shell = cx.weak_entity();
         self.browser.context_menu(
             entries,
@@ -1795,13 +1798,12 @@ impl Shell {
                 ..self.menu_look()
             },
             Box::new(move |chosen, cx| {
-                if chosen == Some(0) {
-                    shell
-                        .update(cx, |shell, cx| {
-                            shell.run(Command::ClearArchive, "library", cx)
-                        })
-                        .ok();
-                }
+                let command = match chosen {
+                    Some(0) => Command::ClearArchive,
+                    Some(1) => Command::ClearHistory,
+                    _ => return,
+                };
+                (shell.update(cx, |shell, cx| shell.run(command, "library", cx))).ok();
             }),
             cx,
         );
@@ -5151,7 +5153,7 @@ mod tests {
             cx.run_until_parked();
             host.menus.borrow().last().cloned().unwrap_or_default()
         };
-        assert_eq!(menu(cx), [("Clear Archive".into(), false)]);
+        assert_eq!(menu(cx)[0], ("Clear Archive".into(), false));
         let tab = Archived {
             id: 7,
             url: "https://example.org/".into(),
@@ -5161,7 +5163,7 @@ mod tests {
             space: 0,
         };
         shell.update(cx, |shell, cx| shell.set_archive(vec![tab], cx));
-        assert_eq!(menu(cx), [("Clear Archive".into(), true)]);
+        assert_eq!(menu(cx)[0], ("Clear Archive".into(), true));
         assert!(
             shell.read_with(cx, |shell, _| shell.library_open),
             "the Library closed"

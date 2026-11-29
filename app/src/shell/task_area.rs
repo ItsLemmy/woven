@@ -1480,6 +1480,7 @@ impl Shell {
             // cleared, leave the user where they were (#4202).
             | Command::Quit
             | Command::ClearArchive
+            | Command::ClearHistory
             // The core asks the window's pages before it closes, and theirs is the same Cancel.
             | Command::CloseWindow
             // The agent's card shows over the area as over the user's Space.

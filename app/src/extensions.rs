@@ -139,6 +139,7 @@ pub(crate) unsafe extern "C" fn window_extension_question(
         })
         .collect();
     let question = dialog::Question {
+        choice: None,
         icon: (!question.icon.is_null()).then(|| {
             let png = unsafe { std::slice::from_raw_parts(question.icon, question.icon_size) };
             Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()))

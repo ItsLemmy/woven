@@ -387,6 +387,7 @@ pub fn pairing_question(pairing: &Pairing) -> Question {
         false => format!("It signed in to your account {}. ", pairing.signed_in),
     };
     Question {
+        choice: None,
         icon: None,
         message: format!("Add the device that asked at {}?", pairing.asked).into(),
         detail: format!("{signed_in}{said}Add it only if the device in front of you shows {code}.")

@@ -608,6 +608,10 @@ impl Browser for Engine {
         unsafe { bc::bc_window_remove_history(self.window, profile, url.as_ptr(), begin, end) != 0 }
     }
 
+    fn clear_history(&self, profile: u64, begin: i64, end: i64, _: &mut App) -> u64 {
+        unsafe { bc::bc_window_clear_history(self.window, profile, begin, end) }
+    }
+
     fn page_favicon(&self, url: &str, _: &mut App) {
         if let Ok(url) = CString::new(url) {
             unsafe { bc::bc_page_favicon(url.as_ptr()) };
@@ -753,6 +757,7 @@ impl Browser for Engine {
             _ => Vec::new(),
         };
         let question = dialog::Question {
+            choice: None,
             icon: None,
             message: asked.title.clone(),
             detail: asked.message.clone(),
@@ -2690,6 +2695,7 @@ impl Browser for Engine {
         }
         let also_going = going.clone();
         let question = dialog::Question {
+            choice: None,
             icon: None,
             message: concat!("Quit ", env!("PRODUCT_NAME"), "?").into(),
             detail: "".into(),

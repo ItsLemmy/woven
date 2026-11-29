@@ -66,6 +66,7 @@ pub(crate) unsafe extern "C" fn window_downloads_question(
     last_private: bool,
 ) {
     let question = dialog::Question {
+        choice: None,
         icon: None,
         message: match count {
             1 => "Download is in progress",

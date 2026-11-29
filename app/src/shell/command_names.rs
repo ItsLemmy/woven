@@ -154,6 +154,7 @@ impl Command {
             ViewLibrary => &["Open Library…"],
             ViewArchive => &["View Archive…"],
             ClearArchive => &["Clear Archive"],
+            ClearHistory => &["Clear History…"],
             ViewDownloads => &["View Downloads…"],
             ViewMedia => &["View Media…"],
             ViewAgents => &["View Agents…"],

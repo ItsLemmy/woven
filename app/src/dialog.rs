@@ -30,9 +30,11 @@ use gpui::{
 
 use crate::{
     dismissal::{By, Close, FocusReturn, Returned, Why},
+    menu::{Closed, EntriesMenu},
     motion::{LARGE, large, large_opacity},
     palette::{self, Float, STATE_PRESSED, ink_states},
     settling::Settling,
+    shell::MenuEntry,
     text_input::{Colors, TextInput},
 };
 
@@ -118,6 +120,8 @@ pub struct Question {
     pub fields: Vec<Field>,
     /// A checkbox under them, by its label, such as "Always allow…".
     pub check: Option<SharedString>,
+    /// A pop-up under them, such as how far back Clear History goes.
+    pub choice: Option<Choice>,
     /// What ↩ answers.
     pub on_return: Return,
 }
@@ -141,6 +145,14 @@ pub struct Field {
     pub text: SharedString,
     /// It shows dots for what's typed, and won't copy it, as a password field.
     pub secure: bool,
+}
+
+/// A pop-up in a dialog: its label before it, and its choices.
+pub struct Choice {
+    pub label: SharedString,
+    pub options: Vec<SharedString>,
+    /// The one chosen, which the asker reads once the user has answered.
+    pub chosen: Rc<Cell<usize>>,
 }
 
 /// What the user answered: the action or not, what was in the fields, and the checkbox.
@@ -311,6 +323,8 @@ struct Asked {
     buttons_drawn: Rc<RefCell<HashMap<&'static str, Point<Pixels>>>>,
     /// Where the card, the checkbox and its label were drawn last, in the dialog's window.
     check_drawn: Rc<Cell<CheckDrawn>>,
+    /// Where the pop-up was drawn last, in the dialog's window, which its menu opens over.
+    choice_drawn: Rc<Cell<Bounds<Pixels>>>,
 }
 
 /// The card's bounds, its checkbox's and the checkbox's label's, as drawn.
@@ -475,6 +489,7 @@ pub fn ask_in(
     cx: &mut App,
 ) {
     let question = Question {
+        choice: None,
         on_return,
         ..destructive(message, detail, action)
     };
@@ -601,6 +616,7 @@ pub fn ask_returning(
     cx: &mut App,
 ) {
     let question = Question {
+        choice: None,
         on_return,
         ..destructive(message, detail, action)
     };
@@ -610,6 +626,7 @@ pub fn ask_returning(
 /// Whether to do `action`, in red, or cancel.
 fn destructive(message: String, detail: String, action: &'static str) -> Question {
     Question {
+        choice: None,
         icon: None,
         message: message.into(),
         detail: detail.into(),
@@ -987,6 +1004,7 @@ impl Dialog {
             drawn_tone: None,
             buttons_drawn: Rc::default(),
             check_drawn: Rc::default(),
+            choice_drawn: Rc::default(),
         });
         self.host.show(asker, over.map(|(over, _)| over), !rests);
         cx.notify();
@@ -1052,6 +1070,41 @@ impl Dialog {
             asked.checked = !asked.checked;
             cx.notify();
         }
+    }
+
+    /// The user clicked the pop-up: ilo's menu opens over it, its choice over the button's title,
+    /// as a pop-up button's does.
+    fn open_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(asked), Some(menu)) = (&self.asked, cx.try_global::<EntriesMenu>()) else {
+            return;
+        };
+        let Some(choice) = &asked.question.choice else {
+            return;
+        };
+        let menu = menu.0.clone();
+        let now = choice.chosen.get();
+        let entries = (choice.options.iter().enumerate())
+            .map(|(at, option)| MenuEntry {
+                checked: at == now,
+                over: at == now,
+                ..MenuEntry::named(option.clone(), true)
+            })
+            .collect();
+        let (chosen, dialog) = (choice.chosen.clone(), cx.weak_entity());
+        let picked = Box::new(move |closed: Closed, _: &mut Window, cx: &mut App| {
+            if let Some(at) = closed.chosen() {
+                chosen.set(at);
+            }
+            dialog.update(cx, |_, cx| cx.notify()).ok();
+        });
+        menu(
+            entries,
+            asked.choice_drawn.get().origin,
+            false,
+            window,
+            picked,
+            cx,
+        );
     }
 
     /// The user pressed ↩: what the question says it answers, unless it was an input method's,
@@ -1613,10 +1666,60 @@ impl Render for Dialog {
                 )
                 .on_click(cx.listener(|dialog, _, _, cx| dialog.toggle_check(cx)))
         });
-        let buttons_top = match detail.is_some() || fields.is_some() || check.is_some() {
-            true => BUTTONS_TOP,
-            false => BUTTONS_UNDER_TITLE,
-        };
+        let choice = question.choice.as_ref().map(|choice| {
+            let shown = choice.options.get(choice.chosen.get()).cloned();
+            let drawn = asked.choice_drawn.clone();
+            div()
+                .mt(px(CHECK_TOP))
+                .flex()
+                .items_center()
+                .gap(px(CHECK_GAP))
+                .text_size(px(text::BODY))
+                .text_color(palette.on_overlay(DETAIL))
+                .child(choice.label.clone())
+                .child(
+                    div()
+                        .id("dialog-choice")
+                        .relative()
+                        .child(
+                            canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {})
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                        )
+                        .h(px(BUTTON_HEIGHT))
+                        .px(px(LABEL_X - 1.))
+                        .flex()
+                        .items_center()
+                        .gap(px(CHECK_GAP))
+                        .rounded(px(BUTTON_RADIUS))
+                        .border_1()
+                        .border_color(palette.plate(CANCEL_BORDER))
+                        .bg(palette.plate(CANCEL_FILL))
+                        .text_color(palette.on_overlay(CANCEL_TEXT))
+                        .when(a11y, |button| {
+                            let label =
+                                format!("{} {}", choice.label, shown.clone().unwrap_or_default());
+                            button.role(Role::Button).aria_label(label)
+                        })
+                        .children(shown)
+                        .child(
+                            svg()
+                                .path("icons/chevrons-up-down.svg")
+                                .size(px(CHECK_GLYPH))
+                                .text_color(palette.on_overlay(DETAIL)),
+                        )
+                        .on_click(
+                            cx.listener(|dialog, _, window, cx| dialog.open_choice(window, cx)),
+                        ),
+                )
+        });
+        let buttons_top =
+            match detail.is_some() || fields.is_some() || check.is_some() || choice.is_some() {
+                true => BUTTONS_TOP,
+                false => BUTTONS_UNDER_TITLE,
+            };
         // Over a pane narrower than the card, the card takes its width from the pane, never
         // clipped, live and at rest alike.
         let width = asked
@@ -1661,6 +1764,7 @@ impl Render for Dialog {
             )
             .children(detail)
             .children(fields)
+            .children(choice)
             .children(check)
             .child(
                 div()

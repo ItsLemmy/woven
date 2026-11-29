@@ -155,6 +155,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, Keys)])] = &[
             of(Command::ViewLibrary),
             of(Command::ViewArchive),
             of(Command::ClearArchive),
+            of(Command::ClearHistory),
             of(Command::ViewDownloads),
             of(Command::ViewMedia),
             of(Command::ViewBoards),
