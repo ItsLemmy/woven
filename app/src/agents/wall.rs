@@ -494,8 +494,8 @@ fn build(task: &WallFor) -> Result<Wall, WallRefused> {
             place.mark(),
             task.sign_in,
         )
-        .map_err(|why| match why.to_string() == rules::TOO_DEEP {
-            true => failed(rules::TOO_DEEP),
+        .map_err(|why| match rules::says_why(&why.to_string()) {
+            true => failed(&why.to_string()),
             false => failed(NOT_RESOLVED),
         })?;
         let mut kept = super::runner::kept(task.cli);

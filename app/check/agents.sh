@@ -790,17 +790,15 @@ fi
 # system says the process is sandboxed, and the browser says it rose inside the box.
 # Before that it signs in from a box of its own (#4497), as Claude Code's own sign-in does: its
 # server on localhost, its page opened with $BROWSER, which comes to the browser's private window,
-# the code back on its server, and its sign-in kept in its file in its home. Its page is the run's
-# own, and the code the page hands back is in no line the browser logs nor any file it keeps. Sign
-# Out takes the file away.
+# the code back on its server, and its sign-in kept in its file in its home as Claude Code's own
+# save keeps it, after a first sign-in its CLI fails, whose row says only its plain words. Its
+# page is the run's own, and the code the page hands back is in no line the browser logs nor any
+# file it keeps. Sign Out takes the file away.
 boxed=
 if [ -n "$mac" ]; then
   log="$out/agents-box.log"
   step=0
   rm -f "$saved" "$launch_frame"
-  # Beside the build, not in this run's folder: the box names every folder above each path it
-  # names, each one of the launcher's 32 parameters, and the runner's checkout is already seven
-  # deep, where an installed browser's is four. In the run's folder it took 33 (#4494).
   home="$PWD/build/box-home"
   rm -rf "$home"
   versions="$home/.local/share/claude/versions"
@@ -812,6 +810,17 @@ if [ -n "$mac" ]; then
   secret="ilo-box-secret-$$-$RANDOM"
   echo "$secret" > "$home/Documents/ilo-box-probe.txt"
   echo "$secret" > "$home/Desktop/ilo-box-probe.txt"
+  # This launch's profile is in a folder named with the marks the box's regex of the folders above
+  # quotes and a letter past ASCII, as a user may name one (#4509): the box sees its folder's name,
+  # and not its neighbours', one a letter off and one the marks would match were they read as marks.
+  marked="$PWD/build/a+b (1) [x] café"
+  neighbours="$PWD/build/a+b (1) [x] cafe:$PWD/build/aab (1) [x] café"
+  rm -rf "$marked" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
+  mkdir -p "$marked/Default" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
+  profile_dir=$marked
+  BROWSER_PROFILE_DIR=$marked
+  saved="$profile_dir/Spaces.json"
+  launch_frame="$profile_dir/launch-frame"
   cat > "$out/box-claude.c" << 'EOF'
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -917,6 +926,15 @@ static int fault(int code, const char *what, int why) {
    to its own, then its token asked for through its proxy and its sign-in kept in the file. Each
    fault ends it with a code and words of its own, none of them the page's. */
 static int login(void) {
+#ifdef FAIL_LOGIN
+  /* Claude Code's own words when its save fails: a plain sentence, then one naming its folder. */
+  char folder[1024];
+  credentials(folder, sizeof folder);
+  *strrchr(folder, '/') = 0;
+  fprintf(stderr, "Couldn't log in: Couldn't save your login. Claude Code can't write to %s (EPERM). "
+                  "Make sure it's a folder you own, then log in again.\n", folder);
+  return 1;
+#endif
   struct addrinfo ask = {.ai_socktype = SOCK_STREAM}, *found = NULL;
   int looked = getaddrinfo("localhost", "0", &ask, &found);
   if (looked || !found) return fault(10, "Its server found no localhost", 0);
@@ -993,14 +1011,24 @@ static int login(void) {
   }
   close(fd);
   if (!strstr(answer, " 200")) return fault(14, "Its proxy refused the token host", 0);
-  char path[1024];
+  /* Kept as Claude Code 2.1.332's file store keeps it (#4497): its lock, a folder beside the file,
+     taken first; the file made new beside its place, its mode set, and renamed onto it; the lock
+     let go. */
+  char path[1024], lock[1100], temp[1100];
   credentials(path, sizeof path);
-  fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  snprintf(lock, sizeof lock, "%.*s/.storage-write.lock", (int)(strrchr(path, '/') - path), path);
+  if (mkdir(lock, 0700)) return fault(15, "Its sign-in's lock wasn't taken", errno);
+  snprintf(temp, sizeof temp, "%s.tmp.%08x", path, (unsigned)arc4random());
+  fd = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0644);
+  if (fd < 0) return fault(15, "Its sign-in's new file wasn't made", errno);
   const char kept[] = "{\"claudeAiOauth\":{\"accessToken\":\"made-up\",\"refreshToken\":\"made-up\","
                       "\"expiresAt\":0,\"scopes\":[\"user:inference\"]}}\n";
-  if (fd < 0 || write(fd, kept, sizeof kept - 1) != (ssize_t)(sizeof kept - 1))
-    return fault(15, "Its sign-in wasn't kept", errno);
+  if (write(fd, kept, sizeof kept - 1) != (ssize_t)(sizeof kept - 1))
+    return fault(15, "Its sign-in wasn't written", errno);
   close(fd);
+  if (chmod(temp, 0600)) return fault(15, "Its sign-in's mode wasn't set", errno);
+  if (rename(temp, path)) return fault(15, "Its sign-in wasn't put in place", errno);
+  if (rmdir(lock)) return fault(15, "Its sign-in's lock wasn't let go", errno);
   return 0;
 }
 
@@ -1044,6 +1072,17 @@ int main(int argc, char **argv) {
   DIR *folder = opendir(PROBE_FOLDER);
   put("folder", folder ? "listed" : strerror(errno));
   if (folder) closedir(folder);
+  /* The folder its profile is in, whose name the box sees, and its neighbours, which it doesn't. */
+  struct stat seen;
+  put("marked", stat(MARKED, &seen) ? strerror(errno) : "seen");
+  char neighbours[2048];
+  snprintf(neighbours, sizeof neighbours, "%s", NEIGHBOURS);
+  int at = 0;
+  for (char *one = strtok(neighbours, ":"); one; one = strtok(NULL, ":")) {
+    char key[32];
+    snprintf(key, sizeof key, "neighbour_%d", at++);
+    put(key, stat(one, &seen) ? strerror(errno) : "seen");
+  }
   struct addrinfo *found = NULL;
   int looked = getaddrinfo("example.com", "443", NULL, &found);
   put("lookup", looked ? gai_strerror(looked) : "resolved");
@@ -1073,7 +1112,8 @@ int main(int argc, char **argv) {
 }
 EOF
   cc -O -o "$versions/2.1.316" "$out/box-claude.c" \
-    -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" ||
+    -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" \
+    -DMARKED="\"$marked\"" -DNEIGHBOURS="\"$neighbours\"" ||
     fail "cc couldn't build the box's stand-in for claude"
   # A stand-in for codex beside it, as the CLI's installer puts one in ~/.local/bin, that answers the
   # app-server calls: signed in, models of its own, a turn that ends with an answer. Never the real
@@ -1108,6 +1148,13 @@ PYEOF
   standin_python=$(python3 -I -c 'import sys; print(sys.executable)')
   printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$standin_python" "$PWD/$out/codex-standin.py" > "$home/.local/bin/codex"
   chmod +x "$home/.local/bin/codex"
+  # Its first sign-in fails as Claude Code's does when it can't save one, from a build of its own
+  # in the same place, which the one that signs in replaces before Try Again.
+  mv "$versions/2.1.316" "$out/box-claude"
+  cc -O -DFAIL_LOGIN -o "$versions/2.1.316" "$out/box-claude.c" \
+    -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" \
+    -DMARKED="\"$marked\"" -DNEIGHBOURS="\"$neighbours\"" ||
+    fail "cc couldn't build the box's failing stand-in for claude"
   ln -s "$versions/2.1.316" "$home/.local/bin/claude"
   printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' '#include <sys/types.h>' \
     'int sandbox_check(pid_t pid, const char *operation, int type, ...);' \
@@ -1149,11 +1196,26 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
     fail "the stand-in claude wasn't found signed out: $(grep '^browser: task agent claude ' "$log" | tail -1)"
   click_in_sight "assistant button claude" clickkey "task agent claude is SignedOut"
   expect '^browser: task agent claude sign-in started$' "Sign In didn't start claude's sign-in"
+  # The first fails, and its row says the CLI's plain sentence and none of the one with its folder.
+  expect_late '^browser: task agent claude sign-in failed$' \
+    "claude's sign-in that its CLI failed didn't fail: $(grep '^browser: task agent claude sign-in ' "$log" | tail -1)"
+  expect_late '^browser: task agent claude sign-in row says ' "claude's failed sign-in's row said nothing"
+  row=$(since | sed -n 's/^browser: task agent claude sign-in row says //p' | tail -1)
+  case $row in
+    *"$home"* | *Assistants* | *EPERM*) fail "claude's failed sign-in's row names its folder: $row" ;;
+  esac
+  [ "$row" = "Couldn't log in: Couldn't save your login." ] ||
+    fail "claude's failed sign-in's row doesn't say the CLI's plain sentence: $row"
+  cp "$out/box-claude" "$versions/2.1.316.new" && mv -f "$versions/2.1.316.new" "$versions/2.1.316" ||
+    fail "the stand-in that signs in didn't replace the failing one"
+  # The button stays where Sign In was, so it logs no new place: Try Again is pressed at its last.
+  click_in_sight "assistant button claude" clickkey
+  expect '^browser: task agent claude sign-in started$' "Try Again didn't start claude's sign-in"
   expect_late '^browser: sign-in page [0-9]* in private window [0-9]*$' \
     "claude's sign-in in its box opened no page in a private window"
   # The stand-in waits a minute for its way back, and the row under Sign In shows its fault.
   for _ in $(seq 900); do
-    grep -q '^browser: task agent claude sign-in \(ended\|failed\|cancelled\)$' "$log" && break
+    since | grep -q '^browser: task agent claude sign-in \(ended\|failed\|cancelled\)$' && break
     sleep 0.1
   done
   grep -qx 'browser: task agent claude sign-in ended' "$log" || {
@@ -1167,6 +1229,10 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
   kept="${BROWSER_PROFILE_DIR:-$profile_dir}/Assistants/Claude/.credentials.json"
   [ "$(stat -f %Lp "$kept" 2>/dev/null)" = 600 ] ||
     fail "claude's sign-in from its box kept no file in the profile's Assistants/Claude only its user reads"
+  # Through Claude Code's own save, which leaves neither its lock nor its new file behind.
+  [ -e "$(dirname "$kept")/.storage-write.lock" ] && fail "claude's sign-in from its box left its lock"
+  left=$(ls -A "$(dirname "$kept")" | grep '^\.credentials\.json\.tmp\.' | head -1)
+  [ -z "$left" ] || fail "claude's sign-in from its box left its new file $left"
   [ -e "$home/.claude/.credentials.json" ] &&
     fail "claude's sign-in from its box landed in the user's ~/.claude"
   # Its page came from the run's server, and its way back is the stand-in's: it ends signed in
@@ -1255,6 +1321,11 @@ for key, let in (("direct", "connected"), ("file", "read"), ("folder", "listed")
                  ("lookup", "resolved"), ("udp", "sent")):
     if got[key] == let:
         wrong.append(f"{key} got through")
+if got["marked"] != "seen":
+    wrong.append(f"the folder its profile is in wasn't seen: {got['marked']}")
+for key in ("neighbour_0", "neighbour_1"):
+    if got[key] != "Operation not permitted":
+        wrong.append(f"{key}, a neighbour of the folder its profile is in, was {got[key]}")
 if wrong:
     sys.exit("; ".join(wrong))
 PY
@@ -1352,8 +1423,8 @@ PY
   [ -e "$kept.logout-ran" ] && fail "Sign Out of claude's sign-in from its box ran its auth logout"
   quit
   rm -f "$agents_file"
-  rm -rf "$home"
-  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own through its server on localhost, its page in a private window that logs and keeps none of it, its sign-in in its home's file, which Sign Out takes away with no auth logout; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's"
+  rm -rf "$home" "$marked" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
+  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own: a first sign-in its CLI fails shows on its row the CLI's plain sentence and none of the sentence after it that names its folder, and Try Again signs in through its server on localhost, its page in a private window that logs and keeps none of it, its sign-in landing in the profile's Assistants/Claude through Claude Code 2.1.332's own save, a lock folder taken and a new file renamed into place, neither left behind, which Sign Out takes away with no auth logout; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's, its profile in a folder named a+b (1) [x] café, whose name it sees while the metadata of its neighbours a+b (1) [x] cafe and aab (1) [x] café is denied"
 fi
 if [ "$driven" = 1 ]; then
   echo "ok: $made, the Space button's menu and ⌃1 to ⌃9, as a task's does, refuses an agent the user's tab, ad blocking, passwords, DevTools, a profile's settings and any action agents lack, with why in the activity log, and comes back as no Space of the user's$session_page$connected$commanded$tasks_found$boxed. The user's tab came from the run's own server."

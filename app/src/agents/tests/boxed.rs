@@ -237,6 +237,24 @@ fn a_box_that_isnt_put_up_fails_the_run_and_starts_nothing(cx: &mut TestAppConte
     assert_eq!(why_failed(&run, &agent, cx), "Claude couldn't start.");
 }
 
+/// A box whose folders above take more bytes than the launcher has room for fails the run with
+/// the line any box that isn't put up has, and starts nothing (#4509).
+#[gpui::test]
+fn a_box_past_the_launchers_room_fails_the_run_with_the_cards_line(cx: &mut TestAppContext) {
+    use crate::agents::wall::rules::{ABOVE_MAX, above_of};
+    let run = Run::new("past-room", cx);
+    let deep = PathBuf::from(format!("/{}", "a".repeat(ABOVE_MAX)));
+    let why = above_of(&[deep]).unwrap_err().to_string();
+    let put_up: PutUp = Rc::new(move |_: &WallFor| Err(WallRefused::Failed(why.clone())));
+    (run.agents).update(cx, |agents, _| {
+        agents.tasks.box_available = Some(Ok(()));
+        agents.tasks.wall = Some(put_up);
+    });
+    let agent = run.start(Cli::Claude, cx);
+    assert!(!ran(&run, 1), "it started outside its box");
+    assert_eq!(why_failed(&run, &agent, cx), "Claude couldn't start.");
+}
+
 /// The system's own no, once the launcher had started, fails the run the same way, and ilo starts
 /// nothing again.
 #[gpui::test]

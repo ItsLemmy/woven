@@ -47,14 +47,31 @@ fn built_as(
     keeps: bool,
     odd: Option<(&str, &Path)>,
 ) -> Result<Wall, WallRefused> {
-    let given = |name: &str, default: PathBuf| match odd {
-        Some((odd, path)) if odd == name => path.to_path_buf(),
-        _ => default,
+    built_given(made, cli, keeps, odd.as_slice())
+}
+
+/// As `built_as`, with each of `odd`'s paths for the one it names.
+fn built_with(made: &Made, cli: Cli, odd: &[(&str, &Path)]) -> Result<Wall, WallRefused> {
+    built_given(made, cli, false, odd)
+}
+
+fn built_given(
+    made: &Made,
+    cli: Cli,
+    keeps: bool,
+    odd: &[(&str, &Path)],
+) -> Result<Wall, WallRefused> {
+    let given = |name: &str, default: PathBuf| match odd.iter().find(|(odd, _)| *odd == name) {
+        Some((_, path)) => path.to_path_buf(),
+        None => default,
     };
-    let cli_home = match cli {
-        Cli::Codex => made.at("home/.codex"),
-        Cli::Claude => made.at("home/.claude"),
-    };
+    let cli_home = given(
+        "cli_home",
+        match cli {
+            Cli::Codex => made.at("home/.codex"),
+            Cli::Claude => made.at("home/.claude"),
+        },
+    );
     let claude_config = (cli == Cli::Claude).then(|| made.at("conf/.claude.json"));
     build(&WallFor {
         cli,
@@ -147,16 +164,32 @@ fn a_sign_in_that_is_a_link_isnt_boxed_and_leaves_no_place() {
     assert_eq!(made.places(), 0);
 }
 
+/// A run whose folders sit in trees deep enough that the folders above outgrow the room the
+/// launcher has isn't boxed: the count of parameters doesn't grow with depth (#4509), the length of
+/// the one they take does, by each folder's name, quoted. A path on the Mac is at most 1,024
+/// bytes, so one alone takes less than the room: here the run's folder and the assistant's home,
+/// each in its own tree of names the regex quotes.
 #[test]
-fn a_run_folder_too_deep_for_the_rules_isnt_boxed_and_leaves_no_place() {
+fn a_run_too_deep_for_the_launchers_room_isnt_boxed_and_leaves_no_place() {
     let made = Made::new("deep");
-    let deep = (0..launch::PARAMETERS_MAX)
-        .fold(made.at("Tasks/task"), |path, at| path.join(at.to_string()));
-    std::fs::create_dir_all(&deep).unwrap();
-    assert_eq!(
-        built_as(&made, Cli::Claude, false, Some(("task_dir", &deep))).unwrap_err(),
-        WallRefused::Failed(rules::TOO_DEEP.into())
-    );
+    let tree = |root: &str| {
+        let deep = (0..35).fold(made.at(root), |path, _| path.join("(".repeat(19)));
+        std::fs::create_dir_all(&deep).unwrap();
+        deep
+    };
+    let (task_dir, cli_home) = (tree("Tasks/task"), tree("home/.claude"));
+    let refused = built_with(
+        &made,
+        Cli::Claude,
+        &[("task_dir", &task_dir), ("cli_home", &cli_home)],
+    )
+    .unwrap_err();
+    // Past what the launcher has room for, which the dev log counts in bytes, naming no folder.
+    let WallRefused::Failed(why) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(why.starts_with(rules::ABOVE_TOO_LONG), "{why}");
+    assert!(!why.contains('/') && !why.contains("(("), "{why}");
     assert_eq!(made.places(), 0);
 }
 
