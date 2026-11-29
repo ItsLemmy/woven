@@ -2293,6 +2293,9 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
         IloKind::KeptTab {
             title: "Seats".into(),
         },
+        IloKind::Switched {
+            model: "Opus 5.5".into(),
+        },
         // A kept log's line, as it stored one of the above.
         IloKind::Kept {
             words: super::words::stored(&IloKind::EndedLeft, "Claude").into(),
@@ -2306,6 +2309,7 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             | IloKind::TabBack { .. }
             | IloKind::SignedIn { .. }
             | IloKind::TierChanged { .. }
+            | IloKind::Switched { .. }
             | IloKind::YouStopped { .. }
             | IloKind::StartedWithout { .. }
             | IloKind::EndedLeft
@@ -3297,12 +3301,16 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
     // Claude on a model whose default isn't known: nothing is checked before a pick, and the
     // checked row after one unpicks it.
     let claude = crate::agents::runner::Cli::Claude.caps();
-    show(Some((claude, None, None)), &shell, cx);
+    show(Some((claude.efforts.to_vec(), None, None)), &shell, cx);
     assert_eq!(said(cx).as_deref(), Some(crate::command_bar::EFFORT_NAME));
     let (menu, told) = open_and_choose(0, cx);
     assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "Max"]);
     assert_eq!(told, ["task task-1 PickEffort(Some(\"low\"))"]);
-    show(Some((claude, None, Some("high"))), &shell, cx);
+    show(
+        Some((claude.efforts.to_vec(), None, Some("high"))),
+        &shell,
+        cx,
+    );
     assert_eq!(said(cx).as_deref(), Some("High"));
     let (menu, told) = open_and_choose(2, cx);
     assert_eq!(menu, ["Low", "Medium", "✓ High", "Extra high", "Max"]);
@@ -3314,9 +3322,13 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
     // Claude on Opus 5.5, whose documented default is medium: checked and named, and picking it
     // again after another clears the level, the program's own running.
     let medium = claude.effort_default("Opus 5.5");
-    show(Some((claude, medium, None)), &shell, cx);
+    show(Some((claude.efforts.to_vec(), medium, None)), &shell, cx);
     assert_eq!(said(cx).as_deref(), Some("Medium"));
-    show(Some((claude, medium, Some("max"))), &shell, cx);
+    show(
+        Some((claude.efforts.to_vec(), medium, Some("max"))),
+        &shell,
+        cx,
+    );
     let (menu, told) = open_and_choose(1, cx);
     assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "✓ Max"]);
     assert_eq!(
@@ -3327,7 +3339,11 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
     // A third provider that says its level: checked and named before a pick, and its row goes
     // on following it.
     show(
-        Some((&HERON, HERON.effort_default("Glide 3"), None)),
+        Some((
+            HERON.efforts.to_vec(),
+            HERON.effort_default("Glide 3"),
+            None,
+        )),
         &shell,
         cx,
     );
@@ -3343,7 +3359,11 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
         ["task task-1 PickEffort(None)"],
         "its own level is no pick"
     );
-    show(Some((&HERON, Some("thorough"), Some("brisk"))), &shell, cx);
+    show(
+        Some((HERON.efforts.to_vec(), Some("thorough"), Some("brisk"))),
+        &shell,
+        cx,
+    );
     assert_eq!(said(cx).as_deref(), Some("Brisk"));
     let (menu, told) = open_and_choose(0, cx);
     assert_eq!(menu, ["✓ Brisk", "Thorough"]);

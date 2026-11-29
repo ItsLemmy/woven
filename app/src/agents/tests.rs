@@ -78,6 +78,11 @@ struct Made {
     profiles: RefCell<Vec<(u64, &'static str)>>,
     /// The Spaces that are a private window's own, as a test says.
     private: RefCell<Vec<u64>>,
+    /// Where each task's Space was asked for, in order, as the real adapter is asked.
+    task_from: RefCell<Vec<TaskSpace>>,
+    /// Whether the private windows' session has ended, their windows still closing, as a test
+    /// says: the core then makes a thread none there.
+    session_ended: std::cell::Cell<bool>,
     /// The user's Space in view, where a test moves it from 1.
     user: std::cell::Cell<Option<u64>>,
     /// The tabs whose page was reached by sending a form.
@@ -370,8 +375,22 @@ impl Browser for Made {
         self.muted.borrow_mut().push((tab, muted));
     }
 
-    /// A task's Space is 100 and up, in the order they're made, in the profile of `like`.
-    fn make_task_space(&self, agent: &str, name: &str, like: u64, _: &mut App) -> u64 {
+    /// A task's Space is 100 and up, in the order they're made, where `from` says. As the core's,
+    /// one in a private session only while its window is open and the session runs, and only
+    /// where the header has it (build.rs), as the real adapter asks for one.
+    fn make_task_space(&self, agent: &str, name: &str, from: TaskSpace, _: &mut App) -> u64 {
+        self.task_from.borrow_mut().push(from);
+        let like = match from {
+            TaskSpace::ProfileOf(like) => like,
+            TaskSpace::PrivateSessionOf(like)
+                if cfg!(header_space_private)
+                    && self.private_space(like)
+                    && !self.session_ended.get() =>
+            {
+                like
+            }
+            TaskSpace::PrivateSessionOf(_) => return 0,
+        };
         let space = 100 + self.task_spaces.borrow().len() as u64;
         self.made
             .borrow_mut()
@@ -3835,7 +3854,7 @@ fn only_the_model_menus_click_picks_a_threads_model() {
     made.sort();
     assert_eq!(made.len(), 2, "{made:#?}");
     assert!(
-        made[0].starts_with("agents/task.rs: TaskAction::PickModel(id) =>"),
+        made[0].starts_with("agents/task.rs: TaskAction::PickModel(on, id) =>"),
         "{made:#?}"
     );
     assert!(made[1].starts_with("shell/conversation.rs: "), "{made:#?}");
@@ -7370,10 +7389,10 @@ mod tasks {
             agents.update(cx, |agents, cx| agents.task_action(&agent, action, cx));
         };
         let run = |cx: &mut TestAppContext| agents.read_with(cx, |agents, _| agents.run_of(&agent));
-        let levels = Cli::Claude.caps();
+        let levels = Cli::Claude.efforts().to_vec();
         assert_eq!(
             effort(cx),
-            Some((levels, None, None)),
+            Some((levels.clone(), None, None)),
             "Claude's levels, none picked, its model unlisted so its default unknown"
         );
         let first = run(cx);
@@ -7382,7 +7401,7 @@ mod tasks {
         assert!(!args[0].contains("--effort"), "the first run: {}", args[0]);
         said(&agents, &agent, Out::Ended(None), cx);
         pick(Some("high"), cx);
-        assert_eq!(effort(cx), Some((levels, None, Some("high"))));
+        assert_eq!(effort(cx), Some((levels.clone(), None, Some("high"))));
         assert_eq!(run(cx), first, "a pick alone ends no run");
         agents.update(cx, |agents, cx| agents.reply(&agent, "Go on", cx));
         let second = run(cx);
@@ -7428,13 +7447,13 @@ mod tasks {
         pick(Some("turbo"), cx);
         assert_eq!(
             effort(cx),
-            Some((levels, None, Some("medium"))),
+            Some((levels.clone(), None, Some("medium"))),
             "a level Claude doesn't list"
         );
         pick(None, cx);
         assert_eq!(
             effort(cx),
-            Some((levels, None, None)),
+            Some((levels.clone(), None, None)),
             "unpicked, it's left to the program"
         );
         agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
@@ -12247,11 +12266,14 @@ mod tasks {
         );
     }
 
-    /// A going thread's model opens its assistant's group alone where its program takes another
-    /// model for the next message, Codex's; Claude's keeps the one it started on, with no menu. A
-    /// pick holds only a model of the list the menu was built from, and is the next run's too.
+    /// A going thread's model opens every ready assistant's group (#4465), the model it runs on
+    /// checked. Codex takes another of its models in the run under way; a pick of another
+    /// assistant's moves the thread there from its next message. A pick holds only a model of the
+    /// list the menu was built from, and is the next run's too.
     #[gpui::test]
-    fn a_going_codex_thread_takes_another_model_and_claudes_keeps_its_own(cx: &mut TestAppContext) {
+    fn a_going_threads_model_offers_each_ready_assistant_and_codex_takes_another_model(
+        cx: &mut TestAppContext,
+    ) {
         use crate::agents::ready::Models;
         let (agents, _) = ready(None, cx);
         agents.update(cx, |agents, _| {
@@ -12287,14 +12309,23 @@ mod tasks {
                 agents.conversation(agent, cx).unwrap().model
             })
         };
+        let groups = |codex_models: &str, claude_checked: bool| {
+            let claude = crate::agents::provider::caps("claude").unwrap().assistant;
+            let checked = if claude_checked { " (checked)" } else { "" };
+            format!(
+                "{} (header), {claude}{checked}, {} (header), {codex_models}",
+                Cli::Claude.account_name(),
+                Cli::Codex.account_name()
+            )
+        };
+        assert!(
+            model(&claude, cx).unwrap().3,
+            "Claude's model opens its menu"
+        );
         assert_eq!(
             menu(&claude, cx),
-            None,
-            "Claude's program can't take another model"
-        );
-        assert!(
-            !model(&claude, cx).unwrap().3,
-            "Claude's model opens nothing"
+            Some(groups("GPT A, GPT B", true)),
+            "every ready assistant, Claude's own checked"
         );
         assert!(model(&codex, cx).unwrap().3, "Codex's model opens its menu");
         assert_eq!(
@@ -12302,31 +12333,44 @@ mod tasks {
             "GPT A",
             "a default says its own model, never Default (Z54b)"
         );
-        assert_eq!(menu(&codex, cx).as_deref(), Some("GPT A (checked), GPT B"));
+        assert_eq!(
+            menu(&codex, cx),
+            Some(groups("GPT A (checked), GPT B", false))
+        );
 
-        let pick = |agent: &str, id: &str, cx: &mut TestAppContext| {
+        let pick = |agent: &str, on: Cli, id: &str, cx: &mut TestAppContext| {
             agents.update(cx, |agents, cx| {
-                agents.task_action(agent, TaskAction::PickModel(id.into()), cx)
+                let on = on.id().into();
+                agents.task_action(agent, TaskAction::PickModel(on, id.into()), cx)
             });
         };
-        pick(&codex, "gpt-b", cx);
+        pick(&codex, Cli::Codex, "gpt-b", cx);
         assert_eq!(model(&codex, cx).unwrap().1, "GPT B");
         assert_eq!(
             model(&codex, cx).unwrap().2,
             "GPT B",
             "the model's own word"
         );
-        assert_eq!(menu(&codex, cx).as_deref(), Some("GPT A, GPT B (checked)"));
+        assert_eq!(
+            menu(&codex, cx),
+            Some(groups("GPT A, GPT B (checked)", false))
+        );
         let next_run = |agent: &str, cli, cx: &mut TestAppContext| {
             agents.read_with(cx, |agents, _| agents.launch_model(agent, cli))
         };
         assert_eq!(next_run(&codex, Cli::Codex, cx).as_deref(), Some("gpt-b"));
-        // A model the list doesn't have changes nothing, nor does a pick on Claude's thread.
-        pick(&codex, "gpt-z", cx);
+        // A model the list doesn't have changes nothing.
+        pick(&codex, Cli::Codex, "gpt-z", cx);
         assert_eq!(model(&codex, cx).unwrap().1, "GPT B");
         let before = model(&claude, cx);
-        pick(&claude, "gpt-b", cx);
+        pick(&claude, Cli::Codex, "gpt-z", cx);
         assert_eq!(model(&claude, cx), before);
+        // One of Codex's on Claude's thread moves it to Codex, from its next message.
+        pick(&claude, Cli::Codex, "gpt-b", cx);
+        let road = agents.read_with(cx, |agents, _| agents.task(&claude).unwrap().road.clone());
+        assert_eq!(road, Some(Cli::Codex.into()));
+        assert_eq!(model(&claude, cx).unwrap().1, "GPT B");
+        assert_eq!(next_run(&claude, Cli::Codex, cx).as_deref(), Some("gpt-b"));
     }
 
     /// Claude has listed its models, as its answer to initialize names them: Opus its default.
@@ -16442,17 +16486,20 @@ mod keep_my_tab;
 pub(crate) mod kept;
 #[cfg(unix)]
 mod lines;
+mod looped;
 #[cfg(unix)]
 mod not_our_tools;
 mod notes;
 mod other_apps;
 mod permission_stopped;
+mod private;
 #[cfg(unix)]
 mod searches;
 mod sensitive;
 mod sign_ins;
 #[cfg(unix)]
 mod strands;
+mod switched;
 mod switches;
 mod typing;
 mod uploads;

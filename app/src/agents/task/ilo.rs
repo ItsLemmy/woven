@@ -76,6 +76,9 @@ pub enum IloKind {
     },
     /// The user changed the task's access.
     TierChanged { from: Tier, to: Tier },
+    /// The user moved the thread to `model`, by the name its assistant or account lists, from
+    /// its next message (#4465).
+    Switched { model: SharedString },
     /// The user stopped the task, which held `pages` pages then: a count, never a page's title or
     /// its site. An outside app's says where it resumes: from `client`, the app's own name (TR6).
     YouStopped {
@@ -222,7 +225,9 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
         // The step ends as its page moves past it or the user replies, so nothing hands it back
         // (#4462).
         IloKind::Yours { .. } | IloKind::TabBack { .. } => vec![IloButton::NotNow],
-        IloKind::SignedIn { .. } | IloKind::TierChanged { .. } => Vec::new(),
+        IloKind::SignedIn { .. } | IloKind::TierChanged { .. } | IloKind::Switched { .. } => {
+            Vec::new()
+        }
         // Its one button, on an outside agent's task only, until pressed: the line of a task ilo
         // runs is settled from the start.
         IloKind::YouStopped { .. } => vec![IloButton::PagesBack],
@@ -265,7 +270,7 @@ pub fn tab(kind: &IloKind) -> Option<u64> {
         | IloKind::Yours { tab, .. }
         | IloKind::TabBack { tab }
         | IloKind::SignedIn { tab, .. } => Some(*tab),
-        IloKind::TierChanged { .. } | IloKind::YouStopped { .. } => None,
+        IloKind::TierChanged { .. } | IloKind::Switched { .. } | IloKind::YouStopped { .. } => None,
         IloKind::NotOurTools
         | IloKind::StartedWithout { .. }
         | IloKind::EndedLeft

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, SharedString};
 use serde_json::Value;
 
-use super::runner::{self, Failure, Out, Process};
+use super::runner::{self, Failure, Out, Running};
 use super::task::ilo::{HelpersLimit as Limit, IloKind, IloLine};
 use super::task::{Line, State, Task, Who};
 use super::{Agents, Call, ToolResult, tier, tools};
@@ -58,7 +58,7 @@ struct Strand {
     helper: usize,
     token: String,
     /// Its run, once started.
-    process: Option<Process>,
+    process: Option<Running>,
     /// The thread's call that started it, until it's answered.
     reply: Option<mpsc::Sender<ToolResult>>,
     /// What it said last, which answers the call.
@@ -643,9 +643,9 @@ impl Agents {
         let Some(task) = self.task_mut(thread) else {
             return;
         };
-        let (trace, name, cli) = (task.trace.len(), task.name.clone(), task.cli);
+        let (trace, name, cli) = (task.trace.len(), task.name.clone(), task.cli());
         let ours = |each: &Strand| {
-            let run_of = each.process.as_ref().map(Process::run);
+            let run_of = each.process.as_ref().map(Running::run);
             each.agent == strand && run_of == Some(run)
         };
         let Some(at) = task.helpers.strands.iter().position(ours) else {
@@ -705,7 +705,7 @@ impl Agents {
             .flat_map(|task| task.helpers.strands.iter()))
         .find(|each| each.agent == strand)
         .and_then(|each| each.process.as_ref())
-        .map_or(0, Process::run)
+        .map_or(0, Running::run)
     }
 
     /// `agent`'s task's output shows a helper ilo doesn't allow, by `limit`: ilo stops the task,
