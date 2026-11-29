@@ -1548,6 +1548,57 @@ fn the_preview_opens_the_card_at_a_step_by_number(cx: &mut TestAppContext) {
     assert_eq!(at("4", cx), Some(Step::Space));
     assert_eq!(at("6", cx), Some(Step::Done));
     assert_eq!(at("m1", cx), Some(Step::Moved), "the move's card");
+    // Every step opens, though this computer has nothing for it to ask: no browser to import
+    // from, no app found, none connected under ilo's name.
+    let numbers = ["1", "2", "3", "3b", "4", "5", "6", "m1", "m3"];
+    for number in numbers {
+        let step = at(number, cx);
+        assert_eq!(step.map(Step::number), Some(number), "{number}");
+        let ending = shell.read_with(cx, |shell, _| {
+            shell
+                .onboarding
+                .as_ref()
+                .map(|onboarding| onboarding.ending)
+        });
+        assert_eq!(ending, Some(None), "{number} isn't the card ending");
+    }
+    // In its place among the steps, so Back and Next go on from it as they would.
+    at("5", cx);
+    shell.read_with(cx, |shell, _| {
+        let steps = &shell.onboarding.as_ref().unwrap().steps;
+        assert!(steps.ends_with(&[Step::OtherApps, Step::Done]), "{steps:?}");
+    });
+    // The move's Other apps lists the apps it would ask to connect again.
+    at("m3", cx);
+    shell.read_with(cx, |shell, _| {
+        assert!(!shell.onboarding.as_ref().unwrap().reconnect.is_empty());
+    });
+    let _ = host;
+}
+
+/// A switch that's off on the card is the one look's: the ink at the switch's off strength with
+/// a knob of the ink, never a colour of its own. On, its knob is the card's.
+#[test]
+fn an_off_switch_on_the_card_uses_the_off_tokens() {
+    use crate::tokens::settings::{SWITCH_OFF, SWITCH_OFF_LIGHT};
+    for (light, off) in [(true, SWITCH_OFF_LIGHT), (false, SWITCH_OFF)] {
+        let inks = super::card::Inks::of(light);
+        let look = super::switch_look(inks);
+        assert_eq!(look.knob, inks.text(1.), "the knob is the ink");
+        assert_eq!(
+            look.switch_off,
+            inks.group().blend(inks.text(1.).opacity(off))
+        );
+        assert_eq!(look.knob_on, inks.fill(true));
+    }
+    // The ground's knob is white, which read as RGBA was cyan.
+    let ground = crate::settings_rows::Look::on(
+        gpui::rgb(0x202020),
+        gpui::white().into(),
+        gpui::rgb(0x3366cc),
+    );
+    assert_eq!(ground.knob_on, gpui::rgb(0xffffff));
+    assert_eq!(ground.on_primary, gpui::rgb(0xffffff));
 }
 
 /// The keyboard comes with each step: on its choice where the choice is the step, on its main
@@ -4076,6 +4127,71 @@ fn rich(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
             shell.set_title(tab, title.into(), cx);
         }
     });
+}
+
+/// The picture shows what the chips count: a Space for each, in front of one another, and every
+/// pinned tab with the folder it's in, under the favourites, as the sidebar lists them.
+#[gpui::test]
+fn the_moves_picture_shows_what_its_chips_count(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    rich(&shell, cx);
+    shell.update(cx, |shell, cx| {
+        let folders = Folders {
+            folders: [(20, ("Docs".into(), true))].into(),
+            parents: [(21, 20)].into(),
+            ..Default::default()
+        };
+        shell.set_tabs(
+            2,
+            vec![10, 20, 21, 11],
+            vec![12, 13],
+            Vec::new(),
+            folders,
+            cx,
+        );
+        shell.set_title(21, "Hacker News".into(), cx);
+        shell.set_favorites(vec![(30, 0), (31, 0), (32, 0)], cx);
+    });
+    moved(&shell, cx);
+    let drawn = picture_at(&shell, cx, 0.);
+    let counted = |kind: &str| {
+        let words = drawn.chips.iter().map(|(words, _)| words);
+        let chip = words.filter(|words| words.ends_with(kind)).next().unwrap();
+        chip.split(' ').next().unwrap().parse::<usize>().unwrap()
+    };
+    assert_eq!(drawn.spaces.len(), counted(" Spaces"), "{drawn:?}");
+    assert_eq!(drawn.pinned, counted(" pinned tabs"), "{drawn:?}");
+    assert_eq!(drawn.folders, ["Docs"], "the folder it's in");
+    let favorites = shell.read_with(cx, |shell, _| shell.favorites.len());
+    assert_eq!(drawn.tiles.len(), favorites, "every favourite");
+    let rows: Vec<&str> = drawn.rows.iter().map(|(title, _)| title.as_ref()).collect();
+    assert_eq!(
+        rows[..3],
+        ["Mail", "Hacker News", "Calendar"],
+        "in the sidebar's order"
+    );
+}
+
+/// The picture is never empty: every frame of the loop, past its first pass and into the next,
+/// draws the finished picture under the pass, and the pass starts again from nothing over it.
+#[gpui::test]
+fn no_frame_of_the_moves_loop_has_an_empty_picture(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    rich(&shell, cx);
+    moved(&shell, cx);
+    let pass = shell.read_with(cx, |shell, _| shell.moved_picture_parts().unwrap().pass());
+    let mut restarted = false;
+    for index in 0..=60 {
+        let at = 2.2 * pass * index as f32 / 60.;
+        let drawn = picture_at(&shell, cx, at);
+        assert!(drawn.under >= t::MOVED_GHOST, "at {at}: {drawn:?}");
+        assert!(
+            !drawn.spaces.is_empty() && !drawn.rows.is_empty(),
+            "at {at}"
+        );
+        restarted |= at > pass && drawn.spaces[0].1 < 1.;
+    }
+    assert!(restarted, "a later pass builds again over the picture");
 }
 
 /// The move's Welcome has its two halves: its words and chips in a column at the left, centred

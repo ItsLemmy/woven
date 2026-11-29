@@ -2876,6 +2876,13 @@ fn main() {
                             (id, name.into(), color, 0, icon.into(), agent, "".into())
                         })
                         .collect();
+                    // The move's rich profile is an ilo user's, whose Spaces each have a colour,
+                    // so its picture shows them behind one another in their own (#4510).
+                    let moved_rich =
+                        states::var("PREVIEW_ONBOARDING_MOVED").as_deref() == Ok("rich");
+                    if moved_rich {
+                        spaces[0].2 = Some(MORE_COLORS[0]);
+                    }
                     if let Some(theme) = preview_theme() {
                         spaces[0].2 = Some(theme.main_color());
                         spaces[0].6 = theme.to_text().into();
@@ -3096,7 +3103,10 @@ fn main() {
                         }
                     }
                     let reading: Vec<u64> = (folder + 1..).take(READING.len()).collect();
-                    let (pinned, today) = (reading[..1].to_vec(), reading[1..].to_vec());
+                    // The move's rich profile keeps its pinned tabs in the Space its picture puts
+                    // in front, so the picture shows each one its chip counts.
+                    let kept = if moved_rich { 0 } else { 1 };
+                    let (pinned, today) = (reading[..kept].to_vec(), reading[kept..].to_vec());
                     shell.set_tabs(
                         first_space + 1,
                         pinned,

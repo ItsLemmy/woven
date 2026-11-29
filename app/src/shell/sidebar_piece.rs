@@ -117,7 +117,7 @@ impl Shell {
             .enumerate()
             .map(|(index, (label, color))| row(color, label, index == 0).into_any_element());
         let list = [
-            piece_field(&palette, HOST.into()).into_any_element(),
+            piece_field(&palette, Some(HOST.into())).into_any_element(),
             tiles.into_any_element(),
             piece_name(&palette, name.clone()).into_any_element(),
             row(pinned_icon, PINNED, false).into_any_element(),
@@ -170,6 +170,40 @@ impl Shell {
                     .overflow_hidden()
                     .child(super::themes::texture_layer(texture, opacity))
             }))
+    }
+
+    /// `space` as a sheet behind another Space's window, `inset` from the plane's top left: its
+    /// ground in one tone of its colour, as its swatch has it, so it reads as that Space.
+    pub(super) fn piece_sheet(&self, space: u64, inset: f32) -> gpui::Div {
+        let [_, window_radius, _] = t::SPACE_PIECE;
+        let tone = gpui::Rgba {
+            a: t::MOVED_SHEET,
+            ..rgb(self.space_swatch(space).from)
+        };
+        self.piece_ground(space, inset).child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_tl(px(window_radius))
+                .rounded_br(px(t::PLANE_RADIUS))
+                .bg(tone),
+        )
+    }
+
+    /// What stands under `space`'s window `inset` from the plane's top left, in its shape: its
+    /// opaque ground, so another Space's sheet behind doesn't come through its glass and each
+    /// reads in its own colour.
+    pub(super) fn piece_backing(&self, space: u64, inset: f32) -> gpui::Div {
+        let [_, window_radius, _] = t::SPACE_PIECE;
+        div()
+            .absolute()
+            .left(px(inset))
+            .top(px(inset))
+            .right_0()
+            .bottom_0()
+            .rounded_tl(px(window_radius))
+            .rounded_br(px(t::PLANE_RADIUS))
+            .bg(self.palette_of(space).underlay)
     }
 
     /// `space`'s window as `piece_ground` lays it, with its sidebar, `list` top to bottom over the
@@ -256,8 +290,19 @@ impl Shell {
     }
 }
 
-/// The piece's address field, saying `host`.
-pub(super) fn piece_field(palette: &crate::palette::Palette, host: SharedString) -> gpui::Div {
+/// The piece's address field, saying `host`, or with none the bar's placeholder, as the sidebar's
+/// field says them.
+pub(super) fn piece_field(
+    palette: &crate::palette::Palette,
+    host: Option<SharedString>,
+) -> gpui::Div {
+    let (words, ink) = match host {
+        Some(host) => (host, palette.text(SECONDARY)),
+        None => (
+            crate::command_bar::PLACEHOLDER_TEXT.into(),
+            palette.gray(crate::tokens::shell::header::URL_PLACEHOLDER),
+        ),
+    };
     let [_, _, field_top] = t::SPACE_PIECE;
     div()
         .relative()
@@ -279,12 +324,7 @@ pub(super) fn piece_field(palette: &crate::palette::Palette, host: SharedString)
                 .border(px(HAIRLINE))
                 .border_color(Level::Resting.rim_in(palette)),
         )
-        .child(
-            div()
-                .truncate()
-                .text_color(palette.text(SECONDARY))
-                .child(host),
-        )
+        .child(div().truncate().text_color(ink).child(words))
 }
 
 /// The Space's name over its rows, a block under what's above it.

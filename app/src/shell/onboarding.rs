@@ -179,13 +179,22 @@ impl Step {
     const PICTURED: &[Step] = &[Step::Space, Step::Moved];
 }
 
-/// The switches' rows on the card. On is the text's ink with a knob of the card's, as Settings'
-/// are: no green on a control. A row's second line is text-2, as Look::on's mix over the card's
+/// The switches' rows on the card, as the one look's switch is (#4401): on, the text's ink with a
+/// knob of the card's; off, the ink at the switch's off strength with a knob of the ink. No green
+/// and no accent on a control. A row's second line is text-2, as Look::on's mix over the card's
 /// see-through ground would all but vanish.
-fn switch_look(inks: Inks) -> Look {
+pub(super) fn switch_look(inks: Inks) -> Look {
+    use crate::tokens::settings::{SWITCH_OFF, SWITCH_OFF_LIGHT};
+    let off = if inks.light {
+        SWITCH_OFF_LIGHT
+    } else {
+        SWITCH_OFF
+    };
     Look {
         knob_on: inks.fill(true),
         detail: inks.text_2(),
+        switch_off: inks.group().blend(inks.text(1.).opacity(off)),
+        knob: inks.text(1.),
         ..Look::on(inks.group(), inks.text(1.), inks.text(1.))
     }
 }
@@ -415,6 +424,8 @@ pub(super) struct Onboarding {
     _assistants: Option<Subscription>,
     /// The assistants' rows the preview shows, as it has no Agents to read.
     shown_assistants: Option<Vec<(crate::agents::runner::Cli, crate::agents::sign_in::Shown)>>,
+    /// The preview opened Other apps with no Agents: it shows Claude Code and Codex, untouched.
+    shown_apps: bool,
     /// Help improve as turned at the last step, None while untouched: it's set as the step is left.
     help: Option<bool>,
     /// When the command's line to paste was last copied, which Copy Line says for a moment.
@@ -692,6 +703,7 @@ impl Shell {
                 })
             }),
             shown_assistants: None,
+            shown_apps: false,
             help: None,
             copied: None,
             default_row: !self.browser.is_default_browser(),
@@ -1054,14 +1066,35 @@ impl Shell {
         self.onboarding_to(step, cx);
     }
 
-    /// Goes on through the card to the step numbered `number`, for the preview's captures.
+    /// Opens the card at the step numbered `number`, for the preview's captures: that step shows
+    /// though this computer has nothing for it to ask, in its place among the flow's steps, so each
+    /// can be captured. The move's Other apps lists Claude Code and Codex where none was connected.
     pub fn onboarding_to(&mut self, number: &str, cx: &mut Context<Self>) {
-        while let Some(onboarding) = self.onboarding.as_ref()
-            && onboarding.ending.is_none()
-            && onboarding.step.number() != number
-        {
-            self.onboarding_next(cx);
+        let still = crate::motion::still(cx);
+        let Some(onboarding) = self.onboarding.as_mut() else {
+            return;
+        };
+        let order: &[Step] = match onboarding.flow {
+            Flow::New => &STEPS,
+            Flow::Moved => &MOVED,
+        };
+        let Some(&step) = order.iter().find(|step| step.number() == number) else {
+            return;
+        };
+        let steps = std::mem::take(&mut onboarding.steps);
+        onboarding.steps = (order.iter().copied())
+            .filter(|each| *each == step || steps.contains(each))
+            .collect();
+        onboarding.shown_apps = step == Step::OtherApps && crate::agents::global(cx).is_none();
+        if step == Step::Reconnect && onboarding.reconnect.is_empty() {
+            onboarding.reconnect = vec![
+                crate::agents::Client::ClaudeCode,
+                crate::agents::Client::Codex,
+            ];
         }
+        onboarding.show(step, still);
+        log!("browser: onboarding step {}", step.number());
+        cx.notify();
     }
 
     /// The step's main button: what it offers, then on.
