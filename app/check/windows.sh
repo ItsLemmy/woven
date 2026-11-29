@@ -96,22 +96,17 @@ done
 [ "$(grep -c '^browser: empty card shown$' "$log")" -gt "$empties" ] ||
   fail "the new window's empty card didn't show its line"
 ../tools/window-screenshot.sh "$pid" "$out/empty-window.png" all || fail "no window to capture"
-# A click on the card with New Tab's bar open only closes it: the host closes the bar at the press,
-# and the release mustn't open it again. Another driver step after the bar's report is in gives the
-# release time to have run. The sidebar's "+ New Tab" opens the bar over the card, where ⌘T gives
-# the Space's resting bar the keyboard instead (#4140).
+# The sidebar's "+ New Tab" gives the card's resting bar the caret, as ⌘T does, and no bar opens
+# over the card, which shows no page (#4140, #4542). A click on the card gives it the caret too.
 send click 100 148
+new_tab_at=$step
 expect '^browser: command new-tab via sidebar$' "a click on \"+ New Tab\" in the new window didn't run New Tab"
-expect '^browser: command bar shown$' "a click on \"+ New Tab\" didn't open the command bar in the new window"
-expect '^browser: new tab plate 1$' "a click on \"+ New Tab\" didn't give New Tab the selected plate"
-opened=$(grep -c '^browser: command new-tab via card$' "$log" || true)
-# Below the bar, which reaches y 410 and covers $page_point.
+expect '^browser: resting field has the keyboard$' "a click on \"+ New Tab\" didn't give the new window's resting bar the caret"
+# Below the resting bar's rows, which reach y 410.
 send click 600 600
-expect '^browser: command bar hidden$' "a click on the card didn't close the command bar"
-expect '^browser: new tab plate 0$' "a click on the card left New Tab's plate"
 send window 2
-[ "$(grep -c '^browser: command new-tab via card$' "$log" || true)" = "$opened" ] ||
-  fail "the click that closed the command bar opened it again"
+since "$new_tab_at" | grep -q '^browser: \(command bar shown\|new tab plate 1\)$' &&
+  fail "\"+ New Tab\" or a click on the card opened the floating bar over the new window's resting bar"
 
 # Settings opened from the second window and closed by its close button gives the keyboard back to
 # that window, which AppKit makes key from inside the close (#819: the shell heard it there, inside
@@ -665,8 +660,8 @@ else
   echo "skip: a launch asking for a new window: the Mac's Dock has the items, which little checks, and on Windows the engine isn't built with this core/main_delegate.cc."
 fi
 
-# ⌘N from a window full screen of its own opens one that goes full screen too, then opens its command
-# bar (#669), on Windows as elsewhere.
+# ⌘N from a window full screen of its own opens one that goes full screen too, then gives its resting
+# bar the caret (#669, #4542), on Windows as elsewhere.
 send window 1
 send fullscreen
 expect '^browser: window entered full screen$' "the first window didn't go full screen for ⌘N"
@@ -843,14 +838,14 @@ for round in 1 2 3 4; do
   expect '^browser: window closed [0-9]' "⇧⌘W closed no window in round $round"
   closed=$(since | sed -n 's/^browser: window closed //p' | head -1)
   [ "$closed" = "$closing" ] ||
-    fail "⇧⌘W after ⌘N and escape closed window $closed, not ⌘N's $closing, in round $round (#2648)"
+    fail "⇧⌘W after ⌘N closed window $closed, not ⌘N's $closing, in round $round (#2648)"
   [ "$round" = 4 ] && break
   send key n cmd
   expect '^browser: window opened [0-9]' "⌘N right after ⇧⌘W didn't open a window in round $round"
   closing=$(grep '^browser: window opened ' "$log" | tail -1 | cut -d' ' -f4)
   new_window_bar
 done
-closes_in_a_row=", ⌘N right after ⇧⌘W, escape and ⇧⌘W close ⌘N's window"
+closes_in_a_row=", ⌘N right after ⇧⌘W and ⇧⌘W close ⌘N's window"
 if [ "$(uname)" = Darwin ]; then
   # The marked window ⌘N opened is closed, and the others stay open.
   send alive $((open_marked - 1))
@@ -866,4 +861,4 @@ exec 3>&-
 await "^browser: window closed $first\$" || fail "⇧⌘W didn't close the last window"
 exited
 forget_engine_sites
-echo "ok: ⌘N opens a window on the same Spaces with no page, whose card shows its one line, and a click on it with the command bar open only closes the bar, which never takes another window's page on a Space switch, is the one other apps take for the window in front with the first in full screen, the Spaces menu acts on it, a click on a row moves its page there live and the window it left draws a picture of the page, a click on which takes the page back, a window switching away from the page gives it back to the one with its picture and keeps the keyboard, ⇧⌘W gives the closed window's tabs back to the other, live, and quits from the last, ⇧↩ in the command bar opens a new window, and Switch to Tab brings forward the window showing the tab${webkit_moved:-}${dragged_out:-}${closes_in_a_row}. Each stage of a page's move between windows: $out/handover-summary.txt. Windows: $out/windows-new.png, $out/empty-window.png, $out/windows-moved.png, $out/windows-pictured.png, $out/windows-pictured-back.png, $out/windows-handed-back.png, $out/windows-closed.png, $out/windows-shift-return.png, $out/windows-switch.png${webkit_moved:+, $out/windows-webkit-pictured.png}"
+echo "ok: ⌘N opens a window on the same Spaces with no page, whose card shows its one line, and "+ New Tab" there gives its resting bar the caret with no bar over it, which never takes another window's page on a Space switch, is the one other apps take for the window in front with the first in full screen, the Spaces menu acts on it, a click on a row moves its page there live and the window it left draws a picture of the page, a click on which takes the page back, a window switching away from the page gives it back to the one with its picture and keeps the keyboard, ⇧⌘W gives the closed window's tabs back to the other, live, and quits from the last, ⇧↩ in the command bar opens a new window, and Switch to Tab brings forward the window showing the tab${webkit_moved:-}${dragged_out:-}${closes_in_a_row}. Each stage of a page's move between windows: $out/handover-summary.txt. Windows: $out/windows-new.png, $out/empty-window.png, $out/windows-moved.png, $out/windows-pictured.png, $out/windows-pictured-back.png, $out/windows-handed-back.png, $out/windows-closed.png, $out/windows-shift-return.png, $out/windows-switch.png${webkit_moved:+, $out/windows-webkit-pictured.png}"

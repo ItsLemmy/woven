@@ -868,16 +868,16 @@ expect "^browser: tab $second closed\$" "⌘W didn't close the Board's second ta
 # 4: a private window has no New Board, and a Board's address there finds no Board.
 send key n cmd shift
 expect '^browser: private window opened [0-9]* profile [0-9]*$' "⇧⌘N didn't open a private window"
-# A new window opens on its command bar, where ⌘L would close it.
-expect '^browser: command bar shown$' "the private window didn't open on its command bar"
+# A new window opens with the caret in its empty page's resting bar, whose rows drop under it (#4542).
+expect '^browser: resting field has the keyboard$' "the private window didn't open with the caret in its resting bar"
 send type "new board"
 # Its list for "new board" is there to read; a commands line is written only when a command matches.
 expect '^browser: command bar lists "new board": ' "the private window's command bar listed nothing for \"new board\""
 offered=$(sed -n "/^browser: drive $step: /,\$p" "$log" |
   grep '^browser: command bar \(commands\|lists\) "new board": ' | grep 'New Board' | head -1)
 [ -z "$offered" ] || fail "a private window's command bar offers New Board: $offered"
+# Esc empties the field, and ⌘T keeps the caret in it.
 send key escape
-# The private window's empty Space rests on its bar, which ⌘T gives the keyboard.
 resting_key t "private window"
 send insert "chrome://board/$id"
 send key return

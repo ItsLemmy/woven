@@ -1206,15 +1206,16 @@ fn the_page_shown_after_the_field_takes_the_keys_it_held(app: &mut TestAppContex
     }
 }
 
-/// ⌘T and ⌘L give the field the keyboard and open no bar over it. The sidebar's New Tab and URL
-/// field and Start Again's ask still open the bar, as they did.
+/// ⌘T and ⌘L, the sidebar's New Tab and URL field, and Return on a ringed New Tab give the field
+/// the keyboard and open no bar over it: the floating bar opens only over a page (#4542). Start
+/// Again's ask, which fills ⌘T's composer with its words, still opens the bar.
 #[gpui::test]
 fn cmd_t_and_cmd_l_give_the_field_the_keyboard_and_open_no_bar(cx: &mut TestAppContext) {
     use crate::shell::Command;
     let (shell, cx, host) = window_with_no_tab(cx);
     key_window(cx);
     for command in [Command::NewTab, Command::EditUrl] {
-        for from in ["ui", "page"] {
+        for from in ["ui", "page", "sidebar", "sidebar keys"] {
             cx.update(|window, cx| window.blur(cx));
             shell.update(cx, |shell, cx| shell.run(command, from, cx));
             cx.run_until_parked();
@@ -1227,17 +1228,6 @@ fn cmd_t_and_cmd_l_give_the_field_the_keyboard_and_open_no_bar(cx: &mut TestAppC
                 "{command:?} via {from} opened the bar over the field"
             );
         }
-        cx.update(|window, cx| window.blur(cx));
-        shell.update(cx, |shell, cx| shell.run(command, "sidebar", cx));
-        cx.run_until_parked();
-        assert_eq!(
-            host.command_bars.take().len(),
-            1,
-            "{command:?} from the sidebar opened no bar"
-        );
-        assert!(!field_focused(&shell, cx));
-        host.bar_open.set(false);
-        shell.update(cx, |shell, cx| shell.command_bar_dismissed(cx));
     }
     shell.update(cx, |shell, cx| {
         shell.ask_again("Find two tickets".into(), cx)
@@ -1247,6 +1237,146 @@ fn cmd_t_and_cmd_l_give_the_field_the_keyboard_and_open_no_bar(cx: &mut TestAppC
         1,
         "Start Again opened no bar"
     );
+}
+
+/// ⌘N's window shows no page: once it's on screen the caret is in the field it rests on, and the
+/// floating bar doesn't open over it, nor the sidebar's New Tab take the plate the bar gives it
+/// (#4542). ⇧⌘N's window opens the same way.
+#[gpui::test]
+fn cmd_n_puts_the_caret_in_the_new_windows_field_and_opens_no_bar(cx: &mut TestAppContext) {
+    let (shell, cx, host) = window_with_no_tab(cx);
+    key_window(cx);
+    // The field's own keyboard, for being shown, is spent: only ⌘N's ask gives it now.
+    cx.update(|window, cx| window.blur(cx));
+    shell.update(cx, |shell, _| {
+        shell.open_bar_when_shown(Instant::now(), false, false)
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(
+        host.command_bars.take().is_empty(),
+        "⌘N's window opened the floating bar over its field"
+    );
+    assert!(
+        field_focused(&shell, cx),
+        "⌘N's window left its field without the caret"
+    );
+    assert!(
+        shell.read_with(cx, |shell, _| shell.opening.is_none() && !shell.new_tab),
+        "the window still owes a bar, or gave New Tab the bar's plate"
+    );
+}
+
+/// Over a page ⌘T and ⌘L still open the floating bar: the page has no field of its own.
+#[gpui::test]
+fn cmd_t_over_a_page_opens_the_floating_bar(cx: &mut TestAppContext) {
+    use crate::shell::Command;
+    let (shell, cx, host) = window_with_no_tab(cx);
+    key_window(cx);
+    shell.update(cx, |shell, cx| shell.set_selected(1, cx));
+    cx.run_until_parked();
+    for (command, from) in [(Command::NewTab, "ui"), (Command::EditUrl, "page")] {
+        shell.update(cx, |shell, cx| shell.run(command, from, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            host.command_bars.take().len(),
+            1,
+            "{command:?} via {from} over a page opened no bar"
+        );
+        host.bar_open.set(false);
+        shell.update(cx, |shell, cx| shell.command_bar_dismissed(cx));
+    }
+}
+
+/// The empty window's field, after ⌘T, with "ex" typed and the core's answer in.
+fn typed_at_rest(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext, Rc<Recorder>) {
+    use crate::command_bar::{Suggestion, suggested};
+    let (shell, cx, host) = window_with_no_tab(cx);
+    key_window(cx);
+    shell.update(cx, |shell, cx| {
+        shell.run(crate::shell::Command::NewTab, "ui", cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_input("ex");
+    let row = Suggestion {
+        url: "https://example.com/".into(),
+        text: "https://example.com/".into(),
+        ..Suggestion::default()
+    };
+    // As the core answers, from outside the window.
+    cx.cx.update(|cx| suggested("ex".into(), vec![row], cx));
+    cx.run_until_parked();
+    (shell, cx, host)
+}
+
+/// The rows the empty window's field lists.
+fn resting_rows(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| {
+        let resting = shell.read(cx).resting.as_ref().expect("no field");
+        resting.bar.read(cx).row_urls()
+    })
+}
+
+/// Typed in, the field lists its suggestions in place, under it, where the recents stood: no
+/// floating bar opens for them (#4542).
+#[gpui::test]
+fn typing_in_the_field_drops_its_suggestions_under_it(cx: &mut TestAppContext) {
+    let (shell, cx, host) = typed_at_rest(cx);
+    assert!(
+        (host.resting.borrow().iter()).any(|call| call.starts_with("suggest")),
+        "the field asked the core for nothing: {:?}",
+        host.resting.borrow()
+    );
+    let rows = resting_rows(&shell, cx);
+    assert_eq!(
+        rows.first().map(String::as_str),
+        Some("https://example.com/")
+    );
+    assert!(
+        host.command_bars.take().is_empty(),
+        "typing opened the floating bar"
+    );
+    assert!(field_focused(&shell, cx), "the rows took the caret");
+    // GPUI records where an element was drawn only in a debug build.
+    #[cfg(debug_assertions)]
+    {
+        let top = shell.read_with(cx, |shell, _| {
+            let frame = shell.page_frame(shell.viewport).0;
+            frame.top() + px(group_top(f32::from(frame.size.height)))
+        });
+        let bar = cx.debug_bounds("resting-bar").expect("no bar at rest");
+        assert_eq!(bar.top(), top, "the field moved for its rows");
+        assert!(
+            bar.size.height > px(crate::tokens::command_bar::REST_HEIGHT),
+            "the rows didn't drop under the field"
+        );
+    }
+}
+
+/// Esc in the field empties it and keeps the caret there: nothing closes, and the page stays the
+/// field's (#4542). Again with nothing typed, it does nothing.
+#[gpui::test]
+fn escape_in_the_field_empties_it_and_keeps_the_caret(cx: &mut TestAppContext) {
+    let (shell, cx, host) = typed_at_rest(cx);
+    for _ in 0..2 {
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        let typed = cx.update(|_, cx| {
+            let resting = shell
+                .read(cx)
+                .resting
+                .as_ref()
+                .expect("Esc dropped the field");
+            resting.bar.read(cx).typed_text(cx)
+        });
+        assert_eq!(typed, "", "Esc left the words in the field");
+        assert!(
+            !resting_rows(&shell, cx).contains(&"https://example.com/".to_string()),
+            "Esc left the rows for the words"
+        );
+        assert!(field_focused(&shell, cx), "Esc took the caret out");
+        assert!(host.command_bars.take().is_empty());
+    }
 }
 
 /// ⌘T pressed before the shell has heard of the page the core shows, as one pressed as the window

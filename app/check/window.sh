@@ -1997,10 +1997,8 @@ else
   second_window=$(grep '^browser: window opened ' "$log" | tail -1 | cut -d' ' -f4)
   # The driver counts every window opened, closed ones too.
   driven_second=$(grep -c '^browser: window opened ' "$log")
-  # A new window opens ⌘T's bar, which keeps its window's keyboard until escape closes it.
-  expect_late '^browser: command bar shown$' "⌘N's window didn't open the command bar"
-  send key escape
-  expect '^browser: command bar hidden$' "escape didn't close ⌘N's command bar"
+  # A new window gives the caret to its empty page's resting bar, where no bar opens (#4542).
+  expect_late '^browser: resting field has the keyboard$' "⌘N's window didn't give its resting bar the caret"
   if [ "$(uname)" = Linux ]; then
     send window "$driven_second"
     send place 640 60 600 680
@@ -2035,8 +2033,8 @@ else
   toggle ui shown "⌘S after the window behind's edge"
 fi
 
-# ⌘N with the page's keyboard, in full screen, opens a window that goes full screen too, then opens
-# ⌘T's command bar in it, whose URL loads there (Arc). The window it came from shows what it did.
+# ⌘N with the page's keyboard, in full screen, opens a window that goes full screen too, then gives
+# its empty page's resting bar the caret, whose URL loads there (#4542). The window it came from shows what it did.
 # Last, as what it leaves would reach the steps after: its page stays in the Space's Today, where
 # closing a tab shows it, and its full-screen Space goes as it closes, with a slide that macOS takes
 # its time over in a check VM, and a full-screen change asked for in it ends at once and is then
@@ -2051,13 +2049,13 @@ fi
   full_new=$(grep '^browser: window opened ' "$log" | tail -1 | cut -d' ' -f4)
   expect_late '^browser: new window first frame at [0-9.]* ms$' "⌘N's window in full screen drew no frame"
   expect_late '^browser: new window went full screen$' "⌘N's window from full screen didn't go full screen"
-  expect_late '^browser: command bar shown$' "⌘N's full-screen window didn't open the command bar"
-  # The bar takes the note on leaving full screen away as it opens, settled or not.
+  expect_late '^browser: resting field has the keyboard$' "⌘N's full-screen window didn't give its resting bar the caret"
+  # The note on leaving full screen shows, settled or taken away.
   expect_late '^browser: toast \(settled\|hidden\)$' "the new full-screen window's note didn't show"
   ../tools/window-screenshot.sh "$pid" "$out/new-window-full-screen.png" || fail "no window to capture"
   send insert "${site}notes.txt"
   send key return
-  expect "^browser: window $full_new shows [1-9][0-9]*\$" "the URL typed in ⌘N's command bar didn't show in its window"
+  expect "^browser: window $full_new shows [1-9][0-9]*\$" "the URL typed in ⌘N's resting bar didn't show in its window"
   # Its own full screen ends as the first's does, by the green button, and it closes.
   send key w cmd shift
   expect "^browser: window closed $full_new\$" "⇧⌘W didn't close ⌘N's full-screen window"
