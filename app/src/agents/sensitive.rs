@@ -207,6 +207,39 @@ impl super::Agents {
         marked.then_some(Why::Sensitive)
     }
 
+    /// Whether `act`'s tab's page is withheld from its agent: a sensitive site's, below the Full
+    /// access an open of it needs, however the tab got there (a link, a redirect, history, a
+    /// popup, or access lowered since). Its why, the access it's held to, and the site, or None.
+    fn sensitive_page(
+        &self,
+        act: &super::Act,
+        cx: &App,
+    ) -> Option<(Why, super::tier::Tier, String)> {
+        let host = super::site(&self.browser.tab(act.tab, cx).url);
+        let why = self.sensitive_why(act, &host, cx)?;
+        let tier = (self.judged_task(act)).map_or(Default::default(), |task| task.tier);
+        (!tier.allows(why)).then_some((why, tier, host))
+    }
+
+    /// Refuses `act`, a read of its tab's page or a request's from it, as an open of the site is
+    /// refused, when the page is a sensitive site's below Full access (`sensitive_page`); else
+    /// gives it back to go on.
+    pub(super) fn read_or_stop(
+        &mut self,
+        mut act: super::Act,
+        cx: &mut Context<Self>,
+    ) -> Option<super::Act> {
+        let Some((why, tier, host)) = self.sensitive_page(&act, cx) else {
+            return Some(act);
+        };
+        if act.what.is_empty() {
+            act.what = format!("read {host}");
+        }
+        self.judged(&act.agent, act.connection, act.call, Some(why));
+        self.stopped(act, host, why, tier, cx);
+        None
+    }
+
     /// Whether `host` is sensitive in `profile`, as Site Controls' mark shows it.
     pub fn is_sensitive(&self, profile: &str, host: &str) -> bool {
         self.sensitive.of(profile, host)
@@ -265,22 +298,28 @@ impl super::Agents {
     }
 
     /// `tab` is at `url`: a tab back from an identity provider's pages marks the site it came
-    /// back to, in its profile, and a sign-in tab another opened marks its opener's.
+    /// back to, in its profile, and a sign-in tab another opened marks its opener's. A private
+    /// window's tab marks nothing, though its Space is in the regular profile: its sites are kept
+    /// nowhere, in the file, Settings or the log.
     pub(super) fn sensitive_at(&mut self, tab: u64, url: &str, cx: &App) {
-        if !super::is_web(url) {
+        if !super::is_web(url) || self.in_private(tab, cx) {
             return;
         }
         let Some((signed, host)) = self.sensitive.at(tab, &super::site(url)) else {
             return;
         };
         let host = host.unwrap_or_else(|| super::site(&self.browser.tab(signed, cx).url));
-        if host.is_empty() || identity(&host) {
+        if host.is_empty() || identity(&host) || self.in_private(signed, cx) {
             return;
         }
         let profile = self
             .browser
             .space_profile(self.browser.space_of(signed, cx));
         self.marked(&profile, &host, true);
+    }
+
+    fn in_private(&self, tab: u64, cx: &App) -> bool {
+        self.browser.private_space(self.browser.space_of(tab, cx))
     }
 
     /// `tab`, which `opener`'s page opened, may be its sign-in's.

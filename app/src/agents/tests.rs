@@ -69,6 +69,8 @@ struct Made {
     /// The sign-in pages opened, each with its tab, and the tabs and windows closed; and whether
     /// none can open.
     sign_in_pages: RefCell<Vec<(String, u64)>>,
+    /// Whether each sign-in page's tab was quiet as it opened, which a report of it then reads.
+    sign_in_quiet: RefCell<Vec<bool>>,
     /// The title each sign-in window was given, in order.
     sign_in_titles: RefCell<Vec<String>>,
     sign_in_closed: RefCell<Vec<(u64, u64)>>,
@@ -501,6 +503,7 @@ impl Browser for Made {
             return None;
         }
         let tab = NEXT.fetch_add(1, Ordering::SeqCst);
+        (self.sign_in_quiet.borrow_mut()).push(crate::agents::sign_in::quiet(tab));
         self.sign_in_pages.borrow_mut().push((url.into(), tab));
         self.sign_in_titles.borrow_mut().push(title.into());
         Some((tab, tab - 600))
@@ -4760,6 +4763,188 @@ fn a_sensitive_site_opens_only_at_full_access(cx: &mut TestAppContext) {
         browser.tabs.borrow().iter().any(|tab| tab.0 == 30),
         "it didn't open"
     );
+}
+
+/// A sign-in through a bank's or government's ID marks the site it comes back to, in its
+/// profile, but never one in a private window, whose visits are kept nowhere: not in the
+/// Agents' file, not in Settings › Sensitive sites, and not in the log (#4536).
+#[gpui::test]
+fn a_private_windows_sign_in_is_kept_nowhere(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    browser.tabs.borrow_mut().extend([
+        (40, 1, "Bank", "https://bank.example/"),
+        (41, 5, "Clinic", "https://clinic.example/"),
+    ]);
+    browser.private.borrow_mut().push(5);
+    crate::heard::listen();
+    agents.update(cx, |agents, cx| {
+        for (tab, back) in [
+            (40, "https://netbank.bank.example/"),
+            (41, "https://records.clinic.example/"),
+        ] {
+            agents.sensitive_at(tab, "https://www.mitid.dk/login", cx);
+            agents.sensitive_at(tab, back, cx);
+        }
+    });
+    let lines = crate::heard::take();
+    let profiles = agents.read_with(cx, |agents, _| agents.sensitive_profiles());
+    assert_eq!(profiles, ["Default"]);
+    let listed = agents.read_with(cx, |agents, _| agents.sensitive_sites("Default"));
+    assert_eq!(listed, ["netbank.bank.example"]);
+    for line in &lines {
+        assert!(
+            !line.contains("clinic") && !line.contains("mitid"),
+            "a private window's site was logged: {line}"
+        );
+    }
+    let opened = agents.read_with(cx, |agents, _| agents.sensitive.saved().to_string());
+    assert!(!opened.contains("clinic"), "{opened}");
+}
+
+/// A request that only reads, GET or HEAD, from a tab on a sensitive site is refused below Full
+/// access as an open of the site is, since each carries the site's cookies (#4536); at Full
+/// access it goes.
+#[gpui::test]
+fn a_sensitive_sites_reads_by_request_go_only_at_full_access(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    sensitive_bank(&agents, cx);
+    // Its session starts with an open that goes.
+    let _ = call(
+        &agents,
+        "claude-code",
+        "open_tab",
+        json!({ "url": "https://example.org/" }),
+        cx,
+    );
+    browser
+        .tabs
+        .borrow_mut()
+        .push((21, 2, "Chase", "https://www.chase.com/"));
+    let read = |method: &str, cx: &mut TestAppContext| {
+        let requests = json!({ "tab": 21, "requests": [{ "method": method, "path": "/api/me" }] });
+        let answer = call(&agents, "claude-code", "request", requests, cx);
+        cx.run_until_parked();
+        answer
+    };
+    for method in ["GET", "HEAD"] {
+        refused(
+            &agents,
+            &browser,
+            read(method, cx),
+            "send a request to chase.com",
+            Why::Sensitive,
+            "chase.com",
+            cx,
+        );
+        assert_eq!(
+            log(&agents, "claude-code", cx)[0],
+            (
+                "request".into(),
+                "chase.com".into(),
+                "Using a sensitive site isn't part of Work on pages.".into()
+            ),
+            "{method}"
+        );
+    }
+    assert!(browser.requests.borrow().is_empty(), "a read was sent");
+    give(&agents, Tier::Full, cx);
+    let _sent = read("GET", cx);
+    assert_eq!(browser.requests.borrow().len(), 1, "it didn't go at Full");
+}
+
+/// A tab of the agent's that came to a sensitive site by itself, by history, a redirect or a
+/// link, is read only at Full access, as an open of the site is (#4536): the act that took it
+/// there answers with the refusal and not the page, read_page, snapshot and screenshot of it are
+/// refused at once, and so is a read the page went there during. At Full access it's read.
+#[gpui::test]
+fn a_tab_that_came_to_a_sensitive_site_is_read_only_at_full_access(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    sensitive_bank(&agents, cx);
+    let _ = call(
+        &agents,
+        "claude-code",
+        "open_tab",
+        json!({ "url": "https://example.org/" }),
+        cx,
+    );
+    let chase = |browser: &Made, tab: u64| {
+        let mut tabs = browser.tabs.borrow_mut();
+        let at = tabs.iter_mut().find(|each| each.0 == tab).unwrap();
+        (at.2, at.3) = ("Chase", "https://www.chase.com/");
+    };
+    let back = call(
+        &agents,
+        "claude-code",
+        "navigate",
+        json!({ "tab": 20, "url": "back" }),
+        cx,
+    );
+    chase(&browser, 20);
+    let outline = json!({ "nodes": [] }).to_string();
+    let landed = page_done(&agents, &browser, back, outline, cx);
+    assert!(
+        landed.error && landed.text.contains("read chase.com"),
+        "the page it went back to was shown: {landed:?}"
+    );
+    assert_eq!(
+        log(&agents, "claude-code", cx)[0].2,
+        "Using a sensitive site isn't part of Work on pages."
+    );
+    for tool in ["read_page", "snapshot", "screenshot"] {
+        let pages = browser.pages.borrow().len();
+        let answer = call(&agents, "claude-code", tool, json!({ "tab": 20 }), cx);
+        refused(
+            &agents,
+            &browser,
+            answer,
+            "read chase.com",
+            Why::Sensitive,
+            "chase.com",
+            cx,
+        );
+        assert_eq!(
+            browser.pages.borrow().len(),
+            pages,
+            "{tool} reached the core"
+        );
+    }
+    assert!(
+        browser.reads.borrow().is_empty(),
+        "read_page reached the core"
+    );
+
+    // A read the tab is redirected during.
+    browser
+        .tabs
+        .borrow_mut()
+        .push((21, 2, "Example Domain", "https://www.example.com/"));
+    let reading = call(
+        &agents,
+        "claude-code",
+        "read_page",
+        json!({ "tab": 21 }),
+        cx,
+    );
+    let (_, request) = browser.reads.borrow()[0];
+    chase(&browser, 21);
+    agents.update(cx, |agents, cx| {
+        agents.text_read(request, Some("Chase\nYour accounts".into()), cx)
+    });
+    let read = reading.recv().unwrap();
+    assert!(
+        read.error && !read.text.contains("Your accounts"),
+        "the redirected page was read: {read:?}"
+    );
+
+    give(&agents, Tier::Full, cx);
+    let _read = call(
+        &agents,
+        "claude-code",
+        "read_page",
+        json!({ "tab": 20 }),
+        cx,
+    );
+    assert_eq!(browser.reads.borrow().len(), 2, "it wasn't read at Full");
 }
 /// The driver's calls, checked by the core outside the tools, come to the log too, and a session
 /// the user took back has its entry.
