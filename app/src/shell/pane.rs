@@ -108,6 +108,22 @@ pub(super) fn pane(look: Pane, corner: f32, opacity: f32) -> Div {
     }))
 }
 
+/// The pane's fill in `tone` as one flat colour, a step stronger as far as `hovered` has come:
+/// what a tile that's the pane, as the favourite shown is, is judged by and tinted over.
+pub(super) fn lift(tone: Tone, hovered: f32) -> Rgba {
+    let fill = match tone {
+        Tone::Dark => Rgba {
+            a: (rgba(DARK_TOP).a + rgba(DARK_BOTTOM).a) / 2.,
+            ..rgba(DARK_TOP)
+        },
+        Tone::Light => rgba(LIGHT_FILL),
+    };
+    Rgba {
+        a: fill.a + HOVERED * hovered,
+        ..fill
+    }
+}
+
 /// `color` a step stronger as far as the pointer's `hovered` has come, at `opacity`.
 pub(super) fn stronger(color: u32, hovered: f32, opacity: f32) -> Hsla {
     let color = rgba(color);

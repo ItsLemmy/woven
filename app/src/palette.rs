@@ -1951,14 +1951,27 @@ pub fn over(base: Rgba, color: Rgba, alpha: f32) -> Rgba {
     }
 }
 
-/// `colour` over opaque `ground` as a tint: at `most` of it, less where `colour` would stand under
-/// `ratio` against the tint, and None once that's under `least`, too faint to tell from `ground`.
-pub fn tint(ground: Rgba, colour: Rgba, most: f32, least: f32, ratio: f32) -> Option<Rgba> {
+/// How much of `colour` lies over each of `grounds`, opaque, as a tint: `most`, less where on any
+/// of them `colour` would stand under `ratio` against the tint or the tint would be darker than
+/// its ground's floor luminance, and None once that's under `least`, too faint to tell.
+pub fn tint(
+    grounds: &[(Rgba, f32)],
+    colour: Rgba,
+    most: f32,
+    least: f32,
+    ratio: f32,
+) -> Option<f32> {
     const STEP: f32 = 0.02;
-    let steps = ((most - least) / STEP).floor() as usize;
+    // Rounded, so `least` itself is tried where float error leaves it a hair under a step.
+    let steps = ((most - least) / STEP).round() as usize;
     (0..=steps)
-        .map(|step| over(ground, colour, most - step as f32 * STEP))
-        .find(|tint| contrast(*tint, colour) >= ratio)
+        .map(|step| most - step as f32 * STEP)
+        .find(|&amount| {
+            grounds.iter().all(|&(ground, floor)| {
+                let tint = over(ground, colour, amount);
+                contrast(tint, colour) >= ratio && luminance(tint) >= floor
+            })
+        })
 }
 
 /// `color` as a screen shows it, each channel one of 8 bits' 256 levels.

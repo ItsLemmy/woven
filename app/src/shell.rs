@@ -563,9 +563,6 @@ use crate::tokens::shell::NAV;
 use crate::tokens::shell::NAV_HOVERED;
 use crate::tokens::shell::NAV_INACTIVE;
 use crate::tokens::shell::SPACE_NAME;
-use crate::tokens::shell::TILE_RING;
-use crate::tokens::shell::TILE_UNTHEMED;
-use crate::tokens::shell::TILE_UNTHEMED_LIGHT;
 // Create sends the form away from the bottom up, as Arc does (docs/ux-spec.md › Creating): the
 // buttons fade, then the rows, the field and the title fade as they sink, each over 150 ms.
 const FORM_LEAVE: f32 = 0.15;

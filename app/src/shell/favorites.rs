@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use gpui::{
-    App, Context, Hsla, MouseButton, MouseDownEvent, Rgba, Role, canvas, div, hsla, img,
-    prelude::*, px, rgba, svg,
+    App, Context, Hsla, MouseButton, MouseDownEvent, Rgba, Role, canvas, div, img, prelude::*, px,
+    svg,
 };
 
 use super::return_mark::{Bitmap, Source};
@@ -17,11 +17,15 @@ use super::{
     BLOCK_GAP, Curve, DEVELOPER_TILE, DIVIDER, FAVICON_DRAWN, FAVICON_SIZE, FAVICON_X,
     FOLDER_TITLE_X, FOOTER_HEIGHT, HAIRLINE, LIST_TOP, PLATE_INSET, Place, Row, SECONDARY,
     SEGMENT_LINE, SLEEPING_FAVICON, Shell, Slot, Space, TALL_FAVORITES, TILE, TILE_COLUMNS,
-    TILE_GAP, TILE_HEIGHT, TILE_MARK, TILE_MARK_INSET, TILE_MIN, TILE_RADIUS, TILE_RING,
-    TILE_UNTHEMED, TILE_UNTHEMED_LIGHT, TITLE_END_INSET, TITLE_GAP, TURN_TITLE_FADE,
-    access::Accessible, developer_outline, rows::capture_glyph, title,
+    TILE_GAP, TILE_HEIGHT, TILE_MARK, TILE_MARK_INSET, TILE_MIN, TILE_RADIUS, TITLE_END_INSET,
+    TITLE_GAP, TURN_TITLE_FADE,
+    access::Accessible,
+    developer_outline,
+    pane::{Pane, lift, pane},
+    rows::capture_glyph,
+    title,
 };
-use crate::palette::{Palette, Tone};
+use crate::palette::{Palette, composite, luminance};
 use crate::tokens::shell::{TILE_TINT, TILE_TINT_CONTRAST, TILE_TINT_LEAST};
 
 /// The most favorites a Space shows, as Arc's 12 a profile. Past it a tab doesn't become one,
@@ -428,8 +432,8 @@ impl Shell {
         .inset_0()
     }
 
-    /// A favorite's tile: its favicon on a plate, which the tab shown has filled and ringed by its
-    /// icon (tile_theme.rs). A click shows it, a double-click takes it back to its URL (Dia), and a
+    /// A favorite's tile: its favicon on a plate, or the open tab's pane for the tab shown, tinted
+    /// by its icon (`tile_look`). A click shows it, a double-click takes it back to its URL (Dia), and a
     /// right-click shows its menu.
     fn tile(&self, tab: u64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let selected = self.tile_shown(tab);
@@ -444,10 +448,14 @@ impl Shell {
         if selected && !developer {
             self.developer_outline_gone();
         }
-        let fill = match dragging == Some(Slot::Tab(tab)) {
-            true => self.window_fill().blend(fill),
-            false => fill,
+        // The shown one is its pane, drawn under the icon, over the window where it's dragged.
+        let fill = match (selected, dragging == Some(Slot::Tab(tab))) {
+            (true, true) => self.window_fill(),
+            (true, false) => gpui::transparent_black(),
+            (false, true) => self.window_fill().blend(fill),
+            (false, false) => fill,
         };
+        let shown = selected.then(|| self.shown_tile_pane(tab, hover.unwrap_or(0.)));
         let icon = self.tile_middle(tab, cx);
         div()
             .id(("tile", tab))
@@ -490,6 +498,7 @@ impl Shell {
             )
             .relative()
             .on_click(cx.listener(move |shell, _, _, cx| shell.clicked_tile(tab, cx)))
+            .children(shown)
             .children(self.drawn_for_picker(Subject::Tab(tab)))
             .child(icon)
             .when(selected && developer, |tile| {
@@ -596,24 +605,45 @@ impl Shell {
     }
 
     /// `tab`'s tile's fill, ring width and ring, `hover` of the way to its pointer's step. Shown,
-    /// it's the plain shown tile tinted by its icon's main colour (#4398) where that keeps the icon
-    /// 3:1 from it; in Developer Mode its outline takes the ring's place, on the plain tile. Not
-    /// shown, it's the quiet plate with the resting rim.
+    /// it's the open tab's pane (pane.rs), as one flat colour, with no ring, as a plate is never an
+    /// outline (#4401), tinted by its icon's main colour where `favorite_tint` allows; in
+    /// Developer Mode, the plain pane under its outline. Not shown, it's the quiet plate with the
+    /// resting rim.
     pub(super) fn tile_look(&self, tab: u64, selected: bool, hover: f32) -> (Hsla, f32, Hsla) {
-        let developer = self.page(tab).developer_mode;
         if !selected {
+            let developer = self.page(tab).developer_mode;
             let rim = Level::Resting.rim_in(&self.palette).into();
             return (tile_fill(&self.palette, developer, hover), HAIRLINE, rim);
         }
-        let tone = self.palette.tone;
-        let tint = (self.icon_colour(tab))
-            .filter(|_| !developer)
-            .and_then(|colour| favorite_tint(colour, tone));
-        let ring = match developer {
-            true => gpui::transparent_black(),
-            false => hsla(0., 0., 1., TILE_RING),
+        let shown = lift(self.palette.tone, hover);
+        let fill = match self.tile_tint(tab) {
+            Some(tint) => composite(shown, tint),
+            None => shown,
         };
-        (tint.unwrap_or(plain_tile(tone)).into(), HAIRLINE, ring)
+        (fill.into(), HAIRLINE, gpui::transparent_black())
+    }
+
+    /// The shown favorite's tint: its icon's main colour at the most `favorite_tint` allows over
+    /// the window shown, or None for the plain pane.
+    fn tile_tint(&self, tab: u64) -> Option<Rgba> {
+        let colour = (self.icon_colour(tab)).filter(|_| !self.page(tab).developer_mode)?;
+        let backdrops = self.palette.over_backdrops(self.space_color());
+        let amount = favorite_tint(colour, &self.palette, backdrops)?;
+        let [r, g, b] = colour;
+        Some(Rgba { r, g, b, a: amount })
+    }
+
+    /// The shown favorite's pane under its icon, the open tab's, with its tint over it.
+    fn shown_tile_pane(&self, tab: u64, hover: f32) -> gpui::Div {
+        let look = Pane {
+            tone: self.palette.tone,
+            glow: None,
+            hovered: hover,
+        };
+        let tint = self
+            .tile_tint(tab)
+            .map(|tint| div().absolute().inset_0().rounded(px(TILE_RADIUS)).bg(tint));
+        pane(look, TILE_RADIUS, 1.).children(tint)
     }
 
     /// How `tab`'s tile rests in the Space shown, for a test.
@@ -778,7 +808,8 @@ impl Shell {
                     .rounded(px(TILE_RADIUS))
                     .border(px(ring_width))
                     .border_color(ring)
-                    .bg(fill)
+                    .when(!selected, |tile| tile.bg(fill))
+                    .children(selected.then(|| self.shown_tile_pane(tab, 0.)))
                     .child(self.tile_middle(tab, cx))
                     .when(selected && developer, |tile| {
                         tile.child(developer_outline(&self.palette, TILE_RADIUS))
@@ -807,21 +838,26 @@ pub(super) fn tile_fill(palette: &Palette, developer: bool, hover: f32) -> Hsla 
     palette.plate(rest + (under - rest) * hover)
 }
 
-/// The shown tile with no tint: black, or white in a light window.
-pub(super) fn plain_tile(tone: Tone) -> Rgba {
-    match tone {
-        Tone::Dark => rgba(TILE_UNTHEMED),
-        Tone::Light => rgba(TILE_UNTHEMED_LIGHT),
-    }
-}
-
-/// The shown favorite's tint of its icon's main `colour`, 0…1, over the plain shown tile in
-/// `tone` (#4398): soft, never the raw colour, and at least TILE_TINT_CONTRAST from it, or None
-/// where no tint keeps that and the plain tile stays.
-pub(super) fn favorite_tint([r, g, b]: [f32; 3], tone: Tone) -> Option<Rgba> {
+/// How much of its icon's main `colour`, 0…1, the shown favorite lays over its pane (#4398), on
+/// each of the window's `backdrops`, the darkest and the lightest its glass has: soft, never the
+/// raw colour, at least TILE_TINT_CONTRAST from it, and never darker than a tile not shown, so the
+/// shown one is lifted, never sunk. None where no tint keeps all that, and the plain pane stays.
+pub(super) fn favorite_tint(
+    [r, g, b]: [f32; 3],
+    palette: &Palette,
+    backdrops: [Rgba; 2],
+) -> Option<f32> {
     let colour = Rgba { r, g, b, a: 1. };
+    let (shown, idle) = (
+        lift(palette.tone, 0.),
+        tile_fill(palette, false, 0.).to_rgb(),
+    );
+    let grounds = backdrops.map(|backdrop| {
+        let floor = luminance(composite(backdrop, idle));
+        (composite(backdrop, shown), floor)
+    });
     crate::palette::tint(
-        plain_tile(tone),
+        &grounds,
         colour,
         TILE_TINT,
         TILE_TINT_LEAST,

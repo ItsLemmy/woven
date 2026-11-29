@@ -6,13 +6,13 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui::{Entity, Hsla, Image, TestAppContext, VisualTestContext};
 
-use super::{Drawn, PANES, stronger};
+use super::{Drawn, PANES, lift, stronger};
 use crate::{
-    palette::{Tone, contrast},
+    palette::{Tone, composite, contrast, luminance, over},
     shell::{
         Command, Folders, PAGE_OUTLINES, Page, SHOWN_FILL, Shell, SidebarRight,
         browser::Split,
-        favorites::{favorite_tint, plain_tile, tile_fill},
+        favorites::{favorite_tint, tile_fill},
         recorder::Recorder,
         tile_theme::{MAIN_COLOURS_FOUND, main_colour},
     },
@@ -397,87 +397,145 @@ fn the_main_colour_of_a_red_player_a_four_colour_icon_and_a_black_mark() {
     assert_eq!(main_colour(&monochrome()), None);
 }
 
-/// The favourite shown takes a soft tint of its icon's colour, at least 3:1 from it in either
-/// look; the ones not shown, and the shown one with a colourless icon, keep the plain tile.
+/// The favourite shown is the open tab's pane, tinted by its icon's colour where that keeps the
+/// icon 3:1 from it on every backdrop: a red player's in light and a yellow one's in dark. A red
+/// player in dark, which no tile at least as light as the others keeps 3:1 from, and a colourless
+/// icon keep the plain pane, with no ring; the ones not shown keep the plain tile.
 #[gpui::test]
 fn the_shown_favorite_is_tinted_by_its_icon_and_the_others_are_plain(cx: &mut TestAppContext) {
     let (shell, cx) = window(cx);
     shell.update(cx, |shell, cx| {
         shell.set_favorites(vec![(20, 1), (21, 1)], cx);
-        shell.set_favicon(20, Some(red_player()), cx);
         shell.set_favicon(21, Some(disc([40, 90, 220])), cx);
     });
-    for appearance in [Appearance::Dark, Appearance::Light] {
+    let red = [255, 0, 0];
+    let yellow = [250, 204, 21];
+    let cases = [
+        (Appearance::Light, red, true),
+        (Appearance::Dark, yellow, true),
+        (Appearance::Dark, red, false),
+    ];
+    for (appearance, colour, tinted) in cases {
         shell.update(cx, |shell, cx| {
             shell.run(Command::Appearance(appearance), "ui", cx);
+            shell.set_favicon(20, Some(disc(colour)), cx);
             shell.set_selected(20, cx);
         });
         cx.run_until_parked();
-        let (shown, other, plain, idle) = shell.read_with(cx, |shell, _| {
+        let (shown, other, plain, idle, backdrops) = shell.read_with(cx, |shell, _| {
             (
                 shell.resting_tile(20),
                 shell.resting_tile(21),
-                Hsla::from(plain_tile(shell.palette.tone)),
+                Hsla::from(lift(shell.palette.tone, 0.)),
                 tile_fill(&shell.palette, false, 0.),
+                shell.palette.over_backdrops(shell.space_color()),
             )
         });
-        let red = gpui::Rgba {
-            r: 1.,
-            g: 0.,
-            b: 0.,
-            a: 1.,
-        };
-        let tint = shown.0.to_rgb();
-        assert_ne!(
-            shown.0, plain,
-            "{appearance:?}: the shown favourite is tinted"
-        );
-        assert_ne!(
-            hex(shown.0),
-            0xff0000,
-            "{appearance:?}: never the raw colour"
-        );
-        let ratio = contrast(tint, red);
-        assert!(ratio >= 3., "{appearance:?}: {ratio:.2}:1 from its icon");
-        // Its red shows: redder than the plain tile.
-        assert!(tint.r - tint.g > 0.05, "{appearance:?}: {tint:?}");
-        assert_eq!(
-            other.0, idle,
-            "{appearance:?}: a favourite not shown is plain"
-        );
-        // A colourless icon's tile, shown, is the plain shown tile.
-        shell.update(cx, |shell, cx| {
-            shell.set_favicon(20, Some(monochrome()), cx)
-        });
-        assert_eq!(
-            shell.read_with(cx, |shell, _| shell.resting_tile(20)).0,
-            plain
-        );
-        shell.update(cx, |shell, cx| {
-            shell.set_favicon(20, Some(red_player()), cx)
-        });
+        let case = format!("{appearance:?} {colour:?}");
+        assert_eq!(shown.2.a, 0., "{case}: the shown favourite has no ring");
+        assert_eq!(other.0, idle, "{case}: a favourite not shown is plain");
+        if !tinted {
+            assert_eq!(shown.0, plain, "{case}: the plain pane");
+            continue;
+        }
+        assert_ne!(shown.0, plain, "{case}: the shown favourite is tinted");
+        let icon = gpui::rgb(u32::from_be_bytes([0, colour[0], colour[1], colour[2]]));
+        for backdrop in backdrops {
+            let tile = Hsla::from(backdrop).blend(shown.0).to_rgb();
+            assert_ne!(
+                hex(tile.into()),
+                hex(icon.into()),
+                "{case}: never the raw colour"
+            );
+            let ratio = contrast(tile, icon);
+            assert!(
+                ratio >= 3.,
+                "{case}: {ratio:.2}:1 from its icon on {backdrop:?}"
+            );
+        }
+    }
+    // A colourless icon's tile, shown, is the plain pane.
+    shell.update(cx, |shell, cx| {
+        shell.set_favicon(20, Some(monochrome()), cx)
+    });
+    let (shown, plain) = shell.read_with(cx, |shell, _| {
+        (
+            shell.resting_tile(20).0,
+            Hsla::from(lift(shell.palette.tone, 0.)),
+        )
+    });
+    assert_eq!(shown, plain);
+}
+
+/// The favourite shown is lifted, never sunk: over the darkest and the lightest backdrop the
+/// window's glass has, in either look, its tile is never darker than one not shown, whether its
+/// icon is a white mark on black (GitHub's, the case that read as an outline in dark) or a red
+/// player.
+#[gpui::test]
+fn a_shown_favorite_is_never_darker_than_the_others(cx: &mut TestAppContext) {
+    let (shell, cx) = window(cx);
+    shell.update(cx, |shell, cx| {
+        shell.set_favorites(vec![(20, 1), (21, 1)], cx);
+        shell.set_favicon(21, Some(disc([40, 90, 220])), cx);
+    });
+    for appearance in [Appearance::Dark, Appearance::Light] {
+        for (name, icon) in [("white mark", monochrome()), ("red player", red_player())] {
+            shell.update(cx, |shell, cx| {
+                shell.run(Command::Appearance(appearance), "ui", cx);
+                shell.set_favicon(20, Some(icon), cx);
+                shell.set_selected(20, cx);
+            });
+            cx.run_until_parked();
+            shell.read_with(cx, |shell, _| {
+                let (shown, other) = (shell.resting_tile(20).0, shell.resting_tile(21).0);
+                for backdrop in shell.palette.over_backdrops(shell.space_color()) {
+                    let on = |fill: Hsla| luminance(Hsla::from(backdrop).blend(fill).to_rgb());
+                    assert!(
+                        on(shown) >= on(other),
+                        "{appearance:?}, {name}: shown {:.3} under {:.3} on {backdrop:?}",
+                        on(shown),
+                        on(other)
+                    );
+                }
+            });
+        }
     }
 }
 
-/// The tint holds 3:1 against its icon for any colour, in either look, and where no tint can, the
-/// plain tile stays.
-#[test]
-fn every_tint_keeps_three_to_one_from_its_icon() {
-    for tone in [Tone::Dark, Tone::Light] {
-        let plain = gpui::Rgba::from(plain_tile(tone));
-        for hue in 0..36 {
-            for (s, l) in [(1., 0.5), (0.7, 0.4), (0.9, 0.65), (0.5, 0.3)] {
-                let colour = gpui::hsla(hue as f32 / 36., s, l, 1.).to_rgb();
-                let Some(tint) = favorite_tint([colour.r, colour.g, colour.b], tone) else {
-                    continue;
-                };
-                let ratio = contrast(tint, colour);
-                assert!(ratio >= 3., "{tone:?} {colour:?}: {ratio:.2}:1");
-                assert_ne!(tint, plain, "{tone:?} {colour:?}");
+/// The tint, for any colour in either look, holds 3:1 against its icon and leaves the tile no
+/// darker than one not shown, over the window's darkest and lightest backdrop alike.
+#[gpui::test]
+fn every_tint_keeps_three_to_one_and_the_tile_lifted(cx: &mut TestAppContext) {
+    let (shell, cx) = window(cx);
+    for appearance in [Appearance::Dark, Appearance::Light] {
+        shell.update(cx, |shell, cx| {
+            shell.run(Command::Appearance(appearance), "ui", cx)
+        });
+        cx.run_until_parked();
+        shell.read_with(cx, |shell, _| {
+            let palette = &shell.palette;
+            let backdrops = palette.over_backdrops(shell.space_color());
+            let (shown, idle) = (lift(palette.tone, 0.), tile_fill(palette, false, 0.));
+            let mut tinted = 0;
+            for hue in 0..36 {
+                for (s, l) in [(1., 0.5), (0.7, 0.4), (0.9, 0.65), (0.5, 0.3)] {
+                    let colour = gpui::hsla(hue as f32 / 36., s, l, 1.).to_rgb();
+                    let rgb = [colour.r, colour.g, colour.b];
+                    let Some(amount) = favorite_tint(rgb, palette, backdrops) else {
+                        continue;
+                    };
+                    tinted += 1;
+                    for backdrop in backdrops {
+                        let tile = over(composite(backdrop, shown), colour, amount);
+                        let ratio = contrast(tile, colour);
+                        assert!(ratio >= 3., "{appearance:?} {colour:?}: {ratio:.2}:1");
+                        let floor = luminance(composite(backdrop, idle.to_rgb()));
+                        assert!(luminance(tile) >= floor, "{appearance:?} {colour:?}");
+                    }
+                }
             }
-        }
-        // A pure red, YouTube's, is tinted in both looks.
-        assert!(favorite_tint([1., 0., 0.], tone).is_some(), "{tone:?}");
+            assert!(tinted > 0, "{appearance:?}: some colours tint");
+        });
     }
 }
 
@@ -507,3 +565,4 @@ fn the_colour_is_found_once_per_icon_when_it_arrives(cx: &mut TestAppContext) {
     }
     assert_eq!(MAIN_COLOURS_FOUND.get(), found);
 }
+
