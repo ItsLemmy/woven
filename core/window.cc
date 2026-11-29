@@ -32,6 +32,8 @@
 #include "browser_core/auto_archive.h"
 #include "browser_core/boost_colors.h"
 #include "browser_core/browser_window_stand_in.h"
+#include "browser_core/closed_rule.h"
+#include "browser_core/closed_windows.h"
 #include "browser_core/closing_way_back.h"
 #include "browser_core/dialog_keys.h"
 #include "browser_core/extensions.h"
@@ -187,6 +189,8 @@ struct ClosedTab {
   // The id it had.
   bc_id id = 0;
   bc_id space = 0;
+  // The node of that Space, which finds it after a relaunch, when |space| is 0.
+  base::Uuid space_node;
   // Its place in the Space's Today tabs.
   size_t index = 0;
   SavedTab saved;
@@ -203,8 +207,8 @@ struct ClosedTab {
   std::string profile;
 };
 
-// As many as Chrome keeps.
-constexpr size_t kMaxClosedTabs = 25;
+// As many Delete Spaces as a window can undo, as many as Chrome's recently closed keeps.
+constexpr size_t kMaxDeletedSpaces = 25;
 
 // How many Clears a window can undo.
 constexpr size_t kMaxClears = 10;
@@ -261,10 +265,25 @@ std::set<bc_id>& DeletingSpaces() {
   return *deleting;
 }
 
-// Newest last.
+// Each for as long as the archive keeps its history (ArchiveWithHistory), which ReopenClosedTab
+// reads them by.
 std::vector<ClosedTab>& ClosedTabs() {
   static base::NoDestructor<std::vector<ClosedTab>> closed;
   return *closed;
+}
+
+// A private window's, by its Space, newest last, kept only while it's open and reopened only in it
+// (#4408): never archived, nor seen by another window.
+std::map<bc_id, std::vector<ClosedTab>>& PrivateClosed() {
+  static base::NoDestructor<std::map<bc_id, std::vector<ClosedTab>>> closed;
+  return *closed;
+}
+
+// The tabs auto-archive is closing, which go in the archive but not among those ⇧⌘T brings back:
+// only what the user closed comes back (#4408). Until they close, or their page keeps them.
+std::set<bc_id>& TimerClosing() {
+  static base::NoDestructor<std::set<bc_id>> closing;
+  return *closing;
 }
 
 // A Space deleted, for UndoDeleteSpace.
@@ -293,6 +312,7 @@ std::map<bc_id, GURL>& ForgottenPages() {
 
 // Keeps |id|, a tab closing, for ReopenClosedTab, and archives it.
 void KeepClosed(bc_id id) {
+  const bool by_user = !TimerClosing().erase(id);
   Tab* tab = Tab::Get(id);
   // A sign-in's callback page, whose address carries a single-use code, leaves nothing to reopen
   // (#2527); a tab that has gone on from it closes as any does.
@@ -301,27 +321,32 @@ void KeepClosed(bc_id id) {
     return;
   }
   Space* space = Space::Holding(id);
-  // One not in a Space never showed, a pinned tab closes only when its page closes itself, and a
-  // private window's leaves nothing behind. An agent's pages aren't the user's to find again
-  // (#1408). A Little ilo window's goes in the archive, as Arc's Little Arc's do, and ⇧⌘T reopens
-  // it in another.
-  if (!tab || !space || space->IsPinned(id) || space->off_the_record() || space->agent()) {
+  // One not in a Space never showed, and a pinned tab closes only when its page closes itself. An
+  // agent's pages aren't the user's to find again (#1408). A Little ilo window's goes in the
+  // archive, as Arc's Little Arc's do, and ⇧⌘T reopens it in another.
+  if (!tab || !space || space->IsPinned(id) || space->agent()) {
     return;
   }
   SavedTab saved = tab->Save();
   if (saved.history.empty()) {
     return;
   }
+  const size_t index = std::ranges::find(space->today(), id) - space->today().begin();
+  // A private window's leaves nothing behind it, but ⇧⌘T brings it back while the window's open.
+  if (space->off_the_record()) {
+    PrivateClosed()[space->id()].push_back(
+        {.id = id, .space = space->id(), .index = index, .saved = std::move(saved)});
+    return;
+  }
   // A Blank Window's goes in the archive, so nothing closed is lost, but not in the closed tabs
   // ⇧⌘T reopens, whose Space went with its window.
   if (space->blank()) {
     Archive(id, saved.history[saved.current].virtual_url(), tab->Title(), space->node().id,
-            /*little=*/false);
+            /*little=*/false, /*reopens=*/false, space->profile());
     return;
   }
   Archive(id, saved.history[saved.current].virtual_url(), tab->Title(), space->node().id,
-          space->little());
-  const size_t index = std::ranges::find(space->today(), id) - space->today().begin();
+          space->little(), by_user, space->profile());
   const std::vector<bc_id> panes = space->Panes(id);
   const size_t split_index = std::ranges::find(panes, id) - panes.begin();
   ClosedTabs().push_back({.id = id,
@@ -335,9 +360,17 @@ void KeepClosed(bc_id id) {
                           .split_icon = space->SplitIcon(id),
                           .little = space->little(),
                           .profile = space->profile()});
-  if (ClosedTabs().size() > kMaxClosedTabs) {
-    ClosedTabs().erase(ClosedTabs().begin());
-  }
+  // As long as its row, or the Delete that took the row, which ⌘Z puts back with its history. Of
+  // the user's, only the newest 25, as Chrome's: the rest come back at their page.
+  const std::vector<bc_id> with_history = ArchiveWithHistory();
+  std::erase_if(ClosedTabs(), [&with_history](const ClosedTab& closed) {
+    if (!ArchiveHolds(closed.id)) {
+      return true;
+    }
+    auto row = std::ranges::find(Archived(), closed.id, &ArchivedTab::tab);
+    return row != Archived().end() && row->reopens &&
+           !std::ranges::contains(with_history, closed.id);
+  });
 }
 
 // The closed tab |id|, taken from those ReopenClosedTab brings back, and from the archive.
@@ -1707,6 +1740,43 @@ void Window::CloseTab(bc_id tab, bool discard) {
 // static
 void Window::ClosingKept(bc_id tab) {
   UserClosing().Stayed(tab);
+  // Its page kept it, so the user's close next is the user's.
+  TimerClosing().erase(tab);
+}
+
+// static
+const SavedTab* Window::ClosedHistory(bc_id tab, size_t* index) {
+  auto closed = std::ranges::find(ClosedTabs(), tab, &ClosedTab::id);
+  if (closed == ClosedTabs().end()) {
+    return nullptr;
+  }
+  *index = closed->index;
+  return &closed->saved;
+}
+
+// static
+void Window::LoadClosedHistory(const ArchivedTab& row, size_t index, SavedTab saved) {
+  ClosedTabs().push_back({.id = row.tab,
+                          .space_node = row.space,
+                          .index = index,
+                          .saved = std::move(saved),
+                          .little = row.little,
+                          .profile = row.profile});
+}
+
+// static
+void Window::CloseForArchive(bc_id tab) {
+  TimerClosing().insert(tab);
+  CloseTab(tab);
+}
+
+void Window::CloseUnused() {
+  if (const Space* own = Space::FromId(space_)) {
+    for (bc_id tab : own->today()) {
+      TimerClosing().insert(tab);
+    }
+  }
+  Close();
 }
 
 void Window::KeepWayBack(const Space& left) const {
@@ -1969,7 +2039,7 @@ bool Window::DeleteSpace(bc_id space) {
   const std::vector<Window*> windows = All();
   deleted.shown = windows.empty() ? 0 : windows.front()->SelectedIn(space);
   deleted.saved = SaveSpace(**it, deleted.shown, &deleted.today);
-  if (DeletedSpaces().size() > kMaxClosedTabs) {
+  if (DeletedSpaces().size() > kMaxDeletedSpaces) {
     // |deleted| is the last, which stays.
     DeletedSpaces().erase(DeletedSpaces().begin());
   }
@@ -2930,16 +3000,107 @@ bc_id Window::UndoDeleteSpace(bc_id id) {
   return space.id;
 }
 
+std::optional<closed_rule::Closed> Window::NextClosed() const {
+  // What the user closed in the profile of the Space shown, newest first: the archive's tabs, so it
+  // outlasts a relaunch, and the windows that closed while another stayed (#4408).
+  const Space* shown = Space::FromId(space_);
+  if (!shown) {
+    return std::nullopt;
+  }
+  std::vector<closed_rule::Closed> tabs;
+  for (const ArchivedTab& row : Archived()) {
+    tabs.push_back(
+        {.id = row.id, .at = row.archived, .profile = row.profile, .by_user = row.reopens});
+  }
+  // Windows only for an app that opens them, or one would stand in front of the tabs.
+  std::vector<closed_rule::Closed> windows;
+  if (Host().window_reopen) {
+    for (const ClosedWindow& window : ClosedWindows()) {
+      windows.push_back({.id = window.id,
+                         .window = true,
+                         .at = window.closed,
+                         .profile = window.profile,
+                         .by_user = true});
+    }
+  }
+  const std::vector<closed_rule::Closed> list = closed_rule::Merged(tabs, windows);
+  const std::optional<size_t> next = closed_rule::Next(list, shown->profile());
+  if (!next) {
+    return std::nullopt;
+  }
+  return list[*next];
+}
+
+bc_closed_next Window::ClosedNext() const {
+  // As ReopenClosedTab decides, so the words say what ⇧⌘T will do.
+  if (off_the_record_) {
+    auto own = PrivateClosed().find(space_);
+    return own == PrivateClosed().end() || own->second.empty() ? BC_CLOSED_NEXT_NONE
+                                                               : BC_CLOSED_NEXT_TAB;
+  }
+  const std::optional<closed_rule::Closed> next = NextClosed();
+  if (!next) {
+    return BC_CLOSED_NEXT_NONE;
+  }
+  if (next->window) {
+    return own_space_ ? BC_CLOSED_NEXT_NONE : BC_CLOSED_NEXT_WINDOW;
+  }
+  const ArchivedTab& row = *std::ranges::find(Archived(), next->id, &ArchivedTab::id);
+  const bool held = row.tab && std::ranges::contains(ClosedTabs(), row.tab, &ClosedTab::id);
+  if (row.little && held && UserSettings().little_windows) {
+    return BC_CLOSED_NEXT_TAB;
+  }
+  return own_space_ ? BC_CLOSED_NEXT_NONE : BC_CLOSED_NEXT_TAB;
+}
+
 bc_id Window::ReopenClosedTab() {
-  // A private window keeps none of its own and reopens none of the others'.
-  if (ClosedTabs().empty() || off_the_record_) {
+  // A private window brings back only its own, which it keeps while it's open.
+  if (off_the_record_) {
+    auto own = PrivateClosed().find(space_);
+    if (own == PrivateClosed().end() || own->second.empty()) {
+      return 0;
+    }
+    const ClosedTab closed = std::move(own->second.back());
+    own->second.pop_back();
+    const bc_id tab = Reopen(space_, closed.index, closed.saved);
+    if (tab) {
+      Select(tab);
+    }
+    return tab;
+  }
+  const std::optional<closed_rule::Closed> next = NextClosed();
+  if (!next) {
     return 0;
   }
-  const ClosedTab& last = ClosedTabs().back();
+  // A window comes back as a new one, which the app opens (bc_window_open_closed). Posted, as a
+  // Little ilo window's below.
+  if (next->window) {
+    if (own_space_) {
+      return 0;
+    }
+    const ClosedWindow& window = *std::ranges::find(ClosedWindows(), next->id, &ClosedWindow::id);
+    const bc_rect frame{static_cast<double>(window.bounds.x()),
+                        static_cast<double>(window.bounds.y()),
+                        static_cast<double>(window.bounds.width()),
+                        static_cast<double>(window.bounds.height())};
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](base::WeakPtr<Window> from, bc_id closed, bc_rect frame, bool maximized) {
+                         if (from && Host().window_reopen) {
+                           Host().window_reopen(Host().context, from->id(), closed, frame,
+                                                maximized);
+                         }
+                       },
+                       weak_factory_.GetWeakPtr(), window.id, frame, window.maximized));
+    return 0;
+  }
+  // A copy: reopening it changes the archive.
+  const ArchivedTab row = *std::ranges::find(Archived(), next->id, &ArchivedTab::id);
+  const bool held = row.tab && std::ranges::contains(ClosedTabs(), row.tab, &ClosedTab::id);
   // A Little ilo window's comes back in a new one, which the app opens, as Arc's ⇧⌘T reopens it in
   // Little Arc. Posted, so the app hears of it once its own call has returned. With Little ilo off
   // it comes back as a Today tab, as a regular window's does.
-  if (last.little && UserSettings().little_windows) {
+  if (row.little && held && UserSettings().little_windows) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(
                        [](base::WeakPtr<Window> window, bc_id closed, bc_id profile) {
@@ -2948,14 +3109,21 @@ bc_id Window::ReopenClosedTab() {
                                                        profile);
                          }
                        },
-                       weak_factory_.GetWeakPtr(), last.id, ProfileId(last.profile)));
+                       weak_factory_.GetWeakPtr(), row.tab, ProfileId(row.profile)));
     return 0;
   }
   // The rest are the regular windows', which a window of its own never shows.
   if (own_space_) {
     return 0;
   }
-  return ReopenClosed(last.id, /*show=*/true);
+  // With its history at its place while the core holds it, else, as after a relaunch, at its page
+  // at the top of its Space. A Little ilo window's with Little ilo off comes back so too.
+  if (held) {
+    if (const bc_id tab = ReopenClosed(row.tab, /*show=*/true)) {
+      return tab;
+    }
+  }
+  return RestoreArchived(row.id);
 }
 
 bc_id Window::ReopenClosed(bc_id id, bool show) {
@@ -2973,8 +3141,11 @@ bc_id Window::ReopenClosed(bc_id id, bool show) {
   }
   const ClosedTab closed = std::move(*taken);
   // In this Little ilo window's Space, not the one it closed in, which may still be open.
+  // After a relaunch its Space has a new id, which its node finds.
+  const Space* by_node = closed.space ? nullptr : Space::WithNode(closed.space_node);
   const bc_id tab = own_space_ ? Reopen(space_, 0, closed.saved)
-                               : Reopen(closed.space, closed.index, closed.saved);
+                               : Reopen(by_node ? by_node->id() : closed.space, closed.index,
+                                        closed.saved);
   if (!tab) {
     return 0;
   }
@@ -3357,6 +3528,23 @@ void Window::Close() {
   if (to && own_space_ && !off_the_record_ && !browser_shutdown::IsTryingToQuit()) {
     HandOver(*to, /*others_only=*/true);
   }
+  // The user's close of a regular window while another stays, which ⇧⌘T opens again (#4408). Its
+  // tabs stay in their Spaces, so what comes back is the window, its Space and its tab. The last
+  // regular window is the session's instead.
+  if (const Space* shown = hand_over ? Space::FromId(space_) : nullptr) {
+    const Space::Node* tab = shown->NodeOf(selected_);
+    views::Widget* widget = widget_.get();
+    KeepClosedWindow({.closed = base::Time::Now(),
+                      .bounds = RestoredFrame(),
+#if !BUILDFLAG(IS_MAC)
+                      .maximized = widget && widget->IsMaximized() && !widget->IsFullscreen(),
+#endif
+                      .fullscreen = widget && widget->IsFullscreen() && !FullScreenForPage(),
+                      .sidebar_width = sidebar_width_,
+                      .space = shown->node().id,
+                      .tab = tab ? tab->id : base::Uuid(),
+                      .profile = shown->profile()});
+  }
   if (hand_over) {
     for (bc_id pane : panes_) {
       HoldWhileMoving(Tab::FromId(pane));
@@ -3478,6 +3666,10 @@ void Window::Destroy() {
   // An agent's page made with no window open takes the last one's size.
   if (!own_space_ && !AgentPageSize().IsEmpty()) {
     g_last_agent_page_size = AgentPageSize();
+  }
+  // A private window's closed tabs go with it.
+  if (off_the_record_) {
+    PrivateClosed().erase(space_);
   }
   // Out of the list first, so the app can't reach the window from its callback.
   std::erase(Order(), id_);

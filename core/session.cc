@@ -35,6 +35,8 @@
 #include "browser_core/ad_block.h"
 #include "browser_core/archive.h"
 #include "browser_core/auto_archive.h"
+#include "browser_core/closed_rule.h"
+#include "browser_core/closed_windows.h"
 #include "browser_core/favorites.h"
 #include "browser_core/handed.h"
 #include "browser_core/host.h"
@@ -85,6 +87,13 @@ struct SavedWindow {
   bool maximized = false;
 };
 
+// The history of an archived tab the user closed, one of the newest 25 (ArchiveWithHistory), and
+// its place in its Space's Today tabs, which ⇧⌘T brings back after a relaunch (#4408).
+struct ArchivedHistory {
+  size_t index = 0;
+  SavedTab tab;
+};
+
 struct Saved {
   // Left to right.
   std::vector<SavedTab> favorites;
@@ -92,6 +101,10 @@ struct Saved {
   // Front to back, which is the order they were last active in.
   std::vector<SavedWindow> windows;
   std::vector<ArchivedTab> archive;
+  // One for each of |archive|, with the history it keeps, if any.
+  std::vector<std::optional<ArchivedHistory>> archive_history;
+  // Newest first.
+  std::vector<ClosedWindow> closed_windows;
   Settings settings;
   // The last id handed out, 0 for a session saved before ids were kept.
   bc_id last_id = 0;
@@ -488,6 +501,17 @@ Saved Collect() {
         });
   }
   saved.archive = Archived();
+  const std::vector<bc_id> with_history = ArchiveWithHistory();
+  for (const ArchivedTab& row : saved.archive) {
+    size_t index = 0;
+    const SavedTab* tab = std::ranges::contains(with_history, row.tab)
+                              ? Window::ClosedHistory(row.tab, &index)
+                              : nullptr;
+    saved.archive_history.push_back(
+        tab ? std::optional<ArchivedHistory>(ArchivedHistory{.index = index, .tab = *tab})
+            : std::nullopt);
+  }
+  saved.closed_windows = ClosedWindows();
   return saved;
 }
 
@@ -664,7 +688,8 @@ std::optional<std::string> ToJson(const Saved& saved) {
   }
   root.Set("windows", std::move(windows));
   base::ListValue archive;
-  for (const ArchivedTab& tab : saved.archive) {
+  for (size_t at = 0; at < saved.archive.size(); ++at) {
+    const ArchivedTab& tab = saved.archive[at];
     archive.Append(base::DictValue()
                        .Set("url", tab.url.spec())
                        .Set("title", tab.title)
@@ -673,8 +698,21 @@ std::optional<std::string> ToJson(const Saved& saved) {
     if (tab.space.is_valid()) {
       archive.back().GetDict().Set("space", tab.space.AsLowercaseString());
     }
+    closed_rule::Save({.profile = tab.profile, .by_user = tab.reopens}, archive.back().GetDict());
+    // Written as a Space's Today tab is.
+    if (at < saved.archive_history.size() && saved.archive_history[at]) {
+      const std::optional<ArchivedHistory>& history = saved.archive_history[at];
+      base::ListValue written = to_list({history->tab});
+      archive.back().GetDict().Set("saved", std::move(written.front()));
+      archive.back().GetDict().Set("index", static_cast<int>(history->index));
+    }
   }
   root.Set("archive", std::move(archive));
+  base::ListValue closed_windows;
+  for (const ClosedWindow& window : saved.closed_windows) {
+    closed_windows.Append(closed_rule::SaveWindow(window));
+  }
+  root.Set("closed_windows", std::move(closed_windows));
   // A string, as JSON's numbers can't hold every id.
   root.Set("last_id", base::NumberToString(saved.last_id));
   root.Set("settings", base::DictValue()
@@ -969,12 +1007,32 @@ std::optional<Saved> Read(const base::FilePath& path) {
       std::optional<double> archived = tab ? tab->FindDouble("archived") : std::nullopt;
       if (url && title && archived && GURL(*url).is_valid()) {
         const std::string* space = tab->FindString("space");
+        closed_rule::Closed closed;
+        closed_rule::Load(*tab, closed);
         saved.archive.push_back(
             {.url = GURL(*url),
              .title = *title,
              .archived = base::Time::FromMillisecondsSinceUnixEpoch(*archived),
              .little = tab->FindBool("little").value_or(false),
-             .space = space ? base::Uuid::ParseLowercase(*space) : base::Uuid()});
+             .space = space ? base::Uuid::ParseLowercase(*space) : base::Uuid(),
+             .reopens = closed.by_user,
+             .profile = std::move(closed.profile)});
+        const base::Value* written = tab->Find("saved");
+        std::optional<SavedTab> kept = written ? ReadTab(*written) : std::nullopt;
+        const int index = std::max(0, tab->FindInt("index").value_or(0));
+        saved.archive_history.push_back(
+            kept ? std::optional<ArchivedHistory>(ArchivedHistory{
+                       .index = static_cast<size_t>(index), .tab = std::move(*kept)})
+                 : std::nullopt);
+      }
+    }
+  }
+  if (const base::ListValue* closed_windows = root->FindList("closed_windows")) {
+    for (const base::Value& value : *closed_windows) {
+      const base::DictValue* dict = value.GetIfDict();
+      std::optional<ClosedWindow> window = dict ? closed_rule::LoadWindow(*dict) : std::nullopt;
+      if (window) {
+        saved.closed_windows.push_back(std::move(*window));
       }
     }
   }
@@ -1383,7 +1441,23 @@ class Saver : public base::ImportantFileWriter::BackgroundDataSerializer {
       StartIdsAfter(saved->last_id);
     }
     if (saved) {
+      // The tabs that kept their history get ids again, as tabs closed since the start have, and
+      // their history waits for ⇧⌘T as before the quit.
+      std::vector<std::pair<bc_id, ArchivedHistory>> histories;
+      for (size_t at = 0; at < saved->archive_history.size(); ++at) {
+        if (std::optional<ArchivedHistory>& history = saved->archive_history[at]) {
+          saved->archive[at].tab = NewId();
+          histories.emplace_back(saved->archive[at].tab, std::move(*history));
+        }
+      }
       LoadArchive(std::exchange(saved->archive, {}));
+      for (auto& [tab, history] : histories) {
+        auto row = std::ranges::find(Archived(), tab, &ArchivedTab::tab);
+        if (row != Archived().end()) {
+          Window::LoadClosedHistory(*row, history.index, std::move(history.tab));
+        }
+      }
+      LoadClosedWindows(std::exchange(saved->closed_windows, {}));
       UserSettings() = saved->settings;
       LoadedWindows() = std::exchange(saved->windows, {});
       // Without the last session's windows, the launch opens one, where the front one was, and
@@ -1642,7 +1716,8 @@ Space* RestoreSpace(Window& window,
       if (!saved_space.agent && saved_tab.current >= 0 &&
           static_cast<size_t>(saved_tab.current) < saved_tab.history.size()) {
         const sessions::SerializedNavigationEntry& entry = saved_tab.history[saved_tab.current];
-        Archive(/*tab=*/0, entry.virtual_url(), base::UTF16ToUTF8(entry.title()), space->node().id);
+        Archive(/*tab=*/0, entry.virtual_url(), base::UTF16ToUTF8(entry.title()), space->node().id,
+                /*little=*/false, /*reopens=*/false, space->profile());
       }
       continue;
     }
