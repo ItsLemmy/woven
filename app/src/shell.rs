@@ -1185,6 +1185,9 @@ struct Drag {
     /// left if the pointer is on the row's left half.
     resting: Option<(u64, Task<()>)>,
     onto: Option<(u64, bool)>,
+    /// The thread whose card it's over, by the card's number, which takes it back: only a tab
+    /// the user kept from that thread (Keep as My Tab), whose way back this is.
+    onto_card: Option<u64>,
     /// Let go, until the browser reports the lists it made.
     dropped: bool,
     /// Over the page, where it can join the page shown in a split view.

@@ -26,6 +26,7 @@ mod held;
 pub use held::HeldPage;
 mod helpers;
 pub mod install;
+pub mod keep;
 pub mod kept;
 mod lines;
 pub mod model;
@@ -359,6 +360,9 @@ pub trait Browser {
     fn task_spaces(&self) -> Vec<u64>;
     /// Moves `tab` out of a task's Space to the top of the user's Space `space`'s Today tabs.
     fn move_tab(&self, tab: u64, space: u64, cx: &mut App);
+    /// Gives the user's `tab` to the agent whose Space is `space`, which may act in it from then
+    /// on (bc_tab_give_to_agent). Returns whether it moved.
+    fn give_tab(&self, tab: u64, space: u64, cx: &mut App) -> bool;
     /// The user's Space a session's card shows in and its pages open into: the one the front
     /// window shows, if it's in the profile of `like`, an agent's Space, else the first of the
     /// user's in that profile; never a private window's.
@@ -3073,6 +3077,7 @@ impl Agents {
                 let split = self.browser.split(tab, cx);
                 _ = reply.send(ToolResult::text(tools::split_list(tab, &split)));
             }
+            keep::GIVE_TO_USER => self.refuse_give(&agent, connection, &arguments, &reply),
             "ask_for_tab" => {
                 let Some(tab) = self.tab_for(&agent, connection, &arguments, &reply, cx) else {
                     return;
@@ -6895,12 +6900,16 @@ enum Gone {
     Download,
     /// It closed as the agent removed this tab, it or one of its split, from its pinned tabs.
     Removed(u64),
+    /// The user kept it as their own tab, with Keep as My Tab (keep.rs).
+    Kept,
 }
 
 impl Gone {
     /// What a call on `tab` answers, in place of NOT_ITS_SPACE.
     fn why(self, tab: u64) -> String {
         let went = match self {
+            // Whole: the page may still be open in the user's tab, so it's opened anew, not again.
+            Gone::Kept => return keep::KEPT_THEIRS.into(),
             Gone::Closed => format!("Tab {tab} was closed, by the user or by its own page."),
             Gone::Moved => {
                 format!("The user moved tab {tab} to one of their own Spaces: it's theirs now.")

@@ -60,6 +60,7 @@ pub(super) fn card() -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
+        kept: Vec::new(),
     }
 }
 
@@ -618,6 +619,71 @@ fn two_pages_stand_in_the_rail_beside_the_conversation(cx: &mut TestAppContext) 
     );
     shell.update(cx, |shell, cx| shell.task_step_back(cx));
     assert_eq!(shell.read_with(cx, |shell, _| shell.task_shown()), None);
+}
+
+/// A tile's menu, from its ⋯ and from a right click on the tile, has Keep as My Tab (KT1), which
+/// asks the core to keep that page as the user's. The ⋯'s press opens the menu and doesn't show
+/// the page, as the tile's own click would.
+#[gpui::test]
+fn a_tiles_menu_keeps_its_page_as_the_users(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    let mut talk = conversation(1);
+    talk.tabs = vec![
+        (30, "tickets.example".into()),
+        (31, "seatmap.example".into()),
+    ];
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    use crate::tokens::shell::SPACE_MORE;
+    use crate::tokens::shell::task::{RAIL_HEAD, RAIL_HEAD_X};
+    let keep = super::KEEP_AS_MY_TAB;
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    // Each tile's picture, under its head.
+    let pictures = view.read_with(cx, |view, _| view.drawn.borrow().clone());
+    // The ⋯ ends the tile's head, at its inset from the tile's right edge.
+    let picture = pictures[0].1;
+    let more = point(
+        picture.right() - px(RAIL_HEAD_X + SPACE_MORE / 2.),
+        picture.top() - px(RAIL_HEAD / 2.),
+    );
+    host.take();
+    cx.simulate_click(more, Modifiers::none());
+    let items = host.menus.borrow().last().cloned().expect("a menu");
+    assert_eq!(items, [(keep.into(), true)]);
+    cx.update(|_, cx| host.choose(keep, cx));
+    let lines = host.take();
+    assert!(
+        lines.contains(&"task task-1 KeepAsMyTab(30)".to_string()),
+        "{lines:?}"
+    );
+    assert!(!lines.contains(&"select 30".to_string()), "{lines:?}");
+
+    let tile = pictures[1].1.center();
+    cx.simulate_mouse_down(tile, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(tile, gpui::MouseButton::Right, Modifiers::none());
+    cx.update(|_, cx| host.choose(keep, cx));
+    let lines = host.take();
+    assert!(
+        lines.contains(&"task task-1 KeepAsMyTab(31)".to_string()),
+        "{lines:?}"
+    );
+}
+
+/// The thread's line of the keep reads as one quiet sentence after the mark, by the page's title
+/// (KT2).
+#[gpui::test]
+fn a_kept_tabs_line_says_the_user_kept_it(_: &mut TestAppContext) {
+    let head = super::ilo_head(
+        &IloKind::KeptTab {
+            title: "Seats".into(),
+        },
+        "Claude",
+    );
+    assert_eq!(
+        head.said,
+        format!("{PRODUCT} · You kept \u{201c}Seats\u{201d} as your tab")
+    );
 }
 
 /// One view at every width: wide, the tiles stand one under another at the area's right edge, past
@@ -2249,6 +2315,9 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             limit: HelpersLimit::Kind,
         },
         IloKind::NotOurTools,
+        IloKind::KeptTab {
+            title: "Seats".into(),
+        },
         IloKind::Switched {
             model: "Opus 5.5".into(),
         },
@@ -2284,6 +2353,7 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             | IloKind::NoSpace
             | IloKind::Helpers { .. }
             | IloKind::NotOurTools
+            | IloKind::KeptTab { .. }
             | IloKind::Kept { .. } => {}
         }
         let (own, _) = head(kind, "Claude");

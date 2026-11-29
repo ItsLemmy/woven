@@ -41,6 +41,7 @@ fn launch(cli: Cli) -> runner::Launch {
         tools: vec!["list_tabs".into(), "finish".into()],
         wall: None,
         reads: Vec::new(),
+        pictures: Vec::new(),
     }
 }
 

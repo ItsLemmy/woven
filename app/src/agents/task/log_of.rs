@@ -296,6 +296,7 @@ fn logged(kind: &IloKind) -> bool {
         | IloKind::KeepsNothing { .. }
         | IloKind::NoProfile { .. }
         | IloKind::NoSpace { .. }
+        | IloKind::KeptTab { .. }
         | IloKind::Kept { .. } => true,
     }
 }

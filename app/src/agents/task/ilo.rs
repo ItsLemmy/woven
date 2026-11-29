@@ -97,6 +97,8 @@ pub enum IloKind {
     StartedWithout { folder: SharedString, why: NotGiven },
     /// ilo later ended what the assistant had left running.
     EndedLeft,
+    /// The user kept the page titled `title` as their own tab, with Keep as My Tab (KT2).
+    KeptTab { title: SharedString },
     /// The user revoked the task's folder; it goes on without it (J2).
     Revoked { folder: SharedString },
     /// The user added a folder or files to the going task (G2).
@@ -247,6 +249,8 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => Vec::new(),
         IloKind::Resumed { .. } | IloKind::KeptHere | IloKind::Kept { .. } => Vec::new(),
+        // What the user did: nothing to press.
+        IloKind::KeptTab { .. } => Vec::new(),
         IloKind::Gone
         | IloKind::NotKept
         | IloKind::KeepsNothing
@@ -287,6 +291,8 @@ pub fn tab(kind: &IloKind) -> Option<u64> {
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => None,
         IloKind::Resumed { .. } | IloKind::KeptHere | IloKind::Kept { .. } => None,
+        // Its tab is the user's now, which Show Page wouldn't show as the thread's.
+        IloKind::KeptTab { .. } => None,
         IloKind::Gone
         | IloKind::NotKept
         | IloKind::KeepsNothing

@@ -25,7 +25,8 @@ use self::markdown::{Block, Inline};
 use self::motion::{Answered, Follow, Key, Landing, Motion, Run, eased, linear};
 use super::knot::{self, Knot};
 use super::{
-    NAV_RADIUS, SECONDARY, Shell, TITLE,
+    CLOSE_HOVERED, NAV_RADIUS, SECONDARY, SPACE_MORE, Shell, TITLE, URL_BUTTON_GLYPH,
+    access::Accessible as _,
     agent_bar::stop_keys,
     browser::{Browser, Page},
     menus::{MenuAction, MenuEntry},
@@ -206,6 +207,11 @@ const SENT_GUARD: Duration = Duration::from_millis(500);
 /// The key context of the conversation, whose Return sends the reply ahead of the browser's
 /// keys. Esc, ⌘W and ⌘. are the task area's, wherever the keyboard is.
 const KEY_CONTEXT: &str = "Conversation";
+/// The group a tile's ⋯ shows on hover of.
+const TILE_GROUP: &str = "conversation-page";
+/// A tile's ⋯ menu's one item (KT1), and its button's name, as the app's other ⋯ are named.
+pub(super) use crate::agents::keep::KEEP_AS_MY_TAB;
+const MORE: &str = "More";
 
 pub fn bind_keys(cx: &mut gpui::App) {
     ilo_keys::bind(cx);
@@ -2161,7 +2167,8 @@ impl TalkView {
                         .text_color(palette.text(TITLE))
                         .child(title),
                 )
-                .children(word);
+                .children(word)
+                .child(self.tile_more(tab, look, cx));
             let (fill, line) = match palette.tone {
                 Tone::Dark => (TILE_FILL, if acting { TILE_LINE_ON } else { TILE_LINE }),
                 Tone::Light => (
@@ -2196,7 +2203,15 @@ impl TalkView {
                         .border(px(HAIRLINE))
                         .border_color(rgba(line)),
                 )
+                .group(TILE_GROUP)
                 .on_click(cx.listener(move |view, _, _, cx| view.watch(tab, cx)))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        view.tile_menu(tab, event.position, cx)
+                    }),
+                )
         });
         let rail = div()
             .id("conversation-pages")
@@ -2208,6 +2223,50 @@ impl TalkView {
             true => rail.w_full().overflow_x_scroll(),
             false => rail.size_full().flex_col().overflow_y_scroll(),
         }
+    }
+
+    /// A tile's ⋯, the Space's own, which shows while the pointer is on the tile and opens its menu.
+    fn tile_more(
+        &self,
+        tab: u64,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let palette = look.palette;
+        div()
+            .id(("conversation-page-more", tab))
+            .flex_none()
+            .size(px(SPACE_MORE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(NAV_RADIUS))
+            .opacity(0.)
+            .group_hover(TILE_GROUP, |style| style.opacity(1.))
+            .hover(|style| style.bg(palette.plate(CLOSE_HOVERED)))
+            .when(look.a11y, |more| more.button_named(MORE).opens_menu())
+            .child(
+                svg()
+                    .path("icons/ellipsis.svg")
+                    .size(px(URL_BUTTON_GLYPH))
+                    .text_color(palette.text(SECONDARY)),
+            )
+            .on_click(cx.listener(move |view, _, window, cx| {
+                cx.stop_propagation();
+                view.tile_menu(tab, window.mouse_position(), cx)
+            }))
+    }
+
+    /// A tile's menu, its ⋯'s and its right click's: Keep as My Tab, which only the user's press
+    /// does, takes the page out of the thread into their own tabs.
+    fn tile_menu(&mut self, tab: u64, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let agent = self.agent.clone();
+        let keep: MenuAction =
+            Box::new(move |shell, cx| shell.browser.task(agent, TaskAction::KeepAsMyTab(tab), cx));
+        let items = vec![(MenuEntry::new(KEEP_AS_MY_TAB, true), keep)];
+        (self.shell)
+            .update(cx, |shell, cx| shell.show_menu(items, at, None, cx))
+            .ok();
     }
 
     /// What the agent said, as its Markdown marks it: its paragraphs and lists, with bold, italic,
