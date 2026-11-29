@@ -14,6 +14,7 @@
 #include "browser_core/agent_page.h"
 #include "browser_core/agent_permissions.h"
 #include "browser_core/agent_session.h"
+#include "browser_core/held_files_rule.h"
 #include "browser_core/host.h"
 #include "browser_core/platform/file_dialog.h"
 #include "browser_core/space.h"
@@ -309,6 +310,24 @@ bool AgentFileField::PageMayOpen(content::WebContents* contents, int kind) {
   // The entry every refusal of the user's own has in an agent's Space, one for the document.
   NoteRefused(agent_permission_rule::Kind::kFilePicker, contents);
   return false;
+}
+
+// static
+void AgentFileField::PageChose(content::WebContents* contents, bool any) {
+  const bc_id tab = contents ? Tab::IdOf(contents) : 0;
+  if (!TellsHeldFilesChosen(tab && IsHeld(tab), any)) {
+    return;
+  }
+  LOG(ERROR) << "browser: page files chosen in held " << tab;
+  // Posted, as the page's chooser is still ending.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](bc_id tab) {
+                       if (Host().held_files_chosen) {
+                         Host().held_files_chosen(Host().context, tab);
+                       }
+                     },
+                     tab));
 }
 
 // static
