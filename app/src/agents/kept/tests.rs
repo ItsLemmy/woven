@@ -585,11 +585,13 @@ fn the_file_keeps_each_threads_projects_folders_and_no_other() {
     let other = Id::new();
     let shaped = format!("-p-Kept-tasks-{}", other.as_str());
     let path = |path: PathBuf| path.to_str().unwrap().to_string();
+    let sep = std::path::MAIN_SEPARATOR;
     let changed = json!([{ "id": other.as_str(), "cli": "claude", "projects": [
         path(projects.join("-Users-someone-Code-app")),
         path(claude.join("elsewhere").join(&shaped)),
         path(Path::new("relative/projects").join(&shaped)),
-        path(projects.join("..").join("projects").join(&shaped)),
+        // As text: a join resolves `..` in a Windows `\\?\` path.
+        format!("{}{sep}..{sep}projects{sep}{shaped}", path(projects.clone())),
         path(projects.join(&shaped)),
     ]}]);
     std::fs::write(root.join(INDEX), changed.to_string()).unwrap();
