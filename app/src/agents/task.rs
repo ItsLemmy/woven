@@ -3102,6 +3102,9 @@ impl Agents {
             reads: task.reads(),
             pictures,
         };
+        // A kept run's own folder under its assistant's `projects`, which its box lets it write,
+        // recorded with the thread once the run starts.
+        let project = (launch.wall.as_ref()).and_then(|wall| wall.project().map(PathBuf::from));
         let events = self.task_events(cx);
         match Process::start_kept(&launch, &keep, agent, first, events) {
             Ok(process) => {
@@ -3116,6 +3119,9 @@ impl Agents {
                     task.transcript = None;
                 }
                 self.kept_started(agent, cli.into(), &keep);
+                if let Some(project) = project {
+                    self.kept_made(agent, &project);
+                }
                 true
             }
             Err(error) => {

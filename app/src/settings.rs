@@ -4626,6 +4626,8 @@ impl Settings {
         let remove = removes.then(|| {
             let agents = agents.clone();
             self.button("remove-kept-tasks", REMOVE_ALL)
+                .relative()
+                .child(self.drawn("remove kept threads".into()))
                 .on_click(move |_, _, cx| ask_remove_kept(agents.clone(), kept, None, cx))
                 .into_any_element()
         });

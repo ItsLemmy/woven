@@ -6,6 +6,8 @@
 mod cards;
 #[cfg(unix)]
 pub(crate) mod past;
+#[cfg(unix)]
+mod projects;
 
 use super::*;
 use crate::agents::kept::{self, Id};

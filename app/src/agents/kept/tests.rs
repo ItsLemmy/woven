@@ -558,3 +558,69 @@ fn many_removals_each_ask_the_assistant() {
         assert!(PathBuf::from(format!("{}.purged", folder(&root, id).display())).exists());
     }
 }
+
+/// The folders a thread recorded under `projects` are in the file of ids, each row's, so a launch
+/// after removes them: and a file someone changed names no folder that isn't shaped as a kept
+/// run's own, under a folder named `projects`, by its whole path.
+#[test]
+fn the_file_keeps_each_threads_projects_folders_and_no_other() {
+    let dir = profile("projects-file");
+    let root = dir.join(FOLDER);
+    let claude = dir.join(".claude");
+    let projects = claude.join("projects");
+    let own = |id: &Id| projects.join(format!("-p-Kept-tasks-{}", id.as_str()));
+    let mut kept = Kept::default();
+    let id = Id::new();
+    kept.hold("task-1", Cli::Claude, id.clone(), "Default", STARTED);
+    kept.made("task-1", &own(&id));
+    kept.made("task-1", &own(&id));
+    // Never one of another shape, which no box names.
+    kept.made("task-1", &projects.join("-Users-someone-Code-app"));
+    assert_eq!(kept.projects_of(&id), [own(&id)]);
+    kept.write(&root);
+
+    let mut after = Kept::default();
+    assert!(after.read(&root));
+    assert_eq!(after.projects_of(&id), [own(&id)]);
+
+    let other = Id::new();
+    let shaped = format!("-p-Kept-tasks-{}", other.as_str());
+    let path = |path: PathBuf| path.to_str().unwrap().to_string();
+    let sep = std::path::MAIN_SEPARATOR;
+    let changed = json!([{ "id": other.as_str(), "cli": "claude", "projects": [
+        path(projects.join("-Users-someone-Code-app")),
+        path(claude.join("elsewhere").join(&shaped)),
+        path(Path::new("relative/projects").join(&shaped)),
+        // As text: a join resolves `..` in a Windows `\\?\` path.
+        format!("{}{sep}..{sep}projects{sep}{shaped}", path(projects.clone())),
+        path(projects.join(&shaped)),
+    ]}]);
+    std::fs::write(root.join(INDEX), changed.to_string()).unwrap();
+    let mut after = Kept::default();
+    assert!(after.read(&root));
+    assert_eq!(after.projects_of(&other), [projects.join(&shaped)]);
+}
+
+/// Removing what a boxed thread kept removes the folders it recorded and its own, without asking
+/// the assistant, and leaves the rest of `projects` as it was.
+#[cfg(unix)]
+#[test]
+fn removing_a_boxed_threads_folders_asks_the_assistant_nothing() {
+    let dir = profile("projects-remove");
+    let root = dir.join(FOLDER);
+    let projects = dir.join("home/projects");
+    let id = Id::new();
+    let own = projects.join(project_name(&folder(&root, &id)).unwrap());
+    let theirs = projects.join("-Users-someone-Code-app");
+    for each in [&own, &theirs] {
+        std::fs::create_dir_all(each.join("memory")).unwrap();
+        std::fs::write(each.join("conversation.jsonl"), "{}\n").unwrap();
+    }
+    std::fs::create_dir_all(folder(&root, &id)).unwrap();
+    assert!(remove_projects(std::slice::from_ref(&own), &root, &id));
+    assert!(own.symlink_metadata().is_err());
+    assert!(!folder(&root, &id).exists());
+    assert!(theirs.join("conversation.jsonl").exists());
+    // Gone already is as good as removed.
+    assert!(remove_projects(&[own], &root, &id));
+}

@@ -144,6 +144,7 @@ impl Wall {
             tmp: None,
             place: None,
             listener: None,
+            project: None,
         })
     }
 
