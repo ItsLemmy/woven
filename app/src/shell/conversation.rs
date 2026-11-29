@@ -4068,10 +4068,12 @@ impl TalkView {
         let held = !buttons.is_empty();
         let body = words::body(&line.kind, name.as_deref().unwrap_or("")).map(|body| match held {
             true => div()
+                .relative()
                 .text_size(px(HELD_REASON))
                 .line_height(px(HELD_REASON_LINE))
                 .text_color(palette.gray(TRACE_INK))
-                .child(body),
+                .child(body)
+                .child(words_told(line.key)),
             false => div()
                 .pl(under)
                 .mt(px(TEXT_TOP))
@@ -4414,6 +4416,31 @@ fn open_told(tab: u64, at: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl Fn(Bounds<P
             );
         }
     }
+}
+
+/// Where a held line's words were drawn, logged as they move, for check.sh to click them (#4523).
+fn words_told(line: usize) -> impl IntoElement {
+    thread_local! {
+        static TOLD: RefCell<HashMap<usize, Bounds<Pixels>>> = RefCell::default();
+    }
+    canvas(
+        move |bounds, _, _| {
+            if TOLD.with_borrow_mut(|told| told.insert(line, bounds)) != Some(bounds) {
+                log!(
+                    "browser: ilo line {line} words at {:.0} {:.0} {:.0} {:.0}",
+                    f32::from(bounds.origin.x),
+                    f32::from(bounds.origin.y),
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height)
+                );
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// Where Stop was drawn, kept in `logged` and logged as it moves, for check.sh to click it.

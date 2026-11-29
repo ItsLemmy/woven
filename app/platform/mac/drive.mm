@@ -113,6 +113,9 @@
 //                                         <w>x<h>" or "none", and whether it's full screen, as
 //                                         "browser: layout full screen <0|1>"
 //   state                                 nothing, for the done line's report
+//   needsyou <agent>                      does what a click on task <agent>'s needs-you
+//                                         notification does once it has brought the app
+//                                         forward: its card's click, with no click on a window
 //   reopen                                sends the app the reopen Apple Event, as a click on
 //                                         the Dock's icon or a second launch does, through
 //                                         AppKit's handler to the app's delegate
@@ -852,6 +855,8 @@ bool Key(NSWindow* window,
 // is a private CoreGraphics call. Fine for a test driver, never for the browser.
 constexpr CGEventField kWindowNumberField = (CGEventField)51;
 extern "C" void CGEventSetWindowLocation(CGEventRef event, CGPoint location);
+// needs_you_host.rs: what a needs-you notification's click does for a task.
+extern "C" void browser_drive_needs_you_clicked(const char* agent);
 
 }  // namespace
 
@@ -2194,6 +2199,15 @@ bool Run(const std::string& line, void (^done)(void)) {
     return true;
   }
   if (action == "state") {
+    done();
+    return true;
+  }
+  if (action == "needsyou") {
+    std::string agent;
+    if (!(words >> agent)) {
+      return false;
+    }
+    browser_drive_needs_you_clicked(agent.c_str());
     done();
     return true;
   }

@@ -1152,13 +1152,76 @@ PLATE
   await_log '^browser: ilo line [0-9]* Give Full access at ' \
     "the refused change's line drew no Give Full access"
   ../tools/window-screenshot.sh "$pid" "$out/agent-stopped.png" || fail "no window to capture"
-  # ⌘T over the thread opens the command bar as over a web tab, the keyboard where stepping back
-  # left it in the thread (#4523), and Escape closes the bar with the thread still shown.
+  # ⌘T over the thread opens the command bar as over a web tab, and Escape closes the bar with the
+  # thread still shown (#4523), wherever the keyboard is in it: where stepping back from its page
+  # left it, after a click on its page's tile and on ilo's line's words, and on the Mac after a
+  # notification's route showed it while the user's page had the keyboard and after another app
+  # was in front. ⌘ goes down on its own first, as a keyboard sends it.
+  thread_t() {
+    # As a keyboard sends it, ⌘ down on its own first and up after T; the bar may show before
+    # ⌘'s release is done, so it's looked for from T on.
+    send flags cmd
+    local t=$((step + 1))
+    send key t cmd
+    send flags
+    expect '^browser: command bar shown$' "⌘T over the thread $1 didn't open the command bar" "$t"
+    send key escape
+    expect '^browser: command bar hidden$' "Escape didn't close the command bar opened over the thread $1"
+  }
   thread_bar=$step
-  send key t cmd
-  expect '^browser: command bar shown$' "⌘T over the thread didn't open the command bar"
+  thread_t "where stepping back left the keyboard"
+  read -r tx ty tw th <<PIC
+$(grep "^browser: task picture $agent_tab at " "$log" | tail -1 | cut -d' ' -f6-)
+PIC
+  watched=$(grep -c "^browser: task page $agent_tab watched\$" "$log" || true)
+  send click $((tx + tw / 2)) $((ty + th / 2))
+  await_more "^browser: task page $agent_tab watched\$" "$watched" ||
+    fail "a click on the page's tile didn't watch it"
+  thread_t "with its page watched from the tile"
+  # Watched, ⌘T's bar put the page back in its tile, the conversation shown again.
+  read -r wx wy ww wh <<WORDS
+$(grep '^browser: ilo line [0-9]* words at ' "$log" | tail -1 | sed 's/.* words at //')
+WORDS
+  [ -n "$wx" ] || fail "ilo's line didn't say where its words are"
+  send click $((wx + 6)) $((wy + wh / 2))
+  thread_t "after a click on ilo's line's words"
+  if [ "$(uname)" = Darwin ]; then
+    # Put away by its card's click, the user's page clicked, then shown as a needs-you
+    # notification's click shows it, with no click on the window.
+    closes=$(grep -c '^browser: task area [0-9]* closed$' "$log" || true)
+    send click $((px + pw / 2)) $((py + ph / 2))
+    await_more '^browser: task area [0-9]* closed$' "$closes" || fail "the card's click didn't put the thread away"
+    send click $page_point
+    in_browser RenderWidgetHostViewCocoa "the user's page clicked"
+    shows=$(grep -c "^browser: task $session shown\$" "$log" || true)
+    send needsyou $session
+    await_more "^browser: task $session shown\$" "$shows" || fail "a notification's route didn't show the thread"
+    thread_bar=$step
+    thread_t "a notification showed with the page's keyboard"
+    # Finder in front, then the app again through Launch Services, as the Dock's click brings it.
+    thread_active() {
+      for _ in $(seq 50); do
+        send state
+        [ "$active" = "$1" ] && return 0
+        sleep 0.1
+      done
+      return 1
+    }
+    open -a Finder
+    thread_active 0 || fail "Finder didn't come in front of the app"
+    open "$app"
+    thread_active 1 || fail "the app didn't come back from Finder"
+    thread_t "after another app was in front"
+  fi
+  # What's typed right after ⌘T over the thread, with no wait, lands in the bar.
+  ahead=$((step + 1))
+  post flags cmd
+  post key t cmd
+  post flags
+  send type qzx
+  expect '^browser: command bar suggestions "qzx" in ' "letters typed right after ⌘T over the thread didn't reach the bar" "$ahead"
   send key escape
-  expect '^browser: command bar hidden$' "Escape didn't close the command bar opened over the thread"
+  expect '^browser: command bar hidden$' "Escape didn't close the bar typed into over the thread"
   ! sed -n "/^browser: drive $thread_bar: /,\$p" "$log" | grep -q '^browser: task area [0-9]* closed$' ||
     fail "⌘T over the thread, or Escape from its bar, closed the thread"
   # Focus Agent Question's key (#3955), ⌥⇧⌘A on the Mac and Alt+Shift+A elsewhere, gives the line's
