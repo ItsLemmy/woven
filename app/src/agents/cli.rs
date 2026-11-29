@@ -34,7 +34,7 @@ pub const LINK: &str = env!("COMMAND_NAME");
 pub const FILE: &str = concat!(env!("COMMAND_NAME"), "-command");
 
 /// The command's name from before it took the product's: its link's, and its agent file's with
-/// "-command", which Add Again takes away when they're still the command's. The rework's copy
+/// "-command", which Install Again takes away when they're still the command's. The rework's copy
 /// never had another.
 pub const OLD_LINK: &str = if cfg!(feature = "rework") {
     LINK
@@ -76,7 +76,7 @@ pub enum State {
     /// Added, in a folder the user's shell doesn't look in: the line to paste, Copy Line and
     /// Remove.
     Unsearched,
-    /// Added under the name from before the command took the product's: Add Again.
+    /// Added under the name from before the command took the product's: Install Again.
     Stale,
 }
 
@@ -87,6 +87,16 @@ pub struct Detail {
     pub line: String,
     pub mono: Option<std::ops::Range<usize>>,
     pub export: Option<String>,
+}
+
+/// The row's button in `state`. One added under the old name is installed again, in the words the
+/// move's Other apps gives the command too (IN6), as an app's row keeps Connect Again.
+pub fn button(state: State) -> &'static str {
+    match state {
+        State::Off => "Add",
+        State::Stale => "Install Again",
+        State::On | State::Unsearched => "Remove",
+    }
 }
 
 /// What the row says in `state`. In a Flatpak, `flatpak` is the line that puts `ilo` in the bin
@@ -239,7 +249,7 @@ pub struct Install {
     pub file: PathBuf,
     pub linked: bool,
     pub store: bool,
-    /// The command's name before it took the product's (OLD_LINK), for Add Again.
+    /// The command's name before it took the product's (OLD_LINK), for Install Again.
     pub old: String,
 }
 
@@ -300,13 +310,13 @@ impl Install {
     }
 
     /// The agent file Add wrote, or the one from before the command took the product's name, whose
-    /// folders and PATH entry Add Again carries over for Remove to take back.
+    /// folders and PATH entry Install Again carries over for Remove to take back.
     fn written(&self) -> Option<Agent> {
         Agent::read(&self.file)
             .or_else(|| (self.renamed()).then(|| Agent::read(&self.old_file()))?)
     }
 
-    /// Takes away what Add made before the command took the product's name, once Add Again has
+    /// Takes away what Add made before the command took the product's name, once Install Again has
     /// written the new: the old link, only while it's still the command's, and the old agent file.
     fn take_old(&self) {
         if !self.renamed() {
@@ -1122,7 +1132,16 @@ mod tests {
         );
     }
 
-    /// Add Again, after the command took the product's name: the old link goes while it's still
+    /// A command added under its old name is installed again from its row (IN6), the move's
+    /// Other apps' word for it, while an app's row keeps Connect Again.
+    #[test]
+    fn a_command_from_before_the_products_name_is_installed_again() {
+        assert_eq!(button(State::Stale), "Install Again");
+        assert_eq!(button(State::Off), "Add");
+        assert_eq!(button(State::On), "Remove");
+    }
+
+    /// Install Again, after the command took the product's name: the old link goes while it's still
     /// the command's, the old agent file goes, and the folders the first Add made pass to the new
     /// one for Remove to take back. An old name that's another program's stays.
     #[test]

@@ -1213,6 +1213,16 @@ pub fn failed_account(did: &Did, reason: &str) -> String {
     }
 }
 
+/// A log entry's title, as the trace says its step: done, refused, or failed as TS2 says it,
+/// with why in a step's few words (#3823).
+pub fn entry_title(did: &Did, refused: bool, failed: Option<&str>) -> String {
+    match (refused, failed) {
+        (false, Some(reason)) => failed_account(did, reason),
+        (false, None) => step_title(did, Tense::Done),
+        (true, _) => step_title(did, Tense::Failed),
+    }
+}
+
 /// A step's words in a tense, and with `object`, what it acted on: a failed step's account leaves
 /// that out (TS2), so each verb's words before its object stay in its `on`.
 fn words(did: &Did, tense: Tense, object: bool) -> String {
@@ -1699,6 +1709,8 @@ pub fn pages_counted(pages: usize) -> Option<String> {
 /// The log's entry of the user's Hand Back on a stopped task of an outside agent's: its pages are
 /// that client's again. Not a tab's own hand back after a takeover ("handed back").
 pub const PAGES_BACK: &str = "pages handed back";
+/// The activity log's action for the user's Retry (#4419).
+pub const RETRIED: &str = "retried";
 
 /// The tabs a call's arguments name, whatever its tool: its `tab`, a split's, and each of `tabs`.
 pub fn tabs_named(arguments: &Value) -> Vec<u64> {
@@ -1778,8 +1790,10 @@ pub fn describe(action: &str) -> &'static str {
         "ask" => "Asked you",
         "answered" => "You answered",
         "resumed" => "You replied",
-        "finish" => "Done",
-        "done" => "Marked the thread done",
+        // AL1–AL3 (batch 28).
+        "finish" => "Replied",
+        "done" => "Went quiet",
+        RETRIED => "You retried it",
         super::fence::ASKED_ACTION => super::fence::ASKED_DONE,
         super::fence::CAME_ACTION => super::fence::CAME_DONE,
         STRAND => "Started a strand",

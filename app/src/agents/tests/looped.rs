@@ -1,6 +1,7 @@
 //! A thread in ilo's own loop (#4465) on a maker ilo has no adapter for: one Wire more, and the
 //! model menu offers its account, its levels are its listing's, and a thread on it runs a tool
-//! step through the one gate, with no other change.
+//! step through the one gate, with no other change. A failed call there is a step of the thread's
+//! record, and its header names the model its chip checks.
 
 use std::sync::Arc;
 
@@ -284,4 +285,75 @@ fn a_kept_thread_holds_no_held_pages_words_and_goes_on_from_its_file_after_a_qui
         "{log}"
     );
     _ = std::fs::remove_dir_all(&profile);
+}
+
+/// A call in the loop that failed is kept as a step that failed, as an outside agent's is
+/// (#3823): the thread's activity log says so on its entry.
+#[gpui::test]
+fn a_failed_call_in_the_loop_is_kept_as_a_failed_step(cx: &mut TestAppContext) {
+    use super::switched::{account, browser_with, done, listing};
+    let stand = stand(vec![
+        listing("p", "P"),
+        events(&[
+            json!({ "use": { "id": "u1", "tool": "navigate", "with": {
+                "tab": 300, "url": "https://shop.example/orders" } } }),
+            json!({ "done": "calls" }),
+        ]),
+        events(&[
+            json!({ "say": "It didn't load." }),
+            json!({ "done": "stop" }),
+        ]),
+    ]);
+    let (browser, agents) = browser_with(None, vec![account(&stand, "p-key", "Maker P")], cx);
+    let road = agents.read_with(cx, |agents, _| agents.loop_road("p-key", None));
+    let agent = agents
+        .update(cx, |agents, cx| {
+            let agent = agents.start_task(road?, "Open my orders", None, 1, Tier::default(), cx)?;
+            let space = agents.task(&agent).unwrap().space;
+            (browser.tabs.borrow_mut()).push((300, space, "Shop", "https://shop.example/"));
+            Some(agent)
+        })
+        .expect("started");
+    *browser.cant_go.borrow_mut() = true;
+    done(&agents, &agent, cx);
+    let failed = agents.read_with(cx, |agents, _| {
+        (agents.log.iter())
+            .filter(|each| each.agent == agent && each.action == "navigate")
+            .map(|each| each.failed.is_some())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(failed, [true]);
+}
+
+/// A thread in the loop at rest names in its header the model its chip checks, by its account's
+/// name for it, never its maker's (AL4).
+#[gpui::test]
+fn a_loop_threads_header_names_the_model_its_chip_checks(cx: &mut TestAppContext) {
+    use super::switched::{account, browser_with, done, listing};
+    let stand = stand(vec![
+        listing("p", "P"),
+        events(&[json!({ "say": "Done." }), json!({ "done": "stop" })]),
+    ]);
+    let (_, agents) = browser_with(None, vec![account(&stand, "p-key", "Maker P")], cx);
+    let road = agents.read_with(cx, |agents, _| agents.loop_road("p-key", Some("p-2")));
+    let agent = agents
+        .update(cx, |agents, cx| {
+            agents.start_task(road?, "Find a flight", None, 1, Tier::default(), cx)
+        })
+        .expect("started");
+    done(&agents, &agent, cx);
+    let (about, chip) = agents.read_with(cx, |agents, cx| {
+        let talk = agents.conversation(&agent, cx).unwrap();
+        (
+            talk.about.to_string(),
+            talk.model.map(|(_, word, ..)| word.to_string()),
+        )
+    });
+    let about: Vec<&str> = about.split(" · ").collect();
+    assert_eq!(chip.as_deref(), Some("P Two"));
+    assert_eq!(about.get(1).copied(), chip.as_deref(), "{about:?}");
+    assert!(
+        !about.iter().any(|part| part.contains("Maker P")),
+        "{about:?}"
+    );
 }

@@ -1412,16 +1412,25 @@ fn hide(cx: &mut App) {
 }
 
 impl Settings {
-    /// ⌘Z: on Links, the last rule its trash took comes back. The other sections' changes show
-    /// as they're made and are made back the same way.
+    /// ⌘Z: on Links, the last rule its trash took comes back, and on Overview the last loose end
+    /// its ✕ put away (#4409). The other sections' changes show as they're made and are made back
+    /// the same way.
     fn undo(&mut self, cx: &mut Context<Self>) {
-        let links = (self.links.as_ref()).filter(|_| self.section == Section::Links);
-        let undone = links.is_some_and(|links| links.update(cx, |links, cx| links.undo(cx)));
-        let what = if undone {
-            "brought a rule back"
-        } else {
-            "had nothing"
+        let what = match self.section {
+            Section::Links => {
+                let links = self.links.as_ref();
+                let undone =
+                    links.is_some_and(|links| links.update(cx, |links, cx| links.undo(cx)));
+                undone.then_some("brought a rule back")
+            }
+            Section::Overview => {
+                let back = (self.put_away.as_mut()).and_then(|put_away| put_away.bring_back_last());
+                cx.notify();
+                back.map(|_| "brought a loose end back")
+            }
+            _ => None,
         };
+        let what = what.unwrap_or("had nothing");
         // check.sh reads this line.
         log!("browser: settings undo {what}");
     }
@@ -3970,11 +3979,9 @@ impl Settings {
                             target: entry.target.to_string(),
                             ..Default::default()
                         };
-                        let tense = match entry.refused.is_empty() {
-                            true => agents::tools::Tense::Done,
-                            false => agents::tools::Tense::Failed,
-                        };
-                        let title = agents::tools::step_title(&did, tense);
+                        let refused = !entry.refused.is_empty();
+                        let failed = entry.failed.as_deref();
+                        let title = agents::tools::entry_title(&did, refused, failed);
                         // The call's answer carried a site's notes (#4122).
                         match entry.notes.is_empty() {
                             true => title,
@@ -4951,12 +4958,11 @@ impl Settings {
                 .on_click(move |_, _, _| crate::boosts_host::show_file(&path));
             controls.push(show.into_any_element());
         }
-        controls.push(match state {
-            agents::cli::State::Off => action("Add", "add-command"),
-            // Added before the command took the product's name (CN2).
-            agents::cli::State::Stale => action("Add Again", "add-command"),
-            _ => action("Remove", "remove-command"),
-        });
+        let id = match state {
+            agents::cli::State::Off | agents::cli::State::Stale => "add-command",
+            _ => "remove-command",
+        };
+        controls.push(action(agents::cli::button(state), id));
         let export = (failure.is_none())
             .then_some(detail.export.clone())
             .flatten()
@@ -6103,7 +6109,6 @@ fn command_name(command: Command) -> &'static str {
     });
     named
         .chain(match command {
-            Command::SelectTab(_) => Some("Tabs 1 to 8"),
             Command::RecentTabBack => Some("Last Used Tab"),
             Command::Undo => Some("Undo"),
             Command::Redo => Some("Redo"),

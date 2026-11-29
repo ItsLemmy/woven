@@ -715,6 +715,18 @@ send() {
   active=$(echo "$done" | sed 's/.*active \([01]\).*/\1/')
   marked=$(echo "$done" | sed 's/.*marked //')
 }
+# Hidden as far as the app says is not gone: the window server must list nothing of the last menu's
+# size on screen, an empty panel over other apps until the app quit (#4506). Only the Mac's has one.
+menu_window_gone() {
+  [ "$(uname)" = Darwin ] || return 0
+  menu_size=$(sed -n 's/^browser: menu window at [0-9-]*,[0-9-]* \([0-9]*x[0-9]*\)$/\1/p' "$log" | tail -1)
+  [ -n "$menu_size" ] || fail "the menu window didn't log its size"
+  send onscreen
+  listed=$(since | sed -n 's/^browser: onscreen //p' | tail -1)
+  case " $listed " in
+    *" $menu_size "*) fail "$1, and a window of the menu's size, $menu_size, is still on screen: $listed" ;;
+  esac
+}
 # Sends a command without waiting for it: a menu or an alert it opens keeps the driver's events
 # until it closes.
 post() {
@@ -1283,8 +1295,25 @@ expect_page() {
   case $1 in http://*) url=$1 ;; esac
   expect "^browser: page $tab back $2 forward $3 loading 0 $url\$" "$4: the tab isn't at $1 with back $2 and forward $3: $(grep "^browser: page $tab" "$log" | tail -1)"
 }
+# await_active <what failed>: on the Mac, ilo is the active app, from the Dock (`open`) if need be.
+# Another app can take the front at any moment, such as the system's own question for Local Network Access
+# (#4503): the keys typed then went nowhere, "key none" in the driver's report, so a Little ilo
+# window's command bar took no address and no page opened.
+await_active() {
+  for try in 1 2; do
+    for _ in $(seq 50); do
+      send state
+      [ "$active" = 1 ] && return 0
+      sleep 0.1
+    done
+    [ "$try" = 2 ] || open -a "$app"
+  done
+  fail "$1: $(grep '^browser: app activated ' "$log" | tail -1)"
+}
 # Loads https://$1 in the tab from the command bar.
 go_from_bar() {
+  # Another app can take the front between two commands, and the keys typed then go nowhere (#4503).
+  [ "$(uname)" != Darwin ] || await_active "ilo wasn't the active app to type $1 in the command bar"
   send key l cmd
   expect '^browser: command bar shown$' "⌘L didn't open the command bar"
   send type "$1"
@@ -1395,6 +1424,15 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 # attached to the page whose address ends in $3, or with $3 empty to none until its attach command,
 # logging to $log and $cdp_log, with the driver on fd 3 and cdp.py's commands on fd 5, through fifos
 # in $scratch. Sets $pid and $helper.
+# Runs $browser in place of the subshell it's called from, with the arguments: a path by exec, and
+# the Flatpak's and Windows' functions (check.sh) by a call, as each execs what it starts. So $! is
+# the browser's either way, which env, which runs no function, couldn't give the functions.
+launch_browser() {
+  case $browser in
+  */*) exec "$browser" "$@" ;;
+  *) "$browser" "$@" ;;
+  esac
+}
 start_with_cdp() {
   cdp_url=$1 cdp_profile=$2 cdp_page=$3
   shift 3
@@ -1402,15 +1440,18 @@ start_with_cdp() {
   # or the first await's grep says it's missing (#3276).
   : > "$log"
   mkfifo "$scratch/cdp"
-  # env, as an assignment in front of the command can't be left out when there's no page. No array:
-  # check.sh parses this file with dash first.
+  # The settings are exported in a subshell, as an assignment in front of the command can't be left
+  # out when there's no page. No array: check.sh parses this file with dash first.
   if windows; then
     # Chrome on Windows takes its DevTools pipe as handles, which Git Bash can't give it, so
     # DevTools listens on a loopback port instead, which the browser says on its standard error. A
     # native program can't read Git Bash's fifo, so cat passes cdp.py its commands, and the page is
     # named without its slash, which Git Bash would make a path of Git's own.
-    env BROWSER_DRIVE=1 BROWSER_PROFILE_DIR="$cdp_profile" ${cdp_url:+"BROWSER_URL=$cdp_url"} \
-      "$browser" --remote-debugging-port=0 "$@" < "$out/drive" > "$log" 2>&1 &
+    (
+      export BROWSER_DRIVE=1 BROWSER_PROFILE_DIR="$cdp_profile"
+      [ -z "$cdp_url" ] || export BROWSER_URL="$cdp_url"
+      launch_browser --remote-debugging-port=0 "$@"
+    ) < "$out/drive" > "$log" 2>&1 &
     pid=$!
     exec 3> "$out/drive"
     await '^DevTools listening on ws://' || fail "DevTools didn't say where it listens"
@@ -1423,9 +1464,11 @@ start_with_cdp() {
     mkfifo "$scratch/to-browser" "$scratch/from-browser"
     # Each end of a pipe waits for the other to open, in this order: the driver's, the browser's
     # DevTools pipe, then cdp.py's input.
-    env BROWSER_DRIVE=1 BROWSER_PROFILE_DIR="$cdp_profile" ${cdp_url:+"BROWSER_URL=$cdp_url"} \
-      "$browser" --remote-debugging-pipe "$@" < "$out/drive" 3< "$scratch/to-browser" \
-      4> "$scratch/from-browser" > "$log" 2>&1 &
+    (
+      export BROWSER_DRIVE=1 BROWSER_PROFILE_DIR="$cdp_profile"
+      [ -z "$cdp_url" ] || export BROWSER_URL="$cdp_url"
+      launch_browser --remote-debugging-pipe "$@"
+    ) < "$out/drive" 3< "$scratch/to-browser" 4> "$scratch/from-browser" > "$log" 2>&1 &
     pid=$!
     python3 -I -u check/cdp.py "$scratch/to-browser" "$scratch/from-browser" "$cdp_page" \
       < "$scratch/cdp" > "$cdp_log" 2>&1 &

@@ -44,7 +44,7 @@ pub const ANSWER_LENGTH: usize = 24;
 /// A done card's line, at most, which finish asks the agent's summary to keep to. The card's own
 /// ellipsis cuts one longer.
 pub const SUMMARY_LENGTH: usize = 28;
-/// The pages a finished task may leave the user, at most.
+/// The pages a ⌘T task's finish may name for the user, at most.
 pub const PAGES: usize = 10;
 /// The dismissed tasks ⇧⌘T and ⌘Z can bring back. An older one is dropped, its Space with it.
 const KEPT: usize = 10;
@@ -923,7 +923,8 @@ impl Word {
         match self {
             Self::Working => "Working",
             Self::NeedsYou => NEEDS_YOU,
-            Self::Done => "Done",
+            // A thread at rest is just at rest: no word says so (#4412).
+            Self::Done => "",
             Self::Stopped => "Stopped",
             Self::Interrupted => "Interrupted",
             Self::AtLimit => "At limit",
@@ -946,6 +947,14 @@ impl Word {
         match self {
             Self::AtLimit => format!("{name} at limit").into(),
             word => word.after_name().into(),
+        }
+    }
+
+    /// After `name` and a middle dot, or `name` alone at rest: "{PRODUCT} · Stopped", "{PRODUCT}".
+    pub fn after(self, name: &str) -> String {
+        match self.after_name() {
+            "" => name.to_string(),
+            word => format!("{name} · {word}"),
         }
     }
 }
@@ -1127,7 +1136,7 @@ pub struct ArchivedTask {
     pub asked: SharedString,
     /// Done's tick, or Stopped's and Failed's grey dot, as its card had.
     pub dot: Dot,
-    /// Who worked on it (`head_name`) and how it ended, "{PRODUCT} · Done".
+    /// Who worked on it (`head_name`) and how it ended, "{PRODUCT} · Stopped", or its name alone.
     pub about: SharedString,
     /// When it ended, or left the foot with no end, in milliseconds since the Unix epoch as the
     /// archive dates its tabs, or 0 if nothing says. History lists it by then, under that day,
@@ -1139,9 +1148,9 @@ pub struct ArchivedTask {
 
 impl ArchivedTask {
     /// What its row says under its title, with `when` it ended as the list it's in says a time:
-    /// "{PRODUCT} · Done 13:31 · 1 page".
+    /// "{PRODUCT} · 13:31 · 1 page".
     pub fn about_at(&self, when: &str) -> String {
-        about_at(&self.about, when, &self.pages)
+        about_at(&self.about, self.dot == Dot::Done, when, &self.pages)
     }
 }
 
@@ -1157,9 +1166,14 @@ pub fn head_name(name: &str, session: bool) -> &str {
 
 /// A finished task's row under its title: who worked on it and how it ended, when, and the pages
 /// it still holds.
-fn about_at(about: &str, when: &str, pages: &str) -> String {
+fn about_at(about: &str, rest: bool, when: &str, pages: &str) -> String {
     let mut about = about.to_string();
-    for (between, part) in [(" ", when), (" · ", pages)] {
+    // "Stopped 13:31" is one phrase; at rest there's no word, so the time stands on its own.
+    let at = match rest {
+        true => " · ",
+        false => " ",
+    };
+    for (between, part) in [(at, when), (" · ", pages)] {
         if !part.is_empty() {
             about = format!("{about}{between}{part}");
         }
@@ -1427,27 +1441,27 @@ impl Agents {
     }
 
     /// What a finished task's row says under its title in Settings › Agents' list of the kept:
-    /// who worked on it, how it ended and when, and the pages it still holds, "{PRODUCT} · Done
-    /// 13:31 · 1 page". One that ended on an earlier day says the day instead, "{PRODUCT} · Done 21
-    /// Nov", as a time alone reads as today's in a list with no days over its rows. History's has
+    /// who worked on it, how it ended and when, and the pages it still holds, "{PRODUCT} · 13:31 ·
+    /// 1 page". One that ended on an earlier day says the day instead, "{PRODUCT} · 21 Nov", as a time alone reads as today's in a list with no days over its rows. History's has
     /// them, and says when as its pages' rows do (`ArchivedTask::about_at`).
     pub(super) fn about(&self, task: &Task, cx: &App) -> String {
         let (about, pages) = self.about_parts(task, cx);
         let when = (task.ended.or(task.left)).map(|at| super::time_or_day(seconds(at)));
-        about_at(&about, &when.unwrap_or_default(), &pages)
+        let rest = Word::of(&task.state, false) == Word::Done;
+        about_at(&about, rest, &when.unwrap_or_default(), &pages)
     }
 
     /// A finished task's row around when it ended: who worked on it and how it ended, "{PRODUCT} ·
-    /// Done", and the pages it still holds, "1 page" or nothing.
+    /// Stopped" or the name alone at rest, and the pages it still holds, "1 page" or nothing.
     fn about_parts(&self, task: &Task, cx: &App) -> (String, String) {
-        let words = Word::of(&task.state, false).after_name();
+        let word = Word::of(&task.state, false);
         let pages = match self.open_tabs(task, cx).len() {
             0 => String::new(),
             1 => "1 page".to_string(),
             pages => format!("{pages} pages"),
         };
         let name = head_name(&task.name, task.session.is_some());
-        (format!("{name} · {words}"), pages)
+        (word.after(name), pages)
     }
 
     /// Does what the user did to `agent`'s task. Returns the tab Open moved into the user's
@@ -1638,11 +1652,20 @@ impl Agents {
         // A session's title is the agent's words or its sites, so the line under it leads with its
         // client's name, and its state goes on as a fact, in lower case (#3690).
         let name = head_name(&task.name, task.session.is_some());
-        let about = match (&task.session, task.model.is_empty()) {
-            (Some(_), _) => format!("{name} · {}", lower_first(&about)),
-            (None, true) => format!("{name} · {about}"),
-            (None, false) => format!("{name} · {} · {about}", task.model),
+        let about = match &task.session {
+            Some(_) => lower_first(&about),
+            None => about,
         };
+        let model = (task.session.is_none())
+            .then(|| self.known_model(task))
+            .flatten();
+        let about = ([name]
+            .into_iter()
+            .chain(model.as_deref())
+            .chain([about.as_str()]))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
         let mut finished = finished(&task.messages, &lines);
         finished.splice(0..0, kept_finished);
         let held = (tabs.iter())
@@ -1724,6 +1747,28 @@ impl Agents {
                 let listed = self.loop_model(account, model)?;
                 let levels = listed.caps.efforts.iter().filter_map(|each| level(each));
                 Some((levels.collect(), None))
+            }
+        }
+    }
+
+    /// The model's own name where the header can say it: the one the thread was picked with, or
+    /// the assistant's default once it has said which that is; in the loop, the model the chip
+    /// checks, by its account's name for it. Until then there's none, and the header says no
+    /// model rather than the assistant's name, which is its maker's (AL4).
+    fn known_model(&self, task: &Task) -> Option<String> {
+        if !task.model.is_empty() {
+            return Some(task.model.to_string());
+        }
+        match task.road.as_ref()? {
+            Road::Program(cli) => {
+                let listing = self.task_listing(*cli);
+                let id = listing.default_id.as_deref()?;
+                (listing.listed.iter().chain(&listing.more))
+                    .find(|(each, _)| each == id)
+                    .map(|(_, name)| name.clone())
+            }
+            Road::Loop { account, model } => {
+                (self.loop_model(account, model)).map(|listed| listed.name.to_string())
             }
         }
     }
@@ -1840,9 +1885,10 @@ impl Agents {
             (State::Working | State::Asking { .. }, Some(question)) => {
                 (needs_you(question), Dot::Waiting)
             }
-            // A refusal the user hasn't settled says where it stopped, as its line says why.
+            // A refusal the user hasn't settled says where it stopped, as its line says why. The
+            // agent was told and goes on, so nothing waits on the user: no amber (#4410).
             (State::Working, None) if let Some(stop) = refused => {
-                (format!("{STOPPED_AT} {}", stop.at).into(), Dot::Waiting)
+                (format!("{STOPPED_AT} {}", stop.at).into(), Dot::Working)
             }
             (State::Working, None) => (working(task), Dot::Working),
             (State::Asking { question, .. }, None) if asks => (question.clone(), Dot::Waiting),
@@ -1918,7 +1964,9 @@ impl Agents {
                 State::Working => page_steps(task),
                 _ => Vec::new(),
             },
-            retry: matches!(task.state, State::Limit { .. }) && self.threads(),
+            // A failure gets Retry as a limit does (#4419).
+            retry: matches!(task.state, State::Limit { .. } | State::Failed { .. })
+                && self.threads(),
             fix: match (&task.state, task.cli()) {
                 (
                     State::Failed {
@@ -3087,7 +3135,7 @@ impl Agents {
                 if task.state == State::Working {
                     let result = (task.messages.iter().rev())
                         .find(|message| message.who != Who::User)
-                        .map_or_else(|| "Done".into(), |message| message.text.clone());
+                        .map_or_else(SharedString::default, |message| message.text.clone());
                     task.state = State::Done {
                         result,
                         summary: None,
@@ -3274,6 +3322,13 @@ impl Agents {
         task.state = State::Working;
         task.writing = None;
         task.helpers.turned(task.trace.len());
+        // A reply tries the assistant again, so ⌘T no longer shows it at its limit (#4419).
+        if let Some(cli) = task.cli() {
+            self.tasks.limits.remove(&cli);
+        }
+        let Some(task) = self.task_mut(agent) else {
+            return;
+        };
         // Its assistant hasn't started: the reply goes with its one start, once the copies end.
         if task.copying {
             task.hold(text.to_string());
@@ -3440,12 +3495,13 @@ impl Agents {
         cx.notify();
     }
 
-    /// Limit's Retry: goes on from where it stopped. The browser never retries by itself.
+    /// Retry, at a limit or after a failure (#4419): goes on from where it stopped, and the
+    /// activity log keeps it. The browser never retries by itself.
     pub fn retry_task(&mut self, agent: &str, cx: &mut Context<Self>) {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        if !matches!(task.state, State::Limit { .. }) {
+        if !matches!(task.state, State::Limit { .. } | State::Failed { .. }) {
             return;
         }
         // One a run before left comes back in its own profile, or not at all (#4105).
@@ -3458,6 +3514,10 @@ impl Agents {
         task.state = State::Working;
         task.writing = None;
         let sent = task.process.as_mut().map(|process| process.say(RETRY));
+        self.note(agent, 0, tools::RETRIED, "", "");
+        let Some(task) = self.task_mut(agent) else {
+            return;
+        };
         if let Some(cli) = task.cli() {
             self.tasks.limits.remove(&cli);
         }
@@ -4128,6 +4188,13 @@ impl Agents {
         self.tell_task(key, text, now, cx);
     }
 
+    /// What `agent`'s call `call` did at the step it's on, a run's last, as its trace says it.
+    pub(super) fn failed_step(&self, agent: &str, call: u64) -> Option<tools::Did> {
+        let task = self.task(&self.tracer(agent, call)?)?;
+        let step = (task.trace.iter().rev()).find(|step| step.call == call)?;
+        Some(step.did.clone())
+    }
+
     /// The session of `agent`'s whose call `call` is under way.
     pub(super) fn session_of(&self, agent: &str, call: u64) -> Option<&Task> {
         (self.tasks.tasks.iter()).find(|task| {
@@ -4519,6 +4586,7 @@ impl Agents {
                     url: entry.url.to_string(),
                     sent: entry.sent.clone(),
                     tier: entry.tier.to_string(),
+                    failed: entry.failed.as_ref().map(ToString::to_string),
                 })
                 .collect();
             let over = steps.len().saturating_sub(crate::agent_history::STEPS);
@@ -4688,7 +4756,9 @@ impl Agents {
             return;
         };
         let pages = self.pages(task, cx).len();
-        self.place_in(key, super::lines::Happened::YouStopped { pages });
+        // An outside app reconnects from its own terminal, so its line says so (TR6, #4419).
+        let client = (task.session.is_some()).then(|| task.name.clone().into());
+        self.place_in(key, super::lines::Happened::YouStopped { pages, client });
     }
 
     /// `agent`'s call `call` said its task is done (#3652): its session under way is, unless
@@ -4784,16 +4854,14 @@ impl Agents {
         self.session_done(key, cx);
     }
 
-    /// The session is done: its card has the tick, with the pages it worked in, the first
-    /// PAGES, to open.
+    /// The session is at rest: its card has every page it worked in to open, none capped (#4412).
     fn session_done(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(task) = self.task(key) else { return };
         let Some(session) = &task.session else { return };
         if task.state != State::Working {
             return;
         }
-        let mut tabs = self.pages_of(session, task.space, cx);
-        tabs.truncate(PAGES);
+        let tabs = self.pages_of(session, task.space, cx);
         // Its work stopped when its last call ended, however long it then waited to end.
         let since = match (session.calls.is_empty(), session.last) {
             (true, Some(last)) => cx
@@ -5296,10 +5364,10 @@ fn plain_text(text: &str) -> String {
     plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// A result's first words for its card's line: its first line of text, or its state's word alone
-/// with none, which no card draws a second time.
+/// A result's first words for its card's line: its first line of text, or nothing with none, as
+/// a thread at rest has no word of its own (#4412).
 fn first_words(result: &str) -> SharedString {
-    first_line(result).unwrap_or_else(|| Word::Done.after_name().into())
+    first_line(result).unwrap_or_default()
 }
 
 /// A result's first line of text, without the marks that make it a heading, a list's item or
@@ -6356,14 +6424,16 @@ fn picture(base64: &str) -> Option<Arc<gpui::Image>> {
     )))
 }
 
-/// When a task was done, "Done · 10:42", as its card and its conversation say it.
+/// When a thread came to rest, "10:42", as its card and its conversation say it, with no word
+/// for it (#4412).
 fn done_at(time: &str) -> String {
-    format!("Done · {time}")
+    time.to_string()
 }
 
 /// A session's receipt as it ends: what it did that had consequences, the orders and messages the
-/// user allowed it, once done, "Done · 1 order placed · 2 messages sent". Its pages are Open's
-/// button's to count. With none of them, "Done · 13:28", when its work stopped.
+/// user allowed it, once at rest, after when its work stopped, "13:28 · 1 order placed · 2
+/// messages sent", or the time alone with none of them (AL5). Its pages are Open's button's to
+/// count.
 fn receipt(session: &Session, ended: &str) -> String {
     let count = |n: usize, one: &str, many: &str| match n {
         0 => None,
@@ -6378,9 +6448,11 @@ fn receipt(session: &Session, ended: &str) -> String {
     .flatten()
     .collect();
     match did.is_empty() {
-        true if ended.is_empty() => "Done".to_string(),
         true => done_at(ended),
-        false => format!("Done · {}", did.join(" · ")),
+        false => ([ended.to_string()].into_iter().chain(did))
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · "),
     }
 }
 

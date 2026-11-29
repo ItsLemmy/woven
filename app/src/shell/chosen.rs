@@ -34,12 +34,26 @@ impl Shell {
         match (command, shift) {
             (true, false) => self.choose_row(tab, cx),
             (false, true) => self.choose_through(tab, cx),
+            // A press on a chosen row keeps them, as it may be the start of a drag that takes them
+            // all; let go where it was, it's a click, and drop_row lets them go (#4170).
+            (false, false) if self.chosen_with(self.row_of(tab)).len() > 1 => return false,
             _ => {
                 self.unchoose(cx);
                 return false;
             }
         }
         true
+    }
+
+    /// The chosen rows, in the sidebar's order, if `row` is one of them and there are several:
+    /// the rows a drag of `row` takes. Empty otherwise.
+    pub(super) fn chosen_with(&self, row: u64) -> Vec<u64> {
+        let rows = self.chosen_in_order();
+        if rows.len() > 1 && rows.contains(&row) {
+            rows
+        } else {
+            Vec::new()
+        }
     }
 
     /// ⌘-click on `tab`'s row: chooses it, with the row shown, or lets it go if it's chosen.
@@ -259,24 +273,24 @@ impl Shell {
     }
 
     /// Add to Folder › New Folder pins `rows` into a new folder, in their order, named for their
-    /// site, with its name in a field to type over (#1088). One pinned tab's folder takes its
-    /// place; a Today tab's, or several rows', goes at the bottom of the pinned tabs, as Arc's New
-    /// Folder with Tabs does.
+    /// site, with its name in a field to type over (#1088). Pinned tabs that share a parent, the
+    /// pinned tabs or one folder, get a folder in that, where the first of them was (#4169); a
+    /// Today tab's, or tabs apart, goes at the bottom of the pinned tabs, as Arc's New Folder with
+    /// Tabs does.
     pub(super) fn add_to_new_folder(&mut self, rows: Vec<u64>, cx: &mut Context<Self>) {
         let name = self.folder_name_for(&rows);
-        let (parent, index) = match (rows.as_slice(), self.shown_space()) {
-            ([row], Some(space)) if space.pinned.contains(row) => {
-                let parent = space.folder_of(*row);
-                let before = space.pinned.iter().take_while(|&each| each != row);
-                (
-                    parent,
-                    before
-                        .filter(|&&each| space.folder_of(each) == parent)
-                        .count(),
-                )
-            }
-            _ => (0, usize::MAX),
-        };
+        let place = self.shown_space().and_then(|space| {
+            let first = *rows.first()?;
+            let parent = space.folder_of(first);
+            let together =
+                |row: &u64| space.pinned.contains(row) && space.folder_of(*row) == parent;
+            let before = space.pinned.iter().take_while(|&&each| each != first);
+            let index = before
+                .filter(|&&each| space.folder_of(each) == parent)
+                .count();
+            rows.iter().all(together).then_some((parent, index))
+        });
+        let (parent, index) = place.unwrap_or((0, usize::MAX));
         let folder = self
             .browser
             .create_folder(self.space, &name, parent, index, cx);

@@ -1135,10 +1135,12 @@ light-dialog-fill-more = 0.55
 # orchestrator, 11:09Z).
 overlay-light = 0xf2f2f3
 dialog-light = 0xf9f9f9
-# The one colour of the chrome's own, amber, says a thread or an agent waits on you (#4401): the
-# knot and its words, nowhere else. Where its words wouldn't read at 4.5:1 on the window it's
-# taken towards the ink only as far as they need (#4402), as the menu's red is. Colour otherwise
-# stays in favicons and pages, red for what destroys, and the makers' logos.
+# The one colour of the chrome's own, amber, says something is stuck until you act (#4401,
+# #4410): a thread's knot and its words while it waits on you, and the mark on a tab's row while
+# its page waits on a permission, a sign-in or a dialog, nowhere else. Where its words wouldn't
+# read at 4.5:1 on the window it's taken towards the ink only as far as they need (#4402), as the
+# menu's red is. Colour otherwise stays in favicons and pages, red for what destroys, and the
+# makers' logos.
 needs-you = 0xf5a524
 # ilo green, which a Board's page alone still takes, as its accent (copy-board.sh, [board]). A
 # Space without a theme no longer wears it: its accent is the text's ink with the other look's ink
@@ -3036,6 +3038,10 @@ header-icon = 16.0
 header-text = 13.0
 
 [shell.split-targets]
+# A link dragged from a page brings the targets only once the pointer is this far into the page
+# from an edge with a target, as a fraction of the page's width or height: short drags in its
+# middle stay the page's and its extensions' (#4493). A tab from the sidebar brings them at once.
+link-edge-zone = 0.15
 target-radius = 20.0
 target-dash-inset = 9.5
 # Ours: a target's fill, a step lighter than the window's in Ink or Paper (the palette's
@@ -3162,7 +3168,6 @@ stopped = 0.45
 dot = 1.9
 dot-asks = 1.58
 dot-done = 0.3
-tick-stroke = 1.6
 # The state line's ink, above the sidebar's secondary so its 11 pt reads at 4.5:1 or more over a
 # white backdrop, where secondary's 0.62 measured 4.3:1 (#1080). At Full access the level's name
 # leads it, in the title's ink at medium.
@@ -3313,16 +3318,11 @@ needs-line = 14.0
 # Unread: a dot `dot` across after the title, in the ink.
 dot = 6.0
 # The glyphs in their box. At work, a quarter arc in the ink on a ring at `track`, radius `ring`,
-# stroke `ring-stroke`, turning once a `turn`. Done, a check in the ink in a circle of the same
-# radius at `circle` (`circle-unseen` until its conversation shows), stroke `check-stroke`.
-# Waiting, a disc of radius `pause` in the ink, with two bars in on-primary, stroke `pause-stroke`,
+# stroke `ring-stroke`, turning once a `turn`. At rest, none (#4412). Waiting, a disc of radius `pause` in the ink, with two bars in on-primary, stroke `pause-stroke`,
 # from `pause-top` to `pause-bottom` at `pause-left` and `pause-right` of the box.
 track = 0.2
 ring = 6.25
 ring-stroke = 1.5
-circle = 0.4
-circle-unseen = 0.6
-check-stroke = 1.4
 pause = 6.8
 pause-stroke = 1.6
 pause-top = 5.6

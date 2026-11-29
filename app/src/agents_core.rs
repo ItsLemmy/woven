@@ -544,8 +544,20 @@ fn path() -> std::path::PathBuf {
 }
 
 /// Makes the Agents, off, and reads what was saved in the background, which turns the server on
-/// if the user left it on. Once: as first run's card starts, else as the first window's UI shows.
+/// if the user left it on. Once: as first run's card starts (`start_now`), else as the first
+/// window's UI shows.
 pub fn start(cx: &mut App) {
+    start_reading(false, cx);
+}
+
+/// `start`, with what was saved read before it returns: first run's card asks the Agents what
+/// they have as it starts, as the move's does for the apps ilo connected (#4510). The card plays
+/// once a profile, and the file is small.
+pub fn start_now(cx: &mut App) {
+    start_reading(true, cx);
+}
+
+fn start_reading(now: bool, cx: &mut App) {
     if agents::global(cx).is_some() {
         return;
     }
@@ -612,6 +624,12 @@ pub fn start(cx: &mut App) {
         browser::command_bar::task_agents_changed(cx);
     })
     .detach();
+    if now {
+        if let Ok(saved) = std::fs::read_to_string(path()) {
+            made.update(cx, |agents, cx| agents.load(&saved, cx));
+        }
+        return;
+    }
     cx.spawn(async move |cx| {
         let read = cx.background_spawn(async { std::fs::read_to_string(path()) });
         if let Ok(saved) = read.await {

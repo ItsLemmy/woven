@@ -62,6 +62,9 @@ mod card_strip;
 mod cast;
 mod chooser;
 mod chosen;
+mod chosen_drag;
+#[cfg(test)]
+mod chosen_folder_tests;
 mod clean_link;
 #[cfg(test)]
 mod close_tab;
@@ -226,7 +229,7 @@ pub use menu_bar::{MenuBar, ProfileChoice, SidebarBackup};
 use menus::MenuAction;
 pub use menus::profile_goes_with;
 pub use menus::{MakerMark, MenuEntry, new_profile_name, profile_kept};
-pub use onboarding::first_run_waiting;
+pub use onboarding::{Flow as FirstRunFlow, first_run_due, first_run_waiting};
 pub use page_dialog::{DialogKind, PageDialog, PageReply, ShownPageDialog};
 pub use page_menu::{PageMenuItem, made_up as made_up_page_menu};
 pub use pair::{Pair, PairKind};
@@ -4223,34 +4226,12 @@ impl Shell {
         }
     }
 
-    /// Deletes the Space, asking first if it has tabs, which go with it: its Today tabs to the
-    /// archive, its pinned tabs with the Space, and ⌘Z brings them all back.
+    /// Deletes the Space at once, with its tabs: its Today tabs to the archive, its pinned tabs with
+    /// the Space. ⌘Z brings them all back, so it never asks (#4409).
     fn delete_space(&mut self, space: u64, cx: &mut Context<Self>) {
-        let Some(found) = self.spaces.iter().find(|each| each.id == space) else {
-            return;
-        };
-        let tabs = found.pinned.len() + found.today.len();
-        if tabs == 0 {
+        if self.spaces.iter().any(|each| each.id == space) {
             self.delete_space_now(space, cx);
-            return;
         }
-        let shell = cx.weak_entity();
-        let undo = keystroke_label("cmd-z");
-        self.browser.confirm(
-            format!("Delete “{}”?", found.name),
-            if tabs == 1 {
-                format!("Its tab goes with it. {undo} brings it back.")
-            } else {
-                format!("Its {tabs} tabs go with it. {undo} brings them back.")
-            },
-            "Delete",
-            Box::new(move |cx| {
-                shell
-                    .update(cx, |shell, cx| shell.delete_space_now(space, cx))
-                    .ok();
-            }),
-            cx,
-        );
     }
 
     /// Deletes the Space, for ⌘Z to bring back, and says so in the toast (Arc).
@@ -5756,6 +5737,9 @@ impl Shell {
                 } else {
                     log!("browser: reveal hidden");
                     self.browser.hide_reveal(cx);
+                    // Only this window draws as its motion ends, so the edge knot it hid comes
+                    // back from here (#4499).
+                    self.place_edge_knot(cx);
                 }
             }
         }

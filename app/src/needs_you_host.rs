@@ -20,6 +20,17 @@ impl browser::needs_you::Host for NeedsYou {
         }
     }
 
+    fn key_space(&self, cx: &App) -> Option<u64> {
+        // The window first is the browser window last made key; on the Mac it's asked whether it
+        // still is, as Settings or a panel may be key over it.
+        let window = WINDOWS.with_borrow(|windows| windows.first().cloned())?;
+        #[cfg(target_os = "macos")]
+        if !unsafe { platform::host_window_is_key(window.ui_view) } {
+            return None;
+        }
+        Some(window.shell.upgrade()?.read(cx).space())
+    }
+
     fn notify(&self, id: u64, title: &str, body: &str) {
         #[cfg(not(target_os = "linux"))]
         {

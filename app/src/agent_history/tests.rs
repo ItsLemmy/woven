@@ -20,6 +20,15 @@ fn past(id: &str, ended: u64) -> Past {
         steps: vec![
             step(ended - 50, "open_tab", "taberna.example", ""),
             step(ended - 40, "click", "taberna.example", ""),
+            // A call that failed, with why and with no known reason (#3823).
+            Step {
+                failed: Some("not found".into()),
+                ..step(ended - 38, "type", "taberna.example", "")
+            },
+            Step {
+                failed: Some(String::new()),
+                ..step(ended - 36, "read_page", "taberna.example", "")
+            },
             step(
                 ended - 30,
                 "navigate",
@@ -76,7 +85,8 @@ fn a_threads_row_says_how_it_ended_and_when() {
     use crate::agents::kept::End;
     let mut past = past("task-1", 1_000_000);
     for (end, said) in [
-        (Some(End::Done), "Done 21 Nov"),
+        // At rest, the day alone (#4412).
+        (Some(End::Done), "21 Nov"),
         (Some(End::Stopped), "Stopped 21 Nov"),
         (Some(End::Failed), "Interrupted 21 Nov"),
         (Some(End::Limit), "Claude Code at limit 21 Nov"),
@@ -86,7 +96,7 @@ fn a_threads_row_says_how_it_ended_and_when() {
         assert_eq!(past.ended("21 Nov"), said, "{end:?}");
     }
     past.end = Some(End::Done);
-    assert_eq!(past.ended("13:31"), "Done 13:31");
+    assert_eq!(past.ended("13:31"), "13:31");
 }
 
 /// An entry kept before how it ended was has no end, and one a later build ended in a way this one

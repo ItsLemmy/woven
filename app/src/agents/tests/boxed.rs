@@ -333,6 +333,9 @@ fn a_folders_name_is_in_ilos_line_and_nowhere_else(cx: &mut TestAppContext) {
         fn active(&self) -> bool {
             false
         }
+        fn key_space(&self, _: &gpui::App) -> Option<u64> {
+            None
+        }
         fn notify(&self, _: u64, title: &str, body: &str) {
             self.0.borrow_mut().push(format!("{title}\n{body}"));
         }

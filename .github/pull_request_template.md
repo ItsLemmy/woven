@@ -2,8 +2,8 @@
 Read CONTRIBUTING.md first. Review capacity is limited: meeting it makes a PR eligible for
 review, not certain of a merge. One PR solves one underlying problem, and drafts meet the same
 bar. Title: a conventional commit in plain language, such as
-"fix(app): the sidebar recedes under the Library as Arc's does". Every commit is signed off
-(git commit -s).
+"fix(app): keep focus in the sidebar after renaming a Space". Every commit is signed off
+(git commit -s), with no Co-Authored-By trailers for AI tools and no "Generated with" lines.
 -->
 
 ## Problem
@@ -15,14 +15,14 @@ reproduce it where relevant. -->
 
 <!-- How this fixes it. If it spans layers (engine, core, UI, platform), why
 each part is needed for the same fix. Split independent fixes into their own PRs.
-A surface that leaves Arc's or Dia's structure, behavior or timings lists each
-difference and why it's better in every way, for the owner's review (decision 6). -->
+If this changes existing woven behavior, layout or timings, say what changed and why. -->
 
 ## Scope and approval
 
 <!-- Link the triaged issue, or the issue comment where a maintainer approved the
-direction and scope. A very small fix for an obvious bug needs neither: say why it
-qualifies. Maintainers can skip this section. -->
+direction and scope. Use `closes #N` only for the issue this PR actually fixes, never
+for related or partial issues. A very small fix for an obvious bug needs no prior issue:
+say why it qualifies. Maintainers can skip this section. -->
 
 ## Surfaces
 
@@ -43,6 +43,7 @@ Upload images and video to GitHub and embed them here. Never commit PR-only
 assets. -->
 
 Parity: none
-<!-- The docs/ux-parity/ rows this completes, such as `Parity: spaces.md "Swipe tracking",
-window.md "Base tint"`, or none. Leave their ticks, and the roadmap's counts, to the
-integrator's daily parity-ticks PR, which tools/parity-ticks.sh lists them for. -->
+<!-- Leave as `Parity: none` unless this completes a row in docs/ux-parity/
+(for example, `Parity: spaces.md "Swipe tracking"`). Leave their ticks and the
+roadmap's counts to the integrator's daily parity-ticks PR, which
+tools/parity-ticks.sh lists them for. -->

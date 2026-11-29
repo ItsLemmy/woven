@@ -766,6 +766,8 @@ struct WaitText {
 struct Sending {
     agent: String,
     connection: u64,
+    /// The call the requests are of, whose entries they are.
+    call: u64,
     tab: u64,
     /// Whether the user answered the call's question, the one way its changes go.
     answered: bool,
@@ -819,6 +821,11 @@ pub struct Activity {
     /// The strand of its thread's that did it, task-N-K, or empty: `agent` is then its thread's,
     /// whose tabs and access a strand's calls are under.
     pub strand: SharedString,
+    /// The call it's of, whose failure it then says, or 0 for none.
+    pub call: u64,
+    /// Why its call failed, in a step's few words (`tools::reason`), empty with no known reason;
+    /// None if it didn't. Never the answer's own text, which may hold what the call was given.
+    pub failed: Option<SharedString>,
 }
 
 static NEXT_ENTRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -826,6 +833,12 @@ static NEXT_ENTRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// A new entry's id: the log's entries are made in more than one place.
 pub fn entry_id() -> u64 {
     NEXT_ENTRY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The key `Agents::stepping_from` holds `agent`'s call `call` by: a strand's is its thread's, as
+/// its entries are.
+fn stepping_key(agent: &str, call: u64) -> (String, u64) {
+    (strand_parent(agent).unwrap_or(agent).to_string(), call)
 }
 
 /// The id the log's next entry will take, so what's noted from now on is told from what was
@@ -836,7 +849,7 @@ pub fn next_entry_id() -> u64 {
 
 /// An agent the user connected. One connected before the server took the product's name, whose
 /// stored entry has no name or another, is stale: its token is void, and its row says Connect
-/// Again, or for the command Add Again.
+/// Again, or for the command Install Again.
 #[derive(Clone, Debug)]
 pub struct Agent {
     pub client: Client,
@@ -986,6 +999,12 @@ pub struct Agents {
     /// The strand whose call is under way, task-N-K, as the entries it logs name it beside its
     /// thread: set while its call runs, and by its act around each entry it logs later.
     strand_calling: Option<String>,
+    /// The call whose entries are logged now, as `strand_calling` is set, or 0 for none.
+    calling: u64,
+    /// For each call under way, by its agent (a strand's thread) and id: its connection, and the
+    /// id the log's next entry had as its step began, a run's each step its own. Its failure is
+    /// that step's (`note_failed`).
+    stepping_from: HashMap<(String, u64), (u64, u64)>,
     /// The tabs the user holds from agents, by tab.
     held: HashMap<u64, Held>,
     /// The pages whose picture a kept card can't keep for what was put in them (kept/unkept.rs).
@@ -1221,6 +1240,8 @@ impl Agents {
             doing: HashMap::new(),
             searching: false,
             strand_calling: None,
+            calling: 0,
+            stepping_from: HashMap::new(),
             pins: HashMap::new(),
             held: HashMap::new(),
             unkept: Default::default(),
@@ -2214,7 +2235,13 @@ impl Agents {
                 kind,
                 image,
                 notes,
-            } => self.answered(&agent, id, at, error, kind, image, notes, cx),
+            } => {
+                match error.is_some() {
+                    true => self.note_failed(&agent, id, kind, cx),
+                    false => _ = self.stepping_from.remove(&stepping_key(&agent, id)),
+                }
+                self.answered(&agent, id, at, error, kind, image, notes, cx)
+            }
             Event::LoopAnswered {
                 agent,
                 id,
@@ -2228,6 +2255,11 @@ impl Agents {
                 let error = result.error.then(|| result.text.clone());
                 let (kind, image) = (result.kind, result.image.clone());
                 let notes = result.notes.map(|note| note.name);
+                // A failed call is kept as a step on the loop's path too (#3823).
+                match error.is_some() {
+                    true => self.note_failed(&agent, id, kind, cx),
+                    false => _ = self.stepping_from.remove(&stepping_key(&agent, id)),
+                }
                 self.answered(&agent, id, at, error, kind, image, notes, cx);
                 answer.give(result, withheld);
             }
@@ -2334,6 +2366,9 @@ impl Agents {
             call.tool = "open_tab".into();
             call.arguments = json!({ "url": url });
         }
+        let from = (call.connection, next_entry_id());
+        self.stepping_from
+            .insert(stepping_key(&call.agent, call.id), from);
         self.trace_call(&call, says, cx);
         if copy {
             self.mark_copy(&call.agent, call.id);
@@ -2341,8 +2376,100 @@ impl Agents {
         // check.sh reads this line.
         log!("browser: agent {} calls {}", call.agent, call.tool);
         self.live.insert(call.agent.clone());
-        if let Some(call) = self.fence_call(call, cx) {
-            self.dispatch(call, cx);
+        self.as_call(call.id, |agents| {
+            if let Some(call) = agents.fence_call(call, cx) {
+                agents.dispatch(call, cx);
+            }
+        })
+    }
+
+    /// Runs `then` with the entries it logs as `call`'s, as `as_strand` names a strand's.
+    fn as_call<T>(&mut self, call: u64, then: impl FnOnce(&mut Self) -> T) -> T {
+        let was = std::mem::replace(&mut self.calling, call);
+        let done = then(self);
+        self.calling = was;
+        done
+    }
+
+    /// `agent`'s call `call` was answered: if it failed, the step it failed at says so in the log,
+    /// in a step's few words, so its task's 30-day record keeps it as the trace shows it (#3823).
+    /// Its entry says it, or with none, as for a call refused for its arguments before it acted,
+    /// an entry of its own does. A stopped step isn't a failure, and a refused one says why.
+    fn note_failed(&mut self, agent: &str, call: u64, kind: Option<tools::Kind>, cx: &App) {
+        let thread = strand_parent(agent).unwrap_or(agent).to_string();
+        let Some((connection, from)) = self.stepping_from.remove(&stepping_key(agent, call)) else {
+            return;
+        };
+        if kind == Some(tools::Kind::Stopped) {
+            return;
+        }
+        let reason: SharedString = tools::reason(kind).into();
+        let of_call = |each: &Activity| each.agent == thread && each.call == call;
+        let run = (self.log.iter()).rposition(|each| of_call(each) && each.action == "run_steps");
+        let entries: Vec<&mut Activity> = match run {
+            Some(run) => self.log[run].steps.iter_mut().collect(),
+            None => self.log.iter_mut().collect(),
+        };
+        let mut entries: Vec<&mut Activity> = (entries.into_iter())
+            .filter(|each| of_call(each) && each.id >= from)
+            .collect();
+        if entries.iter().any(|each| !each.refused.is_empty()) {
+            return;
+        }
+        if let Some(last) = entries.last_mut() {
+            last.failed = Some(reason);
+            return;
+        }
+        // An entry of its own, from what its step says it did, with a site only of a page that's
+        // the agent's: one it opened or went to, or one in its Space.
+        // A question to the user or a thought is no step, failed or not.
+        let Some(did) = (self.failed_step(agent, call))
+            .filter(|did| !matches!(did.tool.as_str(), "ask" | "thought"))
+        else {
+            return;
+        };
+        let site = match did.tab {
+            _ if did.site == "page" => String::new(),
+            None => did.site,
+            Some(tab) if self.owns(&thread, tab, cx) => did.site,
+            Some(_) => String::new(),
+        };
+        let action = match did.tool.as_str() {
+            "select" => "select_option".to_string(),
+            "back" | "forward" => "navigate".to_string(),
+            tool => tool.to_string(),
+        };
+        let tab = did.tab.unwrap_or(0);
+        let entry = Activity {
+            at: SystemTime::now(),
+            agent: thread.clone().into(),
+            connection,
+            action: action.into(),
+            site: site.into(),
+            target: SharedString::default(),
+            refused: SharedString::default(),
+            steps: Vec::new(),
+            by: SharedString::default(),
+            id: entry_id(),
+            url: SharedString::default(),
+            sent: Vec::new(),
+            said: SharedString::default(),
+            tier: self.entry_tier(&thread, connection, tab).label().into(),
+            notes: SharedString::default(),
+            strand: (strand_parent(agent).map(|_| agent.to_string()))
+                .unwrap_or_default()
+                .into(),
+            call,
+            failed: Some(reason),
+        };
+        match run {
+            Some(run) => self.log[run].steps.push(entry),
+            None => {
+                if self.log.len() >= LOG_LENGTH {
+                    self.log.remove(0);
+                }
+                self.log.push(entry)
+            }
         }
     }
 
@@ -3083,6 +3210,10 @@ impl Agents {
             .to_string();
         let (reply, answer) = mpsc::channel();
         run.step = answer;
+        // A run's failure is its step's, whose entries are those from here.
+        let from = (run.connection, next_entry_id());
+        self.stepping_from
+            .insert(stepping_key(&run.agent, run.call), from);
         self.trace_step(
             &run.agent,
             run.connection,
@@ -3092,22 +3223,25 @@ impl Agents {
             says,
             cx,
         );
+        let call = run.call;
         if tool == "wait" || tool == "check" {
-            return self.wait(run, &step, reply, cx);
+            return self.as_call(call, |agents| agents.wait(run, &step, reply, cx));
         }
         self.stepping = Some((run.agent.clone(), run.connection));
         let show = run.show_now();
-        self.page_tool(
-            &run.agent.clone(),
-            run.connection,
-            run.call,
-            &tool,
-            run.tab,
-            &step,
-            show,
-            reply,
-            cx,
-        );
+        self.as_call(call, |agents| {
+            agents.page_tool(
+                &run.agent.clone(),
+                run.connection,
+                run.call,
+                &tool,
+                run.tab,
+                &step,
+                show,
+                reply,
+                cx,
+            )
+        });
         self.stepping = None;
         self.runs.push(run);
     }
@@ -4656,8 +4790,10 @@ impl Agents {
 
     /// Answers the action with why it's refused, which the log has.
     fn refuse(&mut self, act: Act, site: &str, refused: Refused, cx: &mut Context<Self>) {
-        let strand = act.strand.clone();
-        self.as_strand(&strand, |agents| agents.refuse_as(act, site, refused, cx))
+        let (strand, call) = (act.strand.clone(), act.call);
+        self.as_strand(&strand, |agents| {
+            agents.as_call(call, |agents| agents.refuse_as(act, site, refused, cx))
+        })
     }
 
     fn refuse_as(&mut self, act: Act, site: &str, refused: Refused, cx: &mut Context<Self>) {
@@ -4691,8 +4827,10 @@ impl Agents {
 
     /// Does the action: the core checks it and logs it, and answers with the page.
     fn run(&mut self, act: Act, cx: &mut Context<Self>) {
-        let strand = act.strand.clone();
-        self.as_strand(&strand, |agents| agents.run_as(act, cx))
+        let (strand, call) = (act.strand.clone(), act.call);
+        self.as_strand(&strand, |agents| {
+            agents.as_call(call, |agents| agents.run_as(act, cx))
+        })
     }
 
     fn run_as(&mut self, mut act: Act, cx: &mut Context<Self>) {
@@ -4968,6 +5106,7 @@ impl Agents {
         let sending = Sending {
             agent: act.agent,
             connection: act.connection,
+            call: act.call,
             tab: act.tab,
             answered,
             sent: None,
@@ -4998,7 +5137,9 @@ impl Agents {
         let refused = checked.as_ref().err().map_or(String::new(), |refused| {
             self.log_words(tab, &refused.why, cx)
         });
-        self.note_request(&agent, (connection, tab), &site, &next, &refused);
+        self.as_call(sending.call, |agents| {
+            agents.note_request(&agent, (connection, tab), &site, &next, &refused)
+        });
         cx.notify();
         if let Err(refused) = checked {
             sending
@@ -5297,8 +5438,11 @@ impl Agents {
                 let strand = (agents.log.iter())
                     .find(|each| each.id == entry)
                     .map_or_else(String::new, |each| each.strand.to_string());
+                let call = acting.call;
                 let looks = agents.as_strand(&strand, |agents| {
-                    agents.may_look_again(&agent, connection, tab, action, &reply, cx)
+                    agents.as_call(call, |agents| {
+                        agents.may_look_again(&agent, connection, tab, action, &reply, cx)
+                    })
                 });
                 if !looks {
                     agents.acting.remove(&request);
@@ -6079,6 +6223,8 @@ impl Agents {
             tier: self.entry_tier(agent, connection, tab).label().into(),
             notes: SharedString::default(),
             strand: strand.into(),
+            call: self.calling,
+            failed: None,
         };
         self.logged = entry.id;
         if self.stepping == Some((agent.into(), connection)) {

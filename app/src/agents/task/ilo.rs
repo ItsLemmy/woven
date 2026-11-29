@@ -80,8 +80,11 @@ pub enum IloKind {
     /// its next message (#4465).
     Switched { model: SharedString },
     /// The user stopped the task, which held `pages` pages then: a count, never a page's title or
-    /// its site.
-    YouStopped { pages: usize },
+    /// its site. An outside app's says where it resumes: from `client`, the app's own name (TR6).
+    YouStopped {
+        pages: usize,
+        client: Option<SharedString>,
+    },
     /// ilo stopped the task over its helpers (#4102), by `limit`: its turn where it started more
     /// than a task may, the task itself where a helper started one of its own or isn't one ilo
     /// allows. `tab` is the page the task stood on, or 0 with none. The count its line says is

@@ -82,8 +82,11 @@ pub enum Happened {
     NotGiven { files: Given, why: NotGiven },
     /// A later sweep ended what a run of the task's had left running (wall/leftovers.rs).
     EndedLeft,
-    /// The user stopped the task, which held `pages` pages then.
-    YouStopped { pages: usize },
+    /// The user stopped the task, which held `pages` pages then; `client` names an outside app's.
+    YouStopped {
+        pages: usize,
+        client: Option<SharedString>,
+    },
     /// ilo ended the task's run, as its assistant started with a tool that isn't ilo's own.
     NotOurTools,
 }
@@ -274,7 +277,10 @@ impl Agents {
                     model: model.clone(),
                 },
                 Happened::EndedLeft => IloKind::EndedLeft,
-                Happened::YouStopped { pages } => IloKind::YouStopped { pages: *pages },
+                Happened::YouStopped { pages, client } => IloKind::YouStopped {
+                    pages: *pages,
+                    client: client.clone(),
+                },
                 Happened::NotOurTools => IloKind::NotOurTools,
             };
             let settled = match &placed.kind {
