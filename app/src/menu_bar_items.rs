@@ -56,14 +56,14 @@ pub fn menus(
         MenuItem::separator(),
         MenuItem::os_submenu("Services", SystemMenuType::Services),
         MenuItem::separator(),
-        MenuItem::action(concat!("Hide ", env!("APP_NAME")), Hide),
+        MenuItem::action(concat!("Hide ", env!("PRODUCT_NAME")), Hide),
         MenuItem::action("Hide Others", HideOthers),
         MenuItem::action("Show All", ShowAll),
         MenuItem::separator(),
         named(Command::Quit),
     ]);
     vec![
-        menu(env!("APP_NAME"), app),
+        menu(env!("PRODUCT_NAME"), app),
         menu(
             "File",
             [
@@ -78,7 +78,7 @@ pub fn menus(
                 named(Command::NewPrivateWindow),
                 item(shell::BLANK_WINDOW_ITEM, Command::NewBlankWindow),
                 named(Command::NewBoard),
-                named(Command::ReopenClosedTab),
+                named(Command::ReopenClosedTab).disabled(!bar.reopen_offered),
                 MenuItem::separator(),
                 named(Command::EditUrl),
             ])
@@ -157,7 +157,6 @@ pub fn menus(
                 )),
                 MenuItem::separator(),
                 item(bar.sidebar_title(), Command::ToggleSidebar),
-                item(bar.top_bar_title(), Command::ToggleTopBar),
                 item(bar.pinned_item().0, bar.pinned_item().1).disabled(!bar.pinned_offered),
                 MenuItem::separator(),
                 named(Command::Stop),
@@ -234,6 +233,7 @@ pub fn menus(
                 MenuItem::separator(),
                 named(Command::Clear),
                 named(Command::SortBySite).disabled(!bar.sort_offered),
+                named(Command::SortIntoFolders).disabled(!bar.broom_offered),
                 named(Command::ResetSpaceTabs),
             ],
         ),
@@ -246,6 +246,7 @@ pub fn menus(
                 named(Command::ViewHistory),
                 named(Command::ViewArchive),
                 named(Command::ClearArchive),
+                named(Command::ClearHistory),
                 MenuItem::separator(),
                 named(Command::ClearBrowsingData),
             ],

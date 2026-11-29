@@ -14,12 +14,11 @@ use std::time::Instant;
 use gpui::{Context, MouseButton, SharedString, div, prelude::*, px, svg};
 
 use super::{HOVERED, PRESSED, Shell, access::Accessible, permission::card_listener, plate};
-use crate::dialog::{MOVE, ease_in_out};
+use crate::motion::{LARGE, large};
 use crate::tokens::settings::{CONTROL_HEIGHT, CONTROL_RADIUS};
 use crate::tokens::shell::{
-    FAVICON_DRAWN, FAVICON_SIZE, FAVICON_X, NEW_TAB, NEW_TAB_PLUS, PLATE_INSET, PLATE_RADIUS,
-    SECONDARY, TITLE_GAP, UNSELECTED_TITLE, UPDATE_BANNER, UPDATE_BANNER_GAP, UPDATE_BANNER_GLYPH,
-    UPDATE_BANNER_OPEN,
+    FAVICON_DRAWN, FAVICON_SIZE, FAVICON_X, PLATE_INSET, PLATE_RADIUS, SECONDARY, TITLE_GAP,
+    UNSELECTED_TITLE, UPDATE_BANNER, UPDATE_BANNER_GAP, UPDATE_BANNER_GLYPH, UPDATE_BANNER_OPEN,
 };
 use crate::tokens::text;
 use crate::updates::{self, Action, Stage};
@@ -88,10 +87,7 @@ impl Shell {
     pub(super) fn update_banner_height(&self) -> f32 {
         let rest = self.update_banner_rest();
         match self.update_motion {
-            Some((from, start)) => {
-                let t = (start.elapsed().as_secs_f32() / MOVE).min(1.);
-                from + (rest - from) * ease_in_out(t)
-            }
+            Some((from, start)) => from + (rest - from) * large(start.elapsed().as_secs_f32()),
             None => rest,
         }
     }
@@ -115,7 +111,7 @@ impl Shell {
         let Some((_, start)) = self.update_motion else {
             return;
         };
-        if start.elapsed().as_secs_f32() < MOVE {
+        if start.elapsed().as_secs_f32() < LARGE {
             window.request_animation_frame();
         } else {
             self.update_motion = None;
@@ -223,7 +219,7 @@ impl Shell {
         };
         let height = self.update_banner_height();
         let open = height > UPDATE_BANNER;
-        let app = env!("APP_NAME");
+        let app = env!("PRODUCT_NAME");
         let (rest_words, title, detail, button) = match (&waiting, self.update_restarting) {
             (Waiting::Ready(version), restarting) => (
                 "Update ready",
@@ -232,7 +228,7 @@ impl Shell {
                     None => "The update is ready".into(),
                 },
                 if restarting {
-                    concat!(env!("APP_NAME"), " reopens with your tabs.")
+                    concat!(env!("PRODUCT_NAME"), " reopens with your tabs.")
                 } else {
                     "Your tabs come back."
                 },
@@ -261,7 +257,7 @@ impl Shell {
         // At rest: the glyph, the words on the title column and the version at the end, in small
         // type and + New Tab's inks.
         let collapsed = plate(
-            glyph(UPDATE_BANNER_GLYPH, NEW_TAB_PLUS),
+            glyph(UPDATE_BANNER_GLYPH, self.palette.secondary()),
             div()
                 .flex_1()
                 .min_w_0()
@@ -275,13 +271,13 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(self.palette.text(NEW_TAB))
+                        .text_color(self.palette.text(self.palette.secondary()))
                         .child(rest_words),
                 )
                 .children(waiting.version().clone().map(|version| {
                     div()
                         .flex_none()
-                        .text_color(self.palette.text(NEW_TAB_PLUS))
+                        .text_color(self.palette.text(self.palette.tertiary()))
                         .child(version)
                 })),
         )
@@ -316,7 +312,7 @@ impl Shell {
                     .h(px(DETAIL_LINE))
                     .truncate()
                     .text_size(px(text::SMALL))
-                    .text_color(self.palette.text(SECONDARY))
+                    .text_color(self.palette.gray(SECONDARY))
                     .child(detail),
             )
             .child(
@@ -378,7 +374,7 @@ impl Shell {
                 .rounded(px(PLATE_RADIUS))
                 .overflow_hidden()
                 // Opaque, so the rows it opens over don't show through, under the plate's ink.
-                .bg(self.window_fill_at(1.))
+                .bg(self.window_fill())
                 // Rounded too, as a clip keeps a child's square corners.
                 .child(
                     div()

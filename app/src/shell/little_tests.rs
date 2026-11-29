@@ -701,6 +701,48 @@ fn its_keys_open_the_command_bar_inside_it(cx: &mut TestAppContext) {
     );
 }
 
+/// With no page it keeps its own bar inside it, as before an empty Space rested on the bar
+/// (#4140): no bar is made for its card to rest on, and ⌘L and ⌘T open its bar inside it.
+#[gpui::test]
+fn with_no_page_its_keys_open_its_own_bar_inside_it(cx: &mut TestAppContext) {
+    let host = Rc::new(Recorder::default());
+    let browser = host.clone();
+    let (shell, cx) = cx.add_window_view(|_, cx| Shell::little_window(browser, 9, 1, 1, None, cx));
+    shell.update(cx, |shell, cx| {
+        shell.set_tabs(
+            9,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Folders::default(),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let resting = |shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext| {
+        shell.read_with(cx, |shell, _| (shell.selected, shell.resting.is_some()))
+    };
+    assert_eq!(resting(&shell, cx), (0, false), "its card rests on a bar");
+    for command in [Command::EditUrl, Command::NewTab] {
+        host.take();
+        shell.update(cx, |shell, cx| shell.run(command, "ui", cx));
+        assert!(
+            host.bars_in.borrow_mut().pop().is_some(),
+            "{command:?} opened no bar inside the window"
+        );
+        assert!(
+            host.command_bars.borrow().is_empty(),
+            "{command:?} opened the bar over the title"
+        );
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        resting(&shell, cx),
+        (0, false),
+        "its card came to rest on a bar"
+    );
+}
+
 #[gpui::test]
 fn it_grows_in_from_its_first_frame_on_screen_once(cx: &mut TestAppContext) {
     let host = Rc::new(Recorder::default());
@@ -988,7 +1030,7 @@ fn its_pinned_extensions_end_its_bars_title(cx: &mut TestAppContext) {
     assert!(overflow && shown < 40, "{shown} shown, overflow {overflow}");
 }
 
-/// With Little ilo off in Settings › Features: ⌥⌘N and the command bar's New Little ilo Window
+/// With Little ilo off in Settings › Features: ⌥⌘N and the command bar's New Little Window
 /// open nothing and aren't offered, File has none, and ⌥⌘-click on a Today tab's row is a click.
 /// On again, all of it comes back.
 #[gpui::test]
@@ -1012,10 +1054,10 @@ fn off_nothing_offers_or_opens_a_little_window(cx: &mut TestAppContext) {
         assert!(!shell.offers(Command::NewLittleWindow));
         assert!(
             shell.menu_bar(cx).little_off,
-            "File still has New Little ilo Window"
+            "File still has New Little Window"
         );
         assert_eq!(
-            shell.bar_name("New Little ilo Window", Command::NewLittleWindow, cx),
+            shell.bar_name("New Little Window", Command::NewLittleWindow, cx),
             None
         );
     });
@@ -1057,4 +1099,31 @@ fn its_bar_says_a_sign_in_page_is_closing(cx: &mut TestAppContext) {
     shell.update(cx, |shell, cx| shell.set_little_closing(false, cx));
     assert_eq!(title(&shell, cx), before);
     assert!(host.take().is_empty());
+}
+
+/// ⌘L's bar in a Little ilo window is 500 wide, centred across its UI, its top exactly a third of
+/// the way down (Arc): 213.33 in a 900 × 640 one. The host puts a window on whole points, so the
+/// Mac's check reads 214 there, which little.sh allows between the third's floor and ceiling and
+/// leaves the third itself to this test (#4500).
+#[gpui::test]
+fn the_bar_opens_a_third_of_the_way_down_across_the_window(cx: &mut TestAppContext) {
+    use crate::tokens::command_bar::{LITTLE_DOWN, LITTLE_WIDTH};
+    use gpui::{px, size};
+
+    let (shell, cx, _) = drawn_little(cx);
+    let bar = shell.update(cx, |shell, _| {
+        shell.viewport = size(px(900.), px(640.));
+        shell.little_bar_bounds()
+    });
+    assert_eq!(bar.size.width, px(LITTLE_WIDTH));
+    assert_eq!(bar.left(), px((900. - LITTLE_WIDTH) / 2.));
+    assert!(
+        (f32::from(bar.top()) - 640. * LITTLE_DOWN).abs() < 0.01,
+        "its top is {:?}, not a third of 640",
+        bar.top()
+    );
+    assert!(
+        (640. * LITTLE_DOWN - 640. / 3.).abs() < 0.01,
+        "the token isn't a third"
+    );
 }

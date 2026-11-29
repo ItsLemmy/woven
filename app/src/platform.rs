@@ -22,7 +22,32 @@ pub fn keeps_passkeys() -> bool {
     false
 }
 
+/// How long the caret shows, then hides, as the system blinks it: the Mac's insertion-point
+/// blink, where the user's defaults set one. Elsewhere None, and the caret blinks half a second
+/// each.
+pub fn caret_blink() -> Option<(std::time::Duration, std::time::Duration)> {
+    #[cfg(target_os = "macos")]
+    {
+        let (mut on, mut off) = (0., 0.);
+        if unsafe { host_caret_blink(&mut on, &mut off) } {
+            let ms = |ms: f64| std::time::Duration::from_secs_f64(ms / 1000.);
+            return Some((ms(on), ms(off)));
+        }
+    }
+    None
+}
+
+/// Makes `overlay`, which the host grows in, come and go as a small floating surface does
+/// (motion.rs): from `from` of its size, over `motion::SMALL` on its curve both ways, its fades
+/// too, so every host takes them from the token file (#4413).
+pub fn overlay_moves_small(overlay: c_int, from: f64) {
+    let small = f64::from(browser::motion::SMALL);
+    let [x1, y1, x2, y2] = browser::motion::SMALL_EASE.map(f64::from);
+    unsafe { host_set_overlay_motion(overlay, from, small, small, x1, y1, x2, y2) };
+}
+
 unsafe extern "C" {
+    pub fn host_has_window_material() -> bool;
     #[cfg(target_os = "macos")]
     pub fn host_set_scripting(scripting: *const host_scripting);
     // Apple's Translation (platform/mac/translate.swift): the user's language, where the Mac
@@ -142,6 +167,8 @@ unsafe extern "C" {
     pub fn host_reduce_motion() -> bool;
     #[cfg(not(target_os = "linux"))]
     pub fn host_watch_reduce_motion(changed: extern "C" fn());
+    #[cfg(target_os = "macos")]
+    fn host_caret_blink(on: *mut f64, off: *mut f64) -> bool;
     #[cfg(not(target_os = "linux"))]
     pub fn host_twelve_hour_clock() -> bool;
     pub fn host_is_default_browser() -> bool;
@@ -169,7 +196,16 @@ unsafe extern "C" {
     pub fn host_set_overlay_radius(overlay: c_int, radius: f64);
     pub fn host_set_overlay_growth(overlay: c_int, x: f64, y: f64);
     pub fn host_set_overlay_shrink(overlay: c_int);
-    pub fn host_set_overlay_motion(overlay: c_int, from: f64, seconds: f64, out: f64);
+    pub fn host_set_overlay_motion(
+        overlay: c_int,
+        from: f64,
+        seconds: f64,
+        out: f64,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+    );
     pub fn host_set_overlays_still(still: bool);
     pub fn host_show_overlay(
         overlay: c_int,
@@ -250,8 +286,6 @@ unsafe extern "C" {
     ) -> bool;
     #[cfg(target_os = "windows")]
     pub fn host_maximize_window(ui_view: *mut c_void);
-    #[cfg(target_os = "windows")]
-    pub fn host_set_window_buttons_right(ui_view: *mut c_void, right: bool);
     pub fn host_add_reveal(
         ui_view: *mut c_void,
         reveal_view: *mut c_void,
@@ -259,15 +293,18 @@ unsafe extern "C" {
     );
     pub fn host_show_reveal(ui_view: *mut c_void, width: f64);
     pub fn host_hide_reveal(ui_view: *mut c_void);
+    pub fn host_add_edge_knot(ui_view: *mut c_void, edge_knot_view: *mut c_void, margin: f64);
+    pub fn host_show_edge_knot(ui_view: *mut c_void, top: f64, width: f64, height: f64);
+    pub fn host_hide_edge_knot(ui_view: *mut c_void);
     pub fn host_detent();
-    pub fn host_dock_dot_launch(profile_dir: *const c_char);
-    pub fn host_dock_dot(colored: bool, color: u32);
     pub fn host_app_active() -> bool;
     pub fn host_needs_you_badge(count: c_int);
     #[cfg(not(target_os = "linux"))]
     pub fn host_needs_you_notify(id: u64, title: *const c_char, body: *const c_char);
     #[cfg(not(target_os = "linux"))]
     pub fn host_watch_needs_you(clicked: extern "C" fn(id: u64));
+    #[cfg(not(target_os = "linux"))]
+    pub fn host_keep_awake(on: bool, reason: *const c_char);
     pub fn host_watch_control(released: extern "C" fn());
     pub fn host_take_drops(
         dragged: extern "C" fn(
@@ -337,6 +374,13 @@ unsafe extern "C" {
     pub fn host_add_settings(settings_view: *mut c_void);
     pub fn host_show_settings();
     pub fn host_hide_settings();
+    pub fn host_hold_window(ui_view: *mut c_void);
+    pub fn host_add_first_run(first_run_view: *mut c_void);
+    pub fn host_set_first_run_frame(width: f64, height: f64, radius: f64, frame: u64);
+    #[cfg(target_os = "macos")]
+    pub fn host_grow_first_run(reveal: f64) -> bool;
+    pub fn host_show_first_run();
+    pub fn host_close_first_run();
     pub fn host_close_other_window() -> bool;
     #[cfg(not(target_os = "linux"))]
     pub fn host_ask(
@@ -358,6 +402,8 @@ unsafe extern "C" {
     pub fn host_hide_dialog();
     pub fn host_dialog_leaving();
     pub fn host_add_site_controls(view: *mut c_void, dismissed: extern "C" fn());
+    #[cfg(target_os = "macos")]
+    pub fn host_menu_window_on_undo(undo: extern "C" fn() -> bool);
     pub fn host_add_menu_window(
         view: *mut c_void,
         pointer: extern "C" fn(kind: i32, x: f64, y: f64) -> bool,
@@ -372,6 +418,19 @@ unsafe extern "C" {
         width: f64,
         height: f64,
     );
+    #[cfg(target_os = "macos")]
+    pub fn host_set_menu_glass(panels: *const f64, count: usize, light: bool);
+    #[cfg(target_os = "macos")]
+    pub fn host_set_glass(
+        view: *mut c_void,
+        left: f64,
+        top: f64,
+        width: f64,
+        height: f64,
+        radius: f64,
+        opacity: f64,
+        light: bool,
+    ) -> bool;
     pub fn host_hide_menu_window();
     pub fn host_menu_area(ui_view: *mut c_void, in_reveal: bool, area: *mut f64);
     pub fn host_show_site_controls(

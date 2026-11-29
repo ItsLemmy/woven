@@ -23,12 +23,16 @@ use gpui::{
 };
 
 use crate::elevation::{Level, WINDOW_MARGIN};
+use crate::hover_intent::{Intent, Next};
+use crate::motion::ms;
+// Its times, as tokens (#4108).
 use crate::palette::{
-    Palette, STATE_HOVERED, STATE_PRESSED, STATE_SELECTED, STATE_SELECTED_HOVERED,
+    Float, Palette, STATE_HOVERED, STATE_PRESSED, STATE_SELECTED, STATE_SELECTED_HOVERED,
 };
 use crate::recent::{List, Recent, Row as RecentRow};
-use crate::shell::{PagePicture, cubic_bezier, scaled::scaled, spring};
+use crate::shell::{PagePicture, scaled::scaled, spring};
 use crate::tokens::folder_preview as rows;
+use crate::tokens::hover_card::motion;
 use crate::tokens::hover_card::{
     BUTTON, BUTTON_GAP, BUTTON_INSET, BUTTON_RADIUS, FAVICON, GLYPH, GLYPH_ALPHA, GROUND, HOST,
     HOST_SIZE, PADDING, PAUSED_GAP, PICTURE_DEFAULT, PICTURE_LEAST, PICTURE_MOST, PICTURE_RADIUS,
@@ -41,10 +45,10 @@ pub use crate::tokens::hover_card::{EDGE, GAP, WIDTH};
 
 /// How long the pointer rests on a row before its card shows: Dia's, sooner than the tooltip's
 /// delay (docs/ux-spec.md › Tooltip).
-pub const DWELL: Duration = Duration::from_millis(500);
+pub const DWELL: Duration = ms(motion::DWELL);
 /// How long the card stays after the pointer leaves its row, for the pointer to cross the gap onto
 /// it (ours).
-pub const LEAVE: Duration = Duration::from_millis(150);
+pub const LEAVE: Duration = ms(motion::LEAVE);
 /// The picture's box is as wide as the card inside its padding.
 pub const INNER: f32 = WIDTH - 2. * PADDING;
 /// The pixels the core scales a picture down to fit: the picture's box at its tallest, at the
@@ -64,14 +68,15 @@ const TEXT: f32 = TEXT_TOP + TITLE_LINE + BUTTON + BUTTON_INSET;
 
 /// Dia's motion (docs/ux-spec.md › Motion › Hover card in, out): the card grows from 0.92 of its
 /// size on a spring of 0.25 s and ζ 0.75 as it fades in, and springs back to 0.92 on 0.2 s and
-/// ζ 0.6 as it fades out, each fade over 100 ms on the same curve. Its window hides as the fade
-/// out ends, since nothing of it shows after.
+/// ζ 0.6 as it fades out. The springs move its size alone; each fade is a small surface's, over
+/// `SMALL` on its curve (motion.rs).
+/// Its window hides as the fade out ends, since nothing of it shows after.
 const FROM: f32 = 0.92;
 const IN_RESPONSE: f32 = 0.25;
 const IN_DAMPING: f32 = 0.75;
 const OUT_RESPONSE: f32 = 0.2;
 const OUT_DAMPING: f32 = 0.6;
-pub const FADE: Duration = Duration::from_millis(100);
+pub const FADE: Duration = ms(crate::motion::SMALL);
 
 /// How big the card is drawn, from FROM to its size, and how opaque.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,13 +106,7 @@ impl Pose {
 
 /// How far a fade is `seconds` in, from 0 to 1.
 fn fade(seconds: f32) -> f32 {
-    cubic_bezier(
-        0.25,
-        0.46,
-        0.45,
-        0.94,
-        (seconds / FADE.as_secs_f32()).min(1.),
-    )
+    crate::motion::small(seconds)
 }
 
 /// The card is going: when it started, where its motion was then, and the timer that hides its
@@ -353,6 +352,8 @@ pub struct HoverCard {
     /// The dwell's timer, or the leave's once the pointer has left the shown card's row. Dropping
     /// it cancels it.
     wait: Option<Task<()>>,
+    /// When the card shows: after DWELL, or at once while one shows.
+    intent: Intent,
     /// The pointer is on the card, which keeps it.
     on_card: bool,
     drawn: Option<Drawn>,
@@ -431,6 +432,7 @@ pub fn open_at(
             shown: None,
             resting: None,
             wait: None,
+            intent: Intent::new(DWELL),
             on_card: false,
             drawn: None,
             appeared: None,
@@ -574,30 +576,45 @@ pub fn forget_all(cx: &mut App) {
 
 impl HoverCard {
     fn rest(&mut self, rest: Rest, cx: &mut Context<Self>) {
-        if self.shown.is_some() {
-            self.wait = None;
-            self.resting = None;
-            return self.show(rest, cx);
-        }
+        // The row it already waits on keeps its wait, and shows as it is now.
         let tab = rest.card.tab;
-        let waiting = self
-            .resting
-            .as_ref()
-            .is_some_and(|resting| resting.card.tab == tab);
-        self.resting = Some(rest);
-        if waiting {
+        if (self.resting.as_ref()).is_some_and(|resting| resting.card.tab == tab) {
+            self.resting = Some(rest);
             return;
         }
+        match self.intent.enter(self.clock.now()) {
+            Next::Open => {
+                self.wait = None;
+                self.resting = None;
+                self.show(rest, cx)
+            }
+            Next::Wait(delay) => {
+                self.resting = Some(rest);
+                self.wake_after(delay, cx);
+            }
+        }
+    }
+
+    /// Wakes after `delay` for the row it waits on.
+    fn wake_after(&mut self, delay: Duration, cx: &mut Context<Self>) {
         self.wait = Some(cx.spawn(async move |card, cx| {
-            cx.background_executor().timer(DWELL).await;
-            card.update(cx, |card, cx| {
-                card.wait = None;
-                if let Some(rest) = card.resting.take() {
-                    card.show(rest, cx)
-                }
-            })
-            .ok();
+            cx.background_executor().timer(delay).await;
+            card.update(cx, |card, cx| card.woke(cx)).ok();
         }));
+    }
+
+    /// Its timer woke: the card shows once the pointer has rested its whole dwell, and a wake that
+    /// came early waits out the rest.
+    fn woke(&mut self, cx: &mut Context<Self>) {
+        self.wait = None;
+        let now = self.clock.now();
+        if self.intent.due(now) {
+            if let Some(rest) = self.resting.take() {
+                self.show(rest, cx)
+            }
+        } else if let Some(left) = self.intent.early(now) {
+            self.wake_after(left, cx)
+        }
     }
 
     fn left(&mut self, tab: u64, cx: &mut Context<Self>) {
@@ -608,6 +625,7 @@ impl HoverCard {
         {
             self.resting = None;
             self.wait = None;
+            self.intent.leave();
         }
         if self.shown.as_ref().is_some_and(|rest| rest.card.tab == tab) && !self.on_card {
             self.leave_after(cx);
@@ -738,6 +756,7 @@ impl HoverCard {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.wait = None;
         self.resting = None;
+        self.intent.close(self.clock.now());
         self.pointer_on(false, cx);
         if self.shown.is_none() {
             return;
@@ -1044,7 +1063,7 @@ impl Render for HoverCard {
                 .h(px(drawn.height))
                 .rounded(px(RADIUS))
                 .shadow(Level::Popover.shadow())
-                .bg(palette.overlay)
+                .bg(Float::HoverCard.fill(palette.tone))
                 .opacity(pose.opacity)
                 .children(picture)
                 .child(title)

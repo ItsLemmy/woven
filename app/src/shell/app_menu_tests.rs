@@ -8,20 +8,20 @@ use gpui::{
 };
 
 use crate::shell::{
-    FOOTER_HEIGHT, PLUS_INSET, SWITCHER_INSET, Shell,
+    FOOTER_HEIGHT, Shell,
     commands::{Command, bind_keys},
     recorder::Recorder,
 };
-use crate::tokens::shell::{NAV_PITCH, NAV_SIZE, SPACE_PITCH};
+use crate::tokens::shell::{LIBRARY_BUTTON, NAV_SIZE};
 
 const TITLES: [&str; 7] = [
     "Settings…",
     "Import from Other Browsers…",
     "Privacy Policy",
     "",
-    concat!("About ", env!("APP_NAME")),
+    concat!("About ", env!("PRODUCT_NAME")),
     "",
-    concat!("Quit ", env!("APP_NAME")),
+    concat!("Quit ", env!("PRODUCT_NAME")),
 ];
 
 /// A window with two Spaces, drawn with the menu control as off the Mac if `control`.
@@ -57,10 +57,10 @@ fn window(
     (shell, cx, host)
 }
 
-/// The menu control's plate's top left, as the footer places it before the +.
+/// The menu control's plate's top left, as the footer places it after the Library button.
 fn plate(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Point<Pixels> {
     shell.read_with(cx, |shell, _| {
-        let x = shell.width() - PLUS_INSET - NAV_PITCH - NAV_SIZE;
+        let x = crate::shell::library::LIBRARY_BACK_INSET + LIBRARY_BUTTON;
         let y = f32::from(shell.viewport.height) - (FOOTER_HEIGHT + NAV_SIZE) / 2.;
         point(px(x), px(y))
     })
@@ -141,31 +141,12 @@ fn each_of_the_menus_items_does_what_the_menu_bars_does(cx: &mut TestAppContext)
     );
 }
 
-/// On the Mac the menu bar holds ilo's menu, so the footer has no control and its place is the
-/// switcher's.
+/// On the Mac the menu bar holds ilo's menu, so the footer has no control.
 #[gpui::test]
 fn the_mac_has_no_menu_control(cx: &mut TestAppContext) {
     let (shell, cx, host) = window(cx, false);
     click_control(&shell, cx);
     assert!(host.menus.borrow().is_empty());
-}
-
-/// The switcher keeps its centre over what's left between the Library and the control, so at the
-/// sidebar's 228 three Spaces' dots fit at their pitch where four did.
-#[gpui::test]
-fn the_switcher_leaves_the_control_its_pitch(cx: &mut TestAppContext) {
-    let (shell, cx, _) = window(cx, true);
-    let span = shell.update(cx, |shell, _| {
-        shell.sidebar_width = 228.;
-        shell.switcher_span()
-    });
-    assert_eq!(span, 228. - 2. * SWITCHER_INSET - NAV_PITCH);
-    let full = |count: usize| {
-        crate::shell::footer::space_cells(span, count, 0)
-            .iter()
-            .all(|&cell| cell == SPACE_PITCH)
-    };
-    assert!(full(3) && !full(4));
 }
 
 /// Focus ilo Menu as F10 from `from` runs it: the page's, or the UI's.
@@ -295,5 +276,57 @@ fn the_bar_finds_focus_ilo_menu() {
             found.iter().any(|row| row.command == Command::FocusMenu),
             "{typed} didn't find {name}"
         );
+    }
+}
+
+/// The menu's About, Hide and Quit are found by the product's name: the command bar finds About
+/// and Quit by it, and Settings › Shortcuts lists the three under it. Where the bundle's files keep
+/// another name, that one finds none of the three.
+#[test]
+fn about_hide_and_quit_are_found_by_the_products_name() {
+    let product = crate::product::PRODUCT;
+    let find =
+        |typed: &str| crate::shell::find_commands(typed, &Default::default(), |name, _| Some(name));
+    let rows = crate::settings_shortcuts::SHORTCUTS
+        .iter()
+        .find(|(group, _)| *group == product)
+        .map(|(_, rows)| rows.iter().map(|(name, _)| *name).collect::<Vec<_>>())
+        .unwrap_or_default();
+    for (word, command) in [
+        ("About", Some(Command::About)),
+        ("Hide", None),
+        ("Quit", Some(Command::Quit)),
+    ] {
+        let name = format!("{word} {product}");
+        assert!(rows.contains(&name.as_str()), "Shortcuts lists no {name}");
+        let Some(command) = command else { continue };
+        assert_eq!(command.title(), name);
+        for typed in [name.as_str(), product] {
+            assert!(
+                find(typed).iter().any(|row| row.command == command),
+                "{typed} didn't find {name}"
+            );
+        }
+    }
+    let files = env!("APP_NAME");
+    if files.eq_ignore_ascii_case(product) {
+        return;
+    }
+    let found = find(files);
+    for command in [Command::About, Command::Quit] {
+        assert!(
+            !found.iter().any(|row| row.command == command),
+            "{files} found {}",
+            command.title()
+        );
+    }
+    let named = crate::settings_shortcuts::SHORTCUTS
+        .iter()
+        .flat_map(|(_, rows)| rows.iter().map(|(name, _)| *name));
+    for name in named {
+        let three = ["About ", "Hide ", "Quit "]
+            .iter()
+            .any(|word| name.strip_prefix(word) == Some(files));
+        assert!(!three, "Shortcuts still lists {name}");
     }
 }

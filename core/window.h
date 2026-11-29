@@ -15,6 +15,7 @@
 #include "base/observer_list.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
+#include "browser_core/closed_rule.h"
 #include "browser_core/overlay_lend.h"
 #include "browser_core/public/browser_core.h"
 #include "browser_core/session.h"
@@ -42,6 +43,10 @@ namespace ui {
 class SimpleMenuModel;
 }  // namespace ui
 
+namespace tabs {
+class TabDialogManager;
+}  // namespace tabs
+
 namespace views {
 class Widget;
 class WidgetDelegate;
@@ -49,6 +54,7 @@ class WidgetDelegate;
 
 namespace browser_core {
 
+struct ArchivedTab;
 class SidePanel;
 class Space;
 class Suggestions;
@@ -89,6 +95,10 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // The window that shows |tab|'s page, focused or beside the tab it shows in a split view, else
   // null. A window whose page another window took doesn't show it.
   static Window* Showing(bc_id tab);
+  // Gives an agent's page the size a watch gives it, the front window's or, with none open, the
+  // last one's (AgentPageArea), so watching it never lays it out again, and one in a tile is shown
+  // at its own size there (#4441). Not while a window shows it, whose frame it has, nor for null.
+  static void GiveAgentPageItsSize(content::WebContents* contents);
   // A video's Mini Player took the keyboard, so the window that let it go wasn't left for another
   // app or window. On Linux it can take it after that window asked (OnWidgetActivationChanged).
   // Returns the window the user was in last, unless they had left it for another app or window.
@@ -125,9 +135,14 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // The same for a press on |dialog|, a tab's dialog in browser window |window|, for the tab it
   // shows over.
   static void DialogPressed(views::Widget* window, views::Widget* dialog);
+  // What shows Chrome's dialogs over |contents|'s page, as its tab's, or null.
+  static tabs::TabDialogManager* DialogsOf(content::WebContents* contents);
+  // The dialog Chrome has for |contents|'s tab, over whichever window, shown or not, or null.
+  static views::Widget* TabDialog(content::WebContents* contents);
   // The hook for Chrome's tabs (hooks.h): |contents|, which asked to be shown, as Picture in
-  // Picture's way back to its tab does, shows in the window holding it, in its Space.
-  static void ActivateContents(content::WebContents* contents);
+  // Picture's way back to its tab does, shows in the window holding it, in its Space. Returns
+  // whether Chrome activates that window: not for an agent's tab, which stays where it is.
+  static bool ActivateContents(content::WebContents* contents);
   // |tab|'s page committed in a new view: each window showing it gives that view the keyboard, if
   // the page had it.
   static void PageCommittedInNewView(bc_id tab);
@@ -162,6 +177,21 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // Takes the favorite |tab| to |index| in the pinned tabs or |folder| or the Today tabs of the
   // Space its window shows. See bc_tab_move.
   static void Unfavorite(bc_id tab, bool pinned, bc_id folder, size_t index);
+  // Gives the favorite |tab| to the agent whose Space |space| is, in its profile
+  // (bc_tab_give_to_agent): it's a tab of that Space, a favorite no longer, and a tab without a
+  // page keeps its tile, which this returns (handed.h). Each window that showed it shows what its
+  // Space picks next, as when a favorite unloads. 0, changing nothing, for a favorite in a split
+  // view, one of another profile, or while its profile isn't loaded.
+  static bc_id GiveFavorite(bc_id tab, bc_id space);
+  // |tab|, in an agent's Space, takes back the tile |keeper| kept for it, the favorite it was, out
+  // of the Space, and |keeper| closes. False, changing nothing, if |keeper| isn't a favorite of
+  // |tab|'s profile.
+  static bool ReturnFavorite(bc_id tab, bc_id keeper);
+  // Gives |tab|, which an agent has from the user (bc_tab_give_to_agent), back to the user: where
+  // it left, as bc_tab_return_from_agent does, or if the Space it left is gone or in another
+  // profile now, to the top of the first Space of the user's, one of its own profile first.
+  // Nothing for a tab no agent has from the user.
+  static void GiveBack(bc_id tab);
   // Has each window that shows |space| show the Space before it, else the one after it, and closes
   // its tabs. The Space goes with the last of them. False, doing nothing, if it's the last Space
   // not going.
@@ -181,6 +211,15 @@ class Window : public web_modal::WebContentsModalDialogHost,
   static void CloseTab(bc_id tab, bool discard = false);
   // |tab|'s page kept it as the user closed it, as Stay on its beforeunload does (#3890).
   static void ClosingKept(bc_id tab);
+  // Closes |tab| as CloseTab does, for auto-archive's timer: it goes in the archive but isn't among
+  // the tabs ReopenClosedTab reopens, which are the ones the user closed (#4408).
+  static void CloseForArchive(bc_id tab);
+  // The history of the closed tab |tab| while it keeps it (ArchiveWithHistory), and its place in
+  // its Space's Today tabs in |index|, for the session file to keep, or null.
+  static const SavedTab* ClosedHistory(bc_id tab, size_t* index);
+  // Gives the archive's |row|, which a relaunch brought back, the history the session file kept,
+  // |saved|, at |index|, so ⇧⌘T brings it back as before the quit.
+  static void LoadClosedHistory(const ArchivedTab& row, size_t index, SavedTab saved);
   // Keeps nothing of |tab|'s page, |url|, as it closes while still there: it isn't archived or
   // among the tabs ReopenClosedTab reopens (bc_tab_forget_page).
   static void ForgetPage(bc_id tab, const GURL& url);
@@ -192,8 +231,9 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // Chrome's active tab does to another window, and its old Space shows next what it would once the
   // tab closed. Into another profile's Space it goes as a new tab, as bc_tab_move_to_space says.
   // Into an agent's Space only |to_agent|, as the user gives the agent the tab
-  // (bc_tab_give_to_agent), and then nowhere else.
-  static void MoveToSpace(bc_id tab, bc_id space, bool to_agent = false);
+  // (bc_tab_give_to_agent), and then nowhere else; no window goes with it then, nor unless
+  // |follows|.
+  static void MoveToSpace(bc_id tab, bc_id space, bool to_agent = false, bool follows = true);
   // Moves |folder|, with the folders and pinned tabs in it, to the bottom of |space|'s pinned tabs,
   // as bc_folder_move_to_space says: a window showing one of its tabs goes with it, as with
   // MoveToSpace, and into another profile's Space each tab goes as a new one. Never into an agent's
@@ -265,6 +305,13 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // Where the selected tab's page goes, in the window, and the radius of its corners. A split view
   // shares it out between its pages.
   void SetPageFrame(const gfx::Rect& frame, double corner_radius);
+  // The size this window gives a thread's page it watches (bc_window_set_agent_page_size). A
+  // change gives every agent's page no window shows its new size, as GiveAgentPageItsSize does.
+  void SetAgentPageSize(const gfx::Size& size);
+  // That size, or the page frame's until the app gives one.
+  gfx::Size AgentPageSize() const {
+    return agent_page_size_.IsEmpty() ? page_frame_.size() : agent_page_size_;
+  }
   // The ring the focused page of a split view has inside its edge, 0xRRGGBB.
   void SetFocusColor(uint32_t color);
   // What the pages it shows show until their first frame, 0xRRGGBB.
@@ -306,6 +353,8 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // tabs, else at the top of the Space the window shows. Shows it, and its Space. Returns its id, or
   // 0 if there's none.
   bc_id ReopenClosedTab();
+  // What ReopenClosedTab would bring back: a tab, a window, or nothing. See bc_window_closed_next.
+  bc_closed_next ClosedNext() const;
   // As ReopenClosedTab, for the closed tab that had the id |id| rather than the one closed last,
   // and shown only if |show|: otherwise the tab shown stays. Returns the new tab's id, or 0 if it
   // isn't among the closed tabs any more.
@@ -360,6 +409,8 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // Deletes |profile|'s visits to |url| in the span, among the window's removals, which are then
   // for |profile|. See bc_window_remove_history.
   bc_id RemoveHistory(Profile* profile, const GURL& url, base::Time begin, base::Time end);
+  // As RemoveHistory, every page's visits in the span. See bc_window_clear_history.
+  bc_id ClearHistory(Profile* profile, base::Time begin, base::Time end);
   // Lets go of what each window built on |profile|, which is about to go.
   static void LetProfileGo(Profile* profile);
 
@@ -371,8 +422,9 @@ class Window : public web_modal::WebContentsModalDialogHost,
                                 bool when_shown,
                                 bool typed_http);
   // Opens |url| for |profile| in a tab behind, loading at once, that |space| holds before its page
-  // starts (Space::Expect), for the caller to place there.
-  content::WebContents* OpenHeld(Space& space, Profile* profile, const GURL& url);
+  // starts (Space::Expect), for the caller to place there. |load| hears the id of the navigation
+  // its page starts with, or 0 if none started.
+  content::WebContents* OpenHeld(Space& space, Profile* profile, const GURL& url, int64_t* load);
   // Opens |url| in a tab |pinned| opened, as a link opened in front, so it's at the top of the
   // Today tabs, shown if the window shows its Space, and closing it shows |pinned| again. Null as
   // OpenTab.
@@ -401,6 +453,9 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // private window, and the last regular one, ask each Browser to close instead, which runs their
   // pages' unload handlers; a page can keep it open.
   void Close();
+  // Closes a Little ilo window auto-archive found unused, its tabs into the archive as
+  // CloseForArchive closes one.
+  void CloseUnused();
 
   // From the stand-in, as |browser| goes.
   void OnBrowserGone(BrowserWindowInterface* browser);
@@ -431,6 +486,9 @@ class Window : public web_modal::WebContentsModalDialogHost,
   void OnWidgetBoundsChanged(views::Widget* widget, const gfx::Rect& new_bounds) override;
 
  private:
+  // The newest the user closed in the profile of the Space shown, for a window not private:
+  // the archive's tabs and, for an app that opens them, the closed windows.
+  std::optional<closed_rule::Closed> NextClosed() const;
   class ClientView;
   struct Held {
     raw_ptr<BrowserWindowInterface> browser;
@@ -443,11 +501,16 @@ class Window : public web_modal::WebContentsModalDialogHost,
     bool split;
     // Whether it was the tab the window showed.
     bool selected;
+    // Its today's folder, among the Clear's folders, else -1.
+    int folder = -1;
   };
   // What one Clear closed, under the id bc_window_clear gave the app.
   struct ClearedTabs {
     bc_id id;
     std::vector<Cleared> tabs;
+    // The today's folders its tabs were in, which go with them and come back with them, kept for
+    // as long as the tabs are.
+    std::vector<SavedFolder> folders;
   };
   Window(bc_id id, const gfx::Rect& bounds, void* ui_view, bool behind);
 
@@ -461,16 +524,23 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // A copy of |contents| in |browser|, one of the window's, not shown, with its tab's name, icon and
   // mute. Returns its id.
   bc_id CloneInto(BrowserWindowInterface& browser, content::WebContents& contents);
-  // |split_with| is the tab whose page opened it to show beside it, or 0.
+  // |split_with| is the tab whose page opened it to show beside it, or 0. |made_for| is the Space
+  // it was made for, or 0 (MadeFor in window.cc).
   void ReportTabOpened(bc_id tab,
                        bc_id opener,
                        bool foreground,
                        bc_id split_with,
                        std::optional<bc_rect> popup,
-                       bool popup_placed);
-  // The Space a tab opened by |opener|, or by nothing for 0, goes to: its opener's, else the one
-  // the window shows.
-  Space* SpaceForOpened(bc_id opener) const;
+                       bool popup_placed,
+                       bc_id made_for);
+  // The Space the tab of |contents| goes to, opened by |opener|, or by nothing for 0, and made for
+  // the Space |made_for|, or none for 0, by the rule (agent_space_rule::ListedIn). Null if it has
+  // nowhere to go.
+  Space* SpaceForOpened(content::WebContents* contents, bc_id opener, bc_id made_for) const;
+  // Forgets, once the task naming it is over, the page that opens the tab the tab strip adds next:
+  // Navigate adds that tab inside the task or adds none, and a tab added later is never its.
+  void ForgetNextTabsOpenerSoon();
+  void ForgetNextTabsOpener();
   // Opens the tab |params| asks for, behind, with nothing loaded until it's first shown.
   content::WebContents* OpenBehind(NavigateParams& params);
   // Moves the pages of |tab| and its split view into this window's Browsers from the windows
@@ -493,8 +563,14 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // else no page: for the window's own picks, which never take another window's page.
   void Pick(bc_id tab);
   // |tab| went from |from| to |space|, as |moved|: each window showing it goes with it, and each
-  // that would show it in |from| shows |next| there instead.
-  static void FollowMove(bc_id tab, bc_id moved, bc_id from, bc_id space, bc_id next);
+  // that would show it in |from| shows |next| there instead. Unless it |follows|, a window showing
+  // it stays where it is and shows |next|, as for a tab the user gives an agent.
+  static void FollowMove(bc_id tab,
+                         bc_id moved,
+                         bc_id from,
+                         bc_id space,
+                         bc_id next,
+                         bool follows = true);
   // Shows next_after_closing_, as the tab shown has closed.
   void SelectAfterClosing();
   // Chrome stopped a close or a quit (|closing| false): the window stays if its Browsers did.
@@ -554,6 +630,8 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // The tab each Space the window showed had shown when it left that Space.
   std::map<bc_id, bc_id> selected_in_space_;
   gfx::Rect page_frame_;
+  // The size a watch here gives a thread's page, empty until the app says.
+  gfx::Size agent_page_size_;
   // The focused page's part of it in a split view, else all of it: where the tab's dialogs go.
   gfx::Rect focused_frame_;
   double page_corner_radius_ = 0;
@@ -596,6 +674,9 @@ class Window : public web_modal::WebContentsModalDialogHost,
   bc_id split_with_ = 0;
   // The agent's tab whose page opens the tab the tab strip adds next (AdjustNavigate), or 0.
   bc_id agent_opener_ = 0;
+  // The tab in an agent's Space whose page opens the tab the tab strip adds next, where nothing
+  // has made that tab the Space's yet (AdjustNavigate), or 0.
+  bc_id agents_source_ = 0;
   // What the page asked of the pop-up the navigation being made opens, until its tab is inserted.
   std::optional<bc_rect> popup_;
   bool popup_placed_ = false;

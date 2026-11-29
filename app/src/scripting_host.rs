@@ -1,11 +1,12 @@
 //! AppleScript's way in (scripting.mm, ilo.sdef, #704): what the Mac's host asks for a script, which
 //! the app answers from what each window's sidebar shows, and the commands, which go through the
 //! UI's own paths, as a click's do: Shell's for a Space or a tab shown, ⌘N's window, ⌘T's tab, a
-//! link from another app's. Settings › Agents' switch lets scripts in, and the Agents log each
+//! link from another app's. Settings › Other apps' switch lets scripts in, and the Agents log each
 //! Apple Event once (agents/scripts.rs).
 
 use super::*;
 use browser::agents::scripts;
+use browser::product::PRODUCT;
 
 /// Copies `text` into `out` as bc_space_name copies: up to `capacity` less one bytes, then a nul,
 /// and returns its whole length.
@@ -260,7 +261,7 @@ extern "C" fn new_tab(
 /// Why a command was refused, as the script's error says it.
 fn refusal(refused: &str) -> String {
     match refused {
-        "" | scripts::OFF => "Scripts are off in ilo's Settings › Agents.".into(),
+        "" | scripts::OFF => format!("Scripts are off in {PRODUCT}'s Settings › Other apps."),
         why => {
             let mut why = why.to_string();
             why[..1].make_ascii_uppercase();

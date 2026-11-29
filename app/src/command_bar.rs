@@ -8,24 +8,38 @@
 //! as Arc's does. What it asks of the core and of its window goes through `Host`.
 
 use std::time::Instant;
-use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, Entity, Focusable, FontWeight,
     Global, HoverListenerMode, Hsla, Image, KeyBinding, Pixels, Rgba, ScrollHandle, SharedString,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, actions, div, img, point, prelude::*, px, size, svg,
+    TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowKind, WindowOptions, actions, div, img, point, prelude::*, px, size, svg,
 };
 use gpui::{Role, Size, accesskit::Live, canvas};
 
 use crate::{
+    dismissal::{self, By, Close, Why},
     palette,
-    shell::{self, Match},
+    shell::{self, Match, MenuEntry},
     text_input::{self, PasteAndGo, PasteAndSearch, TextInput, without_javascript},
     tooltip::{Anchor, Tip},
 };
 
+use crate::model_menu::SIGN_IN;
+pub use crate::model_menu::{
+    ModelPick, TaskAgent, TaskAgents, account_agents, model_choices, model_words, next_model,
+    starts_on,
+};
+
 mod calculator;
+pub mod choices;
+mod picks;
 
 actions!(
     command_bar,
@@ -60,6 +74,11 @@ use crate::tokens::command_bar::LIST_X;
 use crate::tokens::command_bar::ROW_HEIGHT;
 pub use crate::tokens::command_bar::WIDTH;
 const ROWS_SHOWN: usize = 5;
+use crate::agents::files::{self as task_files, Never, Picked, words as files_words};
+use crate::agents::picture::Picture;
+use crate::agents::tier::Tier;
+use crate::agents::wall::Granted;
+use crate::product;
 pub use crate::tokens::command_bar::ABOVE_MIDDLE;
 use crate::tokens::command_bar::FIELD_ABOVE;
 pub use crate::tokens::command_bar::FIELD_RADIUS;
@@ -78,17 +97,23 @@ use crate::tokens::command_bar::PLATE_RADIUS;
 pub use crate::tokens::command_bar::RADIUS;
 use crate::tokens::command_bar::ROW_END;
 use crate::tokens::command_bar::TITLE_X;
-use crate::tokens::command_bar::{FIELD_FADE, HINT_GAP, HINT_KEY_GAP, HINT_KEY_RIM, HINT_KEY_X};
+use crate::tokens::command_bar::{
+    FIELD_FADE, HINT_GAP, HINT_KEY_GAP, HINT_KEY_RIM, HINT_KEY_X, MARK,
+};
+use crate::tokens::command_bar::{
+    REST_GAP, REST_HEIGHT, REST_LEFT, REST_LINE, REST_RIGHT, REST_TEXT,
+};
 /// There the input's row is a row tall, with no line under it, and its icon and text sit in
 /// the rows' icon and title columns.
 const FIELD_INPUT: f32 = ROW_HEIGHT;
-/// There it hangs from the field as the Site Controls do. The modal shadow, 24 down at a 64 blur,
-/// fell mostly below a panel only 50 tall, a grey bar under it over a light page (#1306).
-const FIELD_LEVEL: Level = Level::Popover;
+/// The bar's level wherever it is, centred, at rest or over the field: floating (#4402), as menus
+/// and the switcher are. Over the field it hangs as the Site Controls do, where the window's
+/// shadow, 24 down at a 64 blur, fell mostly below a panel only 50 tall (#1306).
+const BAR_LEVEL: Level = Level::Popover;
 /// The level whose shadow the bar's window keeps room for round the bar where it draws its own
-/// shadow (#2988): the modal's, which reaches past the popover's, so the bar keeps one margin as it
-/// moves between the centre and the field.
-pub const ROOM: Level = Level::Modal;
+/// shadow (#2988), the same at the centre and over the field, so the bar keeps one margin as it
+/// moves between them.
+pub const ROOM: Level = BAR_LEVEL;
 use crate::elevation::Level;
 use crate::tokens::command_bar::ARROW;
 use crate::tokens::command_bar::ARROW_TILE;
@@ -101,11 +126,14 @@ use crate::tokens::command_bar::HOVERED;
 use crate::tokens::command_bar::LINE_COLOR;
 use crate::tokens::command_bar::PLACEHOLDER;
 use crate::tokens::command_bar::ROW_GLYPH;
-use crate::tokens::command_bar::SELECTED_DIM;
+use crate::tokens::command_bar::SELECTION as FIELD_SELECTION;
 use crate::tokens::command_bar::TITLE;
-use crate::tokens::command_bar::site_colors;
+use crate::tokens::command_bar::{CHOICES_HEIGHT, CHOICES_MENU_DROP, PLUS};
+use crate::tokens::command_bar::{CHOSEN_KIND, LIGHT_CHOSEN_KIND};
+use crate::tokens::shell::HAIRLINE;
 use crate::tokens::text;
-pub(crate) const PLACEHOLDER_TEXT: &str = "Search or Enter URL…";
+/// What the field says with nothing typed: in the bar, the sidebar's field and the composer.
+pub(crate) const PLACEHOLDER_TEXT: &str = "Search or enter address";
 /// What its input says for Search Tabs (ours, after the command's name).
 const TABS_PLACEHOLDER: &str = "Search Tabs…";
 const SPACES_PLACEHOLDER: &str = "Search Spaces…";
@@ -139,14 +167,19 @@ fn hint_key(key: &str, off_the_mac: bool) -> String {
     shell::key_name(key, off_the_mac)
 }
 
-/// What the hint says ⇥ does where it would make what's typed a task: ask the agent it would run
-/// on, the default the ask lists first, by name, or any while none is known yet.
-fn ask_words(agents: Option<&TaskAgents>) -> String {
-    match agents.and_then(|agents| agents.agents.first()) {
-        Some(agent) => format!("Ask {}", agent.name),
-        None => "Ask an agent".to_string(),
-    }
-}
+/// The composer's round button, to a screen reader, and a thread row's kind at its end (Z2b).
+const NEW_THREAD: &str = crate::agents::task::handed::NEW_THREAD;
+const THREAD_KIND: &str = "Thread";
+/// The switch at the input's end, wherever an assistant is ready: the key chip and what it does
+/// before it, its halves, the one the bar is in lifted, and for a screen reader its name and help,
+/// with the half as its value; the chip and its words aren't read, so the help is heard once (Z53).
+const SWITCH_KEY: &str = "Tab";
+const TO_SWITCH: &str = "to switch";
+const SWITCH: [&str; 2] = ["Search", "Ask"];
+const SWITCH_NAME: &str = "Search or Ask";
+const SWITCH_HELP: &str = "Press Tab to switch";
+/// What the composer's field says with nothing typed (Z53a, U2).
+const ASK_PLACEHOLDER: &str = "Ask anything";
 
 /// One of the core's suggestions for what's typed.
 #[derive(Default)]
@@ -211,65 +244,108 @@ pub struct OtherTab {
 /// The most of them the bar lists for what's typed (ours).
 const OTHER_TABS_SHOWN: usize = 2;
 
-/// A row of ⌘T's ask (Agent task).
+/// A row that starts a thread rather than going somewhere.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TaskRow {
-    /// The agent with this id, its glyph, the model it runs on unless it's its own default, and
-    /// when its plan's limit resets, if it's at it, which dims it.
-    Agent {
-        id: SharedString,
-        glyph: &'static str,
-        model: Option<SharedString>,
-        resets: Option<SharedString>,
-    },
-    /// No agent is ready: Settings › Agents.
-    SetUp,
+    /// New Thread: grows the bar into the composer with what's typed.
+    Thread,
 }
 
-impl TaskRow {
-    /// What the row says at its end: when its limit resets, or else its model.
-    fn end(&self) -> Option<SharedString> {
-        match self {
-            TaskRow::Agent {
-                resets: Some(resets),
-                ..
-            } => Some(format!("Limit resets {resets}").into()),
-            TaskRow::Agent { model, .. } => model.clone(),
-            TaskRow::SetUp => None,
-        }
+/// The level menu, as each level it offers and its items: every level, `current` checked, and the
+/// line every level holds to. Settings' `A new thread starts with` opens it too, row for row.
+pub fn level_choices(current: Tier) -> (Vec<Tier>, Vec<MenuEntry>) {
+    let tiers: Vec<Tier> = Tier::ALL.to_vec();
+    let mut items: Vec<MenuEntry> = (tiers.iter())
+        .map(|&tier| MenuEntry {
+            checked: tier == current,
+            ..MenuEntry::named(tier.label(), true)
+        })
+        .collect();
+    items.push(MenuEntry::line());
+    items.push(MenuEntry::named(choices::NEVER_GETS, false));
+    (tiers, items)
+}
+
+/// The effort menu, as what each row picks and its items: `levels`, each by `effort_name`, `picked`
+/// checked, or with none the level the program runs at when given none (`default`), whose row
+/// picks None, so the program's own runs and no level is kept: picking it again is the way back
+/// from a pick. There's no Default row. Where the model's default isn't known, the checked row
+/// picks None instead, unpicking it. Nothing for a program that takes no effort. The composer and
+/// Settings' `A new thread starts with` both open it.
+pub fn effort_choices(
+    levels: &[&'static str],
+    default: Option<&'static str>,
+    picked: Option<&'static str>,
+) -> (Vec<Option<&'static str>>, Vec<MenuEntry>) {
+    let default = default.filter(|level| levels.contains(level));
+    let checked = picked.filter(|level| levels.contains(level)).or(default);
+    let picks = (levels.iter())
+        .map(|&level| {
+            let back = match default {
+                Some(_) => default,
+                None => checked,
+            };
+            Some(level).filter(|_| Some(level) != back)
+        })
+        .collect();
+    let items = (levels.iter())
+        .map(|&level| MenuEntry {
+            checked: checked == Some(level),
+            ..MenuEntry::named(effort_name(level), true)
+        })
+        .collect();
+    (picks, items)
+}
+
+/// What an effort trigger reads: the level `picked`, else the one the program runs at when given
+/// none (`default`), else its name.
+pub fn effort_words(
+    levels: &[&'static str],
+    default: Option<&'static str>,
+    picked: Option<&'static str>,
+) -> String {
+    match (picked.or(default)).filter(|level| levels.contains(level)) {
+        Some(level) => effort_name(level),
+        None => EFFORT_NAME.into(),
     }
 }
 
-/// An agent ⌘T's ask lists (Agent task).
-#[derive(Clone, Debug, PartialEq)]
-pub struct TaskAgent {
-    pub id: SharedString,
-    pub name: SharedString,
-    /// Its glyph, Settings › Agents' own.
-    pub glyph: &'static str,
-    /// The model it runs tasks on, by name, or None for its own default.
-    pub model: Option<SharedString>,
-    /// When its plan's limit resets, if it's at it.
-    pub resets: Option<SharedString>,
+/// Whether the composer's model pick is for the assistant `id`.
+fn ask_model_on(ask: Option<&Ask>, id: &SharedString) -> bool {
+    ask.and_then(|ask| ask.model.as_ref())
+        .is_some_and(|(on, _)| on == id)
 }
 
-/// What ⌘T's ask offers, as the browser last learned it: the agents signed in, the default first,
-/// and whether it has learned which are yet.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TaskAgents {
-    pub agents: Vec<TaskAgent>,
-    pub known: bool,
+/// The folder the system's panel gave, its links resolved, granted for a thread, unless ilo never
+/// gives it or it's gone by now: this is the one place a folder is granted (`Granted::picked`),
+/// and the start checks it again.
+fn granted(picked: &std::path::Path) -> Option<Granted> {
+    task_files::grant(picked, &Never::here(None))
 }
+
+/// The selected row's plate, the keyboard's, and its kind's ink, text-2, each the ink at its tone's.
+fn chosen(palette: &palette::Palette) -> (Hsla, Hsla) {
+    let kind = palette.toned(CHOSEN_KIND, LIGHT_CHOSEN_KIND);
+    (palette.flat_plate(), palette.on_overlay(kind))
+}
+
+/// The composer's triggers, by their elements' ids.
+const LEVEL: &str = "composer-level";
+const MODEL: &str = "composer-model";
+const EFFORT: &str = "composer-effort";
+/// The plus's, and the files' and the folder's it added.
+const PLUS_ID: &str = "composer-plus";
+const FILES: &str = "composer-files";
+const FOLDER: &str = "composer-folder";
+/// What the effort trigger reads before a pick where the program names no default (words table,
+/// D6).
+pub const EFFORT_NAME: &str = "Effort";
 
 /// The most settings the bar lists for what's typed, after the commands that start with it.
 const SETTINGS_SHOWN: usize = 3;
 
-/// What the row that sets agents up says.
-const SET_UP: &str = "Set up Claude or Codex";
-/// The widest the chip before the input grows, as a page's title can be long, and its favicon's
-/// size, as the chip's text is the rows' body size.
+/// The widest the chip before the input grows.
 const CHIP_MAX: f32 = 180.;
-const CHIP_FAVICON: f32 = 12.;
 /// The tile after a row's end, as Switch to Tab's: its margin from the row's end, and its glyph's
 /// box.
 const END_TILE_RIGHT: f32 = 3.;
@@ -282,10 +358,77 @@ fn bare_end() -> f32 {
     END_TILE_RIGHT + (ICON_BOX - END_GLYPH) / 2.
 }
 
-/// A task ⇥ is making of what's typed: the page that goes with it, as its address and title, which
-/// ⌫ at the field's start takes off.
+/// A task ⇥ is making of what's typed. No page of the user's goes with it: a thread never gets
+/// the tab the user is on.
 struct Ask {
-    page: Option<(SharedString, SharedString)>,
+    /// The level the thread starts at: what the composer last started one with in the profile,
+    /// or the user's pick on its level menu. Only these set it.
+    tier: Tier,
+    /// The assistant and model picked on the model menu, by the assistant's id and the model's,
+    /// empty for its own default; None for the first in the list's own order on Settings' model.
+    model: Option<(SharedString, String)>,
+    /// The effort level picked on the effort menu, one of its assistant's `Cli::efforts`, or
+    /// Settings' until then; None for the program's own, which ilo then passes nothing for. A
+    /// pick holds for this thread only.
+    effort: Option<&'static str>,
+    /// The files and the folder the user added on the plus, from the system's panel alone, for
+    /// this thread's start alone: they go as the level does.
+    picked: Picked,
+    /// The user's tabs picked for this thread's start, by their clicks in the add menu alone,
+    /// and the watch on the window's tabs kept while there is one (picks.rs).
+    picks: crate::tab_picks::Picks,
+    picks_watch: Option<gpui::Subscription>,
+    /// A ↩ that came before the browser had learned which agents are ready, which runs once it
+    /// has (`learned`). It goes with the ask.
+    held: Option<futures::channel::oneshot::Sender<()>>,
+    /// What the field holds pasted beside its words (pastes.rs), which goes with the ask.
+    pastes: crate::pastes::Pastes,
+}
+
+/// What the composer opens with: the level and model it last started a thread with, by the
+/// assistant's id and the model's, and Settings' effort.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Opens {
+    pub tier: Tier,
+    pub model: Option<(SharedString, String)>,
+    pub effort: Option<&'static str>,
+}
+
+/// The effort levels the program of the assistant `id` takes, as its provider says them
+/// (provider.rs); none for an assistant ilo doesn't run, or one that takes none.
+pub fn efforts_of(id: &str) -> &'static [&'static str] {
+    crate::agents::provider::caps(id).map_or(&[], |caps| caps.efforts)
+}
+
+/// The level `agent`'s program runs `model` at when given none (by id, empty for its own
+/// default), where its provider says it for that model.
+pub fn effort_default_on(agent: &TaskAgent, model: &str) -> Option<&'static str> {
+    let id = match model.is_empty() {
+        true => agent.default_id.as_deref()?,
+        false => model,
+    };
+    let (_, name) = agent.models.iter().find(|(each, _)| each == id)?;
+    crate::agents::provider::caps(&agent.id)?.effort_default(name)
+}
+
+/// A level's name on the effort menu and its trigger: the words table's for those it names (D6),
+/// else the program's own with its first letter capital. It is only ever a label: the program is
+/// passed the level itself.
+pub fn effort_name(level: &str) -> String {
+    match level {
+        "low" => "Low".into(),
+        "medium" => "Medium".into(),
+        "high" => "High".into(),
+        "xhigh" => "Extra high".into(),
+        "max" => "Max".into(),
+        level => {
+            let mut chars = level.chars();
+            (chars.next().into_iter())
+                .flat_map(char::to_uppercase)
+                .chain(chars)
+                .collect()
+        }
+    }
 }
 
 /// What a row's icon stands for.
@@ -304,6 +447,8 @@ enum Icon {
     Glyph(&'static str),
     /// A Space's mark, as Move to Space's menu shows it.
     Swatch(crate::menu::Swatch),
+    /// The product's mark, in the text's colour.
+    Mark,
     None,
 }
 
@@ -311,15 +456,9 @@ enum Icon {
 const COMMAND_GLYPH: &str = "icons/command.svg";
 
 impl Suggestion {
-    /// Whether it's an agent at its plan's limit, which runs no task until the limit resets.
-    fn at_limit(&self) -> bool {
-        matches!(
-            &self.task,
-            Some(TaskRow::Agent {
-                resets: Some(_),
-                ..
-            })
-        )
+    /// Whether it's New Thread, which grows the bar into the composer rather than going.
+    fn starts_thread(&self) -> bool {
+        self.task == Some(TaskRow::Thread)
     }
 
     /// A command's, a sum's or a setting's row, rather than a page's or a search's.
@@ -346,9 +485,7 @@ impl Suggestion {
             return Icon::Swatch(swatch);
         }
         match &self.task {
-            // Its CLI's terminal: an agent is named in words, never by its maker's logo or colour.
-            Some(TaskRow::Agent { glyph, .. }) => return Icon::Glyph(glyph),
-            Some(TaskRow::SetUp) => return Icon::Glyph("icons/settings.svg"),
+            Some(TaskRow::Thread) => return Icon::Mark,
             None => {}
         }
         if let Some((section, _)) = &self.setting {
@@ -410,7 +547,6 @@ fn command_glyph(command: shell::Command) -> &'static str {
         Command::FlipSplit => "icons/arrow-left-right.svg",
         Command::ToggleSidebar => "icons/panel-left.svg",
         Command::MoveSidebar => "icons/panel-right.svg",
-        Command::ToggleTopBar => "icons/panel-top.svg",
         Command::CapturePortion | Command::CaptureFullPage => "icons/camera.svg",
         Command::CapturePortrait | Command::CapturePortraitNow => "icons/image.svg",
         Command::SavePage => "icons/save.svg",
@@ -433,7 +569,7 @@ fn command_glyph(command: shell::Command) -> &'static str {
         Command::ViewMedia => "icons/image.svg",
         Command::ViewAgents => "icons/square-mouse-pointer.svg",
         Command::NewBoost | Command::EditBoost | Command::ViewBoosts => "icons/paintbrush.svg",
-        Command::ViewHistory => "icons/rotate-ccw-clock.svg",
+        Command::ViewHistory | Command::ClearHistory => "icons/rotate-ccw-clock.svg",
         Command::ClearBrowsingData => "icons/brush-cleaning.svg",
         Command::NewNote | Command::NewNoteSplit => "icons/file.svg",
         Command::NewBoard | Command::DuplicateBoard | Command::ViewBoards => {
@@ -562,19 +698,77 @@ pub trait Host {
     /// closes it. As it first shows in a run, the browser learns again which agents are ready, in
     /// the background, which `task_agents_changed` reports.
     fn asking(&self, shown: bool, cx: &mut App);
-    /// The page the user is on, if it's a web page: its address and title, all of it that goes
-    /// with an ask, as the agent never gets the user's tab.
-    fn task_page(&self, cx: &App) -> Option<(SharedString, SharedString)>;
-    /// Starts `asked` as a task on the agent `agent`, with `page`, from the Space the bar shows
-    /// over, and hides the bar by folding it into the ask's slot, which its card takes, or where
-    /// the window shows no slot, as `hide` does.
+    /// The page's switch went to Ask: as ⌘T's ask does as it first shows in a run, the browser
+    /// learns again which agents are ready, in the background, which `agents_changed` then gives
+    /// the page's bar.
+    fn look_for_agents(&self, cx: &mut App);
+    /// Starts `asked` as a task on the agent `agent`, with the files and folder the user added on
+    /// the plus and the tabs of theirs they picked there, from the Space the bar shows over, and
+    /// hides the bar by folding it into the ask's slot, which its card takes, or where the window
+    /// shows no slot, as `hide` does.
     fn run_task(
         &self,
         agent: &str,
         asked: &str,
-        page: Option<(SharedString, SharedString)>,
+        tier: Tier,
+        model: Option<String>,
+        effort: Option<&'static str>,
+        files: Picked,
+        tabs: crate::agents::task::handed::Picked,
+        pictures: Vec<Picture>,
         cx: &mut App,
     );
+    /// As `run_task`, from a resting bar's composer, in the Space it rests in, which shows no
+    /// page: there's no window to fold, and the thread's view takes the page's place.
+    fn run_task_at_rest(
+        &self,
+        agent: &str,
+        asked: &str,
+        tier: Tier,
+        model: Option<String>,
+        effort: Option<&'static str>,
+        files: Picked,
+        tabs: crate::agents::task::handed::Picked,
+        pictures: Vec<Picture>,
+        cx: &mut App,
+    );
+    /// Whether the window lists any tab of the user's for the composer to offer
+    /// (`Shell::lists_tabs_to_offer`), by which its add menu has their row: of the window's own
+    /// lists alone, so a frame may ask it.
+    fn lists_tabs_to_hand(&self, _: &App) -> bool {
+        false
+    }
+    /// The tabs of the user's the composer may offer to hand to the thread it starts, of the
+    /// Space the bar shows over (`Shell::tabs_to_offer`). Asked as the add menu opens, and then
+    /// alone: it reads the agents, so never from inside an update of theirs.
+    fn tabs_to_hand(&self, _: &App) -> crate::tab_picks::Offer {
+        Default::default()
+    }
+    /// Calls `then` with the tabs the window lists for the composer, each as it is
+    /// (`Shell::tabs_listed`), whenever the window may have changed them, for as long as what
+    /// it returns is kept. The composer keeps it only while it holds a chip, which follows its
+    /// tab by it.
+    fn tabs_listed(
+        &self,
+        _then: Box<dyn Fn(crate::tab_picks::Offer, &mut App)>,
+        _: &mut App,
+    ) -> Option<gpui::Subscription> {
+        None
+    }
+    /// Whether this system can wall a thread in with the user's files, which the composer's plus
+    /// offers File or Folder by: with nothing to add, the plus is disabled (#4101).
+    fn files_available(&self, _: &App) -> bool {
+        false
+    }
+    /// The level and model the composer last started a thread with in the profile of the Space
+    /// the bar shows over, Full access never, and Settings' effort: what its choices open at.
+    /// Only the composer's own starts and Settings' `A new thread starts with` set it; no agent
+    /// reads or sets it.
+    fn composer_last(&self, _: &App) -> Opens {
+        Opens::default()
+    }
+    /// Starts signing in to the assistant `agent`, as Settings' Sign In does.
+    fn sign_in(&self, _agent: &str, _: &mut App) {}
     /// Opens Settings › Agents, where agents are set up.
     fn set_up_agents(&self, cx: &mut App);
     /// Shows `tip` hanging from a button at its anchor in the bar's window, over the bar, after the
@@ -626,29 +820,7 @@ struct Site {
     /// The word typed before Tab, which leaving puts back in the keyword's place, as Arc's
     /// `queryBeforeEnteringScopedSearch` (#1397): "yout" comes back as "yout", not youtube.com.
     word: String,
-    /// The site's own colour, which its chip and the selected row are in, if it has one.
-    color: Option<u32>,
 }
-
-/// The colours of the site searches a new profile has (core/site_searches.cc), by keyword, for those
-/// whose brand has one.
-pub(crate) const SITE_COLORS: [(&str, u32); 15] = [
-    ("drive.google.com", site_colors::GOOGLE_DRIVE),
-    ("mail.google.com", site_colors::GMAIL),
-    ("maps.google.com", site_colors::GOOGLE_MAPS),
-    ("calendar.google.com", site_colors::GOOGLE_CALENDAR),
-    ("docs.google.com", site_colors::GOOGLE_DOCS),
-    ("dropbox.com", site_colors::DROPBOX),
-    ("amazon.com", site_colors::AMAZON),
-    ("figma.com", site_colors::FIGMA),
-    ("youtube.com", site_colors::YOUTUBE),
-    ("reddit.com", site_colors::REDDIT),
-    ("soundcloud.com", site_colors::SOUNDCLOUD),
-    ("asana.com", site_colors::ASANA),
-    ("linkedin.com", site_colors::LINKEDIN),
-    ("music.apple.com", site_colors::APPLE_MUSIC),
-    ("spotify.com", site_colors::SPOTIFY),
-];
 
 /// Where the bar shows the page chosen.
 #[derive(Clone, Copy)]
@@ -664,9 +836,22 @@ enum Target {
     Spaces,
 }
 
+/// Where the bar draws: in a window of its own, which the host shows over the browser window, or
+/// resting in a browser window's empty Space, whose page draws it where ⌘T's opens (#4140). Only
+/// the window's bar keeps its field's focus, follows its window's activation, and asks the host to
+/// show, size, hide or dismiss it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Window,
+    InPlace,
+}
+
 pub struct CommandBar {
     host: Rc<dyn Host>,
+    surface: Surface,
     input: Entity<TextInput>,
+    /// What the composer's announcer says of the last paste, until the next edit.
+    paste_said: Option<SharedString>,
     target: Target,
     /// What was typed, which the core was last asked to suggest for, when, and whether it was
     /// allowed to complete it.
@@ -686,10 +871,14 @@ pub struct CommandBar {
     hovered: Option<usize>,
     /// The row whose trash was last drawn, and its page, for check.sh's line as it draws.
     remove_drawn: Option<(usize, String)>,
+    /// How much the composer's field had grown past its one row when the bar last drew.
+    grown_drawn: f32,
     /// Whether an assistive app reads the bar's window, so its rows say what they are.
     a11y: bool,
     /// Whether it shows over the URL field, from a click on it, rather than centred.
     over_field: bool,
+    /// Where the switch's halves, Search and Ask, were last drawn, for the tests' clicks.
+    switch_drawn: Rc<RefCell<[Option<Bounds<Pixels>>; 2]>>,
     /// The URL it opened on, whose favicon the input shows until it's edited, as Arc's does.
     page: String,
     /// The site search the bar is in, if any.
@@ -701,10 +890,33 @@ pub struct CommandBar {
     settings_index: Option<Rc<Vec<settings_search::Entry>>>,
     /// When the bar was asked to open, until its first frame on screen logs how long it took.
     opened_at: Option<Instant>,
+    /// The bar drew since it was asked to open while its window was off screen, as the host has it
+    /// draw before putting it on: that frame is its first on screen once the window comes on.
+    opened_drawn: bool,
+    /// The open's first frame was drawn, on screen or off, and its time logged.
+    opened_drew: bool,
+    /// What runs once the open's first frame is drawn (`when_drawn`).
+    when_drawn: Option<Box<dyn FnOnce(&mut App)>>,
     /// The agents ⇥ asks, as last learned, read as the bar opens and as they change.
     task_agents: Option<TaskAgents>,
+    /// Whether the window a bar at rest is in is private, as its own window says
+    /// (`rests_in_private`); None for ⌘T's, over the window in front, which its host says.
+    rests_private: Option<bool>,
     /// While ⇥ makes what's typed a task (Agent task).
     ask: Option<Ask>,
+    /// The composer's plus, the add menu's (`crate::plus`).
+    plus: crate::plus::Plus,
+    /// How tall the picked tabs' chips drew over the field, wrapping; none with no chip.
+    picks_height: Rc<Cell<f32>>,
+    /// Where the composer's triggers were last drawn, which their menus hang from.
+    files_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    folder_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    level_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    model_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the effort trigger was last drawn, for an assistant whose program takes an effort.
+    effort_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The trigger whose menu is open, by its id, which wears a plate until the menu closes.
+    menu_open: Option<&'static str>,
     /// The rows' favicons by page, asked for as they first show. None until one comes.
     favicons: HashMap<String, Option<Arc<Image>>>,
     /// The Space's tabs it lists before anything is typed.
@@ -732,6 +944,39 @@ struct CommandBarWindow {
 }
 
 impl Global for CommandBarWindow {}
+
+/// The resting bar that last asked the core, in the window it rests in, which the core's answers
+/// go to while the window's bar isn't open. Weak, so a bar its Space has dropped gets none.
+struct CommandBarInPlace {
+    window: AnyWindowHandle,
+    bar: WeakEntity<CommandBar>,
+}
+
+impl Global for CommandBarInPlace {}
+
+/// The keys were bound for a resting bar, where no window's bar bound them.
+struct InPlaceKeys;
+
+impl Global for InPlaceKeys {}
+
+/// The bar the core's answers go to: the window's while it's open, else the resting bar that last
+/// asked, else the window's, as when no bar rests anywhere.
+fn answering(cx: &App) -> Option<CommandBarWindow> {
+    let window = cx.try_global::<CommandBarWindow>().cloned();
+    if window
+        .as_ref()
+        .is_some_and(|window| window.bar.read(cx).open.get())
+    {
+        return window;
+    }
+    let resting = cx.try_global::<CommandBarInPlace>().and_then(|resting| {
+        Some(CommandBarWindow {
+            window: resting.window,
+            bar: resting.bar.upgrade()?,
+        })
+    });
+    resting.or(window)
+}
 
 impl CommandBarWindow {
     /// Runs `update` on the bar, with the window it draws in, as a `WindowHandle`'s does.
@@ -789,7 +1034,7 @@ pub fn open_at(
         ..Default::default()
     };
     let window = cx.open_window(options, |window, cx| {
-        let bar = new_bar(host, window, cx);
+        let bar = new_bar(host, Surface::Window, window, cx);
         window.focus(&bar.read(cx).input.focus_handle(cx), cx);
         bar
     });
@@ -843,31 +1088,64 @@ fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The bar, in its own window.
-fn new_bar(host: Rc<dyn Host>, window: &mut Window, cx: &mut App) -> Entity<CommandBar> {
+/// A bar to rest in `window`'s empty Space, which its page draws where ⌘T's opens: the same bar,
+/// whose ⇥ grows it into the composer in place. It asks the core nothing until it's typed in, and
+/// reads only what the browser last learned of the assistants, in memory, for its switch and
+/// placeholder (#4393).
+pub fn in_place(host: Rc<dyn Host>, window: &mut Window, cx: &mut App) -> Entity<CommandBar> {
+    if !cx.has_global::<CommandBarWindow>() && !cx.has_global::<InPlaceKeys>() {
+        bind_keys(cx);
+        cx.set_global(InPlaceKeys);
+    }
+    let bar = new_bar(host, Surface::InPlace, window, cx);
+    bar.update(cx, |bar, cx| bar.agents_changed(cx));
+    bar
+}
+
+/// The bar, in its own window or at rest in `window`.
+fn new_bar(
+    host: Rc<dyn Host>,
+    surface: Surface,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<CommandBar> {
     let input = cx.new(|cx| {
+        // Its colours are the bar's to give each time it draws. At rest the field takes the
+        // keyboard by itself as the last page leaves, so ⌘Z there is for what the user did.
         TextInput::new(PLACEHOLDER_TEXT, cx)
-            .placeholder_color(palette::current(cx).on_overlay(PLACEHOLDER))
-            .caret_color(palette::current(cx).accent)
-            .selection_color(palette::current(cx).selection())
             .paste_and_go()
+            .passes_undo(surface == Surface::InPlace)
     });
     cx.new(|cx| {
         cx.observe_in(&input, window, |bar: &mut CommandBar, _, window, cx| {
             bar.edited(window, cx)
         })
         .detach();
-        // In a window of its own, nothing else there takes the field's focus.
-        cx.observe_window_activation(window, |bar: &mut CommandBar, window, cx| {
-            bar.activation_changed(window, cx)
-        })
-        .detach();
-        text_input::on_leave(&input.focus_handle(cx), window, cx, |bar, window, cx| {
-            bar.keep_focus(window, cx)
-        })
-        .detach();
+        cx.subscribe(&input, CommandBar::kept).detach();
+        // In a window of its own, nothing else there takes the field's focus. At rest, the
+        // sidebar, the URL field and the overlays over the window do, and keep it.
+        if surface == Surface::Window {
+            cx.observe_window_activation(window, |bar: &mut CommandBar, window, cx| {
+                bar.activation_changed(window, cx)
+            })
+            .detach();
+            text_input::on_leave(&input.focus_handle(cx), window, cx, |bar, window, cx| {
+                bar.keep_focus(window, cx)
+            })
+            .detach();
+            // The frame drawn off screen shows as the window comes on, and nothing draws the bar
+            // again until something changes in it, such as the first letter typed.
+            cx.observe_window_visibility(window, |bar: &mut CommandBar, visible, _, _| {
+                if visible.is_visible() && std::mem::take(&mut bar.opened_drawn) {
+                    bar.log_first_frame();
+                }
+            })
+            .detach();
+        }
         CommandBar {
+            paste_said: None,
             host,
+            surface,
             input,
             target: Target::NewTab,
             asked: String::new(),
@@ -880,15 +1158,29 @@ fn new_bar(host: Rc<dyn Host>, window: &mut Window, cx: &mut App) -> Entity<Comm
             selected: 0,
             hovered: None,
             remove_drawn: None,
+            grown_drawn: 0.,
             a11y: false,
             over_field: false,
+            switch_drawn: Rc::default(),
             page: String::new(),
             site: None,
             commands: None,
             settings_index: None,
             opened_at: None,
+            opened_drawn: false,
+            opened_drew: false,
+            when_drawn: None,
             task_agents: None,
+            rests_private: None,
             ask: None,
+            plus: crate::plus::Plus::default(),
+            picks_height: Rc::default(),
+            files_at: Rc::default(),
+            folder_at: Rc::default(),
+            level_at: Rc::default(),
+            model_at: Rc::default(),
+            effort_at: Rc::default(),
+            menu_open: None,
             favicons: HashMap::new(),
             tabs: Vec::new(),
             spaces: Vec::new(),
@@ -896,7 +1188,8 @@ fn new_bar(host: Rc<dyn Host>, window: &mut Window, cx: &mut App) -> Entity<Comm
             scroll: ScrollHandle::new(),
             tipped: None,
             remove_frame: Rc::default(),
-            open: Cell::new(false),
+            // A resting bar shows from the start, until a pick takes the Space out of empty.
+            open: Cell::new(surface == Surface::InPlace),
         }
     })
 }
@@ -942,11 +1235,48 @@ pub fn show(
                 top,
                 FIELD_WIDTH,
                 FIELD_RADIUS,
-                FIELD_LEVEL,
+                BAR_LEVEL,
             );
         }
-        None => host.show(true, 0., ABOVE_MIDDLE, WIDTH, RADIUS, Level::Modal),
+        None => host.show(true, 0., ABOVE_MIDDLE, WIDTH, RADIUS, BAR_LEVEL),
     }
+}
+
+/// Runs `then` once the window's bar draws its first frame since it was asked to open, if it's
+/// open and hasn't drawn it yet: the Mac's host draws it in a block it queues on the main thread,
+/// behind whatever is queued there already (#4490). Whether it waits.
+pub fn when_drawn(then: Box<dyn FnOnce(&mut App)>, cx: &mut App) -> bool {
+    let Some(window) = cx.try_global::<CommandBarWindow>().cloned() else {
+        return false;
+    };
+    window.bar.update(cx, |bar, _| {
+        let waits = bar.open.get() && bar.opened_at.is_some() && !bar.opened_drew;
+        if waits {
+            bar.when_drawn = Some(then);
+        }
+        waits
+    })
+}
+
+/// The bar, open for a new tab, takes `asked` as an ask, as if the user had typed it and pressed
+/// ⇥: an ended task's Start Again (#4105). It's theirs to send or change; nothing is sent here.
+/// With tasks off or no assistant to ask, it stays what's typed.
+pub fn ask_again(asked: SharedString, cx: &mut App) {
+    let Some(window) = cx.try_global::<CommandBarWindow>().cloned() else {
+        return;
+    };
+    _ = window.update(cx, |bar, window, cx| {
+        if !bar.open.get() || !matches!(bar.target, Target::NewTab) {
+            return;
+        }
+        let caret = asked.len();
+        bar.input.update(cx, |input, cx| {
+            input.set_text(asked.clone(), caret, window, cx)
+        });
+        if bar.offers_ask(cx) {
+            bar.enter_ask(window, cx);
+        }
+    });
 }
 
 /// Shows the command bar at `bar` in the window, with the keyboard, on `editing`'s URL, selected, or
@@ -966,7 +1296,7 @@ pub fn show_in(
     log!("browser: command bar opens inside the window");
     if let Some(host) = reset(target, text, shown, tabs, false, cx) {
         let (left, top, width) = (bar.left().into(), bar.top().into(), bar.size.width.into());
-        host.show(false, left, top, width, RADIUS, Level::Modal);
+        host.show(false, left, top, width, RADIUS, BAR_LEVEL);
     }
 }
 
@@ -990,7 +1320,7 @@ pub fn show_spaces(spaces: Vec<shell::BarSpace>, bar: Bounds<Pixels>, cx: &mut A
         cx,
     ) {
         let (left, top, width) = (bar.left().into(), bar.top().into(), bar.size.width.into());
-        host.show(false, left, top, width, FIELD_RADIUS, FIELD_LEVEL);
+        host.show(false, left, top, width, FIELD_RADIUS, BAR_LEVEL);
     }
 }
 
@@ -1012,7 +1342,7 @@ pub fn show_tabs(tabs: Vec<shell::BarTab>, cx: &mut App) {
         false,
         cx,
     ) {
-        host.show(true, 0., ABOVE_MIDDLE, WIDTH, RADIUS, Level::Modal);
+        host.show(true, 0., ABOVE_MIDDLE, WIDTH, RADIUS, BAR_LEVEL);
     }
 }
 
@@ -1036,7 +1366,7 @@ pub fn show_split(with: u64, pane: Bounds<Pixels>, card: Bounds<Pixels>, cx: &mu
         // The card is as far in from the window's bottom as from its top.
         let window = f32::from(card.top() + card.bottom());
         let top = centered_top(window) + f32::from(pane.top() - card.top());
-        host.show(false, left.into(), top, WIDTH, RADIUS, Level::Modal);
+        host.show(false, left.into(), top, WIDTH, RADIUS, BAR_LEVEL);
     }
 }
 
@@ -1075,13 +1405,15 @@ fn reset(
             bar.commands = None;
             bar.settings_index = None;
             bar.opened_at = Some(Instant::now());
+            bar.opened_drawn = false;
+            bar.opened_drew = false;
             bar.end_ask(cx);
             // What the browser last learned, read in memory: nothing about tasks runs as it opens.
             bar.task_agents = bar.learned_agents(cx);
             let placeholder = match target {
                 Target::Tabs => TABS_PLACEHOLDER,
                 Target::Spaces => SPACES_PLACEHOLDER,
-                _ => PLACEHOLDER_TEXT,
+                _ => bar.search_placeholder(),
             };
             bar.input.update(cx, |input, cx| {
                 input.set_placeholder(placeholder.into(), cx)
@@ -1115,10 +1447,8 @@ pub fn space_shown(tabs: Vec<shell::BarTab>, open_tabs: Vec<shell::BarTab>, cx: 
                 return false;
             }
             if let Target::Beside(_) = bar.target {
-                // The shell is in an update, which its dismissal would update again.
-                bar.open.set(false);
-                let host = bar.host.clone();
-                cx.defer(move |_| host.dismiss());
+                // Its split view isn't shown.
+                bar.close_later(Close::new(Why::FocusLeft, By::Code), cx);
                 return false;
             }
             // check.sh reads this line.
@@ -1166,10 +1496,8 @@ pub fn tab_shown(tab: u64, cx: &mut App) -> bool {
             match bar.target {
                 Target::Tab(edited) if edited != tab => {}
                 Target::Beside(with) if with != tab => {
-                    // The shell is in an update, which its dismissal would update again.
-                    bar.open.set(false);
-                    let host = bar.host.clone();
-                    cx.defer(move |_| host.dismiss());
+                    // Its split view isn't shown.
+                    bar.close_later(Close::new(Why::FocusLeft, By::Code), cx);
                     return false;
                 }
                 _ => return false,
@@ -1191,9 +1519,10 @@ pub fn tab_shown(tab: u64, cx: &mut App) -> bool {
 /// The user left the bar with a click outside it, or Esc.
 pub fn dismissed(cx: &mut App) {
     if let Some(window) = cx.try_global::<CommandBarWindow>().cloned() {
+        let close = Close::left(cx.active_window().is_none());
         window
             .update(cx, |bar, _, cx| {
-                bar.open.set(false);
+                bar.closed(close);
                 bar.end_ask(cx);
             })
             .ok();
@@ -1203,11 +1532,11 @@ pub fn dismissed(cx: &mut App) {
 /// What the browser knows of the agents ⇥ asks has changed, as after it learned which are ready:
 /// an ask that shows lists them again.
 pub fn task_agents_changed(cx: &mut App) {
-    let Some(window) = cx.try_global::<CommandBarWindow>().cloned() else {
+    let Some(window) = answering(cx) else {
         return;
     };
     window
-        .update(cx, |bar, window, cx| {
+        .update(cx, |bar, _, cx| {
             if !bar.open.get() {
                 return;
             }
@@ -1215,9 +1544,12 @@ pub fn task_agents_changed(cx: &mut App) {
             if agents == bar.task_agents {
                 return;
             }
-            bar.task_agents = agents;
+            bar.learned(agents);
             if bar.ask.is_some() {
-                bar.list_agents(window, cx);
+                bar.log_agents();
+                bar.show_placeholder(cx);
+            } else if bar.site.is_none() && bar.commands.is_none() && bar.lists_commands() {
+                bar.show_placeholder(cx);
             }
             cx.notify();
         })
@@ -1233,7 +1565,7 @@ pub fn is_open(cx: &App) -> bool {
 
 /// The favicon `Host::page_favicon` asked for, for a row going to `url`.
 pub fn page_favicon(url: &str, favicon: Option<Arc<Image>>, cx: &mut App) {
-    let Some(window) = cx.try_global::<CommandBarWindow>().cloned() else {
+    let Some(window) = answering(cx) else {
         return;
     };
     window
@@ -1244,6 +1576,23 @@ pub fn page_favicon(url: &str, favicon: Option<Arc<Image>>, cx: &mut App) {
             }
         })
         .ok();
+}
+
+/// A chip before the input: a mode's, in `fill`.
+fn mode_chip(fill: impl Into<gpui::Fill>, label: Hsla, name: SharedString) -> gpui::Div {
+    div()
+        .flex_none()
+        .max_w(px(CHIP_MAX))
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .px(px(6.))
+        .py(px(2.))
+        .rounded(px(CHIP_RADIUS))
+        .bg(fill)
+        .text_color(label)
+        .text_size(px(text::BODY))
+        .child(div().min_w_0().truncate().child(name))
 }
 
 /// Where the centred panel's top is, down a browser window `height` tall.
@@ -1270,7 +1619,7 @@ pub fn field_height(rows: usize) -> f32 {
 
 /// The core's suggestions for `text`.
 pub fn suggested(text: String, rows: Vec<Suggestion>, cx: &mut App) {
-    let Some(window) = cx.try_global::<CommandBarWindow>().cloned() else {
+    let Some(window) = answering(cx) else {
         return;
     };
     window
@@ -1570,6 +1919,8 @@ fn with_calculation(text: &str, mut rows: Vec<Suggestion>) -> Vec<Suggestion> {
 
 impl CommandBar {
     fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        shell::field_typed(cx);
+        self.paste_said = None;
         let input = self.input.read(cx);
         let (text, selection) = (input.text().to_string(), input.selection());
         let (length, start) = std::mem::replace(&mut self.before, (text.len(), selection.start));
@@ -1594,9 +1945,12 @@ impl CommandBar {
         if self.commands.is_some() {
             return self.list_commands(text, window, cx);
         }
-        // What an ask types is the task, which nothing suggests for.
+        // What an ask types is the task, which nothing suggests for. An @ opens the add menu.
         if self.ask.is_some() {
-            self.asked = text;
+            let before = std::mem::replace(&mut self.asked, text);
+            if let Some(at) = crate::plus::at_typed(&before, &self.asked, selection.start) {
+                self.open_at_menu(at, window, cx);
+            }
             return cx.notify();
         }
         // Chrome completes only typing at the end: not a deletion, a paste, or with the caret
@@ -1629,8 +1983,20 @@ impl CommandBar {
         self.suggested.clear();
         self.completion.clear();
         self.show_completion(completion, window, cx);
+        self.answers_here(window, cx);
         let site = self.site.as_ref().map(|site| site.keyword.as_str());
         self.host.suggest(site, &self.asked, complete);
+    }
+
+    /// A resting bar is about to ask the core: its answers come to it from now on, while the
+    /// window's bar isn't open.
+    fn answers_here(&self, window: &Window, cx: &mut Context<Self>) {
+        if self.surface == Surface::InPlace {
+            cx.set_global(CommandBarInPlace {
+                window: window.window_handle(),
+                bar: cx.entity().downgrade(),
+            });
+        }
     }
 
     /// Lists the tabs a word of whose title or site starts with `text`, in their order, or with
@@ -1788,8 +2154,9 @@ impl CommandBar {
         };
         // check.sh reads this line.
         log!("browser: command bar leaves commands");
+        let placeholder = self.search_placeholder();
         self.input.update(cx, |input, cx| {
-            input.set_placeholder(PLACEHOLDER_TEXT.into(), cx)
+            input.set_placeholder(placeholder.into(), cx)
         });
         let text = format!("{by}{}", self.input.read(cx).text());
         self.input.update(cx, |input, cx| {
@@ -1802,6 +2169,17 @@ impl CommandBar {
     /// Lists the rows for `text` in the input from the start: the Space's tabs for none, else the
     /// core's suggestions once they come, and none until then.
     fn ask_for(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_asked(text, window, cx);
+        if !self.asked.is_empty() {
+            self.answers_here(window, cx);
+            let site = self.site.as_ref().map(|site| site.keyword.as_str());
+            self.host.suggest(site, &self.asked, false);
+        }
+    }
+
+    /// Takes `text` as what's typed, the rows the tabs with nothing typed and none otherwise,
+    /// asking the core nothing for it.
+    fn keep_asked(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.asked = text;
         self.asked_at = Instant::now();
         self.complete = false;
@@ -1812,10 +2190,6 @@ impl CommandBar {
             Vec::new()
         };
         self.set_rows(String::new(), rows, window, cx);
-        if !self.asked.is_empty() {
-            let site = self.site.as_ref().map(|site| site.keyword.as_str());
-            self.host.suggest(site, &self.asked, false);
-        }
     }
 
     /// What the core was last asked for, as its suggestions name it: what was typed, after the
@@ -1847,15 +2221,10 @@ impl CommandBar {
             input.set_placeholder(SITE_PLACEHOLDER.into(), cx);
             input.set_spoken(Some(spoken), cx);
         });
-        let color = SITE_COLORS
-            .iter()
-            .find(|(site, _)| *site == keyword)
-            .map(|&(_, color)| color);
         self.site = Some(Site {
             keyword,
             name,
             word,
-            color,
         });
         self.completion.clear();
         let caret = query.len();
@@ -1911,8 +2280,9 @@ impl CommandBar {
     /// Takes the bar out of its site search, if it's in one, and returns it.
     fn site_left(&mut self, cx: &mut Context<Self>) -> Option<Site> {
         let site = self.site.take()?;
+        let placeholder = self.search_placeholder();
         self.input.update(cx, |input, cx| {
-            input.set_placeholder(PLACEHOLDER_TEXT.into(), cx);
+            input.set_placeholder(placeholder.into(), cx);
             input.set_spoken(None, cx);
         });
         Some(site)
@@ -1923,8 +2293,23 @@ impl CommandBar {
     /// agent (Agent task), and else it selects the next row.
     /// In an empty field, it lists only the commands, as Arc's does.
     fn enter_site_or_next(&mut self, _: &EnterSite, window: &mut Window, cx: &mut Context<Self>) {
+        // In the composer ⇥ goes back to the search, with what's typed.
+        if self.leave_ask(window, cx) {
+            return;
+        }
+        // At rest with threads off there's nothing to switch to, and ⇥ means only that (#4140).
+        if self.surface == Surface::InPlace && self.task_agents.is_none() {
+            return;
+        }
+        // With tasks on, ⇥ in an empty field opens the composer, as with words (#4393); with them
+        // off it lists only the commands, as Arc's does.
         let empty = self.input.read(cx).text().is_empty();
-        if empty && self.site.is_none() && self.commands.is_none() && self.lists_commands() {
+        if empty
+            && self.task_agents.is_none()
+            && self.site.is_none()
+            && self.commands.is_none()
+            && self.lists_commands()
+        {
             return self.enter_commands("", window, cx);
         }
         let hint = self
@@ -1963,15 +2348,13 @@ impl CommandBar {
     }
 
     /// ⌫, ⌘⌫ or ⌥⌫ with the caret at the start of a site search's input, or the commands-only
-    /// list's, leaves it. In an ask it takes the page's chip off first, then leaves.
+    /// list's, or an ask's, leaves it.
     fn leave_at_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.input.read(cx).selection() != (0..0) {
             return;
         }
-        if let Some(ask) = self.ask.as_mut().filter(|ask| ask.page.is_some()) {
-            log!("browser: command bar ask without its page");
-            ask.page = None;
-            cx.notify();
+        // In the empty field the last picked tab's chip goes first.
+        if self.unpick_last(cx) {
             return cx.stop_propagation();
         }
         if self.leave_site(window, cx)
@@ -1985,99 +2368,152 @@ impl CommandBar {
     /// The agents ⇥ asks, as the browser last learned, or None, as while tasks are off, over a
     /// private window, so nothing of tasks shows there.
     fn learned_agents(&self, cx: &App) -> Option<TaskAgents> {
-        (!self.host.over_private())
+        (!self.private())
             .then(|| self.host.task_agents(cx))
             .flatten()
     }
 
-    /// Whether ⇥ makes what's typed a task: tasks are on, and the bar opens a page, outside a site
-    /// search and the commands-only list.
-    fn may_ask(&self, cx: &App) -> bool {
+    /// Whether the bar is over a private window: its own, at rest, or the one in front.
+    fn private(&self) -> bool {
+        (self.rests_private).unwrap_or_else(|| self.host.over_private())
+    }
+
+    /// Whether ⇥ opens the composer with what's typed, if anything is: tasks are on, and the bar
+    /// opens a page, outside a site search and the commands-only list.
+    fn may_ask(&self, _: &App) -> bool {
         self.task_agents.is_some()
             && self.lists_commands()
             && self.site.is_none()
             && self.commands.is_none()
             && self.ask.is_none()
-            && !self.typed(cx).is_empty()
     }
 
     /// Whether the input's end says Ask ⇥: ⇥ makes a task, and an agent is ready, or the browser
     /// hasn't learned yet. With none ready, ⇥ offers to set one up, and nothing else of tasks shows.
     fn offers_ask(&self, cx: &App) -> bool {
-        let ready = self
-            .task_agents
-            .as_ref()
-            .is_some_and(|agents| !agents.known || !agents.agents.is_empty());
-        ready && self.may_ask(cx)
+        self.agents_ready() && self.may_ask(cx)
     }
 
-    /// ⇥: what's typed becomes a task, with the page the user is on as a chip before it, and the
-    /// rows become the agents.
+    /// Whether an agent is ready for a thread, or the browser hasn't learned yet.
+    fn agents_ready(&self) -> bool {
+        (self.task_agents.as_ref()).is_some_and(|agents| !agents.known || !agents.agents.is_empty())
+    }
+
+    /// What the field says with nothing typed in search: E1 always, as the switch says the bar can
+    /// start a thread (Z53a).
+    fn search_placeholder(&self) -> &'static str {
+        PLACEHOLDER_TEXT
+    }
+
+    /// ⇥: what's typed becomes a thread's, and the rows give way to the composer's choices, which
+    /// open as it last started a thread in the profile. The page the user is on is never taken
+    /// along: a tab goes in only when the user picks it (#4094).
     fn enter_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // check.sh reads this line.
         log!("browser: command bar asks an agent");
         let typed = self.typed(cx);
-        let page = self.host.task_page(cx);
-        if let Some((url, _)) = &page
-            && !self.favicons.contains_key(url.as_ref())
-        {
-            self.favicons.insert(url.to_string(), None);
-            self.host.page_favicon(url);
-        }
-        self.ask = Some(Ask { page });
+        let last = self.host.composer_last(cx);
+        let picked = Picked::default();
+        self.picks_height.set(0.);
+        self.ask = Some(Ask {
+            tier: last.tier,
+            model: last.model,
+            effort: last.effort,
+            picked,
+            picks: Default::default(),
+            picks_watch: None,
+            held: None,
+            pastes: crate::pastes::Pastes::default(),
+        });
         self.completion.clear();
         self.asked = typed.clone();
         let caret = typed.len();
         self.input.update(cx, |input, cx| {
             input.set_text(typed.into(), caret, window, cx)
         });
-        self.host.asking(true, cx);
-        self.list_agents(window, cx);
-    }
-
-    /// Lists the agents the ask may run on: those signed in, the default first and selected unless
-    /// it's at its limit; or the row that sets one up; or none while the browser learns which.
-    fn list_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let agents = self.task_agents.clone().unwrap_or_default();
-        let rows: Vec<Suggestion> = match (agents.known, agents.agents.is_empty()) {
-            (_, false) => (agents.agents.into_iter())
-                .map(|agent| Suggestion {
-                    text: agent.name,
-                    task: Some(TaskRow::Agent {
-                        id: agent.id,
-                        glyph: agent.glyph,
-                        model: agent.model,
-                        resets: agent.resets,
-                    }),
-                    ..Suggestion::default()
-                })
-                .collect(),
-            (true, true) => vec![Suggestion {
-                text: SET_UP.into(),
-                task: Some(TaskRow::SetUp),
-                ..Suggestion::default()
-            }],
-            (false, true) => Vec::new(),
-        };
-        // check.sh reads this line.
-        let names: Vec<&str> = rows.iter().map(|row| row.text.as_ref()).collect();
-        log!("browser: command bar agents: {}", names.join(", "));
-        let first = rows.iter().position(|row| !row.at_limit()).unwrap_or(0);
-        self.set_rows(String::new(), rows, window, cx);
-        self.selected = first;
+        self.show_placeholder(cx);
+        self.ask_shown(true, cx);
+        self.log_agents();
+        self.set_rows(String::new(), Vec::new(), window, cx);
         self.suggested = self.asked.clone();
     }
 
-    /// Leaves the ask, if the bar is in one: what was typed stays, and its suggestions come again.
-    /// Returns whether it was in one.
+    /// Says which assistants the composer may start a thread on, ready or not.
+    fn log_agents(&self) {
+        let agents = self.task_agents.clone().unwrap_or_default();
+        let names: Vec<&str> = agents
+            .agents
+            .iter()
+            .map(|agent| agent.name.as_ref())
+            .collect();
+        // check.sh reads this line.
+        log!("browser: command bar agents: {}", names.join(", "));
+    }
+
+    /// The assistant the composer starts its thread on (`starts_on`): the one picked on its model
+    /// menu or last started, else the list's first, never whichever answered a look first; one at its
+    /// limit gives way, and one signed out starts nothing.
+    fn composer_assistant(&self) -> Option<&TaskAgent> {
+        let picked = self.ask.as_ref().and_then(|ask| ask.model.as_ref());
+        starts_on(self.task_agents.as_ref()?, picked)
+    }
+
+    /// What the composer's model chip says, after its maker's mark: the assistant and the model
+    /// its thread starts on, else Sign In to the one it names where that's signed out (`named`),
+    /// else Sign In.
+    fn model_chip(&self) -> (Option<crate::shell::MakerMark>, String) {
+        if let Some(agent) = self.composer_assistant() {
+            let model = self.composer_model().unwrap_or_default();
+            return (crate::model_menu::mark(agent), model_words(agent, &model));
+        }
+        let picked = self.ask.as_ref().and_then(|ask| ask.model.as_ref());
+        (self.task_agents.as_ref()).map_or((None, SIGN_IN.to_string()), |agents| {
+            crate::model_menu::sign_in_words(agents, picked)
+        })
+    }
+
+    /// Puts what the field says with nothing typed: `Ask anything` in the composer, E1 in search.
+    fn show_placeholder(&self, cx: &mut App) {
+        let placeholder: SharedString = match self.ask.is_some() {
+            true => ASK_PLACEHOLDER.into(),
+            false => self.search_placeholder().into(),
+        };
+        self.input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+    }
+
+    /// The model the composer's thread starts on, by id, empty for its assistant's own default:
+    /// the pick on the model menu, or Settings'.
+    fn composer_model(&self) -> Option<String> {
+        let agent = self.composer_assistant()?;
+        let picked = self.ask.as_ref().and_then(|ask| ask.model.as_ref());
+        Some(next_model(picked, agent))
+    }
+
+    /// Leaves the ask, if the bar is in one: what was typed stays, and nothing is asked for it
+    /// until the user's next edit, so words written for an assistant don't go to the search
+    /// provider for going back. Returns whether it was in one.
     fn leave_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.end_ask(cx) {
             return false;
         }
         log!("browser: command bar leaves the ask");
         let text = self.input.read(cx).text().to_string();
-        self.ask_for(text, window, cx);
+        self.keep_asked(text, window, cx);
         true
+    }
+
+    /// Empties a resting bar's field and its rows, asking the core nothing for the empty field, so
+    /// the page shows its recents again under it.
+    fn empty_at_rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input.read(cx).text().is_empty() {
+            return;
+        }
+        self.asked.clear();
+        self.completion.clear();
+        self.input
+            .update(cx, |input, cx| input.set_text("".into(), 0, window, cx));
+        self.set_rows(String::new(), Vec::new(), window, cx);
     }
 
     /// Ends the ask, if there is one, and closes Today's slot. Returns whether there was one.
@@ -2085,38 +2521,503 @@ impl CommandBar {
         if self.ask.take().is_none() {
             return false;
         }
-        self.host.asking(false, cx);
+        self.show_placeholder(cx);
+        self.ask_shown(false, cx);
         true
     }
 
-    /// ↩ in an ask: closes the bar, then runs the task on the agent selected, whose card takes the
-    /// slot; or opens Settings › Agents from its row.
-    fn run_ask(&mut self, index: usize, cx: &mut App) {
+    /// The composer shows, or no longer does. Over a page, Today opens its slot for the card the
+    /// bar folds into; at rest the thread's view takes the page's place instead, so only the
+    /// agents are learned again.
+    fn ask_shown(&self, shown: bool, cx: &mut App) {
+        // A composer's field takes lines (⇧↩), the bar's search field one.
+        let rows = shown.then_some(crate::tokens::command_bar::COMPOSER_ROWS as usize);
+        self.input.update(cx, |input, cx| {
+            input.set_multi_line(rows, cx);
+            // A composer's paste is held beside its words; the search field's is its text.
+            input.set_keeps_pastes(shown);
+        });
+        match self.surface {
+            Surface::Window => self.host.asking(shown, cx),
+            Surface::InPlace if shown => self.host.look_for_agents(cx),
+            Surface::InPlace => {}
+        }
+    }
+
+    /// ↩ or Start in the composer: closes the bar, then starts the thread on its assistant, at
+    /// the level and on the model its menus hold, with the tabs its chips stand for. Nothing with
+    /// neither words nor a chip, or with no assistant ready.
+    fn run_ask(&mut self, by: By, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.ask.as_ref() else { return };
-        let page = ask.page.clone();
-        let asked = self.input.read(cx).text().trim().to_string();
-        match self.rows.get(index).and_then(|row| row.task.clone()) {
-            Some(TaskRow::Agent {
-                id, resets: None, ..
-            }) if !asked.is_empty() => {
-                // check.sh reads this line.
-                log!("browser: command bar runs a task on {id}");
-                // The host folds the bar into the slot its card fills, so the slot doesn't close
-                // first, and the bar doesn't hide on its own.
-                self.ask = None;
-                self.open.set(false);
-                self.host.run_task(&id, &asked, page, cx);
+        let files = Picked {
+            pages: ask.pastes.pages(),
+            ..ask.picked.clone()
+        };
+        let (tier, effort) = (ask.tier, ask.effort);
+        // Its long pastes go after its words, and its images with them.
+        let asked = ask.pastes.message(self.input.read(cx).text().trim());
+        let pictures = ask.pastes.pictures();
+        if asked.is_empty() && pictures.is_empty() {
+            return;
+        }
+        // ↩ on one signed out starts its sign-in, the draft kept: after it the user sends, as
+        // nothing sends by itself.
+        if let Some(agent) = self.signs_in() {
+            log!("browser: command bar signs in to {agent}");
+            return self.host.sign_in(&agent, cx);
+        }
+        let (Some(agent), Some(model)) = (self.composer_assistant(), self.composer_model()) else {
+            return self.hold_ask(by, window, cx);
+        };
+        let id = agent.id.clone();
+        // Settings' model unless the user picked one for this assistant, here or last time.
+        let picked = ask_model_on(self.ask.as_ref(), &id);
+        // A level picked for another assistant or model isn't this one's.
+        let effort = effort.filter(|level| agent.efforts(&model).contains(level));
+        let model = picked.then_some(model);
+        // check.sh reads this line.
+        log!("browser: command bar runs a task on {id}");
+        // The host folds the bar into the slot its card fills, so the slot doesn't close first,
+        // and the bar doesn't hide on its own.
+        // The send alone turns the picks into what the thread is handed.
+        let tabs = (self.ask.as_mut()).map(|ask| ask.picks.take());
+        let tabs = tabs.unwrap_or_default();
+        self.ask = None;
+        self.input
+            .update(cx, |input, cx| input.set_multi_line(None, cx));
+        self.closed(Close::new(Why::Chosen, by));
+        if self.surface == Surface::Window {
+            return self
+                .host
+                .run_task(&id, &asked, tier, model, effort, files, tabs, pictures, cx);
+        }
+        // At rest the bar stays, empty for the next, as the thread's view takes the page's place,
+        // and says what search's field says: the composer is gone.
+        self.show_placeholder(cx);
+        self.asked.clear();
+        self.input
+            .update(cx, |input, cx| input.set_text("".into(), 0, window, cx));
+        self.set_rows(String::new(), Vec::new(), window, cx);
+        self.host
+            .run_task_at_rest(&id, &asked, tier, model, effort, files, tabs, pictures, cx);
+    }
+
+    /// The composer's field's long paste or images, held beside its words (pastes.rs), each said
+    /// as it comes.
+    fn kept(&mut self, _: Entity<TextInput>, kept: &text_input::Kept, cx: &mut Context<Self>) {
+        let takes = self.composer_assistant().is_none_or(|agent| {
+            // An account of ilo's own loop has no caps of a program's, and takes none.
+            crate::agents::provider::caps(&agent.id).is_some_and(|caps| caps.images_in)
+        });
+        let Some(ask) = self.ask.as_mut() else { return };
+        let said = match kept {
+            text_input::Kept::Long(text) => Some(ask.pastes.add_text(text.clone())),
+            text_input::Kept::Images(offered) => ask.pastes.add_images(offered.clone(), takes),
+        };
+        if said.is_some() {
+            self.paste_said = said;
+        }
+        cx.notify();
+    }
+
+    /// The chips of what the composer holds pasted, and PC1e's line after them.
+    fn paste_chips(&self, inks: choices::Inks, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(ask) = &self.ask else {
+            return Vec::new();
+        };
+        let mut held: Vec<AnyElement> = (ask.pastes.chips().iter().enumerate())
+            .map(|(at, chip)| {
+                let expand = (!chip.image).then(|| -> choices::Click {
+                    Box::new(
+                        cx.listener(move |bar, _, window, cx| bar.expand_paste(at, window, cx)),
+                    )
+                });
+                let remove: choices::Click = Box::new(cx.listener(move |bar, _, _, cx| {
+                    let Some(ask) = bar.ask.as_mut() else { return };
+                    bar.paste_said = ask.pastes.remove(at);
+                    cx.notify();
+                }));
+                choices::paste_chip(
+                    inks,
+                    self.a11y,
+                    ("composer-paste", at),
+                    chip,
+                    expand,
+                    remove,
+                )
+            })
+            .collect();
+        held.extend((ask.pastes.hint()).map(|hint| choices::paste_hint(inks, self.a11y, hint)));
+        held
+    }
+
+    /// A long paste's chip, pressed: its text goes back into the field.
+    fn expand_paste(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).text().to_string();
+        let Some(text) = (self.ask.as_mut()).and_then(|ask| ask.pastes.expand(at, &typed)) else {
+            return;
+        };
+        let caret = text.len();
+        self.input.update(cx, |input, cx| {
+            input.set_text(text.into(), caret, window, cx)
+        });
+        window.focus(&self.input.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// ⌘Z after a long paste was expanded, before the field changed: it's a chip again.
+    fn fold_paste(&mut self, _: &text_input::Undo, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.input.read(cx).text().to_string();
+        // Otherwise the field has it, as a capture goes on by itself.
+        let Some(before) = (self.ask.as_mut()).and_then(|ask| ask.pastes.fold(&now)) else {
+            return;
+        };
+        cx.stop_propagation();
+        let caret = before.len();
+        self.input.update(cx, |input, cx| {
+            input.set_text(before.into(), caret, window, cx)
+        });
+        cx.notify();
+    }
+
+    /// ↩ with no agent to start on, while the browser hasn't learned which are ready, as on the
+    /// first ask of a run: it runs once the browser has, unless the ask goes first. Nothing wakes
+    /// for it meanwhile: the look the ask started ends it. Once it has, with none to start on or
+    /// sign in to, ↩ opens the chip's menu, which leads to one: no ↩ does nothing.
+    fn hold_ask(&mut self, by: By, window: &mut Window, cx: &mut Context<Self>) {
+        let unknown = (self.task_agents.as_ref()).is_some_and(|agents| !agents.known);
+        let Some(ask) = self.ask.as_mut().filter(|_| unknown) else {
+            return self.model_menu(window, cx);
+        };
+        let (held, learned) = futures::channel::oneshot::channel();
+        ask.held = Some(held);
+        log!("browser: command bar holds ↩ until the agents are learned");
+        cx.spawn_in(window, async move |bar, cx| {
+            if learned.await.is_ok() {
+                _ = bar.update_in(cx, |bar, window, cx| bar.run_ask(by, window, cx));
             }
-            Some(TaskRow::SetUp) => {
-                log!("browser: command bar sets up agents");
-                // Ended here, or the next ⌘T ends it from inside the Shell's update, whose slot
-                // closing reads the Shell (#2459).
+        })
+        .detach();
+    }
+
+    /// The agents ⇥ asks changed to `agents`: once the browser has learned them, a held ↩ runs.
+    fn learned(&mut self, agents: Option<TaskAgents>) {
+        self.task_agents = agents;
+        if (self.task_agents.as_ref()).is_some_and(|agents| agents.known)
+            && let Some(held) = self.ask.as_mut().and_then(|ask| ask.held.take())
+        {
+            _ = held.send(());
+        }
+    }
+
+    /// The effort trigger's menu, under it: the levels the composer's assistant's own program
+    /// takes, by `effort_name`, the one picked checked, or its program's own before a pick. No
+    /// menu for an assistant whose program takes none. A pick holds for this thread only.
+    fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = &self.ask else { return };
+        let Some(agent) = self.composer_assistant() else {
+            return;
+        };
+        let model = self.composer_model().unwrap_or_default();
+        let default = effort_default_on(agent, &model);
+        let (levels, items) = effort_choices(agent.efforts(&model), default, ask.effort);
+        if levels.is_empty() {
+            return;
+        }
+        let bar = cx.entity().downgrade();
+        let chosen = Box::new(
+            move |closed: crate::menu::Closed, _: &mut Window, cx: &mut App| {
+                let picked = closed.chosen().and_then(|item| levels.get(item).copied());
+                let closed = |bar: &mut Self, cx: &mut Context<Self>| {
+                    bar.menu_closed(cx);
+                    picked.map(|level| bar.pick_effort(level, cx));
+                };
+                bar.update(cx, closed).ok();
+            },
+        );
+        self.show_choices(EFFORT, items, chosen, window, cx);
+    }
+
+    /// The user's pick on the composer's effort menu: a level, or None for its program's own.
+    fn pick_effort(&mut self, level: Option<&'static str>, cx: &mut Context<Self>) {
+        let Some(ask) = &mut self.ask else { return };
+        ask.effort = level;
+        log!("browser: composer effort {}", level.unwrap_or("default"));
+        cx.notify();
+    }
+
+    /// What the effort trigger reads (`effort_words`); None where the composer's assistant's
+    /// program takes no effort, which leaves the trigger out.
+    fn effort_words(&self) -> Option<SharedString> {
+        let ask = self.ask.as_ref()?;
+        let (agent, model) = (self.composer_assistant()?, self.composer_model()?);
+        let levels = agent.efforts(&model);
+        if levels.is_empty() {
+            return None;
+        }
+        let default = effort_default_on(agent, &model);
+        Some(effort_words(levels, default, ask.effort).into())
+    }
+
+    /// The add menu's rows in the composer (`crate::plus::rows`), `searched` for an @'s: the
+    /// Space's tabs, a pick of one a chip in the composer (`add_page`), then File… and Folder…
+    /// where this system can wall a thread in with the user's files, whose panel's picks come to
+    /// `added`.
+    fn add_rows(&self, searched: bool, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
+        let bar = cx.entity().downgrade();
+        let tabs = crate::plus::Tabs {
+            tabs: self.tabs.clone(),
+            picked: Rc::new(move |tab, cx| {
+                bar.update(cx, |bar, cx| bar.add_page(tab, cx)).ok();
+            }),
+        };
+        let bar = cx.entity().downgrade();
+        let added = (self.host.files_available(cx)).then(|| {
+            Rc::new(move |paths, cx: &mut App| {
+                bar.update(cx, |bar, cx| bar.added(paths, cx)).ok();
+            }) as crate::plus::Added
+        });
+        crate::plus::rows(Some(tabs), added, searched)
+    }
+
+    /// A tab picked on the add menu: a chip in the composer, by its title, whose thread opens a
+    /// copy of it by its address alone, never the tab itself (#4403).
+    fn add_page(&mut self, tab: shell::BarTab, cx: &mut Context<Self>) {
+        let Some(ask) = &mut self.ask else { return };
+        let (title, site) = crate::plus::titled(&tab);
+        ask.pastes.add_page(title, site, tab.url.to_string());
+        // A count, never an address.
+        log!("browser: composer pages {}", ask.pastes.pages().len());
+        cx.notify();
+    }
+
+    /// An @ typed at `at` in the composer: the add menu opens on its search (AT1), and a pick
+    /// takes the @ out first. Dismissed, the @ stays as typed.
+    fn open_at_menu(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let bar = cx.entity().downgrade();
+        let first: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
+            bar.update(cx, |bar, cx| bar.take_at(at, window, cx)).ok();
+        });
+        let rows = crate::plus::after(self.add_rows(true, cx), first);
+        let view = cx.entity_id();
+        self.plus.open(rows, view, CHOICES_MENU_DROP, window, cx);
+    }
+
+    /// The @ or ＠ that opened the add menu goes from the composer, the caret where it was.
+    fn take_at(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut text = self.input.read(cx).text().to_string();
+        if !(text.get(at..)).is_some_and(|rest| rest.starts_with(crate::plus::AT_SIGNS)) {
+            return;
+        }
+        text.remove(at);
+        self.input
+            .update(cx, |input, cx| input.set_text(text.into(), at, window, cx));
+    }
+
+    /// Opens the plus's menu, as a click on the plus does: only while the composer is open,
+    /// where the plus is drawn.
+    #[cfg(test)]
+    pub fn open_add_menu_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask.is_none() {
+            return;
+        }
+        let rows = self.add_rows(false, cx);
+        let view = cx.entity_id();
+        self.plus.open(rows, view, CHOICES_MENU_DROP, window, cx);
+    }
+
+    /// What the user picked in the system's panel: each file added once, and a folder granted
+    /// for this thread, the latest in place of one before, unless ilo never gives it. The bar
+    /// takes the keyboard back from the panel either way.
+    fn added(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if self.surface == Surface::Window && self.ask.is_some() {
+            self.host.take_keyboard();
+        }
+        let Some(ask) = &mut self.ask else { return };
+        for path in paths {
+            if path.is_dir() {
+                match granted(&path) {
+                    Some(folder) => {
+                        ask.picked.folder = Some(folder);
+                        log!("browser: composer folder granted");
+                    }
+                    // Nothing granted: the start sees no folder. No name reaches a log (#3656).
+                    None => log!("browser: composer folder refused"),
+                }
+            } else if path.is_file() && !ask.picked.files.contains(&path) {
+                ask.picked.files.push(path);
+            }
+        }
+        // A count, never a name.
+        log!("browser: composer files {}", ask.picked.files.len());
+        cx.notify();
+    }
+
+    /// The added files' trigger's menu: each file by its name, checked, as a pick takes it out.
+    fn files_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = &self.ask else { return };
+        let files = ask.picked.files.clone();
+        let items = (files.iter())
+            .map(|file| MenuEntry {
+                checked: true,
+                ..MenuEntry::named(task_files::shown_name(file), true)
+            })
+            .collect();
+        let bar = cx.entity().downgrade();
+        let chosen = Box::new(
+            move |closed: crate::menu::Closed, _: &mut Window, cx: &mut App| {
+                let file = closed.chosen().and_then(|at| files.get(at).cloned());
+                let closed = |bar: &mut Self, cx: &mut Context<Self>| {
+                    bar.menu_closed(cx);
+                    let (Some(file), Some(ask)) = (file, &mut bar.ask) else {
+                        return;
+                    };
+                    ask.picked.files.retain(|each| *each != file);
+                    log!("browser: composer files {}", ask.picked.files.len());
+                };
+                bar.update(cx, closed).ok();
+            },
+        );
+        self.show_choices(FILES, items, chosen, window, cx);
+    }
+
+    /// The granted folder's trigger's menu: its one act, Revoke (X3), after which the thread
+    /// starts with no folder.
+    fn folder_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !(self.ask.as_ref()).is_some_and(|ask| ask.picked.folder.is_some()) {
+            return;
+        }
+        let items = vec![MenuEntry::new(files_words::REVOKE, true)];
+        let bar = cx.entity().downgrade();
+        let chosen = Box::new(
+            move |closed: crate::menu::Closed, _: &mut Window, cx: &mut App| {
+                let revoked = closed.chosen() == Some(0);
+                let closed = |bar: &mut Self, cx: &mut Context<Self>| {
+                    bar.menu_closed(cx);
+                    if let (true, Some(ask)) = (revoked, &mut bar.ask) {
+                        ask.picked.folder = None;
+                        log!("browser: composer folder revoked");
+                    }
+                };
+                bar.update(cx, closed).ok();
+            },
+        );
+        self.show_choices(FOLDER, items, chosen, window, cx);
+    }
+
+    /// The level trigger's menu, under it: `level_choices`. A pick holds for this thread and is
+    /// where the next starts, Full access too, as Settings' Access is.
+    fn level_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = &self.ask else { return };
+        let (tiers, items) = level_choices(ask.tier);
+        // The pick goes to the bar whose trigger showed the menu.
+        let bar = cx.entity().downgrade();
+        let chosen = Box::new(
+            move |closed: crate::menu::Closed, _: &mut Window, cx: &mut App| {
+                let tier = closed.chosen().and_then(|item| tiers.get(item).copied());
+                let closed = |bar: &mut Self, cx: &mut Context<Self>| {
+                    bar.menu_closed(cx);
+                    tier.map(|tier| bar.pick_tier(tier, cx));
+                };
+                bar.update(cx, closed).ok();
+            },
+        );
+        self.show_choices(LEVEL, items, chosen, window, cx);
+    }
+
+    /// The user's pick on the composer's level menu.
+    fn pick_tier(&mut self, tier: Tier, cx: &mut Context<Self>) {
+        let Some(ask) = &mut self.ask else { return };
+        ask.tier = tier;
+        log!("browser: composer level {}", tier.label());
+        cx.notify();
+    }
+
+    /// The assistant the composer names while it's installed but signed out, which ↩ signs in
+    /// to, as the chip says (`model_chip`); a click on the chip opens its menu, that sign-in
+    /// first, so the composer can always switch.
+    fn signs_in(&self) -> Option<SharedString> {
+        if self.composer_assistant().is_some() {
+            return None;
+        }
+        let agents = self.task_agents.as_ref()?;
+        let picked = self.ask.as_ref().and_then(|ask| ask.model.as_ref());
+        crate::model_menu::named(agents, picked)
+            .filter(|id| agents.signed_out.iter().any(|(each, _)| each == id))
+    }
+
+    /// The model trigger's menu, under it: `model_choices`, Settings › Agents last.
+    fn model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let agents = self.task_agents.clone().unwrap_or_default();
+        let picked = self.ask.as_ref().and_then(|ask| ask.model.as_ref());
+        let (items, picks) = model_choices(&agents, picked, true);
+        let bar = cx.entity().downgrade();
+        let chosen = Box::new(
+            move |closed: crate::menu::Closed, _: &mut Window, cx: &mut App| {
+                let pick = closed.chosen().and_then(|item| picks.get(item).cloned());
+                let closed = |bar: &mut Self, cx: &mut Context<Self>| {
+                    bar.menu_closed(cx);
+                    pick.map(|pick| bar.pick_model(pick, cx));
+                };
+                bar.update(cx, closed).ok();
+            },
+        );
+        self.show_choices(MODEL, items, chosen, window, cx);
+    }
+
+    /// The user's pick on the composer's model menu.
+    fn pick_model(&mut self, pick: ModelPick, cx: &mut Context<Self>) {
+        match pick {
+            ModelPick::Model(agent, id) => {
+                let Some(ask) = &mut self.ask else { return };
+                log!("browser: composer model picked");
+                ask.model = Some((agent, id));
+                // The field names the assistant the pick starts the thread on.
+                self.show_placeholder(cx);
+                cx.notify();
+            }
+            ModelPick::SignIn(agent) => self.host.sign_in(&agent, cx),
+            ModelPick::Settings => {
                 self.end_ask(cx);
-                self.close();
+                self.close(Close::new(Why::Chosen, By::Pointer));
                 self.host.set_up_agents(cx);
             }
-            _ => {}
+            ModelPick::Nothing => {}
         }
+    }
+
+    /// Shows a menu of the composer's choices hanging from the trigger `id`, 6 under it, its
+    /// left edge at the trigger's; the trigger wears its plate while it's open.
+    fn show_choices(
+        &mut self,
+        id: &'static str,
+        items: Vec<MenuEntry>,
+        chosen: text_input::Chosen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let trigger = match id {
+            FILES => self.files_at.get(),
+            FOLDER => self.folder_at.get(),
+            LEVEL => self.level_at.get(),
+            EFFORT => self.effort_at.get(),
+            _ => self.model_at.get(),
+        };
+        let (Some(trigger), Some(menu)) = (trigger, cx.try_global::<crate::menu::EntriesMenu>())
+        else {
+            return;
+        };
+        let menu = menu.0.clone();
+        self.menu_open = Some(id);
+        cx.notify();
+        let at = point(trigger.left(), trigger.bottom() + px(CHOICES_MENU_DROP));
+        menu(items, at, false, window, chosen, cx);
+    }
+
+    /// A composer's menu closing, however it closed: its trigger's plate goes.
+    fn menu_closed(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = None;
+        cx.notify();
     }
 
     /// Where ↩ goes for `text` before its suggestions come: the page it names, else a search for
@@ -2434,16 +3335,6 @@ impl CommandBar {
         taken
     }
 
-    /// The selected row's fill and its label, and the chip's in a site search: the site's own
-    /// colour, made to read on the bar, where it has one, else the Space's accent.
-    fn accent(&self, palette: &palette::Palette) -> (Hsla, Hsla) {
-        let (fill, label) = match self.site.as_ref().and_then(|site| site.color) {
-            Some(color) => palette.site_accent(gpui::rgb(color)),
-            None => (palette.accent, palette.accent_label),
-        };
-        (fill.into(), label.into())
-    }
-
     /// Whether `tab` is the one the bar edits or opens beside, which is shown, so never offered.
     fn is_shown(&self, tab: u64) -> bool {
         matches!(self.target, Target::Tab(shown) | Target::Beside(shown) if shown == tab)
@@ -2465,6 +3356,7 @@ impl CommandBar {
         if self.tipped.is_some() && tipped(&self.rows) != tipped(&rows) {
             self.end_tip(cx);
         }
+        let rows = self.with_thread_row(rows, cx);
         // The page selected stays selected as more suggestions come for what was asked, and when
         // it's taken out, the row that takes its place is, as in Chrome.
         let selected = self
@@ -2475,19 +3367,19 @@ impl CommandBar {
             Some(old) => rows
                 .iter()
                 .position(|row| {
-                    row.url == old.url && row.command == old.command && row.setting == old.setting
+                    row.url == old.url
+                        && row.command == old.command
+                        && row.setting == old.setting
+                        && row.task == old.task
                 })
                 .unwrap_or(self.selected.min(rows.len().saturating_sub(1))),
             None => 0,
         };
         self.rows = rows;
         self.suggested = text;
-        let rows = self.rows.len();
-        self.host.set_height(if self.over_field {
-            field_height(rows)
-        } else {
-            height(rows)
-        });
+        if self.surface == Surface::Window {
+            self.host.set_height(self.drawn_height(cx));
+        }
         self.scroll.scroll_to_item(self.selected);
         for row in self.rows.iter().filter(|row| row.icon() == Icon::Favicon) {
             if !self.favicons.contains_key(&row.url) {
@@ -2497,6 +3389,27 @@ impl CommandBar {
         }
         self.update_completion(window, cx);
         cx.notify();
+    }
+
+    /// How tall the bar draws: its input, its rows, and the composer's chips and choices.
+    fn drawn_height(&self, cx: &App) -> f32 {
+        let rows = self.rows.len();
+        let foot = match self.ask.is_some() {
+            true => self.picks_height.get() + CHOICES_HEIGHT + self.input.read(cx).grown(),
+            false => 0.,
+        };
+        foot + match (self.surface, self.over_field) {
+            // At rest the input is the resting bar's, its rows as ⌘T's.
+            (Surface::InPlace, _) => height(rows) - HEIGHT + REST_HEIGHT,
+            (_, true) => field_height(rows),
+            (_, false) => height(rows),
+        }
+    }
+
+    /// `rows` with none that starts a thread: the switch says what ⇥ does, so no row does (#4094).
+    fn with_thread_row(&self, mut rows: Vec<Suggestion>, _: &App) -> Vec<Suggestion> {
+        rows.retain(|row| !row.starts_thread());
+        rows
     }
 
     /// The row ↩ takes, once there are rows for what's typed. A completion comes from the first
@@ -2521,15 +3434,15 @@ impl CommandBar {
         typed.trim().to_string()
     }
 
-    fn go(&mut self, _: &Go, _: &mut Window, cx: &mut Context<Self>) {
+    fn go(&mut self, _: &Go, window: &mut Window, cx: &mut Context<Self>) {
         // ↩ while an input method composes is its own, to commit with, as AppKit's and Windows'
         // take it before the bar: one that passes it on doesn't make the bar go with half a word.
-        if self.input.read(cx).composing() {
+        if !dismissal::submits([&self.input], cx) {
             return;
         }
         // A task isn't logged: it's the user's words.
         if self.ask.is_some() {
-            return self.run_ask(self.selected, cx);
+            return self.run_ask(By::Keyboard, window, cx);
         }
         let text = self.input.read(cx).text().trim().to_string();
         if !text.is_empty() {
@@ -2545,21 +3458,25 @@ impl CommandBar {
             // check.sh reads this line.
             log!("browser: command bar reloads tab {tab}");
             let users = !self.host.agents_page(cx);
-            self.close();
+            self.close(Close::new(Why::Chosen, By::Keyboard));
             self.host.reload(tab);
             if users {
                 self.host.focus_page();
             }
             return;
         }
+        // New Thread grows the bar into the composer: ↩ on the first row never starts one.
+        if self.chosen().is_some_and(Suggestion::starts_thread) {
+            return self.enter_ask(window, cx);
+        }
         // Before anything is typed, that's one of the Space's tabs.
         if self.chosen().is_some() {
-            self.take(self.selected, cx);
+            self.take(self.selected, By::Keyboard, cx);
             return;
         }
         // Before the suggestions for what's typed come, ↩ goes where the first of them will.
         if let Some(url) = self.typed_url(&text).filter(|_| !text.is_empty()) {
-            self.go_to(&url, cx);
+            self.go_to(&url, By::Keyboard, cx);
         }
     }
 
@@ -2568,7 +3485,7 @@ impl CommandBar {
     fn paste_and_go(&mut self, _: &PasteAndGo, _: &mut Window, cx: &mut Context<Self>) {
         pasted(cx, |bar, text, cx| {
             if let Some(url) = bar.typed_url(text) {
-                bar.go_to_typed(&url, text, cx);
+                bar.go_to_typed(&url, text, By::Keyboard, cx);
             }
         });
     }
@@ -2582,24 +3499,24 @@ impl CommandBar {
         let site = self.site.as_ref().map(|site| site.keyword.clone());
         pasted(cx, move |bar, text, cx| {
             if let Some(url) = bar.host.search_url(site.as_deref(), text) {
-                bar.go_to(&url, cx);
+                bar.go_to(&url, By::Keyboard, cx);
             }
         });
     }
 
     /// Shows `url` where the bar shows the page chosen, and closes the bar.
-    fn go_to(&self, url: &str, cx: &mut App) {
-        self.go_to_typed(url, &self.typed(cx), cx);
+    fn go_to(&self, url: &str, by: By, cx: &mut App) {
+        self.go_to_typed(url, &self.typed(cx), by, cx);
     }
 
     /// As `go_to`, for `url` given as `typed`, which an http address written out keeps.
-    fn go_to_typed(&self, url: &str, typed: &str, cx: &mut App) {
+    fn go_to_typed(&self, url: &str, typed: &str, by: By, cx: &mut App) {
         // check.sh reads this line.
         log!("browser: command bar go {url}");
         // Asked before the page shows, which can take the window out of a task's area.
         let users = !self.host.agents_page(cx);
         self.show_page(url, typed, cx);
-        self.close();
+        self.close(Close::new(Why::Chosen, by));
         // The page takes the keyboard, as Chrome's address bar gives it, wherever it was before the
         // bar opened, such as in the UI over a Board. Chrome gives it only while its window is
         // active, which on the Mac and Windows the bar's own window was until it hid (#3453).
@@ -2658,7 +3575,7 @@ impl CommandBar {
         // check.sh reads this line.
         log!("browser: command bar window {url}");
         // The bar leaves its window first, which the new one then takes the keyboard from.
-        self.close();
+        self.close(Close::new(Why::Chosen, By::Keyboard));
         self.host.open_window(url, &self.typed(cx), cx);
     }
 
@@ -2676,7 +3593,7 @@ impl CommandBar {
     /// site search.
     fn go_dot_com(&mut self, _: &GoDotCom, window: &mut Window, cx: &mut Context<Self>) {
         match self.dot_com(cx) {
-            Some(url) => self.go_to(&url, cx),
+            Some(url) => self.go_to(&url, By::Keyboard, cx),
             None => self.go(&Go, window, cx),
         }
     }
@@ -2707,7 +3624,7 @@ impl CommandBar {
             .search_url(site, &typed)
             .filter(|_| !typed.is_empty())
         {
-            self.go_to(&url, cx);
+            self.go_to(&url, By::Keyboard, cx);
         }
     }
 
@@ -2741,13 +3658,9 @@ impl CommandBar {
     /// The trash a row from history shows under the pointer, where Arc's has a ✕, which takes it
     /// out: ✕ closes and trash removes (ux-principles, the owner, #1394). It's the arrow's tile, so
     /// the two read as one kind.
-    fn remove_button(&self, index: usize, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn remove_button(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let palette = palette::current(cx);
-        let (accent, label) = self.accent(&palette);
-        let (tile, color) = match selected {
-            true => (label, accent),
-            false => (palette.plate(ARROW_TILE), palette.on_overlay(ARROW)),
-        };
+        let (tile, color) = (palette.plate(ARROW_TILE), palette.on_overlay(ARROW));
         div()
             .id(("remove", index))
             .when(self.a11y, |button| {
@@ -2793,6 +3706,10 @@ impl CommandBar {
     /// The pointer has come onto or left row `index`'s remove button, whose tooltip names it and its
     /// key. It hangs under the button, inside the bar, or above it when the bar has no room below.
     fn hover_remove(&mut self, index: usize, hovered: bool, window: Size<Pixels>, cx: &mut App) {
+        // The host hangs it over the bar's own window, which a resting bar hasn't got.
+        if self.surface == Surface::InPlace {
+            return;
+        }
         match self.remove_frame.get().filter(|_| hovered) {
             Some(frame) => {
                 self.tipped = Some(index);
@@ -2848,17 +3765,17 @@ impl CommandBar {
     /// chosen. Beside a tab, its tab moves into the split view. A tab another window shows live
     /// brings that window forward with it, as Chrome's Switch to Tab does, rather than taking its
     /// page (Arc unrecorded). A sum's row copies its result.
-    fn take(&mut self, index: usize, cx: &mut App) {
+    fn take(&mut self, index: usize, by: By, cx: &mut App) {
         let Some(row) = self.rows.get(index) else {
             return;
         };
-        if row.task.is_some() {
-            return self.run_ask(index, cx);
+        if row.starts_thread() {
+            return;
         }
         if let Some(result) = &row.result {
             // check.sh reads this line.
             log!("browser: command bar copies {result}");
-            self.close();
+            self.close(Close::new(Why::Chosen, by));
             self.host.copy(result, cx);
             return;
         }
@@ -2868,7 +3785,7 @@ impl CommandBar {
                 "browser: command bar shows setting {} › {name}",
                 section.name()
             );
-            self.close();
+            self.close(Close::new(Why::Chosen, by));
             self.host.show_setting(section, name, cx);
             return;
         }
@@ -2878,7 +3795,7 @@ impl CommandBar {
             shell::picked_in_bar(&row.text, command, cx);
             use shell::Command::{AddSplit, EditUrl, NewTab, SearchTabs};
             if !matches!(command, NewTab | SearchTabs | EditUrl | AddSplit) {
-                self.close();
+                self.close(Close::new(Why::Chosen, by));
                 shell::run_from_bar(command, cx);
                 return;
             }
@@ -2886,11 +3803,11 @@ impl CommandBar {
             // bar is done with the key, as it updates the bar's window, which this is in. The bar
             // moves there without going, as hidden and shown at once it would lose the keyboard
             // to the page on X11, and goes only if it didn't open.
-            self.open.set(false);
-            let host = self.host.clone();
+            self.closed(Close::new(Why::Chosen, by));
+            let host = (self.surface == Surface::Window).then(|| self.host.clone());
             cx.defer(move |cx| {
                 shell::run_from_bar(command, cx);
-                if !is_open(cx) {
+                if let Some(host) = host.filter(|_| !is_open(cx)) {
                     host.hide();
                 }
             });
@@ -2901,9 +3818,9 @@ impl CommandBar {
         if row.archived != 0 && !matches!(self.target, Target::Beside(_)) {
             let (archived, url) = (row.archived, row.url.clone());
             if !self.host.restore_archived(archived, cx) {
-                return self.go_to(&url, cx);
+                return self.go_to(&url, by, cx);
             }
-            self.close();
+            self.close(Close::new(Why::Chosen, by));
             return;
         }
         match (row.tab, self.target) {
@@ -2912,14 +3829,14 @@ impl CommandBar {
                 log!("browser: command bar new tab {}", row.url);
                 let users = !self.host.agents_page(cx);
                 self.host.open_tab(&row.url, "", false);
-                self.close();
+                self.close(Close::new(Why::Chosen, by));
                 // A new document is a page the user went to, as go_to_typed's are.
                 if users {
                     self.host.focus_page();
                 }
                 return;
             }
-            (0, _) => return self.go_to(&row.url, cx),
+            (0, _) => return self.go_to(&row.url, by, cx),
             (tab, Target::Beside(with)) => {
                 log!("browser: command bar split with tab {tab}");
                 self.host.split(tab, with, cx);
@@ -2927,7 +3844,7 @@ impl CommandBar {
             (tab, _) => match self.host.tab_window(tab) {
                 Some(window) => {
                     log!("browser: command bar switch to tab {tab} in window {window}");
-                    self.close();
+                    self.close(Close::new(Why::Chosen, by));
                     return self.host.activate(window, tab, cx);
                 }
                 None => {
@@ -2936,7 +3853,7 @@ impl CommandBar {
                 }
             },
         }
-        self.close();
+        self.close(Close::new(Why::Chosen, by));
     }
 
     /// Selects the next row, or the one before, wrapping at the ends as Chrome does.
@@ -2988,10 +3905,46 @@ impl CommandBar {
         cx.notify();
     }
 
-    /// Hides the bar's window.
-    fn close(&self) {
-        self.open.set(false);
-        self.host.hide();
+    /// Closes the bar for `close` (#4108). The window's hides: for a choice as the host's hide,
+    /// which gives the keyboard back where it was unless the choice then gives it to a page; as
+    /// the user leaving it for Escape, its own key or close, or the keyboard or pointer gone
+    /// elsewhere; and not again when the host hid it as the user left it. A resting bar has no window: its field keeps the
+    /// keyboard, and its page goes on to what was picked.
+    fn close(&self, close: Close) {
+        self.closed(close);
+        if self.surface == Surface::InPlace {
+            return;
+        }
+        match close.why {
+            Why::Chosen => self.host.hide(),
+            Why::Escape | Why::Toggled | Why::CloseCommand | Why::FocusLeft | Why::PointerLeft => {
+                self.host.dismiss()
+            }
+            Why::PressOutside | Why::WindowLeft => {}
+        }
+    }
+
+    /// The bar is closed for `close`, its window hidden by the host already or by what it's asked
+    /// next, such as folding into a task's slot. A resting bar stays open, as its field stays in
+    /// its page for the next thing typed.
+    fn closed(&self, close: Close) {
+        if self.surface == Surface::Window && self.open.replace(false) {
+            log!(
+                "browser: command bar closed: {:?} by {:?}",
+                close.why,
+                close.by
+            );
+        }
+    }
+
+    /// As `close`, once the update the bar is in is over: the Shell's, which the host's dismissal
+    /// would update again.
+    fn close_later(&self, close: Close, cx: &mut Context<Self>) {
+        self.closed(close);
+        let bar = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            bar.read_with(cx, |bar, _| bar.close(close)).ok();
+        });
     }
 
     /// While it shows, the keys are the bar's until the user leaves it (#1314). Chromium makes its
@@ -3027,28 +3980,45 @@ impl CommandBar {
     /// ⌘T or ⌘L, which open the bar, close it again, as Arc's do, whichever opened it. The browser's
     /// other shortcuts go on to the browser.
     fn shortcut(&mut self, run: &shell::Run, _: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(run.0, shell::Command::NewTab | shell::Command::EditUrl) {
+        // At rest they're the window's, which gives the field the keyboard.
+        if self.surface == Surface::InPlace
+            || !matches!(run.0, shell::Command::NewTab | shell::Command::EditUrl)
+        {
             return cx.propagate();
         }
         // check.sh reads this line.
         log!("browser: command bar closes again on {}", run.0.name());
-        self.open.set(false);
         self.end_ask(cx);
-        self.host.dismiss();
+        self.close(Close::new(Why::Toggled, By::Keyboard));
     }
 
     /// Esc leaves the site search, the commands-only list or the ask first, then the bar. Out of a
     /// site search the bar is as it opened, as Arc's `postScopedSearchRestoration` (#1397).
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        // Esc while an input method composes is its own, to cancel with: it neither closes the bar
+        // nor leaves what's in it, nor, at rest, takes the page out of Ask.
+        let Some(close) = Close::escape_from([&self.input], cx) else {
+            return;
+        };
         if self.site_left(cx).is_some() {
             // check.sh reads this line.
             log!("browser: command bar leaves site search as it opened");
             return self.as_opened(window, cx);
         }
-        if !self.leave_commands(window, cx) && !self.leave_ask(window, cx) {
-            self.open.set(false);
-            self.host.dismiss();
+        if self.leave_commands(window, cx) {
+            return;
         }
+        // At rest the bar stays: Esc leaves the composer with its words, as ⇧⇥ does, and in
+        // search empties the field, the caret staying in it (#4542).
+        if self.surface == Surface::InPlace {
+            if !self.leave_ask(window, cx) {
+                self.empty_at_rest(window, cx);
+            }
+            return;
+        }
+        // The composer closes as the bar does, its words with it (P3).
+        self.end_ask(cx);
+        self.close(close);
     }
 
     /// `row`'s icon, `size` square, in `color` where it's a glyph, on `behind`.
@@ -3057,7 +4027,8 @@ impl CommandBar {
             Icon::Favicon => self.favicon(&row.url, size, color),
             Icon::Glyph(path) => glyph(path, size, color),
             Icon::Swatch(swatch) => swatch.dot(behind).into_any_element(),
-            Icon::None => return None,
+            // Drawn in the text's colour where a row has it (`row`).
+            Icon::Mark | Icon::None => return None,
         })
     }
 
@@ -3103,6 +4074,10 @@ impl CommandBar {
         if !self.page.is_empty() && self.asked == self.page {
             return self.favicon(&self.page, size, color);
         }
+        // The composer's slot is the product's mark.
+        if self.ask.is_some() {
+            return product::mark(size, &palette::current(cx)).into_any_element();
+        }
         // A Spaces menu searches, whichever Space is selected.
         let row = self
             .chosen()
@@ -3115,17 +4090,11 @@ impl CommandBar {
         }
     }
 
-    /// What the chip before the input names: the site search's engine, the commands-only list, or
-    /// in an ask, the page that goes with it.
+    /// What the chip before the input names: the site search's engine or the commands-only list.
+    /// An ask has none.
     fn mode_name(&self) -> Option<SharedString> {
-        if let Some(ask) = &self.ask {
-            return ask
-                .page
-                .as_ref()
-                .map(|(url, title)| match title.is_empty() {
-                    true => SharedString::from(crate::agents::site(url)),
-                    false => title.clone(),
-                });
+        if self.ask.is_some() {
+            return None;
         }
         match (&self.site, self.commands) {
             (Some(site), _) => Some(site.name.clone()),
@@ -3136,35 +4105,133 @@ impl CommandBar {
 
     /// "Search <site>" and the Tab key, at the input's end, while the row ↩ takes hints a site
     /// search; "Ask Claude" and ⇥ where ⇥ would make what's typed a task; "Run" and ↩ in the ask.
+    /// Whether the input's end shows the switch: an assistant is ready and ⇥ goes between the
+    /// search and the composer, in ⌘T's bar and the resting one. A keyword row's site hint takes the
+    /// end while it shows, as ⇥ enters its site search then, and over the URL field there's no room.
+    fn shows_switch(&self) -> bool {
+        self.agents_ready()
+            && self.lists_commands()
+            && !self.over_field
+            && self.site.is_none()
+            && self.commands.is_none()
+            && !self.hints_site()
+    }
+
+    /// Whether the selected row hints its site search, which ⇥ enters.
+    fn hints_site(&self) -> bool {
+        (self.chosen()).is_some_and(|row| self.site.is_none() && !row.keyword.is_empty())
+    }
+
+    /// A click on a half of the switch: it picks that half, Search or Ask, as ⇥ would get there.
+    fn pick_half(&mut self, ask: bool, window: &mut Window, cx: &mut Context<Self>) {
+        log!("browser: command bar switch clicked");
+        match ask {
+            false => {
+                self.leave_ask(window, cx);
+            }
+            true if self.may_ask(cx) => self.enter_ask(window, cx),
+            true => {}
+        }
+    }
+
+    /// The switch at the input's end (Z53): the `Tab` chip and `to switch`, then Search and Ask on
+    /// a flat plate with the half the bar is in lifted, as the open tab's pane is (#4398). One
+    /// control to a screen reader, its value the half it's in.
+    fn mode_switch(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        use crate::tokens::settings::{
+            CONTROL_RADIUS, SEGMENT_HEIGHT, SEGMENT_INSET, SEGMENT_LINE, SEGMENT_RADIUS,
+            SEGMENT_TEXT, SEGMENT_X,
+        };
+        if !self.shows_switch() {
+            return None;
+        }
+        let palette = palette::current(cx);
+        let on = usize::from(self.ask.is_some());
+        let (plate, _) = chosen(&palette);
+        let drawn = self.switch_drawn.clone();
+        let halves = SWITCH.iter().enumerate().map(|(index, words)| {
+            let drawn = drawn.clone();
+            div()
+                .id(("switch-half", index))
+                .relative()
+                .flex_none()
+                .h(px(SEGMENT_HEIGHT))
+                .px(px(SEGMENT_X))
+                .flex()
+                .items_center()
+                .rounded(px(CONTROL_RADIUS))
+                .when(index == on, |half| {
+                    half.bg(plate)
+                        .shadow(Level::Resting.shadow())
+                        .border(px(HAIRLINE))
+                        .border_color(Level::Resting.rim_in(&palette))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.on_overlay(TITLE))
+                })
+                .when(index != on, |half| half.text_color(palette.on_overlay(DIM)))
+                .on_click(
+                    cx.listener(move |bar, _, window, cx| bar.pick_half(index == 1, window, cx)),
+                )
+                .child(*words)
+                .child(
+                    canvas(
+                        move |bounds, _, _| drawn.borrow_mut()[index] = Some(bounds),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+        });
+        let track = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .p(px(SEGMENT_INSET))
+            .gap(px(SEGMENT_INSET))
+            .rounded(px(SEGMENT_RADIUS))
+            .bg(palette.plate(CHIP))
+            .text_size(px(SEGMENT_TEXT))
+            .line_height(px(SEGMENT_LINE))
+            .children(halves);
+        Some(
+            div()
+                .id("search-or-ask")
+                .when(self.a11y, |switch| {
+                    switch
+                        .role(Role::Button)
+                        .aria_label(SWITCH_NAME)
+                        .aria_value(SWITCH[on])
+                        .aria_description(SWITCH_HELP)
+                })
+                .flex_none()
+                .ml(px(HINT_GAP))
+                .flex()
+                .items_center()
+                .gap(px(HINT_KEY_GAP))
+                // The key chip at the size of every hint's at the input's end.
+                .text_size(px(text::BODY))
+                .cursor_pointer()
+                .child(key_chip(SWITCH_KEY.into(), &palette))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(palette.on_overlay(DIM))
+                        .child(TO_SWITCH),
+                )
+                .child(div().flex_none().ml(px(HINT_GAP)).child(track)),
+        )
+    }
+
     fn site_hint(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let site = self
             .chosen()
             .filter(|row| self.site.is_none() && !row.keyword.is_empty());
         let (said, key) = match site {
             Some(row) => (format!("Search {}", row.site), "Tab".to_string()),
-            None if self.ask.is_some() => {
-                ("Run".to_string(), hint_key("enter", shell::OFF_THE_MAC))
-            }
-            None if self.offers_ask(cx) => (
-                ask_words(self.task_agents.as_ref()),
-                hint_key("tab", shell::OFF_THE_MAC),
-            ),
             None => return None,
         };
         let palette = palette::current(cx);
-        // A key's chip, its rim saying it's a key and not a word: "Tab" by "Switch to Tab" reads
-        // as a tab otherwise.
-        let key = div()
-            .h(px(ICON_BOX))
-            .px(px(HINT_KEY_X))
-            .flex()
-            .items_center()
-            .rounded(px(CHIP_RADIUS))
-            .bg(palette.plate(CHIP))
-            .border_1()
-            .border_color(palette.plate(HINT_KEY_RIM))
-            .text_color(palette.on_overlay(TITLE))
-            .child(key);
+        let key = key_chip(key, &palette);
         Some(
             div()
                 .flex_none()
@@ -3176,6 +4243,109 @@ impl CommandBar {
                 .child(div().text_color(palette.on_overlay(DIM)).child(said))
                 .child(key),
         )
+    }
+
+    /// The composer's row of choices (choices.rs): the plus, disabled where it adds nothing, what
+    /// it added, the level, the model and, for an assistant whose program takes one, the effort,
+    /// each opening its menu under it, then Start, which starts the thread as ↩ does and does
+    /// nothing with no words.
+    fn choices(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let palette = palette::current(cx);
+        let tier = self.ask.as_ref().map(|ask| ask.tier).unwrap_or_default();
+        // The plus, square as a trigger is tall, opens the add menu: no chevron, and disabled in
+        // its place with nothing to add.
+        let (dim, plate) = (palette.on_overlay(DIM), palette.plate(CHIP));
+        let look = choices::plus_look(dim, plate, PLUS, CHOICES_MENU_DROP, self.a11y);
+        let rows = self.add_rows(false, cx);
+        let plus = self.plus.draw(PLUS_ID, rows, &look, cx.entity_id());
+        let picked = self.ask.as_ref().map(|ask| ask.picked.clone());
+        let picked = picked.unwrap_or_default();
+        let mut added = Vec::new();
+        if !picked.files.is_empty() {
+            added.push(choices::Added {
+                said: files_words::files(picked.files.len()).into(),
+                trigger: choices::Trigger {
+                    id: FILES,
+                    at: self.files_at.clone(),
+                    click: Some(Box::new(
+                        cx.listener(|bar, _, window, cx| bar.files_menu(window, cx)),
+                    )),
+                },
+                gives_way: false,
+            });
+        }
+        if let Some(folder) = &picked.folder {
+            added.push(choices::Added {
+                // Its name shows here alone, never in a log, a notification or an assistant's
+                // answer.
+                said: task_files::shown_name(folder.root()).into(),
+                trigger: choices::Trigger {
+                    id: FOLDER,
+                    at: self.folder_at.clone(),
+                    click: Some(Box::new(
+                        cx.listener(|bar, _, window, cx| bar.folder_menu(window, cx)),
+                    )),
+                },
+                // A long name gives way first, the row's other choices kept whole.
+                gives_way: true,
+            });
+        }
+        let (mark, said) = self.model_chip();
+        let ready = !self.input.read(cx).text().trim().is_empty();
+        let level = choices::Trigger {
+            id: LEVEL,
+            at: self.level_at.clone(),
+            click: Some(Box::new(
+                cx.listener(|bar, _, window, cx| bar.level_menu(window, cx)),
+            )),
+        };
+        let model = choices::Trigger {
+            id: MODEL,
+            at: self.model_at.clone(),
+            click: Some(Box::new(
+                cx.listener(|bar, _, window, cx| bar.model_menu(window, cx)),
+            )),
+        };
+        let effort = self.effort_words().map(|said| {
+            let effort = choices::Trigger {
+                id: EFFORT,
+                at: self.effort_at.clone(),
+                click: Some(Box::new(
+                    cx.listener(|bar, _, window, cx| bar.effort_menu(window, cx)),
+                )),
+            };
+            (said, effort)
+        });
+        let start = cx.listener(|bar, _, window, cx| bar.run_ask(By::Pointer, window, cx));
+        let inks = choices::Inks {
+            light: palette.tone == palette::Tone::Light,
+            text: palette.on_overlay(TITLE),
+            dim: palette.on_overlay(DIM),
+            plate: palette.plate(CHIP),
+            // `primary`, the ink, with `on-primary` on it.
+            primary: palette.ink.into(),
+            on_primary: palette.on_fill(palette.ink).ink.into(),
+        };
+        choices::row(choices::Row {
+            form: choices::Form::BAR,
+            inks,
+            a11y: self.a11y,
+            plus: Some(plus),
+            added,
+            level: (tier, level),
+            model: Some((mark, said.clone().into(), said.into(), model)),
+            model_least: 0.,
+            effort,
+            held: self.paste_chips(inks, cx),
+            open: self.menu_open,
+            round: (
+                "composer-start",
+                NEW_THREAD.into(),
+                choices::Round::Go { ready },
+                Box::new(start),
+            ),
+            round_at: None,
+        })
     }
 
     /// What VoiceOver reads for a row: what it says, then what ↩ does on it when that isn't to
@@ -3195,8 +4365,12 @@ impl CommandBar {
     }
 
     /// The selected row and where it stands, which VoiceOver says as the keys move the selection
-    /// while the field keeps the keyboard, as Chrome's address bar does.
+    /// while the field keeps the keyboard, as Chrome's address bar does; or in the composer, what
+    /// came of a paste (PC3, PC1e), until the next edit.
     fn announced(&self) -> Option<String> {
+        if let Some(said) = &self.paste_said {
+            return Some(said.to_string());
+        }
         let row = self.rows.get(self.selected)?;
         Some(format!(
             "{}, {} of {}",
@@ -3208,35 +4382,23 @@ impl CommandBar {
 
     fn row(&self, index: usize, row: &Suggestion, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = index == self.selected;
+        let thread = row.starts_thread();
         let end = self.end(row);
-        // The selected row keeps its accent under the pointer.
+        // The selected row keeps its plate under the pointer.
         let hovered = !selected && self.hovered == Some(index);
         let palette = palette::current(cx);
-        let (accent, label) = self.accent(&palette);
-        let (title, dim) = match selected {
-            true => (label, label.opacity(SELECTED_DIM)),
-            false => (palette.on_overlay(TITLE), palette.on_overlay(DIM)),
+        // The selected row differs only by its plate, `shown`, and its kind in text-2: no accent,
+        // so its title, glyphs and chips are any row's in both tones.
+        let title = palette.on_overlay(TITLE);
+        let dim = match selected {
+            true => chosen(&palette).1,
+            false => palette.on_overlay(DIM),
         };
-        // An agent at its limit reads as the rows' details do, as it runs nothing now.
-        let title = if row.at_limit() { dim } else { title };
-        // The icon sits on a tile of the accent's label in the selected row, and a command's on a
-        // faint one in the rest.
-        let glyph = match selected {
-            true => accent,
-            false => palette.on_overlay(ROW_GLYPH),
-        };
-        let tile = match (selected, row.kind()) {
-            (true, _) => Some(label),
-            (false, Kind::Command) => Some(palette.plate(CHIP)),
-            _ => None,
-        };
-        // What a Space's mark is ringed against: the selected row's tile, else the panel, which a
-        // command's faint tile hardly changes.
-        let tile_behind = if selected {
-            label
-        } else {
-            Hsla::from(palette.overlay)
-        };
+        let glyph = palette.on_overlay(ROW_GLYPH);
+        // A command's icon sits on a faint tile.
+        let tile = matches!(row.kind(), Kind::Command).then(|| palette.plate(CHIP));
+        // What a Space's mark is ringed against: the panel, which a faint plate hardly changes.
+        let tile_behind = Hsla::from(palette.overlay);
         let icon = div()
             .size(px(ICON_BOX))
             .mr(px(TITLE_X - ICON_BOX_X - ICON_BOX))
@@ -3246,13 +4408,14 @@ impl CommandBar {
             .justify_center()
             .rounded(px(CHIP_RADIUS))
             .when_some(tile, |icon, tile| icon.bg(tile))
-            .children(self.glyph(row, ICON_SIZE, glyph, Rgba::from(tile_behind)));
-        // A key's chip: the accent's label with the accent on it on the selected row.
+            .children(match row.icon() {
+                // The product's mark is the text's colour, selected or not, a little over an icon.
+                Icon::Mark => Some(product::mark(MARK, &palette).into_any_element()),
+                _ => self.glyph(row, ICON_SIZE, glyph, Rgba::from(tile_behind)),
+            });
+        // A key's chip, on every row alike.
         let chip = |text: SharedString| {
-            let (fill, text_color) = match selected {
-                true => (label, accent),
-                false => (palette.plate(CHIP), dim),
-            };
+            let (fill, text_color) = (palette.plate(CHIP), dim);
             div()
                 .h(px(ICON_BOX))
                 .flex_none()
@@ -3284,12 +4447,15 @@ impl CommandBar {
             .pr(px(ROW_END))
             .rounded(px(PLATE_RADIUS))
             .text_color(title)
-            .when(selected, |line| line.bg(accent))
+            .when(selected, |line| line.bg(chosen(&palette).0))
             .when(hovered, |line| line.bg(palette.plate(HOVERED)))
             // Arc keeps the plate under the pointer as the keys move the selection.
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(move |bar, hovered: &bool, _, cx| bar.hover(index, *hovered, cx)))
-            .on_click(cx.listener(move |bar, _, _, cx| bar.take(index, cx)))
+            .on_click(cx.listener(move |bar, _, window, cx| match thread {
+                true => bar.enter_ask(window, cx),
+                false => bar.take(index, By::Pointer, cx),
+            }))
             .child(icon)
             .child(
                 div()
@@ -3316,25 +4482,16 @@ impl CommandBar {
                         .items_center()
                         .justify_center()
                         .rounded(px(CHIP_RADIUS))
-                        .bg(if selected {
-                            label
-                        } else {
-                            palette.plate(ARROW_TILE)
-                        })
+                        .bg(palette.plate(ARROW_TILE))
                         .child(
                             svg()
                                 .path(glyph)
                                 .size(px(END_GLYPH))
-                                .text_color(if selected {
-                                    accent
-                                } else {
-                                    palette.on_overlay(ARROW)
-                                }),
+                                .text_color(palette.on_overlay(ARROW)),
                         )
                 });
-                let tint = if selected { label } else { dim };
                 let end = if tile.is_some() { 7. } else { bare_end() };
-                let label = div().flex_none().mr(px(end)).text_color(tint);
+                let label = div().flex_none().mr(px(end)).text_color(dim);
                 line.child(div().flex_1())
                     .child(label.child(said))
                     .children(tile)
@@ -3345,24 +4502,30 @@ impl CommandBar {
             // Another computer's tab ends with that computer's name, as an agent's row with its
             // model.
             .when(!row.computer.is_empty(), |line| {
-                let tint = if selected { label } else { dim };
                 line.child(div().flex_1()).child(
                     div()
                         .flex_none()
                         .ml(px(HINT_GAP))
-                        .text_color(tint)
+                        .text_color(dim)
                         .child(row.computer.clone()),
                 )
             })
-            // An agent's row ends with its model, or when its limit resets if it's at it.
-            .when_some(row.task.as_ref().and_then(TaskRow::end), |line, said| {
+            // New Thread ends with its kind and ⇥, which grows the bar as a click does.
+            .when(thread, |line| {
                 line.child(div().flex_1())
-                    .child(div().flex_none().text_color(dim).child(said))
+                    .child(
+                        div()
+                            .flex_none()
+                            .mr(px(HINT_KEY_GAP))
+                            .text_color(dim)
+                            .child(THREAD_KIND),
+                    )
+                    .child(chip(hint_key("tab", shell::OFF_THE_MAC).into()))
             })
             // Under the pointer, the selected row too, as Arc's.
             .when(row.removable && self.hovered == Some(index), |line| {
                 line.when(end.is_none(), |line| line.child(div().flex_1()))
-                    .child(self.remove_button(index, selected, cx))
+                    .child(self.remove_button(index, cx))
             })
     }
 }
@@ -3384,6 +4547,23 @@ impl CommandBar {
     }
 }
 
+/// A key's chip, its rim saying it's a key and not a word: "Tab" by "Switch to Tab" reads as a tab
+/// otherwise.
+fn key_chip(key: String, palette: &palette::Palette) -> gpui::Div {
+    div()
+        .h(px(ICON_BOX))
+        .flex_none()
+        .px(px(HINT_KEY_X))
+        .flex()
+        .items_center()
+        .rounded(px(CHIP_RADIUS))
+        .bg(palette.plate(CHIP))
+        .border_1()
+        .border_color(palette.plate(HINT_KEY_RIM))
+        .text_color(palette.on_overlay(TITLE))
+        .child(key)
+}
+
 /// The glyph at `path`, `size` square, in `color`.
 fn glyph(path: &'static str, size: f32, color: Hsla) -> AnyElement {
     svg()
@@ -3394,21 +4574,218 @@ fn glyph(path: &'static str, size: f32, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-impl Render for CommandBar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // check.sh reads these lines.
-        log!(
-            "browser: command bar drew \"{}\"",
-            self.input.read(cx).text()
-        );
-        if window.is_visible()
-            && let Some(opened) = self.opened_at.take()
-        {
-            // From ⌘T to the bar's first frame on screen.
+impl CommandBar {
+    /// The bar's keys, on what holds its field: the panel in its window, the field at rest.
+    fn with_keys(&self, holder: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        holder
+            .capture_action(cx.listener(Self::fold_paste))
+            .capture_key_down(cx.listener(|bar, _, _, cx| {
+                if bar.ask.as_mut().is_some_and(|ask| ask.pastes.key()) {
+                    cx.notify()
+                }
+            }))
+            .key_context("CommandBar")
+            .on_action(cx.listener(Self::go))
+            .on_action(cx.listener(Self::go_beside))
+            .on_action(cx.listener(Self::go_behind))
+            .on_action(cx.listener(Self::go_dot_com))
+            .on_action(cx.listener(Self::go_window))
+            .on_action(cx.listener(Self::go_dot_com_window))
+            .on_action(cx.listener(Self::search))
+            .on_action(cx.listener(Self::paste_and_go))
+            .on_action(cx.listener(Self::paste_and_search))
+            .on_action(cx.listener(Self::remove))
+            .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::shortcut))
+            .on_action(cx.listener(Self::enter_site_or_next))
+            .on_action(cx.listener(Self::leave_site_or_previous))
+            .capture_action(
+                cx.listener(|bar, _: &text_input::Undo, _, cx| bar.step_removal(false, cx)),
+            )
+            .capture_action(
+                cx.listener(|bar, _: &text_input::Redo, _, cx| bar.step_removal(true, cx)),
+            )
+            .capture_action(cx.listener(|bar, _: &text_input::Backspace, window, cx| {
+                bar.leave_at_start(window, cx)
+            }))
+            .capture_action(
+                cx.listener(|bar, _: &text_input::DeleteToStart, window, cx| {
+                    bar.leave_at_start(window, cx)
+                }),
+            )
+            .capture_action(
+                cx.listener(|bar, _: &text_input::DeleteWordBack, window, cx| {
+                    bar.leave_at_start(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|bar, _: &Next, window, cx| {
+                // At rest with no rows, ↓ goes on to the recents under the bar (#4140).
+                if bar.surface == Surface::InPlace && bar.rows.is_empty() && bar.ask.is_none() {
+                    return cx.propagate();
+                }
+                bar.select_next(true, window, cx)
+            }))
+            .on_action(
+                cx.listener(|bar, _: &Previous, window, cx| bar.select_next(false, window, cx)),
+            )
+            .on_action(cx.listener(|bar, _: &First, window, cx| bar.select(0, window, cx)))
+            .on_action(cx.listener(|bar, _: &Last, window, cx| {
+                bar.select(bar.rows.len().saturating_sub(1), window, cx)
+            }))
+    }
+
+    /// The chip before the input that names the mode it's in, if it's in one (`mode_name`).
+    fn mode_chip(&self, palette: &palette::Palette) -> Option<gpui::Div> {
+        let name = self.mode_name()?;
+        Some(mode_chip(palette.plate(CHIP), palette.ink.into(), name))
+    }
+
+    /// The rows, `top` under the input's row, as many as show before the list scrolls.
+    fn list(&self, rows: Vec<AnyElement>, top: f32) -> gpui::Stateful<gpui::Div> {
+        let shown = rows.len().min(ROWS_SHOWN) as f32;
+        div()
+            .id("suggestions")
+            .when(self.a11y, |list| {
+                list.role(Role::ListBox).aria_label("Suggestions")
+            })
+            .mt(px(top))
+            .mx(px(LIST_X))
+            .h(px(shown * ROW_HEIGHT))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(rows)
+    }
+}
+
+/// A resting bar's parts and state, for the page it rests in (#4140).
+impl CommandBar {
+    pub fn surface(&self) -> Surface {
+        self.surface
+    }
+
+    /// What its field takes the keyboard by.
+    pub fn field_focus(&self, cx: &App) -> gpui::FocusHandle {
+        self.input.focus_handle(cx)
+    }
+
+    /// What the user typed, without a completion still selected after it.
+    pub fn typed_text(&self, cx: &App) -> String {
+        self.typed(cx)
+    }
+
+    /// The pages its rows are for, for the shell's tests of the bar at rest.
+    #[cfg(test)]
+    pub(crate) fn row_urls(&self) -> Vec<String> {
+        self.rows.iter().map(|row| row.url.clone()).collect()
+    }
+
+    /// Whether ⇥ grew it into the composer.
+    pub fn composing_thread(&self) -> bool {
+        self.ask.is_some()
+    }
+
+    /// The assistant the composer would start its thread on, by id.
+    #[cfg(test)]
+    pub fn composer_agent(&self) -> Option<SharedString> {
+        self.composer_assistant().map(|agent| agent.id.clone())
+    }
+
+    /// Its field.
+    #[cfg(test)]
+    pub fn field(&self) -> Entity<TextInput> {
+        self.input.clone()
+    }
+
+    /// What its field says with nothing typed.
+    #[cfg(test)]
+    pub fn placeholder(&self, cx: &App) -> SharedString {
+        self.input.read(cx).placeholder().clone()
+    }
+
+    /// The resting bar's page is another empty Space's now. A composer open in the Space before
+    /// doesn't carry over, since that Space may be another profile's, whose remembered level is
+    /// its own: the bar is search again with the words kept, as ⌘T's keeps them on a change of
+    /// Space, and the level and model picked go with the composer.
+    pub fn space_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_ask(window, cx);
+    }
+
+    /// The bar rests in a window that's private, or isn't: it follows that window, not whichever
+    /// is in front (#4536), and reads the agents again only where that changes what it read.
+    pub fn rests_in_private(&mut self, private: bool, cx: &mut Context<Self>) {
+        let was = self.private();
+        self.rests_private = Some(private);
+        if was != private {
+            self.agents_changed(cx);
+        }
+    }
+
+    /// What the browser knows of the agents changed, as after it learned which are ready: a
+    /// resting bar that has read them reads them again, so its New Thread row and composer show
+    /// the ones found. Whether they changed.
+    pub fn agents_changed(&mut self, cx: &mut Context<Self>) -> bool {
+        let agents = self.learned_agents(cx);
+        if agents == self.task_agents {
+            return false;
+        }
+        self.learned(agents);
+        if self.ask.is_some() {
+            self.log_agents();
+            self.show_placeholder(cx);
+        } else if self.site.is_none() && self.commands.is_none() {
+            self.show_placeholder(cx);
+        }
+        cx.notify();
+        true
+    }
+}
+
+impl CommandBar {
+    /// Logs the time from ⌘T to the bar's first frame drawn, on screen or off, once an open: the
+    /// point before its window shows it, which the first frame's line follows.
+    fn log_drawn(&mut self, cx: &mut Context<Self>) {
+        if let Some(opened) = self.opened_at.filter(|_| !self.opened_drew) {
+            self.opened_drew = true;
+            log!(
+                "browser: command bar frame drawn in {:.1} ms",
+                opened.elapsed().as_secs_f64() * 1000.
+            );
+            if let Some(then) = self.when_drawn.take() {
+                cx.defer(then);
+            }
+        }
+    }
+
+    /// Logs the time from ⌘T to the bar's first frame on screen, once an open.
+    fn log_first_frame(&mut self) {
+        if let Some(opened) = self.opened_at.take() {
+            // The ⌘T gate reads this number.
             log!(
                 "browser: command bar first frame in {:.1} ms",
                 opened.elapsed().as_secs_f64() * 1000.
             );
+        }
+    }
+}
+
+impl Render for CommandBar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let in_place = self.surface == Surface::InPlace;
+        // check.sh reads these lines. A resting bar draws with every frame of its page.
+        if !in_place {
+            log!(
+                "browser: command bar drew \"{}\"",
+                self.input.read(cx).text()
+            );
+        }
+        self.log_drawn(cx);
+        if window.is_visible() {
+            self.log_first_frame();
+        } else {
+            self.opened_drawn = self.opened_at.is_some();
         }
         let remove = self.hovered.and_then(|index| {
             let row = self.rows.get(index).filter(|row| row.removable)?;
@@ -3421,25 +4798,51 @@ impl Render for CommandBar {
             self.remove_drawn = remove;
         }
         self.a11y = window.is_a11y_active();
+        // The composer's field grew or shrank a row last frame: the window follows.
+        let grown = self.input.read(cx).grown();
+        if grown != self.grown_drawn {
+            self.grown_drawn = grown;
+            if !in_place {
+                self.host.set_height(self.drawn_height(cx));
+            }
+        }
         let rows: Vec<_> = self
             .rows
             .iter()
             .enumerate()
             .map(|(index, row)| self.row(index, row, cx).into_any_element())
             .collect();
-        let shown = rows.len().min(ROWS_SHOWN) as f32;
-        let (radius, input_height, list_top, level) = match self.over_field {
-            true => (FIELD_RADIUS, FIELD_INPUT, 0., FIELD_LEVEL),
-            false => (RADIUS, HEIGHT, LIST_TOP, Level::Modal),
+        let (radius, input_height, list_top, level) = match (in_place, self.over_field) {
+            (true, _) => (
+                crate::tokens::radius::PANEL,
+                REST_HEIGHT,
+                LIST_TOP,
+                BAR_LEVEL,
+            ),
+            (false, true) => (FIELD_RADIUS, FIELD_INPUT, 0., BAR_LEVEL),
+            (false, false) => (RADIUS, HEIGHT, LIST_TOP, BAR_LEVEL),
         };
         // Over the field the input's icon and text are in the rows' columns.
-        let (icon_x, icon, text_x, text_size) = match self.over_field {
-            true => {
+        let (icon_x, icon, text_x, text_size) = match (in_place, self.over_field) {
+            (true, _) => (
+                REST_LEFT,
+                INPUT_ICON,
+                REST_LEFT + INPUT_ICON + REST_GAP,
+                REST_TEXT,
+            ),
+            (false, true) => {
                 let icon_x = LIST_X + ICON_BOX_X + (ICON_BOX - ICON_SIZE) / 2.;
                 (icon_x, ICON_SIZE, LIST_X + TITLE_X, FIELD_INPUT_TEXT)
             }
-            false => (INPUT_ICON_X, INPUT_ICON, INPUT_TEXT_X, INPUT_TEXT),
+            (false, false) => (INPUT_ICON_X, INPUT_ICON, INPUT_TEXT_X, INPUT_TEXT),
         };
+        let (input_end, input_line) = match in_place {
+            true => (REST_RIGHT, REST_LINE),
+            false => (HINT_END, INPUT_LINE),
+        };
+        // At rest with nothing under it the bar is a field in its page: the field's plate and the
+        // resting rim, no shadow. Its rows and the composer float over the cards, as ⌘T's do.
+        let bare = in_place && rows.is_empty() && self.ask.is_none();
         // One device pixel, which a 0.5 pt line isn't on a 1× display, where it doesn't draw.
         let hairline = 1. / window.scale_factor();
         let edge = |inset: f32, width: f32, color: Hsla| {
@@ -3454,158 +4857,87 @@ impl Render for CommandBar {
                 .border_color(color)
         };
         let palette = palette::current(cx);
-        // The placeholder and the accent follow the Space's, which may have changed since it opened.
+        // The placeholder follows the Space's, which may have changed since it opened.
         self.input.update(cx, |input, _| {
             input.set_colors(
                 palette.on_overlay(PLACEHOLDER),
-                palette.accent.into(),
-                palette.selection(),
+                palette.ink.into(),
+                palette.plate(FIELD_SELECTION),
             );
             input.set_fade(px(FIELD_FADE), palette.overlay.into());
         });
+        let panel =
+            self.with_keys(div(), cx)
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .rounded(px(radius))
+                .bg(match bare {
+                    true => palette
+                        .ground_plate(crate::palette::Ground::Field, crate::palette::FIELD_PLATE),
+                    false => palette.overlay.into(),
+                })
+                .text_color(palette.ink)
+                // Arc's text is medium, by its strokes at 2× (Arc 1.170.0 cap).
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(text::BODY))
+                .children(self.picked_chips(&palette, cx))
+                .child(
+                    div()
+                        .h(px(input_height + self.grown_drawn))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .pl(px(icon_x))
+                        .pr(px(input_end))
+                        .gap(px(text_x - icon_x - icon))
+                        .text_size(px(text_size))
+                        .line_height(px(input_line))
+                        .child(self.input_icon(cx))
+                        .children(self.mode_chip(&palette))
+                        .child(div().flex_1().min_w_0().child(self.input.clone()))
+                        .children(self.site_hint(cx))
+                        .children(self.mode_switch(cx)),
+                )
+                .when(!rows.is_empty() && !self.over_field, |bar| {
+                    bar.child(
+                        div()
+                            .h(px(hairline))
+                            .mx(px(LINE_INSET))
+                            .flex_none()
+                            .bg(palette.faint(LINE_COLOR)),
+                    )
+                })
+                .when(!rows.is_empty(), |bar| bar.child(self.list(rows, list_top)))
+                .when(self.ask.is_some(), |bar| bar.child(self.choices(cx)))
+                .children(self.a11y.then(|| self.announcer()))
+                // The floating level's rim in the palette's ink; its outline and shadow are the host's,
+                // round the window, or on Windows round it in the window.
+                .child(edge(
+                    0.,
+                    1.,
+                    match bare {
+                        true => Level::Resting.rim_in(&palette),
+                        false => BAR_LEVEL.rim_in(&palette),
+                    },
+                ));
+        // At rest no window is round it: it casts the level's shadow on its page itself, and is
+        // as tall as what it shows, over what the page has under it.
+        if in_place {
+            return div()
+                .w_full()
+                .h(px(self.drawn_height(cx)))
+                .font_family(crate::face::UI)
+                .child(panel.when(!bare, |panel| panel.shadow(BAR_LEVEL.shadow())))
+                .into_any_element();
+        }
         // The browser's shortcuts work here too, below the bar's own keys.
         div()
             .key_context(shell::KEY_CONTEXT)
             .size_full()
             .font_family(crate::face::UI)
-            .child(
-                level.in_room_of(
-                    ROOM,
-                    div()
-                        .key_context("CommandBar")
-                        .on_action(cx.listener(Self::go))
-                        .on_action(cx.listener(Self::go_beside))
-                        .on_action(cx.listener(Self::go_behind))
-                        .on_action(cx.listener(Self::go_dot_com))
-                        .on_action(cx.listener(Self::go_window))
-                        .on_action(cx.listener(Self::go_dot_com_window))
-                        .on_action(cx.listener(Self::search))
-                        .on_action(cx.listener(Self::paste_and_go))
-                        .on_action(cx.listener(Self::paste_and_search))
-                        .on_action(cx.listener(Self::remove))
-                        .on_action(cx.listener(Self::dismiss))
-                        .on_action(cx.listener(Self::shortcut))
-                        .on_action(cx.listener(Self::enter_site_or_next))
-                        .on_action(cx.listener(Self::leave_site_or_previous))
-                        .capture_action(cx.listener(|bar, _: &text_input::Undo, _, cx| {
-                            bar.step_removal(false, cx)
-                        }))
-                        .capture_action(cx.listener(|bar, _: &text_input::Redo, _, cx| {
-                            bar.step_removal(true, cx)
-                        }))
-                        .capture_action(cx.listener(
-                            |bar, _: &text_input::Backspace, window, cx| {
-                                bar.leave_at_start(window, cx)
-                            },
-                        ))
-                        .capture_action(cx.listener(
-                            |bar, _: &text_input::DeleteToStart, window, cx| {
-                                bar.leave_at_start(window, cx)
-                            },
-                        ))
-                        .capture_action(cx.listener(
-                            |bar, _: &text_input::DeleteWordBack, window, cx| {
-                                bar.leave_at_start(window, cx)
-                            },
-                        ))
-                        .on_action(cx.listener(|bar, _: &Next, window, cx| {
-                            bar.select_next(true, window, cx)
-                        }))
-                        .on_action(cx.listener(|bar, _: &Previous, window, cx| {
-                            bar.select_next(false, window, cx)
-                        }))
-                        .on_action(
-                            cx.listener(|bar, _: &First, window, cx| bar.select(0, window, cx)),
-                        )
-                        .on_action(cx.listener(|bar, _: &Last, window, cx| {
-                            bar.select(bar.rows.len().saturating_sub(1), window, cx)
-                        }))
-                        .relative()
-                        .size_full()
-                        .overflow_hidden()
-                        .rounded(px(radius))
-                        .bg(palette.overlay)
-                        .text_color(palette.ink)
-                        // Arc's text is medium, by its strokes at 2× (Arc 1.170.0 cap).
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(text::BODY))
-                        .child(
-                            div()
-                                .h(px(input_height))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .pl(px(icon_x))
-                                .pr(px(HINT_END))
-                                .gap(px(text_x - icon_x - icon))
-                                .text_size(px(text_size))
-                                .line_height(px(INPUT_LINE))
-                                .child(self.input_icon(cx))
-                                .when_some(self.mode_name(), |line, name| {
-                                    let page = self.ask.as_ref().and_then(|ask| ask.page.as_ref());
-                                    let favicon = page.map(|(url, _)| {
-                                        self.favicon(url, CHIP_FAVICON, palette.ink.into())
-                                    });
-                                    // A site search with a colour of its own is in it.
-                                    let colored =
-                                        self.site.as_ref().is_some_and(|site| site.color.is_some());
-                                    let (fill, label) = match colored {
-                                        true => self.accent(&palette),
-                                        false => (palette.plate(CHIP), palette.ink.into()),
-                                    };
-                                    line.child(
-                                        div()
-                                            .flex_none()
-                                            .max_w(px(CHIP_MAX))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(5.))
-                                            .px(px(6.))
-                                            .py(px(2.))
-                                            .rounded(px(CHIP_RADIUS))
-                                            .bg(fill)
-                                            .text_color(label)
-                                            .text_size(px(text::BODY))
-                                            .children(favicon)
-                                            .child(div().min_w_0().truncate().child(name)),
-                                    )
-                                })
-                                .child(div().flex_1().min_w_0().child(self.input.clone()))
-                                .children(self.site_hint(cx)),
-                        )
-                        .when(!rows.is_empty() && !self.over_field, |bar| {
-                            bar.child(
-                                div()
-                                    .h(px(hairline))
-                                    .mx(px(LINE_INSET))
-                                    .flex_none()
-                                    .bg(palette.faint(LINE_COLOR)),
-                            )
-                        })
-                        .when(!rows.is_empty(), |bar| {
-                            bar.child(
-                                div()
-                                    .id("suggestions")
-                                    .when(self.a11y, |list| {
-                                        list.role(Role::ListBox).aria_label("Suggestions")
-                                    })
-                                    .mt(px(list_top))
-                                    .mx(px(LIST_X))
-                                    .h(px(shown * ROW_HEIGHT))
-                                    .flex_none()
-                                    .flex()
-                                    .flex_col()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&self.scroll)
-                                    .children(rows),
-                            )
-                        })
-                        .children(self.a11y.then(|| self.announcer()))
-                        // The modal level's rim in the palette's ink; its outline and shadow are the
-                        // host's, round the window, or on Windows round it in the window.
-                        .child(edge(0., 1., Level::Modal.rim_in(&palette))),
-                ),
-            )
+            .child(level.in_room_of(ROOM, panel))
+            .into_any_element()
     }
 }
 

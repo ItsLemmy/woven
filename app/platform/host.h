@@ -112,8 +112,15 @@ void host_set_window_little(void* ui_view, bool grows);
 void host_grow_little_window(void* ui_view);
 
 // Shows the window holding |ui_view| in front, with its title bar over the UI, and makes the
-// app the active one.
+// app the active one. One already under first run's (host_grow_first_run) comes whole to the
+// front with the keyboard.
 void host_show_window(void* ui_view);
+
+// Keeps the window holding |ui_view|, which the core put on screen as it made it, off screen until
+// host_show_window, whatever else asks to show it: first run's window is the only one on screen
+// until it ends, and holds the keyboard. It then comes on at its frame whole, without the system's
+// motion for a window ordered in. Windows only keeps it hidden and inactive; Linux does nothing.
+void host_hold_window(void* ui_view);
 
 // Shows the window holding |ui_view| as host_show_window does, but right behind the browser window
 // of |above_ui_view|, neither key nor activating the app, as the windows a relaunch brings back
@@ -132,6 +139,12 @@ void host_set_window_title(void* ui_view, const char* title);
 // dark, its material 29 (docs/ux-spec.md › Window material).
 void host_set_window_light(void* ui_view, bool light);
 
+// Whether this host's windows have a material behind them, the page and the desktop blurred, that
+// the transparency level can drive: the browser window's and the overlays' (#4090). The Mac's do.
+// Linux's and Windows' windows are opaque (#3676), so the level isn't offered there and what
+// floats stays opaque. Fixed while the app runs.
+bool host_has_window_material(void);
+
 // Gives the whole app, its menus, alerts and pages, an appearance of its own, 1 light or 2 dark, in
 // place of the system's, or with 0 the system's again (View › Appearance).
 void host_set_app_appearance(int appearance);
@@ -142,14 +155,14 @@ void host_set_app_appearance(int appearance);
 void host_activate(void* ui_view);
 
 // Hides the browser window of |ui_view| without closing it, or with |shown| puts it back in front,
-// out of the Dock if it's minimized, as the Dock's Hide All and Show All Little ilo Windows do.
+// out of the Dock if it's minimized, as the Dock's Hide All and Show All Little Windows do.
 // Whether it's on screen now: host_window_shown. The user's: agents get none.
 void host_set_window_shown(void* ui_view, bool shown);
 bool host_window_shown(void* ui_view);
 
 // Puts ilo's items in the Dock icon's menu, the engine's, in place of its New Window and New
 // Incognito Window: those two, as File's run them (|chosen| 3 and 4), then Little ilo's, as Arc's:
-// New Little ilo Window, then, while one is open, Hide All Little ilo Windows, or Show All Little
+// New Little Window, then, while one is open, Hide All Little Windows, or Show All Little
 // ilo Windows once they're all hidden. |little| is asked as the menu opens: 0 with no Little ilo
 // window open, 1 with one on screen, 2 with all hidden, and -1 with Little ilo off in Settings,
 // which leaves out all of Little ilo's items. |chosen| gets the item picked: 0 New, 1
@@ -166,7 +179,7 @@ void host_add_dock_items(int (*little)(void), void (*chosen)(int item));
 void host_set_little_status_item(void (*clicked)(void));
 
 // Puts a task called |title| in the taskbar's jump list, which runs the browser with |arguments|,
-// as Windows' jump lists hold an app's tasks: New Little ilo Window, which the core hands the app.
+// as Windows' jump lists hold an app's tasks: New Little Window, which the core hands the app.
 // Windows keeps the list, so it's written once a launch, as the first window opens with the
 // AppUserModelID the list goes under, and nothing waits for it. Off Windows,
 // whose Dock menu and launcher have their own, nothing.
@@ -226,6 +239,10 @@ bool host_reduce_motion(void);
 // Calls |changed| on the UI thread each time that setting changes.
 void host_watch_reduce_motion(void (*changed)(void));
 
+// The Mac's insertion-point blink: how many milliseconds the caret shows, then hides. False where
+// the user's defaults set none, and the UI blinks half a second each. Only the Mac's host has it.
+bool host_caret_blink(double* on, double* off);
+
 // Whether the system shows times on a 12-hour clock: the Mac's "24-hour time" in Date & Time,
 // through its locale's preferred hour, and Windows' time format. Linux's desktop says so through
 // its settings portal or its locale, which platform/linux/clock.rs reads instead.
@@ -247,15 +264,13 @@ double host_since_launch(void);
 void host_forget_window(void* ui_view);
 
 // The overlays: the command bar, the Space's icon and theme pickers, a closed folder's preview, the
-// Boost editor, the switcher a held ⌃Tab shows and the whole of an agent's request beside its
-// question. One shows at a time.
+// Boost editor and the switcher a held ⌃Tab shows. One shows at a time.
 #define HOST_COMMAND_BAR 0
 #define HOST_ICON_PICKER 1
 #define HOST_THEME_PICKER 2
 #define HOST_FOLDER_PREVIEW 3
 #define HOST_BOOST_EDITOR 4
 #define HOST_TAB_SWITCHER 5
-#define HOST_AGENT_REQUEST 6
 // The Site Controls take the same elevation call, though they aren't one of the overlays.
 #define HOST_SITE_CONTROLS 7
 
@@ -304,11 +319,20 @@ void host_set_overlay_shrink(int overlay);
 
 // Makes the overlay that grows in (host_set_overlay_growth) grow from |from| of its size, rather
 // than near nothing, over |seconds|, fading in alongside, and fade out over |out| seconds as it
-// hides, shrinking back to |from| only if host_set_overlay_shrink asked: a folder's preview. Each
-// show takes the motion last set.
-void host_set_overlay_motion(int overlay, double from, double seconds, double out);
-// Under Reduce Motion the overlays that grow in and shrink back only fade, at their size. The UI
-// says so as its own Reduce Motion changes (main.rs, set_reduce_motion).
+// hides, shrinking back to |from| only if host_set_overlay_shrink asked: a folder's preview. Its
+// growth, shrink and fades all run on the cubic Bézier (|x1|, |y1|, |x2|, |y2|), a small floating
+// surface's one curve (motion.rs). Each show takes the motion last set.
+void host_set_overlay_motion(int overlay,
+                             double from,
+                             double seconds,
+                             double out,
+                             double x1,
+                             double y1,
+                             double x2,
+                             double y2);
+// Under Reduce Motion the overlays that grow in and shrink back only fade, at their size, and
+// Little ilo's window fades in where it would grow. The UI says so as its own Reduce Motion
+// changes (main.rs, set_reduce_motion).
 void host_set_overlays_still(bool still);
 
 // Shows the overlay over |ui_view|'s window and gives it the keyboard, |width| points wide: with
@@ -725,10 +749,6 @@ bool host_window_restored_frame(void* ui_view, double* x, double* y, double* wid
 // Maximizes |ui_view|'s window on the screen of the frame it has, which it then un-maximizes to, as
 // a window comes back when it quit maximized (bc_saved_window_maximized).
 void host_maximize_window(void* ui_view);
-// Puts |ui_view|'s window's minimize, maximize and close at its right corner with the sidebar on
-// the left, as the top bar has them (#3160), or back with the sidebar. The UI draws them; the frame
-// offers Snap layouts over maximize where they are.
-void host_set_window_buttons_right(void* ui_view, bool right);
 #endif
 
 // Makes the window of |reveal_view| the sidebar reveal of |ui_view|'s window, which shows over its
@@ -747,6 +767,21 @@ void host_show_reveal(void* ui_view, double width);
 // Hides |ui_view|'s reveal window.
 void host_hide_reveal(void* ui_view);
 
+// Makes the window of |edge_knot_view| the edge knot of |ui_view|'s window: the tab the hidden
+// sidebar leaves at the window's edge while a thread needs the user. It shows over the page and
+// never takes the keyboard, a click on it included. The window reaches |margin| points past the tab
+// on every side but the window's edge, for its shadow, which the UI draws, and the margin lets the
+// mouse through to the page. It starts hidden.
+void host_add_edge_knot(void* ui_view, void* edge_knot_view, double margin);
+
+// Shows |ui_view|'s edge knot window with its tab flush with its browser window's edge on the
+// sidebar's side, |top| points down the content, |width| points across and |height| tall, or moves
+// it there if it shows.
+void host_show_edge_knot(void* ui_view, double top, double width, double height);
+
+// Hides |ui_view|'s edge knot window.
+void host_hide_edge_knot(void* ui_view);
+
 // Makes the window of |settings_view| the Settings window: a standard one, dark, that can show
 // over the browser window in full screen. It starts hidden.
 void host_add_settings(void* settings_view);
@@ -758,6 +793,49 @@ void host_show_settings(void);
 // Hides the Settings window, which keeps its place for the next host_show_settings.
 void host_hide_settings(void);
 
+// Makes the window of |first_run_view| first run's window: a window of its own, the card's size,
+// that can't be resized, with no title bar, window buttons or frame of the system's, as the card
+// is the window. It starts hidden.
+void host_add_first_run(void* first_run_view);
+
+// Shapes first run's window as its card is now: |width| by |height| points centred in it, with
+// corners of |radius|. The system's blur, where the window has it, and its shadow are behind that
+// shape alone. The UI calls it on the entry's frames as the card grows and once as the entry ends,
+// and again only on the exit's frames after host_grow_first_run said yes, so nothing keeps it
+// alive. The shape goes out with the frame the UI is drawing, which draws the card in it. A host
+// that can't shape a window does nothing. |frame| is the UI's count of the frames it has drawn
+// the card in: under the checks the Mac logs each shape with it once committed, so a check can
+// read that the glass and the card go out together. It logs nothing otherwise.
+void host_set_first_run_frame(double width, double height, double radius, uint64_t frame);
+
+// Mac only: grows first run's window to the frame of the browser window held behind it, for the
+// card to grow in to that window's size (first-run v9 §10), and says whether it will. Asked once,
+// at the press that ends first run. It answers no and changes nothing unless the held window's
+// frame is whole on first run's own display, holds first run's window with the same centre to a
+// point, and is neither full screen nor in the Dock, and never with Stage Manager on, which
+// places windows itself. A yes says it has tested that it can, and it sets the frame on the main
+// queue's next turn, as the ask comes while the UI handles the press: in one step, with the glass
+// and the shadow kept where the card is and the UI's picture at the new size drawn before any is
+// shown, or not at all where either window is no longer the one it answered for, the card then
+// growing to the window as it is. With the frame, on that same turn, it puts the held browser
+// window right under first run's, all but transparent, neither key nor main, so the UI and its
+// pages draw it before it takes the card's place at host_show_window, whole in one frame. It
+// stays unseen when Chromium puts a new window's opacity back at its first frame. An overlay
+// shown over it there, or over the held window, waits unseen too, neither key nor taking clicks,
+// and comes in over |reveal| seconds once the window is shown, as its content does, the keys
+// typed meanwhile given to it. It starts no timer.
+bool host_grow_first_run(double reveal);
+
+// Shows first run's window, as the UI draws it now, in front and with the keyboard, centred on the
+// screen the browser window opens on, and takes the launch window down: until first run ends it's
+// the only window on screen.
+void host_show_first_run(void);
+
+// Takes first run's window off screen for good, before the UI closes it. Called once the window it
+// held is on (host_show_window), it goes at once, without the system's motion for a window ordered
+// out, so nothing of it is behind that window.
+void host_close_first_run(void);
+
 // Closes the window with the keyboard if it's one of Chrome's with a close button, such as its
 // Task Manager or DevTools undocked, as ⌘W does in Chrome, and says whether it did. A tab's dialog
 // isn't one: ⌘W on it closes its tab.
@@ -766,21 +844,12 @@ bool host_close_other_window(void);
 // A detent on the trackpad, as a swipe's nearest Space changes.
 void host_detent(void);
 
-// Gives the Dock icon's dot the color it had when the app last quit, kept in |profile_dir|, and
-// follows the user's icon style from now on (dock.mm). For the launch, before the browser starts.
-void host_dock_dot_launch(const char* profile_dir);
-
-// Gives the Dock icon's dot |color|, as 0xRRGGBB, or without |colored| the icon's own green, once
-// it's drawn off the main thread. In the Tinted and Clear icon styles the icon stays as macOS draws
-// it. Asked again for the same color, it checks the style again.
-void host_dock_dot(bool colored, uint32_t color);
-
 // Whether the app is the active one, its windows taking the keyboard.
 bool host_app_active(void);
 
 // |count| tasks wait for the user, or none at 0: the Dock icon's badge on the Mac, the taskbar
-// button's overlay on Windows, with the count up to 9 and then 9+ in place of the Space's dot, and
-// on Linux the browser windows' urgency hint, with no count. It stays while the app is active, and
+// button's overlay on Windows, with the count up to 9 and then 9+, and on Linux the browser
+// windows' urgency hint, with no count. It stays while the app is active, and
 // nothing bounces, flashes or sounds.
 void host_needs_you_badge(int count);
 
@@ -790,6 +859,13 @@ void host_needs_you_badge(int count);
 // in Rust, over D-Bus.
 void host_needs_you_notify(uint64_t id, const char* title, const char* body);
 void host_watch_needs_you(void (*clicked)(uint64_t id));
+
+// With |on|, keeps the computer from sleeping when it's idle, the display free to sleep, until a
+// call without it: one hold for every thread under way (awake.rs). The Mac's is the system's
+// PreventUserIdleSystemSleep assertion, named |reason| in `pmset -g assertions`; Windows' is a
+// power request for the system, which `powercfg /requests` lists with |reason|. A closed lid
+// still sleeps. Linux's is the app's own, in Rust, over D-Bus.
+void host_keep_awake(bool on, const char* reason);
 
 // Calls |released| once, after the event that shows ⌃ is no longer held: ⌃ going up, a key or a
 // button pressed without it, or the app going to the background. Watches the whole app, whichever
@@ -1037,6 +1113,9 @@ bool host_choose(const char* title);
 // For the test driver: the NSWindow of the browser window whose view host_ui_view made |index|th,
 // from 0, once it's shown, else null.
 void* host_browser_window(size_t index);
+
+// For the test driver: first run's window while it's on screen, else null. The Mac's and Windows'.
+void* host_first_run_window(void);
 
 // AppleScript, the Mac's alone (scripting.mm, ilo.sdef): what a script may ask of the app's windows,
 // Spaces and tabs, which the app answers from what its UI shows, and the commands it may give,

@@ -31,10 +31,10 @@ use browser::theme::Appearance;
 use browser::widevine::Widevine;
 use browser::window_frames::{self, Frame};
 use browser::{
-    account, agent_request, boost_editor, capture, command_bar, dialog, dock_dot, elevation::Level,
-    folder_preview, hover_card, icon_picker, launch, launch_picture, link_preview, link_target,
-    log, log_always, log_in, menu, offer, passwords, site_controls, tab_switcher, theme_picker,
-    toast, tooltip, updates, zoom_hud,
+    account, boost_editor, capture, command_bar, dialog, elevation::Level, folder_preview,
+    hover_card, icon_picker, launch, launch_picture, link_preview, link_target, log, log_always,
+    log_in, menu, offer, passwords, site_controls, tab_switcher, theme_picker, toast, tooltip,
+    updates, zoom_hud,
 };
 use gpui::{
     AnyWindowHandle, App, ApplicationHandle, AsyncApp, Bounds, Context, Focusable, Image,
@@ -47,6 +47,10 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[path = "../platform/linux/active_window.rs"]
 mod active_window;
 mod agents_core;
+#[cfg(target_os = "linux")]
+#[path = "../platform/linux/awake.rs"]
+mod awake;
+mod awake_host;
 mod bar_picks_host;
 mod browser_windows;
 #[cfg(target_os = "linux")]
@@ -69,6 +73,10 @@ mod drop_targets;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/drops.rs"]
 mod drops;
+mod edge_knot;
+#[cfg(target_os = "linux")]
+#[path = "../platform/linux/edge_knot_window.rs"]
+mod edge_knot_window;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "../platform/linux/emoji.rs"]
 mod emoji;
@@ -76,6 +84,9 @@ mod emoji;
 #[path = "../platform/windows/fade.rs"]
 mod fade;
 mod find_bar;
+#[cfg(target_os = "linux")]
+#[path = "../platform/linux/first_run_window.rs"]
+mod first_run_window;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/floats.rs"]
 mod floats;
@@ -186,6 +197,7 @@ use other_tabs_host::*;
 mod translate_host;
 use translate_host::{tab_language, tab_translate_texts};
 mod boosts_host;
+mod broom_host;
 use boosts_host::{tab_boost_zap_ended, tab_boost_zapped};
 
 use browser::bc;
@@ -267,7 +279,7 @@ fn key_before_page(tab: bc::bc_id, key: *const bc::bc_key) -> (bool, &'static st
     // the agent card's.
     update_tab_window(tab, |shell, cx| {
         shell.leave_keys("page", cx);
-        shell.leave_card_keys(cx);
+        shell.leave_ilo_keys(cx);
     });
     if let Some(kept) = link_card_key(tab, unsafe { &*key }) {
         return (kept, "link card");
@@ -289,7 +301,7 @@ fn key_before_page(tab: bc::bc_id, key: *const bc::bc_key) -> (bool, &'static st
     let repeat = repeated_here || unsafe { platform::host_key_repeated() };
     // Focus Agent Question's key gives an agent's card the keyboard while one shows (#3869).
     if update_tab_window(tab, |shell, cx| {
-        shell.run_agent_card_page_key(&keystroke, repeat, cx)
+        shell.run_ilo_page_key(&keystroke, repeat, cx)
     })
     .unwrap_or(false)
     {
@@ -367,10 +379,11 @@ fn open_saved_windows(cx: &mut App) {
     }
 }
 
-/// A window brought back in a Space an agent left, which this launch deletes once it has moved its
-/// tabs to the user's (`end_old_tasks`), as a run quit with no window left can't (#1676), shows the
-/// user's Space of its profile instead. The pages the launch opens then go there and stay in front,
-/// where they went to the agent's Space and the window then showed another tab.
+/// A window brought back in a Space an agent left, which this launch deletes with its pages
+/// (`end_old_tasks`), as a run quit with no window left can't (#1676), shows the user's Space of
+/// its profile instead. The pages the launch opens then go
+/// there and stay in front, where they went to the agent's Space and the window then showed
+/// another tab.
 fn leave_agent_space(window: bc::bc_id) {
     let shown = unsafe { bc::bc_window_space(window) };
     if shown == 0 || name(bc::bc_space_agent, shown).is_empty() {
@@ -391,10 +404,12 @@ fn leave_agent_space(window: bc::bc_id) {
 /// brought them back. A page given in BROWSER_URL, an update's notes, and the links from other apps
 /// that launched the browser, open on top either way, in this window, the one in front, the links
 /// where Settings › Links sends them. With nothing to bring back and nothing to open, it's a new
-/// profile's first run: `shell` plays the onboarding, then shows the welcome on the empty card. This
-/// is its only way in at launch, so a launch that brings Spaces back never reads more than
-/// `restored` for it. check.sh sets BROWSER_ONBOARDING to "skip" for every run but the onboarding
-/// run's, which sets "light" or "dark".
+/// profile's first run: `shell` plays the onboarding, then shows the welcome on the empty card. On
+/// a profile ilo last opened, which the update brought over, it plays the move's card instead, over
+/// the user's own tabs (#4510). These are its only ways in at launch, so a launch that brings Spaces
+/// back reads only `restored` and the profile's first-run files (onboarding/resume.rs). check.sh
+/// sets BROWSER_ONBOARDING to "skip" for every run but the onboarding run's, which sets "light" or
+/// "dark".
 fn restore_spaces(window: bc::bc_id, shell: WindowHandle<Shell>, cx: &mut App) -> bool {
     let start = Instant::now();
     let restored = unsafe { bc::bc_window_restore(window) };
@@ -413,20 +428,35 @@ fn restore_spaces(window: bc::bc_id, shell: WindowHandle<Shell>, cx: &mut App) -
     let links = LAUNCH_LINKS.take().unwrap_or_default();
     let notes = UPDATE_NOTES.take().or_else(first_launch_notes);
     let notes = browser::updates::notes_to_open(notes, std::path::Path::new(&profile_dir()));
-    match std::env::var("BROWSER_URL") {
-        Ok(url) => open_tab(window, &url),
-        Err(_) if !restored && links.is_empty() && notes.is_none() => {
-            let onboarding = std::env::var("BROWSER_ONBOARDING").ok();
+    // Read whatever the launch opens, so a new profile is marked as one now (onboarding/resume.rs).
+    let due = browser::shell::first_run_due(&profile_dir(), restored);
+    let onboarding = std::env::var("BROWSER_ONBOARDING").ok();
+    let url = std::env::var("BROWSER_URL").ok();
+    // The move's card says what the update brought, so it takes the place of the update's notes
+    // (#4510); where it doesn't play this launch, they open as ever.
+    let moving = due == Some(browser::shell::FirstRunFlow::Moved)
+        && url.is_none()
+        && links.is_empty()
+        && onboarding.as_deref() != Some("skip");
+    let notes = notes.filter(|_| !moving);
+    match (url, due) {
+        (Some(url), _) => open_tab(window, &url),
+        // A first run left under way by ⌘Q plays again at its step, though its Space came back.
+        (None, Some(flow)) if links.is_empty() && notes.is_none() => {
+            let new = flow == browser::shell::FirstRunFlow::New;
             shell
                 .update(cx, |shell, _, cx| {
-                    shell.set_welcome(cx);
+                    // The move lands on the user's own tabs, never the empty card.
+                    if new {
+                        shell.set_welcome(cx);
+                    }
                     if onboarding.as_deref() != Some("skip") {
-                        shell.start_onboarding(onboarding.as_deref(), cx);
+                        shell.start_first_run(flow, onboarding.as_deref(), cx);
                     }
                 })
                 .ok();
         }
-        Err(_) => {}
+        _ => {}
     }
     // An update's notes are ilo's own page, What's New, so they open here as the command's does,
     // whatever Settings › Links says of links from other apps (#1484), and the links over them.
@@ -564,7 +594,7 @@ unsafe extern "C" fn started(_: *mut c_void) {
         browser::text_input::bind_keys(cx);
         #[cfg(target_os = "linux")]
         held_escape::watch(wayland, cx);
-        cx.set_global(menu::field_menu(Rc::new(|window, request, cx| {
+        let show_over: Rc<menu::ShowOver> = Rc::new(|window, request, cx| {
             // A browser window's field by the view the host knows the window by, as its other
             // menus are, which on Linux isn't GPUI's own: Chromium's surface or the X window GPUI
             // opened in. An overlay's by its own.
@@ -588,7 +618,9 @@ unsafe extern "C" fn started(_: *mut c_void) {
                 } = request;
                 show_menu(view, items, at, false, look, chosen, cx);
             }
-        })));
+        });
+        cx.set_global(menu::field_menu(show_over.clone()));
+        cx.set_global(menu::entries_menu(show_over));
         cx.on_action(|_: &Hide, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -610,8 +642,10 @@ unsafe extern "C" fn started(_: *mut c_void) {
         log!("browser: started at {:.1} ms", unsafe {
             platform::host_since_launch()
         });
-        dock_dot::open(Rc::new(DockDot), cx);
         settings::read_switches(cx);
+        // The transparency level the window and what floats over it are drawn at, before the
+        // first window draws (#4128).
+        browser::transparency::level(cx);
         // The jump list's task off the Mac, which runs the browser for a new Little ilo window,
         // which the host writes as the first window opens, under its AppUserModelID.
         if let (Ok(title), Ok(switch)) = (
@@ -621,6 +655,7 @@ unsafe extern "C" fn started(_: *mut c_void) {
             unsafe { platform::host_set_little_task(title.as_ptr(), switch.as_ptr()) };
         }
         needs_you_host::start(cx);
+        awake_host::start(cx);
         daily_count_host::start(cx);
         safe_start_host::start(cx);
         open_window(None, None, cx);
@@ -717,6 +752,14 @@ unsafe extern "C" fn agent_close_answered(_: *mut c_void, tab: u64, answer: c_in
         _ => Closed::Stays,
     };
     agents_core::update(move |agents, cx| agents.close_answered(tab, closed, cx));
+}
+
+/// Whether the page of an agent's tab has the user's keyboard in a field, said as it changes: the
+/// agent's next call on it waits meanwhile (#4462). The build line's header has it before
+/// dev/rework's does (build.rs).
+#[cfg(header_page_in_field)]
+unsafe extern "C" fn tab_page_in_field(_: *mut c_void, tab: u64, in_field: bool) {
+    agents_core::update(move |agents, cx| agents.page_in_field(tab, in_field, cx));
 }
 
 /// The core's answer to an agent's HTTP request (bc_agent_request).
@@ -857,7 +900,12 @@ unsafe extern "C" fn launching(_: *mut c_void) {
     log!("browser: launch window at {:.1} ms", unsafe {
         platform::host_since_launch()
     });
-    unsafe { platform::host_dock_dot_launch(profile.as_ptr()) };
+}
+
+/// Off to another app: a toast showing waits until the user is back.
+extern "C" fn resigning_active() {
+    quitting::launch_picture_on_resigning();
+    update_app_later(|cx| browser::toast::app_away(true, cx));
 }
 
 /// Back from another app, such as System Settings, where the user may have changed the default
@@ -865,6 +913,7 @@ unsafe extern "C" fn launching(_: *mut c_void) {
 extern "C" fn became_active() {
     // Later: AppKit can say so from inside the update that activated the app to show a window.
     update_app_later(|cx| {
+        browser::toast::app_away(false, cx);
         settings::check_default_browser(cx);
         import_host::became_active(cx);
         daily_count_host::became_active(cx);
@@ -925,6 +974,25 @@ fn profile_dir() -> String {
 /// What the app gives the core to start with: Chromium's switches, from the arguments the process
 /// was `given`, and the callbacks.
 fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
+    browser::palette::set_window_material(unsafe { platform::host_has_window_material() });
+    // The Mac's floating windows lie on the window's glass, under their plates (glass.rs). Main's
+    // thread is the one that draws.
+    #[cfg(target_os = "macos")]
+    browser::glass::set_host(|window, plate| {
+        let (at, size) = (plate.bounds.origin, plate.bounds.size);
+        unsafe {
+            platform::host_set_glass(
+                browser_windows::ns_view(window),
+                f64::from(at.x),
+                f64::from(at.y),
+                f64::from(size.width),
+                f64::from(size.height),
+                f64::from(plate.radius),
+                f64::from(plate.opacity),
+                plate.light,
+            )
+        }
+    });
     let profile = profile_dir();
     // The Flatpak's sandbox has no cameras: Chromium reaches one through PipeWire and the Camera
     // portal, which asks the user, rather than through a grant of every device (#3166). Without a
@@ -1009,6 +1077,17 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
     let collector = include_str!("../branding/crash-reports").trim();
     if cfg!(feature = "prod") && !collector.is_empty() {
         args.push(format!("--crash-upload-url={collector}"));
+        // The version and channel the core marks each report with, so the rework's copy's and a
+        // nightly's crashes stay apart from a release's.
+        #[cfg(not(target_os = "linux"))]
+        let nightly = unsafe { platform::host_nightly_build() };
+        #[cfg(target_os = "linux")]
+        let nightly = false;
+        args.push(format!("--crash-release={}", browser::build_info::VERSION));
+        args.push(format!(
+            "--crash-channel={}",
+            browser::build_info::channel(nightly)
+        ));
     }
     // Where the daily usage count goes, which only the prod build names, unless the process was
     // given it, as a check is. The user's sync server doesn't change it.
@@ -1081,6 +1160,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         tab_state_changed: Some(tab_state_changed),
         tab_title_changed: Some(tab_title_changed),
         tab_favicon_changed: Some(tab_favicon_changed),
+        tab_background_color_changed: Some(tab_background_color_changed),
         tab_history: Some(tab_history),
         archive_changed: Some(archive_changed),
         page_favicon: Some(page_favicon),
@@ -1115,6 +1195,8 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         tab_press_moved: Some(tab_press_moved),
         tab_press_released: Some(tab_press_released),
         tab_page_pressed: Some(tab_page_pressed),
+        #[cfg(header_page_in_field)]
+        tab_page_in_field: Some(tab_page_in_field),
         tab_boost_zapped: Some(tab_boost_zapped),
         tab_boost_zap_ended: Some(tab_boost_zap_ended),
         tab_arrange_state: Some(boosts_host::tab_arrange_state),
@@ -1161,6 +1243,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         agent_download: Some(agent_download),
         agent_request_done: Some(agent_request_done),
         profile_read_done: Some(agents_core::profile_read_done),
+        profile_picked: Some(agents_core::profile_picked),
         agent_close_answered: Some(agent_close_answered),
         window_downloads_question: Some(window_downloads_question),
         archive_note_changed: Some(archive_note_changed),
@@ -1181,7 +1264,16 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         tab_shown_in: Some(tab_shown_in),
         tab_recent_answered: Some(recent_host::tab_recent_answered),
         folder_live_answered: Some(spaces::folder_live_answered),
-        file_field_done: Some(file_field_done),
+        file_field_done: Some(agents_core::file_field_done),
+        pdf_read_done: Some(agents_core::pdf_read_done),
+        #[cfg(header_held_page)]
+        held_page: Some(held_page),
+        #[cfg(header_held_files)]
+        held_files_chosen: Some(held_files_chosen),
+        // The core copies it in bc_main: this one is the launch's, never freed.
+        product: CString::new(browser::product::PRODUCT)
+            .unwrap_or_default()
+            .into_raw(),
         ..Default::default()
     };
     (args, host)

@@ -412,19 +412,22 @@ floats() {
   expect '^browser: site controls hidden$' "escape didn't close the Site Controls"
   send click $page_point
 }
-# mini_player: Settings' Features switch for it, which says it went <on or off>.
+# mini_player: Settings › General's switch for it, which says it went <on or off>.
 mini_player() {
   send key , cmd
   expect '^browser: settings shown ' "⌘, from the page didn't show Settings"
   # A click before its first frame finds no tabs to land on.
   expect '^browser: settings drew ' "Settings didn't draw"
   # Settings opens at the section it last showed.
-  if ! grep '^browser: settings shown ' "$log" | tail -1 | grep -q ' Features$'; then
-    send clickkey $(drawn "toolbar Features")
-    expect '^browser: settings tab Features$' "a click on Features didn't show its section"
-    settings_drew Features
+  if ! grep '^browser: settings shown ' "$log" | tail -1 | grep -q ' General$'; then
+    send clickkey $(drawn "toolbar General")
+    expect '^browser: settings tab General$' "a click on General didn't show its section"
+    settings_drew General
   fi
-  click_in_sight "switch mini player"
+  # The Mini Player is under General's own rows: in_sight scrolls it up, from this show's frame.
+  in_sight "switch mini player" '^browser: settings drew General$' ||
+    fail "Settings didn't draw the Mini Player's switch"
+  send clickkey $at
   expect "^browser: mini player $1\$" "a click on the Mini Player's switch didn't turn it $1"
   [ "$1" = on ] || ../tools/window-screenshot.sh "$pid" "$out/settings-mini-player.png" ||
     fail "no window to capture"
@@ -683,10 +686,18 @@ private=$(grep '^browser: private window opened ' "$log" | tail -1 | cut -d' ' -
 expect "^browser: window opened $private\$" "the private window didn't open"
 new_window_bar
 send window 2
-# private_page <name>: opens the call page named <name> in the private window, as $p.
+# private_page <name> [over]: opens the call page named <name> in the private window, as $p: from
+# its empty Space's resting bar, or with over, from ⌘T's command bar over the page it shows.
 private_page() {
-  send key t cmd
-  expect '^browser: command bar shown$' "⌘T didn't open the command bar in the private window"
+  if [ -n "${2:-}" ]; then
+    send key t cmd
+    expect '^browser: command bar shown$' \
+      "⌘T over the private window's page didn't open the command bar"
+    expect '^browser: new tab plate 1$' \
+      "⌘T in the private window didn't give New Tab the selected plate"
+  else
+    resting_key t "private window"
+  fi
   send insert "${site}call.html?$1"
   send key return
   expect "^browser: title [0-9]* $1\$" "the private window's $1 page didn't draw"
@@ -699,7 +710,7 @@ send key m
 expect "^browser: title $music playing\$" "m in the private page didn't play its silence"
 played=$step
 # Its player comes as ⌘T's new tab hides the page, before the next page is shown.
-private_page Hidden
+private_page Hidden over
 players=$(sed -n "/^browser: drive $played: /,\$p" "$log" | grep '^browser: media players' |
   tail -1)
 [ "$players" = "browser: media players $music" ] ||
@@ -1219,26 +1230,19 @@ second=$(grep -c '^browser: window opened ' "$log")
 opened=$(grep '^browser: window opened ' "$log" | tail -1 | cut -d' ' -f4)
 expect "^browser: window $opened main true\$" "the window ⌘N opened didn't become the main one"
 send window 1
-back=$step
 expect 'browser: mini player back in its tab$' \
   "coming back to the video's window didn't put the Mini Player back in its tab"
 expect "^browser: title $v landed\$" "the Mini Player didn't land as its window came back"
-# The new window's command bar closes as the video's window takes the keyboard, which stays there:
-# the Mac's host gave it back to the bar's window (#2179). On X11 the bar is a window over all of
-# the app's, so one left open stays over the video's, and it took the keyboard back as another of
-# the app's windows took it (#3082). Under Wayland the keys the video's window gets went to the bar
-# over the other (#3116).
-if [ "$(uname)" = Linux ]; then
-  expect '^browser: command bar hidden$' \
-    "the new window's command bar didn't close as the video's window took the keyboard" "$back"
-fi
+# The video's window takes the keyboard, which stays there: the new window's resting bar waits for
+# the user to come back before it takes the caret (#3879, #4542), as its command bar did, whose
+# host gave the keyboard back to the bar's window (#2179).
 if [ "$(uname)" = Darwin ]; then
   first=$(grep -m1 '^browser: window opened ' "$log" | cut -d' ' -f4)
   keys=$(grep '^browser: key window [0-9]*$' "$log" | tail -2 | tr '\n' ' ')
   case "$keys" in
   *"key window $first ") ;;
   *)
-    fail "the video's window didn't keep the keyboard as the new window's command bar closed: $keys"
+    fail "the video's window didn't keep the keyboard from the new window: $keys"
     ;;
   esac
 fi

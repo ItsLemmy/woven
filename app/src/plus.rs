@@ -1,0 +1,344 @@
+//! The plus and its add menu: one form for each field a thread is asked from, the bar's composer
+//! and the reply field under a thread. The field gives the rows; with none the plus stays in its
+//! place, disabled, taking no press and showing nothing (the lead's call, 24 Nov). Each row is a
+//! `MenuEntry` and what its pick does. An @ typed in the field opens the same menu, searched: one
+//! menu, two triggers (the lead, 29 Nov).
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::{
+    App, Bounds, EntityId, Hsla, PathPromptOptions, Pixels, Role, SharedString, Window, canvas,
+    div, point, prelude::*, px, svg,
+};
+
+use crate::menu::{Closed, EntriesMenu};
+use crate::shell::{BarTab, MenuEntry};
+
+/// FP1: the plus, spoken, its menu's own name.
+pub const NAME: &str = "Add";
+/// AT1: the @ menu's spoken name, which its search field shows until something is typed.
+pub const ADD_TO_THREAD: &str = "Add to thread";
+/// AT3.
+pub const FILE: &str = "File\u{2026}";
+pub const FOLDER: &str = "Folder\u{2026}";
+/// AT4, with what's typed for `{query}`.
+pub const NO_TAB_MATCHES: &str = "No tabs match \u{201c}{query}\u{201d}";
+/// AT5.
+pub const NO_OPEN_TABS: &str = "No open tabs";
+const FILE_ICON: &str = "icons/file.svg";
+const FOLDER_ICON: &str = "icons/folder.svg";
+
+/// The rows of a row's second menu, listed as the add menu opens.
+type Under = Box<dyn FnOnce(&mut App) -> Vec<Row>>;
+
+/// A row of the add menu, or of a second menu: its entry, and what a pick of it does; or the
+/// rows of the second menu it opens; or, in a second menu, nothing but what its entry does each
+/// time it's chosen (`MenuEntry::stays`, `Row::staying`).
+pub struct Row {
+    entry: MenuEntry,
+    picked: Option<Box<dyn FnOnce(&mut Window, &mut App)>>,
+    under: Option<Under>,
+}
+
+impl Row {
+    pub fn new(entry: MenuEntry, picked: impl FnOnce(&mut Window, &mut App) + 'static) -> Self {
+        Row {
+            entry,
+            picked: Some(Box::new(picked)),
+            under: None,
+        }
+    }
+
+    /// A row that opens a second menu, as the user's tabs' does (`crate::tab_picks`): `under`
+    /// lists its rows once, as the add menu opens and not before, and with none the row is left
+    /// out of the menu.
+    pub fn over(entry: MenuEntry, under: impl FnOnce(&mut App) -> Vec<Row> + 'static) -> Self {
+        Row {
+            entry,
+            picked: None,
+            under: Some(Box::new(under)),
+        }
+    }
+
+    /// A second menu's row that leaves the menu open, doing what `entry`'s `stays` does.
+    pub fn staying(entry: MenuEntry) -> Self {
+        Row {
+            entry,
+            picked: None,
+            under: None,
+        }
+    }
+}
+
+/// What a pick of a file or folder row gives its field: the paths the system's panel gave.
+pub type Added = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
+
+/// The Space's tabs a field hands a thread, each as AT2 shows it, and what a pick of one does.
+pub struct Tabs {
+    pub tabs: Vec<BarTab>,
+    pub picked: Rc<dyn Fn(BarTab, &mut App)>,
+}
+
+/// The add menu's rows, the same for the plus and an @ (`searched`): the Space's web pages where
+/// the field hands a thread a tab (AT2), or AT5 with none, then File… and Folder… where files
+/// can be added (AT3). An @'s menu opens on its search field (AT1), whose words narrow the tabs
+/// by title and site, AT4 saying so when none is left; File… and Folder… stay whatever is typed.
+pub fn rows(tabs: Option<Tabs>, added: Option<Added>, searched: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if searched {
+        rows.push(Row::new(MenuEntry::search(ADD_TO_THREAD), |_, _| {}));
+    }
+    if let Some(Tabs { tabs, picked }) = tabs {
+        // Only a web page goes to a thread, and only by its address (`Start::pages`).
+        let pages: Vec<BarTab> = (tabs.into_iter())
+            .filter(|tab| tab.url.starts_with("https://") || tab.url.starts_with("http://"))
+            .collect();
+        if pages.is_empty() {
+            rows.push(Row::new(
+                MenuEntry::new(NO_OPEN_TABS, false).kept(),
+                |_, _| {},
+            ));
+        } else if searched {
+            rows.push(Row::new(MenuEntry::unmatched(NO_TAB_MATCHES), |_, _| {}));
+        }
+        for tab in pages {
+            let picked = picked.clone();
+            let entry = tab_entry(&tab);
+            rows.push(Row::new(entry, move |_, cx| picked(tab, cx)));
+        }
+        if added.is_some() {
+            rows.push(Row::new(MenuEntry::line(), |_, _| {}));
+        }
+    }
+    if let Some(added) = added {
+        rows.push(panel_row(FILE, FILE_ICON, false, added.clone()));
+        rows.push(panel_row(FOLDER, FOLDER_ICON, true, added));
+    }
+    // A field with nothing to add has no menu, searched or not.
+    if !rows.iter().any(|row| row.entry.enabled) {
+        rows.clear();
+    }
+    rows
+}
+
+/// A tab's title and site as its row and its chip show them: its site for a tab with no title.
+pub fn titled(tab: &BarTab) -> (SharedString, SharedString) {
+    let site: SharedString = crate::link_preview::site_of(&tab.url).to_string().into();
+    match tab.title.trim().is_empty() {
+        true => (site.clone(), site),
+        false => (tab.title.clone(), site),
+    }
+}
+
+/// AT2: a tab's row, its title with its site dimmed after it, said as a tab.
+fn tab_entry(tab: &BarTab) -> MenuEntry {
+    let (title, site) = titled(tab);
+    MenuEntry {
+        page: true,
+        favicon: tab.favicon.clone(),
+        detail: Some(site.clone()),
+        spoken: Some(format!("{title}, {site}, tab").into()),
+        ..MenuEntry::named(title, true)
+    }
+}
+
+/// AT3's row: the system's panel, for files, several at once, or for a folder. Once it closes,
+/// `added` gets what the user picked there, none on Cancel.
+fn panel_row(title: &'static str, icon: &'static str, folder: bool, added: Added) -> Row {
+    let entry = MenuEntry::new(title, true).icon(icon).kept();
+    Row::new(entry, move |_, cx| {
+        let asked = cx.prompt_for_paths(PathPromptOptions {
+            files: !folder,
+            directories: folder,
+            multiple: !folder,
+            // The system's own word on its button: the table gives no other.
+            prompt: None,
+        });
+        cx.spawn(async move |cx| {
+            let paths = (asked.await.ok())
+                .and_then(Result::ok)
+                .flatten()
+                .unwrap_or_default();
+            cx.update(|cx| added(paths, cx));
+        })
+        .detach();
+    })
+}
+
+/// What opens the add menu typed alone: @, and the full-width ＠ an input method commits.
+pub const AT_SIGNS: [char; 2] = ['@', '\u{ff20}'];
+
+/// Where an @ or ＠ was just typed in a field that read `before` and reads `now`, its caret at
+/// `caret`, by its byte: one character added before the caret, at the start or after a space or
+/// line, so an address such as name@example.com opens nothing. The field calls this only once an
+/// input method has committed, so a ＠ still composing opens nothing.
+pub fn at_typed(before: &str, now: &str, caret: usize) -> Option<usize> {
+    let sign = now.get(..caret)?.chars().next_back()?;
+    let at = caret - sign.len_utf8();
+    let typed = AT_SIGNS.contains(&sign) && now.len() == before.len() + sign.len_utf8();
+    let added = typed && before.get(..at) == now.get(..at) && before.get(at..) == now.get(caret..);
+    let alone = now[..at]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace);
+    (added && alone).then_some(at)
+}
+
+/// `rows`, each of whose picks first does `first`: an @'s menu takes the @ out of its field
+/// before the pick goes on, and a dismissal leaves it as typed.
+pub fn after(rows: Vec<Row>, first: Rc<dyn Fn(&mut Window, &mut App)>) -> Vec<Row> {
+    (rows.into_iter())
+        .map(|mut row| {
+            // A row with no pick, such as one that opens a menu over it, is left as it is.
+            if let Some(picked) = row.picked.take() {
+                let first = first.clone();
+                row.picked = Some(Box::new(move |window, cx| {
+                    first(window, cx);
+                    picked(window, cx)
+                }));
+            }
+            row
+        })
+        .collect()
+}
+
+/// How a field draws its plus: a square `side` wide at `radius`, its glyph `glyph` wide in `ink`,
+/// on `open` while its menu is open, and none at rest; at `off` of its ink with nothing to add.
+/// Its menu hangs `drop` under it.
+pub struct Look {
+    pub side: f32,
+    pub radius: f32,
+    pub glyph: f32,
+    pub ink: Hsla,
+    pub open: Hsla,
+    pub off: f32,
+    pub drop: f32,
+    /// Whether a screen reader is on, for its role and name.
+    pub a11y: bool,
+}
+
+/// A field's plus, kept by the view that draws it: where it was last drawn, for its menu to hang
+/// from, and whether its menu is open.
+#[derive(Clone, Default)]
+pub struct Plus {
+    drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    open: Rc<Cell<bool>>,
+}
+
+impl Plus {
+    /// The plus `id` over `rows`, in `view`, which is drawn again as its menu opens and closes. A
+    /// click shows its menu; with no row it is drawn disabled and takes no press.
+    pub fn draw(
+        &self,
+        id: &'static str,
+        rows: Vec<Row>,
+        look: &Look,
+        view: EntityId,
+    ) -> gpui::Stateful<gpui::Div> {
+        let live = !rows.is_empty();
+        let rows = RefCell::new(rows);
+        let (plus, drawn) = (self.clone(), self.drawn.clone());
+        let drop = look.drop;
+        div()
+            .id(id)
+            .relative()
+            .flex_none()
+            .size(px(look.side))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(look.radius))
+            .when(self.open.get(), |shown| shown.bg(look.open))
+            .when(look.a11y, |plus| {
+                plus.role(Role::Button)
+                    .aria_label(NAME)
+                    .when(!live, |plus| {
+                        plus.a11y_synthetic_children(|builder| builder.parent_node().set_disabled())
+                    })
+            })
+            .when(live, |plus_box| {
+                plus_box.on_click(move |_, window, cx| {
+                    plus.open(rows.take(), view, drop, window, cx);
+                })
+            })
+            .child(
+                svg()
+                    .flex_none()
+                    .path("icons/plus.svg")
+                    .size(px(look.glyph))
+                    .text_color(look.ink)
+                    .when(!live, |glyph| glyph.opacity(look.off)),
+            )
+            .child(
+                canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+    }
+
+    /// Shows the menu of `rows` `drop` under the plus as last drawn, as a click on it does: a pick
+    /// runs its row. Nothing with no row, or before the plus is drawn.
+    pub fn open(
+        &self,
+        rows: Vec<Row>,
+        view: EntityId,
+        drop: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (Some(drawn), Some(menu)) = (self.drawn.get(), cx.try_global::<EntriesMenu>()) else {
+            return;
+        };
+        let menu = menu.0.clone();
+        // Each row, then those of its second menu under it by its place.
+        let (mut entries, mut picks) = (Vec::new(), Vec::new());
+        for row in rows {
+            let under = row.under.map(|list| list(cx));
+            if under.as_ref().is_some_and(Vec::is_empty) {
+                continue;
+            }
+            let parent = entries.len();
+            entries.push(row.entry);
+            picks.push(row.picked);
+            for under in under.into_iter().flatten() {
+                entries.push(MenuEntry {
+                    parent: Some(parent),
+                    ..under.entry
+                });
+                picks.push(under.picked);
+            }
+        }
+        if entries.is_empty() {
+            return;
+        }
+        self.open.set(true);
+        cx.notify(view);
+        let open = self.open.clone();
+        let chosen = Box::new(move |closed: Closed, window: &mut Window, cx: &mut App| {
+            open.set(false);
+            cx.notify(view);
+            let picked = closed.chosen().and_then(|at| picks.get_mut(at)?.take());
+            if let Some(picked) = picked {
+                picked(window, cx);
+            }
+        });
+        let at = point(drawn.left(), drawn.bottom() + px(drop));
+        menu(entries, at, false, window, chosen, cx);
+    }
+
+    /// Where it was last drawn, if the last frame drew it.
+    pub fn drawn(&self) -> Option<Bounds<Pixels>> {
+        self.drawn.get()
+    }
+
+    /// Forgets where it was drawn, before a frame that may not draw it, so its menu never hangs
+    /// from where it no longer is.
+    pub fn forget(&self) {
+        self.drawn.set(None);
+    }
+}
+
+#[cfg(test)]
+mod tests;

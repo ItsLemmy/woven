@@ -15,7 +15,7 @@
 # in a second tab says it's open in the other, captured, and saves nothing; once the first closes,
 # the second takes it over and saves. A private window
 # has no New Board, and a Board's address there shows "This Board isn't here.", captured. New Board
-# from the File menu, the sidebar's +, the command bar, and its key with a Board's page and with
+# from the File menu, the Space button's menu, the command bar, and its key with a Board's page and with
 # the sidebar holding the keyboard, each makes one. Duplicate Board, from the bar at once after
 # typing, copies the Board with its last word, and a Board's row's menu duplicates it too, each
 # copy opening in a tab of its own, named as a copy. Japanese input as a Board's first keys is its
@@ -26,7 +26,7 @@
 # its file in the system's file manager from its note's button, last of the steps; after it, that
 # the page the bar's ↩ loaded over a Board had the keyboard is judged.
 # An agent gets nothing of a Board, wherever the user opens one: one New Board made, one opened from
-# Library › Boards, and one whose address the user typed into the agent's own tab, taken over. Its
+# Library › Boards, and one whose address the user typed into the agent's own tab, watched. Its
 # list_tabs leaves each out, read_page, snapshot, screenshot and click on it are refused as on a tab
 # not its own, each refusal in the activity log, and nothing logged names the Board.
 
@@ -39,12 +39,12 @@ names_said() {
 }
 step=0
 rm -f "$saved" "$launch_frame"
-# An MCP client's token, saved with Settings › Agents on, which the app reads as it starts. The file
-# goes once the server is up, so a run that stops early leaves the next checks' agents off.
+# An MCP client's token, saved with Settings › Threads on, which the app reads as it starts. The
+# file goes once the server is up, so a run that stops early leaves the next checks' agents off.
 serve
 agents_file="$profile_dir/Agents"
 token=$(python3 -I -c 'import secrets; print(secrets.token_hex(32))')
-printf '{"on":true,"agents":[{"client":"mcp-client","token":"%s"}]}' "$token" > "$agents_file"
+printf '{"on":true,"agents":[{"client":"mcp-client","token":"%s","name":"%s"}]}' "$token" "$product" > "$agents_file"
 chmod 600 "$agents_file"
 # Showing the file on Linux, with no file manager on the bus, falls to xdg-open, which tries
 # $BROWSER before the runner's own browsers: true ends it there, so none stays on the display.
@@ -323,8 +323,8 @@ expect "^browser: loaded [0-9]* chrome://board/$attic_id\$" "Library › Boards 
 attic_tab=$(grep "^browser: loaded [0-9]* chrome://board/$attic_id\$" "$log" | tail -1 | cut -d' ' -f3)
 gets_nothing "$attic_tab" "opened from Library › Boards"
 
-# The user takes the agent's tab over from its page, watched in the conversation, and types a
-# Board's address into it: the tab, in the agent's Space and handed back, still gives the agent
+# The user watches the agent's tab in the conversation and types a Board's address into it, which
+# takes nothing from the agent (#4462): the tab, in the agent's Space and still its own, gives it
 # nothing. The Board is one with no tab, open or archived, so the bar loads it rather than going to
 # a tab of it.
 cellar=$(printf 'c%.0s' $(seq 32))
@@ -333,7 +333,7 @@ printf '%s' cellar > "$boards/$cellar/name"
 printf '%s' '{"version": 1, "camera": {"x": 0, "y": 0, "zoom": 1}, "cards": []}' > "$boards/$cellar/board.json"
 session=$(sed -n 's/^browser: session \(session-[0-9]*\) of agent mcp-client as check$/\1/p' "$log" | tail -1)
 [ -n "$session" ] || fail "the agent's open_tab started no card: $(grep '^browser: session ' "$log" | tail -1)"
-# The bar's Take Over is for the tab the agent is at work in, which it is once it reads it.
+# The conversation pictures the tab the agent is at work in, which it is once it reads it.
 own=$(call read_page "{\"tab\":$agent_tab}")
 case "$own" in "Tab $agent_tab: "*) ;; *) fail "reading the agent's own tab answered: $own" ;; esac
 await "^browser: agent mcp-client at work in $agent_tab\$" || fail "the agent's read of its own tab didn't put it at work there"
@@ -345,26 +345,16 @@ $(grep "^browser: task plate task-${session#session-} at " "$log" | tail -1 | cu
 PLATE
   send click $((px + pw / 2)) $((py + ph / 2))
   expect "^browser: task $session shown\$" "a click on the agent's card didn't show its conversation"
-  await '^browser: task pages at ' || fail "the conversation's header drew no Pages"
-  read -r gx gy gw gh <<CHIP
-$(grep '^browser: task pages at ' "$log" | tail -1 | cut -d' ' -f5-)
-CHIP
-  send click $((gx + gw / 2)) $((gy + gh / 2))
-  expect "^browser: task $session shows pages\$" "a click on Pages didn't show the grid"
   await "^browser: task picture $agent_tab at " || fail "the conversation didn't picture the agent's tab $agent_tab"
   read -r wx wy ww wh <<PICTURE
 $(grep "^browser: task picture $agent_tab at " "$log" | tail -1 | cut -d' ' -f6-)
 PICTURE
   send click $((wx + ww / 2)) $((wy + wh / 2))
   expect "^browser: task page $agent_tab in place\$" "a click on the agent's tab's picture didn't watch it"
-  send key return cmd
-  expect "^browser: agent mcp-client taken over in $agent_tab\$" "⌘↩ on the agent's page, watched, didn't take it over"
   go_from_bar "chrome://board/$cellar"
   expect "^browser: loaded $agent_tab chrome://board/$cellar\$" \
     "a Board's address typed in the agent's tab didn't load there: $(grep '^browser: loaded ' "$log" | tail -1)"
   ../tools/window-screenshot.sh "$pid" "$out/board-agent-tab.png" || fail "no window to capture"
-  send key return cmd
-  expect "^browser: agent mcp-client handed back $agent_tab\$" "⌘↩ didn't hand the agent's tab back"
   gets_nothing "$agent_tab" "typed into the agent's own tab"
 else
   echo "skip: board: a Board typed into the agent's own tab. Watching it takes clicks, and Browser wasn't the active app."
@@ -381,7 +371,7 @@ n=$(echo $(pinned) $(today) | tr ' ' '\n' | grep -nx "$board" | cut -d: -f1)
 send key "$n" cmd
 expect "^browser: selected $board\( in .*\)\{0,1\}\$" "⌘$n didn't show the first Board's tab $board of \"$(today)\""
 
-# 1b: New Board from each of its places, the File menu, the sidebar's + and the command bar, and
+# 1b: New Board from each of its places, the File menu, the Space button's menu and the command bar, and
 # its key with the page focused and with the sidebar holding the keyboard. Each makes a Board, a
 # pinned tab whose name is there to type over, kept with ↩, which gives the page the keyboard.
 # made <how>: the Board New Board just made, named $1, its tab in $tab and its folder in $made_folder.
@@ -495,12 +485,9 @@ grep -q "^browser: zoom $tab " "$log" && fail "⌘− or ⌘0 in the Board zoome
 ../tools/window-screenshot.sh "$pid" "$out/board-first-note.png" || fail "no window to capture"
 archive "the File menu"
 
-# The sidebar's + offers New Board, and New Board's key from the Board's page makes another.
-send layout
-height=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -m1 '^browser: layout' |
-  sed 's/^browser: layout content [0-9]*x\([0-9]*\),.*/\1/')
+# The Space button's menu offers New Board, and New Board's key from the Board's page makes another.
 # On Linux, a menu shown in the dispatch that hides the last one keeps the keyboard it took
-# (#3572): the + pressed while a row's menu shows opens its own in that menu's place, then ↓ rings
+# (#3572): the Space button pressed while a row's menu shows opens its own in that menu's place, then ↓ rings
 # one of its rows. On the Mac and Windows a press outside a menu goes no further than closing it.
 replaced=
 if [ "$(uname)" = Linux ]; then
@@ -508,17 +495,17 @@ if [ "$(uname)" = Linux ]; then
   post rightclick $(row 0)
   expect '^browser: menu shown ' "a right-click on the sidebar's first row didn't show its menu"
 fi
-post click 204 $((height - 25))
-expect "^browser: menu shown .*$(cased 'New Board')" "the sidebar's +$replaced didn't offer New Board"
+post click $(sed -n 's/^browser: space button in window [0-9]* at //p' "$log" | tail -1)
+expect "^browser: menu shown .*$(cased 'New Board')" "the Space button's menu$replaced didn't offer New Board"
 if [ -n "$replaced" ]; then
-  expect '^browser: menu at .* closed by ' "the row's menu didn't close as the sidebar's + opened its own"
-  expect '^browser: menu window at ' "the + menu's window didn't take the keyboard"
+  expect '^browser: menu at .* closed by ' "the row's menu didn't close as the Space button opened its own"
+  expect '^browser: menu window at ' "the Space button's menu's window didn't take the keyboard"
   send key down
-  expect '^browser: menu highlights .* at ' "↓ in the + menu, opened in a row's menu's place, rang no row: it hasn't the keyboard"
+  expect '^browser: menu highlights .* at ' "↓ in the Space button's menu, opened in a row's menu's place, rang no row: it hasn't the keyboard"
 fi
 send choose "$(cased 'New Board')"
-expect '^browser: command new-board via ' "the + menu's New Board didn't run New Board"
-made porch "the sidebar's +"
+expect '^browser: command new-board via ' "the Space button's menu's New Board didn't run New Board"
+made porch "the Space button's menu"
 porch=$tab
 # Escape leaves the note's field for the page itself: in a text field on the Mac, ⌃⇧E is the text
 # system's select to the end of the line, which the field keeps.
@@ -539,7 +526,7 @@ top=$(today | cut -d' ' -f1)
 m=$(echo $(pinned) $(today) | tr ' ' '\n' | grep -nx "$top" | cut -d: -f1)
 switch "$m cmd" "$top"
 switch "$n cmd" "$porch"
-archive "the sidebar's +"
+archive "the Space button's menu"
 
 # The command bar finds New Board, and New Board's key with the sidebar holding the keyboard runs
 # it too.
@@ -881,17 +868,17 @@ expect "^browser: tab $second closed\$" "⌘W didn't close the Board's second ta
 # 4: a private window has no New Board, and a Board's address there finds no Board.
 send key n cmd shift
 expect '^browser: private window opened [0-9]* profile [0-9]*$' "⇧⌘N didn't open a private window"
-# A new window opens on its command bar, where ⌘L would close it.
-expect '^browser: command bar shown$' "the private window didn't open on its command bar"
+# A new window opens with the caret in its empty page's resting bar, whose rows drop under it (#4542).
+expect '^browser: resting field has the keyboard$' "the private window didn't open with the caret in its resting bar"
 send type "new board"
 # Its list for "new board" is there to read; a commands line is written only when a command matches.
 expect '^browser: command bar lists "new board": ' "the private window's command bar listed nothing for \"new board\""
 offered=$(sed -n "/^browser: drive $step: /,\$p" "$log" |
   grep '^browser: command bar \(commands\|lists\) "new board": ' | grep 'New Board' | head -1)
 [ -z "$offered" ] || fail "a private window's command bar offers New Board: $offered"
+# Esc empties the field, and ⌘T keeps the caret in it.
 send key escape
-send key t cmd
-expect '^browser: command bar shown$' "⌘T didn't open the private window's command bar"
+resting_key t "private window"
 send insert "chrome://board/$id"
 send key return
 expect "^browser: loaded [0-9]* chrome://board/$id\$" "the Board's address didn't load in the private window"
@@ -1030,7 +1017,7 @@ quit
 echo "ok: New Board made $id, its name kept and its note saved in its folder alone, unlogged;" \
   "Library › Boards listed it; renamed, found by the bar, archived and reopened, the log said" \
   "only \"(a Board)\", and its next save kept the note; New Board from the File menu, the" \
-  "sidebar's +, the command bar and its key with the page and the bar focused; duplicated from" \
+  "Space button's menu, the command bar and its key with the page and the bar focused; duplicated from" \
   "the bar with its last word and from its row's menu, each copy its own Board; Japanese kept as" \
   "the first note; ⌘C ⌘V and ⌘Z in the page saved; ⌘− the canvas's, not the page's;" \
   "Tab walked a Board's cards in reading order, the arrows moved them, Delete and ⌘Z saved," \

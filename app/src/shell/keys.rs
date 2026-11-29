@@ -20,7 +20,7 @@ use super::commands::{
 /// main.rs binds, the Edit menu's, which reach the focused page or field, and the View menu's
 /// full screen.
 const SYSTEM_KEYS: &[(&str, &str)] = &[
-    ("cmd-h", concat!("Hide ", env!("APP_NAME"))),
+    ("cmd-h", concat!("Hide ", env!("PRODUCT_NAME"))),
     ("alt-cmd-h", "Hide Others"),
     ("cmd-m", "Minimize"),
     ("cmd-x", "Cut"),
@@ -133,9 +133,9 @@ pub fn user_keys(cx: &App) -> &UserKeys {
 
 /// Whether the user can give `command` other keys. Not Quit, whose ⌘Q is the way out of every Mac
 /// app; not Undo and Redo, whose ⌘Z and ⇧⌘Z fall back to the Edit menu's for the page; not the
-/// ⌃Tab walk, which lasts while ⌃ is held; not the numbered tabs, eight keys in one row; and not
-/// the rows only the command bar lists, which Settings › Shortcuts doesn't. Each of ⌃1–⌃9's Spaces
-/// can have others, as Arc's can.
+/// ⌃Tab walk, which lasts while ⌃ is held; and not the rows only the command bar lists, which
+/// Settings › Shortcuts doesn't. Each of ⌘1–⌘8's tabs and ⌃1–⌃9's Spaces can have others, as
+/// Arc's Spaces can, so ⌘1–⌘9 can go to the Spaces (#4491).
 pub fn rebindable(command: Command) -> bool {
     !matches!(
         command,
@@ -144,7 +144,6 @@ pub fn rebindable(command: Command) -> bool {
             | Command::Redo
             | Command::RecentTab
             | Command::RecentTabBack
-            | Command::SelectTab(_)
             | Command::MoveToSpace(_)
             | Command::PinToSpace(_)
             | Command::OpenFolder(_)
@@ -1418,6 +1417,46 @@ mod tests {
         assert_eq!(ran.take(), [Command::EditUrl]);
     }
 
+    /// With the UI focused, ⌘1 runs what Settings gave it (#4491): the first tab, then the first
+    /// Space once it has ⌘1, ⌘2 nothing once cleared, and both the tabs again after Restore
+    /// Defaults.
+    #[gpui::test]
+    fn the_ui_follows_the_numbered_tabs_keys(cx: &mut TestAppContext) {
+        let ran: Rc<RefCell<Vec<Command>>> = Rc::default();
+        let runs = ran.clone();
+        cx.update(|cx| {
+            cx.bind_keys(key_bindings(cx));
+            cx.on_action(move |run: &Run, _| runs.borrow_mut().push(run.0));
+        });
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| {
+                    let focus = cx.focus_handle();
+                    window.focus(&focus, cx);
+                    Root(focus)
+                })
+            })
+        });
+        let mut cx = VisualTestContext::from_window(window.unwrap().into(), cx);
+        cx.simulate_keystrokes("cmd-1");
+        assert_eq!(ran.take(), [Command::SelectTab(0)]);
+        cx.update(|_, cx| {
+            change_keys(cx, |user| {
+                let space = user.set(Command::SelectSpace(0), keys(&["ctrl-1", "cmd-1"]));
+                space.and(user.set(Command::SelectTab(1), vec![]))
+            })
+        })
+        .unwrap();
+        cx.simulate_keystrokes("cmd-1 cmd-2 ctrl-1");
+        assert_eq!(
+            ran.take(),
+            [Command::SelectSpace(0), Command::SelectSpace(0)]
+        );
+        cx.update(|_, cx| change_keys(cx, UserKeys::reset_all));
+        cx.simulate_keystrokes("cmd-1 cmd-2");
+        assert_eq!(ran.take(), [Command::SelectTab(0), Command::SelectTab(1)]);
+    }
+
     /// The sidebar reveal's window draws the shell's panel and has no focus of its own, and ⌘S
     /// there locks the sidebar, as in the window, not whatever a menu's key equivalent finds.
     #[gpui::test]
@@ -1981,10 +2020,6 @@ mod tests {
             user.set(Command::EditUrl, keys(&["cmd-q"])),
             taken(Command::Quit)
         );
-        assert_eq!(
-            user.set(Command::EditUrl, keys(&["cmd-1"])),
-            taken(Command::SelectTab(0))
-        );
         let system = Err(Refused::Taken(Holder::System("Copy")));
         assert_eq!(user.set(Command::EditUrl, keys(&["cmd-c"])), system);
         assert_eq!(
@@ -1992,6 +2027,74 @@ mod tests {
             taken(Command::Quit)
         );
         assert_eq!(user, before);
+    }
+
+    /// A numbered tab's key changes as any command's does (#4491): cleared, ⌘2 runs nothing with
+    /// the page focused or in the UI's bindings, another key runs the tab instead of ⌘3, and both
+    /// are saved by the tab's number and read back.
+    #[test]
+    fn a_numbered_tab_can_lose_its_key_or_take_another() {
+        let mut user = UserKeys::default();
+        assert_eq!(user.set(Command::SelectTab(1), vec![]), Ok(vec![]));
+        assert!(user.keys(Command::SelectTab(1)).is_empty());
+        assert_eq!(user.command_for("cmd-2", false), None);
+        assert_eq!(
+            user.command_for("cmd-3", false),
+            Some(Command::SelectTab(2))
+        );
+        let alt = keys(&["alt-cmd-3"]);
+        assert_eq!(user.set(Command::SelectTab(2), alt), Ok(vec![]));
+        assert_eq!(user.command_for("cmd-3", false), None);
+        assert_eq!(
+            user.command_for("alt-cmd-3", false),
+            Some(Command::SelectTab(2))
+        );
+        let bindings = user.bindings();
+        assert!(!(bindings.iter()).any(|&(key, _)| key == "cmd-2" || key == "cmd-3"));
+        assert!(bindings.contains(&("alt-cmd-3", Command::SelectTab(2))));
+        let saved = user.to_text();
+        assert!(saved.contains("select-tab-2\n"), "{saved}");
+        assert!(saved.contains("select-tab-3 alt-cmd-3\n"), "{saved}");
+        assert_eq!(UserKeys::parse(&saved), user);
+        assert_eq!(user.reset(Command::SelectTab(1)), Ok(vec![]));
+        assert_eq!(
+            user.command_for("cmd-2", false),
+            Some(Command::SelectTab(1))
+        );
+    }
+
+    /// ⌘1–⌘9 given to Go to Space 1 to 9 beside their ⌃1–⌃9 (#4491) take ⌘1–⌘8 from the numbered
+    /// tabs and ⌘9 from Last Tab, which keep no key, and ⌘1 shows the first Space with the page
+    /// focused. A tab given its default back takes it from the Space again.
+    #[test]
+    fn cmd_numbers_can_go_to_the_spaces() {
+        let mut user = UserKeys::default();
+        for space in 0..9 {
+            let number = space + 1;
+            let given = keys(&[&format!("ctrl-{number}"), &format!("cmd-{number}")]);
+            let lost = match space {
+                8 => Command::SelectLastTab,
+                tab => Command::SelectTab(tab),
+            };
+            assert_eq!(user.set(Command::SelectSpace(space), given), Ok(vec![lost]));
+            assert!(user.keys(lost).is_empty());
+        }
+        for (key, space) in [("cmd-1", 0), ("ctrl-1", 0), ("cmd-8", 7), ("cmd-9", 8)] {
+            assert_eq!(
+                user.command_for(key, false),
+                Some(Command::SelectSpace(space))
+            );
+        }
+        assert_eq!(UserKeys::parse(&user.to_text()), user);
+        assert_eq!(
+            user.reset(Command::SelectTab(0)),
+            Ok(vec![Command::SelectSpace(0)])
+        );
+        assert_eq!(user.keys(Command::SelectSpace(0)), ["ctrl-1"]);
+        assert_eq!(
+            user.command_for("cmd-1", false),
+            Some(Command::SelectTab(0))
+        );
     }
 
     /// Restoring a command's default takes its key back, and Restore Defaults puts every one back.

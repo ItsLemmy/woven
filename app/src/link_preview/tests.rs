@@ -200,7 +200,7 @@ impl Shown {
     fn calls(&mut self) -> Vec<String> {
         self.cx
             .executor()
-            .advance_clock(Duration::from_secs_f32(KEEP.max(CLOSE)));
+            .advance_clock(Duration::from_secs_f32(LARGE));
         self.cx.run_until_parked();
         self.host.calls.take()
     }
@@ -231,7 +231,7 @@ fn the_card_sits_over_the_page_and_grows_into_it() {
         dim: 1.,
     };
     assert_eq!(frames(rest, page(), link).2, page_in(card(page())));
-    let kept = rest.keeping(KEEP);
+    let kept = rest.keeping(LARGE);
     assert_eq!(kept.card, 0.);
     let (card_frame, _, shown) = frames(kept, page(), link);
     assert_eq!(shown, page());
@@ -249,13 +249,59 @@ fn it_grows_from_the_link() {
     assert_eq!(shown, bounds(348., 153., 219., 214.));
     let (_, about, _) = frames(start, page(), point(px(100.), px(20.)));
     assert_eq!(about, point(px(295.), px(105.)));
-    let open = Pose::arriving(OPEN);
+    let open = Pose::arriving(LARGE);
     assert_eq!((open.scale, open.page, open.dim), (1., 1., 1.));
-    let closed = open.closing(CLOSE);
+    let closed = open.closing(LARGE);
     assert_eq!(
         (closed.scale, closed.page, closed.dim),
         (FROM_SCALE, 0., 0.)
     );
+}
+
+/// Peek is a large surface, as the dialog is (motion.rs): it grows in over `LARGE` and shrinks
+/// back into the link the way it came, over the same time on the same curve (#4413).
+#[test]
+fn it_closes_the_way_it_opens_as_a_large_surface() {
+    let open = Pose::arriving(LARGE);
+    assert!(
+        Pose::arriving(LARGE * 0.9).scale < 1.,
+        "open before its time"
+    );
+    for t in [0.03, 0.1, 0.1375, 0.2, 0.25] {
+        let (closing, opening) = (open.closing(t).scale, Pose::arriving(LARGE - t).scale);
+        assert!(
+            (closing - opening).abs() < 0.005,
+            "{t} s in, closing at {closing} where opening is at {opening}"
+        );
+    }
+    assert!(
+        open.closing(LARGE * 0.9).scale > FROM_SCALE,
+        "gone before its time"
+    );
+}
+
+/// Under Reduce Motion Peek fades in at its size from its first frame, over the time it fades in
+/// with motion (#4413).
+#[gpui::test]
+fn under_reduce_motion_it_fades_in_at_its_size(cx: &mut TestAppContext) {
+    let mut shown = Shown::new(cx);
+    let drawn = |shown: &mut Shown| {
+        shown.cx.cx.update(|cx| {
+            update(cx, |preview, _, cx| {
+                let preview = preview.preview.as_mut().expect("no preview");
+                let seconds = crate::motion::LARGE_OPAQUE / 2.;
+                preview.shown = Some(Instant::now() - Duration::from_secs_f32(seconds));
+                let pose = preview.drawn(cx);
+                (pose.scale, pose.page)
+            })
+            .expect("no window")
+        })
+    };
+    let (scale, page) = drawn(&mut shown);
+    assert!(scale < 1. && page > 0.3 && page < 0.7, "{scale} {page}");
+    shown.cx.cx.update(|cx| cx.set_reduce_motion(true));
+    let (scale, page) = drawn(&mut shown);
+    assert!(scale == 1. && page > 0.3 && page < 0.7, "{scale} {page}");
 }
 
 #[test]
@@ -319,7 +365,7 @@ fn a_page_under_the_window_waits_for_the_card(cx: &mut TestAppContext) {
         [HOLE, HOLE, NO_HOLE, NO_HOLE, OUT_OF_SIGHT, "release"]
     );
     // The card holds at rest until the core says the page has left, and shrinks back from then.
-    advance(&mut shown, CLOSE / 2.);
+    advance(&mut shown, LARGE / 2.);
     assert_eq!(pose_of(&mut shown).scale, 1.);
     there(&mut shown, LEFT);
     let calls = shown.calls();
@@ -348,6 +394,8 @@ fn the_wait_for_a_page_under_the_window_runs_out(cx: &mut TestAppContext) {
     shown.drawn();
     advance(&mut shown, 0.149);
     assert_eq!(pose_of(&mut shown).scale, 1.);
+    // The wait runs out, and it shrinks back from then.
+    advance(&mut shown, 0.001);
     let calls = shown.calls();
     assert_eq!(calls[calls.len() - 3..], ["hide", "close 7", CLOSED]);
 }
@@ -400,7 +448,7 @@ fn where_the_open_never_showed_through_it_doesnt_wait(cx: &mut TestAppContext) {
         shown.drawn(),
         [HOLE, HOLE, NO_HOLE, NO_HOLE, OUT_OF_SIGHT, "release"]
     );
-    advance(&mut shown, CLOSE / 2.);
+    advance(&mut shown, LARGE / 2.);
     assert_eq!(pose_of(&mut shown).scale, 1.);
     there(&mut shown, LEFT);
     let calls = shown.calls();
@@ -428,7 +476,7 @@ fn where_the_core_never_says_the_close_holds_without_waiting(cx: &mut TestAppCon
     assert!(!waiting(&mut shown));
     shown.keys("escape");
     // No frame for most of the close's time after the key: the preview is still there, at rest.
-    advance(&mut shown, CLOSE * 0.7);
+    advance(&mut shown, LARGE * 0.7);
     assert_eq!(pose_of(&mut shown).scale, 1.);
     frame(&mut shown);
     frame(&mut shown);
@@ -530,7 +578,7 @@ fn a_close_before_the_hole_opens_holds_until_the_page_has_left(cx: &mut TestAppC
         shown.drawn(),
         [NO_HOLE, NO_HOLE, NO_HOLE, OUT_OF_SIGHT, "release", NO_HOLE]
     );
-    advance(&mut shown, CLOSE / 2.);
+    advance(&mut shown, LARGE / 2.);
     assert_eq!(pose_of(&mut shown).scale, 1.);
     there(&mut shown, LEFT);
     let calls = shown.calls();
@@ -589,11 +637,13 @@ fn where_the_core_never_says_a_close_before_the_hole_opens_holds(cx: &mut TestAp
     frame(&mut shown);
     assert_eq!(shown.drawn(), [NO_HOLE, PLACED, NO_HOLE]);
     // Esc before the next frame, which would open the hole.
-    shown
-        .cx
-        .cx
-        .update(|cx| update(cx, |preview, _, cx| preview.close("escape", cx)).expect("no window"));
-    advance(&mut shown, CLOSE * 0.7);
+    shown.cx.cx.update(|cx| {
+        update(cx, |preview, _, cx| {
+            preview.close(dismissal::Close::new(Why::Escape, By::Keyboard), cx)
+        })
+        .expect("no window")
+    });
+    advance(&mut shown, LARGE * 0.7);
     assert_eq!(pose_of(&mut shown).scale, 1.);
     frame(&mut shown);
     frame(&mut shown);
@@ -677,7 +727,7 @@ fn rest(shown: &mut Shown) {
     shown.cx.cx.update(|cx| {
         update(cx, |preview, _, _| {
             let shown = preview.preview.as_mut().expect("no preview");
-            shown.shown = Some(Instant::now() - Duration::from_secs_f32(OPEN));
+            shown.shown = Some(Instant::now() - Duration::from_secs_f32(LARGE));
         })
     });
 }
@@ -724,7 +774,7 @@ fn the_dims_hole_is_the_pages_shape(cx: &mut TestAppContext) {
                 .as_mut()
                 .and_then(|shown| shown.leaving.as_mut());
             let (since, ..) = leaving.expect("⌘↩ didn't keep it");
-            *since = Instant::now() - Duration::from_secs_f32(KEEP / 2.);
+            *since = Instant::now() - Duration::from_secs_f32(LARGE / 2.);
         })
     });
     frame(&mut shown);
@@ -960,4 +1010,22 @@ fn it_follows_the_window(cx: &mut TestAppContext) {
         .cx
         .update(|cx| page_moved(WINDOW, (bounds(240., 10., 750., 580.), 6.), cx));
     assert_eq!(shown.calls(), ["place 7 299 109 632 422 r16"]);
+}
+
+/// Each way Peek closes logs the words check.sh reads for it, from the close's reason and who
+/// closed it.
+#[test]
+fn each_close_logs_its_reason_in_the_checks_words() {
+    let close = dismissal::Close::new;
+    let closes = [
+        (close(Why::Escape, By::Keyboard), "escape"),
+        (close(Why::CloseCommand, By::Keyboard), "cmd-w"),
+        (close(Why::CloseCommand, By::Pointer), "button"),
+        (close(Why::CloseCommand, By::Code), "redo"),
+        (close(Why::PressOutside, By::Pointer), "click outside"),
+        (close(Why::WindowLeft, By::Pointer), "dismissed"),
+    ];
+    for (close, said) in closes {
+        assert_eq!(words(close), said, "{close:?}");
+    }
 }

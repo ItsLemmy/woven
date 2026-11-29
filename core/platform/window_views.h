@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "base/containers/span.h"
@@ -18,6 +19,7 @@
 
 namespace content {
 class RenderWidgetHostView;
+class WebContents;
 }  // namespace content
 
 namespace views {
@@ -36,6 +38,11 @@ views::NativeWidget* NewNativeWidget(views::Widget* widget,
 // Fills |widget|'s window with the view pages are shown in, holding the app's |ui_view| under
 // them: an NSView on the Mac, or null.
 void AddWindowViews(views::Widget* widget, void* ui_view);
+
+// Marks |widget|'s window as a Little ilo one, once it's known to be. On the Mac its pages leave no
+// strip at the window's side for the UI (page_edge_strips.h), as macOS resizes the window itself;
+// elsewhere it does nothing.
+void SetLittle(views::Widget* widget, bool little);
 
 // A page's DevTools, docked: they fill the page's frame, and the page goes at |page_frame| in it,
 // over them, or under them if |page_under|.
@@ -113,6 +120,51 @@ void ShowPageIn(views::Widget* widget,
                 const gfx::Rect& frame,
                 double corner_radius,
                 base::OnceClosure shown);
+
+// Tiles (#4115): whether an agent's page can show in a view of the app's apart from the pages its
+// window shows. The Mac's can; Linux and Windows hold one page a window, and the app draws the
+// tab's picture instead.
+bool CanTile();
+
+// Shows |contents|' page in |view|, an NSView of the app's, at |frame| from its top-left, over what
+// the view draws, with corners of |corner_radius|: at the page's own size, scaled by the frame's
+// width over the page's from its top-left and cut at its foot, and taking no input there
+// (content::SetPageTile), but for the wheel where |takes_wheel|, which scrolls the page. Called
+// again, it moves to the view and frame of that call. Only where CanTile.
+void ShowTile(content::WebContents* contents,
+              void* view,
+              const gfx::Rect& frame,
+              double corner_radius,
+              bool takes_wheel);
+
+// Gives |contents|' page, in a tile or parked from one, |size| as its own, which the page hears,
+// though the tile never tells it the size it scales its views to. Elsewhere, WebContents::Resize.
+void ResizeTilePage(content::WebContents* contents, const gfx::Size& size);
+
+// What a check reads of |contents|' tile, to see its page drawn at the tile's own size and its
+// window's scale (#4441): "page WxH dsf D in tile WxH at (X,Y) window scale S", in points from the
+// view's top-left. Empty if the page is in no tile.
+std::string DescribeTile(content::WebContents* contents);
+
+// Takes |contents|' page out of the tile ShowTile put it in, or out of the park, and lets it take
+// input again. Where |leaves_window|, as the page goes or a card in another window takes it, out of
+// the window too; otherwise the window's own pages take it next, in the same window, and the tile
+// with it (ShowPages).
+void EndTile(content::WebContents* contents, bool leaves_window);
+
+// bc_tab_end_tile: parks |contents|' page out of sight in its tile's window, still a tile's to the
+// page, so Chromium never hears it leave its window and it stays visible to itself (#3788), until
+// ShowTile or EndTile has it.
+void ParkTile(content::WebContents* contents);
+
+// Has the tile of |contents|' page, which died, draw nothing, so the app's card under it shows, or
+// draw again: in its window and at its frame all along, so Chromium never hears the page hidden.
+// Nothing if the page is in no tile.
+void HideTile(content::WebContents* contents, bool hidden);
+
+// |contents|' page came in a view of its own, a page from another site committing, while it's a
+// tile: the view takes the page's own size again, which Chromium sized from the tile's.
+void TilePageChanged(content::WebContents* contents);
 
 // Draws |page|, which ShowPageIn shows, at |scale| of its frame's size about |about|, in the
 // frame's coordinates, and at |opacity|, without laying it out again, until the next call or

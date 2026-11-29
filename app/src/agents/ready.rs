@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use crate::child::command;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 use std::time::Instant;
 
@@ -23,6 +23,8 @@ pub enum Ready {
     #[default]
     Unknown,
     NotFound,
+    /// Installed, but older than the one the browser runs (AP27): no thread starts on it.
+    NeedsUpdate,
     SignedOut,
     SignedIn,
 }
@@ -32,6 +34,7 @@ impl Ready {
         match self {
             Ready::Unknown => "unknown",
             Ready::NotFound => "not-found",
+            Ready::NeedsUpdate => "needs-update",
             Ready::SignedOut => "signed-out",
             Ready::SignedIn => "signed-in",
         }
@@ -40,6 +43,7 @@ impl Ready {
     fn from_id(id: &str) -> Ready {
         match id {
             "not-found" => Ready::NotFound,
+            "needs-update" => Ready::NeedsUpdate,
             "signed-out" => Ready::SignedOut,
             "signed-in" => Ready::SignedIn,
             _ => Ready::Unknown,
@@ -54,9 +58,11 @@ pub struct Found {
     pub program: Option<PathBuf>,
     /// The PATH it runs with: the user's login shell's.
     pub path: Option<String>,
-    /// The models it listed itself when last asked, or None till it answers: a Claude too old to
-    /// list them keeps ilo's names for them (`Cli::unlisted_models`).
+    /// The models it listed itself when last asked, or None till it answers: one that lists none
+    /// has its own default alone, by the assistant's name, never names ilo keeps for it.
     pub models: Option<Models>,
+    /// The plan the account is on, where the CLI says, as its row shows it: never saved.
+    pub plan: Option<String>,
 }
 
 /// The models a CLI lists for the signed-in account, in the CLI's order.
@@ -66,6 +72,11 @@ pub struct Models {
     pub listed: Vec<(String, String)>,
     /// Which model its default is, by name, where the CLI says.
     pub default: Option<String>,
+    /// That model by id, the menu's checked row while nothing else is picked (Z54).
+    pub default_id: Option<String>,
+    /// The models it lists but keeps out of its own picker, which the menu offers behind
+    /// More Models (Z54c), as id and name.
+    pub more: Vec<(String, String)>,
 }
 
 impl Found {
@@ -78,6 +89,8 @@ impl Found {
             "listed": self.models.as_ref().map(|models| serde_json::json!({
                 "models": models.listed.iter().map(|(id, name)| [id, name]).collect::<Vec<_>>(),
                 "default": models.default,
+                "default_id": models.default_id,
+                "more": models.more.iter().map(|(id, name)| [id, name]).collect::<Vec<_>>(),
             })),
         })
     }
@@ -96,6 +109,7 @@ impl Found {
                 .map(PathBuf::from),
             path: saved.get("path").and_then(Value::as_str).map(String::from),
             models: Models::from_saved(saved),
+            plan: None,
         }
     }
 }
@@ -117,12 +131,14 @@ impl Models {
             return Some(Models {
                 listed: pairs(listed.get("models").unwrap_or(&Value::Null)),
                 default: (listed.get("default").and_then(Value::as_str)).map(String::from),
+                default_id: (listed.get("default_id").and_then(Value::as_str)).map(String::from),
+                more: pairs(listed.get("more").unwrap_or(&Value::Null)),
             });
         }
         let listed = pairs(saved.get("models")?);
         (!listed.is_empty()).then_some(Models {
             listed,
-            default: None,
+            ..Models::default()
         })
     }
 }
@@ -137,30 +153,33 @@ pub fn look(cli: Cli) -> Found {
             ready: Ready::NotFound,
             program: None,
             path,
-            models: None,
+            ..Default::default()
         };
     };
-    let mut command = command(&program);
-    match cli {
-        Cli::Claude => command.args(["auth", "status", "--json"]),
-        Cli::Codex => command.args(["login", "status"]),
-    };
-    if let Some(path) = &path {
-        command.env("PATH", path);
-    }
-    let output = command.stdin(Stdio::null()).stderr(Stdio::null()).output();
-    let ready = match output {
-        Err(error) => {
-            log!("browser: {} couldn't run: {error}", cli.id());
-            Ready::NotFound
-        }
-        Ok(output) => match cli {
-            Cli::Claude if claude_signed_in(&String::from_utf8_lossy(&output.stdout)) => {
-                Ready::SignedIn
+    let (ready, plan, models) = match cli {
+        Cli::Claude => {
+            let mut command = command(&program);
+            command.args(["auth", "status", "--json"]);
+            if let Some(path) = &path {
+                command.env("PATH", path);
             }
-            Cli::Codex if output.status.success() => Ready::SignedIn,
-            _ => Ready::SignedOut,
-        },
+            // Where its sign-in is woven's own, it's asked of woven's home for it.
+            if Cli::Claude.signs_in_boxed() {
+                command.envs(super::wall::claude_sets());
+            }
+            match command.stdin(Stdio::null()).stderr(Stdio::null()).output() {
+                Err(error) => {
+                    log!("browser: {} couldn't run: {error}", cli.id());
+                    (Ready::NotFound, None, None)
+                }
+                Ok(output) if claude_signed_in(&String::from_utf8_lossy(&output.stdout)) => {
+                    let kept = super::sign_in::box_file(Cli::Claude);
+                    (claude_signed_in_here(kept.as_deref()), None, None)
+                }
+                Ok(_) => (Ready::SignedOut, None, None),
+            }
+        }
+        Cli::Codex => codex_look(&program, path.as_deref()),
     };
     // check.sh reads this line.
     log!(
@@ -169,8 +188,15 @@ pub fn look(cli: Cli) -> Found {
         program.display()
     );
     let models = match (cli, ready) {
-        (Cli::Claude, Ready::SignedIn) => claude_models(&program, path.as_deref()),
-        (Cli::Codex, Ready::SignedIn) => codex_models(&program, path.as_deref()),
+        (Cli::Claude, Ready::SignedIn) => match boxed_models(&program, path.as_deref()) {
+            Ok(models) => Some(models),
+            // Why, in a check's log alone: the menu then has the assistant's own default alone.
+            Err(why) => {
+                log!("browser: task agent {} lists no models: {why}", cli.id());
+                None
+            }
+        },
+        (Cli::Codex, _) => models,
         _ => None,
     };
     if let Some(models) = &models {
@@ -185,6 +211,7 @@ pub fn look(cli: Cli) -> Found {
         program: Some(program),
         path,
         models,
+        plan,
     }
 }
 
@@ -197,7 +224,16 @@ fn locate(cli: Cli) -> (Option<PathBuf>, Option<String>) {
         .clone()
         .or_else(|| std::env::var("PATH").ok())
         .unwrap_or_default();
-    (find(cli.program(), &search), path)
+    let installed = || installed_at(cli, &super::clients::home());
+    (find(cli.program(), &search).or_else(installed), path)
+}
+
+/// Where its maker's installer puts `cli` in `home`, which a login shell's PATH may not have yet, as
+/// Claude Code's installer only says to add: ~/.local/bin (install.rs).
+#[cfg(not(windows))]
+fn installed_at(cli: Cli, home: &Path) -> Option<PathBuf> {
+    let program = (cli.installs()).then(|| home.join(".local/bin").join(cli.program()))?;
+    is_executable(&program).then_some(program)
 }
 
 #[cfg(windows)]
@@ -229,12 +265,64 @@ const CLAUDE_ASK: [&str; 13] = [
     "--no-session-persistence",
 ];
 
+/// The models Claude lists, asked where Claude Code runs (wall.rs `runs`): in a box of the ask's
+/// own, in a folder of its own that goes with it, or outside one where there's no sandbox. Where
+/// it doesn't run, none. Without them, why, in words that name no path.
+fn boxed_models(program: &Path, path: Option<&str>) -> Result<Models, &'static str> {
+    use super::wall::{self, Runs};
+    match wall::runs(Cli::Claude, wall::available()) {
+        Runs::Unboxed => claude_models(program, path, None),
+        Runs::Not => Err("it doesn't run here"),
+        Runs::Boxed => {
+            static ASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let at = ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let name = format!("ilo-models-{}-{at}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder
+                .create(&folder)
+                .map_err(|_| "its folder wasn't made")?;
+            let models = (wall::without_tools(Cli::Claude, program, &folder))
+                .map_err(|_| "its box was refused")
+                .and_then(|wall| claude_models(program, path, Some((&wall, &folder))));
+            _ = std::fs::remove_dir_all(&folder);
+            models
+        }
+    }
+}
+
 /// The models Claude lists for the signed-in account, which change with their plan and Claude's
 /// version: the answer to its stream-json initialize, which starts no turn and sends nothing to a
 /// model (checked on 2.1.322). Its input closes after that one request, so a Claude too old to
-/// answer ends at once; it's left after LIST_WAIT either way.
-fn claude_models(program: &Path, path: Option<&str>) -> Option<Models> {
-    let mut command = command(program);
+/// answer ends at once; it's left after LIST_WAIT either way. In `boxed`, a box and the folder it
+/// was made for, if given, whose system's word that it's inside comes before the request.
+fn claude_models(
+    program: &Path,
+    path: Option<&str>,
+    boxed: Option<(&super::wall::Wall, &Path)>,
+) -> Result<Models, &'static str> {
+    let wall = boxed.map(|(wall, _)| wall);
+    let mut command = match boxed {
+        Some((wall, folder)) => {
+            let mut command = wall.command(program);
+            command.current_dir(folder);
+            command
+        }
+        None => command(program),
+    };
+    if let Some(wall) = wall {
+        if let Some(tmp) = wall.tmp() {
+            command.env(super::runner::CLAUDE_TMP, tmp);
+        }
+        if let Some(port) = wall.port() {
+            let proxy = format!("http://127.0.0.1:{port}");
+            command.envs(super::runner::PROXY.map(|name| (name, proxy.as_str())));
+        }
+        command.envs(super::runner::CLAUDE_WALLED.map(|name| (name, "1")));
+        command.envs(super::wall::claude_sets());
+    }
     command
         .args(CLAUDE_ASK)
         .stdin(Stdio::piped())
@@ -243,7 +331,21 @@ fn claude_models(program: &Path, path: Option<&str>) -> Option<Models> {
     if let Some(path) = path {
         command.env("PATH", path);
     }
-    let mut child = command.spawn().ok()?;
+    let (mut child, rising) = match wall {
+        Some(wall) => wall
+            .start(&mut command)
+            .map_err(|_| "it didn't start in its box")?,
+        None => (command.spawn().map_err(|_| "it didn't start")?, None),
+    };
+    if let Some(rising) = rising {
+        let id = child.id();
+        let inside = |()| wall.map_or(Ok(()), |wall| wall.control(id));
+        if rising.risen().and_then(inside).is_err() {
+            _ = child.kill();
+            _ = child.wait();
+            return Err("it ended before its box held it");
+        }
+    }
     let mut stdin = child.stdin.take().expect("piped");
     let lines = lines_of(child.stdout.take().expect("piped"));
     let ask = serde_json::json!({
@@ -254,25 +356,27 @@ fn claude_models(program: &Path, path: Option<&str>) -> Option<Models> {
     let asked = writeln!(stdin, "{ask}").is_ok();
     drop(stdin);
     let deadline = Instant::now() + LIST_WAIT;
-    let models = asked
-        .then(|| {
-            loop {
-                let line = lines
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .ok()?;
-                let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                if message
-                    .pointer("/response/request_id")
-                    .and_then(Value::as_str)
-                    == Some("models")
-                {
-                    return claude_listed(&message);
-                }
+    let models = match asked {
+        false => Err("it ended before it was asked"),
+        true => loop {
+            let line = match lines.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                Ok(line) => line,
+                Err(RecvTimeoutError::Timeout) => break Err("it didn't answer in time"),
+                Err(RecvTimeoutError::Disconnected) => break Err("it ended without answering"),
+            };
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if message
+                .pointer("/response/request_id")
+                .and_then(Value::as_str)
+                == Some("models")
+            {
+                break claude_listed(&message).ok_or("its answer has no models");
             }
-        })
-        .flatten();
+        },
+    };
     _ = child.kill();
     _ = child.wait();
     models
@@ -284,27 +388,53 @@ pub fn claude_listed(answer: &Value) -> Option<Models> {
     fn id(model: &Value) -> Option<&str> {
         model.get("value").and_then(Value::as_str)
     }
-    fn name(model: &Value) -> Option<&str> {
-        model
-            .get("displayName")
-            .and_then(Value::as_str)
-            .or(id(model))
-    }
     fn resolved(model: &Value) -> Option<&str> {
         model.get("resolvedModel").and_then(Value::as_str)
+    }
+    fn name(model: &Value) -> Option<String> {
+        (resolved(model).and_then(claude_version_name))
+            .or_else(|| model.get("displayName")?.as_str().map(String::from))
+            .or_else(|| id(model).map(String::from))
     }
     let models = answer.pointer("/response/response/models")?.as_array()?;
     let (defaults, listed): (Vec<&Value>, Vec<&Value>) = models
         .iter()
         .partition(|model| id(model) == Some("default"));
     let default = (defaults.first().and_then(|model| resolved(model)))
-        .and_then(|model| listed.iter().find(|each| resolved(each) == Some(model)))
-        .and_then(|model| name(model))
-        .map(String::from);
+        .and_then(|model| listed.iter().find(|each| resolved(each) == Some(model)));
+    let default_id = default.and_then(|model| id(model)).map(String::from);
+    let default = default.and_then(|model| name(model));
     let listed = (listed.into_iter())
-        .filter_map(|model| Some((id(model)?.to_string(), name(model)?.to_string())))
+        .filter_map(|model| Some((id(model)?.to_string(), name(model)?)))
         .collect();
-    Some(Models { listed, default })
+    Some(Models {
+        listed,
+        default,
+        default_id,
+        more: Vec::new(),
+    })
+}
+
+/// A Claude model's name with its version, read from the id it resolves to: `claude-opus-5-5` is
+/// `Opus 5.5`, with a release date at its end dropped. None for an id of any other shape, such as
+/// one with a suffix in brackets, which then keeps the name Claude gives it: nothing is hand-kept.
+pub fn claude_version_name(resolved: &str) -> Option<String> {
+    let mut parts = resolved.strip_prefix("claude-")?.split('-');
+    let family = parts
+        .next()
+        .filter(|family| !family.is_empty() && family.chars().all(|c| c.is_ascii_lowercase()))?;
+    let mut version: Vec<&str> = parts.collect();
+    if version.last().is_some_and(|last| last.len() == 8) {
+        version.pop();
+    }
+    let numbers =
+        |part: &&str| (1..=2).contains(&part.len()) && part.chars().all(|c| c.is_ascii_digit());
+    if version.is_empty() || !version.iter().all(numbers) {
+        return None;
+    }
+    let mut name = family.to_string();
+    name[..1].make_ascii_uppercase();
+    Some(format!("{name} {}", version.join(".")))
 }
 
 /// `output`'s lines as they come, read on a thread of their own.
@@ -320,23 +450,54 @@ fn lines_of(output: impl std::io::Read + Send + 'static) -> mpsc::Receiver<Strin
     lines
 }
 
-/// The models Codex lists for the signed-in user, which change with their plan and Codex's
-/// version: asked of its app-server, which starts no thread for it, and left after LIST_WAIT.
-fn codex_models(program: &Path, path: Option<&str>) -> Option<Models> {
+/// Whether Codex is signed in, its plan, and the models it lists for the account, which change with
+/// the plan and Codex's version: asked of its app-server, as its own sign-in is, which starts no
+/// thread for it, and left after LIST_WAIT. `account/read` says an expired sign-in is out, where
+/// `codex login status` said in (#4099).
+fn codex_look(program: &Path, path: Option<&str>) -> (Ready, Option<String>, Option<Models>) {
+    // One older than the browser runs says so before any thread starts, rather than failing it.
+    let mut version = command(program);
+    version.arg("--version");
+    if let Some(path) = path {
+        version.env("PATH", path);
+    }
+    match version.stdin(Stdio::null()).stderr(Stdio::null()).output() {
+        Err(error) => {
+            log!("browser: codex couldn't run: {error}");
+            return (Ready::NotFound, None, None);
+        }
+        Ok(output) if !super::codex::fits_version(&String::from_utf8_lossy(&output.stdout)) => {
+            return (Ready::NeedsUpdate, None, None);
+        }
+        Ok(_) => {}
+    }
+    // In its home of ilo's, where it signs in for ilo, never the user's (codex.rs `home`).
+    let Ok(home) = super::codex::made_home() else {
+        log!("browser: codex's home couldn't be made");
+        return (Ready::SignedOut, None, None);
+    };
     let mut command = command(program);
     command
         .arg("app-server")
+        .env(super::codex::HOME_VAR, home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     if let Some(path) = path {
         command.env("PATH", path);
     }
-    let mut child = command.spawn().ok()?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            log!("browser: codex couldn't run: {error}");
+            return (Ready::NotFound, None, None);
+        }
+    };
     let mut stdin = child.stdin.take().expect("piped");
     let lines = lines_of(child.stdout.take().expect("piped"));
     let mut say = |message: Value| writeln!(stdin, "{message}").ok();
     let deadline = Instant::now() + LIST_WAIT;
+    let (mut ready, mut plan) = (Ready::SignedOut, None);
     let models = (|| {
         say(serde_json::json!({
             "id": 1,
@@ -356,11 +517,18 @@ fn codex_models(program: &Path, path: Option<&str>) -> Option<Models> {
             match message.get("id").and_then(Value::as_u64) {
                 Some(1) => {
                     say(serde_json::json!({ "method": "initialized" }))?;
+                    say(serde_json::json!({ "id": 2, "method": "account/read", "params": {} }))?;
+                }
+                Some(2) => {
+                    (ready, plan) = codex_account(&message);
+                    if ready != Ready::SignedIn {
+                        return None;
+                    }
                     say(
-                        serde_json::json!({ "id": 2, "method": "model/list", "params": { "limit": 100 } }),
+                        serde_json::json!({ "id": 3, "method": "model/list", "params": { "limit": 100 } }),
                     )?;
                 }
-                Some(2) => return Some(codex_listed(&message)),
+                Some(3) => return Some(codex_listed(&message)),
                 _ => {}
             }
         }
@@ -370,11 +538,47 @@ fn codex_models(program: &Path, path: Option<&str>) -> Option<Models> {
     drop(stdin);
     _ = child.kill();
     _ = child.wait();
-    models
+    (ready, plan, models)
 }
 
-/// The models in Codex's answer to model/list, hidden ones left out, and the one it marks its
-/// default named.
+/// Whether Codex's answer to `account/read` says it can run a task, and the ChatGPT plan it's on.
+/// Only the account's kind and plan are read, never its email. A provider that needs no OpenAI
+/// sign-in runs one signed out.
+pub fn codex_account(answer: &Value) -> (Ready, Option<String>) {
+    let Some(result) = answer.get("result") else {
+        return (Ready::SignedOut, None);
+    };
+    let account = result.get("account").filter(|account| account.is_object());
+    let needs = (result.get("requiresOpenaiAuth").and_then(Value::as_bool)).unwrap_or(true);
+    let ready = match account.is_some() || !needs {
+        true => Ready::SignedIn,
+        false => Ready::SignedOut,
+    };
+    let plan = (account.and_then(|account| account.get("planType")))
+        .and_then(Value::as_str)
+        .and_then(plan_name);
+    (ready, plan)
+}
+
+/// A plan's name as the row says it, for the plans the makers name: none for another.
+pub fn plan_name(plan: &str) -> Option<String> {
+    let name = match plan.to_ascii_lowercase().as_str() {
+        "free" => "Free",
+        "go" => "Go",
+        "plus" => "Plus",
+        "pro" => "Pro",
+        "max" => "Max",
+        "team" => "Team",
+        "business" => "Business",
+        "enterprise" => "Enterprise",
+        "edu" => "Edu",
+        _ => return None,
+    };
+    Some(name.to_string())
+}
+
+/// The models in Codex's answer to model/list, the hidden ones apart for More Models, and the one
+/// it marks its default, by id and name.
 pub fn codex_listed(answer: &Value) -> Models {
     let listed = answer.pointer("/result/data").and_then(Value::as_array);
     let named = |model: &Value| {
@@ -387,21 +591,30 @@ pub fn codex_listed(answer: &Value) -> Models {
     };
     let default = (listed.into_iter().flatten())
         .find(|model| model.get("isDefault").and_then(Value::as_bool) == Some(true))
-        .and_then(named)
-        .map(|(_, name)| name);
-    let listed = (listed.into_iter().flatten())
-        .filter(|model| {
-            !model
-                .get("hidden")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        })
-        .filter_map(named)
-        .collect();
-    Models { listed, default }
+        .and_then(named);
+    let hidden = |model: &&Value| model.get("hidden").and_then(Value::as_bool) == Some(true);
+    let (more, shown): (Vec<&Value>, Vec<&Value>) =
+        (listed.into_iter().flatten()).partition(hidden);
+    Models {
+        listed: shown.into_iter().filter_map(named).collect(),
+        default_id: default.as_ref().map(|(id, _)| id.clone()),
+        default: default.map(|(_, name)| name),
+        more: more.into_iter().filter_map(named).collect(),
+    }
 }
 
 /// Whether `claude auth status --json` says the user is signed in.
+/// Whether a Claude Code that says it's signed in is signed in for woven. Where its sign-in is
+/// woven's own, from its box, that's only while the box's file `kept` is there, which is looked
+/// for and never read: a sign-in the user made in a terminal is where the box can't reach (#4497).
+pub fn claude_signed_in_here(kept: Option<&Path>) -> Ready {
+    let there = |file: &Path| std::fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file());
+    match kept {
+        Some(file) if !there(file) => Ready::SignedOut,
+        _ => Ready::SignedIn,
+    }
+}
+
 pub fn claude_signed_in(said: &str) -> bool {
     let status: Value = serde_json::from_str(said.trim()).unwrap_or_default();
     status

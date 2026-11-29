@@ -4,6 +4,10 @@
 # copy for daily use instead, which tools/install.sh installs: the user's profile, the real
 # Keychain and the product's bundle id, on the Release engine. `build.sh updates` makes the updates
 # and nightly runs' copy of a built app, with an updater and a feed on this computer (below).
+# `build.sh rework` builds the owner's daily copy of the rework on the Mac, which
+# tools/install.sh --rework installs beside the daily app: a prod build under branding/rework's
+# name and id, so its profile folder and Keychain items are its own, with no updater, which would
+# replace it with a release, and no claim on the owner's links.
 # APP_TRACK=nightly builds a nightly, which About names so and whose switch starts on.
 set -e
 cd "$(dirname "$0")"
@@ -89,7 +93,7 @@ case "$(uname -s)" in
     # shellcheck disable=SC2086 # no features, or one flag and its value
     cargo build --release --manifest-path windows/Cargo.toml --target-dir target $features
     # The bridge an agent's MCP client runs, which finds the browser's pipe (src/agents/bridge.rs),
-    # and the ilo command, in bin as package.sh puts it (src/agents/cli.rs).
+    # and the command, in bin as package.sh puts it (src/agents/cli.rs).
     # shellcheck disable=SC2086
     cargo build --release --bin mcp-bridge --bin ilo-command $features
     rm -rf build/Browser
@@ -97,7 +101,7 @@ case "$(uname -s)" in
     cp -al .deps/engine build/Browser
     cp target/release/Browser.dll target/release/mcp-bridge.exe build/Browser/
     mkdir build/Browser/bin
-    cp target/release/ilo-command.exe build/Browser/bin/ilo.exe
+    cp target/release/ilo-command.exe "build/Browser/bin/$(cat branding/product).exe"
     cp -R "$(./fetch-ublock.sh)" build/Browser/ublock
     ./copy-board.sh build/Browser/board
     # shellcheck disable=SC2086
@@ -171,7 +175,9 @@ engine_changes
 engine_out=$(dirname "$(cd .deps/Chromium.app && pwd -P)")
 id=dev.browser.app
 features=
-if [ "${1:-}" = prod ]; then
+name=$(cat branding/name)
+rework=
+if [ "${1:-}" = prod ] || [ "${1:-}" = rework ]; then
   # The dev engine stops the browser on a failed DCHECK, where Release goes on.
   if [ -e "$engine_out/libchrome_dll.dylib" ]; then
     echo "A prod build needs the Release engine: ./setup.sh" >&2
@@ -182,10 +188,23 @@ if [ "${1:-}" = prod ]; then
   # A release build updates itself with Sparkle, which setup.sh fetches, when it has the key the
   # updates are signed with: the public half of the owner's (tools/appcast.sh), in the branding a
   # fork replaces. A fork that empties branding/update-key builds a copy with no updater.
-  if [ -z "${UPDATE_PUBLIC_KEY:-}" ] && [ -f branding/update-key ]; then
-    UPDATE_PUBLIC_KEY=$(tr -d '[:space:]' < branding/update-key)
+  if [ "$1" = rework ]; then
+    rework=1
+    id=$(cat branding/rework/id)
+    name=$(cat branding/rework/name)
+    features="--features rework"
+    unset UPDATE_PUBLIC_KEY
+    if [ "$id" = "$(cat branding/id)" ] || [ "$name" = "$(cat branding/name)" ] ||
+      [ "$name" = "$(cat branding/product)" ]; then
+      echo "branding/rework names the daily app's id or name, or the product's." >&2
+      exit 1
+    fi
+  else
+    if [ -z "${UPDATE_PUBLIC_KEY:-}" ] && [ -f branding/update-key ]; then
+      UPDATE_PUBLIC_KEY=$(tr -d '[:space:]' < branding/update-key)
+    fi
+    [ -z "${UPDATE_PUBLIC_KEY:-}" ] || check_update_key
   fi
-  [ -z "${UPDATE_PUBLIC_KEY:-}" ] || check_update_key
 fi
 # The version the user sees is the crate's. Sparkle orders updates by the build number, the count
 # of commits, which only grows on main; a shallow clone's count would be wrong.
@@ -209,6 +228,8 @@ rm "$app/Contents/MacOS/Chromium"
 # The bridge goes beside it, where Settings › Agents points an agent's MCP client, and the ilo
 # command, which Settings › Agents links in the user's bin folder.
 cp target/release/Browser target/release/mcp-bridge target/release/ilo-command "$app/Contents/MacOS/"
+# The files wall's launcher (#4101), which the browser starts from beside its own binary.
+platform/mac/wall_launcher.sh "$app/Contents/MacOS/wall-launcher"
 # uBlock Origin and a Board's page go in the framework's resources, where the core loads them.
 framework=$(echo "$app"/Contents/Frameworks/*Framework.framework)
 cp -R "$(./fetch-ublock.sh)" "$framework/Resources/ublock"
@@ -223,11 +244,16 @@ fi
 plist=$app/Contents/Info.plist
 plutil -replace CFBundleExecutable -string Browser "$plist"
 plutil -replace CFBundleIdentifier -string "$id" "$plist"
-# The name and icon the user sees, from branding/ (icon.sh compiles the icon). Finder, the Dock
-# and ⌘-Tab name the app by its file, though, so this one shows as Browser there.
-name=$(cat branding/name)
-plutil -replace CFBundleName -string "$name" "$plist"
-plutil -replace CFBundleDisplayName -string "$name" "$plist"
+# The name the user sees, the product's (branding/product): the menu bar's title, and what the
+# Window menu and Mission Control call the window. Finder, the Dock and ⌘-Tab name the app by its
+# file, though, so this one shows as Browser there. Its icon, its folder below and its files keep
+# the build's name (icon.sh compiles the icon), the rework's copy its own name with the daily app's
+# icon.
+shown=$(cat branding/product)
+[ -z "$rework" ] || shown=$name
+icon=$(cat branding/name)
+plutil -replace CFBundleName -string "$shown" "$plist"
+plutil -replace CFBundleDisplayName -string "$shown" "$plist"
 # The prod profile's folder, ~/Library/Application Support/<name> (profile_dir in src/lib.rs, from
 # the same file), is Chromium's default by this key, "Chromium" without it: from Chromium 158 only
 # the default folder keeps the Keychain key its cookies and passwords were saved under.
@@ -247,9 +273,9 @@ cp platform/mac/ilo.sdef "$app/Contents/Resources/"
 plutil -replace NSAppleScriptEnabled -bool YES "$plist"
 plutil -replace OSAScriptingDefinition -string ilo.sdef "$plist"
 rm "$app/Contents/Resources/app.icns"
-cp branding/Assets.car "branding/$name.icns" "$app/Contents/Resources/"
-plutil -replace CFBundleIconFile -string "$name" "$plist"
-plutil -replace CFBundleIconName -string "$name" "$plist"
+cp branding/Assets.car "branding/$icon.icns" "$app/Contents/Resources/"
+plutil -replace CFBundleIconFile -string "$icon" "$plist"
+plutil -replace CFBundleIconName -string "$icon" "$plist"
 # The licences: ilo's, NOTICE, and the Rust crates in the binary.
 # shellcheck disable=SC2086
 ../tools/licences.sh "$app/Contents/Resources" Cargo.toml "$(rustc -vV | sed -n 's/^host: //p')" $features
@@ -273,10 +299,21 @@ for helper in "$framework"/Helpers/*" Helper ("*"Alerts).app"; do
     plutil -create binary1 "$strings"
   done
   rm -f "$helper/Contents/Resources/app.icns"
-  cp branding/Assets.car "branding/$name.icns" "$helper/Contents/Resources/"
-  plutil -replace CFBundleIconFile -string "$name" "$helper_plist"
-  plutil -replace CFBundleIconName -string "$name" "$helper_plist"
+  cp branding/Assets.car "branding/$icon.icns" "$helper/Contents/Resources/"
+  plutil -replace CFBundleIconFile -string "$icon" "$helper_plist"
+  plutil -replace CFBundleIconName -string "$icon" "$helper_plist"
 done
+# macOS 14 names the alert helper by its file when it asks whether the app may notify (#4475), so
+# the one the engine starts, Aperitif's, takes the app's own name, its CFBundleName and " Alerts".
+# The key tells the engine (chromium-alert-helper-name.patch) to look for it by that name.
+aperitif=$(echo "$framework"/Helpers/*" Helper (Aperitif Alerts).app")
+if [ -d "$aperitif" ]; then
+  alerts="$shown Alerts"
+  mv "$aperitif/Contents/MacOS/$(basename "$aperitif" .app)" "$aperitif/Contents/MacOS/$alerts"
+  plutil -replace CFBundleExecutable -string "$alerts" "$aperitif/Contents/Info.plist"
+  mv "$aperitif" "$framework/Helpers/$alerts.app"
+  plutil -replace BrowserCoreAlertHelperNamed -bool YES "$plist"
+fi
 # Each helper is signed again, ad hoc, keeping the entitlements, flags and runtime the engine gave
 # it: an alert helper's signature seals the Info.plist rewritten above, and the engine's leaves the
 # GPU's Aperitif helper sealed with resources it hasn't got. Then the framework, whose signature
@@ -308,8 +345,9 @@ with open(sys.argv[1], "wb") as f:
     plistlib.dump(info, f)
 EOF
 # A dev build offers none of it: every lane's build registers with the system too, and none may
-# show in its list of browsers or catch the owner's links.
-if [ -z "$features" ]; then
+# show in its list of browsers or catch the owner's links. Nor does the rework's copy, which sits
+# beside the daily app.
+if [ -z "$features" ] || [ -n "$rework" ]; then
   plutil -remove CFBundleURLTypes "$plist"
   plutil -remove CFBundleDocumentTypes "$plist"
 fi

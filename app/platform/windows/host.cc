@@ -1451,12 +1451,11 @@ void WatchForeground() {
   (void)hid;
 }
 
-Floating g_overlays[7];
+Floating g_overlays[6];
 // What check.sh calls each overlay, as the Mac's and Linux's hosts do.
 const char* const kOverlayNames[std::size(g_overlays)] = {"command bar", "icon picker",
                                                          "theme picker", "folder preview",
-                                                         "boost editor", "tab switcher",
-                                                         "agent request"};
+                                                         "boost editor", "tab switcher"};
 int const kFolderPreview = 3;
 // Hides overlay |index| if it's shown, on screen or not, saying so, and whether it was, as the
 // Mac's host does: its show waits for the UI's next frame, and Windows hides it with its minimized
@@ -1660,6 +1659,9 @@ struct Reveal {
   void (*pointer_moved)(void*, double) = nullptr;
 };
 std::map<void*, Reveal> g_reveals;
+// Each browser window's edge knot (host_add_edge_knot), and the room round its tab for its shadow.
+std::map<void*, Floating> g_edge_knots;
+double g_edge_knot_margin = 0;
 
 // The browser windows whose sidebar is on the right, with the window's buttons and the reveal
 // there too (host_set_sidebar_right).
@@ -2673,7 +2675,7 @@ bool PreviewPng(const std::wstring& path, std::vector<uint8_t>* png, double* wid
   return ok;
 }
 
-// ilo's own green, for the taskbar dot without a Space colour, as the Dock icon's own green is.
+// ilo's own green, under the count a taskbar button carries while tasks wait for the user.
 constexpr uint32_t kIloGreen = 0x0B8045;
 
 // A round dot in |rgb| (0xRRGGBB) as a 32 px icon with a soft edge and a clear surround, for the
@@ -3049,13 +3051,6 @@ std::map<HWND, bool>& WindowButtonsShown() {
   return shown;
 }
 
-// The browser windows whose buttons are at the right with the sidebar on the left
-// (host_set_window_buttons_right).
-std::set<HWND>& ButtonsRight() {
-  static std::set<HWND> right;
-  return right;
-}
-
 // How far down the top edge resizes, as thick as Windows' resize border on the other edges.
 int TopEdge(HWND root) {
   const UINT dpi = GetDpiForWindow(root);
@@ -3103,15 +3098,15 @@ int FrameHit(HWND root, POINT at) {
                                              : HTTOP;
   }
   // Maximize, the second of shell.rs's WINDOW_BUTTONS in Windows' order (windows_buttons), 43
-  // from the left and window-button-y (24) down, its plate windows-button-plate (22) across
-  // (design/tokens.toml): kept in step with them. With the sidebar on the right, or the top bar
-  // on, the group is at the right, close at the corner, and maximize 43 from the right.
+  // from the left and window-button-y (22) down, its plate windows-button-plate (22) across
+  // (design/tokens.toml): kept in step with them. With the sidebar on the right the group is at
+  // the right, close at the corner, and maximize 43 from the right.
   const double scale = Scale(root);
-  const bool right = SidebarRight().count(root) || ButtonsRight().count(root);
+  const bool right = SidebarRight().count(root);
   const double across = right ? client.right / scale - at.x / scale : at.x / scale;
   auto shown = WindowButtonsShown().find(root);
   if (shown != WindowButtonsShown().end() && shown->second && std::abs(across - 43) <= 11 &&
-      std::abs(at.y / scale - 24) <= 11) {
+      std::abs(at.y / scale - 22) <= 11) {
     return HTMAXBUTTON;
   }
   return 0;
@@ -3345,7 +3340,6 @@ LRESULT CALLBACK FrameProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam
       }
       WindowButtonsShown().erase(hwnd);
       SidebarRight().erase(hwnd);
-      ButtonsRight().erase(hwnd);
       FrameUi().erase(hwnd);
       std::erase_if(LittleViews(), [hwnd](HWND view) {
         return !IsWindow(view) || GetAncestor(view, GA_ROOT) == hwnd;
@@ -3719,8 +3713,62 @@ void WriteJumpList();
 constexpr double kJumpListAfter = 2;
 }  // namespace
 
+namespace {
+// The browser window first run holds off screen until host_show_window, while it's held.
+HWND g_held = nullptr;
+UINT_PTR const kHeld = 4;
+HWND FirstRunWindow();
+
+// Keeps the held window hidden and inactive whatever asks to show or activate it, as Chromium
+// shows and activates a window it has made: first run's window keeps the keyboard.
+LRESULT CALLBACK HeldProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR,
+                          DWORD_PTR) {
+  if (hwnd == g_held) {
+    if (message == WM_WINDOWPOSCHANGING) {
+      auto* position = reinterpret_cast<WINDOWPOS*>(lparam);
+      position->flags &= ~SWP_SHOWWINDOW;
+      position->flags |= SWP_NOACTIVATE;
+    } else if (message == WM_ACTIVATE && LOWORD(wparam) != WA_INACTIVE) {
+      // Activated while hidden, it would take the keys first run's step is waiting for.
+      if (HWND first_run = FirstRunWindow()) {
+        Later([first_run] {
+          if (g_held && IsWindow(first_run)) {
+            SetForegroundWindow(first_run);
+          }
+        });
+      }
+    } else if (message == WM_SETTINGCHANGE && wparam == SPI_SETCLIENTAREAANIMATION &&
+               g_reduce_motion_changed) {
+      // FrameProc hears "Show animations in Windows" change once the window shows; till then the
+      // held window does, as the app follows it from launch.
+      g_reduce_motion_changed();
+    }
+  }
+  return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+}  // namespace
+
+void host_hold_window(void* ui_view) {
+  HWND root = Root(ui_view);
+  if (!root) {
+    return;
+  }
+  g_held = root;
+  SetWindowSubclass(root, HeldProc, kHeld, 0);
+  // The core may have put it on screen as it made it.
+  ShowWindow(root, SW_HIDE);
+  // check.sh reads this line.
+  if (Checked()) {
+    fprintf(stderr, "browser: window held off screen\n");
+  }
+}
+
 void host_show_window(void* ui_view) {
   HWND root = Root(ui_view);
+  if (root && root == g_held) {
+    g_held = nullptr;
+    RemoveWindowSubclass(root, HeldProc, kHeld);
+  }
   TakeTitleBar(ui_view);
   ShowWindow(root, SW_SHOW);
   SetForegroundWindow(root);
@@ -3769,6 +3817,10 @@ void host_set_window_title(void* ui_view, const char* title) {
 // The window has no material under the UI, whose tint is the window's look.
 void host_set_window_light(void* ui_view, bool light) {}
 
+bool host_has_window_material(void) {
+  return false;
+}
+
 // The UI takes the choice itself; the system's controls and the pages keep Windows'.
 void host_set_app_appearance(int appearance) {}
 
@@ -3789,7 +3841,7 @@ void host_set_window_little(void* ui_view, bool grows) {
 void host_grow_little_window(void* ui_view) {}
 
 // Little ilo's Dock items alone hide windows, and Windows has no Dock menu: its taskbar's jump list
-// has New Little ilo Window (host_set_little_task), and there's no Show or Hide All.
+// has New Little Window (host_set_little_task), and there's no Show or Hide All.
 void host_set_window_shown(void* ui_view, bool shown) {}
 bool host_window_shown(void* ui_view) {
   return true;
@@ -3941,6 +3993,10 @@ void host_forget_window(void* ui_view) {
     Forget(it->second.floating);
     g_reveals.erase(it);
   }
+  if (auto it = g_edge_knots.find(ui_view); it != g_edge_knots.end()) {
+    Forget(it->second);
+    g_edge_knots.erase(it);
+  }
   if (g_foot_bar_over == ui_view) {
     host_hide_foot_bar();
   }
@@ -3978,7 +4034,7 @@ void host_set_overlay_radius(int, double) {}
 void host_set_overlay_elevation(int, float, double, float, double, double) {}
 void host_set_overlay_growth(int, double, double) {}
 void host_set_overlay_shrink(int) {}
-void host_set_overlay_motion(int, double, double, double) {}
+void host_set_overlay_motion(int, double, double, double, double, double, double, double) {}
 void host_set_overlays_still(bool) {}
 
 void host_show_overlay(int overlay,
@@ -5340,18 +5396,6 @@ void host_set_sidebar_right(void* ui_view, bool right) {
   }
 }
 
-void host_set_window_buttons_right(void* ui_view, bool right) {
-  HWND root = Root(ui_view);
-  if (!root) {
-    return;
-  }
-  if (right) {
-    ButtonsRight().insert(root);
-  } else {
-    ButtonsRight().erase(root);
-  }
-}
-
 void host_set_window_on_top(void* ui_view, bool on) {
   // The overlays are windows it owns, which Windows makes topmost and back with it.
   SetWindowPos(Root(ui_view), on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
@@ -5398,14 +5442,49 @@ void host_hide_reveal(void* ui_view) {
   MaybeStopWatchingPointer();
 }
 
+void host_add_edge_knot(void* ui_view, void* edge_knot_view, double margin) {
+  Floating& knot = g_edge_knots[ui_view];
+  Adopt(knot, edge_knot_view, "edge knot", false, nullptr);
+  g_edge_knot_margin = margin;
+  // A click on it brings the sidebar out, and the keyboard stays where it was, as the mini bar's.
+  SetWindowLongPtrW(knot.hwnd, GWL_EXSTYLE,
+                    GetWindowLongPtrW(knot.hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+}
+
+void host_show_edge_knot(void* ui_view, double top, double width, double height) {
+  auto it = g_edge_knots.find(ui_view);
+  HWND root = Root(ui_view);
+  if (it == g_edge_knots.end() || !root) {
+    return;
+  }
+  // Only the tab takes clicks; the margin round it, where its shadow falls, lets them through to
+  // the page. The UI shows it again as the window's content changes size, so on the right it
+  // keeps there.
+  const double margin = g_edge_knot_margin;
+  const bool right = SidebarRight().count(root);
+  const double left = right ? margin : 0;
+  const double scale = Scale(root);
+  it->second.plate = RECT{std::lround(left * scale), std::lround(margin * scale),
+                          std::lround((left + width) * scale),
+                          std::lround((margin + height) * scale)};
+  Show(it->second, ui_view, RevealLeft(ui_view, width + margin), top - margin, width + margin,
+       height + 2 * margin, false);
+}
+
+void host_hide_edge_knot(void* ui_view) {
+  if (auto it = g_edge_knots.find(ui_view); it != g_edge_knots.end()) {
+    Hide(it->second);
+  }
+}
+
 namespace {
-void ShowOverlay();  // Below, with the dot.
+void ShowOverlay();  // Below, with the count.
 }  // namespace
 
 void host_add_settings(void* settings_view) {
   g_settings.hwnd = Hwnd(settings_view);
   ShowWindow(g_settings.hwnd, SW_HIDE);
-  // Settings has a taskbar button of its own, which carries the dot as the browser windows' do
+  // Settings has a taskbar button of its own, which carries the count as the browser windows' do
   // (#3326). Explorer makes the button a moment after the window shows, and says so.
   SetWindowSubclass(
       g_settings.hwnd,
@@ -5445,6 +5524,59 @@ void host_hide_settings(void) {
   ShowWindow(g_settings.hwnd, SW_HIDE);
 }
 
+namespace {
+// First run's window, while it's open.
+HWND g_first_run = nullptr;
+}  // namespace
+
+namespace {
+HWND FirstRunWindow() {
+  return g_first_run;
+}
+}  // namespace
+
+void* host_first_run_window(void) {
+  return g_first_run && IsWindowVisible(g_first_run) ? g_first_run : nullptr;
+}
+
+void host_add_first_run(void* first_run_view) {
+  g_first_run = Hwnd(first_run_view);
+  ShowWindow(g_first_run, SW_HIDE);
+  // The system's buttons, but its size is fixed.
+  LONG_PTR style = GetWindowLongPtrW(g_first_run, GWL_STYLE);
+  SetWindowLongPtrW(g_first_run, GWL_STYLE, style & ~(WS_THICKFRAME | WS_MAXIMIZEBOX));
+}
+
+void host_show_first_run(void) {
+  if (!g_first_run) {
+    return;
+  }
+  // Centred on the primary display's work area, where the browser window opens.
+  MONITORINFO monitor{sizeof(monitor)};
+  GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &monitor);
+  RECT own{};
+  GetWindowRect(g_first_run, &own);
+  const RECT work = monitor.rcWork;
+  const int width = own.right - own.left, height = own.bottom - own.top;
+  SetWindowPos(g_first_run, nullptr, (work.left + work.right - width) / 2,
+               (work.top + work.bottom - height) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+  ShowWindow(g_first_run, SW_SHOW);
+  SetForegroundWindow(g_first_run);
+  host_close_launch_window();
+  // check.sh waits for this line.
+  fprintf(stderr, "browser: first run shown\n");
+}
+
+// Not yet: the window keeps Windows' own frame round the card.
+void host_set_first_run_frame(double width, double height, double radius, uint64_t frame) {}
+
+void host_close_first_run(void) {
+  if (g_first_run) {
+    ShowWindow(g_first_run, SW_HIDE);
+  }
+  g_first_run = nullptr;
+}
+
 bool host_close_other_window(void) {
   HWND window = GetForegroundWindow();
   if (!window) {
@@ -5466,17 +5598,10 @@ bool host_close_other_window(void) {
 
 void host_detent(void) {}
 
-// shortcut: Windows has no dot before a window, so nothing to restore at launch; host_dock_dot
-// gives each window's taskbar button its overlay once the windows are up.
-void host_dock_dot_launch(const char*) {}
-
-// Gives each browser window's taskbar button, and Settings' while it shows, an overlay dot in
-// |color| (0xRRGGBB), or ilo's green without |colored|, the counterpart of the Mac's Dock dot. One
-// colour for the app, as the Dock has one icon; the taskbar makes its own copy, so the icon is freed
-// after.
-// While tasks wait for the user, the dot carries their count (host_needs_you_badge).
+// Gives each browser window's taskbar button, and Settings' while it shows, an overlay with the
+// count of the tasks waiting for the user (host_needs_you_badge), and takes it away while none
+// waits. The taskbar makes its own copy, so the icon is freed after.
 namespace {
-uint32_t g_dot_color = kIloGreen;
 int g_waiting = 0;
 
 void ShowOverlay() {
@@ -5485,28 +5610,23 @@ void ShowOverlay() {
     return;
   }
   const std::wstring count = g_waiting > 9 ? L"9+" : std::to_wstring(g_waiting);
-  HICON dot = DotIcon(g_dot_color, g_waiting > 0 ? count.c_str() : nullptr);
+  HICON dot = g_waiting > 0 ? DotIcon(kIloGreen, count.c_str()) : nullptr;
   const std::wstring described =
       g_waiting == 1 ? L"A task needs you" : count + L" tasks need you";
+  const wchar_t* says = g_waiting > 0 ? described.c_str() : nullptr;
   for (HWND view : UiViews()) {
     if (IsWindow(view)) {
-      taskbar->SetOverlayIcon(GetAncestor(view, GA_ROOT), dot,
-                              g_waiting > 0 ? described.c_str() : L"Space");
+      taskbar->SetOverlayIcon(GetAncestor(view, GA_ROOT), dot, says);
     }
   }
   if (g_settings.hwnd && IsWindowVisible(g_settings.hwnd)) {
-    taskbar->SetOverlayIcon(g_settings.hwnd, dot, g_waiting > 0 ? described.c_str() : L"Space");
+    taskbar->SetOverlayIcon(g_settings.hwnd, dot, says);
   }
   if (dot) {
     DestroyIcon(dot);
   }
 }
 }  // namespace
-
-void host_dock_dot(bool colored, uint32_t color) {
-  g_dot_color = colored ? color : kIloGreen;
-  ShowOverlay();
-}
 
 void host_needs_you_badge(int count) {
   g_waiting = count;
@@ -5518,6 +5638,33 @@ void host_needs_you_badge(int count) {
 
 bool host_app_active(void) {
   return g_active;
+}
+
+// The power request that holds the system awake, made at the first hold with its reason, which
+// `powercfg /requests` lists beside the app.
+namespace {
+HANDLE g_awake = nullptr;
+}  // namespace
+
+void host_keep_awake(bool on, const char* reason) {
+  if (!g_awake) {
+    if (!on) {
+      return;
+    }
+    std::wstring said = Wide(reason);
+    REASON_CONTEXT context = {POWER_REQUEST_CONTEXT_VERSION, POWER_REQUEST_CONTEXT_SIMPLE_STRING};
+    context.Reason.SimpleReasonString = said.data();
+    g_awake = PowerCreateRequest(&context);
+    if (g_awake == INVALID_HANDLE_VALUE) {
+      g_awake = nullptr;
+      return;
+    }
+  }
+  if (on) {
+    PowerSetRequest(g_awake, PowerRequestSystemRequired);
+  } else {
+    PowerClearRequest(g_awake, PowerRequestSystemRequired);
+  }
 }
 
 namespace {

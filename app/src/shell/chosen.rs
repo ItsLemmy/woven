@@ -11,14 +11,17 @@ use super::{Edit, NEW_FOLDER, Shell, What};
 
 impl Shell {
     /// The rows that can be chosen, in the sidebar's order: the shown Space's pinned tabs and
-    /// folders, outside closed folders, then its Today tabs. A split view is one row, by its first
-    /// tab.
+    /// folders, outside closed folders, then its Today tabs, a today's folder's line not one of
+    /// them. A split view is one row, by its first tab.
     fn choosable_rows(&self) -> Vec<u64> {
         let (pinned, today) = self.rows();
         let space = self.shown_space();
         let shut = |row: u64| space.is_some_and(|space| space.shut(row));
         let pinned = pinned.into_iter().filter(|&row| !shut(row));
-        pinned.chain(today).collect()
+        let line = |row: u64| space.is_some_and(|space| space.today_folder(row));
+        pinned
+            .chain(today.into_iter().filter(|&row| !line(row)))
+            .collect()
     }
 
     /// A left press on `tab`'s row or segment: ⌘ chooses it and ⇧ the rows through it, and
@@ -34,12 +37,26 @@ impl Shell {
         match (command, shift) {
             (true, false) => self.choose_row(tab, cx),
             (false, true) => self.choose_through(tab, cx),
+            // A press on a chosen row keeps them, as it may be the start of a drag that takes them
+            // all; let go where it was, it's a click, and drop_row lets them go (#4170).
+            (false, false) if self.chosen_with(self.row_of(tab)).len() > 1 => return false,
             _ => {
                 self.unchoose(cx);
                 return false;
             }
         }
         true
+    }
+
+    /// The chosen rows, in the sidebar's order, if `row` is one of them and there are several:
+    /// the rows a drag of `row` takes. Empty otherwise.
+    pub(super) fn chosen_with(&self, row: u64) -> Vec<u64> {
+        let rows = self.chosen_in_order();
+        if rows.len() > 1 && rows.contains(&row) {
+            rows
+        } else {
+            Vec::new()
+        }
     }
 
     /// ⌘-click on `tab`'s row: chooses it, with the row shown, or lets it go if it's chosen.
@@ -167,7 +184,7 @@ impl Shell {
         let show = self.shown_among(&tabs);
         // Bottom up, as Close Tabs Below closes them, so each reopens at its place.
         for &row in rows.iter().rev() {
-            self.browser.close(row, true, cx);
+            self.browser.close(row, true, &|tab| self.url(tab), cx);
         }
         self.chosen.clear();
         self.chosen_from = 0;
@@ -187,12 +204,13 @@ impl Shell {
     /// parameters, as Arc's Copy URLs does.
     pub(super) fn copy_chosen(&mut self, cx: &mut Context<Self>) {
         let rows = self.chosen_in_order();
-        let links: Vec<String> = (self.tabs_of(&rows).into_iter())
-            .map(|tab| self.copied_link(&self.url(tab)))
+        let tabs = self.tabs_of(&rows);
+        let links: Vec<String> = (tabs.iter())
+            .map(|&tab| self.copied_link(&self.url(tab)))
             .filter(|link| !link.is_empty())
             .collect();
         if !links.is_empty() {
-            self.copy(&links.join("\n"), "Copied URLs", cx);
+            self.copy_from(&tabs, &links.join("\n"), "Copied URLs", cx);
         }
     }
 
@@ -241,7 +259,7 @@ impl Shell {
             edits.extend(self.put_back(row));
             match self.is_folder(row) {
                 true => self.browser.move_folder_to_space(row, space, cx),
-                false => self.browser.move_to_space(row, space, cx),
+                false => (self.browser).move_to_space(row, space, &|tab| self.url(tab), cx),
             }
         }
         self.unchoose(cx);
@@ -258,24 +276,24 @@ impl Shell {
     }
 
     /// Add to Folder › New Folder pins `rows` into a new folder, in their order, named for their
-    /// site, with its name in a field to type over (#1088). One pinned tab's folder takes its
-    /// place; a Today tab's, or several rows', goes at the bottom of the pinned tabs, as Arc's New
-    /// Folder with Tabs does.
+    /// site, with its name in a field to type over (#1088). Pinned tabs that share a parent, the
+    /// pinned tabs or one folder, get a folder in that, where the first of them was (#4169); a
+    /// Today tab's, or tabs apart, goes at the bottom of the pinned tabs, as Arc's New Folder with
+    /// Tabs does.
     pub(super) fn add_to_new_folder(&mut self, rows: Vec<u64>, cx: &mut Context<Self>) {
         let name = self.folder_name_for(&rows);
-        let (parent, index) = match (rows.as_slice(), self.shown_space()) {
-            ([row], Some(space)) if space.pinned.contains(row) => {
-                let parent = space.folder_of(*row);
-                let before = space.pinned.iter().take_while(|&each| each != row);
-                (
-                    parent,
-                    before
-                        .filter(|&&each| space.folder_of(each) == parent)
-                        .count(),
-                )
-            }
-            _ => (0, usize::MAX),
-        };
+        let place = self.shown_space().and_then(|space| {
+            let first = *rows.first()?;
+            let parent = space.folder_of(first);
+            let together =
+                |row: &u64| space.pinned.contains(row) && space.folder_of(*row) == parent;
+            let before = space.pinned.iter().take_while(|&&each| each != first);
+            let index = before
+                .filter(|&&each| space.folder_of(each) == parent)
+                .count();
+            rows.iter().all(together).then_some((parent, index))
+        });
+        let (parent, index) = place.unwrap_or((0, usize::MAX));
         let folder = self
             .browser
             .create_folder(self.space, &name, parent, index, cx);

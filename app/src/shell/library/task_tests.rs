@@ -1,4 +1,4 @@
-//! The tasks Archived Tabs lists among the tabs: by when they left the foot, back with a click,
+//! The tasks Archived Tabs lists among the tabs: by when they ended, back with a click,
 //! out with Delete from Archive or Clear Archive, alone under the Filter's Tasks, found by search,
 //! and never in a private window.
 
@@ -9,10 +9,12 @@ use gpui::{
 };
 
 use super::{
-    ARCHIVE_TOP, ARCHIVED_LEFT, ARCHIVED_PITCH, Archived, COLUMN_WIDTH, FILTER_WIDTH, FILTER_X,
-    HEADING_BOTTOM, HEADING_HEIGHT, HEADING_TOP, Item, SEARCH_HEIGHT, SEARCH_TOP,
+    ARCHIVE_TOP, ARCHIVE_WIDTH, ARCHIVED_LEFT, ARCHIVED_PITCH, Archived, COLUMN_WIDTH,
+    FILTER_CHEVRON, FILTER_PAD_RIGHT, HEADING_BOTTOM, HEADING_HEIGHT, HEADING_TOP, Item,
+    SEARCH_HEIGHT, SEARCH_RIGHT, SEARCH_TOP,
 };
-use crate::agents::task::{ArchivedTask, Card, Dot};
+use crate::agents::task::{ArchivedTask, Card, Dot, Word};
+use crate::product::PRODUCT;
 use crate::shell::recorder::Recorder;
 use crate::shell::{Folders, Section, Shell};
 
@@ -23,37 +25,51 @@ fn tab(id: u64, archived: f64, little: bool) -> Archived {
         title: format!("Tab {id}").into(),
         archived,
         little,
+        space: 0,
     }
 }
 
-fn task(n: u64, left: f64) -> ArchivedTask {
+fn task(n: u64, ended: f64) -> ArchivedTask {
     ArchivedTask {
         agent: format!("task-{n}").into(),
         title: "Lisbon museum hours".into(),
         asked: "Which museums in Lisbon open on Monday?".into(),
         dot: Dot::Done,
-        about: "Claude · Done 13:31 · 1 page".into(),
-        left,
+        about: PRODUCT.into(),
+        ended,
+        pages: "1 page".into(),
+        home: 0,
     }
 }
 
 /// Task 1's card, back at the foot, in its own Space 101.
 fn card() -> Card {
     Card {
+        kept_picture: None,
         agent: "task-1".into(),
         home: 1,
         space: 101,
         name: "Claude".into(),
         replies: true,
         title: "Lisbon museum hours".into(),
+        unnamed: false,
         status: "Most open at 10".into(),
+        steps: Vec::new(),
+        last_tab: None,
+        line: None,
+        ended_at: None,
         asks: false,
         dot: Dot::Done,
-        answers: Vec::new(),
+        wait: Default::default(),
+        word: Word::for_dot(Dot::Done),
+        pages: Vec::new(),
+        tier: Default::default(),
         question: None,
         open: Vec::new(),
+        page_steps: Vec::new(),
         retry: false,
-        command: None,
+        fix: None,
+        kept: Vec::new(),
     }
 }
 
@@ -112,6 +128,7 @@ fn items(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
         let items = &shell.library.as_ref().unwrap().items;
         let named = items.iter().map(|item| match item {
             Item::Heading(heading) => heading.to_string(),
+            Item::Day(day) => super::day_heading(*day),
             Item::Tab(index) => format!("tab {}", shell.archive[*index].id),
             Item::Task(index) => shell.archived_tasks[*index].agent.to_string(),
             _ => "other".to_string(),
@@ -131,7 +148,7 @@ fn row(row: usize) -> gpui::Point<gpui::Pixels> {
 
 fn filter(cx: &mut VisualTestContext) {
     let filter = point(
-        px(FILTER_X + FILTER_WIDTH / 2.),
+        px(COLUMN_WIDTH + ARCHIVE_WIDTH - SEARCH_RIGHT - FILTER_PAD_RIGHT - FILTER_CHEVRON / 2.),
         px(SEARCH_TOP + SEARCH_HEIGHT / 2.),
     );
     cx.simulate_click(filter, Modifiers::none());
@@ -151,8 +168,8 @@ fn search(shell: &Entity<Shell>, text: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// A task the user dismissed lists among the archived tabs, by when it left the foot, under the
-/// same headings, and the Filter button comes with it.
+/// A task the user dismissed lists among the archived tabs, by when it ended, under the same
+/// headings, and the Filter button comes with it.
 #[gpui::test]
 fn a_dismissed_task_lists_among_the_tabs(cx: &mut TestAppContext) {
     let (shell, _, cx) = archive(cx);
@@ -172,6 +189,25 @@ fn a_dismissed_task_lists_among_the_tabs(cx: &mut TestAppContext) {
 
 /// A click on a task's row closes the Library and brings the task back, as ⇧⌘T does, and its
 /// conversation opens as its card comes back to the foot. ⌘Z then has no dismissal to undo.
+/// An archived thread's row has the knot, at rest, where a closed tab's row beside it has its
+/// favicon, and its title where the tab's title is.
+#[gpui::test]
+fn an_archived_threads_knot_and_title_stand_where_a_closed_tabs_do(cx: &mut TestAppContext) {
+    use crate::tokens::shell::FAVICON_DRAWN;
+    let (_, _, cx) = archive(cx);
+    let knot = (crate::shell::noted::drawn("knot archived-task 1"))
+        .expect("an archived thread has no knot");
+    let favicon = (crate::shell::noted::drawn("favicon archived-tab 0"))
+        .expect("a closed tab has no favicon");
+    let title = (crate::shell::noted::drawn("title archived-task 1")).expect("no thread title");
+    let tab_title = (crate::shell::noted::drawn("title archived-tab 0")).expect("no tab title");
+    assert_eq!(knot.size.width, px(FAVICON_DRAWN));
+    assert_eq!(knot.size.height, px(FAVICON_DRAWN));
+    assert_eq!(knot.left(), favicon.left(), "off the favicons' column");
+    assert_eq!(knot.size.width, favicon.size.width);
+    assert_eq!(title.left(), tab_title.left(), "the titles don't line up");
+}
+
 #[gpui::test]
 fn a_click_brings_a_task_back_with_its_conversation(cx: &mut TestAppContext) {
     let (shell, host, cx) = archive(cx);
@@ -264,7 +300,7 @@ fn the_filter_lists_only_the_tasks(cx: &mut TestAppContext) {
             ("All".into(), true),
             ("".into(), false),
             ("Closed Tabs".into(), true),
-            ("Tasks".into(), true),
+            ("Threads".into(), true),
             ("".into(), false),
             ("Visited".into(), true)
         ]
@@ -277,7 +313,7 @@ fn the_filter_lists_only_the_tasks(cx: &mut TestAppContext) {
             .collect::<Vec<_>>(),
         [true, false, false, false, false, false]
     );
-    cx.update(|_, cx| host.choose("Tasks", cx));
+    cx.update(|_, cx| host.choose("Threads", cx));
     cx.run_until_parked();
     assert_eq!(items(&shell, cx), ["Today", "task-1"]);
     filter(cx);
@@ -299,10 +335,10 @@ fn the_filter_lists_only_the_tasks(cx: &mut TestAppContext) {
     assert!(items(&shell, cx).is_empty());
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.empty_line(Section::Archive, true)),
-        "Finished tasks stay here until ilo quits."
+        "Archived threads show here."
     );
     filter(cx);
-    cx.update(|_, cx| host.choose("Little ilo", cx));
+    cx.update(|_, cx| host.choose("Little Window", cx));
     cx.run_until_parked();
     assert_eq!(items(&shell, cx), ["Today", "tab 9"]);
     assert_eq!(
@@ -337,7 +373,7 @@ fn a_private_window_keeps_no_archived_task(cx: &mut TestAppContext) {
     assert!(private.read_with(cx, |shell, _| shell.archived_tasks.is_empty()));
 }
 
-/// Clear Archive empties the tasks with the tabs, saying both, and one ⌘Z brings both back. The
+/// Clear Archive empties the tasks with the tabs at once, and one ⌘Z brings both back. The
 /// tasks stay in memory for it, as Delete from Archive leaves one.
 #[gpui::test]
 fn clear_archive_takes_the_tasks_with_the_tabs(cx: &mut TestAppContext) {
@@ -346,13 +382,11 @@ fn clear_archive_takes_the_tasks_with_the_tabs(cx: &mut TestAppContext) {
         shell.set_archived_tasks(vec![task(2, 2500.), task(1, 2000.)], cx)
     });
     shell.update(cx, |shell, cx| shell.clear_archive(cx));
-    let (message, detail, confirmed) = host.confirming.borrow_mut().take().expect("it didn't ask");
-    assert_eq!(message, "Clear the archive?");
+    // ⌘Z brings it back, so it never asks (#4409).
     assert!(
-        detail.starts_with("Its 2 tabs and 2 tasks leave the archive. "),
-        "{detail}"
+        host.confirming.borrow_mut().take().is_none(),
+        "Clear Archive asked first"
     );
-    cx.update(|_, cx| confirmed(cx));
     cx.run_until_parked();
     assert_eq!(host.take_edits(), ["archive clear as 9001"]);
     let tasks = |host: &Recorder| -> Vec<String> {

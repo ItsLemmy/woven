@@ -40,7 +40,7 @@ impl What {
     pub const CLOSE_TABS: What = What::said("Close Tabs", "Tabs Closed");
     pub const CLOSE_PREVIEW: What = What::quiet("Close Link Preview");
     pub const REMOVE_TAB: What = What::said(super::rows::REMOVE_TIP, "Tab Removed");
-    pub const DISMISS_TASK: What = What::quiet("Dismiss Task");
+    pub const DISMISS_TASK: What = What::quiet("Dismiss Thread");
     pub const PIN: What = What::quiet("Pin Tab");
     pub const UNPIN: What = What::quiet("Unpin Tab");
     pub const PIN_TABS: What = What::quiet("Pin Tabs");
@@ -73,6 +73,7 @@ impl What {
     pub const REMOVE_THEME: What = What::quiet("Remove Theme Color");
     pub const CLEAR: What = What::quiet("Clear");
     pub const SORT_BY_SITE: What = What::quiet("Sort by Site");
+    pub const SORT_TABS: What = What::quiet("Sort Tabs");
     /// Arc says it in its own words (docs/ux-spec.md › Toast), so the shell shows that toast.
     pub const DELETE_SPACE: What = What::quiet("Delete Space");
     /// The Space leaving the switcher isn't where the eye is, at the folder it became.
@@ -81,6 +82,13 @@ impl What {
     pub const DELETE_ARCHIVED: What = What::said("Delete from Archive", "Deleted from Archive");
     pub const DELETE_BOARD: What = What::said("Delete Board", "Board Deleted");
     pub const CLEAR_ARCHIVE: What = What::said("Clear Archive", "Archive Cleared");
+    pub const DELETE_BOOST: What = What::said("Delete Boost", "Boost Deleted");
+    /// Library › Threads' ✕ on a thread kept from before.
+    pub const DELETE_THREAD: What = What::said("Delete Thread", "Thread Deleted");
+    /// The tab going back to its pinned URL under the pointer is what it did, so there's no toast.
+    pub const BACK_TO_PINNED_URL: What = What::quiet("Back to Pinned URL");
+    /// Its note names ⌘Z in the lead's words, after the dialog said how long it lasts (#4084).
+    pub const CLEAR_HISTORY: What = What::quiet("Clear History");
     /// The command bar's trash, ⇧⌦ or ⌥⌘⌫ on a page or search from history. The row going from
     /// the list under the pointer is what it did, so there's no toast.
     pub const REMOVE_FROM_HISTORY: What = What::quiet("Remove from History");
@@ -100,11 +108,11 @@ enum At {
     Favorite(usize),
     /// At this index among the pinned tabs and folders in `folder`, or directly in the pinned tabs
     /// for 0, counted as `Browser::move_tab` counts.
-    Pinned {
-        folder: u64,
-        index: usize,
-    },
-    Today(usize),
+    Pinned { folder: u64, index: usize },
+    /// At this index among its Space's Today tabs for `folder` 0, else among the tabs of that
+    /// today's folder. A today's folder is at this index among the Today rows, each today's
+    /// folder's tabs and each split one, as `Browser::move_folder_to_today` counts.
+    Today { folder: u64, index: usize },
 }
 
 /// A folder as it was when it was deleted, to make it again.
@@ -121,6 +129,8 @@ pub(super) struct Folder {
     children: Vec<u64>,
     /// What filled it, if it was a Live Folder, which it's made again as.
     live: Option<LiveSource>,
+    /// Whether it was a today's folder, made again around the same tabs, where they are.
+    today: bool,
 }
 
 /// What a name, an icon or a colour belongs to. A Space's colour comes with the theme it's the
@@ -139,6 +149,9 @@ pub(super) enum Prop {
     SpaceName(u64),
     SpaceIcon(u64),
     SpaceColor(u64),
+    /// Where a Space's glass sits on its Transparency bar, as `space_transparency` writes it, or
+    /// empty for none.
+    SpaceTransparency(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -268,6 +281,16 @@ pub(super) enum Edit {
         space: u64,
         rows: Vec<u64>,
     },
+    /// Takes back what Sort Tabs into Folders did in `space`, as one step: the folders it `made` go,
+    /// the tabs it `joined` to today's folders already there leave them, and today's rows are in
+    /// the order `rows` they were in. The older folders stay as they were. It's done once: the
+    /// sort's answer isn't kept to do again.
+    Unsort {
+        space: u64,
+        made: Vec<u64>,
+        joined: Vec<u64>,
+        rows: Vec<u64>,
+    },
     /// Brings back the Space, which `DeleteSpace` deleted.
     UndoDeleteSpace(u64),
     DeleteSpace(u64),
@@ -325,6 +348,32 @@ pub(super) enum Edit {
         profile: u64,
         id: String,
     },
+    /// Writes back the Boost Delete took from `profile`, its files as they were.
+    RestoreBoost {
+        profile: u64,
+        gone: crate::boosts::Gone,
+    },
+    DeleteBoost {
+        profile: u64,
+        site: String,
+    },
+    /// Takes the pinned tab back to the page it was on before Back to Pinned URL.
+    Follow {
+        tab: u64,
+        url: String,
+    },
+    BackToPinnedUrl(u64),
+    /// Puts back in `profile`'s threads' history the thread a ✕ took out, among those it has
+    /// now: one kept since stays, and one another step took out since stays out (#4537).
+    RestoreThread {
+        profile: u64,
+        past: Box<crate::agent_history::Past>,
+    },
+    /// Takes the thread `id` out of `profile`'s threads' history.
+    DeleteThread {
+        profile: u64,
+        id: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -375,6 +424,10 @@ impl Edit {
                 show.iter_mut().for_each(|each| id_of(each, from, to));
             }
             Edit::Close(tabs) | Edit::Order { rows: tabs, .. } => ids(tabs),
+            Edit::Unsort { joined, rows, .. } => {
+                ids(joined);
+                ids(rows);
+            }
             Edit::Repin { tabs, spot } => {
                 tabs.iter_mut().for_each(|(each, _)| id_of(each, from, to));
                 if let At::Pinned { folder, .. } = &mut spot.at {
@@ -385,7 +438,7 @@ impl Edit {
             Edit::Return { tab, .. } => id(tab),
             Edit::Put { tab, spot, .. } => {
                 id(tab);
-                if let At::Pinned { folder, .. } = &mut spot.at {
+                if let At::Pinned { folder, .. } | At::Today { folder, .. } = &mut spot.at {
                     id(folder);
                 }
             }
@@ -422,7 +475,12 @@ impl Edit {
             | Edit::DeleteTask(_) => {}
             Edit::PutBackSuggestion(_) | Edit::RemoveSuggestion(_) => {}
             Edit::RestoreBoard { tabs, .. } => tabs.iter_mut().for_each(|tab| tab.rekey(from, to)),
-            Edit::DeleteBoard { .. } => {}
+            Edit::DeleteBoard { .. }
+            | Edit::RestoreBoost { .. }
+            | Edit::DeleteBoost { .. }
+            | Edit::RestoreThread { .. }
+            | Edit::DeleteThread { .. } => {}
+            Edit::Follow { tab, .. } | Edit::BackToPinnedUrl(tab) => id(tab),
             Edit::Set(prop, _) => match prop {
                 Prop::TabName(each)
                 | Prop::TabIcon(each)
@@ -431,7 +489,10 @@ impl Edit {
                 | Prop::FolderIcon(each)
                 | Prop::SplitName(each)
                 | Prop::SplitIcon(each) => id(each),
-                Prop::SpaceName(_) | Prop::SpaceIcon(_) | Prop::SpaceColor(_) => {}
+                Prop::SpaceName(_)
+                | Prop::SpaceIcon(_)
+                | Prop::SpaceColor(_)
+                | Prop::SpaceTransparency(_) => {}
             },
             Edit::UndoClear { .. }
             | Edit::Clear(_)
@@ -453,7 +514,9 @@ impl Edit {
         match self {
             Edit::Restore(_) | Edit::Unsplit { .. } => (0, 0),
             Edit::Put { spot, .. } => match spot.at {
-                At::Favorite(index) | At::Pinned { index, .. } | At::Today(index) => (1, index),
+                At::Favorite(index) | At::Pinned { index, .. } | At::Today { index, .. } => {
+                    (1, index)
+                }
             },
             Edit::Delete(_) | Edit::Split { .. } => (2, 0),
             _ => (1, 0),
@@ -463,6 +526,50 @@ impl Edit {
     /// Does the step, and returns the one that undoes it.
     pub(super) fn apply(self, shell: &mut Shell, cx: &mut Context<Shell>) -> Option<Edit> {
         match self {
+            Edit::RestoreBoost { profile, gone } => {
+                let changes = crate::boosts::with(|boosts| boosts.restore(profile, &gone));
+                shell.browser.show_boosts(changes, cx);
+                shell.list_boosts(cx);
+                let site = gone.site().to_owned();
+                Some(Edit::DeleteBoost { profile, site })
+            }
+            Edit::DeleteBoost { profile, site } => shell
+                .take_boost(profile, &site, cx)
+                .map(|gone| Edit::RestoreBoost { profile, gone }),
+            Edit::Follow { tab, url } => {
+                if !shell.has_tab(tab) {
+                    return None;
+                }
+                shell.browser.follow(tab, &url, cx);
+                Some(Edit::BackToPinnedUrl(tab))
+            }
+            Edit::BackToPinnedUrl(tab) => {
+                if !shell.has_tab(tab) {
+                    return None;
+                }
+                shell.take_back_to_pinned_url(tab, cx)
+            }
+            Edit::RestoreThread { profile, past } => {
+                let read = crate::agent_history::read(&shell.browser.agent_history(profile));
+                let id = past.id.clone();
+                let entries = crate::agent_history::restored(read, *past);
+                shell
+                    .browser
+                    .set_agent_history(profile, &crate::agent_history::write(&entries));
+                shell.filter(true, cx);
+                Some(Edit::DeleteThread { profile, id })
+            }
+            Edit::DeleteThread { profile, id } => {
+                let read = crate::agent_history::read(&shell.browser.agent_history(profile));
+                let past = read.iter().find(|past| past.id == id)?.clone();
+                let entries = crate::agent_history::deleted(read, &id);
+                shell
+                    .browser
+                    .set_agent_history(profile, &crate::agent_history::write(&entries));
+                shell.filter(true, cx);
+                let past = Box::new(past);
+                Some(Edit::RestoreThread { profile, past })
+            }
             Edit::RestoreTask(agent) => {
                 shell
                     .browser
@@ -515,7 +622,7 @@ impl Edit {
                 let tabs: Vec<u64> = tabs.into_iter().filter(|&tab| shell.has_tab(tab)).collect();
                 let show = shell.shown_among(&tabs);
                 for &tab in tabs.iter().rev() {
-                    shell.browser.close(tab, false, cx);
+                    (shell.browser).close(tab, false, &|tab| shell.url(tab), cx);
                 }
                 (!tabs.is_empty()).then_some(Edit::Reopen { tabs, show })
             }
@@ -565,7 +672,7 @@ impl Edit {
                 let now = shell.spot_of(tab)?;
                 let was = shell.browser.pinned_url(tab);
                 shell.put(tab, &now, &spot, cx);
-                if !url.is_empty() && !matches!(spot.at, At::Today(_)) {
+                if !url.is_empty() && !matches!(spot.at, At::Today { .. }) {
                     shell.browser.set_pinned_url(tab, &url, cx);
                 }
                 Some(Edit::Put {
@@ -617,7 +724,9 @@ impl Edit {
                     At::Pinned { folder, index } => {
                         shell.browser.move_tab(first, true, folder, index, cx)
                     }
-                    At::Today(index) => shell.browser.move_tab(first, false, 0, index, cx),
+                    At::Today { folder, index } => {
+                        shell.browser.move_tab(first, false, folder, index, cx)
+                    }
                     At::Favorite(_) => {}
                 }
                 Some(Edit::MoveSplit {
@@ -721,6 +830,15 @@ impl Edit {
                 let rows = shell.order_today(space, &rows, cx)?;
                 Some(Edit::Order { space, rows })
             }
+            Edit::Unsort {
+                space,
+                made,
+                joined,
+                rows,
+            } => {
+                shell.browser.unsort_today(space, &made, &joined, &rows, cx);
+                None
+            }
             Edit::UndoDeleteSpace(space) => shell
                 .browser
                 .undo_delete_space(space, cx)
@@ -777,10 +895,16 @@ impl Edit {
                 .then_some(Edit::ClosePreview(closed)),
             Edit::ClosePreview(closed) => (shell.browser.close_preview(closed.over, cx))
                 .then_some(Edit::ReopenPreview(closed)),
-            Edit::PutBackSuggestion(removal) => (shell.browser.undo_remove_suggestion(removal, cx))
-                .then_some(Edit::RemoveSuggestion(removal)),
-            Edit::RemoveSuggestion(removal) => (shell.browser.redo_remove_suggestion(removal, cx))
-                .then_some(Edit::PutBackSuggestion(removal)),
+            Edit::PutBackSuggestion(removal) => {
+                let back = shell.browser.undo_remove_suggestion(removal, cx);
+                shell.history_put_back(back, cx);
+                back.then_some(Edit::RemoveSuggestion(removal))
+            }
+            Edit::RemoveSuggestion(removal) => {
+                let again = shell.browser.redo_remove_suggestion(removal, cx);
+                shell.history_put_back(again, cx);
+                again.then_some(Edit::PutBackSuggestion(removal))
+            }
         }
     }
 }
@@ -792,11 +916,11 @@ fn id_of(id: &mut u64, from: u64, to: u64) {
 }
 
 impl Shell {
-    /// Remembers `edit`, which undoes what the user just did, as `what`. Not in a private window,
-    /// which keeps nothing. What was undone before is gone, as in every app. If `what` takes
+    /// Remembers `edit`, which undoes what the user just did, as `what`. Not in a Blank Window,
+    /// which keeps nothing; a private window keeps it as any does, in its memory alone (#4409). What was undone before is gone, as in every app. If `what` takes
     /// something out of sight without a trace, the toast offers the Undo.
     pub(super) fn keep(&mut self, what: What, edit: Option<Edit>, cx: &mut Context<Self>) {
-        let Some(edit) = edit.filter(|_| !self.one_space()) else {
+        let Some(edit) = edit.filter(|_| !self.blank) else {
             return;
         };
         // ⇧⌘T reopens what closed last: a tab closed since comes before the preview.
@@ -847,7 +971,7 @@ impl Shell {
     /// Undoes the last step, or redoes it unless `undoing`; with `removals`, only while the next is
     /// a removal from history.
     fn step(&mut self, undoing: bool, removals: bool, cx: &mut Context<Self>) -> bool {
-        if self.one_space() {
+        if self.blank {
             return false;
         }
         let removal = |stack: &[Entry]| {
@@ -879,6 +1003,11 @@ impl Shell {
             let Some(Entry { what, edit }) = stack.pop() else {
                 break false;
             };
+            // Undone once, with nothing to redo: the sort's answer isn't kept.
+            if matches!(edit, Edit::Unsort { .. }) {
+                edit.apply(self, cx);
+                break true;
+            }
             if let Some(inverse) = edit.apply(self, cx) {
                 let stack = match undoing {
                     true => &mut self.history.redo,
@@ -928,7 +1057,7 @@ impl Shell {
     /// The user closed the link preview over `closed.over`, which ⌘Z and ⇧⌘T open again, unless
     /// Redo closed it (`undone`), as the history has it already.
     pub fn preview_closed(&mut self, closed: Closed, undone: bool, cx: &mut Context<Self>) {
-        if self.one_space() {
+        if self.blank {
             return;
         }
         self.closed_preview = Some(closed.clone());
@@ -936,6 +1065,8 @@ impl Shell {
         if !undone {
             self.keep(What::CLOSE_PREVIEW, Some(Edit::ReopenPreview(closed)), cx);
         }
+        // No tab changes, so the menu's item learns it here.
+        self.update_menus(cx);
     }
 
     /// Opens the link preview the user closed again over its tab, showing the tab first if another
@@ -961,9 +1092,26 @@ impl Shell {
         true
     }
 
-    /// ⇧⌘T: the link preview the user closed, if no tab has closed since, else the tab closed
-    /// last. ⌘Z then has nothing of the preview's to reopen.
+    /// Whether ⇧⌘T would bring something back now, of what `reopen_closed` goes through: the File
+    /// menu dims its item without, and the command bar leaves its row out (#4408).
+    pub(super) fn reopens_closed(&self) -> bool {
+        let pinned = (self.closed_pinned.as_ref())
+            .is_some_and(|back| self.history.undo.iter().any(|entry| entry.edit == *back));
+        self.closed_task.is_some()
+            || (self.closed_preview.as_ref()).is_some_and(|closed| self.has_tab(closed.over))
+            || pinned
+            || self.browser.reopens_closed()
+    }
+
+    /// ⇧⌘T, then the menu's item as what's left to reopen has it.
     pub(super) fn reopen_closed(&mut self, cx: &mut Context<Self>) {
+        self.reopen_last_closed(cx);
+        self.update_menus(cx);
+    }
+
+    /// The link preview the user closed, if no tab has closed since, else the tab closed last.
+    /// ⌘Z then has nothing of the preview's to reopen.
+    fn reopen_last_closed(&mut self, cx: &mut Context<Self>) {
         // The task dismissed last, unless a tab has closed since (Agent task).
         if let Some((agent, _)) = self.closed_task.take() {
             return self.bring_back_task(agent, cx);
@@ -1015,14 +1163,14 @@ impl Shell {
     pub(super) fn close_tab(&mut self, tab: u64, split: bool, cx: &mut Context<Self>) {
         let closing = self
             .spot_of(tab)
-            .filter(|spot| matches!(spot.at, At::Today(_)));
+            .filter(|spot| matches!(spot.at, At::Today { .. }));
         if closing.is_none()
             && !split
             && let Some(join) = self.join_of(tab)
         {
-            self.browser.close(tab, false, cx);
+            self.browser.close(tab, false, &|tab| self.url(tab), cx);
             self.closed_preview = None;
-            self.closed_pinned = (!self.one_space()).then(|| join.clone());
+            self.closed_pinned = (!self.blank).then(|| join.clone());
             return self.keep(What::CLOSE_TAB, Some(join), cx);
         }
         // The core closes a split's panes in their order, so they reopen last first.
@@ -1035,7 +1183,7 @@ impl Shell {
         if tabs.is_empty() {
             self.show_the_tab_before(tab, split, cx);
         }
-        self.browser.close(tab, split, cx);
+        self.browser.close(tab, split, &|tab| self.url(tab), cx);
         let what = if tabs.len() > 1 {
             What::CLOSE_TABS
         } else {
@@ -1085,14 +1233,14 @@ impl Shell {
         };
         self.unpin_and_close(tab, cx);
         self.keep(What::REMOVE_TAB, Some(back.clone()), cx);
-        self.closed_pinned = (!self.one_space()).then_some(back);
+        self.closed_pinned = (!self.blank).then_some(back);
     }
 
     /// The core has no call that removes a pinned tab, so it's the two the other way takes: Unpin,
     /// which puts the row at the top of Today, and closing it there.
     fn unpin_and_close(&mut self, tab: u64, cx: &mut Context<Self>) {
         self.browser.set_pinned(tab, false, cx);
-        self.browser.close(tab, true, cx);
+        self.browser.close(tab, true, &|tab| self.url(tab), cx);
     }
 
     /// The step that pins the row whose first tab is `tab` again where it is, once it's removed.
@@ -1178,13 +1326,17 @@ impl Shell {
     ) {
         let before = self.put_back(tab);
         let was = self.spot_of(tab).map(|spot| spot.at);
-        match self.is_folder(tab) {
-            true => self.browser.move_folder(tab, folder, index, cx),
-            false => self.browser.move_tab(tab, pinned, folder, index, cx),
+        let is_folder = self.is_folder(tab);
+        match (is_folder, pinned) {
+            (true, true) => self.browser.move_folder(tab, folder, index, cx),
+            (true, false) => self.browser.move_folder_to_today(tab, index, cx),
+            (false, _) => self.browser.move_tab(tab, pinned, folder, index, cx),
         }
         let what = match was {
+            // A folder over the divider is no tab pinned or unpinned.
+            _ if is_folder => What::MOVE_TAB,
             Some(At::Favorite(_)) => What::REMOVE_FAVORITE,
-            Some(At::Today(_)) if pinned => What::PIN,
+            Some(At::Today { .. }) if pinned => What::PIN,
             Some(At::Pinned { .. }) if !pinned => What::UNPIN,
             _ => What::MOVE_TAB,
         };
@@ -1231,7 +1383,7 @@ impl Shell {
             if !same_profile {
                 // There the core makes each page a new tab, in a row of its own.
                 for &each in &tabs {
-                    self.browser.move_to_space(each, space, cx);
+                    (self.browser).move_to_space(each, space, &|tab| self.url(tab), cx);
                 }
                 return self.keep(What::MOVE_TO_SPACE, None, cx);
             }
@@ -1244,7 +1396,7 @@ impl Shell {
             self.move_split(&tabs, &look, space, cx);
             return self.keep(What::MOVE_TO_SPACE, before, cx);
         }
-        self.browser.move_to_space(tab, space, cx);
+        (self.browser).move_to_space(tab, space, &|tab| self.url(tab), cx);
         self.keep(What::MOVE_TO_SPACE, before, cx);
     }
 
@@ -1258,7 +1410,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         for &tab in tabs {
-            self.browser.move_to_space(tab, space, cx);
+            (self.browser).move_to_space(tab, space, &|tab| self.url(tab), cx);
         }
         self.join_again(tabs, look, cx);
     }
@@ -1428,7 +1580,7 @@ impl Shell {
     /// a Today tab of its Space.
     fn pin_beside(&mut self, tab: u64, with: u64, cx: &mut Context<Self>) -> Option<Edit> {
         let (at, from) = (self.spot_of(tab)?, self.spot_of(with)?);
-        let (At::Pinned { folder, index }, At::Today(_)) = (at.at, from.at) else {
+        let (At::Pinned { folder, index }, At::Today { .. }) = (at.at, from.at) else {
             return None;
         };
         if at.space != from.space {
@@ -1479,6 +1631,7 @@ impl Shell {
                 Value::Color { color: None, .. } => What::REMOVE_THEME,
                 _ => What::CHANGE_THEME,
             },
+            Prop::SpaceTransparency(_) => What::CHANGE_THEME,
         };
         self.keep(what, before.map(|before| Edit::Set(prop, before)), cx);
     }
@@ -1491,6 +1644,59 @@ impl Shell {
             id: Some(id),
         });
         self.keep(What::DELETE_ARCHIVED, edit, cx);
+    }
+
+    /// Back to Pinned URL, or Reset for each of the Space's pinned tabs: each goes back to its
+    /// pinned URL at once, and one ⌘Z takes them to the pages they were on (#4409).
+    pub(super) fn back_to_pinned_url(&mut self, tabs: Vec<u64>, cx: &mut Context<Self>) {
+        let mut back: Vec<Edit> = (tabs.into_iter())
+            .filter_map(|tab| self.take_back_to_pinned_url(tab, cx))
+            .collect();
+        let edit = match back.len() {
+            0 | 1 => back.pop(),
+            _ => Some(Edit::Many(back)),
+        };
+        self.keep(What::BACK_TO_PINNED_URL, edit, cx);
+    }
+
+    /// Takes `tab` back to its pinned URL, and gives the step that takes it to the page it was
+    /// on, which follow can reach only on the web.
+    fn take_back_to_pinned_url(&mut self, tab: u64, cx: &mut Context<Self>) -> Option<Edit> {
+        let url = self.page(tab).url.to_string();
+        self.browser.back_to_pinned_url(tab, cx);
+        let web = url.starts_with("https://") || url.starts_with("http://");
+        web.then_some(Edit::Follow { tab, url })
+    }
+
+    /// Deletes what `profile` visited from `begin`, in microseconds since 1970, on, as Clear
+    /// History does, which one ⌘Z puts back while the window is open, as the note after says.
+    pub(super) fn clear_history(&mut self, profile: u64, begin: i64, cx: &mut Context<Self>) {
+        let removal = self.browser.clear_history(profile, begin, i64::MAX, cx);
+        if removal == 0 {
+            return;
+        }
+        log!("browser: history cleared");
+        self.keep(
+            What::CLEAR_HISTORY,
+            Some(Edit::PutBackSuggestion(removal)),
+            cx,
+        );
+        let undo = super::keystroke_label("cmd-z");
+        (self.browser).toast(
+            "History cleared ·",
+            Some((&undo, "to undo")),
+            OFFER_TIME,
+            cx,
+        );
+        self.undo_offered = true;
+    }
+
+    /// Whether the core put back or took out again what a removal from history took, in which
+    /// case History lists what's there now, as the core says nothing of a put back.
+    fn history_put_back(&mut self, changed: bool, cx: &mut Context<Self>) {
+        if let Some(profile) = self.learning_profile().filter(|_| changed) {
+            self.history_forgotten(profile, cx);
+        }
     }
 
     /// Empties the archive: its tabs, and the tasks it lists, which leave it as Delete from Archive
@@ -1562,7 +1768,7 @@ impl Shell {
         if now.space != spot.space && !favorite(now.at) && !favorite(spot.at) {
             match self.is_folder_anywhere(tab) {
                 true => self.browser.move_folder_to_space(tab, spot.space, cx),
-                false => self.browser.move_to_space(tab, spot.space, cx),
+                false => (self.browser).move_to_space(tab, spot.space, &|tab| self.url(tab), cx),
             }
         }
         match spot.at {
@@ -1571,7 +1777,10 @@ impl Shell {
                 true => self.browser.move_folder(tab, folder, index, cx),
                 false => self.browser.move_tab(tab, true, folder, index, cx),
             },
-            At::Today(index) => self.browser.move_tab(tab, false, 0, index, cx),
+            At::Today { folder, index } => match self.is_folder_anywhere(tab) {
+                true => self.browser.move_folder_to_today(tab, index, cx),
+                false => self.browser.move_tab(tab, false, folder, index, cx),
+            },
         }
     }
 
@@ -1579,6 +1788,24 @@ impl Shell {
     fn folder_snapshot(&self, folder: u64) -> Option<Edit> {
         let space = self.spaces.iter().find(|space| space.is_folder(folder))?;
         let (name, open) = space.folders.folders.get(&folder)?.clone();
+        // Its tabs stay where they are, loose in Today, once it's deleted.
+        if space.today_folder(folder) {
+            let later = |tab: &u64| space.later(*tab);
+            let children = (space.today.iter().copied())
+                .filter(|&tab| space.folder_of(tab) == folder && !later(&tab))
+                .collect();
+            return Some(Edit::Restore(Folder {
+                id: folder,
+                space: space.id,
+                name,
+                open,
+                container: 0,
+                index: 0,
+                children,
+                live: None,
+                today: true,
+            }));
+        }
         let Spot {
             at: At::Pinned {
                 folder: container,
@@ -1599,6 +1826,7 @@ impl Shell {
             index,
             children,
             live: space.folders.live.get(&folder).copied(),
+            today: false,
         }))
     }
 
@@ -1611,6 +1839,9 @@ impl Shell {
         plain: bool,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
+        if folder.today {
+            return self.restore_today_folder(folder, cx);
+        }
         let live = (folder.live)
             .map(|source| (self.browser).create_live_folder(folder.space, source, &folder.name, cx))
             .filter(|&made| made != 0);
@@ -1639,6 +1870,34 @@ impl Shell {
                 false => self.browser.move_tab(child, true, made, index, cx),
             }
             index += panes;
+        }
+        if !folder.open {
+            self.browser.set_folder_open(made, false, cx);
+        }
+        Some(made)
+    }
+
+    /// Makes today's `folder` again around the tabs it held, with the name it had, which only this
+    /// step kept. The core makes a today's folder of tabs in no split view, so a split it held
+    /// goes back in after, at its place. None, the tabs staying loose, if fewer than two of them
+    /// are single tabs still in Today.
+    fn restore_today_folder(&mut self, folder: &Folder, cx: &mut Context<Self>) -> Option<u64> {
+        let single = |shell: &Self, tab: u64| shell.panes_in(folder.space, tab) == 1;
+        let singles: Vec<u64> = (folder.children.iter().copied())
+            .filter(|&tab| single(self, tab))
+            .collect();
+        let made = self
+            .browser
+            .create_today_folder(folder.space, &folder.name, &singles, cx);
+        if made == 0 {
+            return None;
+        }
+        let mut index = 0;
+        for &tab in &folder.children {
+            if !single(self, tab) {
+                self.browser.move_tab(tab, false, made, index, cx);
+            }
+            index += self.panes_in(folder.space, tab);
         }
         if !folder.open {
             self.browser.set_folder_open(made, false, cx);
@@ -1756,6 +2015,9 @@ impl Shell {
                     theme,
                 }
             }
+            Prop::SpaceTransparency(id) => Value::Text(
+                (space(id)?.transparency).map_or_else(String::new, |value| format!("{value:.3}")),
+            ),
         })
     }
 
@@ -1786,8 +2048,26 @@ impl Shell {
                 {
                     self.theme_preview = None;
                 }
-                browser.set_space_theme(space, theme, cx);
+                // Its Transparency stays beside whatever theme it's given (space_transparency).
+                let kept = self.spaces.iter().find(|each| each.id == space);
+                let kept = kept.and_then(|space| space.transparency);
+                let text = crate::space_transparency::with(theme, kept);
+                browser.set_space_theme(space, &text, cx);
                 browser.set_space_color(space, *color, cx);
+                cx.notify();
+            }
+            (Prop::SpaceTransparency(space), Value::Text(value)) => {
+                let value = value.parse::<f32>().ok();
+                // The glass being made gives way to the one ⌘Z gives back.
+                if self
+                    .glass_preview
+                    .is_some_and(|(previewed, made)| previewed == space && Some(made) != value)
+                {
+                    self.glass_preview = None;
+                }
+                if let Some(kept) = self.spaces.iter().find(|each| each.id == space) {
+                    browser.set_space_theme(space, &kept.theme_text(value), cx);
+                }
                 cx.notify();
             }
             _ => {}
@@ -1800,11 +2080,26 @@ impl Space {
     /// `Browser::move_tab` counts: without its split view, whose tabs move with it.
     fn spot_of(&self, tab: u64) -> Option<Spot> {
         let first = self.panes(tab)[0];
-        if let Some(index) = self.today.iter().position(|&each| each == first) {
-            return Some(Spot {
+        let today = |folder, index| {
+            Some(Spot {
                 space: self.id,
-                at: At::Today(index),
-            });
+                at: At::Today { folder, index },
+            })
+        };
+        if self.today_folder(first) {
+            let start = (self.today.iter()).position(|&each| self.folder_of(each) == first)?;
+            return today(0, self.today_rows_in(&self.today[..start]));
+        }
+        if let Some(index) = self.today.iter().position(|&each| each == first) {
+            let folder = self.folder_of(first);
+            let above = self.today[..index].iter();
+            let index = match folder {
+                0 => index,
+                _ => above
+                    .filter(|&&each| self.folder_of(each) == folder)
+                    .count(),
+            };
+            return today(folder, index);
         }
         if !self.pinned.contains(&first) {
             return None;

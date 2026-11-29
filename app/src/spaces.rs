@@ -44,6 +44,12 @@ pub(crate) unsafe extern "C" fn spaces_changed(_: *mut c_void) {
     little_sites_host::profiles_changed(&named);
     bar_picks_host::profiles_changed(&named);
     boosts_host::profiles_changed(&named);
+    // A profile deleted takes the finished tasks kept for it along (#4105).
+    let folders: Vec<String> = (named.iter())
+        .map(|(profile, _)| agents_core::profile_folder(*profile))
+        .filter(|folder| !folder.is_empty())
+        .collect();
+    agents_core::update(move |agents, cx| agents.profiles_are(folders, cx));
     update_shells(|shell, cx| {
         shell.set_profiles(profiles.clone(), cx);
         shell.set_spaces(spaces.clone(), cx);
@@ -194,6 +200,22 @@ pub(crate) unsafe extern "C" fn space_changed(_: *mut c_void, space: bc::bc_id) 
             folder => _ = folders.parents.insert(row, folder),
         }
     }
+    // Today's folders (#4252), which aren't rows of the core's Today list but hold runs of it.
+    for &tab in &today {
+        let folder = unsafe { bc::bc_folder_of(tab) };
+        if folder == 0 {
+            continue;
+        }
+        folders.parents.insert(tab, folder);
+        let mut open = false;
+        if !folders.folders.contains_key(&folder) && unsafe { bc::bc_folder(folder, &mut open) } {
+            (folders.folders).insert(folder, (name(bc::bc_folder_name, folder), open));
+            let icon = name(bc::bc_folder_icon, folder);
+            if !icon.is_empty() {
+                folders.icons.insert(folder, icon);
+            }
+        }
+    }
     let Some(cx) = CX.with_borrow(Clone::clone) else {
         return;
     };
@@ -204,6 +226,7 @@ pub(crate) unsafe extern "C" fn space_changed(_: *mut c_void, space: bc::bc_id) 
         });
         // A tab the user held from an agent that left its Space ends its hold.
         browser::agents::space_changed(space, cx);
+        broom_host::space_changed(space, cx);
     });
 }
 
@@ -289,6 +312,7 @@ pub(crate) unsafe extern "C" fn window_space_shown(
         });
     }
     update_window(window, |shell, cx| shell.set_space(space, cx));
+    update_app(|cx| broom_host::window_space_shown(window, space, cx));
 }
 
 pub(crate) unsafe extern "C" fn archive_changed(
@@ -314,6 +338,7 @@ pub(crate) unsafe extern "C" fn archive_changed(
             title: text(tab.title),
             archived: tab.archived,
             little: tab.little,
+            space: tab.space,
         })
         .collect();
     // check.sh waits for this line.

@@ -15,18 +15,25 @@
 #include "base/base_switches.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
 #include "base/scoped_multi_source_observation.h"
 #include "base/scoped_observation.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "base/types/expected.h"
+#include "base/values.h"
 #include "browser_core/ad_block.h"
 #include "browser_core/agent_autofill.h"
+#include "browser_core/agent_devices.h"
 #include "browser_core/agent_file_field.h"
 #include "browser_core/agent_job_voter.h"
 #include "browser_core/agent_page.h"
+#include "browser_core/agent_permissions.h"
+#include "browser_core/agent_space_page.h"
 #include "browser_core/arrange.h"
 #include "browser_core/auto_archive.h"
 #include "browser_core/battery_saver.h"
@@ -41,6 +48,7 @@
 #include "browser_core/developer_mode.h"
 #include "browser_core/drm_request.h"
 #include "browser_core/focus_leaving.h"
+#include "browser_core/held_page.h"
 #include "browser_core/hooks.h"
 #include "browser_core/host.h"
 #include "browser_core/install_question.h"
@@ -57,12 +65,14 @@
 #include "browser_core/platform/native_hosts.h"
 #include "browser_core/profiles.h"
 #include "browser_core/search.h"
+#include "browser_core/secure_connections.h"
 #include "browser_core/session.h"
 #include "browser_core/share.h"
 #include "browser_core/sign_in_dialog.h"
 #include "browser_core/sync.h"
 #include "browser_core/system_engine.h"
 #include "browser_core/tab.h"
+#include "browser_core/utility_client.h"
 #include "browser_core/webrtc.h"
 #include "browser_core/widevine.h"
 #include "browser_core/window.h"
@@ -92,16 +102,24 @@
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "components/performance_manager/public/features.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/client_certificate_delegate.h"
+#include "content/public/browser/digital_identity_interstitial_type.h"
+#include "content/public/browser/digital_identity_provider.h"
 #include "content/public/browser/overlay_window.h"
 #include "content/public/browser/video_picture_in_picture_window_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_view_delegate.h"
+#include "content/public/browser/webid/identity_request_dialog_controller.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
+#include "net/ssl/client_cert_identity.h"
+#include "net/ssl/ssl_cert_request_info.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
+#include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 #if BUILDFLAG(IS_LINUX)
 #include "base/files/file_util.h"
@@ -111,7 +129,6 @@
 #include "browser_core/platform/app_library.h"
 #endif
 #if BUILDFLAG(IS_WIN)
-#include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "base/win/win_util.h"
 #include "chrome/common/pref_names.h"
@@ -132,6 +149,18 @@ namespace browser_core {
 namespace {
 
 bc_host g_host;
+
+// The product's name as the user reads it (bc_host's product), kept here alone: the app's
+// pointer needn't last, and g_host has none, so nothing but Chrome's warning before http is
+// handed it.
+std::string& ProductName() {
+  static base::NoDestructor<std::string> name;
+  return *name;
+}
+
+std::u16string ShownProductName() {
+  return base::UTF8ToUTF16(ProductName());
+}
 
 // Whether the app opens |url| from another app. Only pages and files: Chrome strips its own
 // direct-launch scheme first, and any other scheme an app sends is no page to show.
@@ -367,6 +396,11 @@ class ExtraParts : public ChromeBrowserMainExtraParts,
             ShutdownName(browser_shutdown::GetShutdownType()));
     // Before the app's own hold goes, so the quit waits for the system's engine's stores.
     system_engine::WriteStoresAtQuit();
+    // And for a sign-in window's pages to leave history and the cache (bc_tab_keep_nothing), while
+    // their profile is still there: its tab closes only after this.
+    for (Tab* tab : Tab::All()) {
+      tab->ForgetKept();
+    }
     keep_alive_.reset();
     // The session keeps each regular window's frame and state while Chrome still has its native
     // window: it closes them all as this returns (OnAppExiting's CloseAllWidgets), and a quit no
@@ -412,6 +446,68 @@ class ExtraParts : public ChromeBrowserMainExtraParts,
   base::ScopedMultiSourceObservation<Profile, ProfileObserver> profile_observations_{this};
 };
 
+// Chrome's provider of a digital ID, but a page in an agent's Space the user doesn't hold hears
+// that the user declined before Chrome's provider starts, so nothing is shown and no phone is
+// looked for (agent_permission_rule.h). Posted, as Chrome's provider answers later too: the request
+// that owns this lets go of it as it hears the answer.
+class AgentDigitalIdentityProvider : public content::DigitalIdentityProvider {
+ public:
+  explicit AgentDigitalIdentityProvider(std::unique_ptr<content::DigitalIdentityProvider> chrome)
+      : chrome_(std::move(chrome)) {}
+
+  bool IsLastCommittedOriginLowRisk(content::RenderFrameHost& frame) const override {
+    return chrome_->IsLastCommittedOriginLowRisk(frame);
+  }
+
+  DigitalIdentityInterstitialAbortCallback ShowDigitalIdentityInterstitial(
+      content::WebContents& contents,
+      const url::Origin& origin,
+      content::DigitalIdentityInterstitialType type,
+      DigitalIdentityInterstitialCallback callback) override {
+    if (NoDigitalIdentity(&contents)) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(std::move(callback), RequestStatusForMetrics::kErrorUserDeclined));
+      return base::OnceClosure();
+    }
+    return chrome_->ShowDigitalIdentityInterstitial(contents, origin, type, std::move(callback));
+  }
+
+  void Get(content::WebContents* contents,
+           const url::Origin& origin,
+           base::ValueView request,
+           DigitalIdentityCallback callback) override {
+    if (!Declined(contents, callback)) {
+      chrome_->Get(contents, origin, request, std::move(callback));
+    }
+  }
+
+  void Create(content::WebContents* contents,
+              const url::Origin& origin,
+              base::ValueView request,
+              DigitalIdentityCallback callback) override {
+    if (!Declined(contents, callback)) {
+      chrome_->Create(contents, origin, request, std::move(callback));
+    }
+  }
+
+ private:
+  // Whether the request of the page in |contents| is declined, which |callback| then hears.
+  static bool Declined(content::WebContents* contents, DigitalIdentityCallback& callback) {
+    if (!NoDigitalIdentity(contents)) {
+      return false;
+    }
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(std::move(callback),
+                       base::expected<DigitalCredential, RequestStatusForMetrics>(
+                           base::unexpected(RequestStatusForMetrics::kErrorUserDeclined))));
+    return true;
+  }
+
+  const std::unique_ptr<content::DigitalIdentityProvider> chrome_;
+};
+
 class ContentBrowserClient : public ChromeContentBrowserClient {
  public:
   std::unique_ptr<content::BrowserMainParts> CreateBrowserMainParts(
@@ -441,6 +537,114 @@ class ContentBrowserClient : public ChromeContentBrowserClient {
         network_context_params->persist_session_cookies) {
       network_context_params->restore_old_session_cookies = true;
     }
+  }
+
+  // Chrome's, and neither for a page in an agent's Space: the clipboard is read by a paste there
+  // only while the user holds the tab, and the picker for their files is never shown
+  // (agent_space_rule.h). Each is asked as the page reads or opens one, so a refusal has its
+  // entry in the activity log.
+  bool IsClipboardPasteAllowed(content::RenderFrameHost* frame) override {
+    if (RefusesInAgentSpace(agent_space_rule::Ask::kPaste, frame)) {
+      NoteRefused(agent_permission_rule::Kind::kClipboardRead, frame);
+      return false;
+    }
+    return ChromeContentBrowserClient::IsClipboardPasteAllowed(frame);
+  }
+  bool IsFileSystemAccessApiFilePickerAllowed(content::WebContents* contents) override {
+    if (RefusesInAgentSpace(agent_space_rule::Ask::kFilePicker, contents)) {
+      NoteRefused(agent_permission_rule::Kind::kFilePicker, contents);
+      return false;
+    }
+    return ChromeContentBrowserClient::IsFileSystemAccessApiFilePickerAllowed(contents);
+  }
+
+  // Chrome's, but a load for a page in an agent's Space that the user doesn't hold is shown no
+  // chooser for a certificate of the user's: it ends as the engine cancels one, with nothing
+  // remembered for the site, and has its entry in the activity log.
+  base::OnceClosure SelectClientCertificate(
+      content::BrowserContext* context,
+      int process_id,
+      content::WebContents* contents,
+      net::SSLCertRequestInfo* request,
+      net::ClientCertIdentityList certificates,
+      std::unique_ptr<content::ClientCertificateDelegate> delegate) override {
+    if (NoClientCertificate(contents, !certificates.empty())) {
+      // Letting go of |delegate| unanswered cancels the request.
+      return base::OnceClosure();
+    }
+    return ChromeContentBrowserClient::SelectClientCertificate(
+        context, process_id, contents, request, std::move(certificates), std::move(delegate));
+  }
+
+  // Chrome's, but a page in an agent's Space the user doesn't hold gets the engine's own
+  // controller, which shows nothing and ends each of its asks as dismissed: no sheet offers it the
+  // user's accounts with another site. One is made for each request to sign in, so the hold is
+  // read at each.
+  std::unique_ptr<content::IdentityRequestDialogController> CreateIdentityRequestDialogController(
+      content::WebContents* contents) override {
+    if (NoFederatedSignIn(contents)) {
+      return std::make_unique<content::IdentityRequestDialogController>();
+    }
+    return ChromeContentBrowserClient::CreateIdentityRequestDialogController(contents);
+  }
+
+  // Chrome's, wrapped so a page in an agent's Space the user doesn't hold is shown nothing for a
+  // digital ID. One is made for each request, and the hold is read at each of its asks.
+  std::unique_ptr<content::DigitalIdentityProvider> CreateDigitalIdentityProvider() override {
+    std::unique_ptr<content::DigitalIdentityProvider> chrome =
+        ChromeContentBrowserClient::CreateDigitalIdentityProvider();
+    return chrome ? std::make_unique<AgentDigitalIdentityProvider>(std::move(chrome)) : nullptr;
+  }
+
+  // Chrome's, but a page in an agent's Space opens no Picture in Picture window for a document,
+  // asked by its script or by Chrome for it as its tab is hidden (agent_space_rule.h).
+  bool CanCreateWindow(content::RenderFrameHost* opener,
+                       const GURL& opener_url,
+                       const GURL& opener_top_level_frame_url,
+                       const url::Origin& source_origin,
+                       content::mojom::WindowContainerType container_type,
+                       const GURL& target_url,
+                       const content::Referrer& referrer,
+                       const std::string& frame_name,
+                       WindowOpenDisposition disposition,
+                       const blink::mojom::WindowFeatures& features,
+                       bool user_gesture,
+                       bool opener_suppressed,
+                       bool* no_javascript_access) override {
+    if (disposition == WindowOpenDisposition::NEW_PICTURE_IN_PICTURE &&
+        RefusesInAgentSpace(agent_space_rule::Ask::kPictureInPicture, opener)) {
+      return false;
+    }
+    return ChromeContentBrowserClient::CanCreateWindow(
+        opener, opener_url, opener_top_level_frame_url, source_origin, container_type, target_url,
+        referrer, frame_name, disposition, features, user_gesture, opener_suppressed,
+        no_javascript_access);
+  }
+
+  // Chrome's, which give a page in an agent's Space none of its site's devices (agent_devices.h).
+  content::UsbDelegate* GetUsbDelegate() override {
+    if (!usb_delegate_) {
+      usb_delegate_ = MakeUsbDelegate();
+    }
+    return usb_delegate_.get();
+  }
+  content::HidDelegate* GetHidDelegate() override {
+    if (!hid_delegate_) {
+      hid_delegate_ = MakeHidDelegate();
+    }
+    return hid_delegate_.get();
+  }
+  content::SerialDelegate* GetSerialDelegate() override {
+    if (!serial_delegate_) {
+      serial_delegate_ = MakeSerialDelegate();
+    }
+    return serial_delegate_.get();
+  }
+  content::BluetoothDelegate* GetBluetoothDelegate() override {
+    if (!bluetooth_delegate_) {
+      bluetooth_delegate_ = MakeBluetoothDelegate();
+    }
+    return bluetooth_delegate_.get();
   }
 
   // Chrome's, answering as Tab leaves a tab's page at either end (focus_leaving.h).
@@ -538,6 +742,12 @@ class ContentBrowserClient : public ChromeContentBrowserClient {
         is_primary_main_frame, is_in_fenced_frame_tree, sandbox_flags, page_transition,
         has_user_gesture, initiating_origin, initiator_document, isolation_info, out_factory);
   }
+
+ private:
+  std::unique_ptr<content::UsbDelegate> usb_delegate_;
+  std::unique_ptr<content::HidDelegate> hid_delegate_;
+  std::unique_ptr<content::SerialDelegate> serial_delegate_;
+  std::unique_ptr<content::BluetoothDelegate> bluetooth_delegate_;
 };
 
 // Chrome's, but for the page's URL and top origin, which Chrome records for its crash reports.
@@ -584,10 +794,15 @@ bool FromEarlierLaunch(bc_id id) {
 // crashed every launch so); that waits for ExtraParts.
 void Install(const bc_host& host) {
   g_host = host;
+  ProductName() = host.product ? host.product : "";
+  g_host.product = nullptr;
+  g_browser_core_product_name = &ShownProductName;
   g_browser_core_supplies_windows = true;
   g_browser_core_adjust_navigate = &Window::AdjustNavigate;
   // A tab's Cast dialog is the app's card, in place of the Views dialog.
   g_browser_core_cast_dialog = &CastDialog::For;
+  // An agent's tab never has Chrome's warning before http, whose Continue to site is the user's.
+  g_browser_core_no_http_warning = &TakesHttpWarning;
   g_browser_core_can_dock_devtools = &Window::CanDockDevTools;
   g_browser_core_update_devtools = &Window::UpdateDevTools;
   g_browser_core_show_devtools = &Window::ShowDevTools;
@@ -598,6 +813,7 @@ void Install(const bc_host& host) {
   g_browser_core_permission_prompt = &PermissionQuestion::Create;
   g_browser_core_device_chooser = &DeviceChooser::Show;
   g_browser_core_page_file_dialog = &AgentFileField::PageMayOpen;
+  g_browser_core_page_files_chosen = &AgentFileField::PageChose;
   g_browser_core_bluetooth_pair = &BluetoothPair::Show;
   g_browser_core_extension_install_dialog = &InstallQuestion::Ask;
   g_browser_core_populate_frame_binders = &PopulateFrameBinders;
@@ -619,8 +835,24 @@ void Install(const bc_host& host) {
   SetUpMiniPlayer();
   g_browser_core_register_local_state = &RegisterLocalState;
   g_browser_core_component_allowed = &widevine::MayUpdate;
-  g_browser_core_no_passwords = &IsAgentTab;
+  g_browser_core_no_passwords = [](content::WebContents* contents) {
+    return IsAgentTab(contents) || sync::InSignInWindow(contents);
+  };
   g_browser_core_no_autofill = &IsAgentTab;
+  g_browser_core_password_forms_rendered = &held_page::FormsRendered;
+  g_browser_core_no_permission = &NoPermission;
+  g_browser_core_permission_refused = &PermissionRefused;
+  g_browser_core_takes_permission_request = &TakesPermissionRequest;
+  g_browser_core_no_media_access = &NoMediaAccess;
+  g_browser_core_no_clipboard_write = &NoClipboardWrite;
+  g_browser_core_no_file_handle = &NoFileHandle;
+  g_browser_core_no_print = &NoPrint;
+  g_browser_core_takes_download_question = &TakesDownloadQuestion;
+  g_browser_core_no_page_popup = &NoPagePopup;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  g_browser_core_no_share = &NoShare;
+#endif
+  g_browser_core_no_app_install = &NoAppInstall;
   g_browser_core_refuse_passkey = &RefuseAgentPasskey;
 #if BUILDFLAG(IS_MAC)
   g_browser_core_touch_id_keychain_group = &platform::PasskeyKeychainGroup;
@@ -826,6 +1058,12 @@ content::ContentBrowserClient* MainDelegate::CreateContentBrowserClient() {
   chrome_content_browser_client_ = std::make_unique<ContentBrowserClient>();
   chrome_content_browser_client_->SetSamplingProfiler(std::move(sampling_profiler_));
   return chrome_content_browser_client_.get();
+}
+
+content::ContentUtilityClient* MainDelegate::CreateContentUtilityClient() {
+  // As ChromeMainDelegate's, with ours in place of Chrome's, which ours runs first.
+  utility_client_ = std::make_unique<UtilityClient>();
+  return utility_client_.get();
 }
 
 }  // namespace browser_core

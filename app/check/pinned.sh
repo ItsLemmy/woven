@@ -17,7 +17,8 @@
 # a folder drags as a row, a click closes and opens it, and closed, it previews its tab, which the
 # keyboard shows. Launched again, the app brings it back closed and a double-click renames it. In
 # its menu, Copy All Links is Copy All Links as Markdown with ⌥ held and Change Icon… gives it an
-# emoji. Settings' Export… writes it and its tab as Markdown links, and Delete Folder in its menu
+# emoji, in a skin tone once the picker's hand sets one, and the picker's trash takes it away.
+# Settings' Export… writes it and its tab as Markdown links, and Delete Folder in its menu
 # leaves its tab where it was. Links and files dragged onto the list from the page or another app open as
 # tabs where the pointer lets go, and dragged text that isn't a link opens a search for it there,
 # but a link that isn't a web link doesn't open. A split made with a pinned tab is pinned, by ⌥-click
@@ -33,7 +34,7 @@
 # move past the collapsed rows and return shows, and a key in the page or escape ends it; ⇧F10
 # opens the ringed row's menu and ⌘W closes the ringed row, not the tab shown. A folder
 # from the desktop dropped on the list becomes a folder of its files' tabs, none shown, a file's
-# row dragged onto the page hands the file to the system's drag, and the +'s Add File or Folder…
+# row dragged onto the page hands the file to the system's drag, and the Space button's Add File or Folder…
 # opens a file at the top of Today.
 
 # Pinned tabs, from the served page, whose favicon fades once its tab is unloaded.
@@ -72,13 +73,13 @@ switch "1 cmd" "$c"
 switch "3 cmd" "$b"
 
 # Dragging a row moves its tab, in the pinned tabs and between them and Today, and its press shows
-# it, as Arc's does. Today's top row is under the pinned rows, the divider and "+ New Tab".
-today_top="100 $((90 + 44 + 41 * 2 + 15 + 41 + 20))"
+# it, as Arc's does. Today's top row is under the pinned rows, the gap over Today and "+ New Tab".
+today_top="100 $((86 + 42 + 34 * 2 + 6 + 34 + 17))"
 clicks=$(detents)
 # Let go over the first row's bottom quarter, still nearer the gap before it, not its middle, where
 # a rest of SPLIT_REST before a late release, as Windows' real pointer can make, would join that
 # tab in a split view. Over its top quarter the tile the favorites would make room for is nearer.
-send drag $(pinned_row 1) 100 169
+send drag $(pinned_row 1) 100 157
 expect "^browser: dragged $a to pinned 0\$" "a drag of the second pinned tab up didn't move it"
 # It passed one row, so the trackpad clicked once, and letting go added none.
 passed=$(($(detents) - clicks))
@@ -91,18 +92,18 @@ clicks=$(detents)
 send press $today_top
 expect '^browser: pressed [0-9]*$' "the press on Today's row didn't reach the UI"
 none_since '^browser: detent$' || fail "pressing a row clicked the trackpad"
-send dragto 100 270
-send dragto 100 230
-# Between the pinned rows, as a rest on a row's middle would join that tab in a split view, and the
-# capture takes longer than that rest.
-send dragto 100 175
+send dragto 100 235
+send dragto 100 200
+# Just under where the pinned rows meet, off either's middle half, as a rest on a row's middle
+# would join that tab in a split view, and the capture takes longer than that rest.
+send dragto 100 165
 ../tools/window-screenshot.sh "$pid" "$out/drag.png" || fail "no window to capture"
 none_since '^browser: dragged' || fail "a row dropped before the pointer let go"
 [ "$(detents)" -gt "$clicks" ] || fail "a row dragged up past the pinned rows didn't click"
 # Holding the row at its place doesn't click again, nor does letting go.
 held=$((step + 1))
-send dragto 100 176
-send release 100 175
+send dragto 100 166
+send release 100 165
 expect "^browser: dragged $b to pinned 1\$" "a drag of the Today tab up didn't pin it"
 none_since '^browser: detent$' "$held" || fail "a row held at its place, or let go, clicked the trackpad"
 expect_lists "$a $b $c" " *" "after dragging the Today tab into the pinned tabs"
@@ -111,7 +112,7 @@ expect '^browser: rows settled$' "the pinned rows didn't settle after the drop"
 send drag $(pinned_row 1) 100 300
 expect "^browser: dragged $b to today 0\$" "a drag of a pinned tab down didn't unpin it"
 expect_lists "$a $c" "$b" "after dragging a pinned tab into Today"
-send drag $(pinned_row 0) 100 200
+send drag $(pinned_row 0) 100 180
 expect_lists "$c $a" "$b" "after dragging the first pinned tab down"
 expect "^browser: selected $a\( in .*\)\{0,1\}\$" "pressing the row dragged didn't show its tab"
 # The press now shows its row's tab, so it waits for the rows to stop under the pointer.
@@ -531,21 +532,21 @@ expect "^browser: renamed folder $f work\$" "the new folder didn't take the name
 # Dragged right of where it was, under the folder, a pinned tab goes in, and dragged left of it,
 # out. A folder drags as a row does.
 send press $(pinned_row 0)
-send dragto 110 180
+send dragto 110 170
 expect '^browser: detent$' "a row dragged under the folder and in didn't click the trackpad"
 held=$((step + 1))
-send dragto 120 200
-send release 120 200
+send dragto 120 185
+send release 120 185
 expect "^browser: dragged $c to folder $f 0\$" "a pinned tab dragged right under the folder didn't go in"
 none_since '^browser: detent$' "$held" || fail "a row held in the folder clicked again"
 expect "^browser: outline $f+\\[$c\\]\$" "the tab dragged in isn't in the folder: $(outline)"
 settled
 send press $(pinned_row 1)
-send dragto 90 197
+send dragto 90 181
 expect '^browser: detent$' "a row dragged left out of the folder didn't click the trackpad"
 held=$((step + 1))
-send dragto 76 199
-send release 76 199
+send dragto 76 183
+send release 76 183
 expect "^browser: dragged $c to pinned 1\$" "a tab dragged left out of the folder didn't come out"
 none_since '^browser: detent$' "$held" || fail "a row held out of the folder clicked again"
 expect "^browser: outline $f+\\[\\] $c\$" "the tab dragged out is still in the folder: $(outline)"
@@ -560,11 +561,11 @@ send click $(pinned_row 1)
 expect "^browser: outline $c $f+\\[\\]\$" "a click on the folder dragged didn't open it: $(outline)"
 # It's empty, so no row moves to wait for.
 send press $(pinned_row 0)
-send dragto 110 180
+send dragto 110 170
 expect '^browser: detent$' "a row dragged under the folder and in didn't click the trackpad"
 held=$((step + 1))
-send dragto 120 200
-send release 120 200
+send dragto 120 185
+send release 120 185
 expect "^browser: outline $f+\\[$c\\]\$" "the tab dragged under the folder didn't go in: $(outline)"
 none_since '^browser: detent$' "$held" || fail "a row held in the folder clicked again"
 settled
@@ -815,25 +816,75 @@ send key return
 expect "^browser: iconed folder $f 🌟\$" "the picker's pick didn't become the folder's icon"
 expect '^browser: icon picker hidden$' "picking an emoji didn't close the icon picker"
 ../tools/window-screenshot.sh "$pid" "$out/folder-icon.png" || fail "no window to capture"
-# Export… in Settings › Import & Export, under its Export heading, writes the Space's pinned
+# For a folder with an emoji, Change Icon… opens the picker on its emoji again. The hand at the
+# search's right end puts out the six tones along the search, and the fifth, medium-dark, shows each
+# emoji that has tones in it: "thumbs" then finds 👍🏾 first, which ↩ makes the folder's icon. The
+# default tone, the first, puts them back. Each is clicked where the picker logged it drawn.
+# Clicks the icon picker's control $1 where the picker drew it, which it logs as it's shown and as
+# its tones come out or go in ("browser: icon picker $1 at x y").
+picker_click() {
+  expect "^browser: icon picker $1 at " "the icon picker didn't draw its $1"
+  send clickkey $(sed -n "s/^browser: icon picker $1 at //p" "$log" | tail -1)
+}
+post rightclick $(pinned_row 0)
+expect "^browser: menu shown $(cased 'Rename Folder, Change Icon…, Remove Icon, Duplicate'), " \
+  "the folder with an icon didn't offer Remove Icon in its menu"
+send choose "$(cased 'Change Icon…')"
+expect "^browser: icon picker for folder $f on emoji\$" "Change Icon… didn't open the picker on its emoji for a folder with an emoji"
+expect '^browser: icon picker shown$' "Change Icon… didn't show the icon picker under the folder"
+expect '^browser: icon picker drawn$' "the icon picker didn't draw itself on screen"
+../tools/window-screenshot.sh "$pid" "$out/folder-emoji-grid.png" all || fail "no window to capture"
+picker_click tones
+picker_click 'tone 4'
+send insert thumbs
+../tools/window-screenshot.sh "$pid" "$out/emoji-tone.png" all || fail "no window to capture"
+send key return
+expect "^browser: iconed folder $f 👍🏾\$" \
+  "the medium-dark tone didn't make thumbs' first match 👍🏾: $(grep '^browser: iconed folder' "$log" | tail -1)"
+expect '^browser: icon picker hidden$' "the emoji picked in its tone didn't close the icon picker"
+# The trash after Emoji takes the icon away.
+post rightclick $(pinned_row 0)
+expect "^browser: menu shown $(cased 'Rename Folder, Change Icon…, Remove Icon, ')" \
+  "the folder with an icon didn't offer Remove Icon in its menu"
+send choose "$(cased 'Change Icon…')"
+expect "^browser: icon picker for folder $f on emoji\$" "Change Icon… didn't open the picker on its emoji again"
+expect '^browser: icon picker drawn$' "the icon picker didn't draw itself on screen"
+picker_click tones
+picker_click 'tone 0'
+picker_click trash
+expect "^browser: iconed folder $f none\$" "the icon picker's trash didn't take the folder's icon away"
+expect '^browser: icon picker hidden$' "the icon picker's trash didn't close it"
+# The menu then offers no Remove Icon, and its Change Icon… gives the folder its star back.
+post rightclick $(pinned_row 0)
+expect "^browser: menu shown $(cased 'Rename Folder, Change Icon…, Duplicate'), " \
+  "the folder's menu offered Remove Icon after the trash"
+send choose "$(cased 'Change Icon…')"
+expect "^browser: icon picker for folder $f on emoji\$" "Change Icon… didn't open the icon picker for the folder"
+expect '^browser: icon picker drawn$' "the icon picker didn't draw itself on screen"
+send insert glowing star
+send key return
+expect "^browser: iconed folder $f 🌟\$" "the picker's pick didn't become the folder's icon again"
+expect '^browser: icon picker hidden$' "picking an emoji didn't close the icon picker"
+# Export… in Settings › Sync & Import, under its Export heading, writes the Space's pinned
 # tabs as Markdown links, the folder a list of what it holds.
 send key , cmd
-expect '^browser: settings shown General$' "⌘, didn't show Settings on its General tab"
+settings_on_general "⌘, didn't show Settings"
 # The run's first ⌘, opens the window, which takes no click until it has drawn (#1101).
 expect '^browser: settings drew General$' "Settings didn't draw General"
-send clickkey $(drawn "toolbar Import & Export")
-expect '^browser: settings tab Import & Export$' "a click on Import & Export didn't show its section"
-settings_drew 'Import & Export'
+send clickkey $(drawn "toolbar Sync & Import")
+expect '^browser: settings tab Sync & Import$' "a click on Sync & Import didn't show its section"
+settings_drew 'Sync & Import'
 # Copy All Links' toast is mostly still up, and the click lands all the same (#1134): a toast lets
 # clicks through, but on its plate while it has buttons, which this one hasn't. A slow run says
 # when the toast had gone first, so the click didn't have one to go past.
 shown=$(grep -n '^browser: toast shown Copied Links as Markdown$' "$log" | tail -1 | cut -d: -f1)
-section=$(grep -n '^browser: settings tab Import & Export$' "$log" | tail -1 | cut -d: -f1)
+section=$(grep -n '^browser: settings tab Sync & Import$' "$log" | tail -1 | cut -d: -f1)
 hidden=$(sed -n "${shown:-1},\$p" "$log" | grep -n '^browser: toast hidden$' | head -1 | cut -d: -f1)
 if [ -n "$hidden" ] && [ $((${shown:-1} + hidden - 1)) -lt "$section" ]; then
-  echo "skip: the click on Import & Export with a toast up, as Copy All Links' toast had gone first (#1134)."
+  echo "skip: the click on Sync & Import with a toast up, as Copy All Links' toast had gone first (#1134)."
 fi
-click_in_sight "export spaces"
+in_sight "export spaces" '^browser: settings drew Sync & Import$' || fail "Settings didn't draw Export…"
+send clickkey $at
 expect '^browser: exported [0-9]* links to .*/spaces\.md$' "Export… didn't write the Spaces' links"
 grep -qx -- '- later' "$out/spaces.md" ||
   fail "the export didn't list the folder: $(cat "$out/spaces.md")"
@@ -863,20 +914,20 @@ expect "^browser: outline $c\$" "⇧⌘Z didn't delete the folder again: $(outli
 t=$(today)
 ../tools/window-screenshot.sh "$pid" "$out/drop-before.png" || fail "no window to capture"
 # As Explorer would drag it on Windows, D:/a/..., which Chrome's file URL finds (#997).
-send dragover 100 150 file "$(app_path "$(cd "$out" && pwd)/site/notes.txt")"
+send dragover 100 140 file "$(app_path "$(cd "$out" && pwd)/site/notes.txt")"
 expect '^browser: drag over HostUIView taken$' "the list didn't take a file dragged over it"
 expect '^browser: drop line in pinned 0$' "no line marked the file's place above the pinned tab"
 ../tools/window-screenshot.sh "$pid" "$out/drop-line.png" || fail "no window to capture"
-send dragdrop 100 150
+send dragdrop 100 140
 expect '^browser: drag dropped$' "the list didn't take the file let go over it"
 expect '^browser: dropped 1 in pinned 0$' "the file didn't drop above the pinned tab"
 expect_lists "[0-9][0-9]* $c" "$t" "after dropping a file"
 e=$(pinned | cut -d' ' -f1)
 expect "^browser: selected $e\$" "the dropped file's tab didn't show"
 expect "^browser: loaded $e file:///.*/site/notes.txt\$" "the dropped file didn't load in its tab"
-# A link let go under the Today tab, whose row is centred at 292 under the two pinned tabs', the
-# divider and New Tab's, opens there.
-send dragdrop 100 330 url "${site}notes.txt"
+# A link let go under the Today tab, whose row is centred at 253 under the two pinned tabs', the
+# gap over Today and New Tab's, opens there.
+send dragdrop 100 287 url "${site}notes.txt"
 expect '^browser: dropped 1 in today 1$' "the link didn't drop under the Today tab"
 expect_lists "$e $c" "$t [0-9][0-9]*" "after dropping a link"
 d=$(today | cut -d' ' -f2)
@@ -888,10 +939,10 @@ send dragover 100 300 text "javascript:document.title='dropped'"
 expect '^browser: drag over HostUIView refused$' "the list took a javascript: URL dragged as text"
 left=$((step + 1))
 send dragleave
-# Other text, let go past the middle of the dropped link's row, centred at 333, goes in the gap
+# Other text, let go past the middle of the dropped link's row, centred at 287, goes in the gap
 # under it, the nearest, and is searched for there with the default engine, its spaces run
 # together.
-send dragdrop 100 345 text "dogs  and   cats"
+send dragdrop 100 295 text "dogs  and   cats"
 expect '^browser: dropped 1 in today 2$' "the dropped text wasn't taken under the dropped link"
 [ "$(since "$left" | grep -c '^browser: dropped')" = 1 ] || fail "dragged text that isn't a web link opened"
 expect_lists "$e $c" "$t $d [0-9][0-9]*" "after dropping text"
@@ -1013,7 +1064,7 @@ exited
 # Launched again, the pinned rows come back collapsed, with the chevron, which expands them.
 log="$out/pinned-collapsed.log"
 step=0
-# It names the file the +'s Add File or Folder… adds, as it can't drive the system's open panel.
+# It names the file the Space button's Add File or Folder… adds, as it can't drive the system's open panel.
 notes="$(cd "$out" && pwd)/Notes"
 BROWSER_ADD_PATHS="$notes/A.txt" BROWSER_DRIVE=1 "$browser" < "$out/drive" > "$log" 2>&1 &
 pid=$!
@@ -1043,7 +1094,7 @@ mkdir -p "$notes/sub"
 for file in b.txt A.txt .hidden sub/c.txt; do
   echo "$file" > "$notes/$file"
 done
-send dragdrop 100 150 file "$(app_path "$notes")"
+send dragdrop 100 140 file "$(app_path "$notes")"
 expect '^browser: dropped 1 in pinned 0$' "the folder didn't drop above the pinned tabs"
 expect '^browser: folder [0-9]* from disk 1 2 Notes$' \
   "the dropped folder didn't come in with its folder and two files, the hidden one left out"
@@ -1076,22 +1127,19 @@ case "$(outline)" in
   "$n+["*"] $e $c") ;;
   *) fail "the file's row didn't go back to its place: $(outline)" ;;
 esac
-# The +'s menu ends with Add File or Folder… (Add Files… and Add Folder… off the Mac, whose
+# The Space button's menu ends with Add File or Folder… (Add Files… and Add Folder… off the Mac, whose
 # panels pick one kind), whose file, named at launch, opens at the top of Today and shows. Today is
 # read here, as the drag before may have dropped its file on the page, which opens it as a tab,
 # and so whether the page shown offers New Boost… (boosts.sh checks that).
 was=$(today)
-send layout
-height=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -m1 '^browser: layout' |
-  sed 's/^browser: layout content [0-9]*x\([0-9]*\),.*/\1/')
-post click 204 $((height - 25))
+post click $(sed -n 's/^browser: space button in window [0-9]* at //p' "$log" | tail -1)
 add=$(plus_adds | cut -d, -f1)
 plus="New Space…, New Folder…, New Split View, New Board, New Note, \\(New Boost…, \\)\\{0,1\\}$(plus_adds)"
-expect "^browser: menu shown $(cased "$plus")\$" \
-  "the +'s menu didn't end with $(plus_adds)"
-../tools/window-screenshot.sh "$pid" "$out/plus-add.png" || fail "no window to capture"
+expect "^browser: menu shown \(.*, \)\{0,1\}$(cased "$plus")\$" \
+  "the Space button's menu didn't end with $(plus_adds)"
+../tools/window-screenshot.sh "$pid" "$out/space-button-add.png" || fail "no window to capture"
 send choose "$(cased "$add")"
-expect "^browser: footer $add\$" "$add in the +'s menu didn't run"
+expect "^browser: footer $add\$" "$add in the Space button's menu didn't run"
 expect '^browser: added 1 files 0 folders$' "$add didn't add the file named"
 expect "^browser: today [0-9][0-9]* $was\$" "the added file didn't open at the top of Today"
 added=$(today | cut -d' ' -f1)
@@ -1099,4 +1147,4 @@ expect "^browser: selected $added\$" "the added file's tab didn't show"
 expect "^browser: loaded $added file:///.*/Notes/A.txt\$" "the added file didn't load in its tab"
 exec 3>&-
 quit
-echo "ok: ⌘D pins and unpins from the page and the UI, and ⌘1–⌘9 count pinned tabs first. A middle-click on a row closes its tab as its ✕ or − does. Dragging a row moves its tab in the pinned tabs, pins it and unpins it, without showing it, and escape puts it back. ⌘W and − unload a pinned tab, shown or not, and keep its row, showing the top Today tab, else a pinned tab still loaded, else no page, and an unloaded pinned tab loads once shown. An unloaded pinned row's remove button, named by its tooltip, takes the tab out of the pinned tabs without loading it and not into Today, offering Undo in a toast, and ⌘Z pins it again at its place, while a second click on the − that unloaded it shows the tab. Away from its pinned URL, ⌘↩ from the page and the UI, and a click on its favicon, go back there. Pinned tabs come back pinned, unloaded and at their page, still away. New Folder makes a folder its field names, a drag right and left takes a tab in and out of it, a folder drags as a row, a click closes and opens it, and the command bar finds Collapse All Folders, which closes it, and Expand All Folders, which opens it. A tab shown two closed folders down is listed one under the outer one, whose glyph has dots, and stays listed as another shows until a click on the outer one closes it for good. Resting on it closed previews its tab, and typing the tab's title in the preview's search and ↩ show it, the folder kept closed. It comes back closed, a double-click renames it, its menu's Copy All Links is Copy All Links as Markdown with ⌥ held, which copies them, Change Icon… gives it an emoji and offers Remove Icon after, and Delete Folder leaves its tab in place. A link and a file dragged onto the list open as tabs where they're let go, Today or pinned, and show, text that isn't a link opens a search for it there, and a link that isn't a web link doesn't open. Delete Folder offers Undo, ⌘Z remakes the folder around its tab and ⇧⌘Z deletes it again. Settings' Export… writes the folder and its pinned tab as Markdown links. ⌥-click on a pinned tab's link opens a pinned split. Away from its pinned URL, Pinned URL › Replace Pinned URL with Current and Edit… change the pinned URL, which ⌘Z and ⇧⌘Z undo and redo, and ⌘-click on its favicon goes back after opening the page in a new tab. A press on the Space's name row, lit under the pointer with its chevron and •••, collapses the pinned rows, the chevron turning, which ⌘1 then skips, Expand Pinned Tabs and Collapse Pinned Tabs in the command bar and the View menu bring them back and fold them, and they come back collapsed. Focus Sidebar from the command bar and the View menu rings the tab shown's row, ↑ and ↓ move the ring past the collapsed rows, return shows its tab with the page holding the keyboard, and a key in the page and escape end it. A folder from the desktop dropped on the list becomes an open folder of its folder, closed, and its files' tabs, none shown, a file's row dragged onto the page starts the system's drag of its file, and the +'s Add File or Folder… opens a file at the top of Today. Windows: $out/pinned-close.png, $out/pinned-remove.png, $out/pinned-removed.png, $out/pinned-remove-undone.png, $out/pinned-split.png, $out/pinned-url-menu.png, $out/pinned-url-edit.png, $out/pinned-kept-page.png, $out/drag.png, $out/pinned.png, $out/pinned-unloaded.png, $out/pinned-away.png, $out/pinned-restored.png, $out/folder.png, $out/folder-nested.png, $out/folder-kept.png, $out/folder-closed-for-good.png, $out/folder-preview.png, $out/folder-preview-search.png, $out/folder-peek-motion.mp4, $out/folder-restored.png, $out/export.png, $out/folder-menu.png, $out/folder-menu-option.png, $out/folder-icon.png, $out/folder-motion.mp4, $out/drop-before.png, $out/drop-line.png, $out/dropped.png, $out/dropped-text.png, $out/command-bar-commands.png, $out/pinned-caret.png, $out/pinned-collapsed.png, $out/sidebar-keyed.png, $out/sidebar-keyed-down.png, $out/pinned-expanded.png, $out/dropped-folder.png, $out/plus-add.png"
+echo "ok: ⌘D pins and unpins from the page and the UI, and ⌘1–⌘9 count pinned tabs first. A middle-click on a row closes its tab as its ✕ or − does. Dragging a row moves its tab in the pinned tabs, pins it and unpins it, without showing it, and escape puts it back. ⌘W and − unload a pinned tab, shown or not, and keep its row, showing the top Today tab, else a pinned tab still loaded, else no page, and an unloaded pinned tab loads once shown. An unloaded pinned row's remove button, named by its tooltip, takes the tab out of the pinned tabs without loading it and not into Today, offering Undo in a toast, and ⌘Z pins it again at its place, while a second click on the − that unloaded it shows the tab. Away from its pinned URL, ⌘↩ from the page and the UI, and a click on its favicon, go back there. Pinned tabs come back pinned, unloaded and at their page, still away. New Folder makes a folder its field names, a drag right and left takes a tab in and out of it, a folder drags as a row, a click closes and opens it, and the command bar finds Collapse All Folders, which closes it, and Expand All Folders, which opens it. A tab shown two closed folders down is listed one under the outer one, whose glyph has dots, and stays listed as another shows until a click on the outer one closes it for good. Resting on it closed previews its tab, and typing the tab's title in the preview's search and ↩ show it, the folder kept closed. It comes back closed, a double-click renames it, its menu's Copy All Links is Copy All Links as Markdown with ⌥ held, which copies them, Change Icon… gives it an emoji and offers Remove Icon after, the picker's skin tones turn "thumbs" to 👍🏾 and its trash takes the icon away, and Delete Folder leaves its tab in place. A link and a file dragged onto the list open as tabs where they're let go, Today or pinned, and show, text that isn't a link opens a search for it there, and a link that isn't a web link doesn't open. Delete Folder offers Undo, ⌘Z remakes the folder around its tab and ⇧⌘Z deletes it again. Settings' Export… writes the folder and its pinned tab as Markdown links. ⌥-click on a pinned tab's link opens a pinned split. Away from its pinned URL, Pinned URL › Replace Pinned URL with Current and Edit… change the pinned URL, which ⌘Z and ⇧⌘Z undo and redo, and ⌘-click on its favicon goes back after opening the page in a new tab. A press on the Space's name row, lit under the pointer with its chevron and •••, collapses the pinned rows, the chevron turning, which ⌘1 then skips, Expand Pinned Tabs and Collapse Pinned Tabs in the command bar and the View menu bring them back and fold them, and they come back collapsed. Focus Sidebar from the command bar and the View menu rings the tab shown's row, ↑ and ↓ move the ring past the collapsed rows, return shows its tab with the page holding the keyboard, and a key in the page and escape end it. A folder from the desktop dropped on the list becomes an open folder of its folder, closed, and its files' tabs, none shown, a file's row dragged onto the page starts the system's drag of its file, and the Space button's Add File or Folder… opens a file at the top of Today. Windows: $out/pinned-close.png, $out/pinned-remove.png, $out/pinned-removed.png, $out/pinned-remove-undone.png, $out/pinned-split.png, $out/pinned-url-menu.png, $out/pinned-url-edit.png, $out/pinned-kept-page.png, $out/drag.png, $out/pinned.png, $out/pinned-unloaded.png, $out/pinned-away.png, $out/pinned-restored.png, $out/folder.png, $out/folder-nested.png, $out/folder-kept.png, $out/folder-closed-for-good.png, $out/folder-preview.png, $out/folder-preview-search.png, $out/folder-peek-motion.mp4, $out/folder-restored.png, $out/export.png, $out/folder-menu.png, $out/folder-menu-option.png, $out/folder-icon.png, $out/folder-emoji-grid.png, $out/emoji-tone.png, $out/folder-motion.mp4, $out/drop-before.png, $out/drop-line.png, $out/dropped.png, $out/dropped-text.png, $out/command-bar-commands.png, $out/pinned-caret.png, $out/pinned-collapsed.png, $out/sidebar-keyed.png, $out/sidebar-keyed-down.png, $out/pinned-expanded.png, $out/dropped-folder.png, $out/space-button-add.png"

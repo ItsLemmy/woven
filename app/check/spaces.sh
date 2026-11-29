@@ -2,10 +2,11 @@
 # New Space in the Spaces menu makes a Space and shows it, empty and without a page, with a form
 # that takes the keyboard from the page. Japanese input composes in its field, return while
 # composing only commits, and return names the Space and sends the form away; ⌘T then opens a tab in
-# it. ⌃1–⌃9, ⌥⌘← and ⌥⌘→, with the page or the UI focused, and clicks on the switcher's dots show
-# another Space, which shows the tab it showed last, and a tab opened from the command bar there no
-# longer closes back to the tab it opened over. A dot dragged along the switcher, or a Library
-# card by its handle, moves its Space, which ⌘Z undoes. Two fingers across the sidebar page to the
+# it. ⌃1–⌃9, ⌥⌘← and ⌥⌘→, with the page or the UI focused, and a Space chosen in the footer's Space
+# button's menu show another Space, which shows the tab it showed last, and a tab opened from the command bar there no
+# longer closes back to the tab it opened over. A tab's row held on the Space button opens its menu,
+# whose Space row it's let go on takes the tab, which ⌘Z takes back. A Library card dragged by its
+# handle, or flicked, moves its Space, which ⌘Z undoes. Two fingers across the sidebar page to the
 # Space a flick or the pages' place points at, never past the last, fingers along it don't, and a
 # wheel's tick across pages once. A right-click on a row as a Space's rows slide in shows its
 # tab's menu. A tab's menu moves the tab to another Space, which the window shows with it, and
@@ -13,14 +14,15 @@
 # by the Space's or folder's name, and a folder's menu moves
 # it whole to another Space, which ⌘Z undoes too. Export “name” into Folder › another Space makes
 # the Space a folder there, which one ⌘Z takes back. Return
-# with no name does nothing, New Space from the footer's + shows a form
+# with no name does nothing, New Space from the Space button's menu shows a form
 # already open, and Cancel, or two fingers back, deletes its Space and goes back to the Space it
-# was made from; fingers going on rubber-band the form. A right-click on the Space's name, a
-# dot or its card in the Library shows Change Space Icon…, Rename Space…, Edit Theme Color… and Delete
-# Space, and Remove Theme Color once the Space has a colour, and one on the sidebar's empty space
+# was made from; fingers going on rubber-band the form. A right-click on the Space's name, the Space
+# button, which is the Space shown's, or a Space's card in the Library shows Change Space Icon…,
+# Rename Space…, Edit Theme Color… and Delete Space, and Remove Theme Color once the Space has a colour, and one on the sidebar's empty space
 # shows New Tab and New Folder… before them, and, while the first launch's Space is the only one
-# and unnamed, Hide Space Header, which hides its name row, and then Show Space Header; an emoji
-# committed after Change Icon… is the Space's icon, in its dot's place, until Remove Icon. Rename,
+# and unnamed, Hide Space Header, which hides its name row, and then Show Space Header; a glyph
+# chosen after Change Icon…, which has no Emoji tab for a Space, is the Space's icon, in the Space
+# button's place too, until Remove Icon. Rename,
 # the Spaces
 # menu's too, and a double-click on the name, turn it into a field, where a right-click shows the
 # field's menu, return keeps the name and escape cancels. A Library card's field lights with the
@@ -28,9 +30,7 @@
 # makes the Space light and dark, and the slot hangs the icon picker from itself, the Library
 # staying open under them; another card's slot moves the picker there, and escape closes the
 # picker, then the Library. A click on the card's name makes it a field in the card, the Library
-# staying open. Delete asks first for a Space with tabs,
-# in a dialog that a click around cancels and return confirms, and the Space goes once the dialog
-# has, which a toast says. ⌘Z brings it back where it was, with its name and tabs. Its tabs close
+# staying open. Delete takes a Space with tabs at once, without asking, which a toast says. ⌘Z brings it back where it was, with its name and tabs. Its tabs close
 # with it and reopen with ⇧⌘T in the Space shown, which ⌘Z then leaves out, and the last Space
 # can't be deleted. The Spaces menu lists the Spaces, and its names show them. A page out of sight,
 # behind another tab, in a Space not shown, in a minimized window or a hidden app, is hidden and
@@ -105,18 +105,18 @@ content=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -m1 '^browser: la
   sed 's/^browser: layout content \([0-9]*x[0-9]*\),.*/\1/')
 
 # The first launch's Space is the browser's only one, "Space 1" with no icon, which Arc 1.171
-# counts as unnamed and hides the name row of, what's under it rising 39. The runs keep the row
+# counts as unnamed and hides the name row of, what's under it rising 38. The runs keep the row
 # (check.sh), so the sidebar's empty space's menu offers Hide Space Header after Edit Theme Color…,
-# which puts New Tab, under the divider, 39 above where it was. Show Space Header brings the row
+# which puts New Tab, under the gap over Today, 38 above where it was. Show Space Header brings the row
 # back for the steps after (#1400).
 post rightclick $(row 3)
-expect "^browser: menu shown $(cased 'New Tab, New Folder…, Show Top Bar, Change Space Icon…, Rename Space…, Edit Theme Color…, Hide Space Header'), " \
+expect "^browser: menu shown $(cased 'New Tab, New Folder…, Change Space Icon…, Rename Space…, Edit Theme Color…, Hide Space Header'), " \
   "the lone unnamed Space's menu didn't offer Hide Space Header after Edit Theme Color…"
 send choose "$(cased 'Hide Space Header')"
 expect '^browser: space header hidden$' "Hide Space Header didn't hide the name row"
 expect '^browser: outline ' "the rows weren't drawn again without the name row"
 ../tools/window-screenshot.sh "$pid" "$out/space-header-hidden.png" || fail "no window to capture"
-send click 100 $((90 + 44 + 15 + 20 - 39))
+send click 100 $((86 + 4 + 6 + 17))
 expect '^browser: command new-tab via sidebar$' "New Tab didn't rise into the hidden name row's place"
 expect '^browser: command bar shown$' "a click on the risen New Tab didn't open the command bar"
 send key escape
@@ -151,32 +151,35 @@ committed=$((step + 1))
 send key return
 [ "$marked" = none ] || fail "return didn't commit the composition: marked $marked"
 send ime off
-# The form's Choose a Theme row opens the theme picker beside it, a child window with the
-# keyboard, so its clicks go to the key window in points from its top left, its arrow 13 wide.
-# A click in its field is the Space's first colour, where it's clicked, and the window takes it.
+# The form's Choose a Theme row opens the theme panel beside it, a child window with the
+# keyboard, so its clicks go to the key window in points from its top left, the panel's own.
+# A click in its pad is the Space's first colour, where it's clicked, and the window takes it.
 send click 100 299
 expect "^browser: theme picker for $second\$" "the form's Choose a Theme row didn't open the picker"
 expect '^browser: theme picker shown$' "the theme picker didn't show"
 expect '^browser: theme picker drawn$' "the theme picker didn't draw itself on screen"
 none_since '^browser: create space' "$committed" || fail "return while composing named the Space"
 at=$(grep '^browser: theme picker at' "$log" | tail -1 | cut -d' ' -f5-)
-[ "$(echo "$at" | awk '{ print $3, $4 }')" = "370 509" ] ||
-  fail "the theme picker opened at $at, not 370 by 509"
-# Half way from the field's middle to its right edge is red: hue 0 at lightness 0.5. X11's and
-# Windows' drivers click on whole pixels, which lands half a point right of it and below, a little
-# less on Windows, whose picker opens a fraction of a point to the right (#1368).
-red_at="x=0.5000 y=0.0000"
-red_color=ff0000
-[ -z "$x11" ] || { red_at="x=0.5030 y=0.0030"; red_color=ff0302; }
-! windows || { red_at="x=0.5029 y=0.0029"; red_color=ff0302; }
+[ "$(echo "$at" | awk '{ print $3, $4 }')" = "$(panel_at size)" ] ||
+  fail "the theme picker opened at $at, not $(panel_at size | sed 's/ / by /')"
+# The pad shows red, hue 0 at lightness 0.5, where it shows the field's (0.5, 0). X11's and
+# Windows' drivers click on whole pixels, and the panel needn't open on one (#1368), so the press
+# lands a little off it: within a hundredth of it, and red.
 rest="intensity=0.810 grain=0.000 appearance=automatic"
-red="$red_at colors=1 $rest"
-send clickkey 276.5 178.5
-expect "^browser: theme picker set $second $red\$" "a click in the field didn't give a colour"
-expect "^browser: colored space $second $red_color\$" "the field's colour wasn't the Space's colour"
+send clickkey $(panel_at field 0.5 0)
+expect "^browser: theme picker set $second x=[-0-9.]* y=[-0-9.]* colors=1 $rest\$" \
+  "a click in the pad didn't give a colour"
+red=$(grep "^browser: theme picker set $second " "$log" | tail -1 | cut -d' ' -f6-)
+red_at=${red%% colors=*}
+echo "$red_at" | awk '{ x = substr($1, 3) - 0.5; y = substr($2, 3) + 0; exit !(x * x <= 0.0001 && y * y <= 0.0001) }' ||
+  fail "a click at the pad's red gave $red_at, not x=0.5 y=0"
+expect "^browser: colored space $second [0-9a-f]*\$" "the pad's colour wasn't the Space's colour"
+red_color=$(grep "^browser: colored space $second " "$log" | tail -1 | cut -d' ' -f5)
+[ "$(channel "$red_color" 1)" -ge 240 ] && [ "$(channel "$red_color" 2)" -le 16 ] && [ "$(channel "$red_color" 3)" -le 16 ] ||
+  fail "a click at the pad's red gave the Space $red_color"
 expect "^browser: themed space $second $red\$" "the core didn't keep the Space's theme"
 # + makes it two colours, the second the first's opposite.
-send clickkey 211.5 316.5
+send clickkey $(panel_at plus 1)
 expect "^browser: themed space $second $red_at colors=2 $rest\$" "+ didn't add a second colour"
 ../tools/window-screenshot.sh "$pid" "$out/theme-picker.png" || fail "no window to capture"
 # On the Mac, AppKit can make an overlay's panel key as it shrinks away after the UI hid it, and
@@ -202,9 +205,8 @@ expect "^browser: create space $second reading 日本語\$" "return didn't name 
 expect "^browser: renamed space $second reading 日本語\$" "the core didn't rename the Space"
 expect '^browser: space form gone$' "the form didn't leave after Create"
 ../tools/window-screenshot.sh "$pid" "$out/new-space.png" || fail "no window to capture"
-send key t cmd
+resting_key t "new Space"
 expect '^browser: command new-tab via ui$' "⌘T in the new Space didn't reach the UI"
-expect '^browser: command bar shown$' "⌘T in the new Space didn't open the command bar"
 send type "http://localhost:$port/one.html"
 send key return
 expect '^browser: today [0-9][0-9]*$' "the tab for one.html didn't open in the new Space"
@@ -241,17 +243,20 @@ lost_keyboard() {
   grep '^browser: field lost the keyboard' "$log" | tail -1 | grep . || echo "it never lost it"
 }
 
-# Where the first window's switcher last drew Space $1's dot, "x y": each window's footer logs each
-# place it draws one, as what else it holds, such as the menu control off the Mac, moves the dots
-# (#3175).
-dot() {
+# Where the first window's footer last drew the Space button, the shown Space's mark and a chevron,
+# "x y" at its centre: each window's footer logs each place it draws one, as what else it holds, such
+# as the menu control off the Mac, moves it (#3175).
+space_button() {
   for _ in $(seq 100); do
-    sed -n "s/^browser: switcher dot $1 in window $dots_window at //p" "$log" | tail -1 | grep . &&
+    sed -n "s/^browser: space button in window $dots_window at //p" "$log" | tail -1 | grep . &&
       return 0
     sleep 0.1
   done
-  fail "the switcher didn't draw Space $1's dot"
+  fail "the footer didn't draw the Space button"
 }
+# The names the two Spaces had when the second was made, which the button's menu lists.
+first_name='Space 1'
+second_name='reading 日本語'
 
 # $1 is the driver's key or click, $2 the command it runs, $3 where the UI hears it from, and $4
 # the Space it shows, with its tab $5.
@@ -263,6 +268,23 @@ show_space() {
   [ "$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -c '^browser: command ')" = 1 ] ||
     fail "$1 with the $3 focused ran more than one command"
   expect_tabs "$5" "$5" "after $1 showed Space $4"
+}
+# Shows the Space named $1, whose id is $2, from the Space button's menu, which lists every Space by
+# name before New Space…. The button's mark slides once the rows have settled and the app then logs
+# it, so nothing that clicks or captures the button waits for less (#4400). With $3 it doesn't
+# wait for that, for a click sent while the page still slides in.
+choose_space() {
+  post click "$(space_button)"
+  expect "^browser: menu shown \(.*, \)\{0,1\}$1\( (checked)\)\{0,1\}, \(.*, \)\{0,1\}$(cased 'New Space…')" \
+    "a click on the Space button didn't open its menu with $1 in it"
+  send choose "$1"
+  expect '^browser: command select-space via footer$' "$1 in the Space button's menu didn't run select-space"
+  expect "^browser: space $2 in " "$1 in the Space button's menu didn't show Space $2"
+  # The menu shows the shortcut too, and a row chosen runs the one command.
+  [ "$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -c '^browser: command ')" = 1 ] ||
+    fail "$1 in the Space button's menu ran more than one command"
+  [ -n "${3:-}" ] ||
+    expect '^browser: space button settled$' "the Space button's mark didn't settle after showing $1"
 }
 send click $page_point
 show_space "key 1 ctrl" select-space page "$first" "$a"
@@ -281,8 +303,35 @@ send click $sidebar_point
 show_space "key 1 ctrl" select-space ui "$first" "$a"
 show_space "key right alt cmd" next-space ui "$second" "$b"
 show_space "key left alt cmd" previous-space ui "$first" "$a"
-show_space "click $(dot "$second")" select-space sidebar "$second" "$b"
-show_space "click $(dot "$first")" select-space sidebar "$first" "$a"
+expect '^browser: space button settled$' "the Space button's mark didn't settle after ⌥⌘← showed the first Space"
+choose_space "$second_name" "$second"
+expect_tabs "$b" "$b" "after the Space button's menu showed Space $second"
+choose_space "$first_name" "$first"
+expect_tabs "$a" "$a" "after the Space button's menu showed Space $first"
+# A row of the Space button's menu held and moved past the next row's middle moves its Space there,
+# the menu staying open, and ⌘Z in the open menu puts it back before it would close the menu
+# (#4440). The rows are pressed where the menu logs them, and the core's order is read from the
+# app's own line once it reports it.
+post click "$(space_button)"
+expect "^browser: menu row $first_name at " "the Space button's menu didn't log where its rows are"
+menu_row() {
+  grep "^browser: menu row $1 at " "$log" | tail -1 | sed "s/^browser: menu row $1 at //"
+}
+first_row=$(menu_row "$first_name")
+second_row=$(menu_row "$second_name")
+[ -n "$first_row" ] && [ -n "$second_row" ] || fail "the Space button's menu didn't log its Spaces' rows"
+send move $first_row
+send press $first_row
+send dragto ${first_row% *} $((${second_row#* } + 6))
+send release ${first_row% *} $((${second_row#* } + 6))
+expect '^browser: menu reordered a row$' "a row held past the next row's middle didn't reorder the menu"
+expect "^browser: spaces $second $first\$" "the menu's row moved past the next didn't move its Space in the core"
+none_since '^browser: menu closed$' || fail "a row's drop closed the menu"
+send key z cmd
+expect '^browser: menu undid a reorder$' "⌘Z in the open menu didn't undo the reorder"
+expect "^browser: spaces $first $second\$" "⌘Z in the menu didn't put the Spaces back in the core"
+send key escape
+expect '^browser: menu closed$' "escape didn't close the Space button's menu"
 ../tools/window-screenshot.sh "$pid" "$out/spaces.png" || fail "no window to capture"
 
 # A tab whose page lets it go only after the Space switch typed straight after its ⌘W, as a loading
@@ -335,36 +384,6 @@ send click $(row 0)
 expect "^browser: selected $above\( in .*\)\{0,1\}\$" "a click on its row didn't show $above"
 send key w cmd
 expect_tabs "$a" "$a" "the first Space, two.html's tab closed"
-
-# A dot dragged along the switcher moves its Space: the second's let go before the first's goes
-# first, and ⌘Z puts it back. Held there, its copy is at the pointer and the line before the first
-# (#1580). A drag with one move, as a flick, moves it too.
-at=$(dot "$second")
-second_x=${at% *}
-dot_y=${at#* }
-first_x=$(dot "$first")
-first_x=${first_x% *}
-send press "$at"
-send dragto $((second_x - 6)) "$dot_y"
-expect "^browser: drag space $second\$" "the second Space's dot didn't come away with the pointer"
-send dragto $((first_x - 27)) "$dot_y"
-../tools/window-screenshot.sh "$pid" "$out/space-drag.png" || fail "no window to capture"
-send release $((first_x - 27)) "$dot_y"
-expect "^browser: dropped space $second after 0\$" "the second Space's dot let go before the first's didn't move it"
-expect "^browser: spaces $second $first\$" "the second Space didn't go first"
-send key z cmd
-expect '^browser: command undo via \(ui\|page\)$' "⌘Z didn't undo the Space's move"
-expect "^browser: spaces $first $second\$" "⌘Z didn't put the Spaces back in their order"
-# Until the dots have glided back, the second's is still drawn under the first's place (#2026). The
-# drop's own glide can settle after ⌘Z is sent, so the settle is the one after the order ⌘Z put back,
-# which the app logs as it starts the dots' glide (#4059).
-expect_after '^browser: spaces settled$' "the dots didn't settle after ⌘Z put the Spaces back" \
-  "^browser: spaces $first $second\$"
-send drag "$first_x" "$dot_y" $((second_x + 29)) "$dot_y"
-expect "^browser: dropped space $first after $second\$" "the first Space's dot flicked past the second's didn't move it"
-expect "^browser: spaces $second $first\$" "the first Space didn't go last"
-send key z cmd
-expect "^browser: spaces $first $second\$" "⌘Z didn't put the Spaces back after the flick"
 
 # A page out of sight is hidden, as in Chrome, and runs no animation frames: a tab behind the one
 # shown, and the tab a Space not shown shows. Back in sight, it's visible.
@@ -435,10 +454,12 @@ send key w cmd
 expect_tabs "$a" "$a" "after closing the tab over the page"
 expect "^browser: title $a visible " "the tab shown again isn't visible"
 ran_hidden "the tab shown again ran frames while hidden, other than its picture's"
-show_space "click $(dot "$second")" select-space sidebar "$second" "$b"
+choose_space "$second_name" "$second"
+expect_tabs "$b" "$b" "after the Space button's menu showed Space $second"
 expect "^browser: title $a hidden\$" "the tab in the Space not shown isn't hidden"
 hidden_quiet "the tab in the Space not shown ran frames while hidden, other than its picture's"
-show_space "click $(dot "$first")" select-space sidebar "$first" "$a"
+choose_space "$first_name" "$first"
+expect_tabs "$a" "$a" "after the Space button's menu showed Space $first"
 expect "^browser: title $a visible " "the tab in the Space shown again isn't visible"
 ran_hidden "the tab in the Space shown again ran frames while hidden, other than its picture's"
 # A Space shows its last-used tab again: with two in Today and the lower one shown, a switch away
@@ -447,15 +468,48 @@ open_from_bar "http://localhost:$port/two.html"
 c=$tab
 send click "$(row 1)"
 expect "^browser: selected $a\( in .*\)\{0,1\}\$" "a click on the lower row didn't show tab $a"
-show_space "click $(dot "$second")" select-space sidebar "$second" "$b"
-send click "$(dot "$first")"
-expect '^browser: command select-space via sidebar$' "the first Space's dot didn't run select-space"
-expect "^browser: space $first in " "the first Space's dot didn't show it"
+choose_space "$second_name" "$second"
+expect_tabs "$b" "$b" "after the Space button's menu showed Space $second"
+choose_space "$first_name" "$first"
 # The swipes below would catch a page still sliding in, so it settles here: once the next command
 # is sent, expect no longer reads the lines this switch logs.
 expect "^browser: settled space $first\$" "the first Space's page didn't settle"
 expect_tabs "$c $a" "$a" "back in the first Space, its last-used tab"
 ../tools/window-screenshot.sh "$pid" "$out/space-last-used.png" || fail "no window to capture"
+# A row dragged onto the Space button and held there for the edge's 0.5 s opens its menu, which lists
+# the Spaces, the one the tab is in dimmed, and New Space…. Let go over another Space's row, the
+# tab goes there as Move to sends it, and ⌘Z takes it back (#4400). The menu hangs above the button
+# and its rows aren't at a place the check knows, so the pointer rises from the button until the
+# menu lights the second Space's row, which it logs with the row's place.
+at=$(space_button)
+button_x=${at% *}
+button_y=${at#* }
+send press $(row 0)
+send dragto 110 $(row 0 | cut -d' ' -f2)
+send dragto $at
+expect '^browser: drag opened the space menu$' "a row held on the Space button for 0.5 s didn't open its menu"
+expect "^browser: menu shown .*$second_name.*$(cased 'New Space…')" \
+  "the menu a row held on the Space button opened didn't list $second_name and New Space…"
+rise=$((step + 1))
+for _ in $(seq 40); do
+  button_y=$((button_y - 6))
+  send dragto $button_x $button_y
+  since | grep -q "^browser: menu highlights $second_name at " && break
+done
+# The menu logs a highlight only when it moves. Should the app light a row after a move's done, the
+# pointer can have risen past $second_name's row, so the row lit last is the one let go on.
+lit=$(since $rise | grep '^browser: menu highlights ' | tail -1)
+case "$lit" in
+  "browser: menu highlights $second_name at "*) ;;
+  '') fail "the pointer rising from the Space button over the menu's rows lit no row, up to $button_x $button_y" ;;
+  *) fail "the pointer rose past $second_name's row before letting go, at $button_x $button_y: the row lit last was \"${lit#browser: menu highlights }\"" ;;
+esac
+send release $button_x $button_y
+expect "^browser: dropped tab $c on the space menu\$" "a row let go on $second_name's row in the Space button's menu didn't drop there"
+expect "^browser: today $a\$" "the tab dropped on $second_name's row didn't leave this Space's Today: \"$(today)\""
+send key z cmd
+expect '^browser: command undo via \(ui\|page\)$' "⌘Z didn't undo the drop on the Space button's menu"
+expect "^browser: today $c $a\$" "⌘Z didn't take the tab dropped on the Space button's menu back: \"$(today)\""
 # A row carried across the sidebar's right edge out over the page is no longer at the edge, and
 # held there past the edge's 0.5 s wait, the hand's hold the sleep is, it pages nowhere (#1466).
 send press $(row 0)
@@ -483,9 +537,7 @@ expect "^browser: dragged $c to space $second today\$" "a row let go in the next
 send key z cmd
 expect '^browser: command undo via \(ui\|page\)$' "⌘Z didn't undo the drag to the next Space"
 expect "^browser: today $b\$" "⌘Z didn't take the dragged tab back: \"$(today)\""
-send click "$(dot "$first")"
-expect '^browser: command select-space via sidebar$' "the first Space's dot didn't run select-space"
-expect "^browser: space $first in " "the first Space's dot didn't show it"
+choose_space "$first_name" "$first" sliding
 expect_tabs "$c $a" "$a" "after ⌘Z put the dragged tab back"
 # Sent while the Space's page still slides in, the click acts on the row that rests under it.
 send click "$(row 0)"
@@ -512,9 +564,9 @@ send click "$(row 1)"
 expect "^browser: selected $a\( in .*\)\{0,1\}\$" "a click on the lower row didn't show tab $a"
 open_from_bar "http://localhost:$port/two.html"
 d=$tab
-show_space "click $(dot "$second")" select-space sidebar "$second" "$b"
-send click "$(dot "$first")"
-expect "^browser: space $first in " "the first Space's dot didn't show it"
+choose_space "$second_name" "$second"
+expect_tabs "$b" "$b" "after the Space button's menu showed Space $second"
+choose_space "$first_name" "$first"
 expect "^browser: settled space $first\$" "the first Space's page didn't settle"
 expect_tabs "$d $c $a" "$d" "back in the first Space, the tab opened over $a"
 send key w cmd
@@ -580,8 +632,8 @@ expect "^browser: settled space $first\$" "the first Space's page didn't settle 
 send key s cmd
 expect '^browser: sidebar hidden$' "⌘S didn't hide the sidebar for the side buttons out over the page"
 send move $page_point
-send move 3 300
-send move 3 306
+send move 0 300
+send move 0 306
 expect '^browser: reveal shown$' "the pointer at the window's edge didn't bring the sidebar out for the side buttons"
 expect '^browser: reveal window shown$' "the sidebar out didn't come on screen for the side buttons"
 set -- $swipe_point
@@ -624,10 +676,11 @@ expect '^browser: library hidden$' "a swipe let go short of halfway didn't put t
 none_since '^browser: command view-library' ||
   fail "a swipe let go short of halfway opened the Library"
 library_to "swipe $swipe_point 12 0 10" swipe shown
-# Fingers going on past where it opens take the Library on a little with the card, its column's
-# fill still reaching the window's left edge: the edge is the column's colour 40 across, and not
-# the section's beside it. The column is the ink over the window, darker in a light window and
-# lighter in a dark one, so the step compares colours, not which is brighter.
+# Fingers going on past where it opens take the Library on a little with the card, its column
+# still reaching the window's left edge: the edge is the column's colour 40 across. The column has
+# no fill of its own, as drawn, so it is the window's glass there as in it, and anything else
+# opened at the edge reads apart. The step compares colours, not which is brighter, as the glass
+# is darker in a light window and lighter in a dark one.
 post swipe $swipe_point 60 0 10 1500
 expect '^browser: library past its end$' "fingers past the Library's end didn't reach it"
 ../tools/window-screenshot.sh "$pid" "$out/library-end.png" || fail "no window to capture"
@@ -641,17 +694,17 @@ alike() {
 }
 column=$(end_at 6)
 inside=$(end_at 40)
-beside=$(end_at 200)
-{ alike "$column" "$inside" && ! alike "$column" "$beside"; } || fail "past its end the \
-Library's column left the window's edge: $column at it, $inside in it, $beside beside"
+alike "$column" "$inside" || fail "past its end the Library's column left the window's edge: \
+$column at it, $inside in it"
 await "^browser: drive $step done" || fail "the driver didn't finish the swipe"
 none_since '^browser: command view-library' || fail "fingers past the Library's end closed it"
 expect '^browser: library shown$' "the Library didn't settle back where it opens"
 library_to "swipe $swipe_point -12 0 10" swipe hidden
 fi
 library_to "wheel $swipe_point 1" wheel shown
-# Its Spaces section is as wide as its two cards, 216 + 264 a Space as Arc's, unless that would
-# leave the page less than 56, as Arc 1.171's. The section's button is clicked at its middle,
+# Its Spaces section is as wide as its column, two cards and the + after them, as library.rs's
+# spaces_content lays them out from tokens.toml's [shell.library], unless that would leave the page
+# less than its spaces-page, as Arc 1.171's. The section's button is clicked at its middle,
 # where the column's line says it drew it, so a section added to the column doesn't move the click.
 read -r bx by bw bh << EOF
 $(grep '^browser: library button spaces at ' "$log" | tail -1 | cut -d' ' -f6-)
@@ -659,48 +712,74 @@ EOF
 [ -n "$bh" ] || fail "the Library's column said nothing of where it drew the Spaces button"
 send click $((bx + bw / 2)) $((by + bh / 2))
 expect '^browser: library section spaces$' "a click on Spaces didn't show the Library's Spaces"
-spaces_wide=$((216 + 264 * 2))
-[ $spaces_wide -gt $((${content%x*} - 56)) ] && spaces_wide=$((${content%x*} - 56))
+spaces_full=$(($(token shell.library column-width) + $(token shell.library spaces-left) +
+  2 * $(token shell.library card-width) + $(token shell.library card-gap) +
+  $(token shell.library plus-gap) + $(token shell.library plus-size) +
+  $(token shell.library plus-after)))
+spaces_wide=$spaces_full
+page_least=$((${content%x*} - $(token shell.library spaces-page)))
+[ $spaces_wide -gt $page_least ] && spaces_wide=$page_least
 expect "^browser: library spaces 2 wide $spaces_wide\$" \
   "the Library's Spaces section isn't $spaces_wide wide with two Spaces in a $content window"
 expect "^browser: library resized $spaces_wide\$" "the Library didn't settle at its Spaces' width"
 ../tools/window-screenshot.sh "$pid" "$out/library-spaces.png" || fail "no window to capture"
 # At rest a card's field is its icon and name alone; its plate, the slot's dashes and the brush
-# come with the pointer on the field, here the second card's, 25 down its 48 from the top, and go
-# with the pointer on the card below the field. The capture above is at rest, the pointer on the
-# Spaces button.
+# come with the pointer on the field, here the second card's, at the middle of where the Library
+# says it drew it, and go with the pointer on the card below the field. The capture above is at
+# rest, the pointer on the Spaces button.
 grep -q "^browser: library field $second at rest drawn\$" "$log" ||
   fail "the second card's field wasn't drawn at rest"
-send move $((404 + 120)) $((48 + 25))
+# Where the Library says it drew part $1 of Space $2's card: its middle in part_x and part_y, and
+# its box in part_left, part_top, part_w and part_h. The lib tests hold where the layout puts each.
+part_at() {
+  read -r part_left part_top part_w part_h << EOF
+$(grep "^browser: library $1 $2 at [0-9]" "$log" | tail -1 | cut -d' ' -f6-)
+EOF
+  [ -n "$part_h" ] || fail "the Library said nothing of where it drew Space $2's card's $1"
+  part_x=$((part_left + part_w / 2))
+  part_y=$((part_top + part_h / 2))
+}
+part_at card "$first"
+first_left=$part_left first_x=$part_x first_w=$part_w
+part_at card "$second"
+second_left=$part_left second_x=$part_x second_w=$part_w
+# Below the field, halfway down the second card.
+off_field="$second_x $((${content#*x} / 2))"
+part_at field "$second"
+send move $part_x $part_y
 expect "^browser: library field $second shown drawn\$" "the pointer on the second card's field didn't show its plate"
 ../tools/window-screenshot.sh "$pid" "$out/library-field-hover.png" || fail "no window to capture"
-send move 524 $((${content#*x} / 2))
+send move $off_field
 expect "^browser: library field $second at rest drawn\$" "the pointer leaving the second card's field left its plate"
-# The brush, 4 in from the field's end and 28 wide, and the icon's slot, 6 in and 24 wide, are on
-# the field, and light it too (#1074).
-card_y=$((48 + 25))
-brush_x=$((404 + 240 - 8 - 4 - 14))
-slot_x=$((404 + 8 + 6 + 12))
-send move $brush_x $card_y
+# The brush at the field's end and the icon's slot at its start are on the field, and light it
+# too (#1074).
+part_at brush "$second"
+brush_point="$part_x $part_y"
+part_at slot "$second"
+slot_point="$part_x $part_y"
+part_at slot "$first"
+first_slot_point="$part_x $part_y"
+send move $brush_point
 expect "^browser: library field $second shown drawn\$" "the pointer on the second card's brush didn't light its field"
-send move 524 $((${content#*x} / 2))
+send move $off_field
 expect "^browser: library field $second at rest drawn\$" "the pointer leaving the second card's brush left its plate"
-send move $slot_x $card_y
+send move $slot_point
 expect "^browser: library field $second shown drawn\$" "the pointer on the second card's icon slot didn't light its field"
-send move 524 $((${content#*x} / 2))
+send move $off_field
 expect "^browser: library field $second at rest drawn\$" "the pointer leaving the second card's icon slot left its plate"
-# A right-click on the second card, 404 in and half its 240 wide, shows that Space's menu, with
-# the colour it was given, and leaves the Library open on the Space shown.
-post rightclick 524 $((${content#*x} / 2))
+# A right-click on the second card, below its field, shows that Space's menu, with the colour it
+# was given, and leaves the Library open on the Space shown.
+post rightclick $off_field
 card_menu="^browser: menu shown $(cased "Change Space Icon…, Rename Space…, $themed, $profile, \
 New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$"
 expect "$card_menu" "a right-click on the second Space's card didn't show its menu"
 none_since '^browser: library space ' || fail "a right-click on a card showed its Space"
 send dismiss
-# The ••• at the second card's foot, its middle 22 in from the card's right and 21.5 above its foot,
-# shows with the pointer on the card, here on the ••• itself, which the capture shows before the
-# menu covers it. It shows the same menu and leaves the Library open on the Space shown (#1401).
-more_point="$((404 + 240 - 22)) $((${content#*x} - 48 - 22))"
+# The ••• at the second card's foot shows with the pointer on the card, here on the ••• itself,
+# which the capture shows before the menu covers it. It shows the same menu and leaves the Library
+# open on the Space shown (#1401).
+part_at more "$second"
+more_point="$part_x $part_y"
 send move $more_point
 ../tools/window-screenshot.sh "$pid" "$out/library-card-more.png" || fail "no window to capture"
 post click $more_point
@@ -711,21 +790,20 @@ send dismiss
 # down. Its brush opens the theme picker for the Space beside itself, over the Library, which
 # stays open (#1074), where the second gets its light and its dark appearance in turn, and then
 # automatic again. The capture comes while it's dark, the card taking the theme as it's made and
-# the window only the look of the Space it shows, the first. $1 is the appearance and $2 its
-# button's x in the picker's window, which holds the 13 wide arrow left of the card. With open as
-# $3 the picker stays open.
+# the window only the look of the Space it shows, the first. $1 is the appearance, its segment at
+# the panel's head. With open as $2 the panel stays open.
 appear() {
-  send click $brush_x $card_y
+  send click $brush_point
   expect "^browser: theme picker for $second\$" "the second card's brush didn't open the theme picker"
   expect '^browser: theme picker drawn$' "the brush's theme picker didn't draw itself on screen"
   none_since '^browser: library hidden$' || fail "the brush's theme picker closed the Library"
-  send clickkey $2 49
+  send clickkey $(panel_at look "$1")
   expect "^browser: themed space $second .* appearance=$1\$" "the picker didn't make the Space $1"
   if [ "$1" = dark ]; then
     ../tools/window-screenshot.sh "$pid" "$out/library-theme-picker.png" ||
       fail "no window to capture"
   fi
-  [ "${3:-}" != open ] || return 0
+  [ "${2:-}" != open ] || return 0
   send key escape
   expect '^browser: theme picker hidden$' "escape didn't hide the brush's theme picker"
   none_since '^browser: library hidden$' || fail "escape in the card's theme picker closed the Library"
@@ -734,7 +812,7 @@ appear() {
 # keyboard, leaving the Library open and the Space where it was, and escape puts the name back.
 # $1 is the capture's name.
 rename_card() {
-  send click $((404 + 8 + 6 + 24 + 6 + 20)) $card_y
+  send click $name_point
   expect "^browser: rename space $second in library\$" "a click on the card's name didn't edit it"
   none_since '^browser: library space ' || fail "a click on a card's name showed its Space"
   none_since '^browser: library hidden$' || fail "a click on a card's name closed the Library"
@@ -745,42 +823,47 @@ rename_card() {
   none_since '^browser: renamed space ' || fail "escape in a card's name renamed the Space"
   none_since '^browser: library hidden$' || fail "escape in a card's name closed the Library"
 }
-appear light 191.3
-appear dark 231.7 open
+part_at name "$second"
+name_point="$part_x $part_y"
+appear light
+appear dark open
 # Escape, and the brush straight after it, as the picker fades out: it shows again and stays, and
 # takes a click, as a press while it fades leaves the showing that goes, not the next (#2237).
 post key escape
-appear light 191.3
+appear light
 rename_card library-rename.png
-appear automatic 150.9
+appear automatic
 # The second card's slot hangs the icon picker from itself over the Library, which stays open,
-# and a click on the first card's slot, 264 to the left, moves the picker there. Escape closes the
+# and a click on the first card's slot moves the picker there. Escape closes the
 # picker, and then the Library.
-send click $slot_x $card_y
+send click $slot_point
 expect "^browser: icon picker for $second on " "the second card's icon slot didn't open the icon picker"
 none_since '^browser: library hidden$' || fail "the card's icon picker closed the Library"
 ../tools/window-screenshot.sh "$pid" "$out/library-icon-picker.png" || fail "no window to capture"
-send click $((slot_x - 264)) $card_y
+send click $first_slot_point
 expect "^browser: icon picker for $first on " "a click on the first card's slot didn't move the icon picker"
 none_since '^browser: library hidden$' || fail "moving the icon picker closed the Library"
 send key escape
 expect '^browser: icon picker hidden$' "escape didn't close the card's icon picker"
 none_since '^browser: library hidden$' || fail "escape in the card's icon picker closed the Library"
-# The second card's handle, at its foot 22 in from its left and 22 above it, drags it along the
-# cards: let go over the first card's left half it goes first, the Library staying open with the
-# Space shown where it was, and ⌘Z puts it back. Held there, its copy hangs from the pointer, its
-# place dims and the line stands before the first card; the recording has the cards gliding to
-# their places as it's let go (#1580). It starts after the still, which would end it (#2026).
-handle_point="$((404 + 22)) $((${content#*x} - 48 - 22))"
-handle_y=${handle_point#* }
+# The second card's handle, at its foot on its left, drags it along the cards: its middle taken
+# left of the first card's middle, with the pointer a card's width over the first card's handle, it
+# goes first, the Library staying open with the Space shown where it was, and ⌘Z puts it back.
+# Held there, the card itself follows the pointer along the row and the first springs one cell
+# right, making room; the recording has the card settling into the open slot as it's let go
+# (#1580, #4452). It starts after the still, which would end it (#2026).
+part_at handle "$second"
+handle_point="$part_x $part_y"
+handle_y=$part_y
+over_first=$((part_x - 264 - 20))
 send move $handle_point
 send press $handle_point
-send dragto 420 $handle_y
+send dragto $((part_x - 6)) $handle_y
 expect "^browser: drag space $second\$" "the second card's handle didn't drag the card"
-send dragto 180 $handle_y
+send dragto $over_first $handle_y
 ../tools/window-screenshot.sh "$pid" "$out/library-space-drag.png" || fail "no window to capture"
 record library-space-drag 3
-send release 180 $handle_y
+send release $over_first $handle_y
 expect "^browser: dropped space $second after 0\$" "the second card let go over the first didn't move its Space"
 expect "^browser: spaces $second $first\$" "the second Space didn't go first"
 recorded
@@ -789,16 +872,33 @@ none_since '^browser: library space ' || fail "a card's drag showed its Space"
 send key z cmd
 expect '^browser: command undo via \(ui\|page\)$' "⌘Z didn't undo the card's move"
 expect "^browser: spaces $first $second\$" "⌘Z didn't put the cards back in their order"
-# In a window 700 wide the two cards, 744 across, don't fit: the section leaves the page 56, 644,
-# and its cards scroll across under two fingers, give past their last and spring back to it once
-# let go, 100 along, the Library staying open (Arc 1.171, #1401).
+# A flick of the first card's handle, one move, over the second card's right half, moves it last
+# too. The cards glide back from the undo first, which the app logs as it starts them, and the
+# one before that is the drop's (#2026, #4059, #4067).
+expect_after '^browser: spaces settled$' "the cards didn't settle after ⌘Z put the Spaces back" \
+  "^browser: spaces $first $second\$"
+part_at handle "$first"
+second_half=$((second_left + second_w * 3 / 4))
+send move $part_x $handle_y
+send drag $part_x $handle_y $second_half $handle_y
+expect "^browser: dropped space $first after $second\$" "the first card's handle flicked past the second card didn't move its Space"
+expect "^browser: spaces $second $first\$" "the first Space didn't go last"
+send key z cmd
+expect "^browser: spaces $first $second\$" "⌘Z didn't put the Spaces back after the flick"
+# In a window 700 wide the two cards don't fit: the section leaves the page its spaces-page, and
+# its cards scroll across under two fingers, give past their last and spring back to it once let
+# go, as far along as they're wider than the section, the Library staying open (Arc 1.171,
+# #1401). The fingers go 100 past that, 20 a move.
 if [ -n "$fingers" ]; then
+  cards_room=$((spaces_full - (700 - $(token shell.library spaces-page))))
+  [ $cards_room -gt 0 ] || fail "two cards, $spaces_full across, fit a window 700 wide, so nothing scrolls"
   send resize 700 ${content#*x}
   expect "^browser: drawn at 700x${content#*x}\$" "the window didn't draw 700 wide"
   record library-cards 3
-  send swipe 500 $((${content#*x} / 2)) -20 0 10
+  send swipe 500 $((${content#*x} / 2)) -20 0 $(((cards_room + 100) / 20))
   expect '^browser: swipe cards$' "two fingers over the cards that don't fit didn't scroll them"
-  expect '^browser: library cards at 100$' "the cards let go past their last didn't spring back to it"
+  expect "^browser: library cards at $cards_room\$" \
+    "the cards let go past their last didn't spring back to it, $cards_room along"
   recorded
   none_since '^browser: library hidden$' || fail "two fingers over the cards closed the Library"
   ../tools/window-screenshot.sh "$pid" "$out/library-cards.png" || fail "no window to capture"
@@ -997,14 +1097,15 @@ expect '^browser: field Space name has the keyboard$' "New Space's name didn't h
 send key return
 show_space "key 1 ctrl" select-space ui "$first" "$a"
 none_since '^browser: create space' "$unnamed" || fail "return with no name named the Space"
-# The footer's + offers New Space…, New Folder…, New Split View, New Board and New Note, then
-# what adds from the desktop, 8 in from the sidebar's edge.
-post click 204 $((${content#*x} - 25))
+# The Space button's menu lists the Spaces, then offers New Space…, New Folder…, New Split View, New
+# Board and New Note, and what adds from the desktop.
+expect '^browser: space button settled$' "the Space button's mark didn't settle after ⌃1 showed the first Space"
+post click "$(space_button)"
 plus="New Space…, New Folder…, New Split View, New Board, New Note, $(plus_adds)"
-expect "^browser: menu shown $(cased "$plus")\$" \
-  "the footer's + didn't offer New Space…, New Folder…, New Split View, New Board, New Note and $(plus_adds)"
+expect "^browser: menu shown \(.*, \)\{0,1\}$(cased "$plus")\$" \
+  "the Space button's menu didn't offer New Space…, New Folder…, New Split View, New Board, New Note and $(plus_adds) after the Spaces"
 send choose New Space…
-expect '^browser: command new-space via footer$' "New Space… in the +'s menu didn't run"
+expect '^browser: command new-space via footer$' "New Space… in the Space button's menu didn't run"
 expect "^browser: space $third in " "New Space didn't show the form already open"
 # Clicks wait for the Space's page to slide into place.
 expect "^browser: settled space $third\$" "the form's page didn't settle"
@@ -1061,10 +1162,10 @@ show_space "key 1 ctrl" select-space ui "$first" "$a"
 expect "^browser: settled space $first\$" "the first Space's page didn't settle"
 
 # A right-click on the sidebar's empty space, three rows under the Space's one Today row, shows
-# New Tab, New Folder…, Show Top Bar and the Space's menu, and New Tab opens the command bar, as ⌘T
+# New Tab, New Folder… and the Space's menu, and New Tab opens the command bar, as ⌘T
 # does.
 post rightclick $(row 3)
-expect "^browser: menu shown $(cased "New Tab, New Folder…, Show Top Bar, Change Space Icon…, Rename Space…, $colors, $profile, \
+expect "^browser: menu shown $(cased "New Tab, New Folder…, Change Space Icon…, Rename Space…, $colors, $profile, \
 Live Folders › GitHub Pull Requests, \
 ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$" \
   "a right-click under the Space's rows didn't show New Tab, New Folder… and the Space's menu"
@@ -1075,7 +1176,7 @@ expect '^browser: command bar shown$' "New Tab in the empty space's menu didn't 
 send key escape
 expect '^browser: command bar hidden$' "escape didn't close the command bar New Tab opened"
 
-# A right-click on the Space's name or its dot shows the Space's menu, as in Arc.
+# A right-click on the Space's name or the Space button shows the Space's menu, as in Arc.
 name_point="100 112"
 post rightclick $name_point
 expect "^browser: menu shown $(cased "Change Space Icon…, Rename Space…, $colors, $profile, \
@@ -1084,6 +1185,13 @@ New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown�
 ../tools/window-screenshot.sh "$pid" "$out/space-menu.png" || fail "no window to capture"
 send dismiss
 expect '^browser: menu closed$' "the Space's menu didn't close"
+# So does a right-click on the Space button, which is the shown Space's.
+post rightclick "$(space_button)"
+expect "^browser: menu shown $(cased "Change Space Icon…, Rename Space…, $colors, $profile, \
+New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$" \
+  "a right-click on the Space button didn't show the shown Space's menu"
+send dismiss
+expect '^browser: menu closed$' "the Space's menu from the Space button didn't close"
 # So does a click on the … at the end of the name's row, its down and up together as a tap sends
 # them, and the menu stays (#1090): with the UI holding the keyboard, then the page.
 edit_point="202 112"
@@ -1109,8 +1217,8 @@ done
 send key s cmd
 expect '^browser: sidebar hidden$' "⌘S didn't hide the sidebar for the … out over the page"
 send move $page_point
-send move 3 300
-send move 3 306
+send move 0 300
+send move 0 306
 expect '^browser: reveal shown$' "the pointer at the window's edge didn't bring the sidebar out"
 expect '^browser: reveal window shown$' "the sidebar out didn't come on screen"
 reveal_edit="207 117"
@@ -1162,7 +1270,7 @@ New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown�
   send dismiss
   expect '^browser: menu closed$' "the Space's menu over the sidebar out didn't close"
 done
-# A tab's row and the footer's +, the panel 5 in from the window's top left.
+# A tab's row and the footer's Space button, the panel 5 in from the window's top left.
 set -- $(row 0)
 post rightclick $(($1 + 5)) $(($2 + 5))
 expect "^browser: menu shown $(cased 'Copy Link, ')" "a right-click on a tab in the sidebar out didn't show its menu"
@@ -1172,13 +1280,13 @@ menu_over_reveal "the tab's menu"
 send dismiss
 expect '^browser: menu closed$' "the tab's menu over the sidebar out didn't close"
 post click 209 $((${content#*x} - 30))
-expect "^browser: menu shown $(cased 'New Space…, New Folder…')" "the footer's + on the sidebar out didn't show its menu"
-expect '^browser: menu drawn ' "the +'s menu on the sidebar out didn't come on screen"
-../tools/window-screenshot.sh "$pid" "$out/plus-menu-reveal.png" || fail "no window to capture"
-menu_over_reveal "the footer's +'s menu"
+expect "^browser: menu shown \(.*, \)\{0,1\}$(cased 'New Space…, New Folder…')" "the Space button on the sidebar out didn't show its menu"
+expect '^browser: menu drawn ' "the Space button's menu on the sidebar out didn't come on screen"
+../tools/window-screenshot.sh "$pid" "$out/space-button-menu-reveal.png" || fail "no window to capture"
+menu_over_reveal "the Space button's menu"
 none_since '^browser: reveal hidden$' || fail "a menu on the sidebar out sent it away"
 send dismiss
-expect '^browser: menu closed$' "the +'s menu over the sidebar out didn't close"
+expect '^browser: menu closed$' "the Space button's menu over the sidebar out didn't close"
 send move $page_point
 expect '^browser: reveal hidden$' "the pointer past the sidebar out didn't send it away after its menu"
 send key s cmd
@@ -1273,7 +1381,7 @@ send key escape
 expect '^browser: rename cancelled$' \
   "escape in the name's field didn't cancel: $(lost_keyboard)"
 # Change Icon… in the Space's menu opens the icon picker under the Space's name, its arrow at the
-# icon's slot, on the Icon tab for a Space with no emoji. It's a child window with the keyboard, so
+# icon's slot, on its Icon tab, the only one a Space has. It's a child window with the keyboard, so
 # its clicks go to the key window, in points from its top left. Escape closes it with no change,
 # and the menu offers Remove Icon only once there is an icon.
 post rightclick $name_point
@@ -1306,78 +1414,44 @@ expect "^browser: iconed space $first glyph:bolt\$" \
   "a click on a glyph didn't become the Space's icon"
 expect '^browser: icon picker hidden$' "a click on a glyph didn't close the icon picker"
 ../tools/window-screenshot.sh "$pid" "$out/space-icon.png" || fail "no window to capture"
-# A click on the icon opens the picker too. On its Emoji tab, the left half of Emoji | Icon, typing
-# narrows the list and ↩ gives the Space the emoji on the plate, the first match, at once. (Keys,
-# not a click: the tab slides in over 0.2 s, and a click's place depends on where it has got to.)
+# A click on the icon opens the picker too, on its Icon tab, as a Space takes no emoji: the first
+# glyph, 27.75 in, is another than the bolt and is the Space's icon at once.
 send click 23 112
 expect "^browser: icon picker for $first on icon\$" \
   "a click on the Space's icon didn't open the picker"
 expect '^browser: icon picker shown$' "a click on the Space's icon didn't show the picker"
 expect '^browser: icon picker drawn$' "the icon picker didn't draw itself on screen"
-send clickkey 92.5 39.5
-expect '^browser: icon picker on emoji$' "a click on Emoji didn't show the Emoji tab"
-send insert fox
-send key return
-expect "^browser: iconed space $first 🦊\$" \
-  "an emoji picked on the Emoji tab didn't become the Space's icon"
-expect '^browser: icon picker hidden$' "an emoji picked on the Emoji tab didn't close the icon picker"
-../tools/window-screenshot.sh "$pid" "$out/space-emoji.png" || fail "no window to capture"
-# For a Space with an emoji, the picker opens on the Emoji tab, and its trash, after Emoji | Icon,
-# takes the icon away.
+send clickkey 27.75 76.25
+expect "^browser: iconed space $first glyph:[^ ]*\$" \
+  "the first glyph clicked in the picker didn't become the Space's icon"
+[ "$(grep '^browser: iconed space ' "$log" | tail -1)" != "browser: iconed space $first glyph:bolt" ] ||
+  fail "the first glyph clicked in the picker gave the bolt, the fifth's"
+expect '^browser: icon picker hidden$' "a click on the first glyph didn't close the icon picker"
+../tools/window-screenshot.sh "$pid" "$out/space-glyph.png" || fail "no window to capture"
+# For a Space with a glyph the menu offers Remove Icon, and Change Icon… opens the picker on the
+# Icon tab again, with no Emoji tab beside it. Escape leaves the icon as it was.
 post rightclick $name_point
 expect "^browser: menu shown $(cased "Change Space Icon…, Remove Icon, Rename Space…, $colors, $profile, \
 New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$" "a right-click on the Space's name didn't offer Remove Icon"
 send choose "$(cased 'Change Space Icon…')"
-expect "^browser: icon picker for $first on emoji\$" \
-  "Change Icon… didn't open the picker on the Emoji tab for a Space with an emoji"
+expect "^browser: icon picker for $first on icon\$" \
+  "Change Icon… didn't open the picker on the Icon tab for a Space with a glyph"
 expect '^browser: icon picker shown$' "Change Icon… didn't show the icon picker"
 expect '^browser: icon picker drawn$' "the icon picker didn't draw itself on screen"
-../tools/window-screenshot.sh "$pid" "$out/space-emoji-grid.png" all || fail "no window to capture"
-# The hand at the search's right end, 13 + 44 + 12 down, puts out the six tones along the search,
-# and the fifth, medium-dark, shows each emoji that has tones in it: "thumbs" then finds 👍🏾 first,
-# which ↩ makes the Space's icon. The default tone, the first, puts them back. Each is 20 wide,
-# ending 2 in from the search's end at 12.25 + 8 × 31.
-tone_y=69
-send clickkey 248.25 $tone_y
-send state
-send clickkey 228.25 $tone_y
-send insert thumbs
-../tools/window-screenshot.sh "$pid" "$out/emoji-tone.png" all || fail "no window to capture"
-send key return
-expect "^browser: iconed space $first 👍🏾\$" \
-  "the medium-dark tone didn't make thumbs' first match 👍🏾: $(grep '^browser: iconed space' "$log" | tail -1)"
-expect '^browser: icon picker hidden$' "the emoji picked in its tone didn't close the icon picker"
-post rightclick $name_point
-expect "^browser: menu shown $(cased "Change Space Icon…, Remove Icon, ")" "a right-click on the Space's name didn't offer Remove Icon"
-send choose "$(cased 'Change Space Icon…')"
-expect "^browser: icon picker for $first on emoji\$" "Change Icon… didn't open the picker on the Emoji tab again"
-expect '^browser: icon picker drawn$' "the icon picker didn't draw itself on screen"
-send clickkey 248.25 $tone_y
-send state
-send clickkey 148.25 $tone_y
-send clickkey 197 39.5
-expect "^browser: iconed space $first none\$" "the icon picker's trash didn't take the icon away"
-expect '^browser: icon picker hidden$' "the icon picker's trash didn't close it"
-# Remove Icon in the menu does the same.
-post rightclick $name_point
-expect "^browser: menu shown $(cased "Change Space Icon…, Rename Space…, $colors, $profile, \
-New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$" \
-  "the Space's menu offered Remove Icon after the trash"
-send choose "$(cased 'Change Space Icon…')"
-expect '^browser: icon picker shown$' "Change Icon… didn't show the icon picker"
-expect '^browser: icon picker drawn$' "the icon picker didn't draw itself on screen"
-send clickkey 151.75 76.25
-expect "^browser: iconed space $first glyph:bolt\$" \
-  "a click on a glyph didn't become the Space's icon"
+../tools/window-screenshot.sh "$pid" "$out/space-icon-grid.png" all || fail "no window to capture"
+send key escape
+expect '^browser: icon picker hidden$' "escape didn't close the icon picker for a Space with a glyph"
+none_since '^browser: iconed space' || fail "escape in the icon picker changed the Space's icon"
+# Remove Icon in the menu takes the glyph away.
 post rightclick $name_point
 expect "^browser: menu shown $(cased "Change Space Icon…, Remove Icon, Rename Space…, $colors, $profile, \
 New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$" "a right-click on the Space's name didn't offer Remove Icon"
 send choose "$(cased 'Remove Icon')"
 expect "^browser: iconed space $first none\$" "Remove Icon didn't take the Space's icon away"
-# Edit Theme Color… in the Space's menu opens the theme picker too. A swatch is the Space's colour,
-# its own hex, at its hue and lightness in the field, and the wave's knob dragged left washes the
+# Edit Theme Color… in the Space's menu opens the theme panel too. A palette is the Space's colour,
+# its own hex, at its hue and lightness in the field, and Intensity's thumb dragged left washes the
 # window's colours out, the window following as it goes; the core keeps the theme once it's let go.
-# A click outside the picker closes it.
+# A click outside the panel closes it.
 # The menu opens as a hand opens it, the release once it shows, which the menu takes: on Windows the
 # press left the browser window holding the mouse captured, so every drag in the picker went to it
 # and moved it (#2516). The picker's drags, and one from where it has nothing, leave the window's
@@ -1400,15 +1474,17 @@ expect "^browser: theme picker for $first\$" "Edit Theme Color… didn't open th
 expect '^browser: theme picker shown$' "Edit Theme Color… didn't show the theme picker"
 expect '^browser: theme picker drawn$' "the theme picker didn't draw itself on screen"
 recorded
-# From the menu it has no arrow, its card 14 inside the sidebar's edge and the window's top, as
-# Arc 1.171's is inside its 382 × 534 window there (#1400). Its window keeps the arrow's 13 left of
-# the card, so it starts a point past the edge. Linux and Windows put it on a whole point or a
-# fraction off, so a point either way passes.
+# It hangs beside the Space's name, its top at the name row's, 8 right of the sidebar's edge, the
+# window as big as the panel. Linux and Windows put it on a whole point or a fraction off, so a
+# point either way passes; the row is the sidebar's 34 tall round the name's middle.
 at=$(grep '^browser: theme picker at' "$log" | tail -1 | cut -d' ' -f5-)
 edge=$(grep '^browser: sidebar width ' "$log" | tail -1 | cut -d' ' -f4)
-echo "$at" | awk -v edge="${edge:-228}" '{ x = $1 - (edge + 1); y = $2 - 14 }
-  END { exit !(x * x <= 1 && y * y <= 1 && $3 == 370 && $4 == 509) }' ||
-  fail "Edit Theme Color… opened the theme picker at $at, not against the sidebar's edge at the top"
+echo "$at" | awk -v edge="${edge:-228}" -v beside="$(panel_at beside)" -v name="${name_point#* }" \
+  -v size="$(panel_at size)" '{ x = $1 - (edge + beside); split(size, s, " ") }
+  END { exit !(x * x <= 1 && $2 <= name + 1 && name - $2 <= 35 && $3 == s[1] && $4 == s[2]) }' ||
+  fail "Edit Theme Color… opened the theme picker at $at, not beside the Space's name"
+# A place on the panel, in the browser window's points.
+on_window() { echo "$at" | awk -v on="$*" '{ split(on, p, " "); print $1 + p[1], $2 + p[2] }'; }
 # Its shadow's window is round it, the card's shape cut out of it where the card is, or the page
 # shows through under the card (#2075). Only the Mac's host draws its own.
 if [ "$(uname)" = Darwin ]; then
@@ -1418,10 +1494,10 @@ if [ "$(uname)" = Darwin ]; then
 else
   echo "skip: the theme picker's shadow round it: only the Mac's host draws its own."
 fi
-# Between the swatches and the wave there's nothing: a drag from there changes nothing.
+# The note under the bars is only words: a drag along it changes nothing.
 themes=$(grep -c "^browser: themed space $first " "$log" || true)
-empty=$(echo "$at" | awk '{ print $1 + 13 + 178.5, $2 + 410 }')
-emptied=$(echo "$at" | awk '{ print $1 + 13 + 218.5, $2 + 410 }')
+empty=$(on_window $(panel_at note 2))
+emptied=$(on_window $(panel_at note 42))
 send press $empty
 send dragto $emptied
 send release $emptied
@@ -1430,53 +1506,63 @@ frame_kept "a drag from the picker's empty space"
   fail "a drag from the picker's empty space changed the theme: $(grep "^browser: themed space $first " "$log" | tail -1)"
 [ "$(grep '^browser: theme picker \(shown\|hidden\)$' "$log" | tail -1)" = "browser: theme picker shown" ] ||
   fail "a drag from the picker's empty space closed it"
-send clickkey "$(swatch_x 7)" $swatch_y
-blue='x=-0.619[0-9] y=-0.242[0-9] colors=1'
-expect "^browser: theme picker set $first $blue intensity=0.810 " "the blue swatch gave no colour"
-expect "^browser: colored space $first 7eb6d5\$" "the swatch didn't give the Space its colour"
-expect "^browser: themed space $first $blue intensity=0.810 " "the core didn't keep the swatch"
-# The knob's middle is 30 to 231 from the card's left, 13 in, 452 down: 192.8 at 0.81.
-knob=$(echo "$at" | awk '{ print $1 + 13 + 192.8, $2 + 452 }')
-washed=$(echo "$at" | awk '{ print $1 + 13 + 100, $2 + 452 }')
+# The sixth palette, slate, is one colour, its hex near its token's. Where the field has it is the
+# panel's to say: the steps after read it from the line the panel logs.
+send clickkey $(panel_at palette 6)
+expect "^browser: theme picker set $first x=[-0-9.]* y=[-0-9.]* colors=1 intensity=0.810 " \
+  "the slate palette gave no colour"
+main=$(grep "^browser: theme picker set $first " "$log" | tail -1 | cut -d' ' -f6-7)
+expect "^browser: colored space $first [0-9a-f]*\$" "the palette didn't give the Space its colour"
+slate=$(grep "^browser: colored space $first " "$log" | tail -1 | cut -d' ' -f5)
+near_color "$slate" "$(panel_color 6)" || fail "the slate palette coloured the Space $slate, not $(panel_color 6)"
+expect "^browser: themed space $first $main colors=1 intensity=0.810 " "the core didn't keep the palette"
+# Intensity's thumb, at 0.81, dragged to 0.35.
+knob=$(on_window $(panel_at bar intensity 0.81))
+washed=$(on_window $(panel_at bar intensity 0.35))
 send press $knob
 expect '^browser: theme picker handles 1 drawn, intensity held$' \
-  "the wave's knob wasn't drawn held as it was pressed"
+  "Intensity's thumb wasn't drawn held as it was pressed"
 send dragto $washed
 send release $washed
-# The pointer lands on a whole point, and the card's left needn't be one, so the drag ends a little
-# either side.
-expect "^browser: theme picker set $first $blue intensity=0.3[45][0-9] " \
-  "the wave's knob dragged left didn't wash the colour out"
-expect "^browser: themed space $first $blue intensity=0.3[45][0-9] " \
+# The pointer lands on a whole point, and the panel's left needn't be one, so the drag ends a
+# little either side.
+expect "^browser: theme picker set $first $main colors=1 intensity=0.3[45][0-9] " \
+  "Intensity's thumb dragged left didn't wash the colour out"
+expect "^browser: themed space $first $main colors=1 intensity=0.3[45][0-9] " \
   "the core didn't keep the theme's intensity"
-frame_kept "a drag on the wave's knob"
-# The grain's dial, 298.5 across the card and 452 down, turns for a drag across its top.
-dial=$(echo "$at" | awk '{ print $1 + 13 + 298.5, $2 + 425 }')
-turned=$(echo "$at" | awk '{ print $1 + 13 + 338.5, $2 + 425 }')
+frame_kept "a drag on Intensity's thumb"
+# Grain's thumb, at none, dragged right gives the theme grain.
+dial=$(on_window $(panel_at bar grain 0))
+turned=$(on_window $(panel_at bar grain 0.3))
 send press $dial
 send dragto $turned
 send release $turned
-expect "^browser: themed space $first $blue intensity=0.3[45][0-9] grain=0\.[0-9]*[1-9]" \
-  "a drag on the grain's dial didn't give the theme grain"
-frame_kept "a drag on the grain's dial"
-# + twice puts three colours round the blue, the others 150° and 210° on, and the third dragged
+expect "^browser: themed space $first $main colors=1 intensity=0.3[45][0-9] grain=0\.[0-9]*[1-9]" \
+  "a drag on Grain's thumb didn't give the theme grain"
+frame_kept "a drag on Grain's thumb"
+# + twice puts three colours round the slate, the others 150° and 210° on, and the third dragged
 # alone goes to a place of its own, the other two staying, which the core keeps.
-send clickkey 211.5 316.5
-expect "^browser: themed space $first x=-0.619[0-9] y=-0.242[0-9] colors=2 " "+ didn't add a second colour"
-send clickkey 211.5 316.5
-expect "^browser: themed space $first x=-0.619[0-9] y=-0.242[0-9] colors=3 " "+ didn't add a third colour"
+send clickkey $(panel_at plus 1)
+expect "^browser: themed space $first $main colors=2 " "+ didn't add a second colour"
+send clickkey $(panel_at plus 2)
+expect "^browser: themed space $first $main colors=3 " "+ didn't add a third colour"
 # Pressed before its frame is drawn, a handle wouldn't follow the drag's moves.
 expect '^browser: theme picker handles 3 drawn$' "the picker didn't draw the three colours at rest"
-# The blue is 201.4° round and 0.665 out, so the third is at 51.4°, (0.415, 0.519) in the field,
-# whose middle is 178.5 from the card's top and 13 + 178.5 from its left, at 170 a unit. Dragged
-# to (0.3, -0.55), it's 97.2° on from the blue and 0.038 nearer the middle.
-third=$(echo "$at" | awk '{ print $1 + 13 + 178.5 + 170 * 0.415, $2 + 178.5 + 170 * 0.519 }')
-placed=$(echo "$at" | awk '{ print $1 + 13 + 178.5 + 170 * 0.3, $2 + 178.5 - 170 * 0.55 }')
+# The field's point $1° round from the slate's, $2 further out.
+turned() {
+  echo "$main" | awk -v by="$1" -v out="$2" '{ x = substr($1, 3); y = substr($2, 3)
+    r = sqrt(x * x + y * y) + out; a = atan2(y, x) + by * atan2(0, -1) / 180
+    print r * cos(a), r * sin(a) }'
+}
+# The third is 210° on from the slate, as far out. Dragged to 97.2° on and 0.038 nearer the
+# middle, it goes there alone.
+third=$(on_window $(panel_at field $(turned 210 0)))
+placed=$(on_window $(panel_at field $(turned 97.2 -0.038)))
 send press $third
 expect '^browser: theme picker handles 3 drawn, 2 held$' "the third colour wasn't drawn held as it was pressed"
 send dragto $placed
 send release $placed
-alone="x=-0.619[0-9] y=-0.242[0-9] colors=3 .* places=150.00,0.0000,9[6-8]\.[0-9]*,-0.0[2-5][0-9]*"
+alone="$main colors=3 .* places=150.00,0.0000,9[6-8]\.[0-9]*,-0.0[2-5][0-9]*"
 expect "^browser: theme picker set $first $alone\$" "the third colour dragged alone didn't go to its own place"
 expect "^browser: themed space $first $alone\$" "the core didn't keep the third colour's place"
 frame_kept "a drag on a colour's dot"
@@ -1503,35 +1589,18 @@ send choose Rename Space…
 send key escape
 expect '^browser: rename cancelled$' \
   "escape in the name's field didn't cancel: $(lost_keyboard)"
-# Deleting a Space with tabs asks first, in a dialog over the window, and a click around it cancels.
-# Return deletes the Space once the dialog has gone. Its tabs close with it, and ⇧⌘T reopens them
-# here.
-post rightclick "$(dot "$second")"
+# Deleting a Space with tabs goes at once, as ⌘Z brings it back (#4409), and its tabs close with
+# it, which ⇧⌘T reopens here. The Space button's menu is the shown Space's, so the second is shown
+# first; deleting it leaves the first showing, with its own Today.
+choose_space "$second_name" "$second"
+post rightclick "$(space_button)"
 expect "^browser: menu shown $(cased "Change Space Icon…, Rename Space…, $themed, $profile, \
 New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$" \
-  "a right-click on a dot didn't show its Space's menu"
+  "a right-click on the Space button didn't show the shown Space's menu"
 post choose Delete Space
-expect '^browser: dialog shown Delete “reading 日本語”?$' "Delete Space didn't ask first"
-expect '^browser: dialog settled$' "the dialog didn't settle"
-send click 300 40
-expect '^browser: dialog cancelled$' "a click around the dialog didn't cancel it"
-expect '^browser: dialog hidden$' "the dialog didn't go"
-send state
-[ "$key" = BrowserCoreNSWindow ] || fail "the window didn't get the keyboard back: $key has it"
-none_since '^browser: spaces' || fail "a click around the dialog deleted the Space"
-post rightclick "$(dot "$second")"
-expect "^browser: menu shown $(cased "Change Space Icon…, Rename Space…, $themed, $profile, \
-New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$" \
-  "a right-click on a dot didn't show its Space's menu"
-post choose Delete Space
-expect '^browser: dialog settled$' "Delete Space didn't ask again"
-../tools/window-screenshot.sh "$pid" "$out/space-delete.png" || fail "no window to capture"
-send key return
-expect '^browser: dialog confirmed$' "return didn't choose Delete"
 expect "^browser: spaces $first\$" "Delete didn't delete the Space"
-sed -n "/^browser: drive $step: /,\$p" "$log" | grep -A 999 '^browser: dialog hidden$' |
-  grep -q "^browser: spaces $first\$" || fail "the Space went before the dialog did"
-[ "$(today)" = "$a" ] || fail "deleting another Space left this one's Today as \"$(today)\""
+none_since '^browser: dialog shown' || fail "Delete Space asked first"
+[ "$(today)" = "$a" ] || fail "deleting the Space shown left the first one's Today as \"$(today)\""
 # The toast says so, in Chrome's words off the Mac (#772), and ⌘Z brings the Space back where it
 # was, with its name and its tab, and shows it.
 undo=⌘Z
@@ -1550,16 +1619,17 @@ expect "^browser: spaces $first $second\$" "⌘Z didn't bring the Space back whe
 expect "^browser: space $second\( in .*\)\{0,1\}\$" "⌘Z didn't show the Space it brought back"
 expect "^browser: loaded [0-9]* http://localhost:$port/one.html\$" "the Space came back without its tab"
 expect "^browser: settled space $second\$" "the Space ⌘Z brought back didn't settle"
+expect '^browser: space button settled$' "the Space button's mark didn't settle after ⌘Z brought the Space back"
 # Export “reading 日本語” into Folder › Work, its own dimmed, makes the Space a folder at the bottom
 # of Work's pinned tabs and its tab the top of Work's Today, shows Work and deletes the Space, and a
 # toast offers the Undo. ⌘Z brings the Space back where it was, with its tab, and shows it (#1400).
 t=$(today)
-post rightclick "$(dot "$second")"
+post rightclick "$(space_button)"
 expect "^browser: menu shown $(cased "Change Space Icon…, Rename Space…, $themed, $profile, \
 New Folder…, Live Folders › GitHub Pull Requests, \
 Export “reading 日本語” into Folder › Work, \
 Export “reading 日本語” into Folder › reading 日本語 (disabled), Export as Markdown…, Manage Spaces…, \
-Delete Space")\$" "a right-click on a dot didn't offer Export into Folder › Work"
+Delete Space")\$" "a right-click on the Space button didn't offer Export into Folder › Work"
 ../tools/window-screenshot.sh "$pid" "$out/space-export-menu.png" || fail "no window to capture"
 post choose Work
 expect "^browser: command export-into-folder $second $first via space menu\$" \
@@ -1579,15 +1649,13 @@ expect "^browser: spaces $first $second\$" "⌘Z didn't bring the exported Space
 expect "^browser: space $second\( in .*\)\{0,1\}\$" "⌘Z didn't show the exported Space"
 expect "^browser: today $t\$" "⌘Z didn't put the exported Space's tab back: Today is \"$(today)\""
 expect "^browser: settled space $second\$" "the exported Space ⌘Z brought back didn't settle"
+expect '^browser: space button settled$' "the Space button's mark didn't settle after ⌘Z brought the exported Space back"
 # Deleted again, its tab reopens here with ⇧⌘T, and ⌘Z brings back the Space without it.
-post rightclick "$(dot "$second")"
+post rightclick "$(space_button)"
 expect "^browser: menu shown $(cased "Change Space Icon…, Rename Space…, $themed, $profile, \
 New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$" \
-  "a right-click on a dot didn't show its Space's menu"
+  "a right-click on the Space button didn't show the shown Space's menu"
 post choose Delete Space
-expect '^browser: dialog shown Delete “reading 日本語”?$' "the Space came back without its name"
-expect '^browser: dialog settled$' "the dialog didn't settle"
-send key return
 expect "^browser: spaces $first\$" "Delete didn't delete the Space it brought back"
 expect "^browser: today $a\$" "the Space shown didn't come back: Today is \"$(today)\""
 send key t cmd shift
@@ -1601,10 +1669,17 @@ send key z cmd
 expect "^browser: spaces $first $second\$" "⌘Z after ⇧⌘T didn't bring the Space back"
 expect "^browser: space $second\( in .*\)\{0,1\}\$" "⌘Z after ⇧⌘T didn't show the Space"
 expect '^browser: today $' "⌘Z brought back the tab ⇧⌘T had reopened: Today is \"$(today)\""
+expect '^browser: space button settled$' "the Space button's mark didn't settle after ⌘Z brought the Space back"
 # Each window keeps its own ⌘Z: with a Space deleted in this window and the archive cleared in a
 # second one, the second window's ⌘Z brings back the archive and not the Space, and this one's the
-# Space and not the archive.
-open_from_bar "http://localhost:$port/two.html"
+# Space and not the archive. The Space ⌘Z brought back shows no page, so ⌘T gives the field it rests
+# on the keyboard, where it opened the command bar before (#4140).
+resting_key t "Space ⌘Z brought back"
+expect '^browser: command new-tab via ui$' "⌘T in the Space ⌘Z brought back didn't reach the UI"
+send type "http://localhost:$port/two.html"
+send key return
+expect '^browser: today [0-9][0-9]*$' "the tab for two.html didn't open in the Space ⌘Z brought back"
+expect "^browser: loaded $(today) http://localhost:$port/two.html\$" "two.html didn't load in its tab"
 send key w cmd
 expect '^browser: today $' "⌘W didn't take the tab out of Today: Today is \"$(today)\""
 expect '^browser: archive [1-9][0-9]* tabs$' "⌘W didn't archive the tab"
@@ -1614,18 +1689,16 @@ expect '^browser: window opened [0-9]' "⌘N didn't open a window"
 other=$(grep '^browser: window opened ' "$log" | tail -1 | cut -d' ' -f4)
 new_window_bar
 send window 1
-post rightclick "$(dot "$second")"
+post rightclick "$(space_button)"
 # ⌘Z brought the Space back with its theme.
 expect "^browser: menu shown $(cased "Change Space Icon…, Rename Space…, $themed, $empty_profile, \
 New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$" \
-  "a right-click on a dot in the first window didn't show its Space's menu"
+  "a right-click on the Space button in the first window didn't show the shown Space's menu"
 send choose Delete Space
 expect "^browser: spaces $first\$" "Delete in the first window didn't delete the Space"
 # The window ⌘N opened, the third: the driver counts every window opened, closed ones too.
 send window 3
 send menu Clear Archive
-expect '^browser: dialog shown Clear the archive?$' "Clear Archive in the second window didn't ask first"
-send key return
 expect '^browser: archive 0 tabs$' "Clear Archive in the second window didn't empty the archive"
 send key z cmd
 expect "^browser: archive $archived tabs\$" "the second window's ⌘Z didn't bring back the archive"
@@ -1636,6 +1709,7 @@ send key z cmd
 expect "^browser: spaces $first $second\$" "the first window's ⌘Z didn't bring back its Space"
 expect "^browser: space $second\( in .*\)\{0,1\}\$" "the first window's ⌘Z didn't show the Space"
 none_since '^browser: archive 0 tabs$' || fail "the first window's ⌘Z took the archive back out"
+none_since '^browser: dialog shown' || fail "Clear Archive asked first"
 send window 3
 send key w cmd shift
 expect "^browser: window closed $other\$" "⇧⌘W didn't close the second window"
@@ -1643,36 +1717,37 @@ send window 1
 # In the Library's Spaces, the first Space's top Today row dragged onto the second's card, which is
 # empty, moves its tab there as Move to does, and the Library stays open; dragged back from there,
 # it goes home (Arc's help centre, #688). Each card's tabs are under its name, 48 + 6 + 38 down, and
-# with no pinned tabs under the divider's 15, so its first row's middle is 127 down.
+# with no pinned tabs under the card's own divider, the 15 a card keeps where the sidebar has its
+# New Tab line, so the middle of its first row of 34 is 124 down.
 # The Library opens on the section it showed last, its Spaces.
 send key l cmd shift
 expect '^browser: library section spaces$' "⇧⌘L didn't open the Library on its Spaces, as it was left"
 expect '^browser: library shown$' "⇧⌘L didn't open the Library over the cards"
 card_drag() {
-  send press $1 127
-  send dragto $(($1 + 10)) 127
-  send dragto $2 127
-  send release $2 127
+  send press $1 124
+  send dragto $(($1 + 10)) 124
+  send dragto $2 124
+  send release $2 124
 }
-card_drag 260 524
+card_drag $first_x $second_x
 expect "^browser: library dragged [0-9]* to space $second\$" \
   "the first card's tab dragged onto the second's didn't go to its Space"
 carded=$(grep '^browser: library dragged ' "$log" | tail -1 | cut -d' ' -f4)
 expect "^browser: today $carded\$" "the tab dragged onto the second card isn't its Space's Today: \"$(today)\""
 none_since '^browser: library hidden$' || fail "the drag onto the second card closed the Library"
 ../tools/window-screenshot.sh "$pid" "$out/library-card-drag.png" || fail "no window to capture"
-card_drag 524 260
+card_drag $second_x $first_x
 expect "^browser: library dragged $carded to space $first\$" \
   "the tab dragged back from the second card didn't go back to the first Space"
 expect '^browser: today $' "the tab dragged back left the second Space's Today \"$(today)\""
 none_since '^browser: library hidden$' || fail "the drag back onto the first card closed the Library"
 send key escape
 expect '^browser: library hidden$' "escape didn't close the Library after the cards' drags"
-# Empty, it goes without asking, and says so too.
-post rightclick "$(dot "$second")"
+# Empty, it goes the same way, and says so too.
+post rightclick "$(space_button)"
 expect "^browser: menu shown $(cased "Change Space Icon…, Rename Space…, $themed, $empty_profile, \
 New Folder…, Live Folders › GitHub Pull Requests, ${into}Export as Markdown…, Manage Spaces…, Delete Space")\$" \
-  "a right-click on a dot didn't show its Space's menu"
+  "a right-click on the Space button didn't show the shown Space's menu"
 send choose Delete Space
 expect "^browser: spaces $first\$" "Delete didn't delete the empty Space"
 none_since '^browser: dialog shown' || fail "deleting an empty Space asked first"
@@ -1687,8 +1762,11 @@ send key escape
 expect '^browser: rename cancelled$' \
   "escape in the name's field didn't cancel: $(lost_keyboard)"
 # Edit Theme… in ⌘T's bar, which "theme" finds first, opens the theme picker for the Space shown.
+# The Space shows no page here, so it rests on ⌘T's bar drawn in place, and ⌘T gives that bar the
+# keyboard rather than opening another over it (774d98f07, #4140).
 send key t cmd
-expect '^browser: command bar shown$' "⌘T didn't open the command bar for Edit Theme…"
+expect '^browser: resting field has the keyboard$' \
+  "⌘T didn't give the empty Space's resting bar the keyboard for Edit Theme…"
 send type theme
 send key return
 expect '^browser: command edit-theme via ' "Edit Theme… in the command bar didn't run"
@@ -1736,5 +1814,5 @@ paged=$(sed -n '/^browser: paged frames /s/[^0-9.][^0-9.]*/ /gp' "$log" | sort -
   awk '{ n += $1; m[NR] = $2; if ($3 > x) x = $3 }
     END { if (NR) printf "%d page changes, %d frames, median %.2f ms, max %.2f ms",
       NR, n, m[int((NR + 1) / 2)], x }')
-echo "ok: New Space makes an empty Space whose form takes the keyboard and Japanese input, and names it, and ⌘T opens a tab in it; ⌃1 ⌃2 ⌥⌘← ⌥⌘→ with the page or the UI focused, and the switcher's dots, show each Space with the tab it showed last, where a tab opened from the command bar no longer closes back to the tab it opened over; a dot dragged along the switcher, or a Library card by its handle, moves its Space, which ⌘Z undoes; two fingers across the sidebar page to the Space a flick or the pages' place points at, never past the last, and a wheel's tick across pages once; past the first Space, fingers and a wheel's tick bring the Library out and put it back, its Spaces section as wide as its cards, and fingers let go short of halfway put it back, and past where it opens take it on a little, its column's fill at the window's edge; a right-click on a row as the Space's rows slide in shows its tab's menu; a tab's menu moves it to another Space, which shows with it; the command bar finds the second Space by its name, Focus shows it and Move to moves the tab there, and finds a folder by its name and moves the tab into it, each of which ⌘Z undoes; a row held at the sidebar's edge pages to the next Space without joining the row under it in a split, and let go there moves to it; fingers held past the last Space ready a new Space and let go make it, with its form, and let go short of that don't; Cancel, and two fingers back, delete a new Space and go back to the Space it was made from, and fingers going on past its form rubber-band it. The first launch's lone Space, unnamed, hides its name row with Hide Space Header in the sidebar's empty space's menu, its rows rising into its place, and Show Space Header brings it back. A right-click on a Space's name, dot or Library card shows Change Space Icon…, Rename Space…, Edit Theme Color…, Set Profile, New Folder…, Manage Spaces… and Delete Space, as its ••• does, and one on the sidebar's empty space New Tab before them, which opens the command bar; the theme picker, from the form's row and the menu, the menu's against the sidebar's edge at the window's top, gives a Space its colours from its field, a swatch's own, + and the wave, and a colour dragged alone to a place of its own, the window taking them as they're made, and Remove Theme Color, offered once it has one, takes them away; an emoji picked in its icon picker, by a search and ↩, is its icon, in its dot's place in the switcher, until Remove Icon, and escape leaves it as it was; Done in the •••'s place keeps the name typed, as return does, a right-click in its field shows the field's menu, and escape cancels; a Library card's field lights with the pointer on its brush or icon slot, the brush opens the theme picker beside itself, which makes the Space light and dark, and the slot the icon picker, which another card's slot moves, both over the Library, which stays open until escape closes the picker and then it, and a click on the card's name edits it in the card with the Library left open; in a window too narrow for its cards they scroll across under two fingers and spring back from past their last. Delete asks first for a Space with tabs, in a dialog a click around cancels and return confirms, closes them once it has gone, and the toast says so until ⌘Z brings the Space back where it was with its name and tabs, ⇧⌘T reopens them in the Space shown, and ⌘Z then leaves those out; the last Space can't go. The Spaces menu names each Space and shows it, and its Rename Space opens the name's field. Move to Space offers Undo, ⌘Z takes the tab back to its Space and ⇧⌘Z moves it again. Move to › lists the other Space's Today and its folder, and moves the tab into the folder, which ⌘Z undoes. The folder's Move to Space › moves it with its tab to the other Space, the window going with it, and ⌘Z takes it back. Export “name” into Folder › another Space makes the Space a folder there, its Today tab going too, and ⌘Z brings it back whole ($out/space-export-menu.png, $out/space-exported.png). With two windows, each one's ⌘Z undoes only what was done in it: a Space deleted in one, the archive cleared in the other. A page behind another tab, in a Space not shown, in a minimized window or a hidden app is hidden and runs no animation frames, and is visible once back. Paging, the sidebar a frame: ${paged:-not logged}. Windows: $out/swipe.png, $out/library-swipe.png, $out/library-end.png, $out/library-spaces.png, $out/library-field-hover.png, $out/library-theme-picker.png, $out/library-icon-picker.png, $out/library-space-drag.png and its motion in $out/library-space-drag.mp4, $out/library-rename.png, $out/library-cards.png and its motion in $out/library-cards.mp4, $out/new-space-pull.png, $out/space-empty-menu.png, $out/space-menu.png, $out/space-edit-menu.png, $out/space-done.png, $out/space-delete.png, $out/space-deleted.png, $out/bar-space-by-name.png, $out/bar-folder-by-name.png"
-echo "  Space switch, key to the core's report: $spaces_ms. Windows: $out/space-header-hidden.png, $out/space-form.png, $out/space-form-ime.png, $out/theme-picker.png, $out/space-theme.png and its opening in $out/space-theme-open.mp4, $out/new-space.png, $out/spaces.png, $out/space-drag.png, $out/space-icon-picker.png, $out/space-icon.png, $out/space-emoji.png, $out/move-to-folder.png, $out/folder-move-menu.png, $out/folder-moved.png, $out/library-card-drag.png"
+echo "ok: New Space makes an empty Space whose form takes the keyboard and Japanese input, and names it, and ⌘T opens a tab in it; ⌃1 ⌃2 ⌥⌘← ⌥⌘→ with the page or the UI focused, and a Space chosen in the footer's Space button's menu, show each Space with the tab it showed last, the button's mark settling after each, where a tab opened from the command bar no longer closes back to the tab it opened over; a tab's row held on the Space button opens its menu, whose Space row it's let go on takes the tab, which ⌘Z takes back; a Library card dragged by its handle or flicked moves its Space, which ⌘Z undoes; two fingers across the sidebar page to the Space a flick or the pages' place points at, never past the last, and a wheel's tick across pages once; past the first Space, fingers and a wheel's tick bring the Library out and put it back, its Spaces section as wide as its cards, and fingers let go short of halfway put it back, and past where it opens take it on a little, its column's fill at the window's edge; a right-click on a row as the Space's rows slide in shows its tab's menu; a tab's menu moves it to another Space, which shows with it; the command bar finds the second Space by its name, Focus shows it and Move to moves the tab there, and finds a folder by its name and moves the tab into it, each of which ⌘Z undoes; a row held at the sidebar's edge pages to the next Space without joining the row under it in a split, and let go there moves to it; fingers held past the last Space ready a new Space and let go make it, with its form, and let go short of that don't; Cancel, and two fingers back, delete a new Space and go back to the Space it was made from, and fingers going on past its form rubber-band it. The first launch's lone Space, unnamed, hides its name row with Hide Space Header in the sidebar's empty space's menu, its rows rising into its place, and Show Space Header brings it back. A right-click on a Space's name, the Space button, which is the shown Space's, or a Library card shows Change Space Icon…, Rename Space…, Edit Theme Color…, Set Profile, New Folder…, Manage Spaces… and Delete Space, as its ••• does, and one on the sidebar's empty space New Tab before them, which opens the command bar; the theme picker, from the form's row and the menu, the menu's against the sidebar's edge at the window's top, gives a Space its colours from its field, a swatch's own, + and the wave, and a colour dragged alone to a place of its own, the window taking them as they're made, and Remove Theme Color, offered once it has one, takes them away; a glyph clicked in its icon picker, which has no Emoji tab for a Space, is its icon, in the Space button's place too, until Remove Icon, and escape leaves it as it was; Done in the •••'s place keeps the name typed, as return does, a right-click in its field shows the field's menu, and escape cancels; a Library card's field lights with the pointer on its brush or icon slot, the brush opens the theme picker beside itself, which makes the Space light and dark, and the slot the icon picker, which another card's slot moves, both over the Library, which stays open until escape closes the picker and then it, and a click on the card's name edits it in the card with the Library left open; in a window too narrow for its cards they scroll across under two fingers and spring back from past their last. Delete takes a Space with tabs at once, closing them, and the toast says so until ⌘Z brings the Space back where it was with its name and tabs, ⇧⌘T reopens them in the Space shown, and ⌘Z then leaves those out; the last Space can't go. The Spaces menu names each Space and shows it, and its Rename Space opens the name's field. Move to Space offers Undo, ⌘Z takes the tab back to its Space and ⇧⌘Z moves it again. Move to › lists the other Space's Today and its folder, and moves the tab into the folder, which ⌘Z undoes. The folder's Move to Space › moves it with its tab to the other Space, the window going with it, and ⌘Z takes it back. Export “name” into Folder › another Space makes the Space a folder there, its Today tab going too, and ⌘Z brings it back whole ($out/space-export-menu.png, $out/space-exported.png). With two windows, each one's ⌘Z undoes only what was done in it: a Space deleted in one, the archive cleared in the other. A page behind another tab, in a Space not shown, in a minimized window or a hidden app is hidden and runs no animation frames, and is visible once back. Paging, the sidebar a frame: ${paged:-not logged}. Windows: $out/swipe.png, $out/library-swipe.png, $out/library-end.png, $out/library-spaces.png, $out/library-field-hover.png, $out/library-theme-picker.png, $out/library-icon-picker.png, $out/library-space-drag.png and its motion in $out/library-space-drag.mp4, $out/library-rename.png, $out/library-cards.png and its motion in $out/library-cards.mp4, $out/new-space-pull.png, $out/space-empty-menu.png, $out/space-menu.png, $out/space-edit-menu.png, $out/space-done.png, $out/space-deleted.png, $out/bar-space-by-name.png, $out/bar-folder-by-name.png"
+echo "  Space switch, key to the core's report: $spaces_ms. Windows: $out/space-header-hidden.png, $out/space-form.png, $out/space-form-ime.png, $out/theme-picker.png, $out/space-theme.png and its opening in $out/space-theme-open.mp4, $out/new-space.png, $out/spaces.png, $out/space-drag.png, $out/space-icon-picker.png, $out/space-icon.png, $out/space-glyph.png, $out/move-to-folder.png, $out/folder-move-menu.png, $out/folder-moved.png, $out/library-card-drag.png"

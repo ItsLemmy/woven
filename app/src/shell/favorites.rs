@@ -1,11 +1,11 @@
 //! The favorites' tiles over the list, which scroll with it once they're taller than
 //! 40 % of the window (docs/ux-spec.md › Favorites).
 
-use std::{collections::HashMap, rc::Rc};
+use std::collections::HashMap;
 
 use gpui::{
-    App, Context, Hsla, MouseButton, MouseDownEvent, Role, canvas, div, hsla, img, prelude::*, px,
-    rgba, svg,
+    App, Context, Hsla, MouseButton, MouseDownEvent, Rgba, Role, canvas, div, img, prelude::*, px,
+    svg,
 };
 
 use super::return_mark::{Bitmap, Source};
@@ -14,14 +14,19 @@ use crate::icon_picker::Subject;
 use crate::tooltip::{self, Anchor, Tip};
 
 use super::{
-    Curve, DEVELOPER_TILE, DIVIDER, FAVICON_DRAWN, FAVICON_SIZE, FAVICON_X, FOLDER_TITLE_X,
-    FOOTER_HEIGHT, HAIRLINE, HOVERED, PLATE_INSET, Place, Row, SECONDARY, SEGMENT_LINE,
-    SLEEPING_FAVICON, Shell, Slot, Space, TALL_FAVORITES, TILE, TILE_COLUMNS, TILE_GAP,
-    TILE_HEIGHT, TILE_HOVERED, TILE_MARK, TILE_MARK_INSET, TILE_MIN, TILE_RADIUS, TILE_RING,
-    TILE_UNTHEMED, TILE_UNTHEMED_LIGHT, TITLE_END_INSET, TITLE_GAP, TURN_TITLE_FADE, TileTheme,
-    access::Accessible, developer_outline, rows::capture_glyph, tile_theme::RING_WIDTH, title,
+    BLOCK_GAP, Curve, DEVELOPER_TILE, DIVIDER, FAVICON_DRAWN, FAVICON_SIZE, FAVICON_X,
+    FOLDER_TITLE_X, FOOTER_HEIGHT, HAIRLINE, LIST_TOP, PLATE_INSET, Place, Row, SECONDARY,
+    SEGMENT_LINE, SLEEPING_FAVICON, Shell, Slot, Space, TALL_FAVORITES, TILE, TILE_COLUMNS,
+    TILE_GAP, TILE_HEIGHT, TILE_MARK, TILE_MARK_INSET, TILE_MIN, TILE_RADIUS, TITLE_END_INSET,
+    TITLE_GAP, TURN_TITLE_FADE,
+    access::Accessible,
+    developer_outline,
+    pane::{Pane, lift, pane},
+    rows::capture_glyph,
+    title,
 };
-use crate::palette::{Palette, Tone};
+use crate::palette::{Palette, composite, luminance};
+use crate::tokens::shell::{TILE_TINT, TILE_TINT_LEAST};
 
 /// The most favorites a Space shows, as Arc's 12 a profile. Past it a tab doesn't become one,
 /// and a list longer already, from before or an import, is kept. A split view counts as one.
@@ -105,7 +110,7 @@ impl Shell {
                     tiles.role(Role::TabList).aria_label("Favorites")
                 })
                 .absolute()
-                .top(px(self.list_start()))
+                .top(px(LIST_TOP))
                 .left_0()
                 .w(px(self.width()))
                 .when(self.tiles_scroll(), |tiles| {
@@ -132,32 +137,16 @@ impl Shell {
     pub(super) fn turning_drag(&self) -> Option<impl IntoElement + use<>> {
         let (tab, [left, top, width, height, radius], turned) = self.turning_shape()?;
         let selected = tab == self.selected && self.shown_has_plate();
-        let row_fill = if selected {
-            self.palette.selected(0.)
-        } else {
-            self.palette.plate(HOVERED)
+        let row_fill = match selected {
+            true => self.palette.shown(0.),
+            false => self.palette.hovered_row(),
         };
         let row_fill = self.window_fill().blend(row_fill);
-        let theme = selected.then(|| self.tile_theme(tab)).flatten();
-        let (shown, ring_width, ring) = shown_look(theme.as_deref(), &self.palette);
-        let tile_fill = match selected {
-            true => shown,
-            false => self.palette.plate(TILE_HOVERED),
-        };
-        let (ring_width, ring) = match selected {
-            true => (ring_width, ring),
-            false => (HAIRLINE, Level::Resting.rim_in(&self.palette).into()),
-        };
+        let (tile_fill, ring_width, ring) = self.tile_look(tab, selected, 1.);
         let row_icon = FAVICON_X - PLATE_INSET;
         let icon_left = row_icon + ((width - FAVICON_SIZE) / 2. - row_icon) * turned;
         let row_width = self.width() - 2. * PLATE_INSET;
         let title_left = icon_left + FAVICON_SIZE + TITLE_GAP;
-        let template = match theme.as_deref() {
-            Some(TileTheme::Flat { template, .. }) => Some(template.clone()),
-            _ => None,
-        };
-        // A one-colour icon's tile draws it as a white template, which fades in over it.
-        let favicon = 1. - if template.is_some() { turned } else { 0. };
         let icon = div()
             .absolute()
             .left(px(icon_left))
@@ -166,12 +155,7 @@ impl Shell {
             .when(self.page(tab).unloaded, |icon| {
                 icon.opacity(SLEEPING_FAVICON)
             })
-            .child(centred().opacity(favicon).child(self.tab_icon(tab)))
-            .children(template.map(|template| {
-                centred()
-                    .opacity(turned)
-                    .child(img(template).size(px(FAVICON_DRAWN)))
-            }));
+            .child(centred().child(self.tab_icon(tab)));
         Some(
             div()
                 .absolute()
@@ -182,12 +166,6 @@ impl Shell {
                 .rounded(px(radius))
                 .overflow_hidden()
                 .bg(self.window_fill().blend(tile_fill))
-                .children(
-                    theme
-                        .as_deref()
-                        .and_then(TileTheme::layers)
-                        .map(|layers| div().absolute().size_full().opacity(turned).child(layers)),
-                )
                 .child(
                     div()
                         .absolute()
@@ -239,18 +217,7 @@ impl Shell {
     /// rather than 4 + 1. Every tile is as wide, a short last row starting on the left, and a
     /// tile's left edge is on the half point.
     pub(super) fn tile_places(&self, count: usize) -> Vec<[f32; 3]> {
-        let room = self.width() - 2. * PLATE_INSET + TILE_GAP;
-        let fit = ((room / (TILE_MIN + TILE_GAP)).floor() as usize).clamp(1, TILE_COLUMNS as usize);
-        let widest = fit.min(count).max(1);
-        let columns = count.max(1).div_ceil(count.max(1).div_ceil(widest));
-        let width = room / columns as f32 - TILE_GAP;
-        (0..count)
-            .map(|index| {
-                let (column, row) = ((index % columns) as f32, (index / columns) as f32);
-                let left = ((PLATE_INSET + column * (width + TILE_GAP)) * 2.).round() / 2.;
-                [left, row * (TILE_HEIGHT + TILE_GAP), width]
-            })
-            .collect()
+        tile_places_in(self.width(), count)
     }
 
     /// Where each tile is drawn, down from the favorites' top: at its place or on its way there,
@@ -325,12 +292,14 @@ impl Shell {
     }
 
     /// Where the Space's pages start with `count` tiles: under them, else under the URL field.
+    /// The name's line brings the block's gap over itself, so with no tiles the pages start that
+    /// far up, and the line is where the tiles' top would be.
     pub(super) fn list_top_with(&self, count: usize) -> f32 {
         let rows = self
             .tile_places(count)
             .last()
-            .map_or(0., |&[_, top, _]| top + TILE_HEIGHT);
-        self.list_start() + if count > 0 { rows + TILE_GAP } else { 0. }
+            .map_or(-BLOCK_GAP, |&[_, top, _]| top + TILE_HEIGHT);
+        LIST_TOP + rows
     }
 
     /// Where the Space's pages start: under the tiles.
@@ -351,7 +320,7 @@ impl Shell {
     /// Whether the tiles scroll with the list, as they do while they're taller than
     /// TALL_FAVORITES of the window.
     pub(super) fn tiles_scroll(&self) -> bool {
-        self.list_top() - self.list_start() > TALL_FAVORITES * f32::from(self.viewport.height)
+        self.list_top() - LIST_TOP > TALL_FAVORITES * f32::from(self.viewport.height)
     }
 
     /// How far the tiles have gone up with the list.
@@ -364,14 +333,14 @@ impl Shell {
 
     /// Where the tiles' top is drawn.
     pub(super) fn tiles_top(&self) -> f32 {
-        self.list_start() - self.tiles_scrolled()
+        LIST_TOP - self.tiles_scrolled()
     }
 
     /// Where the Space's pages are drawn from: under the tiles, or under the URL field while the
     /// tiles scroll with them.
     pub(super) fn pages_top(&self) -> f32 {
         if self.tiles_scroll() {
-            self.list_start()
+            LIST_TOP
         } else {
             self.drawn_list_top()
         }
@@ -379,33 +348,12 @@ impl Shell {
 
     /// Where the sidebar under the tiles starts, as they're drawn.
     pub(super) fn under_tiles(&self) -> f32 {
-        (self.list_top() - self.tiles_scrolled()).max(self.list_start())
+        (self.list_top() - self.tiles_scrolled()).max(LIST_TOP)
     }
 
     /// The room a page leaves above its rows for the tiles that scroll with it.
     pub(super) fn tiles_room(&self) -> f32 {
         self.drawn_list_top() - self.pages_top()
-    }
-
-    /// How `tab`'s favicon themes its tile while it's shown: none for an emoji, which GPUI can't
-    /// give the pixels of, and for a page without a favicon or one with no opaque pixel. Made the
-    /// first time it's drawn, then kept with the tab until its favicon changes.
-    fn tile_theme(&self, tab: u64) -> Option<Rc<TileTheme>> {
-        // Dia's light theme isn't built, and its dark one's rings are baked over black.
-        if self.palette.tone == Tone::Light {
-            return None;
-        }
-        let tab = self.tabs.get(&tab)?;
-        let favicon = tab.favicon.as_ref().filter(|_| tab.page.icon.is_empty())?;
-        let mut made = tab.theme.borrow_mut();
-        match &*made {
-            Some((id, theme)) if *id == favicon.id => theme.clone(),
-            _ => {
-                let theme = TileTheme::new(favicon).map(Rc::new);
-                *made = Some((favicon.id, theme.clone()));
-                theme
-            }
-        }
     }
 
     /// The tooltip over a folder's row: its name, after a moment, hung from the row, wherever the
@@ -473,8 +421,8 @@ impl Shell {
         .inset_0()
     }
 
-    /// A favorite's tile: its favicon on a plate, which the tab shown has filled and ringed by its
-    /// icon (tile_theme.rs). A click shows it, a double-click takes it back to its URL (Dia), and a
+    /// A favorite's tile: its favicon on a plate, or the open tab's pane for the tab shown, tinted
+    /// by its icon (`tile_look`). A click shows it, a double-click takes it back to its URL (Dia), and a
     /// right-click shows its menu.
     fn tile(&self, tab: u64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let selected = self.tile_shown(tab);
@@ -485,28 +433,19 @@ impl Shell {
             None => self.hover_fill(Row::Tab(tab)),
         };
         let developer = self.page(tab).developer_mode;
-        let fill = tile_fill(&self.palette, developer, hover.unwrap_or(0.));
-        // A split's tile has the default ring, as no one icon themes it.
-        let themed = selected && self.panes(tab).len() == 1;
-        let theme = themed.then(|| self.tile_theme(tab)).flatten();
-        let (shown, ring_width, ring) = shown_look(theme.as_deref(), &self.palette);
-        // The outline takes the ring's place.
-        let ring = if selected && developer {
-            gpui::transparent_black()
-        } else {
-            ring
-        };
+        let (fill, ring_width, ring) = self.tile_look(tab, selected, hover.unwrap_or(0.));
         if selected && !developer {
             self.developer_outline_gone();
         }
-        let fill = match dragging == Some(Slot::Tab(tab)) {
-            true => self
-                .window_fill()
-                .blend(if selected { shown } else { fill }),
-            false if selected => shown,
-            false => fill,
+        // The shown one is its pane, drawn under the icon, over the window where it's dragged.
+        let fill = match (selected, dragging == Some(Slot::Tab(tab))) {
+            (true, true) => self.window_fill(),
+            (true, false) => gpui::transparent_black(),
+            (false, true) => self.window_fill().blend(fill),
+            (false, false) => fill,
         };
-        let icon = self.tile_middle(tab, theme.as_deref(), cx);
+        let shown = selected.then(|| self.shown_tile_pane(tab, hover.unwrap_or(0.)));
+        let icon = self.tile_middle(tab, cx);
         div()
             .id(("tile", tab))
             .when(self.a11y, |tile| {
@@ -524,12 +463,8 @@ impl Shell {
             .items_center()
             .justify_center()
             .rounded(px(TILE_RADIUS))
-            .border(px(if selected { ring_width } else { HAIRLINE }))
-            .border_color(if selected {
-                ring
-            } else {
-                Level::Resting.rim_in(&self.palette).into()
-            })
+            .border(px(ring_width))
+            .border_color(ring)
             .bg(fill)
             .block_mouse_except_scroll()
             .on_hover(cx.listener(move |shell, hovered: &bool, _, cx| {
@@ -552,13 +487,13 @@ impl Shell {
             )
             .relative()
             .on_click(cx.listener(move |shell, _, _, cx| shell.clicked_tile(tab, cx)))
+            .children(shown)
             .children(self.drawn_for_picker(Subject::Tab(tab)))
-            .children(theme.as_deref().and_then(TileTheme::layers))
             .child(icon)
             .when(selected && developer, |tile| {
                 tile.child(self.logged_developer_outline(tab, TILE_RADIUS))
             })
-            .child(self.framed(tab, if selected { ring_width } else { HAIRLINE }))
+            .child(self.framed(tab, ring_width))
             .children(self.tile_mark(tab))
             .children(self.keyed_ring(tab, TILE_RADIUS))
             .child(self.icon_drawn(tab))
@@ -612,9 +547,7 @@ impl Shell {
         // The first click showed it.
         if event.click_count == 2 {
             log!("browser: command back-to-pinned-url via favorite");
-            return self
-                .browser
-                .back_to_pinned_url(self.favorite_focused(tab), cx);
+            return self.back_to_pinned_url(vec![self.favorite_focused(tab)], cx);
         }
         self.press_tile(tab, event.position)
     }
@@ -639,8 +572,9 @@ impl Shell {
         tabs.into_iter().zip(places).collect()
     }
 
-    /// A tile's favicon, or a one-colour icon's white template on the tile it themes.
-    fn tile_icon(&self, tab: u64, theme: Option<&TileTheme>, cx: &App) -> gpui::Div {
+    /// A tile's favicon.
+    fn tile_icon(&self, tab: u64, cx: &App) -> gpui::Div {
+        let palette = self.palette;
         div()
             .size(px(FAVICON_SIZE))
             .flex()
@@ -650,26 +584,61 @@ impl Shell {
                 icon.opacity(SLEEPING_FAVICON)
             })
             .child(self.with_return_mark(
-                &self.palette,
+                &palette,
                 tab,
                 FAVICON_SIZE,
-                match theme {
-                    Some(TileTheme::Flat { template, .. }) => Some(Bitmap {
-                        source: Source::Decoded(template.clone()),
-                        drawn: FAVICON_DRAWN,
-                    }),
-                    _ => self.tab_bitmap_in(&self.palette, tab),
-                },
-                || {
-                    match theme {
-                        Some(TileTheme::Flat { template, .. }) => img(template.clone())
-                            .size(px(FAVICON_DRAWN))
-                            .into_any_element(),
-                        _ => self.tab_icon(tab),
-                    }
-                },
+                self.tab_bitmap_in(&palette, tab),
+                || self.tab_icon_in(&palette, tab),
                 cx,
             ))
+    }
+
+    /// `tab`'s tile's fill, ring width and ring, `hover` of the way to its pointer's step. Shown,
+    /// it's the open tab's pane (pane.rs), as one flat colour, with no ring, as a plate is never an
+    /// outline (#4401), tinted by its icon's main colour where `favorite_tint` allows; in
+    /// Developer Mode, the plain pane under its outline. Not shown, it's the quiet plate with the
+    /// resting rim.
+    pub(super) fn tile_look(&self, tab: u64, selected: bool, hover: f32) -> (Hsla, f32, Hsla) {
+        if !selected {
+            let developer = self.page(tab).developer_mode;
+            let rim = Level::Resting.rim_in(&self.palette).into();
+            return (tile_fill(&self.palette, developer, hover), HAIRLINE, rim);
+        }
+        let shown = lift(self.palette.tone, hover);
+        let fill = match self.tile_tint(tab) {
+            Some(tint) => composite(shown, tint),
+            None => shown,
+        };
+        (fill.into(), HAIRLINE, gpui::transparent_black())
+    }
+
+    /// The shown favorite's tint: its icon's main colour at the most `favorite_tint` allows over
+    /// the window shown, or None for the plain pane.
+    fn tile_tint(&self, tab: u64) -> Option<Rgba> {
+        let colour = (self.icon_colour(tab)).filter(|_| !self.page(tab).developer_mode)?;
+        let backdrops = self.palette.over_backdrops(self.space_color());
+        let amount = favorite_tint(colour, &self.palette, backdrops)?;
+        let [r, g, b] = colour;
+        Some(Rgba { r, g, b, a: amount })
+    }
+
+    /// The shown favorite's pane under its icon, the open tab's, with its tint over it.
+    fn shown_tile_pane(&self, tab: u64, hover: f32) -> gpui::Div {
+        let look = Pane {
+            tone: self.palette.tone,
+            glow: None,
+            hovered: hover,
+        };
+        let tint = self
+            .tile_tint(tab)
+            .map(|tint| div().absolute().inset_0().rounded(px(TILE_RADIUS)).bg(tint));
+        pane(look, TILE_RADIUS, 1.).children(tint)
+    }
+
+    /// How `tab`'s tile rests in the Space shown, for a test.
+    #[cfg(test)]
+    pub(super) fn resting_tile(&self, tab: u64) -> (Hsla, f32, Hsla) {
+        self.tile_look(tab, self.tile_shown(tab), 0.)
     }
 
     /// Whether `tab` can become a favorite of the Space shown, or is one already, below the most
@@ -759,7 +728,7 @@ impl Shell {
     }
 
     /// `tab`'s icon in a box `size` wide, as tab_icon draws it in a favicon's.
-    fn tab_icon_sized(&self, tab: u64, size: f32) -> gpui::AnyElement {
+    pub(super) fn tab_icon_sized(&self, tab: u64, size: f32) -> gpui::AnyElement {
         let page = self.page(tab);
         if size >= FAVICON_SIZE || !page.icon.is_empty() {
             return self.tab_icon(tab);
@@ -787,8 +756,8 @@ impl Shell {
     }
 
     /// What a tile draws in its middle: a favorite split's segments, unless it has an icon of its
-    /// own, else the favicon or the one-colour icon's template.
-    fn tile_middle(&self, tab: u64, theme: Option<&TileTheme>, cx: &App) -> gpui::AnyElement {
+    /// own, else the favicon.
+    fn tile_middle(&self, tab: u64, cx: &App) -> gpui::AnyElement {
         // A split's row dragged over the favorites is its tile too.
         let panes = self.panes(tab);
         match panes.len() > 1 && self.page(tab).icon.is_empty() {
@@ -796,7 +765,7 @@ impl Shell {
                 let width = self.tile_places(self.tile_tabs().len().max(1))[0][2];
                 self.split_icons(&panes, width, cx).into_any_element()
             }
-            false => self.tile_icon(tab, theme, cx).into_any_element(),
+            false => self.tile_icon(tab, cx).into_any_element(),
         }
     }
 
@@ -815,14 +784,7 @@ impl Shell {
             .map(|([left, top, width], &tab)| {
                 let selected = self.panes(tab).contains(&selected);
                 let developer = self.page(tab).developer_mode;
-                let themed = selected && self.panes(tab).len() == 1;
-                let theme = themed.then(|| self.tile_theme(tab)).flatten();
-                let (shown, ring_width, ring) = shown_look(theme.as_deref(), &self.palette);
-                let ring = if selected && developer {
-                    gpui::transparent_black()
-                } else {
-                    ring
-                };
+                let (fill, ring_width, ring) = self.tile_look(tab, selected, 0.);
                 let tile = div()
                     .absolute()
                     .left(px(left))
@@ -833,30 +795,22 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .rounded(px(TILE_RADIUS))
-                    .border(px(if selected { ring_width } else { HAIRLINE }))
-                    .border_color(match selected {
-                        true => ring,
-                        false => Level::Resting.rim_in(&self.palette).into(),
-                    })
-                    .bg(if selected {
-                        shown
-                    } else {
-                        tile_fill(&self.palette, developer, 0.)
-                    })
-                    .children(theme.as_deref().and_then(TileTheme::layers))
-                    .child(self.tile_middle(tab, theme.as_deref(), cx))
+                    .border(px(ring_width))
+                    .border_color(ring)
+                    .when(!selected, |tile| tile.bg(fill))
+                    .children(selected.then(|| self.shown_tile_pane(tab, 0.)))
+                    .child(self.tile_middle(tab, cx))
                     .when(selected && developer, |tile| {
                         tile.child(developer_outline(&self.palette, TILE_RADIUS))
                     });
                 #[cfg(test)]
-                let tile = tile
-                    .child(self.beside_framed(tab, if selected { ring_width } else { HAIRLINE }));
+                let tile = tile.child(self.beside_framed(tab, ring_width));
                 tile
             });
         (!favorites.is_empty()).then(|| {
             div()
                 .absolute()
-                .top(px(self.list_start()))
+                .top(px(LIST_TOP))
                 .left_0()
                 .w(px(self.width()))
                 .children(tiles)
@@ -864,34 +818,36 @@ impl Shell {
     }
 }
 
-/// A tile's fill while it isn't shown, `hover` of the way to its hover fill: a step firmer for a
-/// tab in Developer Mode.
-fn tile_fill(palette: &Palette, developer: bool, hover: f32) -> Hsla {
+/// A tile's fill while it isn't shown, `hover` of the way to its hover fill: the ink's quiet plate
+/// in both looks, a step firmer for a tab in Developer Mode.
+pub(super) fn tile_fill(palette: &Palette, developer: bool, hover: f32) -> Hsla {
     let rest = if developer { DEVELOPER_TILE } else { TILE };
-    let under = crate::palette::state_alpha(rest, crate::palette::STATE_HOVERED);
+    // The ladder's hover step over the resting plate.
+    let under = rest + crate::palette::STATE_HOVERED * (1. - rest);
     palette.plate(rest + (under - rest) * hover)
 }
 
-/// The selected tile's fill, ring width and ring: a colourful icon's ring is drawn with the blurred
-/// icon, a one-colour icon's is a border, and without a theme it's Dia's default.
-fn shown_look(theme: Option<&TileTheme>, palette: &Palette) -> (Hsla, f32, Hsla) {
-    match theme {
-        Some(TileTheme::Blur { .. }) => (palette.selected(0.), 0., gpui::transparent_black()),
-        Some(&TileTheme::Flat { fill, ring, .. }) => {
-            (rgba(fill).into(), RING_WIDTH, rgba(ring).into())
-        }
-        // The black tile is the ring's ground, whatever the theme.
-        None if palette.tone == Tone::Light => (
-            rgba(TILE_UNTHEMED_LIGHT).into(),
-            HAIRLINE,
-            hsla(0., 0., 1., TILE_RING),
-        ),
-        None => (
-            rgba(TILE_UNTHEMED).into(),
-            HAIRLINE,
-            hsla(0., 0., 1., TILE_RING),
-        ),
-    }
+/// How much of its icon's main `colour`, 0…1, the shown favorite lays over its pane (#4398), on
+/// each of the window's `backdrops`, the darkest and the lightest its glass has: soft, never the
+/// raw colour, and never darker than a tile not shown, so the shown one is lifted, never sunk.
+/// The icon isn't held to 3:1 from it: a tile has no text, and a favicon carries its own contrast,
+/// as YouTube's white play mark does. None where under TILE_TINT_LEAST is all that keeps the tile
+/// lifted, and the plain pane stays.
+pub(super) fn favorite_tint(
+    [r, g, b]: [f32; 3],
+    palette: &Palette,
+    backdrops: [Rgba; 2],
+) -> Option<f32> {
+    let colour = Rgba { r, g, b, a: 1. };
+    let (shown, idle) = (
+        lift(palette.tone, 0.),
+        tile_fill(palette, false, 0.).to_rgb(),
+    );
+    let grounds = backdrops.map(|backdrop| {
+        let floor = luminance(composite(backdrop, idle));
+        (composite(backdrop, shown), floor)
+    });
+    crate::palette::tint(&grounds, colour, TILE_TINT, TILE_TINT_LEAST)
 }
 
 /// A favicon's square, its icon in the middle.
@@ -902,6 +858,22 @@ fn centred() -> gpui::Div {
         .flex()
         .items_center()
         .justify_center()
+}
+
+/// Where `count` tiles go in a sidebar `width` wide, as `Shell::tile_places` says.
+pub(super) fn tile_places_in(width: f32, count: usize) -> Vec<[f32; 3]> {
+    let room = width - 2. * PLATE_INSET + TILE_GAP;
+    let fit = ((room / (TILE_MIN + TILE_GAP)).floor() as usize).clamp(1, TILE_COLUMNS as usize);
+    let widest = fit.min(count).max(1);
+    let columns = count.max(1).div_ceil(count.max(1).div_ceil(widest));
+    let width = room / columns as f32 - TILE_GAP;
+    (0..count)
+        .map(|index| {
+            let (column, row) = ((index % columns) as f32, (index / columns) as f32);
+            let left = ((PLATE_INSET + column * (width + TILE_GAP)) * 2.).round() / 2.;
+            [left, row * (TILE_HEIGHT + TILE_GAP), width]
+        })
+        .collect()
 }
 
 #[cfg(test)]

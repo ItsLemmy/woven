@@ -4,34 +4,38 @@
 // `reset`, `complete`, `set_text`, a placeholder colour, `set_placeholder`, key bindings scoped to
 // the field, ⌘← and ⌘→ as Home and End, word moves and selection, double- and triple-click, a
 // context menu, `Away`, scrolling to keep the caret in view with a fade where text runs past an
-// edge, and no styling of its own.
+// edge, a mode of several lines, and no styling of its own.
 //
-//! A single-line text field, with IME support through GPUI's input handler. GPUI has no text
-//! field of its own; Zed's is its editor.
+//! A text field of one line, or of several (`multi_line`), with IME support through GPUI's input
+//! handler. GPUI has no text field of its own; Zed's is its editor.
 
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     ops::Range,
     rc::Rc,
+    time::Duration,
 };
 
 use crate::menu::Closed;
 use crate::shell::MenuEntry;
-use crate::tokens::palette::{NO_THEME_ACCENT, SELECTION};
+use crate::tokens::palette::NO_THEME_SELECTION;
 use crate::tokens::text_input::PLACEHOLDER;
 use gpui::{
-    Action, App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Global,
-    GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, Point, Role, ShapedLine, SharedString, Style, Subscription,
-    TextRun, UTF16Selection, UnderlineStyle, WeakEntity, WeakFocusHandle, Window, WindowId,
-    accesskit, actions, div, fill, hsla, linear_color_stop, linear_gradient, point, prelude::*, px,
-    relative, rgb, size,
+    Action, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, CursorStyle,
+    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, Global, GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, ShapedLine, SharedString, Style,
+    Subscription, Task, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, WeakFocusHandle,
+    Window, WindowId, accesskit, actions, div, fill, hsla, linear_color_stop, linear_gradient,
+    point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::*;
 
-mod words;
+mod lines;
+pub(crate) mod words;
+
+use lines::Lines;
 
 actions!(
     text_input,
@@ -67,6 +71,11 @@ actions!(
         PasteAndGo,
         PasteAndSearch,
         OpenMenu,
+        Newline,
+        Up,
+        Down,
+        SelectUp,
+        SelectDown,
     ]
 );
 
@@ -100,11 +109,20 @@ pub fn on_leave<T: 'static>(
 }
 
 /// The user went away from the field with the keyboard still in it: a press outside it, which
-/// moves the keyboard only where it lands on something that takes it, or its own menu closed by a
-/// press away from both or by the user going to another window or app.
+/// moves the keyboard only where it lands on something that takes it, or its own menu closed by
+/// the user going to another window or app. A press that only closes that menu isn't one.
 pub struct Away;
 
 impl EventEmitter<Away> for TextInput {}
+
+/// What a composer's field (`keeps_pastes`) hands its owner instead of taking it as text: a long
+/// paste, to fold into a chip, or the clipboard's images.
+pub enum Kept {
+    Long(String),
+    Images(Vec<crate::pastes::Offered>),
+}
+
+impl EventEmitter<Kept> for TextInput {}
 
 /// Calls `listener` once the field loses the keyboard, however it goes (owner, 2026-11-02, #1414):
 /// to something else in its window, with a press away from it (`Away`), or with its window, to an
@@ -198,6 +216,35 @@ impl TextInput {
     pub(crate) fn drawn_bounds(&self) -> Option<Bounds<Pixels>> {
         self.last_bounds
     }
+}
+
+thread_local! {
+    /// How long the caret shows, then hides, as it blinks: the system's (`set_caret_blink`).
+    static BLINK: Cell<(Duration, Duration)> = const { Cell::new((HALF_SECOND, HALF_SECOND)) };
+}
+
+/// The caret's blink where the system says none: half a second shown, half hidden.
+const HALF_SECOND: Duration = Duration::from_millis(500);
+
+/// The caret blinks shown for `on`, then hidden for `off`, as the system's does.
+pub fn set_caret_blink(on: Duration, off: Duration) {
+    BLINK.set((on, off));
+}
+
+/// The caret's blink, as Zed's `BlinkManager` keeps it, though written here. It runs only while
+/// the field draws its caret focused in a window with the keyboard, not under Reduce Motion, so an
+/// idle browser stays asleep: a field that stops being drawn ends it at its next turn.
+#[derive(Default)]
+struct Blink {
+    /// The caret is hidden now, half way through a blink.
+    hidden: bool,
+    /// The blink's next turn, while it runs.
+    turn: Option<Task<()>>,
+    /// A frame drew the field since the last turn.
+    drawn: bool,
+    /// The text, selection and marked text the caret was last drawn with: a frame that draws
+    /// another shows it solid, as a keystroke or a caret move does, and blinks once it's still.
+    seen: Option<(SharedString, Range<usize>, Option<Range<usize>>)>,
 }
 
 /// Whether `window` has the keyboard now, as its platform says (`set_window_has_keyboard`).
@@ -337,6 +384,54 @@ pub fn bind_keys_for(keys: Keys, cx: &mut App) {
         KeyBinding::new("shift-f10", OpenMenu, context),
         KeyBinding::new("menu", OpenMenu, context),
     ]);
+    // A field of several lines: ⇧↩ starts a line, as in a chat's field, and ↑ ↓ move between its
+    // rows, past its first and last to its owner.
+    let lines = Some("TextInput && multi_line");
+    cx.bind_keys([
+        KeyBinding::new("shift-enter", Newline, lines),
+        KeyBinding::new("up", Up, lines),
+        KeyBinding::new("down", Down, lines),
+        KeyBinding::new("shift-up", SelectUp, lines),
+        KeyBinding::new("shift-down", SelectDown, lines),
+    ]);
+}
+
+/// What a field draws its placeholder, its caret and its selection in. A caret its owner gives
+/// none is the colour the field's text is drawn in, and a selection that colour, faint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Colors {
+    pub placeholder: Hsla,
+    pub caret: Option<Hsla>,
+    pub selection: Option<Hsla>,
+}
+
+impl Default for Colors {
+    fn default() -> Self {
+        Colors {
+            placeholder: hsla(0., 0., 0., PLACEHOLDER),
+            caret: None,
+            selection: None,
+        }
+    }
+}
+
+/// The caret and the selection a field draws: its owner's, or for either its owner gives none,
+/// the colour its text is drawn in and that colour faint, since text lies on its selection.
+fn own_or_texts(caret: Option<Hsla>, selection: Option<Hsla>, text: Hsla) -> (Hsla, Hsla) {
+    (
+        caret.unwrap_or(text),
+        selection.unwrap_or_else(|| text.opacity(NO_THEME_SELECTION)),
+    )
+}
+
+impl Colors {
+    /// A field whose owner gives its placeholder alone.
+    pub fn placeholder(placeholder: impl Into<Hsla>) -> Colors {
+        Colors {
+            placeholder: placeholder.into(),
+            ..Colors::default()
+        }
+    }
 }
 
 pub struct TextInput {
@@ -344,16 +439,25 @@ pub struct TextInput {
     content: SharedString,
     placeholder: SharedString,
     placeholder_color: Hsla,
-    caret_color: Hsla,
-    selection_color: Hsla,
+    caret_color: Option<Hsla>,
+    selection_color: Option<Hsla>,
+    /// Where its colours come from as it draws, for a field that doesn't get them from its owner
+    /// each frame.
+    follows: Option<Box<dyn Fn(&App) -> Colors>>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
     pasted: bool,
+    keeps_pastes: bool,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the line has scrolled left to keep the caret in view.
     scroll: Pixels,
+    /// The most rows a field of several lines shows before it scrolls; None for one line.
+    multi_line: Option<usize>,
+    /// A field of several lines as last laid out, and how far it has scrolled up.
+    lines: Option<Lines>,
+    scroll_y: Pixels,
     /// How wide a fade an edge with more text past it gets, and the ground it fades into.
     fade: Option<(Pixels, Hsla)>,
     is_selecting: bool,
@@ -370,24 +474,38 @@ pub struct TextInput {
     spoken: Option<SharedString>,
     /// The frame last drawn gave its window the field's input handler, which text needs to get in.
     keyboard_drawn: bool,
+    /// The placeholder starts past the caret, which would otherwise stand on its first letter.
+    after_caret: bool,
+    /// ⌘Z and ⇧⌘Z go on to the window while the field has nothing of its own to undo
+    /// (`passes_undo`).
+    undo_passes: bool,
+    /// The user has changed its text since its owner last set it.
+    edited: bool,
+    blink: Blink,
 }
 
 impl TextInput {
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        let colors = Colors::default();
         Self {
             focus_handle: cx.focus_handle(),
             content: "".into(),
             placeholder: placeholder.into(),
-            placeholder_color: hsla(0., 0., 0., PLACEHOLDER),
-            caret_color: rgb(NO_THEME_ACCENT).into(),
-            selection_color: Hsla::from(rgb(NO_THEME_ACCENT)).opacity(SELECTION),
+            placeholder_color: colors.placeholder,
+            caret_color: colors.caret,
+            selection_color: colors.selection,
+            follows: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
             pasted: false,
+            keeps_pastes: false,
             last_layout: None,
             last_bounds: None,
             scroll: px(0.),
+            multi_line: None,
+            lines: None,
+            scroll_y: px(0.),
             fade: None,
             is_selecting: false,
             word_drag: None,
@@ -397,6 +515,50 @@ impl TextInput {
             menu_shown: false,
             spoken: None,
             keyboard_drawn: false,
+            after_caret: false,
+            undo_passes: false,
+            edited: false,
+            blink: Blink::default(),
+        }
+    }
+
+    /// A field of several lines, as a composer's: ⇧↩ starts a line, a paste keeps its lines, and
+    /// it grows to `rows` rows, then scrolls. IME is as in one line: ↩ while composing commits.
+    pub fn multi_line(mut self, rows: usize) -> Self {
+        self.multi_line = Some(rows.max(1));
+        self
+    }
+
+    /// As `multi_line`, once it's made, for a field that's a composer only some of the time; None
+    /// makes it one line again, its lines joined by spaces.
+    pub fn set_multi_line(&mut self, rows: Option<usize>, cx: &mut Context<Self>) {
+        if self.multi_line == rows.map(|rows| rows.max(1)) {
+            return;
+        }
+        self.multi_line = rows.map(|rows| rows.max(1));
+        if rows.is_none() && self.content.contains('\n') {
+            // The same length, so the selection stays where it was.
+            self.content = self.content.replace('\n', " ").into();
+        }
+        self.lines = None;
+        self.scroll_y = px(0.);
+        cx.notify();
+    }
+
+    /// How many rows the frame last drawn showed it in: one for a field of one line.
+    pub fn rows_drawn(&self) -> usize {
+        match (self.multi_line, &self.lines) {
+            (Some(most), Some(lines)) => lines.rows().min(most),
+            _ => 1,
+        }
+    }
+
+    /// How much taller than one row the frame last drawn made it, for an owner whose window is as
+    /// tall as what it shows.
+    pub fn grown(&self) -> f32 {
+        match &self.lines {
+            Some(lines) => f32::from(lines.line_height) * (self.rows_drawn() - 1) as f32,
+            None => 0.,
         }
     }
 
@@ -468,34 +630,71 @@ impl TextInput {
         self
     }
 
-    /// The placeholder's colour, for a field on a dark background.
-    pub fn placeholder_color(mut self, color: impl Into<Hsla>) -> Self {
-        self.placeholder_color = color.into();
+    /// A composer's field: a long paste and the clipboard's images go to its owner (`Kept`), and
+    /// ⇧⌘V pastes text as it is, however long.
+    pub fn keeps_pastes(mut self) -> Self {
+        self.keeps_pastes = true;
         self
     }
 
-    /// The placeholder's colour as the ground under the field changes, such as with the appearance.
-    pub fn set_placeholder_color(&mut self, color: impl Into<Hsla>, cx: &mut Context<Self>) {
-        let color = color.into();
-        if color != self.placeholder_color {
-            self.placeholder_color = color;
-            cx.notify();
-        }
+    /// As `keeps_pastes`, for a field that is a composer's only while it composes.
+    pub fn set_keeps_pastes(&mut self, keeps: bool) {
+        self.keeps_pastes = keeps;
     }
 
-    /// The placeholder's colour now.
+    /// ⌘Z and ⇧⌘Z go on to the window while the field holds no text, the user hasn't changed it
+    /// and no input method composes in it, as for a field that takes the keyboard by itself:
+    /// the user didn't come to it, so the keys are for what they did last.
+    pub fn passes_undo(mut self, passes: bool) -> Self {
+        self.undo_passes = passes;
+        self
+    }
+
+    /// Whether ⌘Z and ⇧⌘Z go on to the window now.
+    fn undo_passes_now(&self) -> bool {
+        self.undo_passes && self.content.is_empty() && !self.edited && self.marked_range.is_none()
+    }
+
+    /// Its colours are what `colors` says each time it draws. A field has no colours of its own
+    /// to be made with: it outlives a change of its window's look, light to dark or to a Space of
+    /// another colour, and the gray of the look it was made in is close to the other look's
+    /// ground. So `colors` reads the look where its owner keeps it, and holds none.
+    pub fn follows(mut self, colors: impl Fn(&App) -> Colors + 'static) -> Self {
+        self.follows = Some(Box::new(colors));
+        self
+    }
+
+    /// The placeholder's colour as it was last drawn or given.
     pub fn placeholder_hsla(&self) -> Hsla {
         self.placeholder_color
     }
 
-    /// The placeholder's, caret's and selection's colours, for an input whose ground and accent
-    /// change with the Space.
+    /// Its colours as they were last drawn or given.
+    pub fn colors(&self) -> Colors {
+        Colors {
+            placeholder: self.placeholder_color,
+            caret: self.caret_color,
+            selection: self.selection_color,
+        }
+    }
+
+    /// The placeholder's, caret's and selection's colours from an owner that gives them each time
+    /// it draws, before the field does, as the command bar does on its way to every frame.
     pub fn set_colors(&mut self, placeholder: Hsla, caret: Hsla, selection: Hsla) {
+        self.wear(Colors {
+            placeholder,
+            caret: Some(caret),
+            selection: Some(selection),
+        });
+    }
+
+    /// As `set_colors`, from an owner that may give no caret or no selection of its own.
+    pub fn wear(&mut self, colors: Colors) {
         (
             self.placeholder_color,
             self.caret_color,
             self.selection_color,
-        ) = (placeholder, caret, selection);
+        ) = (colors.placeholder, colors.caret, colors.selection);
     }
 
     /// Fades an edge with more text past it over `width` into `ground`, the opaque fill under the
@@ -504,13 +703,25 @@ impl TextInput {
         self.fade = Some((width, ground));
     }
 
-    pub fn caret_color(mut self, color: impl Into<Hsla>) -> Self {
-        self.caret_color = color.into();
+    /// The placeholder starts past the caret, where a field with no other mark of its start, as a
+    /// reply field in a conversation, would show the caret on the placeholder's first letter.
+    pub fn placeholder_after_caret(mut self) -> Self {
+        self.after_caret = true;
         self
     }
 
-    pub fn selection_color(mut self, color: impl Into<Hsla>) -> Self {
-        self.selection_color = color.into();
+    /// How far in from the field's start its placeholder is drawn, while it shows.
+    pub fn placeholder_inset(&self) -> Pixels {
+        match self.after_caret && self.content.is_empty() {
+            true => CARET + CARET_GAP,
+            false => px(0.),
+        }
+    }
+
+    /// Starts with `text` in the field and the caret after it, as it was left.
+    pub fn with_draft(mut self, text: SharedString) -> Self {
+        self.selected_range = text.len()..text.len();
+        self.content = text;
         self
     }
 
@@ -529,6 +740,75 @@ impl TextInput {
     /// An input method is composing in the field, so its text isn't what the user means yet.
     pub fn composing(&self) -> bool {
         self.marked_range.is_some()
+    }
+
+    /// A frame draws the field, its caret blinking if `blinks`: shown solid while what it's drawn
+    /// with changes, blinking from the end of a shown spell after. Whether the caret shows.
+    fn blink_drawn(&mut self, blinks: bool, window: &Window, cx: &mut Context<Self>) -> bool {
+        if !blinks {
+            self.blink = Blink::default();
+            return true;
+        }
+        self.blink.drawn = true;
+        let seen = (
+            self.content.clone(),
+            self.selected_range.clone(),
+            self.marked_range.clone(),
+        );
+        if self.blink.seen.as_ref() != Some(&seen) {
+            self.blink.seen = Some(seen);
+            self.blink.hidden = false;
+            self.blink_next(window, cx);
+        } else if self.blink.turn.is_none() {
+            self.blink_next(window, cx);
+        }
+        !self.blink.hidden
+    }
+
+    /// Waits out the caret's spell shown or hidden, then turns it.
+    fn blink_next(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (on, off) = BLINK.get();
+        let spell = if self.blink.hidden { off } else { on };
+        self.blink.turn = Some(cx.spawn_in(window, async move |field, cx| {
+            cx.background_executor().timer(spell).await;
+            field
+                .update_in(cx, |field, window, cx| field.blink_turn(window, cx))
+                .ok();
+        }));
+    }
+
+    /// The caret shows or hides, while it still blinks: a field undrawn since its last turn, or
+    /// that has lost the keyboard or gone still, stops with its caret shown.
+    fn blink_turn(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // This turn runs now; it finishes as it is.
+        if let Some(turn) = self.blink.turn.take() {
+            turn.detach()
+        }
+        let blinks = self.blink.drawn
+            && self.focus_handle.is_focused(window)
+            && window_has_keyboard(window)
+            && !crate::motion::still(cx);
+        match blinks {
+            true => {
+                self.blink.hidden = !self.blink.hidden;
+                self.blink.drawn = false;
+                self.blink_next(window, cx);
+            }
+            false => self.blink = Blink::default(),
+        }
+        cx.notify();
+    }
+
+    /// Whether the caret is hidden now, part way through a blink.
+    #[cfg(test)]
+    pub(crate) fn caret_hidden(&self) -> bool {
+        self.blink.hidden
+    }
+
+    /// Whether the caret's blink has a turn to come.
+    #[cfg(test)]
+    pub(crate) fn blinking(&self) -> bool {
+        self.blink.turn.is_some()
     }
 
     /// The field's text if it isn't `last` and an input method has committed it: what Find
@@ -875,10 +1155,23 @@ impl TextInput {
         let Some(bounds) = self.last_bounds else {
             return;
         };
-        let x = (self.last_layout.as_ref())
-            .filter(|line| line.text == self.content)
-            .map_or(px(0.), |line| line.x_for_index(self.cursor_offset()));
-        let at = point(bounds.left() + x - self.scroll, bounds.bottom());
+        let at = match self
+            .lines
+            .as_ref()
+            .filter(|lines| lines.text == self.content)
+        {
+            Some(lines) => {
+                let caret = lines.position(self.cursor_offset());
+                let top = bounds.top() - self.scroll_y;
+                point(bounds.left() + caret.x, top + caret.y + lines.line_height)
+            }
+            None => {
+                let x = (self.last_layout.as_ref())
+                    .filter(|line| line.text == self.content)
+                    .map_or(px(0.), |line| line.x_for_index(self.cursor_offset()));
+                point(bounds.left() + x - self.scroll, bounds.bottom())
+            }
+        };
         self.show_menu(menu, at, true, window, cx);
     }
 
@@ -916,11 +1209,9 @@ impl TextInput {
         let chosen: Chosen = Box::new(move |closed, window, cx| {
             let away = field.update(cx, |field, _| {
                 field.menu_shown = false;
-                match closed {
-                    Closed::PressedAt(at) => !field.last_bounds.is_some_and(|it| it.contains(&at)),
-                    Closed::Left => true,
-                    Closed::Chose(_) | Closed::Otherwise => false,
-                }
+                // A press that closed the menu was spent on it, wherever it was, so the field goes
+                // on as it was: only the user leaving the window takes them away from it.
+                closed == Closed::Left
             });
             if let Some(action) = closed
                 .chosen()
@@ -972,6 +1263,14 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_as(true, window, cx)
+    }
+
+    /// A paste, which in a field that `keeps_pastes` is a chip when long and `folds`.
+    fn paste_as(&mut self, folds: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keeps_pastes {
+            return self.paste_kept(folds, window, cx);
+        }
         let field = cx.entity().downgrade();
         let window = window.window_handle();
         crate::clipboard::read_text(cx, move |text, cx| {
@@ -984,8 +1283,40 @@ impl TextInput {
         });
     }
 
+    /// A composer's paste: images to its owner, and text into the field, or to its owner when
+    /// it's long and `folds`.
+    fn paste_kept(&mut self, folds: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let field = cx.entity().downgrade();
+        let window = window.window_handle();
+        crate::clipboard::read(cx, move |item, cx| {
+            let Some(item) = item else { return };
+            let images = crate::pastes::offered(&item);
+            let text = item.text().filter(|text| !text.is_empty());
+            window
+                .update(cx, |_, window, cx| {
+                    field.update(cx, |field, cx| {
+                        if !images.is_empty() {
+                            cx.emit(Kept::Images(images));
+                        }
+                        match text {
+                            Some(text) if folds && crate::pastes::is_long(&text) => {
+                                cx.emit(Kept::Long(text))
+                            }
+                            Some(text) => field.paste_text(&text, window, cx),
+                            None => {}
+                        }
+                    })
+                })
+                .ok();
+        });
+    }
+
     fn paste_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let text = text.replace("\n", " ");
+        // A field of several lines keeps a paste's, whatever ends them.
+        let text = match self.multi_line {
+            Some(_) => text.replace("\r\n", "\n").replace('\r', "\n"),
+            None => text.replace("\n", " "),
+        };
         let text = if self.paste_and_go {
             without_javascript(&text)
         } else {
@@ -1031,11 +1362,25 @@ impl TextInput {
         if self.content.is_empty() {
             return 0;
         }
-
-        let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
-        else {
+        let Some(bounds) = self.last_bounds.as_ref() else {
             return 0;
         };
+        // A press after an edit the frame hasn't drawn yet leaves the caret where it is: the last
+        // layout is of text that's gone, and its places aren't the text's now.
+        if let Some(lines) = self.lines.as_ref() {
+            if lines.text != self.shown() {
+                return self.cursor_offset();
+            }
+            let within = position - bounds.origin;
+            let at = lines.index(point(within.x, within.y + self.scroll_y));
+            return self.text_offset(at);
+        }
+        let Some(line) = self.last_layout.as_ref() else {
+            return 0;
+        };
+        if line.text != self.shown() {
+            return self.cursor_offset();
+        }
         if position.y < bounds.top() {
             return 0;
         }
@@ -1048,12 +1393,18 @@ impl TextInput {
     /// The character under `position`, whose word a double-click selects, where a click goes to
     /// the nearest place between two. Past the text, its end.
     fn index_under_mouse(&self, position: Point<Pixels>) -> usize {
+        if self.lines.is_some() {
+            return self.index_for_mouse_position(position);
+        }
         let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
         else {
             return 0;
         };
         if self.content.is_empty() {
             return 0;
+        }
+        if line.text != self.shown() {
+            return self.cursor_offset();
         }
         match line.index_for_x(position.x - bounds.left() + self.scroll) {
             Some(index) => self.text_offset(index),
@@ -1074,6 +1425,59 @@ impl TextInput {
         }
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify()
+    }
+
+    /// ⇧↩ in a field of several lines: a newline where the caret is. While an input method
+    /// composes, the key is its own, and adds nothing here.
+    fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.multi_line.is_none() {
+            return cx.propagate();
+        }
+        if self.marked_range.is_none() {
+            self.replace_text_in_range(None, "\n", window, cx);
+        }
+    }
+
+    fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+        self.by_row(false, false, window, cx)
+    }
+
+    fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        self.by_row(true, false, window, cx)
+    }
+
+    fn select_up(&mut self, _: &SelectUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.by_row(false, true, window, cx)
+    }
+
+    fn select_down(&mut self, _: &SelectDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.by_row(true, true, window, cx)
+    }
+
+    /// The caret goes a row down or up, as near where it was across as that row has, selecting
+    /// with `select`. From the first row up, or the last down, the key is its owner's.
+    fn by_row(&mut self, down: bool, select: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The input method's while it composes, as ← and → are: its candidates take ↑ and ↓.
+        if self.composing() {
+            return;
+        }
+        let Some(lines) = (self.lines.as_ref()).filter(|lines| lines.text == self.shown()) else {
+            return cx.propagate();
+        };
+        let at = lines.position(self.shown_offset(self.cursor_offset()));
+        let tall = lines.line_height;
+        let y = match down {
+            true => at.y + tall,
+            false => at.y - tall,
+        };
+        if y < px(0.) || y >= lines.height() {
+            return cx.propagate();
+        }
+        let to = self.text_offset(lines.index(point(at.x, y + tall / 2.)));
+        match select {
+            true => self.select_to(to, window, cx),
+            false => self.move_to(to, window, cx),
+        }
     }
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
@@ -1139,12 +1543,15 @@ impl TextInput {
         self.pasted = false;
         self.last_layout = None;
         self.last_bounds = None;
+        self.lines = None;
+        self.scroll_y = px(0.);
         // A field reset to be shown again may have been hidden with the keyboard: it says it has
         // it again from the next frame that draws it so (#2847).
         self.keyboard_drawn = false;
         self.scroll = px(0.);
         self.is_selecting = false;
         self.word_drag = None;
+        self.edited = false;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -1161,6 +1568,9 @@ impl TextInput {
         self.selection_reversed = false;
         self.undirected = false;
         self.content = text;
+        // What an input method was composing went with the text it was in.
+        self.marked_range = None;
+        self.edited = false;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -1188,6 +1598,7 @@ impl TextInput {
         self.selection_reversed = true;
         self.undirected = false;
         self.content = text;
+        self.marked_range = None;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -1267,6 +1678,15 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
+        // A field of one line takes no line break, such as a key's the owner left to it.
+        let one_line;
+        let new_text = match self.multi_line {
+            Some(_) => new_text,
+            None => {
+                one_line = new_text.replace(['\n', '\r'], "");
+                one_line.as_str()
+            }
+        };
 
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
@@ -1275,6 +1695,7 @@ impl EntityInputHandler for TextInput {
         self.selection_reversed = false;
         self.marked_range.take();
         self.pasted = false;
+        self.edited = true;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -1302,6 +1723,7 @@ impl EntityInputHandler for TextInput {
             self.marked_range = None;
         }
         self.pasted = false;
+        self.edited = true;
         let insertion_start_utf16 = self.offset_to_utf16(range.start);
         let inserted_length_utf16 = new_text.encode_utf16().count();
         self.selected_range = new_selected_range_utf16
@@ -1325,6 +1747,26 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if let Some(lines) = &self.lines {
+            if self.content.is_empty() {
+                return Some(Bounds::new(bounds.origin, size(px(0.), lines.line_height)));
+            }
+            if lines.text != self.shown() {
+                return None;
+            }
+            let range = self.range_from_utf16(&range_utf16);
+            let (from, to) = (
+                lines.position(self.shown_offset(range.start)),
+                lines.position(self.shown_offset(range.end)),
+            );
+            // A range over rows is told by its first, where the input method's window goes.
+            let to_x = if to.y == from.y { to.x } else { from.x };
+            let top = bounds.top() - self.scroll_y + from.y;
+            return Some(Bounds::from_corners(
+                point(bounds.left() + from.x, top),
+                point(bounds.left() + to_x, top + lines.line_height),
+            ));
+        }
         let last_layout = self.last_layout.as_ref()?;
         // An empty field lays out its placeholder, and its caret is at its start. An input method
         // under Wayland composes for a field only once it knows where that is.
@@ -1367,6 +1809,13 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&point)?;
+        if let Some(lines) = &self.lines {
+            if lines.text != self.shown() {
+                return None;
+            }
+            let at = lines.index(gpui::point(line_point.x, line_point.y + self.scroll_y));
+            return Some(self.offset_to_utf16(self.text_offset(at)));
+        }
         let last_layout = self.last_layout.as_ref()?;
 
         if last_layout.text != self.shown() {
@@ -1384,6 +1833,9 @@ struct TextElement {
 
 struct PrepaintState {
     line: Option<ShapedLine>,
+    /// A field of several lines', in `line`'s place, and its selection, a rectangle a row.
+    lines: Option<Lines>,
+    selections: Vec<PaintQuad>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
     /// How far the line is scrolled left.
@@ -1393,7 +1845,9 @@ struct PrepaintState {
 }
 
 /// The caret's width.
-const CARET: Pixels = px(2.);
+pub(crate) const CARET: Pixels = px(2.);
+/// The room between the caret and a placeholder that starts past it.
+const CARET_GAP: Pixels = px(2.);
 
 /// Where a fade is the ground at full, from its inner side: its outer third is solid, so a glyph
 /// the field's edge cuts doesn't show a sliver.
@@ -1413,6 +1867,53 @@ fn scrolled(scroll: Pixels, caret: Pixels, text: Pixels, width: Pixels, margin: 
         scroll = caret - margin;
     }
     scroll.clamp(px(0.), end)
+}
+
+/// The text's runs, in `color`, with what an input method composes underlined.
+fn runs(
+    input: &TextInput,
+    text: &SharedString,
+    color: Hsla,
+    style: &gpui::TextStyle,
+) -> Vec<TextRun> {
+    let display_text = text;
+    let text_color = color;
+    let run = TextRun {
+        len: display_text.len(),
+        font: style.font(),
+        color: text_color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let marked_range = (input.marked_range.as_ref())
+        .map(|marked| input.shown_offset(marked.start)..input.shown_offset(marked.end));
+    if let Some(marked_range) = marked_range.as_ref() {
+        vec![
+            TextRun {
+                len: marked_range.start,
+                ..run.clone()
+            },
+            TextRun {
+                len: marked_range.end - marked_range.start,
+                underline: Some(UnderlineStyle {
+                    color: Some(run.color),
+                    thickness: px(1.0),
+                    wavy: false,
+                }),
+                ..run.clone()
+            },
+            TextRun {
+                len: display_text.len() - marked_range.end,
+                ..run
+            },
+        ]
+        .into_iter()
+        .filter(|run| run.len > 0)
+        .collect()
+    } else {
+        vec![run]
+    }
 }
 
 impl IntoElement for TextElement {
@@ -1444,8 +1945,42 @@ impl Element for TextElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        style.size.height = window.line_height().into();
-        (window.request_layout(style, [], cx), ())
+        let input = self.input.read(cx);
+        let Some(most) = input.multi_line else {
+            style.size.height = window.line_height().into();
+            return (window.request_layout(style, [], cx), ());
+        };
+        // Several lines: as many rows as its text wraps to at the width it's given, up to `most`.
+        let text_style = window.text_style();
+        let text = match input.content.is_empty() {
+            true => input.placeholder.clone(),
+            false => input.shown(),
+        };
+        let runs = runs(input, &text, text_style.color, &text_style);
+        let font_size = text_style.font_size.to_pixels(window.rem_size());
+        let tall = window.line_height();
+        let measure = move |known: gpui::Size<Option<Pixels>>,
+                            space: gpui::Size<AvailableSpace>,
+                            window: &mut Window,
+                            _: &mut App| {
+            let width = known.width.or(match space.width {
+                AvailableSpace::Definite(width) => Some(width),
+                _ => None,
+            });
+            let shaped = width.and_then(|width| {
+                let system = window.text_system();
+                system
+                    .shape_text(text.clone(), font_size, &runs, Some(width), None)
+                    .ok()
+            });
+            let rows = shaped.map_or(1, |lines| {
+                (lines.iter())
+                    .map(|line| line.wrap_boundaries().len() + 1)
+                    .sum::<usize>()
+            });
+            size(width.unwrap_or_default(), tall * rows.clamp(1, most))
+        };
+        (window.request_measured_layout(style, measure), ())
     }
 
     fn prepaint(
@@ -1457,6 +1992,9 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        if self.input.read(cx).multi_line.is_some() {
+            return self.prepaint_lines(bounds, window, cx);
+        }
         let input = self.input.read(cx);
         let content = input.shown();
         let selected = &input.selected_range;
@@ -1472,42 +2010,7 @@ impl Element for TextElement {
             (content, style.color)
         };
 
-        let run = TextRun {
-            len: display_text.len(),
-            font: style.font(),
-            color: text_color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let marked_range = (input.marked_range.as_ref())
-            .map(|marked| input.shown_offset(marked.start)..input.shown_offset(marked.end));
-        let runs = if let Some(marked_range) = marked_range.as_ref() {
-            vec![
-                TextRun {
-                    len: marked_range.start,
-                    ..run.clone()
-                },
-                TextRun {
-                    len: marked_range.end - marked_range.start,
-                    underline: Some(UnderlineStyle {
-                        color: Some(run.color),
-                        thickness: px(1.0),
-                        wavy: false,
-                    }),
-                    ..run.clone()
-                },
-                TextRun {
-                    len: display_text.len() - marked_range.end,
-                    ..run
-                },
-            ]
-            .into_iter()
-            .filter(|run| run.len > 0)
-            .collect()
-        } else {
-            vec![run]
-        };
+        let runs = runs(input, &display_text, text_color, &style);
 
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line = window
@@ -1535,7 +2038,7 @@ impl Element for TextElement {
                         point(left + cursor_pos, bounds.top()),
                         size(CARET, bounds.bottom() - bounds.top()),
                     ),
-                    input.caret_color,
+                    own_or_texts(input.caret_color, None, style.color).0,
                 )),
             )
         } else {
@@ -1545,7 +2048,7 @@ impl Element for TextElement {
                         point(left + line.x_for_index(selected_range.start), bounds.top()),
                         point(left + line.x_for_index(selected_range.end), bounds.bottom()),
                     ),
-                    input.selection_color,
+                    own_or_texts(None, input.selection_color, style.color).1,
                 )),
                 None,
             )
@@ -1574,6 +2077,8 @@ impl Element for TextElement {
         self.input.update(cx, |input, _| input.scroll = scroll);
         PrepaintState {
             line: Some(line),
+            lines: None,
+            selections: Vec::new(),
             cursor,
             selection,
             scroll,
@@ -1597,7 +2102,10 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        let line = prepaint.line.take().unwrap();
+        let Some(line) = prepaint.line.take() else {
+            return self.paint_lines(bounds, prepaint, window, cx);
+        };
+        let caret = self.caret_shown(prepaint.cursor.is_some(), window, cx);
         // A line scrolled, or longer than the field, shows only within the field's sides; its
         // glyphs may still reach above and below the line's height.
         let tall = window.line_height();
@@ -1610,22 +2118,178 @@ impl Element for TextElement {
             if let Some(selection) = prepaint.selection.take() {
                 window.paint_quad(selection)
             }
-            let origin = point(bounds.left() - prepaint.scroll, bounds.top());
+            let inset = self.input.read(cx).placeholder_inset();
+            let origin = point(bounds.left() - prepaint.scroll + inset, bounds.top());
             line.paint(origin, tall, gpui::TextAlign::Left, None, window, cx)
                 .unwrap();
             for fade in prepaint.fades.drain(..) {
                 window.paint_quad(fade);
             }
-            if focus_handle.is_focused(window)
-                && let Some(cursor) = prepaint.cursor.take()
-            {
+            if caret && let Some(cursor) = prepaint.cursor.take() {
                 window.paint_quad(cursor);
             }
         });
 
+        self.input.update(cx, |input, _| {
+            input.last_layout = Some(line);
+            input.lines = None;
+        });
+        self.drawn(bounds, window, cx);
+    }
+}
+
+impl TextElement {
+    /// A field of several lines, laid out at the width it was given, scrolled to keep the caret's
+    /// row in view.
+    fn prepaint_lines(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> PrepaintState {
+        let input = self.input.read(cx);
+        let content = input.shown();
+        let empty = content.is_empty();
+        let style = window.text_style();
+        let (text, color) = match empty {
+            true => (input.placeholder.clone(), input.placeholder_color),
+            false => (content, style.color),
+        };
+        let runs = runs(input, &text, color, &style);
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let tall = window.line_height();
+        let wrapped = (window.text_system())
+            .shape_text(
+                text.clone(),
+                font_size,
+                &runs,
+                Some(bounds.size.width),
+                None,
+            )
+            .map(|lines| lines.into_vec())
+            .unwrap_or_default();
+        let lines = Lines::new(text, wrapped, tall);
+        let selected = input.shown_offset(input.selected_range.start)
+            ..input.shown_offset(input.selected_range.end);
+        let caret = match empty {
+            true => point(px(0.), px(0.)),
+            false => lines.position(input.shown_offset(input.cursor_offset())),
+        };
+        // The rows follow the caret, moving no further than they must.
+        let height = bounds.size.height;
+        let mut scroll = (input.scroll_y).min((lines.height() - height).max(px(0.)));
+        if caret.y + tall > scroll + height {
+            scroll = caret.y + tall - height;
+        }
+        if caret.y < scroll {
+            scroll = caret.y;
+        }
+        let origin = point(bounds.left(), bounds.top() - scroll);
+        let at = |rect: Bounds<Pixels>| Bounds {
+            origin: rect.origin + origin,
+            size: rect.size,
+        };
+        let (selections, cursor) = match selected.is_empty() || empty {
+            true => (
+                Vec::new(),
+                Some(fill(
+                    at(Bounds::new(caret, size(CARET, tall))),
+                    own_or_texts(input.caret_color, None, style.color).0,
+                )),
+            ),
+            false => {
+                let ink = own_or_texts(None, input.selection_color, style.color).1;
+                let rects = lines.rects(selected, bounds.size.width);
+                (
+                    rects.into_iter().map(|rect| fill(at(rect), ink)).collect(),
+                    None,
+                )
+            }
+        };
+        self.input.update(cx, |input, _| input.scroll_y = scroll);
+        PrepaintState {
+            line: None,
+            lines: Some(lines),
+            selections,
+            cursor,
+            selection: None,
+            scroll,
+            fades: Vec::new(),
+        }
+    }
+
+    fn paint_lines(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        prepaint: &mut PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus_handle = self.input.read(cx).focus_handle.clone();
+        window.handle_input(
+            &focus_handle,
+            ElementInputHandler::new(bounds, self.input.clone()),
+            cx,
+        );
+        let Some(lines) = prepaint.lines.take() else {
+            return;
+        };
+        let caret = self.caret_shown(prepaint.cursor.is_some(), window, cx);
+        let inset = self.input.read(cx).placeholder_inset();
+        // Rows scrolled out of the field show only within it.
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for selection in prepaint.selections.drain(..) {
+                window.paint_quad(selection);
+            }
+            let mut top = bounds.top() - prepaint.scroll;
+            for (_, line) in &lines.lines {
+                let origin = point(bounds.left() + inset, top);
+                (line.paint(
+                    origin,
+                    lines.line_height,
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                ))
+                .ok();
+                top += line.size(lines.line_height).height;
+            }
+            if caret && let Some(cursor) = prepaint.cursor.take() {
+                window.paint_quad(cursor);
+            }
+        });
+        self.input.update(cx, |input, cx| {
+            let rows = input.rows_drawn();
+            input.last_layout = None;
+            input.lines = Some(lines);
+            // An owner as tall as the field read `grown` before this frame laid it out, and a
+            // notify while drawing asks for no frame: a row more or fewer draws it once more after.
+            if input.rows_drawn() != rows {
+                let field = cx.entity();
+                cx.defer(move |cx| field.update(cx, |_, cx| cx.notify()));
+            }
+        });
+        self.drawn(bounds, window, cx);
+    }
+
+    /// Whether the frame draws the field's caret, which it has if `caret`: only while it's focused,
+    /// and not while it's hidden part way through a blink. It blinks only while its window has the
+    /// keyboard, and never under Reduce Motion.
+    fn caret_shown(&self, caret: bool, window: &mut Window, cx: &mut App) -> bool {
+        let focused = self.input.read(cx).focus_handle.is_focused(window);
+        let blinks = caret && focused && window_has_keyboard(window) && !crate::motion::still(cx);
+        let shown = self
+            .input
+            .update(cx, |input, cx| input.blink_drawn(blinks, window, cx));
+        focused && shown
+    }
+
+    /// What the field keeps of a frame that drew it, either way.
+    fn drawn(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let focus_handle = self.input.read(cx).focus_handle.clone();
         let focused = focus_handle.is_focused(window);
         self.input.update(cx, |input, _cx| {
-            input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
             // GPUI gives the window the field's input handler only in a frame that draws it
             // focused, so text sent between the press that focuses it and that frame is lost.
@@ -1644,6 +2308,10 @@ impl Element for TextElement {
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Asked each frame, as its owner's look may have changed since the last.
+        if let Some(colors) = self.follows.as_ref().map(|colors| colors(cx)) {
+            self.wear(colors);
+        }
         div()
             .id("text-input")
             // A text field called what its placeholder asks for, saying what's typed in it, while
@@ -1690,7 +2358,10 @@ impl Render for TextInput {
                     })
             })
             .flex()
-            .key_context("TextInput")
+            .key_context(match self.multi_line {
+                Some(_) => "TextInput multi_line",
+                None => "TextInput",
+            })
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
@@ -1717,15 +2388,29 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::show_character_palette))
             .on_action(cx.listener(Self::open_menu))
             .on_action(cx.listener(Self::paste))
-            // A field's text has no style, so it pastes as Paste does.
+            .on_action(cx.listener(Self::newline))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::select_up))
+            .on_action(cx.listener(Self::select_down))
+            // A field's text has no style, so it pastes as Paste does, but never as a chip.
             .on_action(cx.listener(|field, _: &PasteAndMatchStyle, window, cx| {
-                field.paste(&Paste, window, cx)
+                field.paste_as(false, window, cx)
             }))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
-            // A field has no undo yet. Its ⌘Z stops here, so it doesn't undo a Clear.
-            .on_action(|_: &Undo, _, _| {})
-            .on_action(|_: &Redo, _, _| {})
+            // A field has no undo yet. Its ⌘Z stops here, so it doesn't undo a Clear, unless it
+            // passes it on (`passes_undo`).
+            .on_action(cx.listener(|field, _: &Undo, _, cx| {
+                if field.undo_passes_now() {
+                    cx.propagate()
+                }
+            }))
+            .on_action(cx.listener(|field, _: &Redo, _, cx| {
+                if field.undo_passes_now() {
+                    cx.propagate()
+                }
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -1748,9 +2433,13 @@ impl Focusable for TextInput {
 }
 
 #[cfg(test)]
+mod blink_tests;
+#[cfg(test)]
 pub(crate) mod korean;
 #[cfg(test)]
 mod leave_tests;
+#[cfg(test)]
+mod lines_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

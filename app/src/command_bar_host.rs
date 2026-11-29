@@ -187,20 +187,9 @@ impl command_bar::Host for Bar {
     fn task_agents(&self, cx: &App) -> Option<command_bar::TaskAgents> {
         let agents = browser::agents::global(cx)?;
         let agents = agents.read(cx);
-        if !agents.tasks_on() {
-            return None;
-        }
-        let listed = (agents.ask_agents().into_iter()).map(|agent| command_bar::TaskAgent {
-            id: agent.cli.id().into(),
-            name: agent.cli.name().into(),
-            glyph: agent.cli.glyph(),
-            model: agents.task_model_name(agent.cli),
-            resets: agent.resets,
-        });
-        Some(command_bar::TaskAgents {
-            agents: listed.collect(),
-            known: agents.task_agents_known(),
-        })
+        agents
+            .threads()
+            .then(|| browser::model_menu::offered(agents))
     }
 
     fn over_private(&self) -> bool {
@@ -234,6 +223,10 @@ impl command_bar::Host for Bar {
         .unwrap_or(false)
     }
 
+    fn look_for_agents(&self, cx: &mut App) {
+        agents_core::update(|agents, cx| agents.task_ask_shown(cx));
+    }
+
     fn asking(&self, shown: bool, cx: &mut App) {
         if shown {
             agents_core::update(|agents, cx| agents.task_ask_shown(cx));
@@ -255,36 +248,23 @@ impl command_bar::Host for Bar {
         }
     }
 
-    fn task_page(&self, cx: &App) -> Option<(SharedString, SharedString)> {
-        let shell = WINDOWS.with_borrow(|windows| windows.first().map(|w| w.shell.clone()));
-        let shell = shell?.upgrade()?;
-        let shell = shell.read(cx);
-        let tab = shell::shown_tab(cx);
-        let url = shell.page(tab).url;
-        let web = url.starts_with("https://") || url.starts_with("http://");
-        web.then(|| (url.into(), shell.title(tab).into()))
-    }
-
     fn run_task(
         &self,
         agent: &str,
         asked: &str,
-        page: Option<(SharedString, SharedString)>,
+        tier: browser::agents::tier::Tier,
+        model: Option<String>,
+        effort: Option<&'static str>,
+        files: browser::agents::files::Picked,
+        tabs: browser::agents::task::handed::Picked,
+        pictures: Vec<browser::agents::picture::Picture>,
         cx: &mut App,
     ) {
-        let Some(cli) = browser::agents::runner::Cli::from_id(agent) else {
-            return;
-        };
-        let shell = WINDOWS.with_borrow(|windows| windows.first().map(|w| w.shell.clone()));
-        let home = shell
-            .and_then(|shell| shell.upgrade())
-            .map_or(0, |shell| shell.read(cx).space());
-        let asked = asked.to_string();
-        let page = page.map(|(url, title)| browser::agents::task::AskedOn { url, title });
+        let agent = agent.to_string();
         // The bar folds into the slot at the foot that its task's card takes, where the window
         // shows one; elsewhere it hides, and the card fades in.
         let window = front().0;
-        let still = cx.reduce_motion();
+        let still = browser::motion::still(cx);
         let from = rgba_u32(browser::palette::current(cx).overlay);
         let folded = match update_window_in(window, cx, |shell, _| shell.fold_target()).flatten() {
             Some((to, radius, fill)) => {
@@ -315,17 +295,92 @@ impl command_bar::Host for Bar {
         update_window_in(window, cx, |shell, cx| {
             shell.command_bar_dismissed(cx);
             shell.fold_started(folded, cx);
+            shell.bar_starting();
         });
-        agents_core::update(move |agents, cx| {
-            // The card takes the slot as it comes; one that didn't start leaves it empty.
-            if agents.start_task(cli, &asked, page, home, cx).is_none() {
-                update_shells_in(cx, |shell, cx| shell.set_ask_slot(false, cx));
-            }
-        });
+        start_thread(
+            &agent,
+            asked,
+            (tier, model, effort, files, tabs, pictures),
+            window,
+            cx,
+        );
+    }
+
+    fn run_task_at_rest(
+        &self,
+        agent: &str,
+        asked: &str,
+        tier: browser::agents::tier::Tier,
+        model: Option<String>,
+        effort: Option<&'static str>,
+        files: browser::agents::files::Picked,
+        tabs: browser::agents::task::handed::Picked,
+        pictures: Vec<browser::agents::picture::Picture>,
+        cx: &mut App,
+    ) {
+        let agent = agent.to_string();
+        let window = front().0;
+        update_window_in(window, cx, |shell, _| shell.bar_starting());
+        start_thread(
+            &agent,
+            asked,
+            (tier, model, effort, files, tabs, pictures),
+            window,
+            cx,
+        );
+    }
+
+    fn lists_tabs_to_hand(&self, cx: &App) -> bool {
+        let shell = WINDOWS.with_borrow(|windows| windows.first().map(|w| w.shell.clone()));
+        (shell.and_then(|shell| shell.upgrade()))
+            .is_some_and(|shell| shell.read(cx).lists_tabs_to_offer())
+    }
+
+    fn tabs_to_hand(&self, cx: &App) -> browser::tab_picks::Offer {
+        let shell = WINDOWS.with_borrow(|windows| windows.first().map(|w| w.shell.clone()));
+        (shell.and_then(|shell| shell.upgrade())).map_or_else(Default::default, |shell| {
+            shell.read(cx).tabs_to_offer(None, cx)
+        })
+    }
+
+    fn tabs_listed(
+        &self,
+        then: Box<dyn Fn(browser::tab_picks::Offer, &mut App)>,
+        cx: &mut App,
+    ) -> Option<gpui::Subscription> {
+        let shell = WINDOWS.with_borrow(|windows| windows.first().map(|w| w.shell.clone()));
+        let shell = shell?.upgrade()?;
+        Some(cx.observe(&shell, move |shell, cx| {
+            let listed = shell.read(cx).tabs_listed();
+            then(listed, cx);
+        }))
+    }
+
+    fn files_available(&self, _: &App) -> bool {
+        browser::agents::wall::available().is_ok()
     }
 
     fn set_up_agents(&self, cx: &mut App) {
         settings::show_agents(cx);
+    }
+
+    fn composer_last(&self, cx: &App) -> command_bar::Opens {
+        let Some(agents) = browser::agents::global(cx) else {
+            return Default::default();
+        };
+        let last = agents.read(cx).composer_last(front_space(cx));
+        command_bar::Opens {
+            tier: last.tier,
+            model: (last.model().cloned()).map(|(cli, model)| (cli.id().into(), model)),
+            effort: last.effort,
+        }
+    }
+
+    fn sign_in(&self, agent: &str, _: &mut App) {
+        let Some(cli) = browser::agents::runner::Cli::from_id(agent) else {
+            return;
+        };
+        agents_core::update(move |agents, cx| agents.sign_in(cli, cx));
     }
 
     fn tooltip(&self, tip: Option<(tooltip::Tip, tooltip::Anchor)>, cx: &mut App) {
@@ -337,6 +392,78 @@ impl command_bar::Host for Bar {
             None => tooltip::dismiss(cx),
         }
     }
+}
+
+/// The Space shown in the front window, whose profile the composer remembers what it last started
+/// a thread with in.
+pub(crate) fn front_space(cx: &App) -> u64 {
+    let space = WINDOWS.with_borrow(|windows| windows.first().map(|w| w.shell.clone()));
+    (space.and_then(|shell| shell.upgrade())).map_or(0, |shell| shell.read(cx).space())
+}
+
+/// Starts the composer's thread, `asked` on `agent`'s program or account with no page of the
+/// user's, from the Space shown in the front window, at the level on the model with the files its
+/// choices hold and the tabs of the user's its chips stood for, the first two of which the profile
+/// remembers as the composer's last once it starts. Its conversation then takes the place of what
+/// `window` shows: ⌘T's slot, or a resting bar's empty page.
+fn start_thread(
+    agent: &str,
+    asked: &str,
+    (tier, model, effort, files, tabs, pictures): (
+        browser::agents::tier::Tier,
+        Option<String>,
+        Option<&'static str>,
+        browser::agents::files::Picked,
+        browser::agents::task::handed::Picked,
+        Vec<browser::agents::picture::Picture>,
+    ),
+    window: bc::bc_id,
+    cx: &mut App,
+) {
+    let home = front_space(cx);
+    let (asked, agent) = (asked.to_string(), agent.to_string());
+    agents_core::update(move |agents, cx| {
+        // An assistant's program, else a model of one of the user's accounts in ilo's loop.
+        let cli = browser::agents::runner::Cli::from_id(&agent);
+        let road = match cli {
+            Some(cli) => Some(cli.into()),
+            None => agents.loop_road(&agent, model.as_deref()),
+        };
+        let Some(road) = road else {
+            return update_shells_in(cx, |shell, cx| shell.set_ask_slot(false, cx));
+        };
+        let start = browser::agents::task::Start {
+            tier,
+            model: model.clone(),
+            effort: effort.map(String::from),
+            // The tabs picked on the composer's add menu, by their addresses alone.
+            pages: files.pages.clone(),
+            // From the system's panel off the composer's plus alone, which the start gives the
+            // thread only inside its wall.
+            files: browser::agents::files::Picked {
+                pages: Vec::new(),
+                ..files.clone()
+            },
+            // The composer's chips at the user's send, and nothing else.
+            tabs: tabs.clone(),
+            // Pasted into the composer, which go with the first message.
+            pictures: pictures.clone(),
+        };
+        let started = agents.start_task(road, &asked, None, home, start, cx);
+        // The profile keeps the last program picked; an account's is kept once accounts outlive a
+        // run (#4465's Settings › Models).
+        if let (Some(cli), true) = (cli, started.is_some()) {
+            agents.remember_start(home, cli, tier, model, effort);
+        }
+        // Its conversation takes the page's place as its card comes, which takes the slot; one
+        // that didn't start leaves the slot empty and the page as it was.
+        update_window_in(window, cx, |shell, _| {
+            shell.composed_started(started.clone().map(Into::into))
+        });
+        if started.is_none() {
+            update_shells_in(cx, |shell, cx| shell.set_ask_slot(false, cx));
+        }
+    });
 }
 
 /// `color` as the host takes a colour, 0xRRGGBBAA.

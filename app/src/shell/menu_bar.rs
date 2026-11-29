@@ -19,22 +19,24 @@ pub struct MenuBar {
     /// The shown Space's profile's extensions that run in the window, for the Extensions menu.
     pub extensions: Vec<Extension>,
     pub sidebar_hidden: bool,
-    /// Whether Top bar is on, for View's Show Top Bar or Hide Top Bar.
-    pub top_bar: bool,
     /// Whether the tab shown is pinned, or None with none shown.
     pub pinned: Option<bool>,
     /// Whether the Space shown has its pinned rows collapsed.
     pub pinned_shut: bool,
     /// Whether View's pinned tabs item would show or hide a row now, else it's dimmed.
     pub pinned_offered: bool,
+    /// Whether File › Reopen Closed Tab would bring something back now, else it's dimmed (#4408).
+    pub reopen_offered: bool,
     /// Whether Tabs › Sort Today Tabs by Site would move a row now, else it's dimmed (#2344).
     pub sort_offered: bool,
+    /// Whether Tabs › Sort Tabs into Folders would sort now, as the broom takes a click (#4252).
+    pub broom_offered: bool,
     /// Whether the page shown is in Developer Mode, or None where it can't change: no web page, or
     /// a private window.
     pub developer_mode: Option<bool>,
     /// Whether a trace is recording, which Help › Troubleshooting's item stops.
     pub tracing: bool,
-    /// Little ilo is off in Settings › Features, so File has no New Little ilo Window.
+    /// Little ilo is off in Settings › Features, so File has no New Little Window.
     pub little_off: bool,
     /// Window › Stay On Top's tick, or None where the window can't stay on top.
     pub on_top: Option<bool>,
@@ -71,10 +73,6 @@ pub struct ProfileChoice {
 
 impl MenuBar {
     /// View's item for ⌘S, by what it does now, as Arc's.
-    pub fn top_bar_title(&self) -> &'static str {
-        super::commands::top_bar_title(self.top_bar)
-    }
-
     pub fn sidebar_title(&self) -> &'static str {
         if self.sidebar_hidden {
             SHOW_SIDEBAR
@@ -148,14 +146,15 @@ impl Shell {
             spaces,
             extensions,
             sidebar_hidden: self.sidebar_hidden,
-            top_bar: self.top_bar,
             pinned,
             pinned_shut: self
                 .shown_space()
                 .is_some_and(|space| space.folders.pinned_shut),
             pinned_offered: self.offers(Command::CollapsePinned)
                 || self.offers(Command::ExpandPinned),
+            reopen_offered: self.offers(Command::ReopenClosedTab),
             sort_offered: self.offers(Command::SortBySite),
+            broom_offered: self.offers(Command::SortIntoFolders),
             developer_mode: self.developer_mode(self.selected),
             tracing: trace::recording(cx),
             little_off: !self.little_windows,
@@ -202,6 +201,9 @@ impl Shell {
     /// Control by it; the window doesn't draw it.
     pub fn update_title(&mut self, cx: &mut Context<Self>) {
         let title = match self.selected {
+            // A sign-in window's is its own, whatever its page calls itself, which can be its
+            // address.
+            _ if self.is_sign_in() => self.sign_in_title().unwrap_or_default(),
             0 => self
                 .shown_space()
                 .map(|space| space.name.clone())

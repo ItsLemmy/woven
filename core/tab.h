@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -14,15 +15,21 @@
 #include "base/scoped_observation.h"
 #include "base/task/cancelable_task_tracker.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "browser_core/agent_job_voter.h"
+#include "browser_core/link_preview_rule.h"
+#include "browser_core/page_in_field_rule.h"
+#include "browser_core/pages_to_forget.h"
 #include "browser_core/platform/system_page.h"
 #include "browser_core/protected_move_rule.h"
 #include "browser_core/public/browser_core.h"
 #include "browser_core/session.h"
+#include "browser_core/tab_background.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "components/favicon/core/favicon_driver.h"
 #include "components/favicon/core/favicon_driver_observer.h"
 #include "components/infobars/core/infobar_manager.h"
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/session_storage_namespace_handle.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -71,6 +78,9 @@ class Tab : public content::WebContentsObserver,
   static content::WebContents* FromId(bc_id id);
   // Every tab, with its page or without.
   static std::vector<Tab*> All();
+  // A window's key state or a tab's Space changed: each tab whose page has the keyboard tells the
+  // app again whether it's in a field (#4462).
+  static void InFieldsMayChange();
   // Whether |id| has its page loaded, which it hasn't without one, nor once unloaded in place by
   // Chrome, nor while opened behind and not yet shown.
   static bool Loaded(bc_id id);
@@ -140,6 +150,14 @@ class Tab : public content::WebContentsObserver,
   bool waiting_for_profile() const { return !waiting_for_.empty(); }
   // The URL of the page it's at, loaded or not, else of the one it's loading.
   GURL Url() const;
+  // What its page is using now, as its state tells the app: the camera, the microphone, and a
+  // screen's, a window's or a tab's picture. None for a page in the system's engine, or no page.
+  struct Captures {
+    bool camera = false;
+    bool microphone = false;
+    bool screen = false;
+  };
+  Captures captures() const;
   // Whether it's at |url|, or where loading |url| took it: through the redirects the load
   // followed, such as a sign-in hop, or after the page replaced its own address. So a pinned tab
   // that goes back to a pinned URL that always redirects is home, not away from it (#2338).
@@ -147,6 +165,13 @@ class Tab : public content::WebContentsObserver,
   // Keeps nothing of the page it's at (bc_tab_forget_page): its URL leaves the profile's history,
   // and it isn't archived or reopenable if it closes while still there.
   void ForgetPage();
+  // Keeps nothing of any page it has been at or goes to (bc_tab_keep_nothing): as it closes, they
+  // leave the profile's history and their origins' disk cache, and it isn't archived or
+  // reopenable.
+  void KeepNothing();
+  bool keeps_nothing() const { return forgetting_.has_value(); }
+  // Forgets now what it asked for since KeepNothing, as it closes or as the browser quits.
+  void ForgetKept();
   // Its history, with its name, icon and mute, as the session keeps it.
   SavedTab Save() const;
   // The id of its page's sessionStorage in its profile, loaded or not, which the session file keeps
@@ -215,6 +240,9 @@ class Tab : public content::WebContentsObserver,
   void ShareInstead();
   // Plays, pauses or skips the page's media, as bc_tab_media.
   void Media(int action);
+  // Pauses each video and sound playing in the page and its frames, heard or muted, as the page's
+  // own pause control does, for bc_agent_pause_media. Nothing if none plays.
+  void PauseMedia();
   bool muted() const;
 
   // Whether the page may close the tab with window.close(), as bc_tab_set_page_may_close.
@@ -250,6 +278,9 @@ class Tab : public content::WebContentsObserver,
   // The colour the tab's page shows until it draws its first frame, opaque. Each page view the tab
   // swaps in takes it too, which Chrome's views do on their own only off the Mac.
   void SetPageColor(SkColor color);
+  // The background colour of its page, 0xRRGGBB, as the engine last reported it, or none
+  // (bc_tab_background_color).
+  std::optional<uint32_t> BackgroundColor() const { return background_.color(); }
 
   // For g_browser_core_page_hung (//browser_core/hooks.h): |contents|'s page hasn't answered input
   // for Chrome's hang timeout. Its tab is BC_PAGE_HUNG until it answers, or until Wait or Reload.
@@ -262,9 +293,11 @@ class Tab : public content::WebContentsObserver,
   static void GameRunning(content::WebContents* contents, bool running);
   // Gives a hung page Chrome's hang timeout again, as Chrome's Wait does.
   void Wait();
-  // For a window that stopped showing the tab: a page whose renderer died is unloaded rather than
-  // kept with nothing to show, so it loads again once it's shown.
-  void LeftWindow();
+  // For a window that stopped showing the tab, or a tile or the park that let it go: a page whose
+  // renderer died, which neither has now, is unloaded rather than kept with nothing to show, so it
+  // loads again once it's shown. One a window or a tile, live or parked, has by then stays crashed,
+  // with its card (TileRule::KeepsCrashed).
+  void LeftSight();
   // Whether the page's renderer died while a window showed it, so its pane shows the app's card in
   // place of the page until it's loaded again.
   bool crashed() const { return crashed_; }
@@ -290,6 +323,8 @@ class Tab : public content::WebContentsObserver,
   // Space or the favorites take it.
   bool opened_as_preview() const { return opened_as_preview_; }
   void set_opened_as_preview() { opened_as_preview_ = true; }
+  // The link the tab's page asked to open in a link preview (link_preview_rule.h).
+  LinkPreviewAsk& link_preview_ask() { return link_preview_ask_; }
 
   // When a window last stopped showing the tab, else when it opened, for the auto-archive and for
   // unloading tabs unseen a while.
@@ -316,12 +351,15 @@ class Tab : public content::WebContentsObserver,
   void ObserveHelpers();
   // Tells the app the tab closed, as its page did or as Close closes it.
   void ReportClosed();
+  // Tells the app whether an agent's page has the user's keyboard in a field, if that changed.
+  void UpdateInField();
   // Finds the favicon the profile has for |url|, for a tab whose page hasn't loaded, as Chrome's
   // favicon driver finds one only for a page that has committed.
   void FindFavicon(const GURL& url);
 
   // content::WebContentsObserver:
   void DidStartNavigation(content::NavigationHandle* navigation) override;
+  void DidRedirectNavigation(content::NavigationHandle* navigation) override;
   void DidOpenRequestedURL(content::WebContents* new_contents,
                            content::RenderFrameHost* source_render_frame_host,
                            const GURL& url,
@@ -331,6 +369,7 @@ class Tab : public content::WebContentsObserver,
                            bool started_from_context_menu,
                            bool renderer_initiated) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
+  void NavigationEntryCommitted(const content::LoadCommittedDetails& details) override;
   void DidStartLoading() override;
   void DidStopLoading() override;
   void DidFirstVisuallyNonEmptyPaint() override;
@@ -344,10 +383,16 @@ class Tab : public content::WebContentsObserver,
   void TitleWasSet(content::NavigationEntry* entry) override;
   void DidToggleFullscreenModeForTab(bool entered_fullscreen, bool will_cause_resize) override;
   void DidUpdateAudioMutingState(bool muted) override;
+  void OnBackgroundColorChanged() override;
   void DidGetUserInteraction(const blink::WebInputEvent& event) override;
   void OnVisibilityChanged(content::Visibility visibility) override;
   void OnWebContentsFocused(content::RenderWidgetHost* render_widget_host) override;
+  void OnWebContentsLostFocus(content::RenderWidgetHost* render_widget_host) override;
+  void OnFocusChangedInPage(const content::FocusedNodeDetails& details) override;
   void MediaStartedPlaying(const MediaPlayerInfo& info, const content::MediaPlayerId& id) override;
+  void MediaStoppedPlaying(const MediaPlayerInfo& info,
+                           const content::MediaPlayerId& id,
+                           MediaStoppedReason reason) override;
   void BeforeUnloadFired(bool proceed) override;
   void WebContentsDestroyed() override;
 
@@ -426,6 +471,11 @@ class Tab : public content::WebContentsObserver,
   // Lays out each window showing the tab, from a task of its own, so a crashed page's pane shows
   // the app's card, or the page again.
   void LayOutSoon();
+  // Unloads a page that died, now out of sight.
+  void UnloadDead();
+  // Notes what its page's history holds for KeepNothing: each page, the hops to it, and the
+  // entries, which recently closed takes out.
+  void NoteKept();
   // Puts the core's error page on the pane's colour, and every other page back on Chrome's white.
   void ShowOnPageColor();
   // Drops the system page, and has the window show Chromium's view in its place.
@@ -437,6 +487,14 @@ class Tab : public content::WebContentsObserver,
   void HandBack(const GURL& url, base::FunctionRef<void()> load);
   // Tells the window, Site Controls and the app that the tab's page is now the other engine's.
   void EngineChanged();
+  // The pane shows the page or stopped showing it, for the card of one that died or for the
+  // system's engine: the colour kept for the app follows, and the app hears of it if a window
+  // shows the tab.
+  void CoverChangedSoon();
+  void CoverChanged();
+  // The wait for a page to stop changing its background is over.
+  void BackgroundSettled();
+  void TellBackground(TabBackground::Step step);
   // Finds the favicon of the system page's URL among the profile's, as Chrome's driver can't.
   void FetchSystemPageFavicon();
   // Decodes the system page's own icon for its |document|, and shows it, and keeps it in the
@@ -452,6 +510,11 @@ class Tab : public content::WebContentsObserver,
   void ShowSystemPageIcon(const uint8_t* png, size_t size);
 
   const bc_id id_;
+  // Whether the page's focused element takes text, and whether the page has its window's keyboard,
+  // for tab_page_in_field.
+  bool page_editable_ = false;
+  bool page_focused_ = false;
+  PageInField in_field_;
   base::WeakPtr<Profile> profile_;
   // While it waits for its profile (Restore): that profile's directory, and the id of the
   // sessionStorage the last launch saved it with, which the profile recreates once it's here.
@@ -464,6 +527,8 @@ class Tab : public content::WebContentsObserver,
   // the last launch saved it with.
   scoped_refptr<content::SessionStorageNamespaceHandle> storage_;
   bool unloading_ = false;
+  // The pages it asked for since KeepNothing, which go as it closes.
+  std::optional<PagesToForget> forgetting_;
   // A load the user is looking at, which an agent's job steps aside for.
   UserLoad user_load_;
   std::string name_;
@@ -480,6 +545,7 @@ class Tab : public content::WebContentsObserver,
   base::TimeTicks last_press_at_;
   DocumentPresses presses_;
   bool opened_as_preview_ = false;
+  LinkPreviewAsk link_preview_ask_;
   bool last_press_held_alt_ = false;
   // Whether the app was last told the page is full screen.
   bool fullscreen_ = false;
@@ -497,6 +563,9 @@ class Tab : public content::WebContentsObserver,
       infobar_observation_{this};
   // Bound once the page first plays media, as only then has it a session to hear from.
   mojo::Receiver<media_session::mojom::MediaSessionObserver> media_observer_{this};
+  // The players playing, heard or muted, which PauseMedia pauses: a muted tab, as a thread's are,
+  // has no media session to pause them by.
+  std::set<content::MediaPlayerId> playing_;
   std::unique_ptr<content::NavigationController::LoadURLParams> waiting_;
   bool crashed_ = false;
   // While the page is hung: Chrome's Wait, and the id of the renderer that hung, which Reload ends.
@@ -510,6 +579,11 @@ class Tab : public content::WebContentsObserver,
   int net_error_ = 0;
   // The page base colour the tab last gave its pages, if not Chrome's.
   std::optional<SkColor> shown_on_;
+  // The colour kept for the app, and the one wait for a page that keeps changing it. It holds the
+  // page's own while the pane shows something else, as Chromium reports a colour again only once
+  // it differs.
+  TabBackground background_;
+  base::OneShotTimer background_wait_;
   std::unique_ptr<platform::SystemPage> system_page_;
   // How many system pages the tab has made, the last of them system_page_.
   int system_pages_ = 0;

@@ -18,7 +18,7 @@
 # closing the window. Closed over
 # another app's window, one leaves that window in front and its app active, with a stand-in for the
 # app that the run opens itself. Turned off in Settings ›
-# Features, ⌥⌘N opens nothing and ⌥⌘-click on a link opens it behind, also when ⌥⌘ and the
+# General, ⌥⌘N opens nothing and ⌥⌘-click on a link opens it behind, also when ⌥⌘ and the
 # press come as the pointer reaches the link and stay down past the link target's delay, its
 # window waiting for the release (#2666).
 
@@ -103,7 +103,7 @@ grew() {
 # ⌘L's URL loads in it.
 record little-open 2
 send key n cmd alt
-expect '^browser: command new-little-window via ' "⌥⌘N didn't run New Little ilo Window"
+expect '^browser: command new-little-window via ' "⌥⌘N didn't run New Little Window"
 expect "^browser: little window opened [0-9]* profile [0-9]* home $home\$" \
   "⌥⌘N didn't open a Little ilo window for Space $home"
 little=$(opened)
@@ -132,9 +132,14 @@ refocus
 # 900 × 640 one.
 set -- $(grep '^browser: command bar at ' "$log" | tail -1 | cut -d' ' -f5-)
 bar_left=$(((ui_width - 500) / 2))
+# The host puts a window on whole points, so a third that isn't one, 213.33 in 640, is logged as the
+# point above it, 214 on the Mac: the floor or the ceiling of it passes. The third itself, and the
+# width, are the lib test's (the_bar_opens_a_third_of_the_way_down_across_the_window, #4500).
 bar_top=$((ui_height / 3))
-[ "$1" = "$bar_left" ] && [ "${2%%.*}" = "$bar_top" ] && [ "$3" = 500 ] ||
-  fail "⌘L's command bar in the Little ilo window is at $*, not at $bar_left $bar_top and 500 wide in its ${content} UI"
+bar_top_most=$(((ui_height + 2) / 3))
+[ "$1" = "$bar_left" ] && [ "${2%%.*}" -ge "$bar_top" ] && [ "${2%%.*}" -le "$bar_top_most" ] &&
+  [ "$3" = 500 ] ||
+  fail "⌘L's command bar in the Little ilo window is at $*, not at $bar_left $bar_top to $bar_top_most and 500 wide in its ${content} UI"
 ../tools/window-screenshot.sh "$pid" "$out/little-bar.png" all || fail "no window to capture"
 send type x
 refocus
@@ -168,8 +173,10 @@ send key down
 refocus
 set -- $(grep '^browser: command bar at ' "$log" | tail -1 | cut -d' ' -f5-)
 menu_left=$((ui_width - 248))
-[ "$1" = "$menu_left" ] && [ "$2" = 43.5 ] && [ "$3" = 240 ] ||
-  fail "the Spaces menu is at $*, not at $menu_left 43.5 and 240 wide in its ${content} UI"
+# Its top is 43.5, which a screen of whole points, as the hosted Mac's is, logs as 44 and a Retina one
+# as 43.5: the point either side of it passes (#4500).
+[ "$1" = "$menu_left" ] && [ "$3" = 240 ] && awk -v top="$2" 'BEGIN { exit !(top >= 43 && top <= 44) }' ||
+  fail "the Spaces menu is at $*, not at $menu_left 43 to 44 and 240 wide in its ${content} UI"
 ../tools/window-screenshot.sh "$pid" "$out/little-spaces.png" all || fail "no window to capture"
 send key escape
 expect '^browser: command bar hidden$' "escape didn't close the Spaces menu"
@@ -334,8 +341,8 @@ else
 fi
 
 # The Dock's menu, the Mac's alone: ilo's New Window and New Incognito Window, File's, in place of
-# the engine's, which opened Chrome's windows, then New Little ilo Window, which opens one for the
-# Space shown, and while one is open Hide All Little ilo Windows hides it, which Show All Little
+# the engine's, which opened Chrome's windows, then New Little Window, which opens one for the
+# Space shown, and while one is open Hide All Little Windows hides it, which Show All Little
 # ilo Windows brings back in front.
 if [ "$(uname)" = Darwin ]; then
   dock_menu() { grep '^browser: dock menu ' "$log" | tail -1 | cut -d' ' -f4-; }
@@ -355,28 +362,28 @@ if [ "$(uname)" = Darwin ]; then
     send window 1
   }
   send dock
-  expect '^browser: dock menu \(.*, \)\{0,1\}New Window, New Incognito Window, New Little ilo Window\(, .*\)\{0,1\}$' \
-    "the Dock menu doesn't have ilo's New Window, New Incognito Window and New Little ilo Window: \"$(dock_menu)\""
+  expect '^browser: dock menu \(.*, \)\{0,1\}New Window, New Incognito Window, New Little Window\(, .*\)\{0,1\}$' \
+    "the Dock menu doesn't have ilo's New Window, New Incognito Window and New Little Window: \"$(dock_menu)\""
   [ "$(dock_menu | grep -o 'New Window' | wc -l | tr -d ' ')" = 1 ] ||
     fail "the Dock menu kept the engine's New Window beside ilo's: \"$(dock_menu)\""
   dock_window "New Window" new-window "window"
   dock_window "New Incognito Window" new-private-window "private window"
-  case "$(dock_menu)" in *"All Little ilo Windows"*) fail "the Dock menu offers Show or Hide All with none open" ;; esac
-  send dock New Little ilo Window
-  expect '^browser: dock opened little window [0-9]*$' "the Dock's New Little ilo Window didn't open one"
+  case "$(dock_menu)" in *"All Little "*) fail "the Dock menu offers Show or Hide All with none open" ;; esac
+  send dock New Little Window
+  expect '^browser: dock opened little window [0-9]*$' "the Dock's New Little Window didn't open one"
   little=$(opened)
   expect "^browser: little window opened $little profile [0-9]* home $home\$" \
     "the Dock's Little ilo window isn't for Space $home"
   send dock
-  expect '^browser: dock menu .*New Little ilo Window, Hide All Little ilo Windows' \
+  expect '^browser: dock menu .*New Little Window, Hide All Little Windows' \
     "the Dock menu doesn't offer Hide All with one open: \"$(dock_menu)\""
-  send dock Hide All Little ilo Windows
-  expect "^browser: dock hid little windows $little\$" "Hide All Little ilo Windows didn't hide it"
+  send dock Hide All Little Windows
+  expect "^browser: dock hid little windows $little\$" "Hide All Little Windows didn't hide it"
   send dock
-  expect '^browser: dock menu .*New Little ilo Window, Show All Little ilo Windows' \
+  expect '^browser: dock menu .*New Little Window, Show All Little Windows' \
     "the Dock menu doesn't offer Show All with all hidden: \"$(dock_menu)\""
-  send dock Show All Little ilo Windows
-  expect "^browser: dock showed little windows $little\$" "Show All Little ilo Windows didn't show it"
+  send dock Show All Little Windows
+  expect "^browser: dock showed little windows $little\$" "Show All Little Windows didn't show it"
   expect "^browser: key window $little\$" "Show All didn't put the Little ilo window in front"
   # The driver numbers windows in the order they were made, the closed ones too.
   send window "$(grep -c '^browser: window opened ' "$log")"
@@ -403,9 +410,9 @@ if [ "$(uname)" = Darwin ]; then
   expect '^browser: window entered full screen$' "the main window didn't go full screen"
   desktop_shows 1 "$little_window" ||
     fail "the full-screen desktop didn't show the main window alone:$shown"
-  send dock Hide All Little ilo Windows
+  send dock Hide All Little Windows
   expect "^browser: dock hid little windows $little\$" "Hide All didn't hide it over full screen"
-  send dock Show All Little ilo Windows
+  send dock Show All Little Windows
   expect "^browser: dock showed little windows $little\$" "Show All didn't show it over full screen"
   desktop_shows "1 $little_window" ||
     fail "Show All didn't bring the Little ilo window over the full-screen window:$shown"
@@ -423,7 +430,7 @@ else
 fi
 
 # The menu bar's button, and on Windows the notification area's icon: none until Settings ›
-# Features turns it on, a click on it opens a Little ilo window for the Space shown, and turned off
+# General turns it on, a click on it opens a Little ilo window for the Space shown, and turned off
 # it's gone. Windows' driver can't reach Explorer's area or its flyout, so its click is the message
 # Explorer sends the icon's window for one.
 if [ "$(uname)" = Darwin ] || windows; then
@@ -434,14 +441,15 @@ if [ "$(uname)" = Darwin ] || windows; then
   send menu Settings…
   expect '^browser: settings shown ' "Settings… didn't show Settings"
   settings_drew
-  if ! grep '^browser: settings shown ' "$log" | tail -1 | grep -q ' Features$'; then
-    send clickkey $(drawn "toolbar Features")
-    expect '^browser: settings tab Features$' "a click on Features didn't show its section"
-    settings_drew Features
+  if ! grep -E '^browser: settings (shown|tab) ' "$log" | tail -1 | grep -q ' General$'; then
+    send clickkey $(drawn "toolbar General")
+    expect '^browser: settings tab General$' "a click on General didn't show its section"
+    settings_drew General
   fi
-  menu_bar_switch=$(drawn "switch little in the menu bar") ||
+  # Its button is General's last group: in_sight scrolls it up, from this show's frame.
+  in_sight "switch little in the menu bar" '^browser: settings drew General$' ||
     fail "Settings didn't draw Show in the $place's switch"
-  send clickkey $menu_bar_switch
+  send clickkey $at
   expect '^browser: little in the menu bar on$' "a click on the menu bar switch didn't turn it on"
   send statusitem
   expect '^browser: status item shown$' "turning the switch on didn't put the button in the $place"
@@ -477,9 +485,11 @@ if [ "$(uname)" = Darwin ] || windows; then
   send key w cmd
   expect "^browser: window closed $little\$" "the $place's Little ilo window didn't come to the front: ⌘W didn't close it"
   send menu Settings…
-  expect '^browser: settings shown Features$' "Settings… didn't show Features again"
-  settings_drew Features
-  send clickkey $menu_bar_switch
+  expect '^browser: settings shown General$' "Settings… didn't show General again"
+  settings_drew General
+  in_sight "switch little in the menu bar" '^browser: settings drew General$' ||
+    fail "Settings didn't draw Show in the $place's switch again"
+  send clickkey $at
   expect '^browser: little in the menu bar off$' "a click on the menu bar switch didn't turn it off"
   send statusitem
   expect '^browser: status item none$' "turning the switch off left the button in the $place"
@@ -491,14 +501,14 @@ else
   echo "skip: Little ilo's button in the menu bar or the notification area: Linux's host makes none yet."
 fi
 
-# The taskbar's jump list, Windows' alone: ilo writes its task, New Little ilo Window, which runs
+# The taskbar's jump list, Windows' alone: ilo writes its task, New Little Window, which runs
 # the browser with --new-little-window, as its first window opens, and that command opens a Little
 # ilo window for the Space shown. The driver can't open Explorer's jump list, so the run reads the task ilo wrote
 # and runs its command, as Windows runs it. A launch the browser hands on reaches the core, so that
 # part needs an engine built with core/main_delegate.cc as it is here.
 if windows; then
   await '^browser: jump list task New Little [^ ]* Window: --new-little-window$' ||
-    fail "the jump list didn't get New Little ilo Window: $(grep '^browser: jump list' "$log" | tail -1)"
+    fail "the jump list didn't get New Little Window: $(grep '^browser: jump list' "$log" | tail -1)"
   if engine_has ../core/main_delegate.cc; then
     send window 1
     ("$browser" --new-little-window < /dev/null) >> "$out/little-launch.log" 2>&1 ||
@@ -557,13 +567,14 @@ send key w cmd
 expect "^browser: window closed $little\$" "the reopened Little ilo window didn't come to the front: ⌘W didn't close it"
 send window 1
 
-# The Library's History then has a Filter button, whose Little ilo lists only its tabs.
+# The Library's History then has a Filter button, whose Little ilo lists only its tabs. Its
+# chevron is at the Library's right, 644, less 16, 10 and half its 10, and the field's middle.
 send key l cmd shift
 expect '^browser: library shown$' "⇧⌘L didn't open the Library"
-post click 372 28
-expect "^browser: menu shown $(cased 'All (checked), Closed Tabs, Little ilo, Visited')\$" \
+post click 613 26
+expect "^browser: menu shown $(cased 'All (checked), Closed Tabs, Little Window, Visited')\$" \
   "a click on the archive's Filter didn't show its menu"
-send choose "$(cased 'Little ilo')"
+send choose "$(cased 'Little Window')"
 expect '^browser: archive filter little$' "choosing Little ilo didn't filter the archive"
 ../tools/window-screenshot.sh "$pid" "$out/little-archive.png" || fail "no window to capture"
 send key l cmd shift
@@ -603,10 +614,10 @@ look_theme() {
   refocus
 }
 look_theme
-send clickkey "$(swatch_x 7)" $swatch_y
-expect '^browser: colored space [0-9]* [0-9a-f]*$' "the blue swatch didn't colour the Space"
+send clickkey $(panel_at palette 2)
+expect '^browser: colored space [0-9]* [0-9a-f]*$' "the blue palette didn't colour the Space"
 refocus
-send clickkey 191.3 49
+send clickkey $(panel_at look light)
 expect "^browser: little window for $home looks .*appearance=light" \
   "the Little ilo window didn't take its Space's light theme"
 send key escape
@@ -614,7 +625,7 @@ expect '^browser: theme picker hidden$' "escape didn't close the theme picker"
 send window "$look_window"
 ../tools/window-screenshot.sh "$pid" "$out/little-light.png" all || fail "no window to capture"
 look_theme
-send clickkey 231.7 49
+send clickkey $(panel_at look dark)
 expect "^browser: little window for $home looks .*appearance=dark" \
   "the Little ilo window didn't take its Space's dark theme"
 send key escape
@@ -813,15 +824,19 @@ if [ "$active" = 1 ]; then
 else
   echo "skip: the unused Little ilo window. Browser wasn't the active app."
 fi
-# Little ilo off in Settings › Features (#1636): ⌥⌘N opens nothing, and ⌥⌘-click on a link opens
+# Little ilo off in Settings › General (#1636): ⌥⌘N opens nothing, and ⌥⌘-click on a link opens
 # it behind, as ⌘-click does. On again after.
 send window 1
 send menu Settings…
 expect '^browser: settings shown ' "Settings… didn't show Settings"
 settings_drew
-send clickkey $(drawn "toolbar Features")
-settings_drew Features
-click_in_sight "switch little windows"
+if ! grep -E '^browser: settings (shown|tab) ' "$log" | tail -1 | grep -q ' General$'; then
+  send clickkey $(drawn "toolbar General")
+  settings_drew General
+fi
+in_sight "switch little windows" '^browser: settings drew General$' ||
+  fail "Settings didn't draw Little ilo's switch"
+send clickkey $at
 expect '^browser: little windows off$' "a click on Little ilo's switch didn't turn it off"
 ../tools/window-screenshot.sh "$pid" "$out/little-off.png" || fail "no window to capture"
 send key w cmd
@@ -903,9 +918,11 @@ done
 ! sed -n "/^browser: drive $off_from: /,\$p" "$log" | grep -q '^browser: little window opened ' ||
   fail "with Little ilo off, ⌥⌘N or ⌥⌘-click opened a Little ilo window"
 send menu Settings…
-expect '^browser: settings shown Features$' "Settings… didn't show Features again"
-settings_drew Features
-click_in_sight "switch little windows"
+expect '^browser: settings shown General$' "Settings… didn't show General again"
+settings_drew General
+in_sight "switch little windows" '^browser: settings drew General$' ||
+  fail "Settings didn't draw Little ilo's switch"
+send clickkey $at
 expect '^browser: little windows on$' "a click on Little ilo's switch didn't turn it on again"
 send key w cmd
 exec 3>&-
@@ -995,7 +1012,12 @@ if [ "$active" = 1 ]; then
   popped=$(sed -n "s/^browser: little window $opener popup $popup_tab in window \([0-9]*\) at \(.*\)\$/\1 \2/p" "$log" | tail -1)
   set -- $popped
   popup_window=$1
-  [ "$4 $5" = "500 616" ] || fail "the pop-up's window is $4 by $5, not its page's 480 by 560 under its bar"
+  # Its page's size with the card's inset at each side and below, and the Little bar over it, as
+  # window_frames.rs's popup lays it out from tokens.toml's [shell].
+  inset=$(token shell card-inset)
+  popup_size="$((480 + 2 * inset)) $((560 + $(token shell little-bar) + inset))"
+  [ "$4 $5" = "$popup_size" ] ||
+    fail "the pop-up's window is $4 by $5, not $popup_size: its page's 480 by 560 under its bar"
   expect "^browser: title $popup_tab signin ready\$" "the sign-in pop-up didn't draw"
   ../tools/window-screenshot.sh "$pid" "$out/little-popup.png" all || fail "no window to capture"
   send window "$(grep -c '^browser: window opened ' "$log")"
@@ -1019,7 +1041,7 @@ fi
 exec 3>&-
 quit
 
-# The launcher's action, Linux's: the desktop entry's New Little ilo Window runs the browser with
+# The launcher's action, Linux's: the desktop entry's New Little Window runs the browser with
 # --new-little-window (#693), which opens a Little ilo window for the Space shown, launching the
 # browser if it isn't running, else handed on to the one that is, which needs an engine built with
 # core/main_delegate.cc as it is here. The run takes the action's command from the entry itself.
@@ -1027,7 +1049,7 @@ if [ "$(uname)" = Linux ]; then
   entry=platform/linux/flatpak/app.ilo.browser.desktop
   grep -q '^Actions=.*new-little-window;' "$entry" || fail "the desktop entry lists no new-little-window action"
   action=$(sed -n '/^\[Desktop Action new-little-window\]$/,/^\[/p' "$entry")
-  echo "$action" | grep -qx 'Name=New Little ilo Window' || fail "the action isn't called New Little ilo Window"
+  echo "$action" | grep -qx 'Name=New Little Window' || fail "the action isn't called New Little Window"
   command=$(echo "$action" | sed -n 's/^Exec=//p')
   [ "${command%% *}" = ilo ] || fail "the action doesn't run ilo: $command"
   # As the launcher runs it, with the check's browser for the Flatpak's ilo.
@@ -1058,4 +1080,4 @@ if [ "$(uname)" = Linux ]; then
   exec 3>&-
   quit
 fi
-echo "ok: ⌥⌘N opens a Little ilo window for the Space shown, ⌘L opens the command bar inside it and loads a URL in it, its chevron opens the Spaces menu under it, ⌘O moves its page to the main window live, its text, its music playing and its Developer Mode kept, and closes it, ⌥⌘-click on a link opens it in one and not beside the page, a tab a Little ilo window's page opens goes to its Space's Today and outlives it, ⌘W closes one, and so does an unused escape, each opens at the size the last closed at, the first 900 × 640, and on the Mac one grows in, from its middle for ⌥⌘N and from the pointer for a click, and opens over the main window in full screen, the Dock's menu opens one and hides and shows them all, Show All bringing one left on another desktop over the main window in full screen, and the menu bar's button opens one once Settings turns it on. ⌥⌘-click on a Today tab's row moves the tab into one, live. Closing one archives its tab, ⇧⌘T reopens it in a new one, and the Library's Filter lists Little ilo's alone. One left unused past its time, which the run makes 4 s, closes into the archive, and one that's the active window doesn't. One takes its Space's look as it changes, light and dark, and its bar ends a long title in an ellipsis. Closed by ⌘W or an unused escape over another app's window, one leaves that window in front and its app active, the main window behind it. A page in one goes full screen there, and its escape brings it back without closing the window. On Linux the desktop entry's New Little ilo Window action opens one, launching the browser. Windows: $out/little-bar.png $out/little.png $out/little-spaces.png $out/little-moved.png $out/little-link.png $out/little-archive.png $out/little-light.png $out/little-dark.png $out/little-over-other-app.png $out/little-gave-way-w.png $out/little-gave-way-escape.png $out/little-page-fullscreen.png, on a Windows check VM $out/little-notification-area.png, and on the Mac $out/little-full-screen.png $out/little-dock.png $out/little-brought-back.png, recorded in $out/little-open.mp4 $out/little-click-open.mp4 A sign-in pop-up a page in one opens comes up as a Little ilo window of its own over it, at the size it asked, and gives the keyboard back as it closes."
+echo "ok: ⌥⌘N opens a Little ilo window for the Space shown, ⌘L opens the command bar inside it and loads a URL in it, its chevron opens the Spaces menu under it, ⌘O moves its page to the main window live, its text, its music playing and its Developer Mode kept, and closes it, ⌥⌘-click on a link opens it in one and not beside the page, a tab a Little ilo window's page opens goes to its Space's Today and outlives it, ⌘W closes one, and so does an unused escape, each opens at the size the last closed at, the first 900 × 640, and on the Mac one grows in, from its middle for ⌥⌘N and from the pointer for a click, and opens over the main window in full screen, the Dock's menu opens one and hides and shows them all, Show All bringing one left on another desktop over the main window in full screen, and the menu bar's button opens one once Settings turns it on. ⌥⌘-click on a Today tab's row moves the tab into one, live. Closing one archives its tab, ⇧⌘T reopens it in a new one, and the Library's Filter lists Little ilo's alone. One left unused past its time, which the run makes 4 s, closes into the archive, and one that's the active window doesn't. One takes its Space's look as it changes, light and dark, and its bar ends a long title in an ellipsis. Closed by ⌘W or an unused escape over another app's window, one leaves that window in front and its app active, the main window behind it. A page in one goes full screen there, and its escape brings it back without closing the window. On Linux the desktop entry's New Little Window action opens one, launching the browser. Windows: $out/little-bar.png $out/little.png $out/little-spaces.png $out/little-moved.png $out/little-link.png $out/little-archive.png $out/little-light.png $out/little-dark.png $out/little-over-other-app.png $out/little-gave-way-w.png $out/little-gave-way-escape.png $out/little-page-fullscreen.png, on a Windows check VM $out/little-notification-area.png, and on the Mac $out/little-full-screen.png $out/little-dock.png $out/little-brought-back.png, recorded in $out/little-open.mp4 $out/little-click-open.mp4 A sign-in pop-up a page in one opens comes up as a Little ilo window of its own over it, at the size it asked, and gives the keyboard back as it closes."

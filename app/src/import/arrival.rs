@@ -17,20 +17,20 @@ use gpui::{
 
 use super::Look;
 use super::plan::{Add, Existing, Plan, ProfileRef, Target};
+use crate::motion::LOOP;
 use crate::settings_rows::{end, frame, glyph_plate, group};
 use crate::shell::cubic_bezier;
 use crate::shell::swap::drawing_check;
 use crate::space_icon::SpaceIcon;
 use crate::tokens::radius;
 use crate::tokens::settings::ROW_X;
-use crate::tokens::shell::import::motion::{BREATH, CHECK};
+use crate::tokens::shell::import::motion::CHECK;
 use crate::tokens::shell::import::{
     BADGE, BADGE_INSET, CARD_COUNT, CARD_COUNT_ALPHA, CARD_COUNT_LINE, CARD_GAP, CARD_GLYPH,
     CARD_HEIGHT, CARD_HELD, CARD_INSET, CARD_NAME, CARD_NAME_LINE, CARD_TINT_BOTTOM,
     CARD_TINT_BOTTOM_LIGHT, CARD_TINT_TOP, CARD_TINT_TOP_LIGHT, CARD_WIDTH, CARD_WIDTH_SETTINGS,
     PROFILE_GAP, PROFILE_NAME, PROFILE_NAME_GAP, PROFILE_NAME_LINE,
 };
-use crate::tokens::shell::task::motion::SHIMMER;
 use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, CHIPS_STAGGER, EASE, ROLL, ROLL_RISE};
 use crate::tokens::shell::task::{SHIMMER_FROM, SHIMMER_HIGH, SHIMMER_REACH, SHIMMER_TO};
 
@@ -288,20 +288,10 @@ fn card_view(
         false => (CARD_TINT_TOP, CARD_TINT_BOTTOM),
     };
     let tint = |by: f32| -> Hsla { look.surface.blend(base.opacity(by)).into() };
-    let glyph = match SpaceIcon::parse(&card.icon) {
-        SpaceIcon::Emoji(emoji) => div()
-            .text_size(px(CARD_GLYPH - 2.))
-            .line_height(px(CARD_GLYPH))
-            .child(emoji.to_string())
-            .into_any_element(),
-        icon => match icon.glyph_path() {
-            Some(path) => svg()
-                .path(path)
-                .size(px(CARD_GLYPH))
-                .text_color(look.ink)
-                .into_any_element(),
-            None => div().size(px(CARD_GLYPH)).into_any_element(),
-        },
+    // A Space's mark is its glyph alone (#4400): one with none, or with an emoji, keeps the room.
+    let glyph = match SpaceIcon::parse(&card.icon).glyph_path() {
+        Some(_) => crate::space_icon::mark(&card.icon, "", CARD_GLYPH, look.ink.into()),
+        None => div().size(px(CARD_GLYPH)).into_any_element(),
     };
     let (count, rolling) = card.count_at(now);
     let said = |count: usize| match card.done {
@@ -358,13 +348,13 @@ fn card_view(
         Some(at) => {
             let way = ease_in_out(since(at) / CHECK);
             let tick = match still {
-                true => drawing_check(1., gpui::white().into()).into_any_element(),
-                false => drawing_check(way, gpui::white().into()).into_any_element(),
+                true => drawing_check(1., look.on_primary.into()).into_any_element(),
+                false => drawing_check(way, look.on_primary.into()).into_any_element(),
             };
             div()
                 .size(px(BADGE))
                 .rounded_full()
-                .bg(look.accent)
+                .bg(look.primary)
                 .relative()
                 .when(still, |badge| badge.opacity(way))
                 .child(div().absolute().inset(px(BADGE * 0.2)).child(tick))
@@ -372,7 +362,7 @@ fn card_view(
         None => {
             let strength = match still {
                 true => 1.,
-                false => breath((since(card.came) / BREATH).fract()),
+                false => breath((since(card.came) / LOOP).fract()),
             };
             div()
                 .size(px(BADGE))
@@ -462,7 +452,7 @@ pub fn stage_row(
     let quiet = look.detail;
     let value = match stage {
         Stage::Adding(said) => {
-            let phase = (now.saturating_duration_since(since).as_secs_f32() / SHIMMER).fract();
+            let phase = (now.saturating_duration_since(since).as_secs_f32() / LOOP).fract();
             let words = shimmering(said, look, phase, still);
             div()
                 .flex()
@@ -481,13 +471,13 @@ pub fn stage_row(
                 div()
                     .size(px(BADGE))
                     .rounded_full()
-                    .bg(look.accent)
+                    .bg(look.primary)
                     .relative()
                     .child(
                         div()
                             .absolute()
                             .inset(px(BADGE * 0.2))
-                            .child(drawing_check(1., gpui::white().into())),
+                            .child(drawing_check(1., look.on_primary.into())),
                     ),
             ),
     };

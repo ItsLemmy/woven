@@ -27,10 +27,10 @@ forget_appearance
 # Settings › Links' switch is kept off as this file, which an earlier run's end may have left.
 cards_off="$profile_dir/link-cards-off"
 rm -f "$cards_off"
-# The agent's token, which Settings › Agents keeps, on from the launch as mcp.sh's.
+# The agent's token, which Settings › Other apps keeps, on from the launch as mcp.sh's.
 agents_file="$(dirname "$saved")/Agents"
 token=$(python3 -I -c 'import secrets; print(secrets.token_hex(32))')
-printf '{"on":true,"agents":[{"client":"mcp-client","token":"%s"}]}' "$token" > "$agents_file"
+printf '{"on":true,"agents":[{"client":"mcp-client","token":"%s","name":"%s"}]}' "$token" "$product" > "$agents_file"
 chmod 600 "$agents_file"
 
 # The private server, which only logs: a card must never reach it.
@@ -394,12 +394,6 @@ $(grep "^browser: task plate task-${session#session-} at " "$log" | tail -1 | cu
 PLATE
 send click $((px + pw / 2)) $((py + ph / 2))
 expect "^browser: task $session shown\$" "a click on the agent's card didn't show its conversation"
-await '^browser: task pages at ' || fail "the agent's conversation drew no Pages"
-read -r gx gy gw gh <<CHIP
-$(grep '^browser: task pages at ' "$log" | tail -1 | cut -d' ' -f5-)
-CHIP
-send click $((gx + gw / 2)) $((gy + gh / 2))
-expect "^browser: task $session shows pages\$" "a click on Pages didn't show the agent's pages"
 await "^browser: task picture $agent_tab at " || fail "the agent's conversation didn't picture its tab"
 read -r wx wy ww wh <<PICTURE
 $(grep "^browser: task picture $agent_tab at " "$log" | tail -1 | cut -d' ' -f6-)
@@ -408,7 +402,15 @@ send click $((wx + ww / 2)) $((wy + wh / 2))
 expect "^browser: task $session page $agent_tab\$" "a click on the agent's page's picture didn't watch it"
 expect "^browser: task page $agent_tab in place\$" "the agent's page didn't come to rest in place"
 # A click in it gives it the keyboard, taking it over where the press reaches the host; the page
-# stays the agent's Space's either way.
+# stays the agent's Space's either way. Where the watched page is its tile, the press that takes it
+# over goes no further (#4115): the page is the window's once it's in place again, and the click
+# after that is the page's.
+if grep "^browser: tile $agent_tab \(shown\|ended\)\$" "$log" | tail -1 | grep -q ' shown$'; then
+  send click 600 520
+  expect "^browser: agent page pressed in $agent_tab\$" "a click on the agent's page's tile wasn't a press in it"
+  expect "^browser: agent mcp-client taken over in $agent_tab\$" "a click on the agent's page's tile didn't take it over"
+  expect "^browser: task page $agent_tab in place\$" "the page the user took over didn't come to rest in the window"
+fi
 send click 600 520
 expect "^browser: title $agent_tab pressed [0-9]*\$" "the agent's page didn't get the click"
 plain_asked=$(asked /plain.html)

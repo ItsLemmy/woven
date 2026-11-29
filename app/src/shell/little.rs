@@ -26,6 +26,7 @@ use super::{
 };
 use crate::theme::Theme;
 use crate::tokens::command_bar::{LITTLE_DOWN, LITTLE_WIDTH, ROW_HEIGHT};
+use crate::tokens::shell::header::URL_PLACEHOLDER;
 use crate::tokens::shell::{
     FAVICON_DRAWN, LITTLE_BAR, LITTLE_CHEVRON, LITTLE_CHEVRON_GLYPH, LITTLE_COPY_GAP, LITTLE_GLYPH,
     LITTLE_OPEN, LITTLE_OPEN_GAP, LITTLE_OPEN_KEY, LITTLE_OPEN_MAX, LITTLE_OPEN_PAD,
@@ -37,6 +38,9 @@ use crate::tooltip::text_width;
 
 /// The gap between the bar's title and its buttons, and between the title's parts (ours).
 const GAP: f32 = 6.;
+
+/// What the bar is named as a group, so what's gray on it knows the pointer is on its plate.
+const BAR: &str = "little-bar";
 
 /// The bar's buttons are the header's pitch apart, back to forward.
 const PITCH: f32 = super::NAV_PITCH;
@@ -59,6 +63,9 @@ pub(super) struct Little {
     drew_actions: RefCell<Option<String>>,
     /// Whether it's about to close by itself, as a sign-in's page another app opened ends (#2327).
     closing: bool,
+    /// An assistant's sign-in window's own, which is a Little ilo window's shell less its bar
+    /// (sign_in_window.rs).
+    pub(super) sign_in: Option<super::sign_in_window::SignIn>,
 }
 
 /// One of the user's Spaces, as a Little ilo window knows it: enough to name and mark it in its
@@ -122,12 +129,14 @@ impl Shell {
             title: Cell::new(None),
             drew_actions: RefCell::new(None),
             closing: false,
+            sign_in: None,
         });
         shell.spaces = vec![Space {
             id: space,
             name: SharedString::default(),
             color: None,
             theme: None,
+            transparency: None,
             icon: SharedString::default(),
             agent: SharedString::default(),
             profile,
@@ -138,6 +147,7 @@ impl Shell {
             shown: 0,
             peeked: Vec::new(),
             live_rooms: Default::default(),
+            placed: Vec::new(),
         }];
         if let Some(look) = look {
             shell.take_look(look.name, look.color, look.theme, look.icon);
@@ -169,7 +179,8 @@ impl Shell {
     /// The Spaces, as `set_spaces` has them, for a Little ilo window: only its home's look, which
     /// its own Space takes.
     pub(super) fn set_little_spaces(&mut self, spaces: Vec<SpaceEntry>, cx: &mut Context<Self>) {
-        let Some(home) = self.little() else {
+        // A sign-in window takes no Space's look.
+        let Some(home) = self.little().filter(|_| !self.is_sign_in()) else {
             return;
         };
         let users = (spaces.iter())
@@ -218,7 +229,12 @@ impl Shell {
     /// An Esc the page didn't use closes a Little ilo window, once there's no load for it to stop
     /// and no page full screen for it to leave (Arc), and says whether it did.
     pub fn escape_unused(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.little.is_none() || self.page(self.selected).loading || self.page_fullscreen {
+        // A sign-in window's closing cancels its sign-in, which Esc in a page is too easy for.
+        if self.little.is_none()
+            || self.is_sign_in()
+            || self.page(self.selected).loading
+            || self.page_fullscreen
+        {
             return false;
         }
         // check.sh reads this line.
@@ -318,7 +334,10 @@ impl Shell {
         };
         if window.is_visible() {
             little.drawn = true;
-            self.browser.little_drawn(cx);
+            // A sign-in window opens as a window does, not growing as Little ilo's.
+            if little.sign_in.is_none() {
+                self.browser.little_drawn(cx);
+            }
         }
     }
 
@@ -499,6 +518,7 @@ impl Shell {
             .flatten();
         let top = match asked {
             Some(question) => question.bottom() + px(CARD_INSET),
+            None if self.is_sign_in() => px(crate::tokens::shell::SIGN_IN_BAR),
             None => px(LITTLE_BAR),
         };
         Bounds::new(
@@ -527,7 +547,9 @@ impl Shell {
     /// Where a click on its bar's title opens the compact command bar in a Little ilo window: over
     /// the title, as a click on the URL field opens it over the field.
     pub(super) fn little_field_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {
-        self.little.as_ref().map(|_| self.little_title_bounds(cx))
+        (self.little.as_ref())
+            .filter(|little| little.sign_in.is_none())
+            .map(|_| self.little_title_bounds(cx))
     }
 
     /// Where ⌘L and ⌘T open the command bar in a Little ilo window: inside it, centred across it,
@@ -545,7 +567,7 @@ impl Shell {
     /// The bar, over the window's tint: the page's favicon, host and title, then the profile
     /// picker, Copy Link and Open in <Space> ⌘O | ⌄. None while the page is full screen.
     pub(super) fn little_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.little.is_none() || self.page_fullscreen {
+        if self.little.is_none() || self.is_sign_in() || self.page_fullscreen {
             return None;
         }
         let tab = self.selected;
@@ -581,6 +603,8 @@ impl Shell {
         // The page's host, or with no page the URL field's placeholder, which says what a click on
         // the bar does, in the URL field's colours.
         let (site, site_color) = self.url_words(tab, &url, 1.);
+        // The placeholder is gray, and takes a plate's gray on the bar's plate under the pointer.
+        let on_plate = (tab == 0).then(|| self.palette.gray_on_plate(URL_PLACEHOLDER));
         let icon = (tab != 0).then(|| self.tabs.get(&tab).and_then(|tab| tab.favicon.clone()));
         let title = self.little_bar_title(tab, &site, &url);
         let closing = self.little.as_ref().is_some_and(|little| little.closing);
@@ -600,7 +624,8 @@ impl Shell {
             .gap(px(GAP))
             .rounded(px(NAV_RADIUS))
             .block_mouse_except_scroll()
-            .hover(|style| style.bg(self.palette.plate(NAV_HOVERED)))
+            .group(BAR)
+            .hover(|style| style.bg(self.palette.hovered_plate()))
             .text_size(px(text::BODY))
             .on_mouse_down(
                 MouseButton::Left,
@@ -620,6 +645,9 @@ impl Shell {
                     .max_w(relative(0.5))
                     .truncate()
                     .text_color(site_color)
+                    .when_some(on_plate, |site, ink| {
+                        site.group_hover(BAR, move |style| style.text_color(ink))
+                    })
                     .child(site),
             )
             .child(
@@ -809,9 +837,9 @@ pub(super) fn little_runs(command: Command) -> bool {
                     | Command::RevealTab
                     | Command::Clear
                     | Command::SortBySite
+                    | Command::SortIntoFolders
                     | Command::ToggleSidebar
                     | Command::MoveSidebar
-                    | Command::ToggleTopBar
                     | Command::AddSplit
                     // A private window's Library has its session's downloads; a Little ilo
                     // window has no Library at all.

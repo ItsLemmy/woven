@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use gpui::{Bounds, Pixels, SharedString};
 
-use super::{Fold, markdown};
+use super::{Fold, markdown, step_words};
 use crate::agents::task::{Conversation, Line, Opens, Trace, TraceItem, TraceStep};
 use crate::shell::cubic_bezier;
 use crate::tokens::shell::conversation::motion::{
@@ -105,8 +105,9 @@ pub(super) struct Motion {
     swaps: HashMap<Fold, Was>,
     /// When each step finished, which its note fades in after.
     notes: HashMap<usize, Instant>,
-    /// Each trace's count of steps before it changed, by its key.
-    counts: HashMap<usize, (SharedString, Instant)>,
+    /// A step that came in its trace's Thinking's row, by its key: its trace's key, and since
+    /// when the two crossfade there.
+    thought: HashMap<usize, (usize, Instant)>,
     status: Option<(SharedString, Instant)>,
     stop: Option<Instant>,
     /// The traces folding as their turn ended, by their keys.
@@ -146,6 +147,12 @@ pub(super) fn rise(
     (done, if still { 0. } else { by * (1. - done) })
 }
 
+/// How far a step that takes Thinking's row has come in, `since` it came, from 0 to 1: Thinking
+/// goes as it comes, so between them the row is always whole.
+pub(super) fn crossfaded(since: Instant, now: Instant) -> f32 {
+    eased(since, now, CROSSFADE)
+}
+
 /// New words rolling in from under old ones, which go up, from `since`: the old's opacity and how
 /// far up they are, then the new's and how far under their place. With motion reduced, they
 /// crossfade in place.
@@ -165,13 +172,18 @@ pub(super) fn swap(since: Instant, now: Instant) -> (bool, f32) {
     }
 }
 
-/// How many characters each block of `text` shows, as its Markdown makes it.
-pub(super) fn lengths(text: &str) -> Vec<usize> {
-    (markdown::blocks(text).into_iter())
-        .map(|block| match block {
-            markdown::Block::Paragraph(inline) | markdown::Block::Item { text: inline, .. } => {
-                inline.text.chars().count()
-            }
+/// How many characters each block of `text` shows, as its Markdown makes it, read as it will
+/// settle while it's `writing`: a table's all its cells'.
+pub(super) fn lengths(text: &str, writing: bool) -> Vec<usize> {
+    let blocks = match writing {
+        true => markdown::writing(text),
+        false => markdown::blocks(text),
+    };
+    (blocks.iter())
+        .map(|block| {
+            (block.texts().iter())
+                .map(|text| text.text.chars().count())
+                .sum()
         })
         .collect()
 }
@@ -241,9 +253,15 @@ pub(super) fn fading(
 /// Where a trace's steps are, each by its key, those of a turn's same step on several tabs too.
 fn steps(trace: &Trace) -> impl Iterator<Item = &TraceStep> {
     (trace.items.iter())
-        .filter_map(|item| match item {
-            TraceItem::Step(step) => Some(step),
-            TraceItem::Said(_) => None,
+        .flat_map(|item| match item {
+            TraceItem::Step(step) => vec![step],
+            // A helper's steps under its row (#4464), and its row's own step where that isn't
+            // one of them: the row of one that started before its first step.
+            TraceItem::Helper { step, steps, .. } => {
+                let row = (!steps.iter().any(|each| each.key == step.key)).then_some(step);
+                row.into_iter().chain(steps).collect()
+            }
+            TraceItem::Said(_) | TraceItem::Thinking => Vec::new(),
         })
         .flat_map(and_inner)
 }
@@ -326,11 +344,11 @@ impl Motion {
                     self.wrote(index, text, now);
                 }
                 (_, Line::Said(text)) => {
-                    let lengths = lengths(text);
+                    let lengths = lengths(text, false);
                     let runs = whole(lengths.len(), after);
                     self.written.insert(index, Written { lengths, runs });
                 }
-                (_, Line::You(text)) => match &mut self.landing {
+                (_, Line::You(text, _)) => match &mut self.landing {
                     Some(landing) if landing.line.is_none() && landing.text == *text => {
                         landing.line = Some((index, now));
                     }
@@ -386,18 +404,32 @@ impl Motion {
         now: Instant,
     ) -> Option<Instant> {
         self.steps_changed(steps(was), steps(trace), now);
+        // A step that comes where Thinking stood takes its row: the two crossfade there, the
+        // step's glyph and words where they'll rest, with no rise.
+        let took = match (
+            was.items.last(),
+            trace.items.get(was.items.len().wrapping_sub(1)),
+        ) {
+            (Some(TraceItem::Thinking), Some(TraceItem::Step(step)))
+                if !steps(was).any(|each| each.key == step.key) =>
+            {
+                Some(step.key)
+            }
+            _ => None,
+        };
+        if let Some(step) = took {
+            self.came.remove(&Key::Step(step));
+            self.thought.insert(step, (trace.key, now));
+        }
         for (index, item) in trace.items.iter().enumerate() {
             let new = !matches!(was.items.get(index), Some(TraceItem::Said(_)));
             if matches!(item, TraceItem::Said(_)) && new {
                 self.came.insert(Key::Aside(trace.key, index), now);
             }
         }
-        if was.steps() != trace.steps() && trace.took.is_none() {
-            self.counts
-                .insert(trace.key, (was.steps().to_string().into(), now));
-        }
+        // Its fold's words crossfade as its stretch ends, from Weaving to what it did.
         if was.took != trace.took {
-            let (title, note) = was.summary();
+            let (title, note) = super::fold_words(was, now);
             self.swaps.insert(
                 Fold::Trace(trace.key),
                 Was {
@@ -416,7 +448,9 @@ impl Motion {
     }
 
     /// Steps changed from `was`: one that came rises, and one that finished says so, its title
-    /// crossfading to its past tense, then its note fading in.
+    /// crossfading to its past tense, then its note fading in. A step the assistant spoke to keeps
+    /// its words, and its account at the right fades in in its new tense. With motion reduced, a
+    /// step changes to its new words and colours at once, with no fade (TS7).
     fn steps_changed<'a>(
         &mut self,
         was: impl Iterator<Item = &'a TraceStep>,
@@ -425,24 +459,25 @@ impl Motion {
     ) {
         let before: HashMap<usize, &TraceStep> = was.map(|step| (step.key, step)).collect();
         for step in steps {
-            match before.get(&step.key) {
-                None => _ = self.came.insert(Key::Step(step.key), now),
-                Some(old) if old.title != step.title => {
-                    let was = Was {
-                        title: old.title.clone(),
-                        note: old.description.clone(),
-                        chevron: true,
-                        since: now,
-                    };
-                    self.swaps.insert(Fold::Step(step.key), was);
-                    if old.description != step.description {
-                        self.notes.insert(step.key, now);
-                    }
-                }
-                Some(old) if old.description != step.description => {
-                    _ = self.notes.insert(step.key, now)
-                }
-                _ => {}
+            let Some(old) = before.get(&step.key) else {
+                _ = self.came.insert(Key::Step(step.key), now);
+                continue;
+            };
+            if self.still {
+                continue;
+            }
+            let ((old_title, old_note), (title, note)) = (step_words(old), step_words(step));
+            if old_title != title {
+                let was = Was {
+                    title: old_title,
+                    note: old_note.clone(),
+                    chevron: true,
+                    since: now,
+                };
+                self.swaps.insert(Fold::Step(step.key), was);
+            }
+            if old_note != note {
+                self.notes.insert(step.key, now);
             }
         }
     }
@@ -451,7 +486,7 @@ impl Motion {
     /// with what came within the frame.
     fn wrote(&mut self, line: usize, text: &str, now: Instant) {
         let written = self.written.entry(line).or_default();
-        let lengths = lengths(text);
+        let lengths = lengths(text, true);
         if let Some((block, char)) = grew(&written.lengths, &lengths) {
             let last = written.runs.last().map(|run| run.since);
             if !last.is_some_and(|last| now.saturating_duration_since(last) < FRAME) {
@@ -470,6 +505,11 @@ impl Motion {
         self.came.get(&key).copied()
     }
 
+    /// The trace whose Thinking step `key` took the row of, and since when, while they crossfade.
+    pub(super) fn thought(&self, key: usize) -> Option<(usize, Instant)> {
+        self.thought.get(&key).copied()
+    }
+
     pub(super) fn swapped(&self, fold: Fold) -> Option<&Was> {
         self.swaps.get(&fold)
     }
@@ -480,10 +520,6 @@ impl Motion {
             return 1.;
         };
         eased(since + Duration::from_secs_f32(SWAP), now, FADE)
-    }
-
-    pub(super) fn count(&self, trace: usize) -> Option<&(SharedString, Instant)> {
-        self.counts.get(&trace)
     }
 
     pub(super) fn status(&self) -> Option<&(SharedString, Instant)> {
@@ -518,8 +554,9 @@ impl Motion {
             !over(*since, length)
         });
         self.swaps.retain(|_, was| !over(was.since, CROSSFADE));
+        self.thought
+            .retain(|_, (_, since)| !over(*since, CROSSFADE));
         self.notes.retain(|_, since| !over(*since, SWAP + FADE));
-        self.counts.retain(|_, (_, since)| !over(*since, ROLL));
         self.status = self.status.take().filter(|(_, since)| !over(*since, ROLL));
         self.stop = self.stop.filter(|since| !over(*since, RISE));
         self.folded
@@ -546,8 +583,8 @@ impl Motion {
             .any(|written| !written.runs.is_empty());
         !self.came.is_empty()
             || !self.swaps.is_empty()
+            || !self.thought.is_empty()
             || !self.notes.is_empty()
-            || !self.counts.is_empty()
             || self.status.is_some()
             || self.stop.is_some()
             || !self.folded.is_empty()

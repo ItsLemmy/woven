@@ -64,8 +64,24 @@ impl Browser for Engine {
         unsafe { bc::bc_window_select(self.window, tab) };
     }
 
-    fn close(&self, tab: u64, split: bool, _: &mut App) {
-        unsafe { bc::bc_tab_close(tab, split) };
+    fn close(&self, tab: u64, split: bool, address: &dyn Fn(u64) -> SharedString, cx: &mut App) {
+        // A tab of the user's a thread holds never closes while it's the thread's: their close
+        // of it returns it to their own tabs, which the activity log then says. Each pane of a
+        // split is asked, and the rest close.
+        let left = match browser::agents::global(cx) {
+            Some(agents) => agents.update(cx, |agents, cx| {
+                agents.close_leaves(tab, split, address, cx)
+            }),
+            None => vec![tab],
+        };
+        if left.contains(&tab) {
+            unsafe { bc::bc_tab_close(tab, split) };
+            return;
+        }
+        // The named one went back, out of its split: the others close each by itself.
+        for pane in left {
+            unsafe { bc::bc_tab_close(pane, false) };
+        }
     }
 
     fn close_below(&self, tab: u64, _: &mut App) {
@@ -76,7 +92,18 @@ impl Browser for Engine {
         unsafe { bc::bc_tab_duplicate(tab) }
     }
 
-    fn move_to_space(&self, tab: u64, space: u64, _: &mut App) {
+    fn move_to_space(
+        &self,
+        tab: u64,
+        space: u64,
+        address: &dyn Fn(u64) -> SharedString,
+        cx: &mut App,
+    ) {
+        // A tab of the user's a thread holds is returned by their own move of it, which the
+        // activity log then says, and moves as any tab of theirs.
+        if let Some(agents) = browser::agents::global(cx) {
+            agents.update(cx, |agents, cx| agents.move_returns(tab, address, cx));
+        }
         unsafe { bc::bc_tab_move_to_space(tab, space) };
     }
 
@@ -153,6 +180,11 @@ impl Browser for Engine {
         unsafe { bc::bc_folder_create(space, name.as_ptr(), folder, index) }
     }
 
+    fn create_today_folder(&self, space: u64, name: &str, tabs: &[u64], _: &mut App) -> u64 {
+        let name = CString::new(name).unwrap_or_default();
+        unsafe { bc::bc_folder_create_today(space, name.as_ptr(), tabs.as_ptr(), tabs.len()) }
+    }
+
     fn rename_folder(&self, folder: u64, name: &str, _: &mut App) {
         let name = CString::new(name).unwrap_or_default();
         unsafe { bc::bc_folder_rename(folder, name.as_ptr()) };
@@ -180,7 +212,11 @@ impl Browser for Engine {
     }
 
     fn move_folder(&self, folder: u64, to: u64, index: usize, _: &mut App) {
-        unsafe { bc::bc_folder_move(folder, to, index) };
+        unsafe { bc::bc_folder_move(folder, true, to, index) };
+    }
+
+    fn move_folder_to_today(&self, folder: u64, index: usize, _: &mut App) {
+        unsafe { bc::bc_folder_move(folder, false, 0, index) };
     }
 
     fn delete_folder(&self, folder: u64, _: &mut App) {
@@ -385,6 +421,10 @@ impl Browser for Engine {
         unsafe { bc::bc_window_reopen_closed_tab(self.window) };
     }
 
+    fn reopens_closed(&self) -> bool {
+        unsafe { bc::bc_window_closed_next(self.window) != bc::bc_closed_next_BC_CLOSED_NEXT_NONE }
+    }
+
     fn reopen_tab(&self, closed: u64, _: &mut App) -> u64 {
         unsafe { bc::bc_window_reopen_tab(self.window, closed) }
     }
@@ -529,14 +569,6 @@ impl Browser for Engine {
         list_captures(cx);
     }
 
-    fn hover_kinds(&self, _: &mut App) -> u32 {
-        unsafe { bc::bc_hover_kinds() as u32 }
-    }
-
-    fn set_hover_kinds(&self, kinds: u32, _: &mut App) {
-        unsafe { bc::bc_set_hover_kinds(kinds as c_int) };
-    }
-
     fn trash(&self, path: &str, _: &mut App) -> bool {
         CString::new(path).is_ok_and(|path| unsafe { platform::host_trash(path.as_ptr()) })
     }
@@ -574,6 +606,10 @@ impl Browser for Engine {
             return false;
         };
         unsafe { bc::bc_window_remove_history(self.window, profile, url.as_ptr(), begin, end) != 0 }
+    }
+
+    fn clear_history(&self, profile: u64, begin: i64, end: i64, _: &mut App) -> u64 {
+        unsafe { bc::bc_window_clear_history(self.window, profile, begin, end) }
     }
 
     fn page_favicon(&self, url: &str, _: &mut App) {
@@ -641,23 +677,6 @@ impl Browser for Engine {
         unsafe { bc::bc_tab_answer_permission(tab, answer as i32) };
     }
 
-    fn answer_agent(&self, question: u64, answer: browser::agents::Answer, _: &mut App) {
-        // After the shell's update, as the answer tells every window's shell the next question.
-        agents_core::update(move |agents, cx| agents.answer(question, answer, cx));
-    }
-
-    fn choose_agent_file(&self, question: u64, window: u64, _: &mut App) {
-        agents_core::update(move |agents, cx| agents.choose_file(question, window, cx));
-    }
-
-    fn take_over(&self, agent: SharedString, tab: u64, _: &mut App) {
-        agents_core::update(move |agents, cx| agents.take_over(&agent, tab, cx));
-    }
-
-    fn hand_back(&self, tab: u64, _: &mut App) {
-        agents_core::update(move |agents, cx| agents.hand_back(tab, cx));
-    }
-
     fn stop_agent(&self, agent: SharedString, _: &mut App) {
         // A task's Stop, from its page's strip too, ends its turn as well as what it's doing.
         agents_core::update(move |agents, cx| match browser::agents::is_task(&agent) {
@@ -677,9 +696,32 @@ impl Browser for Engine {
         });
     }
 
-    fn show_task(&self, _: SharedString, _: &mut App) {
-        // The Agents send a window its conversation as it changes; this sends it now.
-        agents_core::update(|_, cx| cx.notify());
+    fn ask_again(&self, asked: SharedString, cx: &mut App) {
+        // The bar's ask reads the front window's Shell, which asks this inside its own update.
+        cx.defer(move |cx| with_overlays(move |cx| command_bar::ask_again(asked, cx), cx));
+    }
+
+    fn show_task(&self, agent: SharedString, _: &mut App) {
+        // The Agents send a window its conversation as it changes; this sends it now, and a task
+        // a run before left asks for its kept log.
+        agents_core::update(move |agents, cx| {
+            agents.task_shown(&agent, cx);
+            cx.notify();
+        });
+    }
+
+    fn keeps_picture(&self, tab: u64, url: &str, cx: &App) -> bool {
+        browser::agents::global(cx).is_some_and(|agents| agents.read(cx).keeps_picture_at(tab, url))
+    }
+
+    fn card_pictured(
+        &self,
+        agent: SharedString,
+        tab: u64,
+        picture: Option<Arc<gpui::RenderImage>>,
+        _: &mut App,
+    ) {
+        agents_core::update(move |agents, cx| agents.card_pictured(&agent, tab, picture, cx));
     }
 
     fn task_picture(&self, tab: u64, request: u64, _: &mut App) {
@@ -715,6 +757,7 @@ impl Browser for Engine {
             _ => Vec::new(),
         };
         let question = dialog::Question {
+            choice: None,
             icon: None,
             message: asked.title.clone(),
             detail: asked.message.clone(),
@@ -1236,6 +1279,11 @@ impl Browser for Engine {
         bar_picks_host::set_sessions(profile, text);
     }
 
+    fn remove_kept_threads(&self, profile: u64, _: &mut App) {
+        let folder = agents_core::profile_folder(profile);
+        agents_core::update(move |agents, cx| agents.remove_kept_threads_of(&folder, cx));
+    }
+
     fn agent_answers(&self, key: &str, cx: &App) -> Vec<(String, bool)> {
         let Some(agents) = browser::agents::global(cx) else {
             return Vec::new();
@@ -1243,6 +1291,19 @@ impl Browser for Engine {
         (agents.read(cx).grants(key).into_iter())
             .map(|(site, may)| (site.to_string(), may))
             .collect()
+    }
+
+    fn tabs_to_hand(
+        &self,
+        agent: Option<&str>,
+        space_in_view: u64,
+        tabs: &[u64],
+        cx: &App,
+    ) -> Vec<u64> {
+        let Some(agents) = browser::agents::global(cx) else {
+            return Vec::new();
+        };
+        (agents.read(cx)).fits_among(agent, space_in_view, tabs, cx)
     }
 
     fn revoke_agent_answer(&self, key: &str, site: &str, cx: &mut App) {
@@ -1348,6 +1409,15 @@ impl Browser for Engine {
         shell::FavoritesScope::from_core(unsafe { bc::bc_favorites_scope() })
     }
 
+    fn secure_connections(&self, profile: u64) -> Option<bool> {
+        let mut on = false;
+        unsafe { bc::bc_profile_secure_connections(profile, &mut on) }.then_some(on)
+    }
+
+    fn set_secure_connections(&self, profile: u64, on: bool, _: &mut App) -> bool {
+        unsafe { bc::bc_profile_set_secure_connections(profile, on) }
+    }
+
     fn keeps_passkeys(&self) -> bool {
         crate::platform::keeps_passkeys()
     }
@@ -1421,6 +1491,16 @@ impl Browser for Engine {
         set_page_frame(self.window, (frame, radius));
     }
 
+    fn set_agent_page_size(&self, size: Size<Pixels>, _: &mut App) {
+        unsafe {
+            bc::bc_window_set_agent_page_size(
+                self.window,
+                f64::from(f32::from(size.width)),
+                f64::from(f32::from(size.height)),
+            )
+        };
+    }
+
     fn preview_page_moved(&self, page: (Bounds<Pixels>, f32), cx: &mut App) {
         // After the shell's update, which may be drawing its window.
         let window = self.window;
@@ -1470,11 +1550,6 @@ impl Browser for Engine {
 
     fn set_sidebar_right(&self, right: bool, _: &mut App) {
         unsafe { platform::host_set_sidebar_right(self.ui_view, right) };
-    }
-
-    #[cfg(target_os = "windows")]
-    fn set_window_buttons_right(&self, right: bool, _: &mut App) {
-        unsafe { platform::host_set_window_buttons_right(self.ui_view, right) };
     }
 
     fn little_drawn(&self, _: &mut App) {
@@ -1576,6 +1651,16 @@ impl Browser for Engine {
 
     fn hide_reveal(&self, _: &mut App) {
         unsafe { platform::host_hide_reveal(self.ui_view) };
+    }
+
+    fn show_edge_knot(&self, top: f32, width: f32, height: f32, _: &mut App) {
+        unsafe {
+            platform::host_show_edge_knot(self.ui_view, top.into(), width.into(), height.into())
+        };
+    }
+
+    fn hide_edge_knot(&self, _: &mut App) {
+        unsafe { platform::host_hide_edge_knot(self.ui_view) };
     }
 
     fn option_reveals_sidebar(&self) -> bool {
@@ -1915,8 +2000,25 @@ impl Browser for Engine {
         with_overlays(move |cx| command_bar::show_tabs(tabs, cx), cx);
     }
 
+    fn when_bar_drawn(&self, then: Box<dyn FnOnce(&mut App)>, cx: &mut App) -> bool {
+        command_bar::when_drawn(then, cx)
+    }
+
     fn command_bar_open(&self, cx: &App) -> bool {
         command_bar::is_open(cx)
+    }
+
+    fn command_bar_in_place(
+        &self,
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) -> gpui::Entity<command_bar::CommandBar> {
+        // It's typed in only while its window is the one in front, which the host acts on.
+        command_bar::in_place(Rc::new(command_bar_host::Bar), window, cx)
+    }
+
+    fn files_available(&self, _: &App) -> bool {
+        browser::agents::wall::available().is_ok()
     }
 
     fn field_window_typing(&self, cx: &mut App) -> bool {
@@ -1981,12 +2083,13 @@ impl Browser for Engine {
         tab: u64,
         place: site_controls::Place,
         window: gpui::Size<Pixels>,
+        favicon: Option<std::sync::Arc<gpui::Image>>,
         extensions: Vec<site_controls::Extension>,
         profiles: Option<site_controls::Profiles>,
         cx: &mut App,
     ) {
         with_overlays(
-            move |cx| site_controls::show(tab, place, window, extensions, profiles, cx),
+            move |cx| site_controls::show(tab, place, window, favicon, extensions, profiles, cx),
             cx,
         );
     }
@@ -2063,6 +2166,14 @@ impl Browser for Engine {
         recent_host::fetch(self.window, tab);
     }
 
+    fn broom(&self) -> Option<shell::Broom> {
+        broom_host::shown(self.window)
+    }
+
+    fn start_broom(&self, cx: &mut App) {
+        broom_host::start(self.window, cx);
+    }
+
     fn card_picture(&self, tab: u64, scale: f32, cx: &mut App) {
         let request = hover_card::asking(tab, cx);
         // check.sh reads this line: a hidden page draws for its picture from here.
@@ -2073,6 +2184,10 @@ impl Browser for Engine {
 
     fn window(&self) -> u64 {
         self.window
+    }
+
+    fn shown_now(&self) -> u64 {
+        unsafe { bc::bc_window_selected(self.window) }
     }
 
     fn find_next(&self, tab: u64, forward: bool, cx: &mut App) {
@@ -2090,12 +2205,26 @@ impl Browser for Engine {
         settings::show(cx);
     }
 
-    fn keep_sidebar_right(&self, right: bool, cx: &mut App) {
-        settings::set_sidebar_right(right, cx);
+    fn off_limits(&self, cx: &mut App) {
+        let section = browser::settings_column::Section::Access;
+        settings::show_row(section, browser::agents::fence::HEADING.into(), cx);
     }
 
-    fn keep_top_bar(&self, on: bool, cx: &mut App) {
-        settings::set_top_bar(on, cx);
+    fn agent_access(&self, cx: &mut App) {
+        let section = browser::settings_column::Section::Access;
+        settings::show_row(section, browser::agents::tier::ACCESS.into(), cx);
+    }
+
+    fn skill(&self, name: &'static str, cx: &mut App) {
+        settings::show_skill(name, cx);
+    }
+
+    fn agents_settings(&self, cx: &mut App) {
+        settings::show_agents(cx);
+    }
+
+    fn keep_sidebar_right(&self, right: bool, cx: &mut App) {
+        settings::set_sidebar_right(right, cx);
     }
 
     fn shortcuts(&self, cx: &mut App) {
@@ -2142,17 +2271,20 @@ impl Browser for Engine {
         settings::set_send_crash_reports(on, cx);
     }
 
-    // Every build has the agents' server. The first launch picks its steps before the first
-    // frame, when agents_core makes the Agents, and a new profile's are off until then.
-    fn agents(&self, cx: &App) -> Option<bool> {
-        Some(browser::agents::global(cx).is_some_and(|agents| agents.read(cx).is_on()))
+    // Every build has the agents' server, a new profile's off.
+    fn threads(&self, cx: &App) -> Option<bool> {
+        Some(browser::agents::global(cx).is_some_and(|agents| agents.read(cx).threads()))
     }
 
-    fn set_agents(&self, on: bool, cx: &mut App) {
+    fn set_threads(&self, on: bool, cx: &mut App) {
         agents_core::start(cx);
         if let Some(agents) = browser::agents::global(cx) {
-            agents.update(cx, |agents, cx| agents.set_on(on, cx));
+            agents.update(cx, |agents, cx| agents.set_threads(on, cx));
         }
+    }
+
+    fn start_agents(&self, cx: &mut App) {
+        agents_core::start_now(cx);
     }
 
     fn daily_count(&self, _: &App) -> Option<bool> {
@@ -2210,6 +2342,14 @@ impl Browser for Engine {
                 unsafe { bc::bc_window_select(window, tab) };
             }
         });
+    }
+
+    fn show_tile(&self, tab: u64, at: Bounds<Pixels>, radius: f32, takes_wheel: bool) -> bool {
+        unsafe { bc::bc_tab_show_tile(tab, self.ui_view, rect(at), f64::from(radius), takes_wheel) }
+    }
+
+    fn end_tile(&self, tab: u64) {
+        unsafe { bc::bc_tab_end_tile(tab) };
     }
 
     fn tab_to_new_window(&self, tab: u64, at: Option<Point<f32>>, grab: Point<f32>, cx: &mut App) {
@@ -2273,6 +2413,50 @@ impl Browser for Engine {
         unsafe { platform::host_make_default_browser(settings::default_browser_answered) };
     }
 
+    // Settings' own switches, read and set as its rows do.
+    fn setting(&self, space: u64, setting: shell::Setting, _: &App) -> Option<bool> {
+        match setting {
+            shell::Setting::RestoreWindows => Some(unsafe { bc::bc_restore_windows() }),
+            shell::Setting::AdBlocking => Some(unsafe { bc::bc_ad_blocking() }),
+            shell::Setting::SavePasswords => {
+                let (profile, mut offers) = (unsafe { bc::bc_space_profile(space) }, false);
+                let what = bc::BC_SAVE_PASSWORDS as i32;
+                unsafe { bc::bc_profile_offers_to_save(profile, what, &mut offers) }
+                    .then_some(offers)
+            }
+        }
+    }
+
+    fn set_setting(&self, space: u64, setting: shell::Setting, on: bool, _: &mut App) {
+        match setting {
+            shell::Setting::RestoreWindows => unsafe { bc::bc_set_restore_windows(on) },
+            shell::Setting::AdBlocking => unsafe { bc::bc_set_ad_blocking(on) },
+            shell::Setting::SavePasswords => unsafe {
+                let profile = bc::bc_space_profile(space);
+                bc::bc_profile_set_offers_to_save(profile, bc::BC_SAVE_PASSWORDS as i32, on);
+            },
+        }
+    }
+
+    // A new profile's loads after the flow starts, and until then it's the time a profile takes
+    // the first time it's used, which Never (-1) isn't.
+    fn archive_after(&self, space: u64) -> Option<(f64, Vec<f64>)> {
+        let after = unsafe { bc::bc_profile_archive_after(bc::bc_space_profile(space)) };
+        let after = if after == 0. {
+            unsafe { bc::bc_archive_after() }
+        } else {
+            after
+        };
+        Some((after, settings::archive_times()))
+    }
+
+    fn set_archive_after(&self, space: u64, seconds: f64, _: &mut App) {
+        let profile = unsafe { bc::bc_space_profile(space) };
+        if !unsafe { bc::bc_profile_set_archive_after(profile, seconds) } {
+            unsafe { bc::bc_set_archive_after(seconds) };
+        }
+    }
+
     fn search_engines(&self, space: u64) -> (Vec<(SharedString, SharedString)>, SharedString) {
         settings::search_engines(unsafe { bc::bc_space_profile(space) }).unwrap_or_default()
     }
@@ -2281,27 +2465,49 @@ impl Browser for Engine {
         settings::set_search_engine(unsafe { bc::bc_space_profile(space) }, keyword, name);
     }
 
-    fn welcome_window(&self, cx: &mut App) {
-        let id = self.window;
-        cx.defer(move |cx| {
-            let from = WINDOWS.with_borrow(|windows| {
-                let this = windows.iter().find(|w| w.id == id && w.regular());
-                this.or_else(|| windows.iter().find(|w| w.regular()))
-                    .cloned()
-            });
-            let Some(window) = from.and_then(|from| open_window(Some(from), None, cx)) else {
-                return;
-            };
-            let shell = WINDOWS.with_borrow(|windows| {
-                windows
-                    .iter()
-                    .find(|w| w.id == window)
-                    .and_then(|w| w.shell.upgrade())
-            });
-            if let Some(shell) = shell {
-                shell.update(cx, |shell, cx| shell.start_onboarding(None, cx));
+    fn show_first_run(&self, window: gpui::AnyWindowHandle, cx: &mut App) {
+        let view = window.update(cx, |_, window, _| crate::ns_view(window));
+        if let Ok(view) = view {
+            unsafe {
+                platform::host_add_first_run(view);
+                platform::host_show_first_run();
             }
-        });
+        }
+    }
+
+    fn shape_first_run(&self, width: f32, height: f32, radius: f32, frame: u64) {
+        unsafe {
+            platform::host_set_first_run_frame(width.into(), height.into(), radius.into(), frame)
+        }
+    }
+
+    // The Mac's host grows first run's window where it can (host_grow_first_run); no other does
+    // yet, so there the exit is the cross-fade.
+    fn grows_first_run(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            // The bar's overlay comes in with the window's content.
+            let reveal = browser::tokens::shell::onboarding::exit::REVEAL;
+            unsafe { platform::host_grow_first_run(reveal.into()) }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    fn end_first_run(&self, window: Option<gpui::AnyWindowHandle>, cx: &mut App) {
+        // The browser window first, then first run's off on the same turn, as the launch window
+        // gives way: taken off first, it would still be leaving behind the browser window, and
+        // show through its material. Where a grow put it under first run's already, the host only
+        // gives it the keyboard.
+        show_window_held_for_first_run(cx);
+        unsafe { platform::host_close_first_run() };
+        if let Some(window) = window {
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+        }
     }
 
     fn new_private_window(&self, cx: &mut App) {
@@ -2475,17 +2681,23 @@ impl Browser for Engine {
 
     /// Asks first, as Arc does, unless the user said not to. Only the user's Quit asks: a quit from
     /// the Dock or at logout doesn't come here.
-    fn quit(&self, cx: &mut App) {
+    fn quit(&self, going: Rc<dyn Fn(&mut App)>, cx: &mut App) {
         // Once the shell that asked is done, as it reads the shell. Chromium's quit is posted, so
         // comes after.
         cx.defer(save_launch_picture);
         // With no window to ask over, there's nothing open to lose.
         if !unsafe { bc::bc_warn_before_quitting() } || front().1.is_null() {
-            return quit_because("the user's Quit, which had nothing to ask");
+            // Deferred, as `going` updates the shell that asked.
+            return cx.defer(move |cx| {
+                going(cx);
+                quit_because("the user's Quit, which had nothing to ask");
+            });
         }
+        let also_going = going.clone();
         let question = dialog::Question {
+            choice: None,
             icon: None,
-            message: concat!("Quit ", env!("APP_NAME"), "?").into(),
+            message: concat!("Quit ", env!("PRODUCT_NAME"), "?").into(),
             detail: "".into(),
             list: Vec::new(),
             action: "Quit".into(),
@@ -2493,10 +2705,11 @@ impl Browser for Engine {
             tone: dialog::Tone::Accent,
             also: Some((
                 "Quit, and don’t ask again".into(),
-                Box::new(|_| {
+                Box::new(move |cx| {
                     // check.sh waits for this line.
                     log!("browser: warn before quitting off");
                     unsafe { bc::bc_set_warn_before_quitting(false) };
+                    also_going(cx);
                     quit_because("the user's Quit, answered");
                 }),
             )),
@@ -2506,8 +2719,10 @@ impl Browser for Engine {
         };
         // A Quit as the window comes on screen, before its overlays are made, asks too (#905):
         // with no dialog to ask in, pose would drop it and the app would never quit.
-        let quit =
-            Box::new(|_: Vec<String>, _: &mut App| quit_because("the user's Quit, answered"));
+        let quit = Box::new(move |_: Vec<String>, cx: &mut App| {
+            going(cx);
+            quit_because("the user's Quit, answered");
+        });
         with_overlays(move |cx| dialog::pose(None, question, quit, cx), cx);
     }
 }

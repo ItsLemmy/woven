@@ -46,6 +46,56 @@ pub(super) const END: &str = r#"{"end":true}"#;
 /// connects and disconnects agents.
 pub type Tokens = Arc<Mutex<HashMap<String, String>>>;
 
+/// The user's two switches, which the UI thread sets as the user does and the server's threads
+/// read (#4260): neither touches the other. Under the inside one, whether its threads may see the
+/// user's open tabs (#4403).
+#[derive(Clone)]
+pub struct Switches {
+    /// The product's own threads, each connecting with its task's token.
+    pub threads: Arc<AtomicBool>,
+    /// Other apps' agents, each connecting with the token of an app the user connected.
+    pub others: Arc<AtomicBool>,
+    /// Threads' tools that list the user's open tabs and copy one, on until the user turns it off.
+    pub your_tabs: Arc<AtomicBool>,
+}
+
+impl Default for Switches {
+    fn default() -> Self {
+        Self {
+            threads: Arc::default(),
+            others: Arc::default(),
+            your_tabs: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+
+/// Which kind of agent a connection is, told by its token alone: by the agent id the app wrote
+/// beside the token it gave, never by anything the connecting side says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    /// One of the product's own threads.
+    Inside,
+    /// An app the user connected, driving the browser from outside.
+    Outside,
+}
+
+/// What a connection is told whose token the browser didn't give.
+pub const UNKNOWN_TOKEN: &str =
+    "The token isn't one the browser gave. Connect the client again in Settings › Other apps.";
+
+/// The kind `agent` is: a task's id is inside, an app's outside, and anything else neither, which
+/// is refused.
+pub fn side(agent: &str) -> Option<Side> {
+    match (
+        super::is_task_id(agent),
+        super::clients::Client::from_id(agent),
+    ) {
+        (true, _) => Some(Side::Inside),
+        (false, Some(_)) => Some(Side::Outside),
+        (false, None) => None,
+    }
+}
+
 /// The protocol versions the server speaks, newest first.
 pub(super) const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 /// A message may be no longer, which none an agent sends comes near.
@@ -57,7 +107,10 @@ const MAX_CONNECTIONS: usize = 32;
 /// room for a machine that's stalled.
 const TOKEN_WAIT: Duration = Duration::from_secs(5);
 /// What a client is told when every place is taken.
-const FULL: &str = "ilo is at its limit for connected clients. Quit another client session, then reconnect or restart this one.";
+const FULL: &str = concat!(
+    env!("PRODUCT_NAME"),
+    " is at its limit for connected clients. Quit another client session, then reconnect or restart this one."
+);
 
 /// The server, running until it's dropped.
 pub struct Server {
@@ -72,6 +125,7 @@ struct Shared {
     path: PathBuf,
     stopped: AtomicBool,
     tokens: Tokens,
+    switches: Switches,
     token_wait: Duration,
     /// The connections open, by a number of their own, from 1: the UI takes 0 for no connection's.
     connections: Mutex<HashMap<u64, Connection>>,
@@ -95,9 +149,10 @@ impl Server {
     pub fn start(
         path: &Path,
         tokens: Tokens,
+        switches: Switches,
         events: UnboundedSender<Event>,
     ) -> io::Result<Server> {
-        Server::listen(path, tokens, events, TOKEN_WAIT)
+        Server::listen(path, tokens, switches, events, TOKEN_WAIT)
     }
 
     /// Listens on a socket at `path`, readable and writable by the user alone, in place of any
@@ -106,6 +161,7 @@ impl Server {
     fn listen(
         path: &Path,
         tokens: Tokens,
+        switches: Switches,
         events: UnboundedSender<Event>,
         token_wait: Duration,
     ) -> io::Result<Server> {
@@ -125,6 +181,7 @@ impl Server {
             path: path.into(),
             stopped: AtomicBool::new(false),
             tokens,
+            switches,
             token_wait,
             connections: Mutex::default(),
             next_connection: AtomicU64::new(1),
@@ -142,6 +199,7 @@ impl Server {
     fn listen(
         path: &Path,
         tokens: Tokens,
+        switches: Switches,
         events: UnboundedSender<Event>,
         token_wait: Duration,
     ) -> io::Result<Server> {
@@ -150,6 +208,7 @@ impl Server {
             path: path.into(),
             stopped: AtomicBool::new(false),
             tokens,
+            switches,
             token_wait,
             connections: Mutex::default(),
             next_connection: AtomicU64::new(1),
@@ -345,11 +404,15 @@ fn serve(stream: Stream, number: u64, shared: &Shared) {
         .and_then(|first| Some(first.get("token")?.as_str()?.to_string()))
         .unwrap_or_default();
     let Some(agent) = shared.agent(&token) else {
-        let refused =
-            "The token isn't one the browser gave. Connect the client again in Settings › Agents.";
+        let refused = UNKNOWN_TOKEN;
         _ = writeln!(writer, "{}", json!({ "error": refused })).and_then(|()| writer.flush());
         return;
     };
+    if shared.refused(&agent) {
+        let off = super::bridge::off();
+        _ = writeln!(writer, "{}", json!({ "error": off })).and_then(|()| writer.flush());
+        return;
+    }
     if reader.get_mut().token_taken().is_err() {
         return;
     }
@@ -375,6 +438,7 @@ fn serve(stream: Stream, number: u64, shared: &Shared) {
             // A token the user has since disconnected, or a browser that stopped, answers no more.
             if shared.stopped.load(Ordering::SeqCst)
                 || shared.agent(&token).as_ref() != Some(&agent)
+                || shared.refused(&agent)
             {
                 break;
             }
@@ -421,6 +485,12 @@ impl Read for Incoming {
 /// Messages a connection answers at once, at most: a turn's calls across ten tabs, with room.
 const MAX_AT_ONCE: usize = 16;
 
+/// Messages a connection has waiting their turn, at most, and their bytes: past either, the
+/// client sends faster than any turn calls, and the connection closes, so no client holds the
+/// browser's memory with lines it has yet to answer.
+const MAX_WAITING: usize = 64;
+const MAX_WAITING_BYTES: usize = 4 * MAX_LINE;
+
 /// What a message waits for before it's answered. Calls on one tab keep their order, and those on
 /// different tabs go at once, so a page that's slow to load holds only its own tab's calls. A
 /// turn's tabs open at once. What asks the user asks one at a time.
@@ -431,7 +501,7 @@ enum Lane {
     InOrder,
     /// One tab's calls, in the order they came.
     Tab(u64),
-    /// ask, hand_off and ask_for_tab: one prompt at a time, the others waiting their turn.
+    /// `ONE_AT_A_TIME`'s tools: one prompt at a time, the others waiting their turn.
     Asks,
 }
 
@@ -508,6 +578,11 @@ impl<'a> Answering<'a> {
         scope: &'scope thread::Scope<'scope, 'env>,
     ) -> bool {
         let mut queue = self.queue.lock().unwrap();
+        let bytes: usize = queue.waiting.iter().map(|waiting| waiting.line.len()).sum();
+        if queue.waiting.len() >= MAX_WAITING || bytes + line.len() > MAX_WAITING_BYTES {
+            log!("browser: agent {} sent more than it waits for", self.agent);
+            return false;
+        }
         queue.waiting.push_back(Waiting {
             lanes: lanes(&line),
             line,
@@ -571,6 +646,11 @@ impl<'a> Answering<'a> {
     }
 }
 
+/// What asks the user and waits for their answer one at a time, the next waiting its turn. A step
+/// the user takes on a tab (hand_off) isn't here: it holds only its tab's lane, so each tab's
+/// stands by itself and the other tabs carry on; another such step leaves this list the same way.
+const ONE_AT_A_TIME: [&str; 2] = ["ask", "ask_for_tab"];
+
 /// The lanes a message holds while it's answered.
 fn lanes(line: &str) -> Vec<Lane> {
     let message = serde_json::from_str::<Value>(line).unwrap_or_default();
@@ -583,17 +663,31 @@ fn lanes(line: &str) -> Vec<Lane> {
         .and_then(Value::as_u64))
     .filter(|tab| *tab != 0);
     let own = match (tool, tab) {
-        ("open_tab", _) => None,
+        // A search with no tab opens one, as open_tab does. A strand waits on its own run, which
+        // calls on a connection of its own, so it holds no lane its thread's other calls wait on.
+        ("open_tab", _) | (super::tools::SEARCHED, None) | (super::tools::STRAND, _) => None,
         (_, Some(tab)) => Some(Lane::Tab(tab)),
         (_, None) => Some(Lane::InOrder),
     };
-    let asks = matches!(tool, "ask" | "hand_off" | "ask_for_tab").then_some(Lane::Asks);
+    let asks = ONE_AT_A_TIME.contains(&tool).then_some(Lane::Asks);
     own.into_iter().chain(asks).collect()
 }
 
 impl Shared {
     fn agent(&self, token: &str) -> Option<String> {
         self.tokens.lock().unwrap().get(token).cloned()
+    }
+
+    /// Whether `agent` is refused: one of the product's own threads while the user has threads
+    /// off, an app's while they have other apps' agents off, whatever the other switch says, and
+    /// one of neither kind always. Its token says which: the apps the user connected have their
+    /// app's id, a thread's own start its task's.
+    fn refused(&self, agent: &str) -> bool {
+        match side(agent) {
+            Some(Side::Inside) => !self.switches.threads.load(Ordering::SeqCst),
+            Some(Side::Outside) => !self.switches.others.load(Ordering::SeqCst),
+            None => true,
+        }
     }
 
     /// Connection `number` began answering a message, or wrote its answer: a stopped one closes
@@ -644,7 +738,15 @@ fn message(shared: &Shared, number: u64, agent: &str, line: &str) -> Option<Valu
     let result = match method {
         "initialize" => initialize(shared, number, agent, &params),
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools::list(agent) }),
+        "tools/list" => {
+            let your_tabs = shared.switches.your_tabs.load(Ordering::SeqCst);
+            json!({ "tools": tools::listed(agent, your_tabs) })
+        }
+        // A session begins with initialize, which the UI hears first, so that it frees what
+        // the session holds as the connection closes.
+        "tools/call" if !initialized(shared, number) => {
+            return Some(error(id, -32002, "Send initialize first."));
+        }
         "tools/call" => {
             let name = params
                 .get("name")
@@ -656,6 +758,13 @@ fn message(shared: &Shared, number: u64, agent: &str, line: &str) -> Option<Valu
         _ => return Some(error(id, -32601, "There's no such method.")),
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+fn initialized(shared: &Shared, number: u64) -> bool {
+    let connections = shared.connections.lock().unwrap();
+    connections
+        .get(&number)
+        .is_some_and(|connection| connection.initialized)
 }
 
 fn initialize(shared: &Shared, number: u64, agent: &str, params: &Value) -> Value {
@@ -687,13 +796,18 @@ fn initialize(shared: &Shared, number: u64, agent: &str, params: &Value) -> Valu
     json!({
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": env!("APP_NAME"), "version": env!("CARGO_PKG_VERSION") },
+        "serverInfo": { "name": crate::product::PRODUCT, "version": env!("CARGO_PKG_VERSION") },
         "instructions": tools::INSTRUCTIONS,
     })
 }
 
 /// Each call's number, for the UI to match its answer to it.
 static NEXT_CALL: AtomicU64 = AtomicU64::new(1);
+
+/// A new call's number, for a call the UI is handed by another way than the server's (turns/run.rs).
+pub(super) fn next_call() -> u64 {
+    NEXT_CALL.fetch_add(1, Ordering::Relaxed)
+}
 
 /// Runs a tool on the UI thread, and waits for its answer, which the UI then hears too: a task's
 /// trace times each step by when its call came and was answered here.
@@ -736,6 +850,7 @@ fn call(shared: &Shared, number: u64, agent: &str, tool: &str, arguments: Value)
         error: result.error.then(|| result.text.clone()),
         kind: result.kind,
         image: result.image.clone(),
+        notes: result.notes.map(|note| note.name),
     });
     result
 }

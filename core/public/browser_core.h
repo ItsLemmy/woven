@@ -520,6 +520,13 @@ typedef struct bc_cast_device {
 } bc_cast_device;
 
 
+// What ⇧⌘T would bring back (bc_window_closed_next).
+typedef enum bc_closed_next {
+  BC_CLOSED_NEXT_NONE = 0,
+  BC_CLOSED_NEXT_TAB = 1,
+  BC_CLOSED_NEXT_WINDOW = 2,
+} bc_closed_next;
+
 // Why the core didn't do an agent's call, for agent code to decide on: the words that come with it
 // are for the agent and the user to read, and may change (#3702). Only what agent code decides or
 // sorts on has a value; a call done, or failed otherwise, is BC_AGENT_FAILURE_NONE.
@@ -545,6 +552,12 @@ typedef enum bc_agent_failure {
   BC_AGENT_FAILURE_PASSWORD_FIELD = 9,
   // The select has no option with the text asked for.
   BC_AGENT_FAILURE_NO_OPTION = 10,
+  // The page the open or the navigate itself asked for answered only over http and was stopped:
+  // the tab is back on the page it had, or closed if it had none.
+  BC_AGENT_FAILURE_NOT_SECURE = 11,
+  // The page an open opened went on by itself, while the open still waited for it, to one that
+  // answers only over http and was stopped with no page behind it: the tab closed.
+  BC_AGENT_FAILURE_WENT_ON_NOT_SECURE = 12,
 } bc_agent_failure;
 
 // An agent's call the core checked, for the activity log (bc_agent_may_act).
@@ -552,12 +565,17 @@ typedef struct bc_agent_activity {
   // The agent's id, as its client gives it.
   const char* agent;
   bc_id tab;
-  // What it asked to do, as the agent code names it, such as "navigate".
+  // What it asked to do, as the agent code names it, such as "navigate", or "close_idle_tab" for a
+  // tab of a quiet thread's the core closed (bc_agent_tabs_close_after).
   const char* action;
   // Why the core refused it, for the user and the agent to read, or empty if the agent may act.
   const char* refused;
   // A bc_agent_failure value, BC_AGENT_FAILURE_NONE if the agent may act.
   int failure;
+  // The site the entry is about where that isn't the page the tab shows, as of a page that never
+  // opened in it: its host alone, never a path, a query, a port or the name and password an
+  // address can carry. Null for an entry about the tab's own page.
+  const char* site;
 } bc_agent_activity;
 
 // The answer to an agent's HTTP request (bc_agent_request, agent_request_done).
@@ -796,6 +814,16 @@ typedef struct bc_sync_state {
   // extensions from the Chrome Web Store with their settings. Else false.
   bool settings;
   bool extensions;
+  // The server signs in with Google too, so bc_sync_sign_in_google has its button, as its discovery
+  // last said: read when bc_sync_set_server names it, and for the build's own as bc_sync_sign_in
+  // starts. Nothing is asked of a server before the user names it or signs in.
+  bool google;
+  // While signed in, the address Google signs in to the account with, once bc_sync_read_google has
+  // read it, else "". The server keeps only Google's id for it, and names the account's address.
+  const char* google_email;
+  // While signed in, the last bc_sync_remove_google failed: it didn't reach the server, or the
+  // server refused it. Until the next bc_sync_read_google or bc_sync_remove_google.
+  bool google_remove_failed;
 } bc_sync_state;
 
 // What bc_sync_choose turns on or off.
@@ -1015,6 +1043,28 @@ typedef struct bc_arrange_state bc_arrange_state;
 typedef struct bc_arrange_element bc_arrange_element;
 typedef struct bc_point_element bc_point_element;
 
+// The words that say a page asks the user to prove they're human, lowercase, each ending in a
+// newline. An element's own name holding one, in any case, such as a frame's title, is a
+// CAPTCHA's: the agent's outline and bc_held_page's captcha read this list alone.
+#define BC_CAPTCHA_WORDS "captcha\nnot a robot\nverify you are human\nsecurity challenge\n"
+
+// What a held tab's page has that's the user's to do, for the app to end a hand-off once the page
+// has moved past the sign-in (held_page). No text, value or address of the page's, and never an
+// agent's to see.
+typedef struct bc_held_page {
+  // The page, one more for each page the tab commits after the hold began, from 1, so the app can
+  // tell a new page from one it was told of.
+  uint64_t document;
+  // A password field the user can reach, in the forms the password manager saw rendered or
+  // autofill parsed.
+  bool password;
+  // A field autofill parsed as autocomplete="one-time-code".
+  bool one_time_code;
+  // An element whose own name, not its text, holds one of BC_CAPTCHA_WORDS, such as a frame titled
+  // "reCAPTCHA".
+  bool captcha;
+} bc_held_page;
+
 typedef struct bc_host {
   // Passed back to every callback.
   void* context;
@@ -1053,6 +1103,12 @@ typedef struct bc_host {
   // 2×, or null and 0 once a page that has none has loaded. While a page loads, the tab keeps the
   // favicon it had until the new page's arrives.
   void (*tab_favicon_changed)(void* context, bc_id tab, const uint8_t* png, size_t size);
+  // The background colour of the tab's page changed (bc_tab_background_color): |color|, 0xRRGGBB
+  // in sRGB, if |has_color|, else it has no single opaque one. Only for a tab a window shows: the
+  // others keep theirs for bc_tab_background_color to read once they're shown. While a page keeps
+  // changing its background, as one that animates it does, the first change comes at once and the
+  // next once it has stopped, so such a page draws nothing of the UI's per frame.
+  void (*tab_background_color_changed)(void* context, bc_id tab, bool has_color, uint32_t color);
   // The pages bc_tab_history asked for, back from the tab's or, if |forward|, forward of it,
   // nearest first, |count| of them.
   void (*tab_history)(void* context, bc_id tab, bool forward, const bc_history_entry* entries,
@@ -1126,6 +1182,11 @@ typedef struct bc_host {
   // that a window shows, or on its dialog, such as Chrome's warning before http. The page or the
   // dialog still gets the press. Not asked for a user's tab.
   void (*tab_page_pressed)(void* context, bc_id tab);
+  // The page of an agent's tab has the keyboard in a field, or no longer does: its focused element
+  // takes text, as bc_key.editing says, while its window is key and the page, not the UI, has the
+  // keyboard. Said only when it changes, and false as the tab closes or leaves the agent's Space.
+  // Never for a user's tab. The app holds the agent's next act on the tab meanwhile (#4462).
+  void (*tab_page_in_field)(void* context, bc_id tab, bool in_field);
   // Zap (bc_tab_boost_zap) took a left press on the tab's page: |selector| is a CSS selector for
   // what was under it, for the app to add to the site's Boost, or null for the body or nothing.
   void (*tab_boost_zapped)(void* context, bc_id tab, const char* selector);
@@ -1244,6 +1305,12 @@ typedef struct bc_host {
   // with bc_window_reopen_tab, as Arc's ⇧⌘T reopens one in Little Arc with its history. The
   // user's alone: agents get no Little ilo window.
   void (*window_reopen_little)(void* context, bc_id window, bc_id closed, bc_id profile);
+  // bc_window_reopen_closed_tab in |window| found what the user closed last was a window: open
+  // |closed| again with bc_window_open_closed at |frame|, its frame out of full screen and
+  // maximized in bc_window_open's terms, and maximize it first if |maximized| (never on the Mac),
+  // as the launch opens a saved window (bc_saved_window_frames). The user's alone: agents get no
+  // windows.
+  void (*window_reopen)(void* context, bc_id window, bc_id closed, bc_rect frame, bool maximized);
   // The page of |tab|, the tab |window| has selected, went to another window, which shows it live,
   // and |window| shows no page; or |tab| is 0, and |window| shows a page again, or has selected
   // another tab. Once for each change. window_selected doesn't say it: the tab stays selected.
@@ -1427,9 +1494,15 @@ typedef struct bc_host {
   // accessibility tree as a JSON object: DevTools' Accessibility.getFullAXTree nodes in "nodes",
   // and "busy": true if the page hadn't settled when the action stopped waiting for it.
   // and after SELECT, "chosen": the name of the option it chose, if the field then shows it.
+  // and after CLICK, on a page in an agent's Space the user doesn't hold, "shut": "select",
+  // "date_time" or "color" if it landed on a select that drops its list down, a date or time field
+  // or a color field, whose list or picker a click doesn't open there.
   // FILE_FIELD's is a JSON object of its own: the "field" for bc_file_field_choose, the field's
   // accessible name in "label", "" if it has none, the "site" whose frame it's in, which gets the
   // file and may not be the tab's, without "www.", and "many": true if the user may pick several.
+  // A click, a typed Enter, a key or a choice in a select that went, whose page then went on to
+  // one that answers only over http, with no page behind it, so that the tab closed: a JSON
+  // object of its own, {"closed": "not_secure"}.
   // With |error|, |failure| is a bc_agent_failure value, else BC_AGENT_FAILURE_NONE.
   void (*agent_page_done)(void* context,
                           bc_id tab,
@@ -1700,6 +1773,29 @@ typedef struct bc_host {
   // How |read| (bc_profile_read) ended, from a task of its own, once a call, and never once the
   // app is quitting. |answer| lasts only for the call.
   void (*profile_read_done)(void* context, uint64_t read, const bc_read_answer* answer);
+  // The product's name as the user reads it, for what Chrome shows in words of its own that name
+  // the browser: its warning before http. Null or empty, those keep Chrome's own name. Not a
+  // callback: read once, in bc_main, and kept by the core, so it needn't last past that call. It
+  // reaches no log line, no page and no agent's answer.
+  const char* product;
+  // How |read| (bc_pdf_read) ended, from a task of its own, once a read: a BC_PDF_ |result|, and
+  // with BC_PDF_READ the document's |page_count| and how many of the pages asked for it read,
+  // |pages_read|, fewer than asked past the document's end. Else both 0.
+  void (*pdf_read_done)(void* context, bc_id read, int result, int page_count, int pages_read);
+  // bc_profile_pick_for_site's answer for |request|, once a call: |profile| and BC_PICK_HISTORY,
+  // or 0 and 0 when none of the profiles had visited the site or a profile's history ended before
+  // it answered. The user's alone: an agent's answer names the profile it opened in and never why.
+  void (*profile_picked)(void* context, uint64_t request, bc_id profile, int why);
+  // What a held tab's page has now (bc_held_page), from a task of its own: once each page the tab
+  // commits after the hold began has loaded and the password manager saw its forms rendered, then
+  // once more each time a later form or frame of that page turns one of its facts true. Held
+  // tabs only, never the page the hold began on, and nothing while the tab isn't held. A page the
+  // password manager sees nothing of, one not over http or https or an empty one, isn't reported.
+  void (*held_page)(void* context, bc_id tab, const bc_held_page* page);
+  // The user put files into a file field of held |tab|'s page through the page's own Choose File…,
+  // the page the hold began on included. Never a file's name, path or count.
+  // Last, so the slots before it keep their places.
+  void (*held_files_chosen)(void* context, bc_id tab);
 } bc_host;
 
 // Runs Chromium in this process with these arguments (Chromium's switches) and returns its exit
@@ -1892,8 +1988,9 @@ BC_EXPORT bool bc_saved_window_maximized(size_t index);
 BC_EXPORT bc_id bc_window_open_saved(size_t index, bc_rect bounds, void* ui_view);
 
 // Closes the window. With other windows open, its tabs go, their pages live, to the one active
-// before it, which shows its tab live again if it showed one this window took. Else its pages get
-// their unload handlers. Then window_closed. The user's: agents get none.
+// before it, which shows its tab live again if it showed one this window took, and a regular
+// window is kept for bc_window_reopen_closed_tab to open again (#4408). Else its pages get their
+// unload handlers. Then window_closed. The user's: agents get none.
 BC_EXPORT void bc_window_close(bc_id window);
 
 // Answers window_downloads_question, if the window still asks: |cancel| cancels the downloads and
@@ -1937,12 +2034,37 @@ BC_EXPORT void bc_space_move(bc_id space, bc_id after);
 // bc_window_undo_delete_space brings it back the agent's.
 
 // Makes an empty Space named |name| for the agent with the id |agent| and the name |agent_name|,
-// UTF-8, as its client gives them, in the profile the core started with, after the others.
-// bc_space_set_profile puts it in another. The user's actions never call this: New Space makes the
-// user's. Returns 0, making none, if |agent| or |agent_name| is empty. Then spaces_changed.
+// UTF-8, as its client gives them, in |profile|, or with 0 in the profile the core started with,
+// after the others. It is in |profile| from the start, which loads first if it hasn't; until it
+// has, bc_agent_open_tab there opens nothing. An agent has one Space a profile (#4376): if it has
+// one in |profile|, that one is returned and none is made. The user's actions never call this: New
+// Space makes the user's. Returns 0, making none, if |agent| or |agent_name| is empty, |profile|
+// isn't one of bc_profiles, or the agent's Space there is in its private session
+// (bc_space_create_for_agent_private). Then spaces_changed.
 BC_EXPORT bc_id bc_space_create_for_agent(const char* name,
                                           const char* agent,
-                                          const char* agent_name);
+                                          const char* agent_name,
+                                          bc_id profile);
+
+// As bc_space_create_for_agent, for a thread the user starts from a private window, in the private
+// session of |like|, that window's Space (#4465): its pages are in the profile's off-the-record
+// profile, so they read and write none of the profile's own history, cookies or cache, and the
+// session keeps nothing once it ends. It's the agent's one Space in that profile: if the agent
+// has one there in the session, that one is returned, and if it has the profile's own, none is
+// made. The agent's rules are as in any agent's Space: the private window's own tabs are the
+// user's, never the agent's, and no tab is given into it (bc_tab_give_to_agent). A tab moves out
+// of the session only as the user keeps it, into a private window of the profile, and into it only
+// from a private window's Space of the profile, as the user gives back a page they kept
+// (bc_tab_move_to_space). No window shows it, as only a private window may hold its pages, which
+// tiles show (bc_tab_show_tile); it's never saved, nor undone once deleted. As the session ends
+// with its last private window (private_session_ended), the Space goes with its tabs, then
+// spaces_changed. Returns 0, making none, if |agent| or |agent_name| is
+// empty, |like| isn't a private window's Space or its session has ended, or the agent has the
+// profile's own Space. Then spaces_changed.
+BC_EXPORT bc_id bc_space_create_for_agent_private(const char* name,
+                                                  const char* agent,
+                                                  const char* agent_name,
+                                                  bc_id like);
 
 // Copies the id of the agent the Space belongs to into |agent| as bc_space_name does, or nothing,
 // an empty string, for the user's own. It's the one the agent's client gave, stable across its
@@ -1985,12 +2107,42 @@ BC_EXPORT bool bc_agent_release_tab(const char* agent, bc_id tab);
 // how many it had. Agent code calls it.
 BC_EXPORT size_t bc_agent_disconnected(const char* agent);
 
-// Opens a tab loading the http(s) |url| at the top of the Today tabs of the Space of the agent with
-// the id |agent|, without showing it: no window shows another Space or tab, and no page takes the
-// keyboard, because of it. Returns 0, opening none, for any other URL, an agent without a Space or
-// with no window open. The agent's session in the tab starts, as bc_agent_may_act's does, and
-// tab_opened tells of the tab, then spaces_changed. Agent code calls it.
-BC_EXPORT bc_id bc_agent_open_tab(const char* agent, const char* url);
+// Agents › Close a thread's tabs: how long, in seconds, a ⌘T thread waits once it's quiet before
+// its own tabs close, or 0 for Never. One of 0, 300, 600, 900 (the default), 1800, 3600 and 7200,
+// which bc_set_agent_tabs_close_after takes any other as the nearest of. It counts from the
+// thread's last activity: a call bc_agent_may_act let it make, a tab bc_agent_open_tab opened for
+// it, or the end of its run. Then its Today tabs close, each asked as bc_agent_close_tab asks
+// without discard, so a page that asks to stay stays, with an agent_activity entry whose action is
+// "close_idle_tab". Never one the user handed it, holds or pinned; one a window shows closes once
+// none does. Its Space stays. Each thread has one wall-clock timer, armed only while it's quiet and
+// has a tab of its own, so nothing polls. A change applies at once, from each thread's last
+// activity. The core keeps it with the Spaces, and it stays with the computer. The user's: agents
+// get none.
+BC_EXPORT double bc_agent_tabs_close_after(void);
+BC_EXPORT void bc_set_agent_tabs_close_after(double seconds);
+// The app's ⌘T thread with the id |agent| started a run, or ended one. Only the agents it names
+// are threads whose tabs close by bc_agent_tabs_close_after; an outside agent's never do. While a
+// run is under way nothing counts. The app names each of its threads at launch, with false for
+// one not running, whose count starts then.
+BC_EXPORT void bc_agent_set_working(const char* agent, bool working);
+// The app's ⌘T thread with the id |agent| finished, was stopped or handed back to the user: each
+// video and sound playing in the tabs of its Spaces pauses, heard or muted, as the page's own pause
+// control does, and the tabs stay as they are (#4530). Never one the user handed it or holds,
+// which plays on as theirs, nor one of the user's; a tab with nothing playing gets nothing. A
+// thread's tabs are muted, so they have no media session bc_tab_media could pause. Nor does a
+// page in an agent's Space play of its own accord: media that starts without a click on the page
+// just before, the agent's or the user's, as one on a play control is, pauses as it starts,
+// unless the user holds the tab. The app's own: agents get none.
+BC_EXPORT void bc_agent_pause_media(const char* agent);
+
+// Opens a tab loading the http(s) |url| at the top of the Today tabs of the Space in |profile| of
+// the agent with the id |agent|, or with 0 of its Space made last, without showing it: no window
+// shows another Space or tab, and no page takes the keyboard, because of it. Returns 0, opening
+// none, for any other URL, an agent without a Space there, one whose profile hasn't loaded yet, a
+// |profile| that isn't one of bc_profiles, or with no window open. The agent's session in the tab
+// starts, as bc_agent_may_act's does, and tab_opened tells of the tab, then spaces_changed. Agent
+// code calls it.
+BC_EXPORT bc_id bc_agent_open_tab(const char* agent, bc_id profile, const char* url);
 
 // Loads the http(s) |url| in |tab| as bc_tab_follow does, if it's in the Space of the agent with
 // the id |agent|, and returns whether it does: never another URL. Agent code calls it after
@@ -2000,18 +2152,22 @@ BC_EXPORT bool bc_agent_navigate(const char* agent, bc_id tab, const char* url);
 // What bc_agent_close_tab did, and what agent_close_answered says a pending close came to.
 // The tab closed: it's gone, and tab_closed told of it.
 #define BC_AGENT_CLOSED 0
-// The tab isn't in the agent's Space, or the user holds it. As agent_close_answered's answer: it
+// The tab isn't in the agent's Space, the user holds it, or it's one the user handed the agent
+// (bc_tab_give_to_agent), which is returned and never closed. As agent_close_answered's answer: it
 // stays for another reason, as it went to another page, its page was unloaded, or the user took it
 // over or pinned it meanwhile.
 #define BC_AGENT_CLOSE_REFUSED 1
 // The user pinned the tab, which only the user closes.
 #define BC_AGENT_CLOSE_PINNED 2
-// Its page asked to stay, as one with unsaved changes does: only ever agent_close_answered's
-// answer, as the page's own.
+// Its page asked to stay, as one with unsaved changes does: agent_close_answered's answer, as the
+// page's own, or bc_agent_archive_tab's return, for a page that may hold some.
 #define BC_AGENT_CLOSE_ASKS 3
 // The core is asking the page, which answers later through agent_close_answered: only ever
 // bc_agent_close_tab's return, never an answer.
 #define BC_AGENT_CLOSE_PENDING 4
+// The tab went back to the place it left but stays open, as one between windows does: the user's
+// again, and nothing archived. Only ever bc_agent_archive_tab's return, never an answer.
+#define BC_AGENT_CLOSE_RETURNED 5
 
 // Closes |tab|, in the Space of the agent with the id |agent|, for the agent, never with a dialog:
 // as the "Leave site?" dialog shows the tab, it would take the user's focus. A page with no
@@ -2025,6 +2181,20 @@ BC_EXPORT bool bc_agent_navigate(const char* agent, bc_id tab, const char* url);
 // close goes though the user takes its tab over or pins it before it's gone, as Chromium is closing
 // it by then.
 BC_EXPORT int bc_agent_close_tab(const char* agent, bc_id tab, bool discard);
+// Archives |tab|, which the user handed the agent with the id |agent| (bc_tab_give_to_agent), for
+// the agent, never with a dialog and never moving what a window shows but for the tab: it goes
+// back to the place it left, as bc_tab_return_from_agent puts it, with no window going with it,
+// and closes there as bc_tab_close closes a Today tab, into the archive, but without its handlers.
+// Its page is never asked: one with a beforeunload handler may hold unsaved changes, and then it
+// stays handed, untouched, and the call returns BC_AGENT_CLOSE_ASKS, unless |discard| loses what
+// it holds. A tab that goes back pinned or onto a favorite's tile stays handed too, with
+// BC_AGENT_CLOSE_PINNED. Returns BC_AGENT_CLOSED once it's gone, BC_AGENT_CLOSE_RETURNED for one
+// that went back but stays, as between windows, and is the user's, else BC_AGENT_CLOSE_REFUSED: for
+// a tab not handed to |agent| or one the user holds, it stays as it is; one that can't go back, as
+// when the Space it left is gone, stays handed. Never PENDING. Agent code calls it from Work on
+// pages up, and only from Full access with |discard|, as losing what the user wrote is the agent's
+// discard.
+BC_EXPORT int bc_agent_archive_tab(const char* agent, bc_id tab, bool discard);
 
 // Copies up to |capacity| of the tabs of the Space of the agent with the id |agent| into |tabs|, its
 // pinned tabs top to bottom without their folders, then its Today tabs, and returns how many it
@@ -2032,6 +2202,25 @@ BC_EXPORT int bc_agent_close_tab(const char* agent, bc_id tab, bool discard);
 // user's or another agent's, are ever listed. Agent code calls it for an agent's list of tabs,
 // never bc_space_pinned or bc_space_today.
 BC_EXPORT size_t bc_agent_list_tabs(const char* agent, bc_id* tabs, size_t capacity);
+
+// What the page in |tab| reported since it loaded, for the agent with the id |agent| that owns the
+// tab (#4377), as UTF-8 JSON copied into |log| as bc_space_name does: {"developer_mode",
+// "requests", and "console", "dropped"}. Each failed request, one that ended in a network error
+// (its name in "error", a blocked one included) or with a status of 400 or more, gives its method,
+// its address without the query or fragment, and its status. Only while the page is in Developer
+// Mode (bc_tab_set_developer_mode, the user's), "console" holds every console message, and each
+// request gives its whole address and, as far as it was heard, its request and response headers
+// without Cookie, Authorization, Proxy-Authorization or Set-Cookie and its response's body; then
+// |developer_mode| is true. The core keeps a log only for a tab in an agent's Space, from the time
+// it comes there, and drops it as it leaves; it keeps at most 200 requests and 500 messages, the
+// oldest dropped first and counted in "dropped", a message cut at 8 KB and a body at 64 KB, and
+// 1 MB in all. Empty, with |developer_mode| false, for a tab the agent doesn't own, one in a
+// private window, or one whose page isn't http(s): never another tab's. Agent code calls it.
+BC_EXPORT size_t bc_agent_page_log(const char* agent,
+                                   bc_id tab,
+                                   bool* developer_mode,
+                                   char* log,
+                                   size_t capacity);
 
 // What bc_agent_page does in a tab. Each but SCREENSHOT then answers with the page's accessibility
 // tree. An action on an element first waits until it's on screen, holds still for two frames and,
@@ -2079,6 +2268,17 @@ BC_EXPORT size_t bc_agent_list_tabs(const char* agent, bc_id* tabs, size_t capac
 // open in an agent's tab the user doesn't hold, the file input's or File System Access', so the
 // page hears a cancel.
 #define BC_AGENT_PAGE_FILE_FIELD 13
+
+// For the app alone, never an agent: a text field's or a list's node in the tree has
+// "secret_kind", one of these, where the page marks it for a secret by its autocomplete and it
+// isn't a password field. It names the kind, never what the field holds.
+// A card's: any autocomplete token starting "cc-".
+#define BC_SECRET_KIND_CARD 1
+// A one-time code's: "one-time-code".
+#define BC_SECRET_KIND_CODE 2
+// Another: a password's autocomplete on a field that isn't a password field, or a field whose
+// autocomplete couldn't be read.
+#define BC_SECRET_KIND_OTHER 3
 
 // Does |action|, a BC_AGENT_PAGE_ value, in |tab| for the agent with the id |agent|, to |element|,
 // a backendDOMNodeId from the tree, or 0, with |text| as the action says, else null. Then
@@ -2174,13 +2374,148 @@ BC_EXPORT bool bc_file_field_choose(bc_id field, bc_id window);
 // drops its fields itself.
 BC_EXPORT void bc_file_field_drop(bc_id field);
 
+// The app puts the |count| files at |paths| (UTF-8), its own copies of files a thread of its own
+// was given, into |field|, from BC_AGENT_PAGE_FILE_FIELD's answer, as DevTools'
+// DOM.setFileInputFiles puts them, with no dialog. The app has checked them against its rules for
+// files first: the core takes them as the app's, and a folder among them puts none. Only into the
+// same node, in the same document of the same frame, from the same origin, in a tab still in the
+// Space of the agent whose field it was, that the user doesn't hold, as bc_file_field_choose puts
+// the user's, and more than one only into a field that takes several. Then file_field_done, once,
+// from a task of its own: BC_FILE_FIELD_PUT with |count|, or BC_FILE_FIELD_LEFT if the field left
+// before the files went in, or BC_FILE_FIELD_NONE for a folder. Returns false, with no answer, for
+// a field it doesn't know or one already chosen or put for, for no files or several into a field
+// that takes one, and for a field whose frame has another document or origin by then, whose tab
+// left that agent's Space, or that the user holds. The app's: agents get none, and no name or path
+// of a file is logged.
+BC_EXPORT bool bc_file_field_put(bc_id field, const char* const* paths, size_t count);
+
+// What came of bc_pdf_read (pdf_read_done).
+// Its pages are read: bc_pdf_page_text and bc_pdf_page_picture give them.
+#define BC_PDF_READ 0
+// It needs a password, which nothing asks for.
+#define BC_PDF_LOCKED 1
+// PDFium can't open it, or the process reading it stopped, as a crash there stops it.
+#define BC_PDF_BROKEN 2
+// bc_pdf_drop came before the answer.
+#define BC_PDF_CLOSED 3
+// It wasn't read within 60 seconds, which ends the process reading it.
+#define BC_PDF_TIMEOUT 4
+
+// The most pages one bc_pdf_read reads.
+#define BC_PDF_MOST_PAGES 30
+
+// Reads |size| bytes of a PDF the app read from a file it holds, its pages |first| (from 0) to
+// |first| + |count| - 1, by the engine's PDFium in a sandboxed utility process of its own, never
+// the browser's, and answers once with pdf_read_done, from a task of its own. A page's text is
+// PDFium's, and a page with under 16 characters but spaces, as a scan with no text layer, gets a
+// picture too. The bytes are copied before it returns, and nothing is sent anywhere. Returns the
+// read's id, or 0 for no bytes or over 256 MB, a |first| under 0, or a |count| under 1 or over
+// BC_PDF_MOST_PAGES. The app's: agents get none, and no byte of it is logged.
+BC_EXPORT bc_id bc_pdf_read(const uint8_t* bytes, size_t size, int first, int count);
+
+// The text of |read|'s |index|th page, from 0 within the read, UTF-8, copied as bc_space_name
+// copies it. Empty before its answer or for an index past what it read.
+BC_EXPORT size_t bc_pdf_page_text(bc_id read, int index, char* text, size_t capacity);
+
+// The picture of |read|'s |index|th page as JPEG, at most 1568 px on its long side, for a page
+// with under 16 characters but spaces; none, 0, for one with text. Copies up to |capacity| bytes
+// into |jpeg| and returns the picture's whole length.
+BC_EXPORT size_t bc_pdf_page_picture(bc_id read, int index, uint8_t* jpeg, size_t capacity);
+
+// Forgets |read| and what it answered, ending its process if it's still reading. One unanswered
+// answers BC_PDF_CLOSED.
+BC_EXPORT void bc_pdf_drop(bc_id read);
+
 // The user gives the agent whose Space is |space| their |tab|, which moves there as
 // bc_tab_move_to_space moves a tab, and the agent may act in it as in its own from then on. Only
-// one of the user's tabs, into an agent's Space of the same profile, as the page goes as it is. A
-// hold on it from an earlier agent ends. Returns whether it moved. The user's: an agent never
-// takes the user's tabs, so agents get none. Moving the tab to a Space of the user's takes it
-// back.
+// one of the user's tabs, into an agent's Space of the same profile, as the page goes as it is: a
+// Today tab or a pinned tab of a Space the Spaces list has, or a favorite, at an http or https
+// page in Chromium's engine, and never a tab of a private window or another window's own Space.
+// Which of those is refused for what its page is doing, asks or holds is one rule's to say, with
+// why for each (handed_give_rule.h), and bc_tab_may_be_given answers by it without giving. The app
+// asks the same before it gives one; this is the answer that holds whatever asks. A hold on it
+// from an earlier agent ends. Returns whether it moved. The user's: an agent never takes the
+// user's tabs, so agents get none.
+//
+// The agent has it as a tab alone. One in a split view leaves it with the give, as a tab taken out
+// of one by hand does. A pinned tab goes without its pin, which the core keeps for its way back
+// with the folders it was in. A favorite's tile stays where it is, as it is: a tab without a page
+// keeps it (bc_tab_handed_tile), which gets no page whatever shows or loads it, until the favorite
+// is back on it. A Picture in Picture window of its page closes, and its video at the app's media
+// card ends.
+//
+// A window showing the tab doesn't go with it: it shows what closing the tab would show next. From
+// the give until the tab leaves the agent's Space the core keeps where it left
+// (bc_tab_handed_place), and the tab never closes with that Space: deleting it (bc_space_delete)
+// returns the tab first, as bc_tab_return_from_agent does, or moves it to the first Space of the
+// user's if the one it left is gone. Moving the tab to a Space of the user's
+// (bc_tab_move_to_space) takes it back too, to the top of that Space. No close closes it while the
+// agent has it: an agent's is refused (bc_agent_close_tab), and bc_tab_close gives it back, as a
+// deleted Space does.
+//
+// The history the tab had is the user's: for as long as the agent has it, nothing takes the tab to
+// an entry it had at the give other than the one it was on, not the agent's back or forward
+// (bc_agent_page), the app's (bc_tab_go_back, bc_tab_go_forward), nor the page's own script, which
+// then does nothing. Its state says so: can_go_back and can_go_forward are true only over an entry
+// the step may take it to, and bc_tab_history lists only those. While the user holds the tab
+// (bc_tab_take_back, bc_agent_hand_off) their own back, forward and bc_tab_go_to_history go through
+// all of it, the page's own script still through none of what the tab had, and from
+// bc_tab_hand_back the entry it's on then is the one the agent can't go behind or past. No copy is
+// made of it meanwhile: bc_tab_duplicate and bc_tab_open_history return 0, as the copy would be the
+// agent's, with all of that history. The session keeps the tab as the user's, with the Space it
+// left, and the account's other devices see it there as it was. Its page has an agent's page's size
+// from the give.
 BC_EXPORT bool bc_tab_give_to_agent(bc_id tab, bc_id space);
+
+// Returns |tab|, which the user gave an agent (bc_tab_give_to_agent) and which is in that agent's
+// Space still, to where it left (bc_tab_handed_place): a Today tab at its place in the Space it
+// left, in the today's folder it was in while that Space has the folder; a pinned tab pinned as it
+// was, in the folder that held it or, once that's gone, the nearest one left of those that held
+// that; a favorite onto its tile; and each into the split view it left while one of that split's
+// tabs is still in its list. On the page it's at now, and the user's again as a tab moved out of
+// an agent's Space is, the agent's session in it ended. A window showing it goes with it. Returns
+// false, moving nothing, for a tab that wasn't given or has left the agent's Space since, or whose
+// Space is gone or in another profile now: bc_tab_move_to_space then takes it to a Space the app
+// picks. The user's and the app's: agents get none.
+BC_EXPORT bool bc_tab_return_from_agent(bc_id tab);
+
+// Where a tab an agent has from the user would come back now (bc_tab_handed_place).
+typedef struct bc_handed_place {
+  // The Space it comes back into, or 0 for a favorite that goes back onto its tile.
+  bc_id home;
+  // Whether it comes back pinned, a row among bc_space_pinned's, and not a Today tab among
+  // bc_space_today's.
+  bool pinned;
+  // The folder it comes back into, one of the pinned tabs' or one of today's, or 0 for none.
+  bc_id folder;
+  // Its index among those rows, top to bottom, with every tab handed out of |home| among them,
+  // each where it would come back: put in by their indexes, lowest first, they make the list the
+  // Space has once all are back.
+  size_t index;
+  // For a favorite that goes back onto its tile, the tab that keeps the tile meanwhile, which
+  // bc_favorites lists in its place, and the rest is 0. Else 0.
+  bc_id tile;
+} bc_handed_place;
+
+// Says in |place| where |tab|, which an agent has from the user (bc_tab_give_to_agent), would come
+// back if bc_tab_return_from_agent returned it now, by what the session saves it by. False, with
+// |place| as it was, for a tab no agent has from the user and for one that call wouldn't move. A
+// read, changing nothing. For the app's own row of that tab among the user's, and nothing else: no
+// agent's tool or its answer has it, and no log line. The user's and the app's: agents get none.
+BC_EXPORT bool bc_tab_handed_place(bc_id tab, bc_handed_place* place);
+
+// The tab an agent has from the user whose tile |tile| keeps, a favorite without a page
+// (bc_tab_give_to_agent), or 0 if it keeps none. As bc_tab_handed_place: a read, for the app's own
+// tile only.
+BC_EXPORT bc_id bc_tab_handed_tile(bc_id tile);
+
+// Whether bc_tab_give_to_agent would give |tab| to an agent's Space of its own profile now: yes or
+// no, and never which part of the rule says no. A read of what the core has, changing nothing in
+// the tab: it starts no lookup, and one not answered yet, as of a saved login for a form on the
+// page, reads as no. For the app's list of the tabs the user may give, asked as that list opens
+// and before a give, not as the user types or switches tabs. As bc_tab_handed_place, the app's
+// alone: no agent's tool or its answer has it, and no log line.
+BC_EXPORT bool bc_tab_may_be_given(bc_id tab);
 
 // The profile the Space's tabs open in, which its favorites are in.
 BC_EXPORT bc_id bc_space_profile(bc_id space);
@@ -2238,6 +2573,17 @@ BC_EXPORT bool bc_profile_offers_to_save(bc_id profile, int what, bool* offers);
 // Has the profile offer to save |what|, or not, and returns whether it will: not for a profile
 // that isn't loaded, or one a policy sets.
 BC_EXPORT bool bc_profile_set_offers_to_save(bc_id profile, int what, bool offer);
+// Whether |profile| always uses secure connections, as Settings › Privacy has it: on unless the
+// user turned it off. On, a page of a public site is asked for over https first, and one that
+// answers only over http waits behind Chrome's warning for the user's Continue to site, which
+// holds for that site for 15 days. Off, https is still tried first and http follows without a
+// word. A local name, an address on a private network and an address the user typed with http://
+// (bc_tab_open_typed) load as written either way. Sets |on| and returns whether it could: not
+// for a profile that isn't loaded. The user's alone: agents get no path to it.
+BC_EXPORT bool bc_profile_secure_connections(bc_id profile, bool* on);
+// Turns it on or off for |profile| and its private windows, and returns whether it could: not
+// for a profile that isn't loaded, or one a policy sets.
+BC_EXPORT bool bc_profile_set_secure_connections(bc_id profile, bool on);
 // Reads |url|, an http(s) address, with one GET on |profile|'s own session, with no tab, as the
 // site's own page would read it: with the profile's cookies for it and the site as the first
 // party, nothing taken from the HTTP cache or put in it, and no history. Cookies the answer sets
@@ -2260,6 +2606,10 @@ BC_EXPORT size_t bc_profile_search_engines(bc_id profile, char* engines, size_t 
 // Copies the keyword of the profile's default search engine, which the command bar searches with in
 // its Spaces, into |keyword| as bc_space_name does.
 BC_EXPORT size_t bc_profile_search_engine(bc_id profile, char* keyword, size_t capacity);
+// As bc_search_url with no keyword, the URL of a search for |text| with the profile's default
+// search engine, for a profile no window may show, as a task's hidden Space's. Returns 0 if it has
+// none.
+BC_EXPORT size_t bc_profile_search_url(bc_id profile, const char* text, char* url, size_t capacity);
 // Makes the engine of |keyword|, one of bc_profile_search_engines, the profile's default, and
 // returns whether it did.
 BC_EXPORT bool bc_profile_set_search_engine(bc_id profile, const char* keyword);
@@ -2272,6 +2622,12 @@ BC_EXPORT double bc_profile_archive_after(bc_id profile);
 // Close Tab still archive them (Arc had no Never; ours, #1636).
 #define BC_ARCHIVE_NEVER -1.0
 BC_EXPORT bool bc_profile_set_archive_after(bc_id profile, double seconds);
+// Whether the profile's windows offer Sort Tabs into Folders, which sends the titles and hosts of a
+// Space's Today tabs to the user's own assistant: on until the user turns it off, and false for a
+// profile that isn't loaded. Kept in the profile's prefs. No agent reads or sets it.
+BC_EXPORT bool bc_profile_sort_tabs(bc_id profile);
+// Sets it, and returns whether it did: not for a profile that isn't loaded.
+BC_EXPORT bool bc_profile_set_sort_tabs(bc_id profile, bool on);
 
 // Copies the profile's notes service, which New Note opens a new document in, into |service| as
 // bc_space_name does: the app's name for it, as bc_profile_set_notes_service was given, or "" for
@@ -2293,6 +2649,24 @@ BC_EXPORT bool bc_profile_add_history(bc_id profile, const bc_history_page* page
 // loaded.
 BC_EXPORT bool bc_profile_list_history(bc_id profile, uint64_t request, int64_t before,
                                        const char* text, size_t max);
+
+// Why bc_profile_pick_for_site picked the profile it did: the one whose history visited the site
+// last.
+#define BC_PICK_HISTORY 1
+
+// Picks the profile for an agent's tab at |url| among the |count| |profiles| the user lets it use
+// (#4376): the one whose history visited the URL's host, its site as bc_url_site names it, or the
+// site's www host last, the first given on a tie. History is read on its own thread, off the UI
+// thread, by the history's own index of addresses, so a pick costs the same however long the
+// history is, and only in profiles that have loaded: none is loaded to look, and a private
+// session's is never read. Then profile_picked with |request|, once, whatever comes of each
+// profile's read: the profile and BC_PICK_HISTORY, or 0 and 0 when none of them has the site, for
+// the app's own choice. Nothing of the history is answered but which profile won. Agent code calls
+// it, and the agent's answer names the profile and never why.
+BC_EXPORT void bc_profile_pick_for_site(const bc_id* profiles,
+                                        size_t count,
+                                        const char* url,
+                                        uint64_t request);
 
 // A field of another browser's saved address, for bc_profile_add_addresses, as a Chromium-based
 // browser's Web Data keeps it: Chromium's FieldType and VerificationStatus numbers, and the value,
@@ -2387,7 +2761,9 @@ BC_EXPORT void bc_space_set_boost_colors(bc_id space, const bc_boost_colors* col
 BC_EXPORT bool bc_space_delete(bc_id space);
 
 // Copies up to |capacity| of the Space's Today tabs into |tabs|, top to bottom, and returns how many
-// it has. The ones the user opened are newest first; one a page opened sits under the page's tab.
+// it has: tabs only, never a folder. The ones the user opened are newest first; one a page opened
+// sits under the page's tab, in its today's folder if it's in one. A tab in a today's folder has it
+// in bc_folder_of, and a today's folder's tabs are together, one after another.
 BC_EXPORT size_t bc_space_today(bc_id space, bc_id* tabs, size_t capacity);
 
 // Copies up to |capacity| of the Space's pinned tabs and folders into |tabs|, top to bottom, and
@@ -2408,13 +2784,23 @@ BC_EXPORT bool bc_folder(bc_id id, bool* open);
 // Copies the folder's name into |name| as bc_space_name does.
 BC_EXPORT size_t bc_folder_name(bc_id folder, char* name, size_t capacity);
 
-// The folder holding the pinned tab or folder |id|, else 0.
+// The folder holding the pinned tab or folder |id|, or the today's folder holding the Today tab
+// |id|, else 0. A folder that isn't in bc_space_pinned is a today's folder.
 BC_EXPORT bc_id bc_folder_of(bc_id id);
 
 // Makes an open folder named |name| at |index| in |folder| if it isn't 0, else in the Space's
 // pinned tabs, counted as bc_tab_move counts, or at the end past it. Returns it. Then
 // space_changed.
 BC_EXPORT bc_id bc_folder_create(bc_id space, const char* name, bc_id folder, size_t index);
+
+// Makes an open folder named |name| in the Space's Today tabs, of |tabs|, |count| of them: at least
+// two, each a Today tab of the Space in no folder and no split view. They come together at the
+// first one's place, in their order, every other tab keeping its own. A today's folder holds tabs
+// only, is never empty, going with its last tab, and is kept across a quit and synced. Returns it,
+// or 0, making none, if a tab isn't such a tab, or the Space is an agent's or a private window's.
+// Then space_changed.
+BC_EXPORT bc_id bc_folder_create_today(bc_id space, const char* name, const bc_id* tabs,
+                                       size_t count);
 
 // Then space_changed.
 BC_EXPORT void bc_folder_rename(bc_id folder, const char* name);
@@ -2430,16 +2816,21 @@ BC_EXPORT void bc_folder_set_icon(bc_id folder, const char* icon);
 
 // Makes a copy of the folder under it, in the folder holding it, with its name and icon, and a copy
 // of each pinned tab and folder in it, in their order, each tab with its history, name, icon and
-// pinned URL, unloaded until it's shown. Nothing is shown or loads. Returns the copy, or 0. Then
-// space_changed.
+// pinned URL, unloaded until it's shown. Nothing is shown or loads. Returns the copy, or 0, as for
+// a today's folder. Then space_changed.
 BC_EXPORT bc_id bc_folder_duplicate(bc_id folder);
 
-// Moves the folder, with what's in it, to |index| in |folder| if it isn't 0, else in the pinned
-// tabs, counted as bc_tab_move counts. Not into itself. Then space_changed.
-BC_EXPORT void bc_folder_move(bc_id folder, bc_id to, size_t index);
+// Moves the folder, with what's in it, to |index| in its Space's pinned tabs if |pinned|, inside |to|
+// if it isn't 0, counted as bc_tab_move counts, else among its Today tabs, |to| 0, |index| counting
+// a today's folder and its tabs as one, never inside another today's folder. Not into itself. A
+// today's folder moved to the pinned tabs is a pinned folder, its tabs pinned at the pages they're
+// at; a pinned folder moved to Today is a today's folder, its tabs unpinned and the folders in it
+// flattened into it, in their order. Refused for a Live Folder, an empty folder or an agent's Space
+// moving to Today. Then space_changed.
+BC_EXPORT void bc_folder_move(bc_id folder, bool pinned, bc_id to, size_t index);
 
-// Deletes the folder, leaving what was in it where it was, in the folder that held it. Then
-// space_changed.
+// Deletes the folder, leaving what was in it where it was, in the folder that held it, or loose in
+// Today for a today's folder. Then space_changed.
 BC_EXPORT void bc_folder_delete(bc_id folder);
 
 // Makes an open Live Folder named |name| at the bottom of the Space's pinned tabs, filled from
@@ -2620,11 +3011,32 @@ BC_EXPORT bc_id bc_window_space_tab(bc_id window, bc_id space);
 // side by side, or as tall stacked.
 BC_EXPORT void bc_window_set_page_frame(bc_id window, bc_rect frame, double corner_radius);
 
+// The size the window gives a thread's page it watches, in points. The core makes each agent's page
+// at the front window's, or with none open the last one's, so watching it lays nothing out again;
+// until the app sets it, the window's page frame's size. A change resizes the agent's pages already
+// made that no window shows, a tile's too, so a watched tile shows its page at its own size.
+BC_EXPORT void bc_window_set_agent_page_size(bc_id window, double width, double height);
+
 // The colour of the ring inside the edge of the focused page of a split view, 0xRRGGBB.
 BC_EXPORT void bc_window_set_focus_color(bc_id window, uint32_t color);
 
 // What the window's pages show until they draw their first frame, in place of white, 0xRRGGBB.
 BC_EXPORT void bc_window_set_page_color(bc_id window, uint32_t color);
+
+// Puts the background colour of the tab's page, 0xRRGGBB in sRGB, in |color|, and returns true:
+// the colour its document draws behind its content, as the engine last reported it, never pixels
+// read from the page. A document with no background of its own reports what it sits on: the
+// engine's canvas, white or the dark one of a page in a dark colour scheme, and for the core's
+// error page the window's page colour (bc_window_set_page_color), the only page that sits on it.
+// False, with |color| as it was, if it has no single opaque one: none reported yet, as for a tab
+// whose first page hasn't painted, or one that isn't opaque. False too while the pane shows
+// something else in the page's place, the card of a page that died or a page of the system's
+// engine, and the page's colour again once the pane shows the page. A new page keeps the colour of
+// the one before it until its first paint, and a tab that isn't shown or has no page keeps its
+// last.
+// It reads what the core keeps and asks the page nothing, so a tab switch costs no more for it.
+// Then tab_background_color_changed.
+BC_EXPORT bool bc_tab_background_color(bc_id tab, uint32_t* color);
 
 // Whether the app is moving the window's page frame on its own, as the sidebar hides or shows or
 // the gap in a split view drags: each step is a new size for the pages. Chrome shows a page that
@@ -2696,16 +3108,36 @@ BC_EXPORT bc_id bc_window_undo_delete_space(bc_id window, bc_id space);
 // The user's alone: agents work in their own Spaces, and get no tool for this.
 BC_EXPORT bool bc_window_restore_sidebar(bc_id window, double time);
 
-// Reopens the Today tab closed last, in any window, with its history: at its place in its Space's
-// Today tabs, else at the top of the Space the window shows. One closed from a split view goes back
-// to its place in it, if a tab of the split is open and it has room. The window shows it, and its
-// Space, and it leaves the archive.
+// Reopens what the user closed last in the profile of the Space the window shows, as the archive
+// keeps it, so after a relaunch too: a Today tab, or a regular window closed while another stayed
+// open. Not what auto-archive took, which only the Library brings back (#4408). One of the newest
+// 25 tabs the user closed comes back with its history at its place in its Space's Today tabs, else
+// at the top of the Space the window shows, after a relaunch too; one closed from a split view
+// since the browser started goes back to its place in it, if a tab of the split is open and it has
+// room. An older one comes back at its page, at the top of its Space. The window shows it, and its
+// Space, and it leaves the archive. A tab deleted from the archive (bc_archive_remove,
+// bc_archive_clear) doesn't come back, until bc_archive_undo_remove puts it back.
 // Tabs that close with their window or as the browser quits come back at the next launch instead,
 // but a Little ilo window's, which closes into the archive with its window. When the tab closed
 // last was a Little ilo window's, it comes back in a new one: this returns 0, and
-// window_reopen_little follows. A private window reopens none.
-// Returns the tab, or 0 if none is closed.
+// window_reopen_little follows. When it was a window, this returns 0 too, and window_reopen
+// follows. A private window reopens only the tabs closed in it, while it's open.
+// Returns the tab, or 0 if none is closed. The user's: agents get none, as it walks the user's
+// closed tabs, which an agent's pages never join (#1408).
 BC_EXPORT bc_id bc_window_reopen_closed_tab(bc_id window);
+
+// What bc_window_reopen_closed_tab in |window| would bring back now, which the menu item and the
+// command bar's row for it are named by: a tab, a window, or nothing, when the item is greyed out
+// (#4408). Asked as the menu or the bar opens: the core tells no change of it. The user's alone.
+BC_EXPORT bc_closed_next bc_window_closed_next(bc_id window);
+
+// Opens the closed window |closed| (window_reopen) at |bounds|, as bc_window_open does, in front
+// and key. It shows the Space it showed, else the first, with the tab it showed there unless
+// another window shows that, its sidebar's width (bc_window_sidebar_width), and goes full screen if
+// it was, and it leaves those bc_window_reopen_closed_tab brings back. Returns 0 if there's no such
+// window or Chromium is quitting. Then window_space_shown and window_selected. The user's: agents
+// get none, as it changes what the user sees.
+BC_EXPORT bc_id bc_window_open_closed(bc_id closed, bc_rect bounds, void* ui_view);
 
 // As bc_window_reopen_closed_tab for the Today tab that had the id |closed| when it closed, rather
 // than the one closed last, so a tab closed before another can come back first. A Little ilo
@@ -2713,7 +3145,7 @@ BC_EXPORT bc_id bc_window_reopen_closed_tab(bc_id window);
 // the window shows it; a regular window's only in a regular window. It doesn't show
 // the tab: the one shown stays, so several can come back behind it, and the caller shows the one
 // that was shown when it closed. Returns the new tab's id, which is not |closed|, or 0 if that tab
-// isn't among those that reopen: it came back already, or 25 others closed since.
+// isn't among those that reopen: it came back already, or the archive no longer keeps it.
 BC_EXPORT bc_id bc_window_reopen_tab(bc_id window, bc_id closed);
 
 // Reopens the archived tab at the top of the Today tabs of the Space the window shows, unloaded,
@@ -2762,8 +3194,8 @@ BC_EXPORT void bc_extension_answer(bc_id question, bool accept);
 // come before it can take them. Then extensions_changed, for each.
 BC_EXPORT void bc_extensions_report(void);
 
-// Empties the archive. Tabs closed since the browser started still reopen with
-// bc_window_reopen_closed_tab. Then archive_changed. Returns the removal's id, for
+// Empties the archive, and with it the tabs bc_window_reopen_closed_tab brings back, until
+// bc_archive_undo_remove puts them back. Then archive_changed. Returns the removal's id, for
 // bc_archive_undo_remove, or 0 if the archive was empty.
 BC_EXPORT bc_id bc_archive_clear(void);
 
@@ -2784,10 +3216,9 @@ BC_EXPORT bool bc_tab_snooze(bc_id tab, double until);
 // archive_changed. The user's, as bc_tab_snooze.
 BC_EXPORT bool bc_archive_snooze(bc_id archived, double until);
 
-// Takes the archived tab out of the archive, as bc_archive_clear does with all of them. Its tab,
-// if it closed since the browser started, still reopens with bc_window_reopen_closed_tab. Then
-// archive_changed, unless the archive has no such tab. Returns the removal's id, as
-// bc_archive_clear does, or 0 if it has none.
+// Takes the archived tab out of the archive, as bc_archive_clear does with all of them, and out of
+// those bc_window_reopen_closed_tab brings back. Then archive_changed, unless the archive has no
+// such tab. Returns the removal's id, as bc_archive_clear does, or 0 if it has none.
 BC_EXPORT bc_id bc_archive_remove(bc_id archived);
 
 // Puts back what the bc_archive_remove or bc_archive_clear that returned |removal| took out, each
@@ -2954,11 +3385,26 @@ BC_EXPORT void bc_set_notification_prompts(bool on);
 BC_EXPORT bool bc_relay_calls(void);
 BC_EXPORT void bc_set_relay_calls(bool on);
 // Whether a page may take its video or call into Picture in Picture as its tab is hidden, the
-// Mini Player, in every profile: on unless the user turned it off. Off blocks it by default, as
-// Chrome's settings do, and a site the user allows in its Site Controls still may. The core keeps
-// it with the Spaces. The user's: agents get none.
+// Mini Player, in every profile: on unless the user turned it off. On allows it by default, so
+// Chrome asks no site in the Mini Player, and a site the user blocks in its Site Controls doesn't
+// float; off blocks it by default, and a site the user allows there still may. The core keeps it
+// with the Spaces. The user's: agents get none.
 BC_EXPORT bool bc_auto_picture_in_picture(void);
 BC_EXPORT void bc_set_auto_picture_in_picture(bool on);
+// Security & Privacy › Third-party cookies: Block All blocks them in every window, and Allow, the
+// default, is Chromium's own, which blocks them in private windows only. Follows the account.
+BC_EXPORT bool bc_block_third_party_cookies(void);
+BC_EXPORT void bc_set_block_third_party_cookies(bool block);
+// General › Spell check: on by default, as Chromium's is. Follows the account.
+BC_EXPORT bool bc_spell_check(void);
+BC_EXPORT void bc_set_spell_check(bool on);
+// General › Languages, the pages' accept-languages: BCP 47 tags in order, joined by commas
+// ("en-US,nl"), copied as bc_space_name does. Until the user chooses, they're the start
+// profile's, as Chromium has them from the system. Once chosen they follow the account.
+BC_EXPORT size_t bc_languages(char* languages, size_t capacity);
+// Takes |languages| in their order, without spaces or repeats, and returns whether it did: not an
+// empty list, nor one with a tag that isn't one or that Chromium doesn't take.
+BC_EXPORT bool bc_set_languages(const char* languages);
 
 // Crash reports. Crashpad writes a minidump of every crash in the profile folder, and the core sends
 // one only while the user has Settings › Privacy › Send Crash Reports on, which is off by default:
@@ -3064,13 +3510,21 @@ BC_EXPORT bc_id bc_window_remove_suggestion(bc_id window, const char* url);
 BC_EXPORT bc_id bc_window_remove_history(bc_id window, bc_id profile, const char* url,
                                          int64_t begin, int64_t end);
 
+// As bc_window_remove_history, every page's visits from |begin| to |end|, as the Library's History
+// clears browsing history: the pages leave the list, searches and suggestions at once, and only the
+// removal keeps them, in memory, for bc_window_undo_remove_suggestion. The user's alone: no agent
+// tool calls it. Returns the removal's id, or 0 for a private profile, one whose history hasn't
+// loaded, or an empty span.
+BC_EXPORT bc_id bc_window_clear_history(bc_id window, bc_id profile, int64_t begin, int64_t end);
+
 // Puts back what the window's removal |removal| took out of the profile's history, as it was: a
-// page with each of its visits, or those in bc_window_remove_history's span, and so its visit and
-// typed counts, or a search with its term and the pages it searched. Then window_suggestions with
-// it, for the text last asked, if any; a list or search of the profile's history asked after this
-// returns has it. One still being taken out, as while history loads, comes back once it's out.
-// Whether it could: false while it's back, once ten other removals have come after it in the
-// window, and once the window's removals have been for another profile since.
+// page with each of its visits, or those in bc_window_remove_history's or bc_window_clear_history's
+// span, and so its visit and typed counts, or a search with its term and the pages it searched.
+// Then window_suggestions with it, for the text last asked, if any; a list or search of the
+// profile's history asked after this returns has it. One still being taken out, as while history
+// loads, comes back once it's out. Whether it could: false while it's back, once ten other removals
+// have come after it in the window, and once the window's removals have been for another profile
+// since.
 BC_EXPORT bool bc_window_undo_remove_suggestion(bc_id window, bc_id removal);
 
 // Takes out again what bc_window_undo_remove_suggestion put back for |removal|, as the removal
@@ -3135,6 +3589,35 @@ BC_EXPORT void bc_tab_draw_preview(bc_id tab,
                                    double about_x,
                                    double about_y,
                                    double opacity);
+
+// Tiles: an agent's page shown small in a view of the app's, live, for the user to watch it work
+// (#4115). The user's alone: no agent path reaches them. A tile's page is visible, so it draws,
+// while the tile is on screen, as a page its window shows is; otherwise it's as any agent's page
+// out of sight is. Visible isn't focused: its tab isn't activated, and the page is never told it
+// has the keyboard. It keeps its own size, which only bc_window_set_agent_page_size changes, and
+// takes the screen of the tile's window, so it draws at that window's scale; showing, moving or
+// ending a tile never resizes it.
+
+// Shows the page of |tab|, an agent's tab that no window shows, such as one in its Agent Space, in
+// |view|, an NSView of the app's, at |frame| in points from the view's top-left, scaled from the
+// page's size, over what the view draws, with corners of |corner_radius|. The page never takes the
+// keyboard or makes its window key, whatever it or a commit asks, and gets no pointer, keys or
+// drops: a click on it is the view's. Where |takes_wheel|, as for the tile a thread's page is
+// watched in, the wheel and trackpad over it scroll its page, and nothing else of theirs reaches
+// it, such as a swipe through its history (#4441); otherwise the wheel is the view's too, as over
+// a picture in a rail that scrolls. Call it again as the frame changes; a call with another view
+// moves it there. Returns false and shows nothing for a user's tab, a tab a window shows, and on
+// Windows and Linux, where the app shows the tab's picture instead. A window showing the tab, as a
+// Take over or a hand-off does, ends the tile first.
+BC_EXPORT bool bc_tab_show_tile(bc_id tab,
+                                void* view,
+                                bc_rect frame,
+                                double corner_radius,
+                                bool takes_wheel);
+
+// Takes |tab|'s page out of the view bc_tab_show_tile showed it in, back to an agent's page out of
+// sight. Nothing if it isn't a tile, as after its tab or the view went.
+BC_EXPORT void bc_tab_end_tile(bc_id tab);
 
 // Puts |tab|, a link preview, at the top of the Today tabs of the Space the window shows, and shows
 // it there, as it is: its page doesn't load again. Then space_changed and window_selected.
@@ -3535,6 +4018,15 @@ BC_EXPORT void bc_ad_blocking_turn_on_site(bc_id profile, const char* site);
 // bc_tab_site_controls is watching one. The user's: agents get none, as
 // it's how the user sees their tabs.
 BC_EXPORT void bc_tab_set_developer_mode(bc_id tab, bool on);
+// Copies the sites the profile has Developer Mode on for into |sites| as bc_space_name does, one a
+// line: localhost and 127.0.0.1 first while they're on by themselves, then those the user turned
+// on, in alphabetical order, each a registrable domain or a host alone. Empty for a profile that
+// isn't loaded. The user's: agents get none (#4377).
+BC_EXPORT size_t bc_developer_mode_sites(bc_id profile, char* sites, size_t capacity);
+// Turns Developer Mode off for |site|, one of bc_developer_mode_sites, in the profile, as
+// bc_tab_set_developer_mode does for a tab there: then tab_state_changed for each of the profile's
+// tabs at the site, and an agent's page_log there holds no more than outside it. The user's.
+BC_EXPORT void bc_developer_mode_turn_off_site(bc_id profile, const char* site);
 
 // Boosts (docs/ux-spec.md › Boosts). Gives |site|, a host without "www." such as
 // "news.ycombinator.com", |css| in |profile|, which its pages and frames there take as they
@@ -3932,6 +4424,9 @@ BC_EXPORT void bc_tab_move_split_to_favorites(bc_id tab, size_t index);
 // unless that's an agent's or doesn't show it, pinned at its favorite's URL in the pinned tabs, and
 // a window showing it keeps showing it; a favorite split leaves whole and is a split there, as it
 // looked. Under BC_FAVORITES_EVERY the site goes from every profile, and its other tabs close.
+// With |pinned| false, |folder| is 0 or a today's folder, which the tab goes into, |index| counting
+// the tabs in it; a Today tab moved out of its today's folder leaves it, and the folder goes with
+// its last tab.
 // Then space_changed and tab_state_changed, and favorites_changed for a favorite.
 BC_EXPORT void bc_tab_move(bc_id tab, bool pinned, bc_id folder, size_t index);
 
@@ -4017,7 +4512,17 @@ BC_EXPORT void bc_tab_close_below(bc_id tab);
 // Space the tab goes as a new one, with its history, name and mute, which loads once it's shown.
 // The old one closes, kept out of the archive and ⇧⌘T's tabs, as it lives on in the new one; then
 // tab_closed. Nothing moves into an agent's Space: a tab leaves one only, unless the user gives an
-// agent the tab (bc_tab_give_to_agent).
+// agent the tab (bc_tab_give_to_agent). A tab of an agent's Space in a private session
+// (bc_space_create_for_agent_private) moves only into a private window's Space of its profile
+// while the session runs, its page as it is, as Chrome moves a tab between incognito windows, a
+// pinned one as a Today tab; it's the user's then, so the agent lists it no longer and may not act
+// in it (#4465). The way back: a tab of a private window's Space moves into an agent's Space of
+// that profile's private session while the session runs, its page as it is, and the agent may act
+// in it from then on. No window goes with it, and as a given tab it has no media card, Picture in
+// Picture or dialog, at an agent's page's size, and its history is the user's as a given tab's is
+// (bc_tab_give_to_agent): nothing takes it to an entry it had before the move other than the one
+// it moved on, its state and bc_tab_history list none, and no copy of it is made. Never into one
+// from the profile's own Spaces or another profile's. The user's: agents never move a tab.
 BC_EXPORT void bc_tab_move_to_space(bc_id tab, bc_id space);
 
 // Zooms the tab's page in (|step| 1) or out (-1) to Chrome's next level, or back to 100 % (0), for
@@ -4083,6 +4588,16 @@ BC_EXPORT void bc_tab_set_page_may_close(bc_id tab, bool may);
 // bc_window_reopen_closed_tab reopens. One that has gone on to another page closes as any does.
 // The user's alone: an agent's tab never shows such a page.
 BC_EXPORT void bc_tab_forget_page(bc_id tab);
+
+// Keeps nothing of any page the tab has been at or goes to, as the UI asks for an assistant's
+// sign-in page in a sign-in window, whose addresses carry its state and, on a redirect's hop, its
+// code. The core holds each address its page asks for, every redirect's hop among them, in memory
+// alone. As the tab closes, by its window, bc_tab_close or the quit, each leaves the profile's
+// history, with its visits, visited link and favicon, and the disk cache of each of their origins
+// is cleared, the cache alone: their cookies and storage stay, so a login the page made carries
+// over. The tab isn't archived or among those bc_window_reopen_closed_tab reopens. A private
+// profile keeps none of it already. The user's alone: an agent's tab never has it.
+BC_EXPORT void bc_tab_keep_nothing(bc_id tab);
 
 // Windows. Every window shows the same Spaces, and a tab's page is live in one window at a time:
 // the one that showed it last. The reads are for the UI and agents alike.
@@ -4206,18 +4721,26 @@ BC_EXPORT void bc_window_toggle_full_screen(bc_id window);
 // account holds the user's passwords and its secret reads them, and the sign-in window is no tab an
 // agent can act in.
 
-// Signs in to |server| from now on, such as "https://sync.example.org", or to the build's own if it's
-// empty, signing out first if signed in, and returns whether it will: only to https, or to http on
-// a loopback address, for a server on the machine. Then sync_changed.
+// Signs in to |server| from now on, such as "https://sync.example.org", or to the build's own if
+// it's empty, signing out first if signed in, and returns whether it will: only to https, or to
+// http on a loopback address, for a server on the machine. Then sync_changed, and again once the
+// server's discovery says whether it signs in with Google (bc_sync_state.google).
 BC_EXPORT bool bc_sync_set_server(const char* server);
 
 // Opens the server's sign-in page in a small window of the core's over the front window: the page
-// alone, the server's host in its title, in a session of its own that keeps nothing in the user's
-// profiles. Once the user has signed in, the core catches where the page sends it, closes the
-// window and gets the account's tokens; the user closing the window cancels. Only while signed out.
+// alone, the host of the page it shows in its title, in a session of its own that keeps nothing in
+// the user's profiles and offers to save no password. Once the user has signed in, the core catches
+// where the page sends it, closes the window and gets the account's tokens; the user closing the
+// window cancels. Only while signed out.
 // Then sync_changed, BC_SYNC_SIGNING_IN, then BC_SYNC_FIRST_DEVICE or BC_SYNC_NEEDS_SECRET, or
 // BC_SYNC_SIGNED_OUT again, with BC_SYNC_PROBLEM_SERVER if it failed.
 BC_EXPORT void bc_sync_sign_in(void);
+
+// As bc_sync_sign_in, with the server's page going straight on to Google's, while
+// bc_sync_state.google: Google's own page, in the same window and session, takes the Google
+// password, and the browser gets only the account's tokens, as with any sign-in. The title names
+// Google's host while its page is shown. Without Google it's bc_sync_sign_in.
+BC_EXPORT void bc_sync_sign_in_google(void);
 
 // Stops what the account waits for: the sign-in window closes, back to BC_SYNC_SIGNED_OUT, or the
 // pairing request is taken back from the other devices, back to BC_SYNC_NEEDS_SECRET. Then
@@ -4267,6 +4790,16 @@ BC_EXPORT void bc_sync_read_devices(void);
 // It keeps what synced, and syncs again only once it signs in and gets the secret. Then
 // sync_devices_changed.
 BC_EXPORT void bc_sync_remove_device(const char* id);
+
+// Asks the server whether Google signs in to the account, while signed in: once as Settings shows
+// the account, never on a timer. Then sync_changed, with bc_sync_state.google_email.
+BC_EXPORT void bc_sync_read_google(void);
+
+// Stops Google signing in to the account, while signed in. The mailed code still does, and so does
+// Google again once the user has entered one. Then sync_changed, google_email "", or
+// google_remove_failed if it didn't reach the server or the server refused it. Removed already
+// (by another device) counts as removed.
+BC_EXPORT void bc_sync_remove_google(void);
 
 // Reads how sync is keeping up with the server into |activity|, with BC_SYNC_ON, else zero. Read
 // as Settings shows it, and again at sync_changed while it does.
@@ -4371,6 +4904,7 @@ BC_EXPORT void bc_clipboard_read_text(void (*done)(void* context, const char* te
                                       void* context);
 
 // Moves the folder, with the folders and pinned tabs in it, to the bottom of |space|'s pinned tabs,
+// or a today's folder, with its tabs, to the top of |space|'s Today tabs as a today's folder there,
 // as bc_tab_move_to_space moves a pinned tab: the folders keep their names, icons and whether
 // they're open, and the tabs their order, pinned URLs, split views and pages. A window showing one
 // of its tabs shows |space| with it. Into another profile's Space each tab goes as a new one, as

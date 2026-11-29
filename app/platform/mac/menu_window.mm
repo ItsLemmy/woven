@@ -1,12 +1,14 @@
 // ilo's own context menu's window (app/src/menu.rs). GPUI draws the menu in a window of its own,
 // as nothing can draw over the page's native view, which goes over the browser window as its
 // child and takes the keyboard while it shows, as the command bar does (AGENTS.md › Over the
-// page). The menu sees every pointer event in the app first, so a press outside closes it before
-// the click lands and a right-click elsewhere opens that menu in its place.
+// page). The menu sees every pointer event in the app first, so a press outside only closes it,
+// the click going no further, but for a right press, which goes on and opens the menu of what
+// it's on in its place (menu.rs has the rule).
 
 #import <Cocoa/Cocoa.h>
 
 #include <initializer_list>
+#include <vector>
 
 #include "menu_window.h"
 
@@ -19,8 +21,12 @@ namespace {
 
 NSWindow* g_window;
 NSView* g_view;
+// The window's material under the open panels and not the room round them, which the UI draws
+// their shadows in (#4090).
+NSVisualEffectView* g_glass;
 bool (*g_pointer)(int, double, double);
 void (*g_dismissed)(void);
+bool (*g_undo)(void);
 bool (*g_choose)(const char*);
 bool g_shown;
 // Where the menu's window goes, on screen, which the pointer is measured from before it's there.
@@ -34,6 +40,9 @@ __weak NSWindow* g_had_keyboard;
 bool g_give_back;
 // Bumped by each show and hide, so a show posted before a hide doesn't put the menu back.
 unsigned g_showing;
+// The button whose press the menu took, or -1. A press outside closes the menu and goes no
+// further, and the menu is hidden by the time that button comes up.
+NSInteger g_press_taken = -1;
 
 enum Pointer { kMoved, kPressed, kRightPressed, kReleased, kScrolled };
 
@@ -59,6 +68,30 @@ NSView* PlacedIn(void* ui_view, bool in_reveal) {
   return reveal ?: ui.window.contentView;
 }
 
+// Takes the window off screen and out of every window's children, at the normal level and with no
+// glass. A window still listing it as a child would order it in again with itself, and a window
+// ordered in after its hide showed an empty plate of glass at the raised level, over other apps'
+// windows too, until the app quit (#4506).
+void TakeOff() {
+  for (NSWindow* window in NSApp.windows) {
+    if ([window.childWindows containsObject:g_window]) {
+      [window removeChildWindow:g_window];
+    }
+  }
+  [g_window orderOut:nil];
+  g_window.level = NSNormalWindowLevel;
+  g_glass.hidden = YES;
+}
+
+// Whatever ordered the hidden window in again, it goes. check.sh reads the line.
+void TakeOffIfBack(const char* when) {
+  if (g_shown || !g_window.visible) {
+    return;
+  }
+  fprintf(stderr, "browser: menu window back on screen %s, taken off\n", when);
+  TakeOff();
+}
+
 // The user left the menu. Posted: the UI may be handling what made them leave.
 void Dismiss(bool give_back) {
   if (!g_shown) {
@@ -74,6 +107,32 @@ void Dismiss(bool give_back) {
 
 NSEvent* Track(NSEvent* event) {
   if (!g_shown) {
+    // The rest of a click whose press the menu took goes no further either: a page that heard
+    // the release, or the drag before it, would have half of the click that closed the menu.
+    switch (event.type) {
+      case NSEventTypeLeftMouseDown:
+      case NSEventTypeRightMouseDown:
+      case NSEventTypeOtherMouseDown:
+        g_press_taken = -1;
+        break;
+      case NSEventTypeLeftMouseUp:
+      case NSEventTypeRightMouseUp:
+      case NSEventTypeOtherMouseUp:
+        if (event.buttonNumber == g_press_taken) {
+          g_press_taken = -1;
+          return nil;
+        }
+        break;
+      case NSEventTypeLeftMouseDragged:
+      case NSEventTypeRightMouseDragged:
+      case NSEventTypeOtherMouseDragged:
+        if (event.buttonNumber == g_press_taken) {
+          return nil;
+        }
+        break;
+      default:
+        break;
+    }
     return event;
   }
   if (event.type == NSEventTypeKeyDown) {
@@ -81,6 +140,12 @@ NSEvent* Track(NSEvent* event) {
     // was typed at the menu.
     const NSEventModifierFlags flags = event.modifierFlags;
     if (flags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
+      // ⌘Z undoes the reorder the menu made, if it made one, and the menu stays.
+      const NSEventModifierFlags held = flags & NSEventModifierFlagDeviceIndependentFlagsMask;
+      if (held == NSEventModifierFlagCommand && [event.charactersIgnoringModifiers isEqual:@"z"] &&
+          g_undo && g_undo()) {
+        return nil;
+      }
       Dismiss(true);
       return nil;
     }
@@ -115,6 +180,12 @@ NSEvent* Track(NSEvent* event) {
     at = [event.window convertPointToScreen:at];
   }
   const bool taken = g_pointer(kind, at.x - NSMinX(g_frame), NSMaxY(g_frame) - at.y);
+  if (kind == kPressed || kind == kRightPressed) {
+    g_press_taken = taken ? event.buttonNumber : -1;
+  } else if (kind == kReleased && event.buttonNumber == g_press_taken) {
+    g_press_taken = -1;
+    return nil;
+  }
   return taken ? nil : event;
 }
 
@@ -122,6 +193,10 @@ NSEvent* Track(NSEvent* event) {
 
 bool HostIsMenuWindow(NSWindow* window) {
   return window && window == g_window;
+}
+
+void host_menu_window_on_undo(bool (*undo)(void)) {
+  g_undo = undo;
 }
 
 void host_add_menu_window(void* view,
@@ -139,6 +214,16 @@ void host_add_menu_window(void* view,
   // panels' shadows, inside the window.
   g_window.styleMask = NSWindowStyleMaskBorderless;
   g_window.hasShadow = NO;
+  // One glass with the window, as under the overlays (host.mm): the HUD window's material under
+  // the UI's fill at the transparency level. AppKit makes it opaque with Reduce Transparency or
+  // Increase Contrast. Hidden until the UI says where the panels are.
+  g_glass = [[NSVisualEffectView alloc] initWithFrame:g_view.frame];
+  g_glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  g_glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+  g_glass.material = NSVisualEffectMaterialHUDWindow;
+  g_glass.state = NSVisualEffectStateActive;
+  g_glass.hidden = YES;
+  [g_view.superview addSubview:g_glass positioned:NSWindowBelow relativeTo:g_view];
   constexpr NSEventMask kEvents =
       NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDragged |
       NSEventMaskOtherMouseDragged | NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown |
@@ -148,6 +233,13 @@ void host_add_menu_window(void* view,
     return Track(event);
   }];
   NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  // AppKit says when the window comes on screen, whatever put it there.
+  [center addObserverForName:NSWindowDidChangeOcclusionStateNotification
+                      object:g_window
+                       queue:nil
+                  usingBlock:^(NSNotification*) {
+                    TakeOffIfBack("while hidden");
+                  }];
   [center addObserverForName:NSApplicationDidResignActiveNotification
                       object:nil
                        queue:nil
@@ -245,14 +337,51 @@ void host_show_menu_window(void* ui_view,
   });
 }
 
+void host_set_menu_glass(const double* panels, size_t count, bool light) {
+  if (!g_glass) {
+    return;
+  }
+  struct Panel {
+    NSRect rect;
+    double radius;
+  };
+  std::vector<Panel> shapes;
+  for (size_t index = 0; index < count; index++) {
+    const double* at = &panels[5 * index];
+    shapes.push_back({NSMakeRect(at[0], at[1], at[2], at[3]), at[4]});
+  }
+  // At the size the window is going to, from its top left as the UI measures, so it lines up
+  // with the panels once the window has moved there.
+  NSImage* mask = [NSImage imageWithSize:g_frame.size
+                                 flipped:YES
+                          drawingHandler:^BOOL(NSRect) {
+                            [NSColor.blackColor setFill];
+                            for (const Panel& panel : shapes) {
+                              [[NSBezierPath bezierPathWithRoundedRect:panel.rect
+                                                               xRadius:panel.radius
+                                                               yRadius:panel.radius] fill];
+                            }
+                            return YES;
+                          }];
+  mask.resizingMode = NSImageResizingModeStretch;
+  g_glass.maskImage = mask;
+  // The window's look, which the UI's fill over it is drawn for, as its material's (host.mm).
+  g_glass.appearance =
+      [NSAppearance appearanceNamed:light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+  g_glass.hidden = count == 0;
+}
+
 void host_hide_menu_window(void) {
   if (!g_shown) {
     return;
   }
   g_shown = false;
   ++g_showing;
-  [g_window.parentWindow removeChildWindow:g_window];
-  [g_window orderOut:nil];
+  TakeOff();
+  // Once what's handling the close has run, such as a parent's ordering in.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    TakeOffIfBack("after its hide");
+  });
   NSWindow* back = g_had_keyboard.visible ? g_had_keyboard : g_browser_window;
   g_had_keyboard = nil;
   if (g_give_back && NSApp.active && back.visible) {

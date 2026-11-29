@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use gpui::{TestAppContext, point};
 
 use super::*;
+use crate::motion::SMALL;
 
 #[derive(Default)]
 struct Recorder(RefCell<Vec<String>>);
@@ -147,6 +148,24 @@ fn a_card_shows_once_the_pointer_has_rested_on_its_row_for_dia_s_half_second(
     assert!(
         DWELL < crate::tooltip::DELAY,
         "the card comes before a tooltip would"
+    );
+}
+
+/// A platform's timer can wake the card a little before its dwell is up, as Windows' can by up to
+/// its tick: it waits out the rest and shows, rather than waiting on with nothing to wake it, so
+/// that no rest on the row ever showed it again (#4108's Windows overlays run).
+#[gpui::test]
+fn a_wake_before_the_dwell_is_up_waits_out_the_rest(cx: &mut TestAppContext) {
+    let (host, told) = open_card(cx);
+    rest_on(cx, &told, card(1, true));
+    assert!(after(cx, &host, DWELL - Duration::from_millis(5)).is_empty());
+    let card_window = card_window(cx);
+    cx.update(|cx| card_window.update(cx, |card, _, cx| card.woke(cx)).unwrap());
+    cx.run_until_parked();
+    assert!(host.0.take().is_empty(), "it showed before its dwell");
+    assert_eq!(
+        after(cx, &host, Duration::from_millis(5)),
+        [shown(1, waiting_height())]
     );
 }
 
@@ -364,16 +383,17 @@ fn near(pose: Pose, scale: f32, opacity: f32) -> bool {
     (pose.scale - scale).abs() < 0.001 && (pose.opacity - opacity).abs() < 0.001
 }
 
+/// A small surface (motion.rs): it fades in over `SMALL` as it grows from 0.92.
 #[test]
-fn it_grows_from_0_92_as_it_fades_in_over_100_ms() {
+fn it_grows_from_0_92_as_it_fades_in_as_a_small_surface() {
     let start = Pose::arriving(0.);
     assert!(near(start, 0.92, 0.), "{start:?}");
-    let half = Pose::arriving(0.05);
+    let half = Pose::arriving(SMALL / 2.);
     assert!(
         half.opacity > 0.5 && half.opacity < 1.,
         "it eases out: {half:?}"
     );
-    let faded_in = Pose::arriving(0.1);
+    let faded_in = Pose::arriving(SMALL);
     assert!((faded_in.opacity - 1.).abs() < 0.001, "{faded_in:?}");
     assert!(
         faded_in.scale > 0.92 && faded_in.scale < 1.,
@@ -384,14 +404,15 @@ fn it_grows_from_0_92_as_it_fades_in_over_100_ms() {
     assert!(near(Pose::arriving(1.), 1., 1.));
 }
 
+/// It fades out over a small surface's `SMALL`, and its window hides then (FADE).
 #[test]
-fn it_springs_back_toward_0_92_as_it_fades_out_over_100_ms() {
+fn it_springs_back_toward_0_92_as_it_fades_out_as_a_small_surface() {
     let rest = Pose {
         scale: 1.,
         opacity: 1.,
     };
     assert!(near(rest.going(0.), 1., 1.));
-    let gone = rest.going(FADE.as_secs_f32());
+    let gone = rest.going(SMALL);
     assert!(gone.opacity.abs() < 0.001, "{gone:?}");
     // The 0.2 s spring has reached 0.92 and swung a little past it by then.
     assert!(gone.scale < 0.92 && gone.scale > 0.9, "{gone:?}");
@@ -681,4 +702,34 @@ fn a_picture_taken_before_the_cards_window_is_made_is_the_windows(cx: &mut TestA
         [1, 3],
         "the window lost a picture taken early, or kept one forgotten"
     );
+}
+
+/// Its fade is a small surface's (motion.rs): in and out in 110 ms on ease-out cubic, both ways,
+/// going from however far in it was.
+#[test]
+fn it_fades_in_and_out_on_ease_out_cubic_over_110_ms() {
+    use crate::motion::tests::ease_out_cubic;
+    let rest = Pose {
+        scale: 1.,
+        opacity: 1.,
+    };
+    for step in 0..=12 {
+        let t = step as f32 * 0.01;
+        let way = ease_out_cubic(t / 0.11);
+        let (arriving, going) = (Pose::arriving(t).opacity, rest.going(t).opacity);
+        assert!(
+            (arriving - way).abs() < 0.01,
+            "{t} s in, {arriving}, not {way}"
+        );
+        assert!(
+            (going - (1. - way)).abs() < 0.01,
+            "{t} s out, {going}, not {}",
+            1. - way
+        );
+    }
+    let half_in = Pose {
+        scale: 0.96,
+        opacity: 0.5,
+    };
+    assert!((half_in.going(0.055).opacity - 0.5 * (1. - ease_out_cubic(0.5))).abs() < 0.005);
 }

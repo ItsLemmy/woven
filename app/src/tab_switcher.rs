@@ -15,14 +15,15 @@ use gpui::{
     size, svg,
 };
 
+use crate::dismissal::{By, Close, Why};
 use crate::elevation::Level;
 use crate::hover_card::Icon;
-use crate::palette::{self, Palette};
+use crate::palette::{self, Float, Palette};
 use crate::shell::KEY_CONTEXT;
 pub use crate::tokens::command_bar::{ABOVE_MIDDLE, RADIUS, WIDTH};
 use crate::tokens::command_bar::{
-    CHIP_RADIUS, DIM, FIELD_FADE, HOVERED, ICON_BOX, ICON_BOX_X, ICON_SIZE, LIST_X, PLATE_INSET,
-    PLATE_RADIUS, ROW_END, ROW_GLYPH, ROW_HEIGHT, SELECTED_DIM, TITLE, TITLE_X,
+    DIM, FIELD_FADE, HOVERED, ICON_BOX, ICON_BOX_X, ICON_SIZE, LIST_X, PLATE_INSET, PLATE_RADIUS,
+    ROW_END, ROW_GLYPH, ROW_HEIGHT, TITLE, TITLE_X,
 };
 use crate::tokens::tab_switcher::ROWS;
 use crate::tokens::text;
@@ -152,7 +153,7 @@ pub fn open(host: Rc<dyn Host>, cx: &mut App) -> Option<WindowHandle<TabSwitcher
         KeyBinding::new("ctrl-escape", Stay, Some("TabSwitcher")),
         KeyBinding::new("escape", Stay, Some("TabSwitcher")),
     ]);
-    let window = Level::Modal
+    let window = Level::Popover
         .panel_margin()
         .around(size(px(WIDTH), px(height(1))));
     let bounds = Bounds::new(point(px(0.), px(0.)), window);
@@ -205,15 +206,26 @@ pub fn ask(ask: Ask, cx: &mut App) {
 /// The host hid the switcher as the user left it: a click outside it stays on the tab the walk
 /// started from, and leaving the app ends the walk as letting go of ⌃ does.
 pub fn dismissed(cx: &mut App) {
-    let left_app = cx.active_window().is_none();
+    let close = Close::left(cx.active_window().is_none());
     update(cx, |switcher, _, cx| {
         switcher.hovered = None;
         if let Some(show) = switcher.shown.take() {
             log!("browser: tab switcher dismissed");
             cx.notify();
-            (show.heard)(if left_app { Heard::LetGo } else { Heard::Stay }, cx);
+            (show.heard)(Heard::closed(close), cx);
         }
     });
+}
+
+impl Heard {
+    /// What the shell hears of a close: the walk ends where it started, unless the user left the
+    /// app, which ends it as letting go of ⌃ does.
+    fn closed(close: Close) -> Self {
+        match close.why {
+            Why::WindowLeft => Heard::LetGo,
+            _ => Heard::Stay,
+        }
+    }
 }
 
 impl TabSwitcher {
@@ -306,18 +318,14 @@ impl TabSwitcher {
             return div().into_any_element();
         };
         let selected = at == shown.selected;
-        // The selected row keeps its accent under the pointer, as ⌘T's does.
+        // The selected row keeps its plate under the pointer, as ⌘T's does. It's the flat plate,
+        // with no colour, so its text and icon are every row's (#4402).
         let hovered = !selected && self.hovered == Some(at);
-        let (accent, label) = (Hsla::from(palette.accent), Hsla::from(palette.accent_label));
-        let (title, dim, glyph) = match selected {
-            true => (label, label.opacity(SELECTED_DIM), label),
-            false => (
-                palette.on_overlay(TITLE),
-                palette.on_overlay(DIM),
-                palette.on_overlay(ROW_GLYPH),
-            ),
-        };
-        // The icon sits on a tile of the accent's label in the selected row, as in ⌘T's.
+        let (title, dim, glyph) = (
+            palette.on_overlay(TITLE),
+            palette.on_overlay(DIM),
+            palette.on_overlay(ROW_GLYPH),
+        );
         let icon = div()
             .size(px(ICON_BOX))
             .mr(px(TITLE_X - ICON_BOX_X - ICON_BOX))
@@ -325,8 +333,6 @@ impl TabSwitcher {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(CHIP_RADIUS))
-            .when(selected, |icon| icon.bg(label))
             .when(item.sleeping, |icon| {
                 icon.opacity(crate::tokens::shell::SLEEPING_FAVICON)
             })
@@ -334,7 +340,7 @@ impl TabSwitcher {
                 Some(glyph) => svg()
                     .path(glyph)
                     .size(px(ICON_SIZE))
-                    .text_color(if selected { accent } else { glyph_ink(palette) })
+                    .text_color(glyph_ink(palette))
                     .into_any_element(),
                 None => icon(palette, &item.icon),
             });
@@ -349,8 +355,12 @@ impl TabSwitcher {
             .pr(px(ROW_END))
             .rounded(px(PLATE_RADIUS))
             .text_color(title)
-            .when(selected, |line| line.bg(accent))
-            .when(hovered, |line| line.bg(palette.plate(HOVERED)))
+            .when(selected, |line| {
+                line.bg(palette.on_float(Float::TabSwitcher, palette.flat_plate()))
+            })
+            .when(hovered, |line| {
+                line.bg(palette.on_float(Float::TabSwitcher, palette.plate(HOVERED)))
+            })
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(move |switcher, hovered: &bool, _, cx| {
                 let was = switcher.hovered;
@@ -474,10 +484,8 @@ impl Render for TabSwitcher {
         let scrolled = -f32::from(self.scroll.offset().y);
         let below = count as f32 * ROW_HEIGHT - shown_rows as f32 * ROW_HEIGHT - scrolled;
         let fade = |top: bool| {
-            let (from, to) = (
-                Hsla::from(palette.overlay),
-                Hsla::from(palette.overlay).opacity(0.),
-            );
+            let panel = Hsla::from(Float::TabSwitcher.fill(palette.tone));
+            let (from, to) = (panel, panel.opacity(0.));
             let (start, end) = if top { (from, to) } else { (to, from) };
             div()
                 .absolute()
@@ -517,9 +525,9 @@ impl Render for TabSwitcher {
             .size_full()
             .rounded(px(RADIUS))
             .border(px(1.))
-            .border_color(Level::Modal.rim_in(&palette));
+            .border_color(Level::Popover.rim_in(&palette));
         root.child(
-            Level::Modal.in_window(
+            Level::Popover.in_window(
                 div()
                     .id("tab-switcher")
                     .key_context("TabSwitcher")
@@ -530,15 +538,16 @@ impl Render for TabSwitcher {
                     .on_action(cx.listener(|switcher, _: &Back, _, cx| {
                         switcher.heard(Heard::Step(false), cx)
                     }))
-                    .on_action(
-                        cx.listener(|switcher, _: &Stay, _, cx| switcher.heard(Heard::Stay, cx)),
-                    )
+                    .on_action(cx.listener(|switcher, _: &Stay, _, cx| {
+                        let escape = Close::new(Why::Escape, By::Keyboard);
+                        switcher.heard(Heard::closed(escape), cx)
+                    }))
                     .relative()
                     .w(px(WIDTH))
                     .h(px(height(count)))
                     .overflow_hidden()
                     .rounded(px(RADIUS))
-                    .bg(palette.overlay)
+                    .bg(Float::TabSwitcher.fill(palette.tone))
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(text::BODY))
                     .child(list)

@@ -51,6 +51,18 @@ impl Host for Recorder {
         self.record("sign in");
     }
 
+    fn sign_in_google(&self) {
+        self.record("sign in google");
+    }
+
+    fn read_google(&self) {
+        self.record("read google");
+    }
+
+    fn remove_google(&self) {
+        self.record("remove google");
+    }
+
     fn cancel(&self) {
         self.record("cancel");
     }
@@ -293,6 +305,74 @@ fn change_takes_the_servers_address(cx: &mut TestAppContext) {
         tab.account
             .read_with(tab.cx, |account, _| account.server.is_none())
     );
+}
+
+/// The address's field stays as Settings goes from dark to light and back, and draws in the look
+/// the page has each time, not in the one it was made in.
+#[gpui::test]
+fn the_servers_field_follows_the_look(cx: &mut TestAppContext) {
+    let mut tab = shown(state(Status::SignedOut), cx);
+    tab.click("change-server");
+    let mut colours = Vec::new();
+    for dark in [false, true, false] {
+        let look = Look::settings(dark);
+        tab.account
+            .update(tab.cx, |account, cx| account.set_look(look, cx));
+        tab.cx.run_until_parked();
+        let drawn = tab.account.read_with(tab.cx, |account, cx| {
+            let field = account.server.as_ref().expect("the field stays");
+            field.input.read(cx).colors()
+        });
+        assert_eq!(drawn, look.field(), "dark {dark}");
+        colours.push(drawn);
+    }
+    assert_ne!(colours[0], colours[1], "light and dark drew the same field");
+    assert_eq!(colours[0], colours[2]);
+}
+
+/// ↩ and esc while an input method composes in the server's address are the composition's: ↩
+/// keeps no address, esc leaves the field open, and both leave the marked text for the method.
+/// Once the method has committed it, the next ↩ keeps the address.
+#[gpui::test]
+fn return_and_escape_while_composing_are_the_compositions(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let mut tab = shown(state(Status::SignedOut), cx);
+    tab.click("change-server");
+    tab.type_text("https://ilo.example.");
+    let field = tab
+        .account
+        .read_with(tab.cx, |account, _| account.open_field().unwrap());
+    tab.cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.replace_and_mark_text_in_range(None, "ぴ", None, window, cx)
+        })
+    });
+    tab.cx.run_until_parked();
+    let marked = |tab: &mut Shown| {
+        field.read_with(tab.cx, |field, _| {
+            (field.text().to_string(), field.composing())
+        })
+    };
+    tab.keys("enter");
+    assert!(
+        tab.host.take().is_empty(),
+        "↩ kept the address while composing"
+    );
+    tab.keys("escape");
+    let open = tab
+        .account
+        .read_with(tab.cx, |account, _| account.server.is_some());
+    assert!(open, "esc left the field while composing");
+    assert_eq!(marked(&mut tab), ("https://ilo.example.ぴ".into(), true));
+    tab.cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.replace_text_in_range(None, "ぴ", window, cx)
+        })
+    });
+    tab.cx.run_until_parked();
+    assert_eq!(marked(&mut tab), ("https://ilo.example.ぴ".into(), false));
+    tab.keys("enter");
+    assert_eq!(tab.host.take(), ["server https://ilo.example.ぴ"]);
 }
 
 /// A build that names no server, before the user has named one, asks for the address in place of
@@ -621,7 +701,7 @@ fn back_from_the_words(cx: &mut TestAppContext) {
     assert_eq!(tab.host.take(), ["request pairing"]);
 }
 
-/// Signed in, the devices are listed, this one marked and the others with Remove.
+/// Signed in, the devices are listed, this one marked and the others with a ✕ that removes it.
 #[gpui::test]
 fn the_devices_and_remove(cx: &mut TestAppContext) {
     let mut tab = shown(state(Status::On), cx);
@@ -828,7 +908,7 @@ impl Shown<'_> {
 #[gpui::test]
 fn the_status_line_says_when_it_synced_and_what_stops_it(cx: &mut TestAppContext) {
     let mut tab = shown(state(Status::On), cx);
-    let app = env!("APP_NAME");
+    let app = env!("PRODUCT_NAME");
     assert_eq!(tab.status(), (None, format!("Syncing through {app}")));
     assert!(tab.host.take().contains(&"activity".to_string()));
 
@@ -1036,7 +1116,7 @@ fn every_control_in_sync_has_a_name(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_lasting_trouble_says_what_and_since_when(cx: &mut TestAppContext) {
     let mut tab = shown(state(Status::On), cx);
-    let app = env!("APP_NAME");
+    let app = env!("PRODUCT_NAME");
     let since = "since 14:52";
     tab.shows_since("at 14:50", Some(Trouble::Offline), since);
     assert_eq!(
@@ -1218,4 +1298,154 @@ fn since_reads_as_the_line_puts_it() {
     );
     assert_eq!(since_when(today - 80. * hour, days), "for 4 days");
     assert_eq!(since_when(0., days), "");
+}
+
+/// Settings › Sync and first run's card say one line while the account's sign-in window is up, and
+/// it's ChatGPT's, whose sign-in also waits in a window the browser opens (FR19). The line is drawn
+/// as plain text, which an assistive app's tree doesn't hold, so the test holds the line they read.
+#[test]
+fn the_sign_in_wait_says_the_assistants_line() {
+    assert_eq!(FINISH_SIGN_IN, crate::agents::sign_in::CHATGPT_WAITING);
+}
+
+fn google(status: Status) -> State {
+    State {
+        google: true,
+        ..state(status)
+    }
+}
+
+/// Continue with Google shows beside Sign In only while the server's discovery offers it, and
+/// only where Sign In does.
+#[gpui::test]
+fn continue_with_google_shows_only_where_the_server_offers_it(cx: &mut TestAppContext) {
+    let mut tab = shown(state(Status::SignedOut), cx);
+    assert!(tab.drawn("sign-in") && !tab.drawn("sign-in-google"));
+
+    tab.set(google(Status::SignedOut));
+    assert!(tab.drawn("sign-in") && tab.drawn("sign-in-google"));
+    assert!(spoken_names(&mut tab).contains(&GOOGLE.into()));
+    tab.click("sign-in-google");
+    assert_eq!(tab.host.take(), ["sign in google"]);
+
+    tab.set(google(Status::SigningIn));
+    assert!(!tab.drawn("sign-in-google"), "Cancel alone while it waits");
+
+    // With no server named yet, the address comes first.
+    tab.set(State {
+        server: "".into(),
+        ..google(Status::SignedOut)
+    });
+    assert!(!tab.drawn("sign-in-google"));
+}
+
+/// A Google sign-in that comes back without finishing, its window closed or cancelled, says so
+/// until the next sign-in starts; a plain sign-in's doesn't.
+#[gpui::test]
+fn a_google_sign_in_that_didnt_finish_says_so(cx: &mut TestAppContext) {
+    let unfinished =
+        |tab: &mut Shown| (tab.account).read_with(tab.cx, |account, _| account.google_unfinished());
+    let mut tab = shown(google(Status::SignedOut), cx);
+    tab.click("sign-in-google");
+    tab.set(google(Status::SigningIn));
+    assert!(!unfinished(&mut tab));
+    tab.click("cancel");
+    tab.set(google(Status::SignedOut));
+    assert!(unfinished(&mut tab));
+
+    tab.click("sign-in");
+    assert!(!unfinished(&mut tab), "a new sign-in starts clean");
+    tab.set(google(Status::SigningIn));
+    tab.set(google(Status::SignedOut));
+    assert!(!unfinished(&mut tab), "only Google's trip says so");
+
+    tab.click("sign-in-google");
+    tab.set(google(Status::SigningIn));
+    tab.set(google(Status::NeedsSecret));
+    tab.set(google(Status::SignedOut));
+    assert!(!unfinished(&mut tab), "it finished, then signed out");
+}
+
+/// Signed in to a server that offers Google, the account's Google sign-in is asked for once as it
+/// shows, its row comes once it's listed, and Remove… asks before it unlinks.
+#[gpui::test]
+fn the_google_row_lists_once_and_asks_before_removing(cx: &mut TestAppContext) {
+    let linked = State {
+        google_email: "ada@example.org".into(),
+        ..google(Status::On)
+    };
+    let mut tab = shown(google(Status::On), cx);
+    let asked = tab.host.take();
+    assert_eq!(
+        asked.iter().filter(|call| *call == "read google").count(),
+        1,
+        "{asked:?}"
+    );
+    assert!(!tab.drawn("remove-google"), "nothing linked yet");
+
+    tab.set(linked.clone());
+    assert!(tab.drawn("remove-google"));
+    assert!(spoken_names(&mut tab).contains(&"Remove Google sign-in".into()));
+    assert!(!tab.host.take().contains(&"read google".into()), "once");
+
+    tab.click("remove-google");
+    assert_eq!(tab.host.take(), ["ask Remove Google sign-in? Remove"]);
+    tab.confirm();
+    assert_eq!(tab.host.take(), ["remove google"]);
+    tab.set(google(Status::On));
+    assert!(!tab.drawn("remove-google"), "the row goes with the link");
+
+    // Signed out and in again, it asks again.
+    tab.set(google(Status::SignedOut));
+    tab.host.take();
+    tab.set(google(Status::On));
+    assert!(tab.host.take().contains(&"read google".into()));
+}
+
+/// A Remove that didn't reach the server or that it refused says so on the row, which stays,
+/// until the next read or Remove takes it back.
+#[gpui::test]
+fn a_google_remove_that_failed_says_so_on_its_row(cx: &mut TestAppContext) {
+    let linked = State {
+        google_email: "ada@example.org".into(),
+        ..google(Status::On)
+    };
+    let line =
+        |tab: &mut Shown| (tab.account).read_with(tab.cx, |account, _| account.google_line());
+    let mut tab = shown(linked.clone(), cx);
+    assert_eq!(line(&mut tab), None, "linked, the row has no line");
+
+    tab.click("remove-google");
+    tab.confirm();
+    tab.set(State {
+        google_remove_failed: true,
+        ..linked.clone()
+    });
+    assert_eq!(line(&mut tab), Some(GOOGLE_REMOVE_FAILED));
+    assert!(
+        tab.drawn("remove-google"),
+        "the link is still there to remove"
+    );
+
+    tab.host.take();
+    tab.click("remove-google");
+    tab.confirm();
+    assert_eq!(
+        tab.host.take(),
+        ["ask Remove Google sign-in? Remove", "remove google"]
+    );
+    tab.set(linked);
+    assert_eq!(line(&mut tab), None, "Remove again takes it back");
+}
+
+/// A server that doesn't offer Google is never asked of it, and draws no row whatever it lists.
+#[gpui::test]
+fn no_google_row_from_a_server_without_it(cx: &mut TestAppContext) {
+    let mut tab = shown(state(Status::On), cx);
+    assert!(!tab.host.take().contains(&"read google".into()));
+    tab.set(State {
+        google_email: "ada@example.org".into(),
+        ..state(Status::On)
+    });
+    assert!(!tab.drawn("remove-google"));
 }

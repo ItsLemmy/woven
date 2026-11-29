@@ -45,6 +45,9 @@ pub(crate) enum Own {
     Little { profile: bc::bc_id, home: bc::bc_id },
     /// ⌃⌘N's Blank Window, in `profile`: its tabs aren't kept or shown in other windows.
     Blank(bc::bc_id),
+    /// An assistant's sign-in window, in `profile`, the user's (#4497): the core's Blank Window,
+    /// which no agent gets and bc_windows leaves out, drawn as a pop-up window with one page.
+    SignIn(bc::bc_id),
 }
 
 /// The core's id and the UI's view of the window that the overlays every window shares show over,
@@ -104,6 +107,18 @@ pub(crate) fn shell_with_view(ui_view: *mut c_void) -> WeakEntity<Shell> {
             .iter()
             .find(|window| window.ui_view == ui_view)
             .map_or_else(WeakEntity::new_invalid, |window| window.shell.clone())
+    })
+}
+
+/// GPUI's window drawn in `ui_view`, a browser window's. GPUI's own view of it is one inside
+/// `ui_view` (`open_next_window_in`), so `ns_view` never names it.
+#[cfg(target_os = "macos")]
+pub(crate) fn handle_with_view(ui_view: *mut c_void) -> Option<AnyWindowHandle> {
+    WINDOWS.with_borrow(|windows| {
+        windows
+            .iter()
+            .find(|window| window.ui_view == ui_view)
+            .map(|window| window.handle)
     })
 }
 
@@ -194,7 +209,7 @@ pub(crate) fn ui_keyboard_left_in(id: bc::bc_id) {
 }
 
 /// The user pressed a mouse button on the page of the agent's tab `tab`, or on its dialog, which
-/// the window watching it as a task's page takes as the user taking it over (Shell::page_pressed).
+/// gives the page the keyboard in the window watching it as a task's page (Shell::page_pressed).
 /// After the press, which the page has: it comes as the core hands the press on.
 pub(crate) unsafe extern "C" fn tab_page_pressed(_: *mut c_void, tab: bc::bc_id) {
     update_app_later(move |cx| {

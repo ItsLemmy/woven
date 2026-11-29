@@ -14,6 +14,7 @@ use super::{
     Closing, Curve, DRAG_START, Drag, Edit, FOLDER_INDENT, HeldRow, LIST_GLIDE, LIST_GLIDE_POWER,
     ListGlide, Opened, PLATE_HEIGHT, PLATE_INSET, PLATE_RADIUS, PRESS_SCALE, PRESS_TIME, Place,
     ROW_HEIGHT, ROW_PITCH, Shape, Shell, Slot, TILE_HEIGHT, TILE_RADIUS, What, files, slots,
+    task_cards,
 };
 
 /// The tab that links or files dragged in stand for until they're dropped: none, as the core
@@ -390,6 +391,7 @@ impl Shell {
             line: None,
             resting: None,
             onto: None,
+            onto_card: None,
             dropped: false,
             over_page: None,
             shape: Shape::new(matches!(from, Place::Favorite(_))),
@@ -397,6 +399,8 @@ impl Shell {
             space: self.space,
             edge: None,
             paged: None,
+            on_space_button: None,
+            space_menu: false,
             alt_click: false,
         });
     }
@@ -451,7 +455,7 @@ impl Shell {
         let pointer = in_sidebar(position, drag.origin);
         // Ahead of the page's targets, which take the drag: one that crossed the edge to get over
         // the page is no longer held there (#1466).
-        self.watch_edge(pointer.x, cx);
+        self.watch_edge(pointer.x, position, cx);
         if !incoming && self.drag_over_page(position, cx) {
             return;
         }
@@ -497,12 +501,27 @@ impl Shell {
             (Place::Favorite(index.unwrap_or(0)), span, None)
         } else {
             // In another Space it goes where Move to puts it: under its pinned tabs, or at the top
-            // of its Today.
+            // of its Today, a today's folder too.
+            // Its own Space's, which may not be the one shown.
+            let today_folder = self.spaces.iter().any(|space| space.today_folder(tab));
             let fits = |&gap: &usize| {
-                (!away || gap == pinned.len()) && self.gap_depths(&pinned, gap, tab).is_some()
+                (!away || (gap == pinned.len() && !today_folder))
+                    && self.gap_depths(&pinned, gap, tab).is_some()
             };
             let places = (0..=pinned.len()).filter(fits).map(|index| (true, index));
-            let today_places = (0..=today.len()).filter(|&index| !folder && (!away || index == 0));
+            // A folder goes into Today whole, never into a today's folder, and one holding no tab
+            // or filled by a Live Folder stays over the divider.
+            let in_today = |&index: &usize| match (away, folder) {
+                (true, _) => index == 0 && (!folder || today_folder),
+                (false, false) => true,
+                (false, true) => {
+                    self.crosses_into_today(tab)
+                        && self
+                            .gap_depths(&today, index, tab)
+                            .is_some_and(|(low, _)| low == 0)
+                }
+            };
+            let today_places = (0..=today.len()).filter(in_today);
             let places = places.chain(today_places.map(|index| (false, index)));
             let layouts: Vec<_> = places
                 .map(|(in_pinned, index)| {
@@ -513,7 +532,11 @@ impl Shell {
                     let blocks = (self.shown_space())
                         .map(|space| space.live_blocks(&pinned))
                         .unwrap_or_default();
-                    let layout = slots(self.list_head(), &pinned, &blocks, &today);
+                    // And the task cards among Today's.
+                    let cards = (self.shown_space())
+                        .map(|space| task_cards::blocks(&space.placed, &today))
+                        .unwrap_or_default();
+                    let layout = slots(self.list_head(), &pinned, &blocks, &today, &cards);
                     ((in_pinned, index), layout[&Slot::Tab(tab)], layout)
                 })
                 .collect();
@@ -534,6 +557,14 @@ impl Shell {
                 return;
             };
             if in_pinned && let Some((low, high)) = self.gap_depths(&pinned, index, tab) {
+                depth = wants.clamp(low, high);
+            }
+            // In Today a tab may go into a today's folder, one in at most.
+            if !in_pinned
+                && !folder
+                && !away
+                && let Some((low, high)) = self.gap_depths(&today, index, tab)
+            {
                 depth = wants.clamp(low, high);
             }
             let place = Place::List(in_pinned, index);
@@ -569,7 +600,13 @@ impl Shell {
         let was_onto = self.drag.as_ref().and_then(|drag| drag.onto);
         let onto = was_onto.filter(|&(row, _)| middle == Some(row));
         let onto = onto.map(|(row, _)| (row, self.left_half(row, pointer.x)));
-        let (place, line) = if onto.is_some() {
+        // Over the card of a thread the user kept it from, it goes back there, not to a gap.
+        let was_card = self.drag.as_ref().and_then(|drag| drag.onto_card);
+        let card = (!incoming && !over_favorites && !away)
+            .then(|| self.card_taking_back(tab, pointer.y))
+            .flatten();
+        let onto = onto.filter(|_| card.is_none());
+        let (place, line) = if onto.is_some() || card.is_some() {
             (to, None)
         } else {
             (place, line)
@@ -581,6 +618,7 @@ impl Shell {
             drag.depth = depth;
             drag.line = line;
             drag.onto = onto;
+            drag.onto_card = card;
             drag.shape.turn(
                 over_favorites,
                 crate::motion::start_at(self.clock.now(), cx),
@@ -593,6 +631,13 @@ impl Shell {
             }
             None if was_onto.is_some() => log!("browser: drop onto none"),
             _ => {}
+        }
+        if card != was_card {
+            match card {
+                Some(n) => log!("browser: drop onto task {n}"),
+                None => log!("browser: drop onto task none"),
+            }
+            self.drag_detent(cx);
         }
         // Links dragged in have no place before their first, which they didn't pass a row to get.
         let entered = incoming && to == Place::List(false, usize::MAX);
@@ -625,19 +670,16 @@ impl Shell {
     /// pages to the user's Space on that side once it has waited there, as Arc's does. Only a tab
     /// Move to takes: not a favorite, a folder, a split view or links dragged in. Past the right
     /// edge it's over the page, which isn't the edge.
-    fn watch_edge(&mut self, x: f32, cx: &mut Context<Self>) {
+    fn watch_edge(&mut self, x: f32, position: Point<Pixels>, cx: &mut Context<Self>) {
         let width = self.width();
-        let right = x > width - EDGE && x <= width;
+        // The Space button reaches into the right edge's band, and a tab held on it waits for its
+        // menu, not the next Space (`drag_over_space_button`).
+        let right = x > width - EDGE && x <= width && !self.on_space_button(position);
         let side = (x < EDGE).then_some(false).or(right.then_some(true));
         let Some(drag) = &self.drag else {
             return;
         };
-        let tab = drag.tab;
-        // A folder goes whole, with what's in it (#1353).
-        let movable = !drag.incoming
-            && !self.favorites.contains(&tab)
-            && self.panes(tab).len() == 1
-            && !self.one_space();
+        let movable = self.moving_to_spaces(drag);
         let side = side.filter(|_| movable && self.edge_space(side == Some(true)).is_some());
         if drag.edge.map(|(right, _)| right) == side {
             return;
@@ -649,6 +691,16 @@ impl Shell {
         if let Some((_, since)) = edge {
             self.page_drag_after(since, cx);
         }
+    }
+
+    /// Whether `drag` is of a tab Move to takes, which can go to another Space: not a favorite, a
+    /// split view or links dragged in. A folder goes whole, with what's in it (#1353).
+    pub(super) fn moving_to_spaces(&self, drag: &Drag) -> bool {
+        let tab = drag.tab;
+        !drag.incoming
+            && !self.favorites.contains(&tab)
+            && self.panes(tab).len() == 1
+            && !self.one_space()
     }
 
     /// The user's Space beside the one shown, right or left.
@@ -747,6 +799,33 @@ impl Shell {
         })
     }
 
+    /// The card, by its number, of the thread that takes `tab` back if it's let go at `y` down
+    /// the sidebar: one whose tab the user kept, under the pointer.
+    fn card_taking_back(&self, tab: u64, y: f32) -> Option<u64> {
+        let y = self.list_y(y);
+        let layout = self.layout();
+        let space = self.shown_space()?;
+        space.placed.iter().find_map(|placed| {
+            let top = *layout.get(&Slot::Task(placed.n))?;
+            let over = top <= y && y <= top + placed.room;
+            let kept = (self.task_cards.iter())
+                .any(|card| card.agent == placed.agent && card.kept.contains(&tab));
+            (over && kept).then_some(placed.n)
+        })
+    }
+
+    /// The thread whose card is number `n` takes back `tab`, which the user kept from it.
+    fn give_back_to_card(&mut self, n: u64, tab: u64, cx: &mut Context<Self>) {
+        let agent = (self.shown_space())
+            .and_then(|space| space.placed.iter().find(|placed| placed.n == n))
+            .map(|placed| placed.agent.clone());
+        if let Some(agent) = agent {
+            log!("browser: dragged {tab} onto task {agent}");
+            let action = crate::agents::task::TaskAction::GiveBack(tab);
+            self.browser.task(agent, action, cx);
+        }
+    }
+
     /// Where the drop line for `place` in the list goes, down from the list's top: halfway
     /// between the plates of the rows either side of the gap, in the list as it's drawn, without
     /// the dragged tab in `pinned` and `today`. None for the favorites.
@@ -785,7 +864,7 @@ impl Shell {
             held.let_go = Some(self.clock.now());
             cx.notify();
         }
-        if self.drop_over_page(cx) {
+        if self.drop_on_space_menu(cx) || self.drop_over_page(cx) {
             return;
         }
         let Some(drag) = self.drag.as_mut().filter(|drag| !drag.dropped) else {
@@ -794,6 +873,9 @@ impl Shell {
         if !drag.moving {
             let alt_click = drag.alt_click.then_some(drag.tab);
             self.drag = None;
+            // Pressed on a chosen row, which kept the rows chosen in case it was dragged; let go
+            // where it was, it's the click that lets them go (#4170).
+            self.unchoose(cx);
             if let Some(tab) = alt_click
                 && !self.alt_press_row(tab, cx)
             {
@@ -818,6 +900,12 @@ impl Shell {
                 log!("browser: dragged {tab} to space {space} {list}");
                 self.move_to_space(tab, space, pin, cx);
             }
+            cx.notify();
+            return;
+        }
+        if let Some(n) = drag.onto_card {
+            self.settle_drag(cx);
+            self.give_back_to_card(n, tab, cx);
             cx.notify();
             return;
         }
@@ -849,16 +937,23 @@ impl Shell {
             }
             _ => false,
         };
+        let carried = self.chosen_with(tab);
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
         let favorite = matches!(to, Place::Favorite(_));
-        if kept || drag.to == drag.from && (favorite || drag.depth == drag.from_depth) {
+        // Let go where it was held, the chosen rows still gather round it.
+        let stayed = drag.to == drag.from && (favorite || drag.depth == drag.from_depth);
+        if kept || stayed && carried.is_empty() {
             self.settle_drag(cx);
             self.putting_back = true;
         } else {
             drag.dropped = true;
             match to {
+                // A chosen row takes the chosen rows with it (#4170).
+                Place::List(pinned, gap) if !carried.is_empty() => {
+                    self.move_chosen_to(carried, tab, pinned, gap, drag_depth, cx);
+                }
                 Place::Favorite(index) => {
                     // check.sh waits for this line.
                     log!("browser: dragged {tab} to favorites {index}");
@@ -875,14 +970,16 @@ impl Shell {
                     }
                     self.move_tab_to(tab, true, folder, index, cx);
                 }
-                Place::List(false, index) => {
-                    // check.sh waits for this line.
-                    log!("browser: dragged {tab} to today {index}");
-                    // The browser counts tabs, and the rows above may be split views.
+                Place::List(false, gap) => {
                     let (_, rows) = self.rows();
-                    let rows = rows.into_iter().filter(|&row| row != tab).take(index);
-                    let index = rows.map(|row| self.panes(row).len()).sum();
-                    self.move_tab_to(tab, false, 0, index, cx);
+                    let rows: Vec<u64> = rows.into_iter().filter(|&row| row != tab).collect();
+                    let (folder, index) = self.today_place(&rows, gap, drag_depth, tab, false);
+                    // check.sh waits for these lines.
+                    match folder {
+                        0 => log!("browser: dragged {tab} to today {gap}"),
+                        _ => log!("browser: dragged {tab} to today folder {folder} {index}"),
+                    }
+                    self.move_tab_to(tab, false, folder, index, cx);
                 }
             }
         }
@@ -1040,16 +1137,11 @@ impl Shell {
                 let above = folder == 0 && pinned.iter().take(gap).any(|&row| row == tab);
                 (true, folder, index - usize::from(above))
             }
-            // The browser counts tabs, and the rows above may be split views.
-            Place::List(false, gap) => (
-                false,
-                0,
-                (today.iter())
-                    .take(gap)
-                    .filter(|&&row| row != tab)
-                    .map(|&row| self.panes(row).len())
-                    .sum(),
-            ),
+            // Counted in Today's tabs, as links dropped in are, the tab's own left out.
+            Place::List(false, gap) => {
+                let (_, index) = self.today_place(&today, gap, 0, tab, false);
+                (false, 0, index)
+            }
             Place::Favorite(_) => return false,
         };
         let from = self.browser.tab_window(tab);
@@ -1081,7 +1173,7 @@ impl Shell {
             close: false,
         });
         if !here {
-            self.browser.move_to_space(tab, self.space, cx);
+            (self.browser).move_to_space(tab, self.space, &|tab| self.url(tab), cx);
         }
         self.browser.move_tab(tab, in_pinned, folder, index, cx);
         self.browser.select(tab, cx);
@@ -1149,16 +1241,12 @@ impl Shell {
                 let (folder, index) = self.pinned_place(&pinned, gap, drag.depth, INCOMING, false);
                 (true, folder, index)
             }
-            // The browser counts tabs, and the rows above may be split views.
-            Place::List(false, index) => (
-                false,
-                0,
-                today
-                    .iter()
-                    .take(index)
-                    .map(|&row| self.panes(row).len())
-                    .sum(),
-            ),
+            // Counted in Today's tabs: put between a today's folder's tabs, they join it, as the
+            // line's indent there shows.
+            Place::List(false, gap) => {
+                let (_, index) = self.today_place(&today, gap, 0, INCOMING, true);
+                (false, 0, index)
+            }
             Place::Favorite(_) => return false,
         };
         // check.sh waits for these lines.
@@ -1221,6 +1309,68 @@ impl Shell {
         Some((low, high.max(low)))
     }
 
+    /// Where a row dropped at `gap` in the Today rows `rows`, without `dragged`, at `depth` goes:
+    /// the today's folder, else 0, and its index there as the browser counts, without `dragged`
+    /// unless it's a `copy` of it that goes. A folder's index counts the Today rows above it, each
+    /// today's folder's tabs one; a tab's counts the tabs above it in its folder, or in Today.
+    fn today_place(
+        &self,
+        rows: &[u64],
+        gap: usize,
+        depth: usize,
+        dragged: u64,
+        copy: bool,
+    ) -> (u64, usize) {
+        let Some(space) = self.shown_space() else {
+            return (0, gap);
+        };
+        let folder = match gap.checked_sub(1).map(|at| rows[at]) {
+            Some(row) if depth > 0 && space.is_folder(row) => row,
+            Some(row) if depth > 0 => space.folder_of(row),
+            _ => 0,
+        };
+        // The first Today tab under the gap: a closed folder's hidden tabs are above it.
+        let below = rows.get(gap).and_then(|&row| match space.is_folder(row) {
+            true => space
+                .today
+                .iter()
+                .copied()
+                .find(|&tab| space.folder_of(tab) == row),
+            false => Some(space.panes(row)[0]),
+        });
+        let moved = |tab: &u64| {
+            !copy && (space.panes(dragged).contains(tab) || space.folder_of(*tab) == dragged)
+        };
+        let above: Vec<u64> = (space.today.iter().copied())
+            .take_while(|&tab| Some(tab) != below)
+            .filter(|tab| !moved(tab))
+            .collect();
+        match (space.is_folder(dragged), folder) {
+            (true, _) => (0, space.today_rows_in(&above)),
+            (false, 0) => (0, above.len()),
+            (false, folder) => {
+                let index = above
+                    .iter()
+                    .filter(|&&tab| space.folder_of(tab) == folder)
+                    .count();
+                (folder, index)
+            }
+        }
+    }
+
+    /// Whether the pinned or today's `folder` may go into Today: a today's folder, or a pinned one
+    /// holding a tab and not filled by a Live Folder, the empty one refused (#4252).
+    fn crosses_into_today(&self, folder: u64) -> bool {
+        let Some(space) = self.shown_space() else {
+            return false;
+        };
+        space.today_folder(folder)
+            || (!space.folders.live.contains_key(&folder)
+                && (space.pinned.iter()).any(|&row| {
+                    !space.is_folder(row) && space.holders(row).any(|each| each == folder)
+                }))
+    }
+
     /// Where a copy of `tab`, a row dragged from the list with ⌥ held, goes once let go at `to`,
     /// `depth` folders in: the browser makes it, which shows it, as Duplicate does, and puts it
     /// there, counting `tab`, which stays where it was. One step for ⌘Z, which closes it.
@@ -1233,13 +1383,9 @@ impl Shell {
                 (true, folder, index)
             }
             Place::List(false, gap) => {
-                let before = today_rows
-                    .iter()
-                    .filter(|&&row| row != tab)
-                    .nth(gap)
-                    .copied();
-                let above = today_rows.iter().take_while(|&&row| Some(row) != before);
-                (false, 0, above.map(|&row| self.panes(row).len()).sum())
+                let rows: Vec<u64> = today_rows.into_iter().filter(|&row| row != tab).collect();
+                let (folder, index) = self.today_place(&rows, gap, depth, tab, true);
+                (false, folder, index)
             }
             Place::Favorite(_) => return,
         };
@@ -1265,6 +1411,22 @@ impl Shell {
         dragged: u64,
         copy: bool,
     ) -> (u64, usize) {
+        let panes = match (copy, self.shown_space()) {
+            (false, Some(space)) => space.panes(dragged),
+            _ => Vec::new(),
+        };
+        self.pinned_place_without(rows, gap, depth, &panes)
+    }
+
+    /// `pinned_place` for a drop that takes the entries `leaving` out of the pinned tabs, which
+    /// `rows` leaves out already: the folder and the index in it, not counting them.
+    pub(super) fn pinned_place_without(
+        &self,
+        rows: &[u64],
+        gap: usize,
+        depth: usize,
+        leaving: &[u64],
+    ) -> (u64, usize) {
         let Some(space) = self.shown_space() else {
             return (0, gap);
         };
@@ -1285,16 +1447,11 @@ impl Shell {
             .get(gap)
             .copied()
             .filter(|&row| space.folder_of(row) == folder && !space.listed(row));
-        let panes = if copy {
-            Vec::new()
-        } else {
-            space.panes(dragged)
-        };
         let index = space
             .pinned
             .iter()
             .take_while(|&&row| Some(row) != before)
-            .filter(|&&row| space.folder_of(row) == folder && !panes.contains(&row))
+            .filter(|&&row| space.folder_of(row) == folder && !leaving.contains(&row))
             .count();
         (folder, index)
     }
@@ -1438,10 +1595,14 @@ impl Shell {
             |_, _, _| {},
             move |_, _, window, _| {
                 let moved = shell.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         moved
-                            .update(cx, |shell, cx| shell.drag_to(event.position, cx))
+                            .update(cx, |shell, cx| {
+                                shell.forget_moved();
+                                shell.drag_to(event.position, cx);
+                                shell.drag_over_space_button(event.position, window, cx);
+                            })
                             .ok();
                     }
                 });
@@ -1549,6 +1710,9 @@ mod to_space;
 
 #[cfg(test)]
 mod window_drag;
+
+#[cfg(test)]
+mod today_folders;
 
 #[cfg(test)]
 mod tests {

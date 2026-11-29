@@ -1,6 +1,6 @@
 [package]
 name = "browser"
-version = "0.3.0"
+version = "0.1.0"
 edition = "2024"
 publish = false
 license = "GPL-3.0-or-later"
@@ -43,6 +43,9 @@ incremental = false
 [features]
 # The build for daily use (`build.sh prod`): the user's profile and the real Keychain.
 prod = []
+# The owner's daily copy of the rework (`build.sh rework`): a prod build under branding/rework's
+# name and id, so its bundle, profile and Keychain items are its own, beside the daily app's.
+rework = ["prod"]
 
 [dependencies]
 gpui = { path = ".deps/zed/crates/gpui" }
@@ -68,6 +71,9 @@ serde_json = "1"
 # tokens. The server itself is the app's own (src/agents/server.rs).
 futures = "0.3"
 getrandom = "0.3"
+# The hash the skill file's kept entry holds, to know a file is still byte for byte ours
+# (src/agents/skill.rs), in the version Cargo.lock already has.
+sha2 = "0.10"
 # Safari's bookmarks, a property list.
 plist = { version = "1", default-features = false }
 # The local time an agent task's limit resets at. GPUI's dependencies bring it already.
@@ -91,6 +97,14 @@ lyon = "1.0"
 tiny-skia = "0.11"
 # The other browsers' history, in SQLite files, built in so every system reads them alike.
 rusqlite = { version = "0.41", features = ["bundled"] }
+# A thread's reply as CommonMark with tables (src/shell/conversation/markdown.rs), the version Zed's
+# workspace pins, without its HTML writer or command line. MIT.
+pulldown-cmark = { version = "0.13", default-features = false }
+# The models ilo calls itself with the user's key or at their own server (src/agents/model/http.rs):
+# blocking, on a thread per turn, so the browser starts no async runtime for it, and TLS with
+# rustls and the Mozilla roots built in, alike on every system. Its log lines go nowhere, as the
+# app sets no logger; one added would need ureq filtered out, as its TRACE prints the key's header.
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 
 # The session and the timeout of the shell Connect reads the user's PATH from
 # (src/agents/clients.rs), in the version GPUI's already brings.
@@ -111,6 +125,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_Pipes",
     "Win32_System_Registry",
@@ -148,6 +163,11 @@ cc = "1"
 [dev-dependencies]
 # The tests draw the UI in GPUI's test windows, with no engine, and simulate the keys typed.
 gpui = { path = ".deps/zed/crates/gpui", features = ["test-support"] }
+
+# The Mac's text system, which GPUI's test windows don't have, for the test that a medium is a face
+# of its own there (src/face.rs).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { path = ".deps/zed/crates/gpui_apple", features = ["font-kit"] }
 
 # A fake of Flatpak's portal on a connection of its own, for the updater's tests.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

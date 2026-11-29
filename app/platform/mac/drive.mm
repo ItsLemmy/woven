@@ -24,6 +24,12 @@
 //   dragto <x> <y>                        moves the pointer pressed to (x, y)
 //   release <x> <y>                       lets go of it at (x, y)
 //   move <x> <y>                          moves the pointer to (x, y), without a button down
+//   cursor <x> <y> [<name>]               moves the pointer to (x, y), a negative x from the window's
+//                                         right edge, and logs the cursor the app has and the view
+//                                         the point hits, as "browser: cursor <name> over <view
+//                                         class>". With <name> (arrow, ibeam, hand, left-right, left,
+//                                         right, up-down) it waits, moving again each time, for that
+//                                         cursor, then logs what it has (#4455)
 //   key <key> [cmd] [shift] [alt] [ctrl]  <key> is a lowercase letter, a digit, ".", "-", "+",
 //                                         "[", "]", return, escape, tab, space, backspace,
 //                                         delete (forward), pageup, pagedown, up, down, left,
@@ -107,6 +113,12 @@
 //                                         <w>x<h>" or "none", and whether it's full screen, as
 //                                         "browser: layout full screen <0|1>"
 //   state                                 nothing, for the done line's report
+//   needsyou <agent>                      does what a click on task <agent>'s needs-you
+//                                         notification does once it has brought the app
+//                                         forward: its card's click, with no click on a window
+//   reopen                                sends the app the reopen Apple Event, as a click on
+//                                         the Dock's icon or a second launch does, through
+//                                         AppKit's handler to the app's delegate
 //   title [<text>]                        logs the key window's title, as "browser: key window
 //                                         titled <title>", such as a window of Chrome's. With
 //                                         <text>, once the title has it, for up to 10 s, as a
@@ -126,6 +138,12 @@
 //   savecancel                            ends the save panel the app began as its Cancel does,
 //                                         once it has, logging "browser: save panel cancelled",
 //                                         or "browser: no save panel" if none begins within 5 s
+//   openpanel <path>                      picks <path> in the next open panel the app begins,
+//                                         as a page's own Choose File… begins one, through the
+//                                         panel's completion handler, keeping it off screen,
+//                                         logging "browser: open panel armed", then "browser: open
+//                                         panel answered" once it has. With none armed, an open
+//                                         panel is the user's to answer as before
 //   front                                 logs which of the app's windows other apps take for
 //                                         the one in front, as "browser: front <first>, main
 //                                         <window>, key <window>, ax focused <window>, ax main
@@ -134,6 +152,21 @@
 //                                         T3 Code's window capture takes. Each is "driven",
 //                                         "window <n>" for another browser window, "none", or
 //                                         "<class> <width>x<height> <accessibility role>"
+//   onscreen                              logs the sizes of the app's windows the window server
+//                                         lists on screen and not clear, as "browser: onscreen
+//                                         <width>x<height> …"
+//   levels                                logs the driven window's level and its child windows',
+//                                         front first, as "browser: levels window <level>,
+//                                         <class> <level>, …"
+//   alive mark | <n>                      mark marks the browser windows open now, logging
+//                                         "browser: alive marked <count>"; <n> waits up to 10 s
+//                                         for at most <n> of them still in memory and logs
+//                                         "browser: alive <count> of <marked>": a closed one
+//                                         nothing holds is freed
+//   menuback                              orders ilo's menu's window in, hidden, at the level it
+//                                         went over the page at, as something did after its hide
+//                                         on the owner's Mac (#4506), and logs "browser: menu
+//                                         window ordered back in"
 //   stack                                 logs the windows on screen at the normal level over
 //                                         the driven one and overlapping it, front first, down
 //                                         to it, as Windows' driver does, as "browser: stack
@@ -156,9 +189,6 @@
 //   dock [<title>]                        chooses the Dock menu's item titled <title>, the menu
 //                                         the Dock icon's right click opens, or with none logs
 //                                         its items, as "browser: dock menu <titles>"
-//   dockicon <path>                       draws the Dock's icon, as the app last set it, to a 1024
-//                                         px PNG at <path> and logs the color of its dot, as
-//                                         "browser: dock icon <r> <g> <b>" in sRGB
 //   statusitem [click | capture <path>]   logs whether the menu bar has Little ilo's button,
 //                                         "browser: status item shown" or "none", or clicks it,
 //                                         or draws it to a PNG at <path>, logged as "browser:
@@ -346,6 +376,8 @@ extern NSPoint g_driven_pointer;
 extern bool g_driven_pointer_known;
 // host.mm's, for makekey.
 bool HostMakeOverlayKey(const char* name);
+// menu_window.mm's.
+bool HostIsMenuWindow(NSWindow* window);
 
 namespace {
 
@@ -575,8 +607,13 @@ void AddDisplay(unsigned width, unsigned height, bool main, void (^done)(void)) 
 // The browser window the window command picked, from 0.
 size_t g_driven = 0;
 
-// The browser window driven, once it's on screen.
+// First run's window while it's on screen, at a new profile's first launch or played again from
+// Help over a browser window, since the user's input goes there then; else the browser window
+// driven, once it's on screen.
 NSWindow* MainWindow() {
+  if (NSWindow* first_run = (__bridge NSWindow*)host_first_run_window()) {
+    return first_run;
+  }
   NSWindow* window = (__bridge NSWindow*)host_browser_window(g_driven);
   return window.visible ? window : nil;
 }
@@ -738,6 +775,34 @@ void Click(NSWindow* window, double x, double y, int count, NSEventModifierFlags
   PostMouse(window, NSEventTypeLeftMouseUp, x, y, count, flags);
 }
 
+// The window's own close, minimize or zoom button at (x, y), in points from its top-left corner.
+NSButton* TitleButtonAt(NSWindow* window, double x, double y) {
+  for (NSWindowButton kind : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+    NSButton* button = [window standardWindowButton:kind];
+    if (!button || button.hidden || !button.window) {
+      continue;
+    }
+    NSPoint at = [button convertPoint:NSMakePoint(x, NSHeight(window.frame) - y) fromView:nil];
+    if (NSPointInRect(at, button.bounds)) {
+      return button;
+    }
+  }
+  return nil;
+}
+
+// A left click, or with the window's own button there, that button pressed as a click ends in it:
+// the button tracks a posted click in a loop of its own, after which the done line's event never
+// came, so a check waiting on it hung though the window had closed.
+void ClickOrPress(NSWindow* window, double x, double y, NSEventModifierFlags flags) {
+  if (NSButton* button = TitleButtonAt(window, x, y)) {
+    if (button.enabled) {
+      [button performClick:nil];
+    }
+    return;
+  }
+  Click(window, x, y, 1, flags);
+}
+
 // The modifiers named in the rest of |words|: cmd, shift, alt and ctrl.
 NSEventModifierFlags Modifiers(std::istringstream& words) {
   NSEventModifierFlags flags = 0;
@@ -804,6 +869,8 @@ bool Key(NSWindow* window,
 // is a private CoreGraphics call. Fine for a test driver, never for the browser.
 constexpr CGEventField kWindowNumberField = (CGEventField)51;
 extern "C" void CGEventSetWindowLocation(CGEventRef event, CGPoint location);
+// needs_you_host.rs: what a needs-you notification's click does for a task.
+extern "C" void browser_drive_needs_you_clicked(const char* agent);
 
 }  // namespace
 
@@ -1180,7 +1247,7 @@ IMP g_begin_sheet;
 IMP g_panel_url;
 
 void BeginPanel(NSSavePanel* self, SEL selector, void (^done)(NSModalResponse)) {
-  // An open panel, such as the import's, is the user's to answer as before.
+  // An open panel, such as the import's, is the user's to answer as before, or openpanel's.
   if ([self isKindOfClass:NSOpenPanel.class]) {
     ((void (*)(id, SEL, void (^)(NSModalResponse)))g_begin_panel)(self, selector, done);
     return;
@@ -1210,6 +1277,82 @@ NSURL* PanelURL(NSSavePanel* self, SEL selector) {
   return ((NSURL * (*)(id, SEL)) g_panel_url)(self, selector);
 }
 
+// The file the driver picks in the next open panel the app begins (openpanel), and the panel it
+// answered with it, whose URLs are that file's while the panel's handler runs. An open panel runs
+// out of process as a save panel does, so the driver keeps it off screen and ends it the way the
+// panel itself does, through the handler. Its methods are hooked on its own class, which may
+// inherit them from a save panel's, so each keeps what it had.
+NSString* g_open_panel_path;
+NSOpenPanel* g_open_panel;
+NSURL* g_open_panel_url;
+IMP g_open_panel_class;
+IMP g_open_begin_panel;
+IMP g_open_begin_sheet;
+IMP g_open_urls;
+
+// Answers |panel| with the armed file once its begin has returned, as the user's pick would.
+void AnswerOpenPanel(NSOpenPanel* panel, void (^done)(NSModalResponse)) {
+  NSURL* url = [NSURL fileURLWithPath:g_open_panel_path isDirectory:NO];
+  g_open_panel_path = nil;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    g_open_panel = panel;
+    g_open_panel_url = url;
+    fprintf(stderr, "browser: open panel answered\n");
+    // The app's handler reads the panel's URLs as it runs.
+    done(NSModalResponseOK);
+    g_open_panel = nil;
+    g_open_panel_url = nil;
+  });
+}
+
+void OpenBeginPanel(NSOpenPanel* self, SEL selector, void (^done)(NSModalResponse)) {
+  if (!g_open_panel_path) {
+    ((void (*)(id, SEL, void (^)(NSModalResponse)))g_open_begin_panel)(self, selector, done);
+    return;
+  }
+  AnswerOpenPanel(self, done);
+}
+
+// Chrome begins a page's open panel as a sheet on the browser window.
+void OpenBeginSheet(NSOpenPanel* self, SEL selector, NSWindow* parent,
+                    void (^done)(NSModalResponse)) {
+  if (!g_open_panel_path) {
+    ((void (*)(id, SEL, NSWindow*, void (^)(NSModalResponse)))g_open_begin_sheet)(
+        self, selector, parent, done);
+    return;
+  }
+  AnswerOpenPanel(self, done);
+}
+
+NSArray<NSURL*>* OpenPanelURLs(NSOpenPanel* self, SEL selector) {
+  if (self == g_open_panel && g_open_panel_url) {
+    return @[ g_open_panel_url ];
+  }
+  return ((NSArray<NSURL*>* (*)(id, SEL))g_open_urls)(self, selector);
+}
+
+// Puts |imp| in |kind|'s own method for |selector|, whether it had one or inherited it, keeping
+// what it had in |before|. Once a class: each panel of it after the first finds it hooked.
+void HookOwn(Class kind, SEL selector, IMP imp, IMP* before) {
+  Method method = class_getInstanceMethod(kind, selector);
+  IMP had = method_getImplementation(method);
+  if (had == imp) {
+    return;
+  }
+  *before = had;
+  class_replaceMethod(kind, selector, imp, method_getTypeEncoding(method));
+}
+
+NSOpenPanel* OpenPanel(id self, SEL selector) {
+  NSOpenPanel* panel = ((NSOpenPanel * (*)(id, SEL)) g_open_panel_class)(self, selector);
+  Class kind = object_getClass(panel);
+  HookOwn(kind, @selector(beginWithCompletionHandler:), (IMP)OpenBeginPanel, &g_open_begin_panel);
+  HookOwn(kind, @selector(beginSheetModalForWindow:completionHandler:), (IMP)OpenBeginSheet,
+          &g_open_begin_sheet);
+  HookOwn(kind, @selector(URLs), (IMP)OpenPanelURLs, &g_open_urls);
+  return panel;
+}
+
 // The panel's class may be one AppKit picks for it, so it's hooked as the app makes its first.
 NSSavePanel* SavePanel(id self, SEL selector) {
   NSSavePanel* panel = ((NSSavePanel * (*)(id, SEL)) g_save_panel_class)(self, selector);
@@ -1230,6 +1373,54 @@ NSSavePanel* SavePanel(id self, SEL selector) {
     g_panel_url = url;
   }
   return panel;
+}
+
+// The name of the cursor the app has, as `cursor` logs it.
+const char* CursorName() {
+  NSCursor* now = NSCursor.currentCursor;
+  struct {
+    NSCursor* cursor;
+    const char* name;
+  } known[] = {{NSCursor.arrowCursor, "arrow"},
+               {NSCursor.IBeamCursor, "ibeam"},
+               {NSCursor.pointingHandCursor, "hand"},
+               {NSCursor.resizeLeftRightCursor, "left-right"},
+               {NSCursor.resizeLeftCursor, "left"},
+               {NSCursor.resizeRightCursor, "right"},
+               {NSCursor.resizeUpDownCursor, "up-down"}};
+  for (auto& entry : known) {
+    if (now == entry.cursor) {
+      return entry.name;
+    }
+  }
+  return "other";
+}
+
+// Moves the pointer to (x, y) in `window` and logs the cursor the app has, and the view the point
+// hits, which says whether the page's view covers it. With `want` it moves again until the
+// cursor is that one (tracking areas and cursor rects answer a move on the next turn of the run
+// loop), up to `tries` times.
+void AwaitCursor(NSWindow* window, double x, double y, std::string want, int tries,
+                 void (^done)(void)) {
+  NSWindow* target = WindowAt(window, x, y);
+  double tx = x, ty = y;
+  Convert(window, target, &tx, &ty);
+  MoveIn(target, tx, ty);
+  NSView* content = target.contentView;
+  NSView* hit = [content hitTest:[content.superview
+                                     convertPoint:NSMakePoint(tx, NSHeight(target.frame) - ty)
+                                         fromView:nil]];
+  const char* name = CursorName();
+  if (want.empty() || want == name || tries == 0) {
+    fprintf(stderr, "browser: cursor %s over %s\n", name,
+            NSStringFromClass(hit.class).UTF8String);
+    done();
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                 ^{
+                   AwaitCursor(window, x, y, want, tries - 1, done);
+                 });
 }
 
 // Logs the key window's title once it has |text|, for up to 10 s, or the app's windows if none
@@ -1258,6 +1449,27 @@ void AwaitKeyTitle(NSString* text, int tries, void (^done)(void)) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(),
                  ^{
                    AwaitKeyTitle(text, tries - 1, done);
+                 });
+}
+
+// The browser windows "alive mark" marked, held weakly, so a freed one leaves, and how many it
+// marked.
+NSHashTable<NSWindow*>* g_alive_marked;
+NSUInteger g_alive_marked_count;
+
+// Logs how many of the marked windows are still in memory once at most |most| are, or after
+// |tries| tenths of a second: a closed window is freed a moment after its close.
+void AwaitAlive(NSUInteger most, int tries, void (^done)(void)) {
+  const NSUInteger count = g_alive_marked.allObjects.count;
+  if (count <= most || tries == 0) {
+    fprintf(stderr, "browser: alive %lu of %lu\n", (unsigned long)count,
+            (unsigned long)g_alive_marked_count);
+    done();
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                 ^{
+                   AwaitAlive(most, tries - 1, done);
                  });
 }
 
@@ -1492,7 +1704,7 @@ bool Run(const std::string& line, void (^done)(void)) {
       "dragto",      "release",      "rightpress",    "rightdragto",    "rightrelease",
       "move",        "scroll",       "scrollkey",     "swipe",          "pageswipe",
       "wheel",       "keydown",      "keyup",         "type",           "ime",
-      "insert",      "choose",       "dismiss",       "savepanel"};
+      "insert",      "choose",       "dismiss",       "savepanel",      "openpanel"};
   const bool click = action == "click" || action == "clickkey";
   for (const char* input : kInput) {
     g_walk_ctrl = g_walk_ctrl && (click || action != input);
@@ -1713,6 +1925,21 @@ bool Run(const std::string& line, void (^done)(void)) {
     }
     return false;
   }
+  if (action == "reopen") {
+    // One sent to the app itself goes to its handler at once.
+    NSAppleEventDescriptor* reopen = [NSAppleEventDescriptor
+        appleEventWithEventClass:kCoreEventClass
+                         eventID:kAEReopenApplication
+                targetDescriptor:NSAppleEventDescriptor.currentProcessDescriptor
+                        returnID:kAutoGenerateReturnID
+                   transactionID:kAnyTransactionID];
+    NSError* error = nil;
+    if (![reopen sendEventWithOptions:NSAppleEventSendNoReply timeout:5 error:&error]) {
+      fprintf(stderr, "browser: reopen not sent: %s\n", error.localizedDescription.UTF8String);
+    }
+    done();
+    return true;
+  }
   if (!window) {
     return false;
   }
@@ -1733,7 +1960,7 @@ bool Run(const std::string& line, void (^done)(void)) {
       LogPassed(window, x, y);
     }
     Convert(window, target, &x, &y);
-    Click(target, x, y, 1, Modifiers(words) | walk);
+    ClickOrPress(target, x, y, Modifiers(words) | walk);
     done();
     return true;
   }
@@ -1742,7 +1969,7 @@ bool Run(const std::string& line, void (^done)(void)) {
     if (!NSApp.keyWindow || !(words >> x >> y)) {
       return false;
     }
-    Click(NSApp.keyWindow, x, y, 1, walk);
+    ClickOrPress(NSApp.keyWindow, x, y, walk);
     done();
     return true;
   }
@@ -2064,6 +2291,19 @@ bool Run(const std::string& line, void (^done)(void)) {
     done();
     return true;
   }
+  if (action == "cursor") {
+    double x, y;
+    std::string want;
+    if (!(words >> x >> y)) {
+      return false;
+    }
+    words >> want;
+    if (x < 0) {
+      x += NSWidth(window.contentView.frame);
+    }
+    AwaitCursor(window, x, y, want, 50, done);
+    return true;
+  }
   if (action == "layout") {
     Layout(window);
     done();
@@ -2073,12 +2313,21 @@ bool Run(const std::string& line, void (^done)(void)) {
     done();
     return true;
   }
+  if (action == "needsyou") {
+    std::string agent;
+    if (!(words >> agent)) {
+      return false;
+    }
+    browser_drive_needs_you_clicked(agent.c_str());
+    done();
+    return true;
+  }
   if (action == "agentspace") {
     std::string agent, name;
     if (!(words >> agent) || !std::getline(words >> std::ws, name) || name.empty()) {
       return false;
     }
-    const bc_id space = bc_space_create_for_agent(name.c_str(), agent.c_str(), name.c_str());
+    const bc_id space = bc_space_create_for_agent(name.c_str(), agent.c_str(), name.c_str(), 0);
     fprintf(stderr, "browser: made space %llu for agent %s\n", (unsigned long long)space,
             agent.c_str());
     done();
@@ -2089,7 +2338,7 @@ bool Run(const std::string& line, void (^done)(void)) {
     if (!(words >> agent >> url)) {
       return false;
     }
-    const bc_id tab = bc_agent_open_tab(agent.c_str(), url.c_str());
+    const bc_id tab = bc_agent_open_tab(agent.c_str(), 0, url.c_str());
     if (!tab) {
       return false;
     }
@@ -2235,6 +2484,82 @@ bool Run(const std::string& line, void (^done)(void)) {
     done();
     return true;
   }
+  if (action == "onscreen") {
+    // Every window of the app's own the window server lists on screen, as another app sees them:
+    // an ordered-out window that still shows (#4506) is in it, which AppKit's own list denies.
+    NSArray* windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    NSMutableArray<NSString*>* shown = [NSMutableArray array];
+    for (NSDictionary* info in windows) {
+      if ([info[(id)kCGWindowOwnerPID] intValue] != getpid() ||
+          [info[(id)kCGWindowAlpha] doubleValue] == 0) {
+        continue;
+      }
+      CGRect rect = CGRectNull;
+      CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds],
+                                             &rect);
+      [shown addObject:[NSString stringWithFormat:@"%.0fx%.0f", rect.size.width,
+                                                  rect.size.height]];
+    }
+    fprintf(stderr, "browser: onscreen %s\n", [shown componentsJoinedByString:@" "].UTF8String);
+    done();
+    return true;
+  }
+  if (action == "levels") {
+    // The driven window's level and its child windows', each by its class, front first.
+    // Its own list, as AppKit's ordered one leaves out panels, GPUI's overlays among them.
+    NSArray<NSWindow*>* ordered = [window.childWindows
+        sortedArrayUsingComparator:^NSComparisonResult(NSWindow* a, NSWindow* b) {
+          return a.orderedIndex < b.orderedIndex   ? NSOrderedAscending
+                 : a.orderedIndex > b.orderedIndex ? NSOrderedDescending
+                                                   : NSOrderedSame;
+        }];
+    NSMutableArray<NSString*>* children = [NSMutableArray array];
+    for (NSWindow* child in ordered) {
+      [children addObject:[NSString stringWithFormat:@"%s %ld", object_getClassName(child),
+                                                     (long)child.level]];
+    }
+    fprintf(stderr, "browser: levels window %ld, %s\n", (long)window.level,
+            [children componentsJoinedByString:@", "].UTF8String);
+    done();
+    return true;
+  }
+  if (action == "alive") {
+    // "alive mark" marks the browser windows open now; "alive <n>" waits up to 10 s for at most
+    // <n> of them still in memory, as a closed one is freed once nothing holds it, and logs how
+    // many are, as "browser: alive <count> of <marked>".
+    std::string what;
+    words >> what;
+    if (what == "mark") {
+      g_alive_marked = [NSHashTable weakObjectsHashTable];
+      for (size_t index = 0; index < 64; index++) {
+        if (NSWindow* each = (__bridge NSWindow*)host_browser_window(index)) {
+          [g_alive_marked addObject:each];
+        }
+      }
+      g_alive_marked_count = g_alive_marked.allObjects.count;
+      fprintf(stderr, "browser: alive marked %lu\n", (unsigned long)g_alive_marked_count);
+      done();
+      return true;
+    }
+    if (!g_alive_marked || what.empty() || what.find_first_not_of("0123456789") != what.npos) {
+      return false;
+    }
+    AwaitAlive(std::stoul(what), 100, done);
+    return true;
+  }
+  if (action == "menuback") {
+    for (NSWindow* window in NSApp.windows) {
+      if (HostIsMenuWindow(window) && !window.visible) {
+        // As it was at the hide on the owner's Mac: a level over the browser window's.
+        window.level = NSNormalWindowLevel + 1;
+        [window orderFront:nil];
+        fprintf(stderr, "browser: menu window ordered back in\n");
+      }
+    }
+    done();
+    return true;
+  }
   if (action == "front") {
     fprintf(stderr, "browser: front %s, main %s, key %s, ax focused %s, ax main %s\n",
             Describe(FirstNormalWindow()).UTF8String, Describe(NSApp.mainWindow).UTF8String,
@@ -2254,6 +2579,12 @@ bool Run(const std::string& line, void (^done)(void)) {
   }
   if (action == "savecancel") {
     AnswerSavePanel(nil, 50, done);
+    return true;
+  }
+  if (action == "openpanel") {
+    g_open_panel_path = @(line.substr(std::min(line.size(), action.size() + 1)).c_str());
+    fprintf(stderr, "browser: open panel armed\n");
+    done();
     return true;
   }
   if (action == "pasteboard") {
@@ -2349,41 +2680,6 @@ bool Run(const std::string& line, void (^done)(void)) {
       }
       fprintf(stderr, "browser: dock menu %s\n", [titles componentsJoinedByString:@", "].UTF8String);
     }
-    done();
-    return true;
-  }
-  if (action == "dockicon") {
-    // The image the app gave the Dock, which is what the Dock draws: a capture of the Dock itself
-    // would need the screen, with other apps' icons. Drawn as dock.mm draws macOS's, with the dot
-    // at (512, 328) from the top left.
-    std::string path;
-    std::getline(words >> std::ws, path);
-    if (path.empty()) {
-      return false;
-    }
-    NSBitmapImageRep* picture =
-        [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
-                                                pixelsWide:1024
-                                                pixelsHigh:1024
-                                             bitsPerSample:8
-                                           samplesPerPixel:4
-                                                  hasAlpha:YES
-                                                  isPlanar:NO
-                                            colorSpaceName:NSDeviceRGBColorSpace
-                                               bytesPerRow:0
-                                              bitsPerPixel:0];
-    [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:picture];
-    [NSApp.applicationIconImage drawInRect:NSMakeRect(0, 0, 1024, 1024)];
-    [NSGraphicsContext restoreGraphicsState];
-    NSData* png = [picture representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-    NSColor* dot =
-        [[picture colorAtX:512 y:328] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-    if (!dot || ![png writeToFile:@(path.c_str()) atomically:YES]) {
-      return false;
-    }
-    fprintf(stderr, "browser: dock icon %.0f %.0f %.0f\n", dot.redComponent * 255,
-            dot.greenComponent * 255, dot.blueComponent * 255);
     done();
     return true;
   }
@@ -2679,6 +2975,8 @@ void drive_start(void) {
       (IMP)PasteboardWithName);
   g_save_panel_class = method_setImplementation(
       class_getClassMethod(NSSavePanel.class, @selector(savePanel)), (IMP)SavePanel);
+  g_open_panel_class = method_setImplementation(
+      class_getClassMethod(NSOpenPanel.class, @selector(openPanel)), (IMP)OpenPanel);
   // A window leaving full screen tells AppKit it has before the desktop's Space slides back, and
   // until it has, the window server still orders the window over the others and drops clicks.
   [NSWorkspace.sharedWorkspace.notificationCenter

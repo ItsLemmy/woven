@@ -66,6 +66,7 @@ impl Shell {
             Some(question) => self.questions.insert(tab, question),
             None => self.questions.remove(&tab),
         };
+        self.note_waits(tab, cx);
         // A question that changes under the pointer is a new one to settle.
         if tab == self.selected && changed {
             self.question_settling.replace(None);
@@ -90,6 +91,7 @@ impl Shell {
             return;
         }
         if self.questions.remove(&tab).is_some() {
+            self.note_waits(tab, cx);
             self.browser.answer_permission(tab, answer, cx);
             cx.notify();
         }
@@ -256,8 +258,6 @@ impl Shell {
         // card hangs under it, where the page makes room for it (little_card).
         match self.little.is_some() {
             true => (LITTLE_BAR, CARD_INSET),
-            // Under the bar, at the top of the sidebar's list, where the field was.
-            false if self.bar_on() => (URL_FIELD_TOP, PLATE_INSET),
             false => (URL_FIELD_TOP + URL_FIELD_HEIGHT + GAP, PLATE_INSET),
         }
     }
@@ -330,7 +330,7 @@ pub(super) fn part_listener(
 }
 
 /// Logs where a card is in its window when that changes, and says whether it did.
-fn logged_at(
+pub(super) fn logged_at(
     what: &str,
     drawn: &Rc<Cell<Option<Bounds<Pixels>>>>,
     tab: u64,

@@ -6,12 +6,19 @@
 #include <string_view>
 #include <vector>
 
+#include "base/values.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
 
 class SkBitmap;
 
 namespace browser_core {
+
+// Which secret an autocomplete attribute's tokens name: a card's, by a token starting "cc-", a
+// one-time code's, by "one-time-code", another, by a token ending in "password", as
+// "current-password" and "new-password", or none. A card's first, then a code's. Its values are
+// the header's BC_SECRET_KIND_ ones, which the app is told (TellKinds).
+enum class SecretKind { kNone = 0, kCard = 1, kCode = 2, kOther = 3 };
 
 // What the core knows of a field that holds something, to tell whether an agent may see it. The
 // outline and an agent's pictures of the page follow this one rule.
@@ -21,6 +28,8 @@ struct FieldFacts {
   // A password field, now or ever in its document (the page may have made one a text field), or
   // a password's, a card's or a one-time code's by its autocomplete.
   bool secret = false;
+  // Of a secret that isn't a password field, which (FieldKind).
+  SecretKind kind = SecretKind::kNone;
   // Chromium's autofill filled it, or shows a fill in it.
   bool autofilled = false;
   // Disabled or read-only, which neither the user nor autofill can fill.
@@ -55,6 +64,12 @@ Seen SeenOf(const FieldFacts& field);
 // whatever they say, so the page isn't asked about it.
 bool CouldShow(const FieldFacts& field);
 
+// Whether the core reads the field's attributes and markup for its outline: one that CouldShow,
+// and every list not yet known to be secret or filled, whose autocomplete alone says whether what
+// is chosen in it is a secret's, as an expiry's is. Once per list per outline; a list whose read
+// fails is then secret, never a password field, as that would refuse a choice in it outright.
+bool Described(const FieldFacts& field);
+
 // Whether what the field holds is withheld from an agent: anything SeenOf doesn't show.
 bool Withheld(const FieldFacts& field);
 
@@ -63,10 +78,33 @@ bool Withheld(const FieldFacts& field);
 enum class Hatched { kWithheld, kEveryValue };
 bool Hatches(const FieldFacts& field, Hatched hatched);
 
+// Which secret |autocomplete| names (SecretKind).
+SecretKind SecretKindOf(std::string_view autocomplete);
+
 // Whether an autocomplete attribute's tokens name a password's, a card's or a one-time code's
-// field: a token ending in "password", as "current-password" and "new-password", one starting
-// "cc-", or "one-time-code".
+// field: SecretKindOf names one.
 bool SecretAutocomplete(std::string_view autocomplete);
+
+// What a field is by its type and autocomplete, as its markup has them: a password field, and
+// secret, which a password field is and one whose autocomplete SecretAutocomplete names, and of a
+// secret that isn't a password field, which, by SecretKindOf.
+struct FieldKind {
+  bool password = false;
+  bool secret = false;
+  SecretKind kind = SecretKind::kNone;
+};
+FieldKind KindOf(const std::optional<std::string>& type,
+                 const std::optional<std::string>& autocomplete);
+
+// What the app, and no agent, is told of a text field on its node of the outline: "secret" and
+// "autofilled", each there as true or false, so the app can tell no from not said, and of a secret
+// that isn't a password field, "secret_kind", its SecretKind as a number. They decide what the app
+// keeps of what was typed there and which step a refused one is, and nothing an outline or a
+// picture shows. The kind is never what the field holds.
+void TellKinds(base::DictValue& node,
+               bool secret,
+               bool autofilled,
+               SecretKind kind = SecretKind::kNone);
 
 // |box|, in a frame's CSS pixels, in its parent's: cut to the frame's |frame| box there, then moved
 // to it, so a field never reaches past the frame it's seen through.

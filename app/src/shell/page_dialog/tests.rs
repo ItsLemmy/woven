@@ -461,6 +461,35 @@ fn a_dialog_waits_while_find_has_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(dialogs(&host), ["page dialog 10 1"]);
 }
 
+/// Closing the find bar gives the keyboard back to the page it searched, whether the page or the UI
+/// had it before ⌘F (#4489), and a dialog that waited on the bar goes up.
+#[gpui::test]
+fn closing_find_gives_the_page_the_keyboard(cx: &mut TestAppContext) {
+    let (shell, cx, host) = window(cx);
+    for before in [true, false] {
+        host.page_keys.set(Some(before));
+        shell.update(cx, |shell, cx| shell.find_closed(cx));
+        cx.run_until_parked();
+        assert_eq!(
+            host.take(),
+            ["focus page"],
+            "the page had the keys: {before}"
+        );
+        assert_eq!(
+            host.page_keys.get(),
+            Some(true),
+            "the page had the keys: {before}"
+        );
+    }
+    host.find_typing.set(true);
+    ask(&shell, cx, 10, Some(prompt(1)));
+    assert!(dialogs(&host).is_empty(), "the dialog came over find");
+    host.find_typing.set(false);
+    shell.update(cx, |shell, cx| shell.find_closed(cx));
+    cx.run_until_parked();
+    assert_eq!(dialogs(&host), ["page dialog 10 1"]);
+}
+
 #[gpui::test]
 fn a_field_no_longer_drawn_doesnt_hold_a_dialog(cx: &mut TestAppContext) {
     let (shell, cx, host) = window(cx);
@@ -652,4 +681,36 @@ fn the_app_going_to_the_background_leaves_the_keyboard_where_it_was(cx: &mut Tes
         ["page dialog 10 2"],
         "the page's prompt waited for the search"
     );
+}
+
+/// A tab that waits on its user, for a permission, an HTTP sign-in or one of its page's dialogs,
+/// has the needs-you mark on its row until it's answered, shown or not (#4410).
+#[gpui::test]
+fn a_tab_that_waits_has_the_mark_until_answered(cx: &mut TestAppContext) {
+    use crate::shell::Question;
+    let (shell, cx, _) = window(cx);
+    let marked = |shell: &Entity<Shell>, cx: &mut VisualTestContext, tab: u64| {
+        shell.read_with(cx, |shell, _| shell.waiting_mark(tab).is_some())
+    };
+    assert!(!marked(&shell, cx, 20));
+    let camera = Question {
+        site: "example.org".into(),
+        permissions: vec!["Use your camera".into()],
+    };
+    shell.update(cx, |shell, cx| shell.set_question(20, Some(camera), cx));
+    assert!(marked(&shell, cx, 20) && !marked(&shell, cx, 10));
+    shell.update(cx, |shell, cx| shell.set_question(20, None, cx));
+    assert!(!marked(&shell, cx, 20));
+    for kind in [DialogKind::Alert, DialogKind::SignIn] {
+        ask(&shell, cx, 20, Some(PageDialog { kind, ..prompt(5) }));
+        assert!(marked(&shell, cx, 20), "{kind:?}");
+        let reply = PageReply {
+            accept: true,
+            text: String::new(),
+            password: String::new(),
+            checked: false,
+        };
+        shell.update(cx, |shell, cx| shell.answer_page_dialog(20, 5, reply, cx));
+        assert!(!marked(&shell, cx, 20), "{kind:?}");
+    }
 }

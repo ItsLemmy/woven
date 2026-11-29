@@ -1,7 +1,7 @@
 # check.sh runs this at 500.
 # AppleScript (#704), the Mac's alone. The app declares ilo's dictionary (platform/mac/ilo.sdef),
 # never Chromium's: no execute, save or view source, and nothing that reads a page. Off at first,
-# Settings › Agents' "Let scripts control the browser" refuses every script, reads too, with
+# Settings › Other apps' "Let scripts control the browser" refuses every script, reads too, with
 # errAEEventNotPermitted, and logs it under its sender. Let in, a script reads the windows, the
 # user's Spaces and their tabs, never an agent's Space or a private window; focuses a Space and
 # selects a tab as a click does; makes a window as ⌘N does, and a tab loading a page in a window or
@@ -9,6 +9,10 @@
 # In a check VM with System Integrity Protection off the run lets osascript control the app
 # first, as no one answers macOS's Automation prompt there, so a script is answered or refused by
 # the app, not held at the prompt; scripting-tcc.txt says what TCC held. Never on a Mac with it on.
+# tccd takes the responsible process of the shell that launches the app, sshd-keygen-wrapper over
+# ssh, as both the client and the object of the script's Apple Events, so that pair and that
+# process's pair with the app are granted too, while no prompt is up, and the run fails naming the
+# row if TCC doesn't then hold it.
 
 if [ "$(uname)" != Darwin ]; then
   echo "skip: scripting: AppleScript is the Mac's alone."
@@ -31,8 +35,33 @@ else
   granted=
   if [ "$(sysctl -n kern.hv_vmm_present)" = 1 ] && csrutil status | grep -q disabled; then
     cat > "$out/scripting-grant.py" << 'EOF'
-import sqlite3, sys
-db, target = sys.argv[1:]
+import ctypes, os, sqlite3, sys
+db, target, shell = sys.argv[1:]
+
+def responsible_for(pid):
+    """The path of the process macOS holds responsible for |pid|, or None where it won't say."""
+    try:
+        system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        get = system.responsibility_get_pid_responsible_for_pid
+    except (OSError, AttributeError):
+        return None
+    get.argtypes, get.restype = [ctypes.c_int], ctypes.c_int
+    system.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+    responsible = get(pid)
+    path = ctypes.create_string_buffer(4096)
+    if responsible <= 0 or system.proc_pidpath(responsible, path, len(path)) <= 0:
+        return None
+    return os.fsdecode(path.value)
+
+responsible = responsible_for(int(shell))
+# A shell it won't say of: sshd-keygen-wrapper is what macOS's sshd starts each session's shell
+# under.
+if responsible is None and os.environ.get("SSH_CONNECTION"):
+    responsible = "/usr/libexec/sshd-keygen-wrapper"
+# An app's own process is a bundle to tccd, not a path, and the pair below is a path's.
+if responsible and ".app/Contents/" in responsible:
+    responsible = None
+print(f"responsible for the shell: {responsible or 'none'}", file=sys.stderr)
 # tccd may hold the database, so it waits for its lock (#2966).
 tcc = sqlite3.connect(db, timeout=30)
 names = [column[1] for column in tcc.execute("pragma table_info(access)")]
@@ -44,13 +73,43 @@ for row in rows:
     row["indirect_object_code_identity"] = None
     tcc.execute(f"insert or replace into access ({', '.join(names)})"
                 f" values ({', '.join('?' * len(names))})", [row[name] for name in names])
+if responsible:
+    pair = ("select * from access where service = 'kTCCServiceAppleEvents' and client = ?"
+            " and indirect_object_identifier = ?")
+    # Any Apple Events row gives the columns this macOS's table has; the pair's own are set.
+    base = tcc.execute("select * from access where service = 'kTCCServiceAppleEvents'"
+                       " order by client = ? desc limit 1", [responsible]).fetchone()
+    if base is None:
+        sys.exit(f"TCC holds no kTCCServiceAppleEvents row, client {responsible}, indirect object"
+                 f" {responsible}, auth_value 2, and no Apple Events row to make it from")
+    # The path as client, allowed by the user (reason 0), with no code requirement, of itself and
+    # of the app: a shell detached from sshd is its own responsible process, which no row
+    # copied from System Events' above names, and its prompt asks for the app.
+    for (obj, obj_type) in ((responsible, 1), (target, 0)):
+        row = dict(zip(names, base))
+        row.update(client=responsible, client_type=1, indirect_object_identifier=obj,
+                   indirect_object_identifier_type=obj_type, auth_value=2, auth_reason=0, flags=0,
+                   csreq=None, indirect_object_code_identity=None)
+        tcc.execute(f"insert or replace into access ({', '.join(names)})"
+                    f" values ({', '.join('?' * len(names))})", [row[name] for name in names])
+    tcc.commit()
+    for obj in (responsible, target):
+        if tcc.execute(pair + " and auth_value = 2", [responsible, obj]).fetchone() is None:
+            sys.exit(f"TCC holds no kTCCServiceAppleEvents row, client {responsible}, indirect"
+                     f" object {obj}, auth_value 2")
 tcc.commit()
 print(len(rows))
 EOF
+    # A prompt tccd still shows writes its row back refused when it times out, over the grant, so
+    # tccd goes first, and its prompts with it.
+    killall tccd 2> /dev/null || true
     granted=$(python3 -I "$out/scripting-grant.py" \
-      "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "$app_id") ||
-      fail "the VM's TCC database couldn't let osascript control the app"
-    echo "granted: $granted clients" >> "$out/scripting-tcc.txt"
+      "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "$app_id" "$$" \
+      2> "$out/scripting-grant.err") ||
+      fail "the VM's TCC database couldn't let osascript control the app: $(tail -1 \
+        "$out/scripting-grant.err")"
+    echo "granted: $granted clients; $(grep '^responsible for the shell: ' "$out/scripting-grant.err")" \
+      >> "$out/scripting-tcc.txt"
     # TCC's daemon reads the database again as it starts, on the next request.
     killall tccd 2> /dev/null || true
   fi
@@ -115,7 +174,7 @@ EOF
     fail "the refused read wasn't logged under its sender"
   quit
 
-  # Let in, as Settings › Agents' switch saves it.
+  # Let in, as Settings › Other apps' switch saves it.
   log="$out/scripting.log"
   step=0
   rm -f "$saved" "$launch_frame"
@@ -187,16 +246,16 @@ EOF
   answered "count windows" "a script couldn't count the windows"
   [ "$answer" = 2 ] || fail "a script counted $answer windows, not the 2 regular ones"
 
-  # Settings › Agents shows the switch on and what the scripts did.
+  # Settings › Other apps shows the switch on and what the scripts did.
   send menu Settings…
   expect '^browser: settings shown ' "Settings… didn't show Settings"
   settings_drew
-  if ! grep '^browser: settings shown ' "$log" | tail -1 | grep -q ' Agents$'; then
-    send clickkey $(drawn "toolbar Agents")
-    expect '^browser: settings tab Agents$' "a click on Agents didn't show its section"
+  if ! grep '^browser: settings shown ' "$log" | tail -1 | grep -q ' Other apps$'; then
+    send clickkey $(drawn "toolbar Other apps")
+    expect '^browser: settings tab Other apps$' "a click on Other apps didn't show its section"
   fi
-  settings_drew Agents
-  drawn "switch scripts" > /dev/null || fail "Settings › Agents drew no switch for scripts"
+  settings_drew 'Other apps'
+  drawn "switch scripts" > /dev/null || fail "Settings › Other apps drew no switch for scripts"
   ../tools/window-screenshot.sh "$pid" "$out/scripting-settings.png" || fail "no window to capture"
   quit
   rm -f "$agents_file"

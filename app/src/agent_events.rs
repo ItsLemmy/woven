@@ -16,11 +16,15 @@ pub(crate) unsafe extern "C" fn agent_activity(
             .into_owned()
     };
     let (agent, action, refused) = (text(entry.agent), text(entry.action), text(entry.refused));
+    // The site the entry is about where that isn't the tab's page: a host alone, which is all of
+    // it the log has.
+    let named = (!entry.site.is_null()).then(|| text(entry.site));
+    let about = match named.as_deref().map(browser::agents::named_site) {
+        Some(host) if !host.is_empty() => format!(" site={host}"),
+        _ => String::new(),
+    };
     let tab = entry.tab;
-    match refused.is_empty() {
-        true => log!("browser: agent activity {agent} {tab} {action}"),
-        false => log!("browser: agent activity {agent} {tab} {action} refused: {refused}"),
-    }
+    browser::agents::tools::log_activity(&agent, tab, &action, &about, &refused);
     if refused.is_empty() {
         let agent = SharedString::from(agent.clone());
         update_app_later(move |cx| {
@@ -29,7 +33,9 @@ pub(crate) unsafe extern "C" fn agent_activity(
     }
     // The Agents' own calls log themselves.
     if !agents_core::calling() {
-        agents_core::update(move |agents, cx| agents.checked(&agent, tab, &action, &refused, cx));
+        agents_core::update(move |agents, cx| {
+            agents.checked(&agent, tab, &action, &refused, named.as_deref(), cx)
+        });
     }
 }
 
@@ -140,20 +146,27 @@ pub(crate) unsafe extern "C" fn tab_text(
     agents_core::update(move |agents, cx| agents.text_read(request, text, cx));
 }
 
-/// What came of the user's Choose File… for a page's file field: how many files went in, never
-/// which.
-pub(crate) unsafe extern "C" fn file_field_done(
+/// What the core read of a held tab's page: the hand-off ends once no step of the user's is left on
+/// it (#4520). Posted by the core, outside any GPUI update.
+#[cfg(header_held_page)]
+pub(crate) unsafe extern "C" fn held_page(
     _: *mut c_void,
-    field: bc::bc_id,
-    result: c_int,
-    count: c_int,
+    tab: bc::bc_id,
+    page: *const bc::bc_held_page,
 ) {
-    use browser::agents::FileFieldEnd;
-    let end = match result as u32 {
-        bc::BC_FILE_FIELD_PUT => FileFieldEnd::Put(count.max(0) as usize),
-        bc::BC_FILE_FIELD_NONE => FileFieldEnd::NoFile,
-        bc::BC_FILE_FIELD_LEFT => FileFieldEnd::Left,
-        _ => FileFieldEnd::Closed,
+    let page = unsafe { &*page };
+    let page = browser::agents::HeldPage {
+        document: page.document,
+        password: page.password,
+        one_time_code: page.one_time_code,
+        captcha: page.captcha,
     };
-    agents_core::update(move |agents, cx| agents.file_field_done(field, end, cx));
+    update_app_later(move |cx| browser::agents::held_page(tab, page, cx));
+}
+
+/// The user put files into a file field of a held tab's page through its own Choose File…: an
+/// upload's hand-off ends (#4520). Posted by the core, outside any GPUI update.
+#[cfg(header_held_files)]
+pub(crate) unsafe extern "C" fn held_files_chosen(_: *mut c_void, tab: bc::bc_id) {
+    update_app_later(move |cx| browser::agents::held_files_chosen(tab, cx));
 }

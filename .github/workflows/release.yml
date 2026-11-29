@@ -12,7 +12,9 @@
 # its message is the release's notes, which the release's body follows with its new contributors.
 # By hand before the tag exists, it's a try: it skips, and says so in the run, what needs the owner
 # (the Store's identity, the Developer ID, notarization, the appcast) and makes no release, leaving
-# its packages as the run's artifact release-try. Each job builds on
+# its packages as the run's artifact release-try. `-f tag=try-<name>` is the same try from a branch
+# whose version is tagged already. A try's artifacts last a day, as the repository is public, and
+# with the secrets there its DMG is signed and notarized as a release's. Each job builds on
 # its OS's prebuilt engine for the commit, which engine/fetch.sh finds or fails on; a release never
 # builds an engine. The Linux and Windows engines are built nightly, not for each core change, so
 # before pushing the tag, dispatch Engine on Linux and Engine on Windows (cross-compiled) on its
@@ -119,6 +121,17 @@ jobs:
             } >> "$GITHUB_OUTPUT"
             exit 0
             ;;
+          try-*)
+            # A try from any branch whose version has a tag already, such as the rework's (#4510).
+            if ! [[ $TAG =~ ^try-[a-z0-9][a-z0-9.-]*$ ]] || [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+              echo "::error::$TAG isn't try-<name>, run by hand."
+              exit 1
+            fi
+            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' app/Cargo.toml | head -1)
+            printf '%s\n' "ilo $version, built by hand from $GITHUB_REF_NAME (${GITHUB_SHA:0:12}) to try the release. Not for publishing." > "$notes"
+            printf '%s\n' nightly=false trial=true "commit=$GITHUB_SHA" go=true windows=true "tag=$TAG" "version=$version" >> "$GITHUB_OUTPUT"
+            exit 0
+            ;;
           esac
           printf '%s\n' nightly=false "commit=$GITHUB_SHA" go=true windows=true >> "$GITHUB_OUTPUT"
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' app/Cargo.toml | head -1)
@@ -126,6 +139,9 @@ jobs:
             echo "::error::The tag is $TAG, but app/Cargo.toml's version is $version. Tag v$version, or change the version first."
             exit 1
           fi
+          # An install of the release before is offered this one by each updater, though the shown
+          # version may start again (#4086).
+          python3 -I tools/update-order.py "$TAG"
           # On a tag push, checkout writes the tag it ran for as a lightweight one on the commit
           # (actions/checkout#290), so the annotated tag, and its message, comes again from the
           # remote. A run by hand before the tag exists finds none, and stays a trial.
@@ -163,6 +179,7 @@ jobs:
         with:
           name: notes
           path: ${{ runner.temp }}/notes/notes.md
+          retention-days: ${{ steps.check.outputs.trial == 'true' && 1 || 0 }}
 
   windows:
     needs: version
@@ -268,6 +285,7 @@ jobs:
           name: winget
           path: ${{ runner.temp }}/winget
           if-no-files-found: error
+          retention-days: ${{ needs.version.outputs.trial == 'true' && 1 || 0 }}
 
       # The engine's executables and libraries with their PDBs, from its release, and Browser.dll
       # with its own. A trial's builds aren't the release's, so it uploads none (#3866).
@@ -285,6 +303,7 @@ jobs:
           name: windows
           path: ${{ runner.temp }}/windows
           if-no-files-found: error
+          retention-days: ${{ needs.version.outputs.trial == 'true' && 1 || 0 }}
 
   # A nightly builds the bundle of the workflow's own commit only to check it, and skips it without
   # an engine, as the Flatpak follows the branch it's installed from. A trial uploads no symbols.
@@ -295,6 +314,7 @@ jobs:
     with:
       release: ${{ needs.version.outputs.nightly != 'true' }}
       symbols: ${{ needs.version.outputs.nightly != 'true' && needs.version.outputs.trial != 'true' }}
+      try: ${{ needs.version.outputs.trial == 'true' }}
     secrets:
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
@@ -417,6 +437,7 @@ jobs:
           name: linux
           path: ${{ runner.temp }}/linux
           if-no-files-found: error
+          retention-days: ${{ needs.version.outputs.trial == 'true' && 1 || 0 }}
 
   mac:
     needs: version
@@ -581,6 +602,7 @@ jobs:
           name: mac
           path: ${{ runner.temp }}/mac
           if-no-files-found: error
+          retention-days: ${{ needs.version.outputs.trial == 'true' && 1 || 0 }}
 
   # The updates feed's next state, with the Mac's DMG and, when Windows's job built it, its
   # installer. Sparkle's tools, which sign both, run on macOS alone, so this is a job of its own
@@ -673,6 +695,7 @@ jobs:
           name: appcast
           path: ${{ runner.temp }}/appcast
           if-no-files-found: error
+          retention-days: ${{ needs.version.outputs.trial == 'true' && 1 || 0 }}
 
   # The draft, once the Mac's and Linux's packages and, with a signed DMG, the appcast are built.
   # Windows's join it when they built; 0.1.0's Windows packages wait on a Windows engine and the
@@ -809,6 +832,7 @@ jobs:
           path: |
             assets
             notes
+          retention-days: ${{ needs.version.outputs.trial == 'true' && 1 || 0 }}
 
   # The night's packages, then the appcast that sends every copy to them, in the release the feed
   # is served from, a prerelease that's never latest, so the site's downloads, which follow the

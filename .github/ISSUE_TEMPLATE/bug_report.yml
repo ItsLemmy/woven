@@ -1,7 +1,7 @@
 # Adapted from T3 Code (https://github.com/pingdotgg/t3code, MIT) at commit
 # 570d4b03eef879bd60be3d74444046858c94dacd.
 name: Bug report
-description: Something in ilo is broken, regressed, or behaves differently from Arc.
+description: Something in woven is broken or regressed.
 labels:
   - bug
   - needs-triage
@@ -10,10 +10,10 @@ body:
     attributes:
       value: |
         One problem per issue. Search existing issues first.
-        A site that breaks, a crash or hang, and agents each have their own form.
+        Broken sites, crashes or hangs and agent issues each have their own form.
 
         **Public steps only.** Use public pages to reproduce. Never paste private URLs, cookies,
-        tokens, account details, or what a logged-in page shows. Redact screenshots and recordings.
+        tokens, account details or what a logged-in page shows. Redact screenshots and recordings.
 
   - type: checkboxes
     id: checks
@@ -34,6 +34,7 @@ body:
         - Spaces or profiles
         - Command bar or find
         - Split view, Peek or popup windows
+        - Sync
         - Downloads, history or archive
         - Extensions
         - Passwords and autofill
@@ -48,7 +49,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: The fewest steps that show it, from a new window. Public URLs only.
+      description: The fewest steps that show it, from a new window. Public URLs only. Mention any extensions, Spaces or profiles if they matter.
       placeholder: |
         1. Open https://example.com in a new Space
         2. Pin the tab
@@ -60,7 +61,7 @@ body:
     id: expected
     attributes:
       label: Expected behavior
-      description: What should happen. If you're comparing with Arc, say what Arc does.
+      description: What should happen.
     validations:
       required: true
 
@@ -77,7 +78,7 @@ body:
       label: Does it happen in Chrome too?
       description: If it does, it's Chromium's bug. Report it on Chromium's tracker instead.
       options:
-        - "No, only in ilo"
+        - "No, only in woven"
         - "Not applicable: Chrome has no such feature"
         - "Didn't check"
     validations:
@@ -86,7 +87,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: ilo version
+      label: woven version
       description: "Report a Problem… fills this, the Chromium version and the system: Help › Report a Problem… on the Mac, the command bar elsewhere. Settings › About shows it too, and Copy Build Info copies it with the Chromium version, the system and the chip: Help › Troubleshooting on the Mac, the command bar elsewhere. Built from source, the commit (`git rev-parse --short HEAD`)."
       placeholder: 0.1.0 (4321)
     validations:
@@ -122,34 +123,22 @@ body:
   - type: input
     id: linux
     attributes:
-      label: On Linux, how ilo is installed, the session and the desktop
-      description: "The Flatpak from ilo's releases, or built from source; Wayland or X11 (`echo $XDG_SESSION_TYPE`); and the desktop or compositor (`echo $XDG_CURRENT_DESKTOP`), such as GNOME, KDE Plasma, or Hyprland on Omarchy."
+      label: On Linux, how woven is installed, the session and the desktop
+      description: "The Flatpak from woven's releases or built from source; Wayland or X11 (`echo $XDG_SESSION_TYPE`); and the desktop or compositor (`echo $XDG_CURRENT_DESKTOP`), such as GNOME, KDE Plasma or Hyprland on Omarchy."
       placeholder: Flatpak, Wayland, Hyprland (Omarchy)
 
   - type: input
     id: windows
     attributes:
-      label: On Windows, how ilo is installed
-      description: "The installer (ilo-windows-x64-setup.exe), winget, the Microsoft Store, or built from source."
+      label: On Windows, how woven is installed
+      description: "The installer (ilo-windows-x64-setup.exe), winget, the Microsoft Store or built from source."
       placeholder: ilo-windows-x64-setup.exe
-
-  - type: textarea
-    id: setup
-    attributes:
-      label: Extensions, Spaces and profiles
-      description: The extensions installed, and the Space or profile if it matters (more than one profile, a Space's theme).
 
   - type: upload
     id: attachments
     attributes:
       label: Screenshots or recordings
-      description: For anything that moves (animation, drag, timing), a short screen recording. Redact first.
+      description: For anything that moves (animation, drag or timing), a short screen recording. Redact first.
     validations:
       required: false
       accept: ".png,.jpg,.jpeg,.gif,.webp,.mp4,.mov,.webm,.txt,.log"
-
-  - type: textarea
-    id: workaround
-    attributes:
-      label: Workaround
-      description: Anything that gets you past it.

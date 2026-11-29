@@ -400,7 +400,8 @@ fn a_tabs_menu_opens_its_boost(cx: &mut TestAppContext) {
 fn the_plus_menu_makes_then_edits_a_boost(cx: &mut TestAppContext) {
     let (shell, host, _folder, cx) = window(cx);
     shell.update(cx, |shell, cx| {
-        shell.plus_menu(point(px(100.), px(700.)), cx)
+        let items = shell.space_switcher_items(cx);
+        shell.show_space_switcher(items, point(px(100.), px(700.)), cx)
     });
     let titles = menu(&host);
     let note = titles.iter().position(|title| title == "New Note").unwrap();
@@ -413,7 +414,8 @@ fn the_plus_menu_makes_then_edits_a_boost(cx: &mut TestAppContext) {
         shell.close_boost_card(cx);
     });
     shell.update(cx, |shell, cx| {
-        shell.plus_menu(point(px(100.), px(700.)), cx)
+        let items = shell.space_switcher_items(cx);
+        shell.show_space_switcher(items, point(px(100.), px(700.)), cx)
     });
     assert!(
         menu(&host).contains(&"Edit Boost…".to_string()),
@@ -425,7 +427,10 @@ fn the_plus_menu_makes_then_edits_a_boost(cx: &mut TestAppContext) {
     shell.update(cx, |shell, cx| {
         shell.close_boost_card(cx);
         shell.set_selected(11, cx);
-        shell.plus_menu(point(px(100.), px(700.)), cx);
+        {
+            let items = shell.space_switcher_items(cx);
+            shell.show_space_switcher(items, point(px(100.), px(700.)), cx)
+        };
     });
     assert!(
         !menu(&host).iter().any(|title| title.contains("Boost")),
@@ -479,6 +484,26 @@ fn customize_hands_the_site_to_the_editor(cx: &mut TestAppContext) {
     });
     assert_eq!(host.take(), ["zap 10 true"]);
     assert!(card(&shell, cx).is_some(), "Zap brought no card back");
+}
+
+/// A name typed in the Boost editor and left there is kept as the mouse's back button takes the
+/// editor away, as a press outside would keep it.
+#[gpui::test]
+fn the_back_button_keeps_the_name_typed_in_the_editor(cx: &mut TestAppContext) {
+    let (shell, host, folder, cx) = window(cx);
+    cx.update(|_, cx| crate::boost_editor::open(Rc::new(Unseen), cx))
+        .expect("no window for the editor");
+    shell.update(cx, |shell, cx| shell.run(Command::NewBoost, "ui", cx));
+    press(&shell, 0.25, LAST, cx);
+    crate::boost_editor::rename_for_test("Quiet news", &mut cx.cx);
+    host.take();
+    let back = gpui::MouseButton::Navigate(gpui::NavigationDirection::Back);
+    cx.simulate_mouse_down(point(px(60.), px(300.)), back, Modifiers::none());
+    cx.run_until_parked();
+    let open = cx.update(|_, cx| crate::boost_editor::open_for(cx));
+    assert_eq!(open, None, "the back button left the editor open");
+    let file = folder.boost("example.com").expect("the name made no file");
+    assert!(file.contains("Quiet news"), "{file}");
 }
 
 /// Window › View Boosts… opens Library › Boosts. Settings' switch off takes it away and on gives
@@ -675,7 +700,10 @@ fn an_arrangement_changed_outside_ilo_is_off_until_turned_on(cx: &mut TestAppCon
     assert_eq!(host.take(), ["arrangement 1 example.com: 3 changes"]);
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.arrangement_note(10)),
-        (None, Some("Changed outside ilo, off"))
+        (
+            None,
+            Some(concat!("Changed outside ", env!("PRODUCT_NAME"), ", off"))
+        )
     );
     // Where the first ↺ would be is the list's words, with nothing to press.
     put_back(&shell, 0, 3, cx);
@@ -1309,4 +1337,39 @@ fn arranges_motion_is_inside_the_cores_ranges() {
     assert!((5. ..=100.).contains(&ROOM_OMEGA), "room {ROOM_OMEGA}");
     assert!((0.05..=1.).contains(&ROW_RESPONSE), "land {ROW_RESPONSE}");
     assert!((0.2..=0.99).contains(&ROW_DAMPING), "land {ROW_DAMPING}");
+}
+
+/// Delete goes at once, its toast offering the Undo, and ⌘Z writes the Boost's file, its script and
+/// its switch back as they were (#4409).
+#[gpui::test]
+fn delete_boost_never_asks_and_is_undone(cx: &mut TestAppContext) {
+    let (shell, host, folder, cx) = window(cx);
+    shell.update(cx, |shell, cx| {
+        shell.run(Command::NewBoost, "ui", cx);
+        shell.start_zap(cx);
+        shell.boost_zapped(10, Some("#ad"), cx);
+    });
+    std::fs::write(folder.0.join("Boosts").join("example.com.js"), "// mine\n").unwrap();
+    let css = folder.boost("example.com").expect("no Boost made");
+    shell.update(cx, |shell, cx| shell.set_tab_boost_on(10, false, cx));
+    host.take();
+    shell.update(cx, |shell, cx| shell.delete_boost(1, "example.com", cx));
+    assert!(host.confirming.take().is_none(), "Delete Boost asked first");
+    assert_eq!(folder.boost("example.com"), None);
+    assert_eq!(folder.script("example.com"), None);
+    assert_eq!(host.undo_toasts.borrow().as_slice(), ["Boost Deleted"]);
+    shell.update(cx, |shell, cx| shell.undo(cx));
+    assert_eq!(
+        folder.boost("example.com"),
+        Some(css),
+        "⌘Z didn't write the file back"
+    );
+    assert_eq!(folder.script("example.com").as_deref(), Some("// mine\n"));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.boost_state(10)),
+        (true, Some(false)),
+        "it came back on, where it was off"
+    );
+    shell.update(cx, |shell, cx| shell.redo(cx));
+    assert_eq!(folder.boost("example.com"), None);
 }

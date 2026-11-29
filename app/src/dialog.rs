@@ -18,29 +18,32 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
-    Global, Hsla, Image, KeyBinding, MouseButton, Pixels, Point, SharedString, Stateful,
-    Subscription, Task, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions,
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Global,
+    Hsla, Image, KeyBinding, MouseButton, Pixels, Point, SharedString, Stateful, Subscription,
+    Task, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowKind, WindowOptions,
     accesskit::{Role, Toggled},
     actions, canvas, div, img, point,
     prelude::*,
-    px, rgb, rgba, size, svg,
+    px, rgb, size, svg,
 };
 
 use crate::{
-    palette::{self, STATE_PRESSED},
+    dismissal::{By, Close, FocusReturn, Returned, Why},
+    menu::{Closed, EntriesMenu},
+    motion::{LARGE, large, large_opacity},
+    palette::{self, Float, STATE_PRESSED, ink_states},
     settling::Settling,
-    shell::cubic_bezier,
-    text_input::TextInput,
+    shell::MenuEntry,
+    text_input::{Colors, TextInput},
 };
 
 actions!(dialog, [Confirm, Cancel, NextField]);
 
 use crate::elevation::Level;
+use crate::tokens::button::SECONDARY;
 use crate::tokens::dialog::ACTION;
 use crate::tokens::dialog::ACTION_HOVERED;
-use crate::tokens::dialog::ACTION_LEDGE;
 use crate::tokens::dialog::ALSO_GAP;
 use crate::tokens::dialog::BUTTON_HEIGHT;
 use crate::tokens::dialog::BUTTON_INSET;
@@ -86,10 +89,6 @@ use crate::tokens::dialog::{
     FIELD_TEXT, FIELDS_TOP,
 };
 use crate::tokens::text;
-/// Arc's motion: over 0.275 s the window dims and the card comes down 32 pt into place,
-/// ease-in-out, opaque after the first 0.135 s. It leaves the way it came, fading all the way.
-pub(crate) const MOVE: f32 = 0.275;
-const FADE_IN: f32 = 0.135;
 /// Linux gives the browser window the keyboard back as the dialog starts leaving, and the Mac and
 /// Windows once it has hidden: a page's question is answered then.
 const PAGE_ANSWERED_AS_IT_LEAVES: bool = cfg!(target_os = "linux");
@@ -97,6 +96,9 @@ const PAGE_ANSWERED_AS_IT_LEAVES: bool = cfg!(target_os = "linux");
 /// for its hide all the same, so a click on the page as it leaves isn't lost to it (#3681). Linux's
 /// lets go of both as it holds the keys (overlays::dialog_leaving).
 const LETS_GO_AS_IT_LEAVES: bool = cfg!(target_os = "macos");
+/// Arc's motion, a large surface's (motion.rs): over `LARGE` the window dims and the card comes
+/// down this far into place, opaque after `LARGE_OPAQUE`. It leaves the way it came, fading all
+/// the way.
 const DROP: f32 = 32.;
 
 /// What a dialog asks.
@@ -118,6 +120,8 @@ pub struct Question {
     pub fields: Vec<Field>,
     /// A checkbox under them, by its label, such as "Always allow…".
     pub check: Option<SharedString>,
+    /// A pop-up under them, such as how far back Clear History goes.
+    pub choice: Option<Choice>,
     /// What ↩ answers.
     pub on_return: Return,
 }
@@ -141,6 +145,14 @@ pub struct Field {
     pub text: SharedString,
     /// It shows dots for what's typed, and won't copy it, as a password field.
     pub secure: bool,
+}
+
+/// A pop-up in a dialog: its label before it, and its choices.
+pub struct Choice {
+    pub label: SharedString,
+    pub options: Vec<SharedString>,
+    /// The one chosen, which the asker reads once the user has answered.
+    pub chosen: Rc<Cell<usize>>,
 }
 
 /// What the user answered: the action or not, what was in the fields, and the checkbox.
@@ -214,27 +226,23 @@ struct Pose {
 impl Pose {
     /// `seconds` after the dialog was asked for.
     fn arriving(seconds: f32) -> Self {
-        let t = (seconds / MOVE).min(1.);
+        let t = (seconds / LARGE).min(1.);
         Pose {
             dim: t,
-            opacity: (seconds / FADE_IN).min(1.),
-            raised: DROP * (1. - ease_in_out(t)),
+            opacity: large_opacity(seconds),
+            raised: DROP * (1. - large(seconds)),
         }
     }
 
     /// `seconds` after the user answered, from where the motion was then.
     fn leaving(self, seconds: f32) -> Self {
-        let t = (seconds / MOVE).min(1.);
+        let t = (seconds / LARGE).min(1.);
         Pose {
             dim: self.dim * (1. - t),
             opacity: self.opacity * (1. - t),
-            raised: self.raised + (DROP - self.raised) * ease_in_out(t),
+            raised: self.raised + (DROP - self.raised) * large(seconds),
         }
     }
-}
-
-pub(crate) fn ease_in_out(t: f32) -> f32 {
-    cubic_bezier(0.42, 0., 0.58, 1., t)
 }
 
 /// Who asked a question.
@@ -299,6 +307,9 @@ struct Asked {
     settling: Settling,
     /// Once the user has answered, or Chrome took it back: when, and where the motion was.
     answered_at: Option<(Instant, Pose)>,
+    /// The press on the dim that cancelled it, until it's let go: that press is spent, and its
+    /// release never lands on what's under a window's own dialog.
+    cancelling_press: bool,
     _leave: Option<Task<()>>,
     /// The button under the pointer, and the one the last frame drew so.
     hovered: Option<&'static str>,
@@ -312,6 +323,8 @@ struct Asked {
     buttons_drawn: Rc<RefCell<HashMap<&'static str, Point<Pixels>>>>,
     /// Where the card, the checkbox and its label were drawn last, in the dialog's window.
     check_drawn: Rc<Cell<CheckDrawn>>,
+    /// Where the pop-up was drawn last, in the dialog's window, which its menu opens over.
+    choice_drawn: Rc<Cell<Bounds<Pixels>>>,
 }
 
 /// The card's bounds, its checkbox's and the checkbox's label's, as drawn.
@@ -369,6 +382,9 @@ pub struct Dialog {
     host: Rc<dyn Host>,
     focus: FocusHandle,
     asked: Option<Asked>,
+    /// What had the keyboard in its window as the last question took it, and what of the
+    /// question's could have it since, for a window's own dialog to give back (`give_back`).
+    returns: Option<(FocusReturn, Vec<FocusHandle>)>,
     /// Chrome's question, waiting for the dialog that shows to go.
     next: Option<Request>,
     /// The account's, waiting the same way, after Chrome's.
@@ -473,6 +489,7 @@ pub fn ask_in(
     cx: &mut App,
 ) {
     let question = Question {
+        choice: None,
         on_return,
         ..destructive(message, detail, action)
     };
@@ -482,14 +499,41 @@ pub fn ask_in(
     });
 }
 
+/// A window's own `dialog` has gone: the keyboard goes back to what had it as the question asked,
+/// or to `fallback` once that's gone, while the dialog has it still. The dialog was modal, so
+/// whatever answered it, the user never left it, and every answer gives back as a choice does.
+/// Before the answer runs, as the window's view sees the dialog go, so an answer that hands the
+/// keyboard on, such as a row's Remove to the row that takes its place, hands it on from there.
+pub fn give_back(
+    dialog: &Entity<Dialog>,
+    fallback: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Returned {
+    let (returns, own) = (dialog.update(cx, |dialog, _| dialog.returns.take()))
+        .unwrap_or_else(|| (FocusReturn::default(), vec![dialog.read(cx).focus.clone()]));
+    let own: Vec<&FocusHandle> = own.iter().collect();
+    returns.give_back(
+        Close::new(Why::Chosen, By::Code),
+        &own,
+        fallback,
+        window,
+        cx,
+    )
+}
+
 /// Whether a window's own `dialog` is asking, or leaving after the answer.
 pub fn asks(dialog: &Entity<Dialog>, cx: &App) -> bool {
     dialog.read(cx).asked.is_some()
 }
 
 /// What a window draws over all of its content while its own `dialog` asks: the dialog, which
-/// takes every click, as the window waits for the answer.
+/// takes every click as the window waits for the answer, and none once it's answered and
+/// leaving, so a press then reaches what's under it; the press that cancelled it, though, never
+/// does, as it's held.
 pub fn cover(dialog: &Entity<Dialog>, cx: &App) -> Option<AnyElement> {
+    let inert = (dialog.read(cx).asked.as_ref())
+        .is_some_and(|asked| asked.answered_at.is_some() && !asked.cancelling_press);
     asks(dialog, cx).then(|| {
         div()
             .id("dialog-cover")
@@ -497,7 +541,7 @@ pub fn cover(dialog: &Entity<Dialog>, cx: &App) -> Option<AnyElement> {
             .top_0()
             .left_0()
             .size_full()
-            .occlude()
+            .when(!inert, |cover| cover.occlude())
             .child(dialog.clone())
             .into_any_element()
     })
@@ -572,6 +616,7 @@ pub fn ask_returning(
     cx: &mut App,
 ) {
     let question = Question {
+        choice: None,
         on_return,
         ..destructive(message, detail, action)
     };
@@ -581,6 +626,7 @@ pub fn ask_returning(
 /// Whether to do `action`, in red, or cancel.
 fn destructive(message: String, detail: String, action: &'static str) -> Question {
     Question {
+        choice: None,
         icon: None,
         message: message.into(),
         detail: detail.into(),
@@ -792,6 +838,7 @@ impl Dialog {
             host,
             focus: cx.focus_handle(),
             asked: None,
+            returns: None,
             next: None,
             next_account: None,
             next_page: None,
@@ -910,7 +957,6 @@ impl Dialog {
             log!("browser: dialog at rest");
         }
         let (also, also_chosen) = question.also.take().unzip();
-        let palette = palette::current(cx);
         let fields: Vec<_> = question
             .fields
             .iter()
@@ -919,12 +965,14 @@ impl Dialog {
                     TextInput::new(field.placeholder.clone(), cx)
                         .with_text(field.text.clone())
                         .secure(field.secure)
-                        .placeholder_color(palette.on_overlay(FIELD_PLACEHOLDER))
-                        .caret_color(palette.accent)
-                        .selection_color(palette.selection())
+                        .follows(field_colors)
                 })
             })
             .collect();
+        let own = (fields.iter().map(|field| field.focus_handle(cx)))
+            .chain([self.focus.clone()])
+            .collect();
+        self.returns = Some((FocusReturn::remember(false, window, cx), own));
         match fields.first() {
             _ if rests => {}
             Some(field) => window.focus(&field.focus_handle(cx), cx),
@@ -947,6 +995,7 @@ impl Dialog {
             settled: false,
             settling: Settling::default(),
             answered_at: None,
+            cancelling_press: false,
             _leave: None,
             hovered: None,
             drawn_hover: None,
@@ -955,6 +1004,7 @@ impl Dialog {
             drawn_tone: None,
             buttons_drawn: Rc::default(),
             check_drawn: Rc::default(),
+            choice_drawn: Rc::default(),
         });
         self.host.show(asker, over.map(|(over, _)| over), !rests);
         cx.notify();
@@ -1022,19 +1072,62 @@ impl Dialog {
         }
     }
 
-    /// The user pressed ↩: what the question says it answers.
+    /// The user clicked the pop-up: ilo's menu opens over it, its choice over the button's title,
+    /// as a pop-up button's does.
+    fn open_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(asked), Some(menu)) = (&self.asked, cx.try_global::<EntriesMenu>()) else {
+            return;
+        };
+        let Some(choice) = &asked.question.choice else {
+            return;
+        };
+        let menu = menu.0.clone();
+        let now = choice.chosen.get();
+        let entries = (choice.options.iter().enumerate())
+            .map(|(at, option)| MenuEntry {
+                checked: at == now,
+                over: at == now,
+                ..MenuEntry::named(option.clone(), true)
+            })
+            .collect();
+        let (chosen, dialog) = (choice.chosen.clone(), cx.weak_entity());
+        let picked = Box::new(move |closed: Closed, _: &mut Window, cx: &mut App| {
+            if let Some(at) = closed.chosen() {
+                chosen.set(at);
+            }
+            dialog.update(cx, |_, cx| cx.notify()).ok();
+        });
+        menu(
+            entries,
+            asked.choice_drawn.get().origin,
+            false,
+            window,
+            picked,
+            cx,
+        );
+    }
+
+    /// The user pressed ↩: what the question says it answers, unless it was an input method's,
+    /// composing in a field (dismissal's rule).
     fn confirm(&mut self, cx: &mut Context<Self>) {
         let Some(asked) = &self.asked else {
             return;
         };
-        // An input method takes ↩ to finish what it composes.
-        if asked.fields.iter().any(|field| field.read(cx).composing()) {
+        if !crate::dismissal::submits(&asked.fields, cx) {
             return;
         }
         match asked.question.on_return {
             Return::Action => self.answer(Answer::Action, cx),
             Return::Cancel => self.answer(Answer::Cancel, cx),
             Return::Nothing => {}
+        }
+    }
+
+    /// The user pressed Esc: Cancel, unless it was an input method's, composing in a field.
+    fn escape(&mut self, cx: &mut Context<Self>) {
+        let fields = (self.asked.as_ref()).map_or(&[][..], |asked| &asked.fields[..]);
+        if crate::dismissal::Close::escape_from(fields, cx).is_some() {
+            self.answer(Answer::Cancel, cx);
         }
     }
 
@@ -1126,7 +1219,7 @@ impl Dialog {
         };
         asked._leave = Some(cx.spawn(async move |dialog, cx| {
             cx.background_executor()
-                .timer(Duration::from_secs_f32(MOVE))
+                .timer(Duration::from_secs_f32(LARGE))
                 .await;
             let hidden = dialog.update(cx, |dialog, cx| {
                 dialog.asked = None;
@@ -1148,6 +1241,16 @@ impl Dialog {
             cx.update(show_next);
         }));
         cx.notify();
+    }
+}
+
+/// A field's colours as it draws, in the palette the card draws in then.
+fn field_colors(cx: &App) -> Colors {
+    let palette = palette::current(cx);
+    Colors {
+        placeholder: palette.on_overlay(FIELD_PLACEHOLDER),
+        caret: Some(palette.accent.into()),
+        selection: Some(palette.selection()),
     }
 }
 
@@ -1244,16 +1347,6 @@ fn chip() -> Div {
         .rounded(px(CHIP_RADIUS))
 }
 
-fn shadow(color: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow {
-    BoxShadow {
-        color,
-        offset: point(px(0.), px(y)),
-        blur_radius: px(blur),
-        spread_radius: px(spread),
-        inset: false,
-    }
-}
-
 impl Render for Dialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The window holds the card alone, so VoiceOver reads it as the alert it is, and the
@@ -1282,7 +1375,7 @@ impl Render for Dialog {
             }
         }
         let pose = asked.drawn(cx);
-        let moving = asked.answered_at.is_some() || asked.arrived_for() < MOVE;
+        let moving = asked.answered_at.is_some() || asked.arrived_for() < LARGE;
         if moving {
             window.request_animation_frame();
         } else if !asked.settled {
@@ -1334,16 +1427,13 @@ impl Render for Dialog {
                 question.cancel.clone(),
                 div().children(esc),
             )
-            // Its border is inside its edge, where Arc's label and chip are measured from.
-            .pl(px(LABEL_X - 1.))
-            .pr(px(CHIP_END - 1.))
+            .pl(px(LABEL_X))
+            .pr(px(CHIP_END))
             // Without its chip, its label is as far in from each side.
-            .when(rests, |button| button.gap_0().pr(px(LABEL_X - 1.)))
-            .border_1()
-            .border_color(palette.plate(CANCEL_BORDER))
-            .bg(palette.plate(CANCEL_FILL))
+            .when(rests, |button| button.gap_0().pr(px(LABEL_X)))
+            .bg(palette.plate(SECONDARY))
             .hover(move |style| style.bg(palette.plate(CANCEL_HOVERED)))
-            .active(move |style| style.bg(palette.state(CANCEL_FILL, STATE_PRESSED)))
+            .active(move |style| style.bg(palette.state(SECONDARY, STATE_PRESSED)))
             .text_color(palette.on_overlay(CANCEL_TEXT))
             .relative()
             .child(button_frame("cancel", asked))
@@ -1355,7 +1445,7 @@ impl Render for Dialog {
             .on_hover(cx.listener(|dialog, hovered, _, cx| dialog.hover("cancel", *hovered, cx)))
             .on_click(cx.listener(|dialog, _, _, cx| dialog.answer(Answer::Cancel, cx)))
         });
-        // A text-only button in Cancel's look, its label as far in from each side.
+        // A text-only secondary button, as Cancel is, its label as far in from each side.
         let also = asked.also.clone().map(|label| {
             div()
                 .id("dialog-also")
@@ -1365,11 +1455,9 @@ impl Render for Dialog {
                 .items_center()
                 .rounded(px(BUTTON_RADIUS))
                 .text_size(px(text::BODY))
-                .border_1()
-                .border_color(palette.plate(CANCEL_BORDER))
-                .bg(palette.plate(CANCEL_FILL))
+                .bg(palette.plate(SECONDARY))
                 .hover(move |style| style.bg(palette.plate(CANCEL_HOVERED)))
-                .active(move |style| style.bg(palette.state(CANCEL_FILL, STATE_PRESSED)))
+                .active(move |style| style.bg(palette.state(SECONDARY, STATE_PRESSED)))
                 .text_color(palette.on_overlay(CANCEL_TEXT))
                 .when(a11y, |button| {
                     button.role(Role::Button).aria_label(label.clone())
@@ -1380,29 +1468,24 @@ impl Render for Dialog {
                 .on_hover(cx.listener(|dialog, hovered, _, cx| dialog.hover("also", *hovered, cx)))
                 .on_click(cx.listener(|dialog, _, _, cx| dialog.answer(Answer::Also, cx)))
         });
-        let (fill, hovered, pressed, ledge, label): (Hsla, Hsla, Hsla, Hsla, Hsla) =
-            match question.tone {
-                Tone::Destructive => {
-                    let hovered = rgb(ACTION_HOVERED).into();
-                    (
-                        rgb(ACTION).into(),
-                        hovered,
-                        hovered,
-                        rgba(ACTION_LEDGE).into(),
-                        rgb(TEXT).into(),
-                    )
-                }
-                Tone::Accent => {
-                    let accent = Hsla::from(palette.accent);
-                    (
-                        accent,
-                        palette.accent_hovered(),
-                        palette.accent_pressed(),
-                        accent.opacity(0.2),
-                        palette.accent_label.into(),
-                    )
-                }
-            };
+        // The action is the main button, filled with the ink and labelled in the other look's ink
+        // (#4402), or the red one for what can't be undone. Neither has a shadow of its own.
+        let (fill, hovered, pressed, label): (Hsla, Hsla, Hsla, Hsla) = match question.tone {
+            Tone::Destructive => {
+                let hovered = rgb(ACTION_HOVERED).into();
+                (rgb(ACTION).into(), hovered, hovered, rgb(TEXT).into())
+            }
+            Tone::Accent => {
+                let label = palette.other_ink();
+                let (hovered, pressed) = ink_states(palette.ink, label);
+                (
+                    palette.ink.into(),
+                    hovered.into(),
+                    pressed.into(),
+                    label.into(),
+                )
+            }
+        };
         let return_chip = (question.on_return == Return::Action && !rests).then(|| {
             chip()
                 .w(px(RETURN_WIDTH))
@@ -1431,19 +1514,14 @@ impl Render for Dialog {
                     .bg(fill)
                     .hover(move |style| style.bg(hovered))
                     .active(move |style| style.bg(pressed))
-                    .shadow(vec![shadow(ledge, 2., 0., 0.)])
                     .text_color(label)
             })
-            // At rest, in Cancel's look: what fills is the answer ↩ gives, and ↩ isn't its.
+            // At rest, secondary as Cancel is: what fills is the answer ↩ gives, and ↩ isn't its.
             .when(rests, |button| {
                 button
-                    .pl(px(LABEL_X - 1.))
-                    .pr(px(LABEL_X - 1.))
-                    .border_1()
-                    .border_color(palette.plate(CANCEL_BORDER))
-                    .bg(palette.plate(CANCEL_FILL))
+                    .bg(palette.plate(SECONDARY))
                     .hover(move |style| style.bg(palette.plate(CANCEL_HOVERED)))
-                    .active(move |style| style.bg(palette.state(CANCEL_FILL, STATE_PRESSED)))
+                    .active(move |style| style.bg(palette.state(SECONDARY, STATE_PRESSED)))
                     .text_color(palette.on_overlay(CANCEL_TEXT))
             })
             .relative()
@@ -1588,20 +1666,71 @@ impl Render for Dialog {
                 )
                 .on_click(cx.listener(|dialog, _, _, cx| dialog.toggle_check(cx)))
         });
-        let buttons_top = match detail.is_some() || fields.is_some() || check.is_some() {
-            true => BUTTONS_TOP,
-            false => BUTTONS_UNDER_TITLE,
-        };
+        let choice = question.choice.as_ref().map(|choice| {
+            let shown = choice.options.get(choice.chosen.get()).cloned();
+            let drawn = asked.choice_drawn.clone();
+            div()
+                .mt(px(CHECK_TOP))
+                .flex()
+                .items_center()
+                .gap(px(CHECK_GAP))
+                .text_size(px(text::BODY))
+                .text_color(palette.on_overlay(DETAIL))
+                .child(choice.label.clone())
+                .child(
+                    div()
+                        .id("dialog-choice")
+                        .relative()
+                        .child(
+                            canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {})
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                        )
+                        .h(px(BUTTON_HEIGHT))
+                        .px(px(LABEL_X - 1.))
+                        .flex()
+                        .items_center()
+                        .gap(px(CHECK_GAP))
+                        .rounded(px(BUTTON_RADIUS))
+                        .border_1()
+                        .border_color(palette.plate(CANCEL_BORDER))
+                        .bg(palette.plate(CANCEL_FILL))
+                        .text_color(palette.on_overlay(CANCEL_TEXT))
+                        .when(a11y, |button| {
+                            let label =
+                                format!("{} {}", choice.label, shown.clone().unwrap_or_default());
+                            button.role(Role::Button).aria_label(label)
+                        })
+                        .children(shown)
+                        .child(
+                            svg()
+                                .path("icons/chevrons-up-down.svg")
+                                .size(px(CHECK_GLYPH))
+                                .text_color(palette.on_overlay(DETAIL)),
+                        )
+                        .on_click(
+                            cx.listener(|dialog, _, window, cx| dialog.open_choice(window, cx)),
+                        ),
+                )
+        });
+        let buttons_top =
+            match detail.is_some() || fields.is_some() || check.is_some() || choice.is_some() {
+                true => BUTTONS_TOP,
+                false => BUTTONS_UNDER_TITLE,
+            };
         // Over a pane narrower than the card, the card takes its width from the pane, never
         // clipped, live and at rest alike.
         let width = asked
             .over
             .map_or(WIDTH, |(over, _)| card_width(over.size.width));
-        // The card occludes the dim under it, so it hears its own presses.
+        // The card occludes the dim under it, so it hears its own presses, until it's answered:
+        // leaving, it's inert.
         let card = focus_on_press(div(), asked.focus_pane.clone().filter(|_| rests))
             .id("dialog")
             // Clicks on the card stay on it, and one around it cancels.
-            .occlude()
+            .when(asked.answered_at.is_none(), |card| card.occlude())
             .relative()
             .child(drawn_into(&asked.check_drawn, |drawn, at| drawn.card = at))
             .top(px(-pose.raised))
@@ -1615,7 +1744,7 @@ impl Render for Dialog {
             .rounded(px(RADIUS))
             .border_1()
             .border_color(Level::Modal.rim_in(&palette))
-            .bg(palette.dialog)
+            .bg(Float::Dialog.fill(palette.tone))
             .shadow(Level::Modal.shadow())
             .opacity(pose.opacity)
             .children(
@@ -1635,6 +1764,7 @@ impl Render for Dialog {
             )
             .children(detail)
             .children(fields)
+            .children(choice)
             .children(check)
             .child(
                 div()
@@ -1670,16 +1800,39 @@ impl Render for Dialog {
         let root = focus_on_press(root, asked.focus_pane.clone().filter(|_| rests));
         let dim = if rests { REST_DIM_OPACITY } else { DIM_OPACITY };
         root.on_action(cx.listener(|dialog, _: &Confirm, _, cx| dialog.confirm(cx)))
-            .on_action(cx.listener(|dialog, _: &Cancel, _, cx| dialog.answer(Answer::Cancel, cx)))
+            .on_action(cx.listener(|dialog, _: &Cancel, _, cx| dialog.escape(cx)))
             .on_action(
                 cx.listener(|dialog, _: &NextField, window, cx| dialog.next_field(window, cx)),
             )
             // A page waits for its answer, so a click on its card's dim does nothing.
             .when(!page, |root| {
+                let let_go = |dialog: &mut Self,
+                              _: &gpui::MouseUpEvent,
+                              _: &mut Window,
+                              cx: &mut Context<Self>| {
+                    if let Some(asked) =
+                        dialog.asked.as_mut().filter(|asked| asked.cancelling_press)
+                    {
+                        asked.cancelling_press = false;
+                        cx.notify();
+                    }
+                };
                 root.on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|dialog, _, _, cx| dialog.answer(Answer::Cancel, cx)),
+                    cx.listener(|dialog, _, _, cx| {
+                        let asking = |dialog: &Self| {
+                            (dialog.asked.as_ref()).is_some_and(|asked| asked.answered_at.is_none())
+                        };
+                        let was_asking = asking(dialog);
+                        dialog.answer(Answer::Cancel, cx);
+                        if let Some(asked) = dialog.asked.as_mut() {
+                            // Only the press that answered is spent.
+                            asked.cancelling_press = was_asking && asked.answered_at.is_some();
+                        }
+                    }),
                 )
+                .on_mouse_up(MouseButton::Left, cx.listener(let_go))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(let_go))
             })
             // Over a tab's card, the dim has the card's corners.
             .rounded(px(radius))

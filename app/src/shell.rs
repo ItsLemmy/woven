@@ -27,16 +27,14 @@ use crate::{
     icon_picker::Subject,
     palette::{Palette, Tone},
     passwords::Key,
-    space_icon::{GLYPHS, SpaceIcon},
+    space_icon::SpaceIcon,
     text_input::{self, TextInput},
     theme::{Appearance, Theme},
 };
 
 mod access;
 mod agent_bar;
-mod agent_card_keys;
 mod agent_pointer;
-mod agent_question;
 #[cfg(test)]
 mod app_menu_tests;
 mod arrange;
@@ -55,6 +53,7 @@ mod blank_tests;
 #[cfg(test)]
 mod board_title_tests;
 mod boost;
+mod broom;
 mod browser;
 mod by_site;
 #[cfg(test)]
@@ -63,21 +62,25 @@ mod card_strip;
 mod cast;
 mod chooser;
 mod chosen;
+mod chosen_drag;
+#[cfg(test)]
+mod chosen_folder_tests;
 mod clean_link;
 #[cfg(test)]
 mod close_tab;
 mod command_names;
 mod commands;
-mod conversation;
+pub(crate) mod conversation;
 #[cfg(test)]
 mod copy_tests;
-#[cfg(test)]
-mod corner_tests;
 mod display_face;
-#[cfg(test)]
-mod dock_dot;
 mod drag;
 mod drm_note;
+#[cfg(test)]
+mod edge_cursor_tests;
+mod edge_knot;
+#[cfg(test)]
+mod edge_knot_tests;
 mod empty;
 mod export;
 mod extensions;
@@ -97,8 +100,11 @@ mod history;
 mod hover_cards;
 mod into_folder;
 mod keys;
+mod knot;
 mod launch_room;
 mod library;
+#[cfg(test)]
+mod library_leave_tests;
 mod link;
 #[cfg(test)]
 mod link_previews;
@@ -108,6 +114,7 @@ mod little;
 #[cfg(test)]
 mod little_tests;
 mod live_folders;
+mod live_tiles;
 mod media_player;
 mod menu_bar;
 mod menu_keys;
@@ -115,35 +122,46 @@ mod menus;
 mod naming;
 mod new_space;
 mod new_window;
+mod noted;
 mod onboarding;
+#[cfg(test)]
+mod own_plane_tests;
 mod page_dialog;
 mod page_ends;
 mod page_menu;
 mod page_motion;
 mod pair;
+mod pane;
 mod panes;
 mod permission;
 mod portrait;
 #[cfg(test)]
+mod pure_page_tests;
+mod secure_connections;
+#[cfg(test)]
+mod secure_connections_tests;
+#[cfg(test)]
 mod side_tests;
+mod sort_folders;
 #[cfg(test)]
 mod space_order_tests;
+mod tab_picks;
 mod task_cards;
 #[cfg(test)]
-mod top_bar_tests;
 #[cfg(test)]
 mod undo_tests;
 #[cfg(test)]
 mod window_move_tests;
-pub use conversation::{bind_keys as bind_conversation_keys, send_agents};
+pub use conversation::{bind_keys as bind_conversation_keys, send_agents, send_past_stand_ins};
 mod picture;
 mod recent_downloads;
 mod recent_tabs;
 #[cfg(test)]
 mod recent_tabs_tests;
 #[cfg(test)]
-mod recorder;
+pub(crate) mod recorder;
 mod return_mark;
+mod ring;
 mod rows;
 mod safe_start;
 mod scripting;
@@ -154,18 +172,24 @@ mod side_panel;
 mod sidebar;
 mod sidebar_backups;
 mod sidebar_keys;
+mod sidebar_piece;
+mod sign_in_window;
+#[cfg(test)]
+mod sign_in_window_tests;
 mod space_form;
 mod space_order;
+mod space_transparency;
 mod split_fold;
 #[cfg(test)]
 mod split_fold_tests;
 mod split_targets;
 pub(crate) mod swap;
 mod swipe;
+#[cfg(test)]
+mod tab_background_tests;
 mod task_area;
 mod themes;
 mod tile_theme;
-mod top_bar;
 mod trace;
 mod translate;
 mod trouble;
@@ -175,8 +199,10 @@ mod update_banner;
 pub use assets::Assets;
 pub use bar_usage::{HistoryDeleted, PICKS_FILE, history_deleted, move_old_picks, picked_in_bar};
 pub use battery::PAUSED;
+pub use broom::Broom;
 pub use browser::{
-    Browser, Folders, MediaAction, Page, Split, Trouble, Volume, WindowButton, WindowButtonGeometry,
+    Browser, Folders, MediaAction, Page, Setting, Split, Trouble, Volume, WindowButton,
+    WindowButtonGeometry,
 };
 pub use cast::{Cast, CastDevice, CastState};
 pub use chooser::{Chooser, ChooserDevice, DeviceKind, Scan};
@@ -190,9 +216,10 @@ pub use commands::{
     pane_added, pressed_label, run_from_bar, shown_tab, task_page_shown, window_became_key,
     with_named_rows,
 };
-pub use display_face::display_text;
+pub use display_face::{display_text, display_text_weighted};
 pub use drag::{WindowDragEnd, dropped_urls};
 pub use drm_note::{Elsewhere, PlayReady};
+pub use empty::field_typed;
 pub use extensions::{
     Extension, ExtensionAction, ExtensionCommand, menu_item as extension_menu_item,
     pin_menu_item as extension_pin_menu_item,
@@ -212,7 +239,8 @@ pub use live_folders::{LiveAnswer, LiveItem, LiveList, LiveSource, PullState};
 pub use menu_bar::{MenuBar, ProfileChoice, SidebarBackup};
 use menus::MenuAction;
 pub use menus::profile_goes_with;
-pub use menus::{MenuEntry, new_profile_name, profile_kept};
+pub use menus::{MakerMark, MenuEntry, new_profile_name, profile_kept};
+pub use onboarding::{Flow as FirstRunFlow, first_run_due, first_run_waiting};
 pub use page_dialog::{DialogKind, PageDialog, PageReply, ShownPageDialog};
 pub use page_menu::{PageMenuItem, made_up as made_up_page_menu};
 pub use pair::{Pair, PairKind};
@@ -222,16 +250,15 @@ pub use permission::{Answer, Question};
 pub(crate) use picture::next_request;
 pub use picture::{PagePicture, picture_answered};
 pub use portrait::PortraitBackground;
+pub use recent_downloads::FilePreview;
 use recent_downloads::RecentDownloads;
-pub use recent_downloads::{FilePreview, HOVER_ALL};
 pub use rows::LoneSpaceHeader;
 use rows::{Breath, UNLOAD};
 use scaled::scaled;
 pub use side_panel::SidePanel;
-pub use sidebar::{SidebarEdge, SidebarRight, TopBar, edge_reveals, sidebar_right, top_bar};
-use swap::{ARROW_DOWN, Swapped, Swaps};
+pub use sidebar::{SidebarEdge, SidebarRight, edge_reveals, sidebar_right};
+use swap::{Swapped, Swaps};
 pub use themes::{AppAppearance, app_appearance};
-use tile_theme::TileTheme;
 pub use trace::{RECORDING, STOP, recorded as trace_recorded};
 pub use translate::{AlwaysTranslated, Translation};
 pub use trouble::{NOT_RESPONDING, RELOAD, WAIT};
@@ -241,33 +268,6 @@ pub use crate::tokens::shell::CARD_INSET;
 pub use crate::tokens::shell::CARD_RADIUS;
 pub use crate::tokens::shell::SIDEBAR_WIDTH;
 use crate::tokens::shell::SPLIT_GAP;
-
-/// The radius of the card's corners and the page's in a window whose own corner is `window`, or 0
-/// where it's square: concentric with it, so the frame between them is as thick round the curve as
-/// along the sides, and never under 0 where the frame is wider than the window's curve (Windows
-/// 11's). A square corner has no curve to follow, and the card keeps ilo's own, so a Mac window
-/// going full screen keeps its card as it was.
-pub fn card_radius(window: f32) -> f32 {
-    match window > 0. {
-        true => (window - CARD_INSET).max(0.),
-        false => CARD_RADIUS,
-    }
-}
-
-/// The radius of the corners the OS gives a browser window that isn't maximized or full screen, or
-/// 0 where they're square.
-pub fn window_radius() -> f32 {
-    use crate::tokens::shell as tokens;
-    #[cfg(target_os = "macos")]
-    return tokens::WINDOW_RADIUS_MAC;
-    #[cfg(target_os = "windows")]
-    return match crate::build_info::windows_11() {
-        true => tokens::WINDOW_RADIUS_WINDOWS,
-        false => 0.,
-    };
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    return tokens::WINDOW_RADIUS_LINUX;
-}
 
 /// The most pages a split view shows, as the core's Space has it.
 const MAX_PANES: usize = 3;
@@ -322,9 +322,9 @@ const REVEAL_OVERSHOOT: f32 = 8.;
 /// blur reaches, and on X11 and Windows nothing asks for one (#3676).
 const BLURRED: bool = cfg!(target_os = "macos");
 
-/// The width of the band inside the browser window's edges that resizes it on Linux, as the core's
-/// (`bc_window_start_resize`).
-const RESIZE_EDGE: f32 = 3.;
+/// The strip inside the browser window's sides that the UI keeps over the page: the hidden
+/// sidebar's edge, and on Linux the band that resizes the window (`bc_window_start_resize`).
+use crate::tokens::shell::EDGE_STRIP;
 
 // Rows make room and close it, a closed tab's row fades and new rows fade in on one spring, Arc's
 // (docs/ux-spec.md › Motion: Row motion). A row's hover fill comes and goes in one frame, and only
@@ -337,8 +337,10 @@ const SELECTED_UNHOVER: f32 = 0.17;
 const PRESS_SCALE: f32 = 0.99;
 const PRESS_TIME: f32 = 0.07;
 // A pressed header button, back, forward or reload, shrinks the same way, also 1 pt in at each end,
-// so a press reads the same on a 32 pt button as on a row (ours: Arc's isn't recorded).
-const NAV_PRESS_SCALE: f32 = (NAV_SIZE - 2.) / NAV_SIZE;
+// so a press reads the same on its plate as on a row (ours: Arc's isn't recorded).
+const NAV_PRESS_SCALE: f32 = (CONTROLS_PLATE - 2.) / CONTROLS_PLATE;
+// The first row's buttons share the window buttons' line.
+const CONTROLS_TOP: f32 = WINDOW_BUTTON_Y - CONTROLS_PLATE / 2.;
 // A pressed row comes away once the pointer has moved this far (ours), and the tiles make room for
 // a dragged tab critically damped, as Arc's do (docs/ux-spec.md › Motion: Favorites room).
 const DRAG_START: f32 = 4.;
@@ -394,15 +396,16 @@ const WHEEL_LINE: f32 = 10.;
 const WHEEL_BURST: Duration = Duration::from_millis(49);
 const WHEEL_REST: Duration = Duration::from_millis(250);
 
-use crate::tokens::shell::FULL_SCREEN_SIDEBAR_BUTTON_X;
-use crate::tokens::shell::NAV_AFTER_SIDEBAR;
+use crate::tokens::shell::CONTROLS_GAP;
+use crate::tokens::shell::CONTROLS_GLYPH;
+use crate::tokens::shell::CONTROLS_INSET;
+use crate::tokens::shell::CONTROLS_PLATE;
+use crate::tokens::shell::CONTROLS_SIDEBAR_GLYPH;
 use crate::tokens::shell::NAV_GLYPH;
 use crate::tokens::shell::NAV_PITCH;
 use crate::tokens::shell::NAV_RADIUS;
 use crate::tokens::shell::NAV_SIZE;
-use crate::tokens::shell::NAV_TOP;
-use crate::tokens::shell::NAV_TRAIL;
-use crate::tokens::shell::SIDEBAR_BUTTON_X;
+use crate::tokens::shell::{PAGE_OUTLINE, PAGE_OUTLINE_LIGHT, PAGE_OUTLINE_WIDTH};
 
 use crate::tokens::shell::URL_BUTTON_GLYPH;
 use crate::tokens::shell::URL_BUTTON_INSET;
@@ -410,9 +413,10 @@ use crate::tokens::shell::URL_BUTTON_SIZE;
 use crate::tokens::shell::URL_FIELD_HEIGHT;
 use crate::tokens::shell::URL_FIELD_TEXT_X;
 use crate::tokens::shell::URL_FIELD_TOP;
-// Arc puts favorites between the URL field and the Space's name. This is their gap while there are
-// none, which Arc has no layout for.
-const LIST_TOP: f32 = URL_FIELD_TOP + URL_FIELD_HEIGHT + 8.;
+use crate::tokens::shell::{BLOCK_GAP, BLOCK_TOP};
+// Where what's kept starts under the URL field: the favorites' tiles, or the Space's line while
+// there are none.
+const LIST_TOP: f32 = URL_FIELD_TOP + URL_FIELD_HEIGHT + BLOCK_TOP;
 use crate::tokens::shell::NAME_HEIGHT;
 use crate::tokens::shell::TALL_FAVORITES;
 use crate::tokens::shell::TILE_COLUMNS;
@@ -457,7 +461,6 @@ use crate::tokens::shell::SPACE_GLYPH;
 // What's in a folder sits this far in from it (Arc).
 use crate::tokens::shell::FOLDER_INDENT;
 const NEW_FOLDER: &str = "New Folder";
-use crate::tokens::shell::DROP;
 use crate::tokens::shell::DROP_LINE;
 use crate::tokens::shell::DROP_LINE_END;
 use crate::tokens::shell::DROP_RING;
@@ -465,17 +468,16 @@ use crate::tokens::shell::DROP_RING_X;
 use crate::tokens::shell::FAVICON_SIZE;
 use crate::tokens::shell::FAVICON_X;
 pub use crate::tokens::shell::PLATE_RADIUS;
-// Arc's titles end as far from the sidebar's edge as its favicons start.
-const TITLE_END_INSET: f32 = FAVICON_X - PLATE_INSET;
+// A title ends as far inside its plate's end as a favicon's ink starts inside its start.
+const TITLE_END_INSET: f32 = FAVICON_X - PLATE_INSET + (FAVICON_SIZE - FAVICON_DRAWN) / 2.;
 use crate::tokens::shell::BREATH_LOW;
 use crate::tokens::shell::EMOJI_SIZE;
 use crate::tokens::shell::FAVICON_DRAWN;
 use crate::tokens::shell::LOADING_SIZE;
-use crate::tokens::shell::STATUS_AGENT;
 use crate::tokens::shell::STATUS_DOT;
 use crate::tokens::shell::STATUS_LOADING;
-// A loading dot's breath, out and back, eased in and out (ours, #321).
-const BREATH: Duration = Duration::from_millis(1600);
+// A loading dot's breath, out and back, eased in and out, once a loop (motion.rs).
+const BREATH: Duration = crate::motion::LOOP_PERIOD;
 use crate::tokens::shell::TITLE_GAP;
 /// Where a row's title starts, in from its plate's left.
 const FOLDER_TITLE_X: f32 = FAVICON_X - PLATE_INSET + FAVICON_SIZE + TITLE_GAP;
@@ -492,18 +494,14 @@ use crate::tokens::shell::SEGMENT_TITLE_GAP;
 use crate::tokens::shell::SPEAKER_DRAWN;
 use crate::tokens::shell::SPEAKER_GAP;
 use crate::tokens::shell::SPEAKER_SIZE;
-// The Clear divider, under the pinned tabs. Its line's centre is 25 pt above the centre of the first
-// row under it. While Clear shows, the line ends 9 pt before it.
+// The Clear divider of a Space's card in the Library, its line in its middle. While Clear shows,
+// the line ends 9 pt before it. The sidebar's is the New Tab line's own, TODAY_GAP under what's
+// kept.
 use crate::tokens::shell::DIVIDER_HEIGHT;
-const DIVIDER_LINE_Y: f32 = DIVIDER_HEIGHT - (25. - ROW_HEIGHT / 2.);
-use crate::tokens::shell::DIVIDER_GAP;
-// The arrow before Clear while it would close the last Today tabs, 8 pt tall and 3 pt before the
-// word (Arc). Lucide's arrow-down spans 14 of its 24 each way.
-const CLEAR_ARROW: f32 = 8. * 24. / 14.;
-const CLEAR_ARROW_INSET: f32 = CLEAR_ARROW * 5. / 24.;
-use crate::tokens::shell::CLEAR_GAP;
-const CLEAR_ARROW_ROOM: f32 = CLEAR_ARROW - 2. * CLEAR_ARROW_INSET + CLEAR_GAP;
+const DIVIDER_LINE_Y: f32 = DIVIDER_HEIGHT / 2.;
 use crate::tokens::shell::CLEAR_HEIGHT;
+use crate::tokens::shell::DIVIDER_GAP;
+use crate::tokens::shell::TODAY_GAP;
 // Clear takes clicks 5 pt past the word each way, as the header's buttons past their glyphs.
 const CLEAR_HIT_OUT: f32 = 5.;
 // How long the toast after a copy shows (ours: Arc's isn't measured), and after a Space is deleted
@@ -512,20 +510,6 @@ const COPIED_TIME: Duration = Duration::from_secs(2);
 const DELETED_TIME: Duration = Duration::from_secs(5);
 use crate::tokens::shell::FOOTER_HEIGHT;
 use crate::tokens::shell::PLUS_INSET;
-use crate::tokens::shell::SPACE_CLEAR;
-use crate::tokens::shell::SPACE_DRAGGED;
-use crate::tokens::shell::SPACE_DROP_LINE;
-use crate::tokens::shell::SPACE_HEIGHT;
-use crate::tokens::shell::SPACE_LEAST;
-use crate::tokens::shell::SPACE_PITCH;
-use crate::tokens::shell::SPACE_SHOWN_LEAST;
-use crate::tokens::shell::SPACE_SWATCH;
-use crate::tokens::shell::SPACE_SWATCH_HOVERED;
-use crate::tokens::shell::SPACE_SWATCH_SHOWN;
-use crate::tokens::shell::SWITCHER_INSET;
-// A Space's icon in the switcher takes its dot's place in the same item. Its glyph is 16 pt, a
-// favicon's size (ours, *interim*).
-const SPACE_ICON_SWITCHER: f32 = EMOJI_SIZE;
 // The Create a Space form, in Arc's places and type, without its illustration and subtitle, which
 // are Arc's art and copy. The field moves up into the subtitle's place, Arc's 35 pt under the text
 // above it. Distances to the buttons are from the window's bottom.
@@ -556,14 +540,12 @@ use crate::tokens::shell::CANCEL_BOTTOM;
 use crate::tokens::shell::CANCEL_HEIGHT;
 use crate::tokens::shell::CREATE_BOTTOM;
 
+use crate::palette::FIELD_PLATE as URL_FIELD;
 use crate::tokens::shell::CHOSEN;
-use crate::tokens::shell::CLEAR;
 use crate::tokens::shell::CLEAR_HOVERED;
 use crate::tokens::shell::CLOSE_HOVERED;
 use crate::tokens::shell::DIVIDER;
 use crate::tokens::shell::HOVERED;
-use crate::tokens::shell::NEW_TAB;
-use crate::tokens::shell::NEW_TAB_PLUS;
 use crate::tokens::shell::PRESSED;
 use crate::tokens::shell::PRIVATE_SHADE;
 use crate::tokens::shell::SCROLL_EDGE;
@@ -572,32 +554,23 @@ use crate::tokens::shell::SLEEPING_FAVICON;
 use crate::tokens::shell::TILE;
 use crate::tokens::shell::TITLE;
 use crate::tokens::shell::UNSELECTED_TITLE;
-use crate::tokens::shell::URL_FIELD;
 /// A tile, and the URL field, under the pointer: the ladder's hover over its resting plate.
 pub(crate) const TILE_HOVERED: f32 =
     crate::palette::state_alpha(TILE, crate::palette::STATE_HOVERED);
 use crate::tokens::shell::CREATE_UNNAMED;
 use crate::tokens::shell::DEVELOPER_OUTLINE;
 use crate::tokens::shell::DEVELOPER_OUTLINE_WIDTH;
-use crate::tokens::shell::DEVELOPER_SELECTED;
 use crate::tokens::shell::DEVELOPER_TILE;
 use crate::tokens::shell::FORM_GLYPH_COLOR;
 use crate::tokens::shell::FORM_PILL;
 use crate::tokens::shell::FORM_PLACEHOLDER;
 use crate::tokens::shell::FORM_PLATE;
 use crate::tokens::shell::FORM_TEXT;
+use crate::tokens::shell::ICON_INK;
 use crate::tokens::shell::NAV;
-use crate::tokens::shell::NAV_DISABLED;
 use crate::tokens::shell::NAV_HOVERED;
 use crate::tokens::shell::NAV_INACTIVE;
-use crate::tokens::shell::SPACE_HOVERED;
 use crate::tokens::shell::SPACE_NAME;
-use crate::tokens::shell::SPACE_NAME_SHUT;
-use crate::tokens::shell::SPACE_OTHER;
-use crate::tokens::shell::SPACE_SHOWN;
-use crate::tokens::shell::TILE_RING;
-use crate::tokens::shell::TILE_UNTHEMED;
-use crate::tokens::shell::TILE_UNTHEMED_LIGHT;
 // Create sends the form away from the bottom up, as Arc does (docs/ux-spec.md › Creating): the
 // buttons fade, then the rows, the field and the title fade as they sink, each over 150 ms.
 const FORM_LEAVE: f32 = 0.15;
@@ -605,7 +578,6 @@ const FORM_LEAVE_ROWS: f32 = 0.04;
 const FORM_LEAVE_FIELD: f32 = 0.08;
 const FORM_LEAVE_TITLE: f32 = 0.13;
 const FORM_SINK: f32 = 20.;
-use crate::tokens::shell::REVEAL_BORDER;
 use crate::tokens::shell::REVEAL_RADIUS;
 // The panel draws the window's buttons itself, since AppKit's stay in the browser window, under
 // it: their centres from the panel's corner, as the docked sidebar's are from the window's, their
@@ -633,6 +605,7 @@ use crate::tokens::shell::WINDOW_BUTTON_Y;
 use crate::tokens::shell::WINDOW_BUTTON_ZOOM;
 use crate::tokens::shell::WINDOWS_BUTTON_GLYPH;
 use crate::tokens::shell::WINDOWS_BUTTON_PLATE;
+use crate::tokens::shell::WINDOWS_CLOSE_GLYPH;
 use crate::tokens::shell::WINDOWS_CLOSE_HOVERED;
 use crate::tokens::text;
 
@@ -657,11 +630,14 @@ struct Tab {
     page: Page,
     /// None for a page without one.
     favicon: Option<Arc<Image>>,
-    /// What the favicon (by its id) themes the tile with when the tab is a favorite shown, made
-    /// the first time that's drawn.
-    theme: RefCell<Option<(u64, Option<Rc<TileTheme>>)>>,
+    /// The favicon's main colour, 0…1, found as it arrives, never as the tab is shown or drawn:
+    /// what lights its open line's pane and tints its tile while it's a favorite shown (#4398).
+    colour: Option<[f32; 3]>,
     /// Its page is on another host than the URL it's pinned or a favorite at, which its row names.
     left_pinned_host: bool,
+    /// Its page's own background colour, 0xRRGGBB in sRGB, which the open tab's line takes. None
+    /// while the page has no single opaque one.
+    background: Option<u32>,
 }
 
 impl Tab {
@@ -671,11 +647,19 @@ impl Tab {
     }
 
     fn keep_favicon(&mut self, favicon: Option<Arc<Image>>) -> bool {
-        replace(&mut self.favicon, favicon)
+        let changed = replace(&mut self.favicon, favicon);
+        if changed {
+            self.colour = self.favicon.as_deref().and_then(tile_theme::main_colour);
+        }
+        changed
     }
 
     fn keep_page(&mut self, page: Page) -> bool {
         replace(&mut self.page, page)
+    }
+
+    fn keep_background(&mut self, color: Option<u32>) -> bool {
+        replace(&mut self.background, color)
     }
 }
 
@@ -723,6 +707,9 @@ struct Space {
     color: Option<u32>,
     /// What Arc's theme picker made for it, whose main colour is `color`, if it has one.
     theme: Option<Theme>,
+    /// How much of what's behind the window comes through while it's shown, kept beside its theme
+    /// (space_transparency), or None where it keeps none.
+    transparency: Option<f32>,
     /// The emoji it shows in place of its dot and before its name, or empty.
     icon: SharedString,
     /// The profile its tabs open in, and its favorites' tabs unless they're each Space's own.
@@ -742,17 +729,51 @@ struct Space {
     /// How each of its Live Folders' rows are drawn under its other tabs, which the rows after
     /// them make room for, and the tabs drawn in their items' places (#2979).
     live_rooms: HashMap<u64, live_folders::LiveLayout>,
+    /// The task cards its Today lists, each where it stands (`task_cards::place_cards`).
+    placed: Vec<task_cards::Placed>,
 }
 
 impl Space {
     /// The tabs and folders of its pinned rows and its Today rows: each split's first stands for
     /// the split, and what's in a closed folder has none, but the tab shown's (Arc).
     fn rows(&self) -> (Vec<u64>, Vec<u64>) {
-        let today = self.today.iter().copied().filter(|&tab| !self.later(tab));
         (
             self.pinned_rows(self.folders.pinned_shut).collect(),
-            today.collect(),
+            self.today_rows(),
         )
+    }
+
+    /// Its Today rows: each today's folder's line above its tabs, what's in a closed one hidden but
+    /// the tab shown's and those peeked, as in a pinned folder (#4252).
+    fn today_rows(&self) -> Vec<u64> {
+        let shown = self.panes(self.shown)[0];
+        let mut rows = Vec::new();
+        for &tab in self.today.iter().filter(|&&tab| !self.later(tab)) {
+            let folder = self.folder_of(tab);
+            if folder != 0 && !rows.contains(&folder) {
+                rows.push(folder);
+            }
+            if folder == 0 || self.is_open(folder) || tab == shown || self.peeked.contains(&tab) {
+                rows.push(tab);
+            }
+        }
+        rows
+    }
+
+    /// Whether `row` is one of its today's folders.
+    fn today_folder(&self, row: u64) -> bool {
+        self.is_folder(row) && !self.pinned.contains(&row)
+    }
+
+    /// How many Today rows `tabs`, a run of its Today tabs from the top, make, as the browser
+    /// counts them for a today's folder's place: each split and each today's folder's tabs one.
+    fn today_rows_in(&self, tabs: &[u64]) -> usize {
+        let starts = |at: usize| {
+            let folder = self.folder_of(tabs[at]);
+            !self.later(tabs[at])
+                && (folder == 0 || at == 0 || self.folder_of(tabs[at - 1]) != folder)
+        };
+        (0..tabs.len()).filter(|&at| starts(at)).count()
     }
 
     /// Its pinned rows, with them collapsed or not: what's in a closed folder has none, but the
@@ -911,7 +932,7 @@ impl Space {
     }
 
     /// Whether `shown` and its split are all of its Today tabs, so Clear has nothing else to close
-    /// and closes them too, which an arrow before it says (Arc).
+    /// and closes them too (Arc).
     fn clears_last(&self, shown: u64) -> bool {
         let shown = self.panes(shown);
         !self.today.is_empty() && self.today.iter().all(|tab| shown.contains(tab))
@@ -962,7 +983,8 @@ impl Space {
     /// Where its rows are in the list, from its top, under a head `head` tall.
     fn slots(&self, head: f32) -> HashMap<Slot, f32> {
         let (pinned, today) = self.rows();
-        slots(head, &pinned, &self.live_blocks(&pinned), &today)
+        let cards = task_cards::blocks(&self.placed, &today);
+        slots(head, &pinned, &self.live_blocks(&pinned), &today, &cards)
     }
 
     /// Where each open Live Folder's runs of rows go among `pinned`, its pinned rows listed: the
@@ -1071,6 +1093,8 @@ enum Slot {
     NewTab,
     /// A run of an open Live Folder's rows, by its folder and its place among the runs (#2979).
     Live(u64, usize),
+    /// A task's card in Today, by its number, or ⌘T's slot (`task_cards::Placed`).
+    Task(u64),
 }
 
 /// The list on its way to a row, from `from` down its top at `start` to `to`, last set at `set`.
@@ -1201,6 +1225,9 @@ struct Drag {
     /// left if the pointer is on the row's left half.
     resting: Option<(u64, Task<()>)>,
     onto: Option<(u64, bool)>,
+    /// The thread whose card it's over, by the card's number, which takes it back: only a tab
+    /// the user kept from that thread (Keep as My Tab), whose way back this is.
+    onto_card: Option<u64>,
     /// Let go, until the browser reports the lists it made.
     dropped: bool,
     /// Over the page, where it can join the page shown in a split view.
@@ -1216,6 +1243,10 @@ struct Drag {
     /// The Space it last paged to, which the core says it shows only once that Space's page is
     /// handed over, by when the pointer can be off the edge (#1840).
     paged: Option<u64>,
+    /// Since when it's been held over the Space button, whose menu springs open after the edge's
+    /// wait, and whether the menu up is that one, which the drag leads (#4400).
+    on_space_button: Option<Instant>,
+    space_menu: bool,
     /// Pressed with ⌥, whose click splits once it's let go without having moved, so that a drag
     /// with ⌥ held can drop a copy instead (#690).
     alt_click: bool,
@@ -1355,6 +1386,23 @@ enum Switch {
     Tab(u64),
 }
 
+/// What the composer's or ⌘T's ↩ started, as the shell knows it: a start asked from Space `home`,
+/// until the Agents say which task it made, or that it made none. `over` is the tab it was asked
+/// over, 0 for the empty page, which its conversation takes the place of while it still shows.
+#[derive(Clone, Debug, PartialEq)]
+enum ShowStarted {
+    Asked { home: u64, over: u64 },
+    Task { agent: SharedString, over: u64 },
+}
+
+impl ShowStarted {
+    fn over(&self) -> u64 {
+        match self {
+            ShowStarted::Asked { over, .. } | ShowStarted::Task { over, .. } => *over,
+        }
+    }
+}
+
 pub struct Shell {
     browser: Rc<dyn Browser>,
     /// Holds GPUI's focus while nothing in the shell takes it, so the shortcuts have their context.
@@ -1478,6 +1526,9 @@ pub struct Shell {
     beside_frames: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>,
     /// The plates the sidebar's buttons with a tooltip were last drawn in, by their command.
     button_frames: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
+    /// The sidebar button whose press ended its tooltip, by its command, which asks for none until
+    /// the pointer has left it: GPUI calls a held button left, and at the release hovered again.
+    tip_pressed: Cell<Option<&'static str>>,
     /// The icon slots the Library's Space cards were last drawn with, by Space, for their
     /// tooltips and the icon picker to hang from.
     slot_frames: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>,
@@ -1490,6 +1541,8 @@ pub struct Shell {
     card_press_closes: bool,
     /// Whether each Space card's field was last drawn with its plate, for its log lines.
     fields_drawn: Rc<RefCell<HashMap<u64, bool>>>,
+    /// Where each part of each Space card was last drawn at rest, for its log line.
+    card_places: library::Places,
     /// Where the Library's empty line was last laid out, for its log line.
     empty_drawn: Rc<RefCell<String>>,
     /// Where each of the Library's section buttons was last drawn, for its log line.
@@ -1515,6 +1568,8 @@ pub struct Shell {
     /// ilo's menu (#3148), and whether the menu up is the one it opened, which keeps it pressed.
     menu_control: bool,
     app_menu: bool,
+    /// Whether the menu up is the Space button's, which keeps its plate while it's up.
+    space_switcher_up: bool,
     /// The Space and whether its pinned rows were collapsed when last drawn, and when they last
     /// changed there, for the chevron's turn.
     pinned_seen: Option<(u64, bool)>,
@@ -1523,8 +1578,9 @@ pub struct Shell {
     split_folds: HashMap<u64, split_fold::Fold>,
     /// The row whose ring the keys move while the sidebar has the keyboard (sidebar_keys.rs), the
     /// focus it takes them with, whether it takes them at the next draw, and where the ring was
-    /// last drawn.
+    /// last drawn, and the rows it last went over, for the one that takes a gone row's place.
     keyed: Option<u64>,
+    keyed_rows: Vec<u64>,
     sidebar_keys: FocusHandle,
     focus_keys: bool,
     keyed_drawn: Rc<Cell<Option<(u64, Bounds<Pixels>)>>>,
@@ -1569,14 +1625,24 @@ pub struct Shell {
     empty_settled: bool,
     /// The first run's welcome takes the empty card until a page shows (set_welcome).
     welcome: bool,
-    /// A new profile's first launch, or Help › Welcome to ilo, over the window while it shows.
+    /// The command bar an empty Space's card rests on, made as the card comes to show no page and
+    /// dropped as a page shows (#4140).
+    resting: Option<empty::composer::Resting>,
+    /// A new profile's first launch, or Help › Welcome, in its own window while it shows.
     onboarding: Option<onboarding::Onboarding>,
+    /// First run's window, once it has opened: the host closes it as the flow ends.
+    first_run: Option<gpui::WindowHandle<onboarding::FirstRun>>,
     /// The first launch's import, made at its first step and kept for the window's life, so an
     /// import under way goes on while the steps after it show and once the flow has ended.
     importing: Option<onboarding::Importing>,
-    /// The onboarding has just ended, so the empty card says what the command bar over it is,
-    /// until a page shows.
+    /// First run has just ended, so the landing field has its one-time hint under it, until the
+    /// first key or a page shows (first-run v9 §10). A flag alone: nothing of what's typed.
     in_hint: bool,
+    /// While the hint shows, what takes it away at the first key.
+    hint_keys: Option<gpui::Subscription>,
+    /// When the window took the place of first run's grown card, while its content comes in
+    /// (`content_shown`).
+    content_since: Option<Instant>,
     /// The press under way was on a target that opens the command bar while it was open, so the
     /// click that follows only closes it.
     press_closed_bar: bool,
@@ -1598,8 +1664,12 @@ pub struct Shell {
     /// to their places after the Spaces' order changed, and where the one let go was along its
     /// row, which glides from there.
     space_drag: Option<space_order::SpaceDrag>,
-    space_slides: space_order::SpaceSlides,
-    space_landing: Option<(space_order::Along, u64, f32)>,
+    space_sent: crate::sortable::Sent<u64>,
+    /// The card drawn over the others: the one dragged, and while it settles.
+    space_lifted: Option<u64>,
+    /// Where a Space card's handle was last pressed, across the window: a drag that starts with its
+    /// first move holds the card where it was pressed, not where that move is.
+    space_press: Option<f32>,
     /// Escape put a dragged tab back, and the frame that shows it all put back isn't drawn yet.
     putting_back: bool,
     swipe: Option<Swipe>,
@@ -1623,6 +1693,9 @@ pub struct Shell {
     /// Whether an assistive app reads the window being drawn, so its elements say what they are
     /// (access.rs). Each render sets it from its window.
     a11y: bool,
+    /// What a screen reader is told of a task whose conversation isn't shown as it comes to need
+    /// the user or to be done, and which telling it is (`task_cards.rs`, #4244).
+    task_told: Option<(usize, SharedString)>,
     /// The row and favicon hovered when the rows were last drawn, and that row's button: "0" for
     /// none, "1" for ✕, "−" for − and "remove" for remove, for the line check.sh waits for.
     drawn_hover: (Option<Row>, Option<u64>, &'static str),
@@ -1670,8 +1743,6 @@ pub struct Shell {
     sidebar_hidden: bool,
     /// Whether the window's own buttons show (`window_buttons_shown`).
     window_buttons: bool,
-    /// Whether the host has them at the bar's end (`buttons_at_bar_end`).
-    buttons_at_bar_end: bool,
     /// The window's own buttons as the system draws them, once it has said, which the copies
     /// drawn in their place match.
     window_button_geometry: Option<WindowButtonGeometry>,
@@ -1733,19 +1804,22 @@ pub struct Shell {
     card_wait: Option<Task<()>>,
     /// What the button showed when last drawn, for the lines check.sh waits for.
     drawn_copied: &'static str,
-    /// The Space shown at the last draw, and whether its Clear had the arrow, while it had a
-    /// Clear divider.
-    drawn_arrow: Option<(u64, bool)>,
     /// Whether the pointer is over the divider's Clear, which then draws brighter.
     clear_hovered: bool,
+    /// The same for the broom before it.
+    broom_hovered: bool,
     /// The glyphs changing into others.
     swaps: Swaps,
+    /// Where each row's speaker was last logged, for check.sh to click it there.
+    speakers_drawn: crate::settings_rows::Drawn,
     /// The window's content size at the last draw, and the frame and corner radius the page was
     /// last laid out at.
     viewport: Size<Pixels>,
     /// The window's device pixels in a point, kept from render as `viewport` is.
     scale: f32,
     page_laid: Option<(Bounds<Pixels>, f32)>,
+    /// The size the core was last told a thread's page watched here has (`lay_out_page`).
+    agent_page_sized: Option<Size<Pixels>>,
     /// Whether the core was told the page's frame is moving (`page_motion`).
     page_moving_told: bool,
     /// While the command bar is open for a pane beside the tab shown, that tab. The pages shown
@@ -1781,6 +1855,8 @@ pub struct Shell {
     /// The download whose row the left button last pressed, where, and whether the press became
     /// the system's drag of its file.
     download_press: Option<(u64, Point<Pixels>, bool)>,
+    /// The download whose row in the Library is under the pointer, which shows its buttons.
+    download_pointed: Option<u64>,
     /// The drag of a download's file from the Library closed it, to come back if nothing takes it.
     library_dragged: bool,
     /// The captures saved to the Library, newest first.
@@ -1880,29 +1956,22 @@ pub struct Shell {
     /// The Cast dialog the core reports for the tab it's for (cast.rs).
     cast: Option<(u64, Cast)>,
     cast_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// What an agent asks the user first, in every window (agent_question.rs).
-    agent_question: Option<crate::agents::Question>,
-    agent_question_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// Each row of a card of several changes as it was drawn, its text and where the agent's mark
-    /// is in it, which the tests read.
-    #[cfg(test)]
-    agent_question_rows: RefCell<Vec<(gpui::TextLayout, std::ops::Range<usize>)>>,
-    /// Where the request card's "See the whole request" is, which check.sh clicks (#3548).
-    agent_request_see_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The request card's "See the whole request", where Escape in the whole request puts the
-    /// keyboard back (#3548).
-    agent_request_see: FocusHandle,
-    /// The agent card's buttons, in its buttons' order, which Focus Agent Question gives the
-    /// keyboard (#3869).
-    agent_card_buttons: [FocusHandle; agent_card_keys::MOST_BUTTONS],
-    /// The room the agent card's key chips have, as last drawn.
-    agent_card_room: Rc<Cell<agent_card_keys::CardRoom>>,
-    /// The keyboard on the agent card's buttons, while it is.
-    card_keys: Option<agent_card_keys::CardKeys>,
     /// Every Space's agent tasks' cards, newest first, as the Agents last said (Agent task).
     task_cards: Vec<crate::agents::task::Card>,
+    /// When the edge knot last came, while it shows: it takes no press for a moment after
+    /// (edge_knot.rs).
+    edge_knot_since: Option<Instant>,
+    /// Whether a thread of this window's Spaces needs the user, for the edge knot (edge_knot.rs).
+    thread_waits: bool,
+    /// The top of the edge knot's window while it shows, and the content's width and the
+    /// sidebar's side it was placed for (edge_knot.rs).
+    edge_knot_at: Option<(f32, f32, bool)>,
+    /// When the edge knot's knot came to wait, which its motion runs from, and whether the frame
+    /// drawn last moved it, for its window to draw the next (edge_knot.rs).
+    edge_knot_sign: knot::Timed,
+    edge_knot_moving: bool,
     /// The window's tasks' plates at the sidebar's foot, and ⌘T's slot among them.
-    foot: task_cards::Foot,
+    task_list: task_cards::TaskList,
     /// The task ✕ dismissed last, which ⇧⌘T brings back unless a tab has closed since, and when,
     /// in milliseconds since the Unix epoch, as the archive dates what closed.
     closed_task: Option<(SharedString, f64)>,
@@ -1911,11 +1980,22 @@ pub struct Shell {
     archived_tasks: Vec<crate::agents::task::ArchivedTask>,
     /// Library › Agents' past tasks of the window's profile, as read when it shows them.
     agent_history: Vec<crate::agent_history::Past>,
+    /// What stands in for the title of a past thread that has none, by the past's id
+    /// (`set_past_stand_ins`): this run's alone, in memory.
+    past_stand_ins: Vec<(String, SharedString)>,
     /// The task the Archive brought back, whose conversation opens once its card is back.
     show_restored: Option<SharedString>,
+    /// What the composer's ↩ started: that task's view opens as its card comes in, if its Space
+    /// still shows no page.
+    show_started: Option<ShowStarted>,
+    /// The tasks a run before left that Latest tasks lists until one is opened (`set_kept_cards`).
+    kept_cards: Vec<crate::agents::task::Card>,
     /// The task's conversation shown in the page's place, and whether its field takes the keyboard
     /// once drawn (Agent task).
     talk: Option<conversation::Talk>,
+    /// What was typed and pasted in the composer of each thread the window showed before another,
+    /// by its agent, back in its field as it shows again: in memory only, never written anywhere.
+    drafts: HashMap<SharedString, conversation::Draft>,
     focus_talk: bool,
     /// What the agents do and what the user holds from them, for a task's page's strip
     /// (agent_bar.rs).
@@ -1924,12 +2004,15 @@ pub struct Shell {
     /// page area shows of one (task_area.rs).
     task_spaces: Vec<Space>,
     task_area: Option<task_area::TaskArea>,
+    /// The task's view as it stood at a close of the window its pages haven't answered.
+    task_closing: Option<task_area::Closing>,
     /// The task Space the core shows while one of its pages is watched, else 0.
     task_core: u64,
     task_live_logged: Option<u64>,
-    task_strip_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The words the strip last said, and for which tab, which check.sh reads as they change.
-    task_strip_said: RefCell<Option<(u64, String)>>,
+    /// Where the page watched was last placed, which check.sh reads to press in it.
+    task_page_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where ilo's own page's plane was last drawn, as the log has it.
+    own_plane_at: Cell<Option<Bounds<Pixels>>>,
     /// The tabs whose player × put away until their page plays again.
     media_dismissed: HashSet<u64>,
     /// The players last drawn, as the log has them, and where the bottom one is.
@@ -1950,6 +2033,8 @@ pub struct Shell {
     update_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     update_offer_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     _update_watch: Subscription,
+    /// Settings' Transparency row or the onboarding's step picking a level for every Space.
+    _transparency_watch: Subscription,
     /// The safe-start card's words as last wrapped, while this launch is a safe start, and where it
     /// and its button and link are drawn (safe_start.rs).
     safe_start: Option<safe_start::Shape>,
@@ -2036,7 +2121,7 @@ pub struct Shell {
     /// What the chrome draws with, for the Space shown (palette.rs), and each theme's, worked
     /// out once.
     palette: Palette,
-    palettes: RefCell<Vec<((Option<Theme>, Tone), Palette)>>,
+    palettes: RefCell<Vec<(themes::PaletteKey, Palette)>>,
     /// The system's appearance as the window last drew, or the one View › Appearance chose in its
     /// place, which a Space without a theme, or with an automatic one, follows; the preview's own
     /// where it forces one; whether the window is the active one, as its texture shows; and the
@@ -2058,8 +2143,6 @@ pub struct Shell {
     /// Whether the sidebar is on the window's right, as `SidebarRight` said as the window last
     /// drew (`Shell::right`).
     right: bool,
-    /// Whether Top bar is on, as `TopBar` said as the window last drew (`Shell::bar_on`).
-    top_bar: bool,
     forced_tone: Option<Tone>,
     /// Whether something blurs what's behind the window under its tint, as the Mac's material
     /// does. Where nothing does, the tint would show what's behind sharp, so the window draws its
@@ -2068,8 +2151,8 @@ pub struct Shell {
     window_active: bool,
     window_watches: Vec<Subscription>,
     /// Whether the window is the one the user is in, as the host says (host_watch_window_main):
-    /// its header's glyphs dim while it isn't. Its own overlays and page having the keyboard
-    /// leave it so, unlike GPUI's activation.
+    /// its header's glyphs dim while it isn't, and it alone tells a screen reader of a task. Its
+    /// own overlays and page having the keyboard leave it so, unlike GPUI's activation.
     window_main: bool,
     /// Whether the header's glyphs were last drawn dimmed, which the log says when it changes.
     nav_dimmed_drawn: Cell<Option<bool>>,
@@ -2083,14 +2166,22 @@ pub struct Shell {
     /// The theme the picker is making for a Space, which the window shows as it's made, until the
     /// core has it.
     theme_preview: Option<(u64, Theme)>,
+    /// The glass the theme panel is making for a Space, shown until the core has it.
+    glass_preview: Option<(u64, f32)>,
     /// Where the name row was drawn last, and the frame before; and the same for the pending
     /// tab's row, which draws it only while it is pending.
     name_row_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     tab_row_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The icon each tile drew last, for the line check.sh waits on once one changes.
     tile_icons_drawn: Rc<RefCell<HashMap<u64, SharedString>>>,
-    /// Where each Space's dot in the switcher was drawn last, for the line check.sh clicks it by.
-    space_dots_drawn: Rc<RefCell<HashMap<u64, (i32, i32)>>>,
+    /// Where the Space button was drawn last, for the line check.sh clicks it by.
+    space_button_drawn: Rc<Cell<Option<(i32, i32)>>>,
+    /// What each row of the Space button's menu a dragged tab opened takes it to: a Space, or
+    /// a new one for New Space…, none for its line.
+    space_menu_targets: Vec<Option<u64>>,
+    /// The Space button's change after a switch in this window: its mark sliding and the name's
+    /// pill (`footer::ButtonSwitch`).
+    space_button_switch: Option<footer::ButtonSwitch>,
     name_row_before: Option<Bounds<Pixels>>,
     /// The Space with no icon the icon picker shows for, whose name row holds the icon's place
     /// with a placeholder until the picker closes, and the watch on the picker that tells it so.
@@ -2179,10 +2270,12 @@ impl Shell {
             #[cfg(test)]
             beside_frames: Rc::default(),
             button_frames: Rc::default(),
+            tip_pressed: Cell::default(),
             slot_frames: Rc::default(),
             brush_frames: Rc::default(),
             card_press_closes: false,
             fields_drawn: Rc::default(),
+            card_places: Rc::default(),
             empty_drawn: Rc::default(),
             buttons_drawn: Rc::default(),
             top_edge: Default::default(),
@@ -2195,10 +2288,12 @@ impl Shell {
             name_menu: false,
             menu_control: OFF_THE_MAC,
             app_menu: false,
+            space_switcher_up: false,
             pinned_seen: None,
             pinned_turn: None,
             split_folds: HashMap::new(),
             keyed: None,
+            keyed_rows: Vec::new(),
             sidebar_keys: cx.focus_handle(),
             focus_keys: false,
             keyed_drawn: Rc::default(),
@@ -2220,9 +2315,13 @@ impl Shell {
             card_back: None,
             empty_settled: false,
             welcome: false,
+            resting: None,
             onboarding: None,
+            first_run: None,
             importing: None,
             in_hint: false,
+            hint_keys: None,
+            content_since: None,
             press_closed_bar: false,
             bar_follows: false,
             edit_url_waits: None,
@@ -2231,8 +2330,9 @@ impl Shell {
             window_drag: None,
             dragged: false,
             space_drag: None,
-            space_slides: HashMap::new(),
-            space_landing: None,
+            space_sent: Default::default(),
+            space_lifted: None,
+            space_press: None,
             putting_back: false,
             swipe: None,
             settle: None,
@@ -2244,6 +2344,7 @@ impl Shell {
             wheel_paged: None,
             hovered_favicon: None,
             a11y: false,
+            task_told: None,
             drawn_hover: (None, None, "0"),
             history: undo::History::default(),
             undo_offered: false,
@@ -2265,7 +2366,6 @@ impl Shell {
             full_screen_timing: None,
             sidebar_hidden: false,
             window_buttons: true,
-            buttons_at_bar_end: false,
             window_button_geometry: None,
             sidebar_width,
             resize: None,
@@ -2292,12 +2392,14 @@ impl Shell {
             card_hidden: Vec::new(),
             card_wait: None,
             drawn_copied: "shows link",
-            drawn_arrow: None,
             clear_hovered: false,
+            broom_hovered: false,
             swaps: Swaps::default(),
+            speakers_drawn: Rc::default(),
             viewport: Size::default(),
             scale: 1.,
             page_laid: None,
+            agent_page_sized: None,
             page_moving_told: false,
             adding_pane: None,
             split_pending: None,
@@ -2315,6 +2417,7 @@ impl Shell {
             downloads: Vec::new(),
             download_icons: HashMap::new(),
             download_press: None,
+            download_pointed: None,
             library_dragged: false,
             captures: Vec::new(),
             download_previews: HashMap::new(),
@@ -2366,30 +2469,31 @@ impl Shell {
             cast: None,
             cast_drawn: Rc::default(),
             question_settling: RefCell::default(),
-            agent_question: None,
-            agent_question_drawn: Rc::default(),
-            #[cfg(test)]
-            agent_question_rows: RefCell::default(),
-            agent_request_see_drawn: Rc::default(),
-            agent_request_see: cx.focus_handle(),
-            agent_card_buttons: std::array::from_fn(|_| cx.focus_handle()),
-            agent_card_room: Rc::default(),
-            card_keys: None,
             task_cards: Vec::new(),
-            foot: task_cards::Foot::default(),
+            edge_knot_since: None,
+            thread_waits: false,
+            edge_knot_at: None,
+            edge_knot_sign: knot::Timed::default(),
+            edge_knot_moving: false,
+            task_list: task_cards::TaskList::default(),
             closed_task: None,
             archived_tasks: Vec::new(),
             agent_history: Vec::new(),
+            past_stand_ins: Vec::new(),
             show_restored: None,
+            show_started: None,
+            kept_cards: Vec::new(),
             talk: None,
+            drafts: HashMap::new(),
             focus_talk: false,
             agent_status: Vec::new(),
             task_spaces: Vec::new(),
             task_area: None,
+            task_closing: None,
             task_core: 0,
             task_live_logged: None,
-            task_strip_drawn: Rc::default(),
-            task_strip_said: RefCell::default(),
+            task_page_at: Rc::default(),
+            own_plane_at: Cell::default(),
             media_dismissed: HashSet::new(),
             media_logged: RefCell::default(),
             media_stack: Default::default(),
@@ -2403,6 +2507,7 @@ impl Shell {
             update_drawn: Rc::default(),
             update_offer_drawn: Rc::default(),
             _update_watch: crate::updates::observe_view(cx, Self::update_changed),
+            _transparency_watch: crate::transparency::observe_picked(cx, Self::transparency_picked),
             safe_start: None,
             safe_start_drawn: Rc::default(),
             safe_start_button_drawn: Rc::default(),
@@ -2444,10 +2549,13 @@ impl Shell {
             page_keyboard: None,
             picker_pending: None,
             theme_preview: None,
+            glass_preview: None,
             name_row_drawn: Rc::default(),
             tab_row_drawn: Rc::default(),
             tile_icons_drawn: Rc::default(),
-            space_dots_drawn: Rc::default(),
+            space_button_drawn: Rc::default(),
+            space_menu_targets: Vec::new(),
+            space_button_switch: None,
             name_row_before: None,
             icon_placeholder: None,
             card_picker: None,
@@ -2463,7 +2571,6 @@ impl Shell {
             clean_links: cx.try_global::<CleanLinksOn>().is_none_or(|on| on.0),
             lone_header: false,
             right: false,
-            top_bar: false,
             forced_tone: None,
             blurred: BLURRED,
             window_active: true,
@@ -2497,6 +2604,7 @@ impl Shell {
             name,
             color: None,
             theme: None,
+            transparency: None,
             icon: SharedString::default(),
             agent: SharedString::default(),
             profile,
@@ -2507,6 +2615,7 @@ impl Shell {
             shown: 0,
             peeked: Vec::new(),
             live_rooms: Default::default(),
+            placed: Vec::new(),
         }];
         shell
     }
@@ -2549,6 +2658,7 @@ impl Shell {
             name: BLANK_WINDOW.into(),
             color: None,
             theme: None,
+            transparency: None,
             icon: BLANK_ICON.into(),
             agent: SharedString::default(),
             profile,
@@ -2559,6 +2669,7 @@ impl Shell {
             shown: 0,
             peeked: Vec::new(),
             live_rooms: Default::default(),
+            placed: Vec::new(),
         }];
         shell
     }
@@ -2658,8 +2769,10 @@ impl Shell {
     /// Where the rows of the Space shown are in the list.
     fn layout(&self) -> HashMap<Slot, f32> {
         let head = self.list_head();
-        self.shown_space()
-            .map_or_else(|| slots(head, &[], &[], &[]), |space| space.slots(head))
+        self.shown_space().map_or_else(
+            || slots(head, &[], &[], &[], &[]),
+            |space| space.slots(head),
+        )
     }
 
     /// The favorite split holding `tab`, if it's in one.
@@ -2811,10 +2924,9 @@ impl Shell {
     /// they make room for a side panel.
     pub fn page_frame(&self, viewport: Size<Pixels>) -> (Bounds<Pixels>, f32) {
         let (frame, _) = self.card_frames(viewport);
-        let radius = if self.card_left() == 0. {
-            0.
-        } else {
-            self.card_radius()
+        let radius = match self.page_fullscreen {
+            true => 0.,
+            false => self.card_radius(),
         };
         match self.adding_pane {
             Some(with) => {
@@ -2829,13 +2941,37 @@ impl Shell {
         }
     }
 
-    /// The radius of the card's corners and the page's, which follow the window's own corner while
-    /// the OS rounds it.
+    /// The radius of the card's corners and the page's: the same in every window, whatever corner
+    /// the OS gives it, and none once the hidden sidebar leaves the page the window, whose own
+    /// corners round it. It goes with the rim (`rim_shown`).
     pub fn card_radius(&self) -> f32 {
-        card_radius(match self.full_screen || self.maximized {
+        CARD_RADIUS * self.rim_shown()
+    }
+
+    /// How far in from the window's top, bottom and side away from the sidebar the card is: the
+    /// inset beside the sidebar, none while it's hidden or a page is full screen.
+    pub fn card_rim(&self) -> f32 {
+        match self.page_fullscreen {
             true => 0.,
-            false => window_radius(),
-        })
+            false => CARD_INSET * self.rim_shown(),
+        }
+    }
+
+    /// How much of the card's rim shows, from 1 beside the docked sidebar to 0 with it hidden,
+    /// where the page is the whole window (the owner, 26 Nov): the sidebar's motion takes it
+    /// between the two with the card's edge, and the Library opening over the hidden sidebar
+    /// brings it back with the Library, as the sidebar's would. A Little window keeps it, as it
+    /// keeps its bar.
+    pub(super) fn rim_shown(&self) -> f32 {
+        if self.little.is_some() {
+            return 1.;
+        }
+        let width = self.width();
+        let sidebar = match width > 0. {
+            true => (self.card_edge() / width).clamp(0., 1.),
+            false => 0.,
+        };
+        sidebar.max(self.library_edge().clamp(0., 1.))
     }
 
     /// Where the page goes as the window's content takes `viewport`, unless it's held where it is
@@ -2851,6 +2987,13 @@ impl Shell {
 
     /// Lays the page out at `page_frame`, unless it's there already or held.
     fn lay_out_page(&mut self, cx: &mut Context<Self>) {
+        let watch = self.agent_page_size();
+        if self.agent_page_sized != Some(watch) {
+            self.agent_page_sized = Some(watch);
+            self.browser.set_agent_page_size(watch, cx);
+        }
+        // Not the page's, so a page held where it was doesn't hold it.
+        self.place_edge_knot(cx);
         let Some(frame) = self.window_page_frame(self.viewport) else {
             return;
         };
@@ -2898,7 +3041,7 @@ impl Shell {
         (
             f32::from(pane.left()),
             f32::from(frame.right() - pane.right()),
-            f32::from(pane.top() - frame.top()) + self.bar_drop(),
+            f32::from(pane.top() - frame.top()),
         )
     }
 
@@ -2959,16 +3102,23 @@ impl Shell {
         })
     }
 
-    /// Where the card's left edge is: past the sidebar, or at the inset once ⌘S has hidden it,
-    /// and between the two while it moves. 0 while a page is full screen, which takes the window.
+    /// Where the card's left edge is: past the sidebar, or at the window's edge once ⌘S has hidden
+    /// it, and between the two while it moves. 0 while a page is full screen, which takes the
+    /// window.
     pub fn card_left(&self) -> f32 {
-        if self.page_fullscreen {
-            return 0.;
+        match self.page_fullscreen {
+            true => 0.,
+            false => self.card_edge(),
         }
-        let to = if self.sidebar_hidden {
-            CARD_INSET
-        } else {
-            self.width()
+    }
+
+    /// Where the card's left edge is out of full screen: past the sidebar, at the window's edge
+    /// with it hidden, or at the inset in a Little window, and between while the sidebar moves.
+    fn card_edge(&self) -> f32 {
+        let to = match (self.sidebar_hidden, self.little.is_some()) {
+            (false, _) => self.width(),
+            (true, true) => CARD_INSET,
+            (true, false) => 0.,
         };
         let Some((from, start)) = self.sidebar_motion else {
             return to;
@@ -2982,7 +3132,7 @@ impl Shell {
     /// Where the card's top-left corner is across the window, the Library's push aside: past the
     /// sidebar on the left, at the inset with it on the right, and 0 for a full-screen page.
     pub(super) fn card_corner(&self) -> f32 {
-        let card = page_frame(self.viewport, self.card_left(), 0.);
+        let card = page_frame(self.viewport, self.card_left(), self.card_rim(), 0.);
         f32::from(sidebar::mirrored(self.right, self.viewport.width, card).left())
     }
 
@@ -2993,7 +3143,7 @@ impl Shell {
         // own alone.
         if self.blank {
             self.blank_targets = (spaces.into_iter())
-                .filter(|(.., agent)| agent.is_empty())
+                .filter(|(.., agent, _theme)| agent.is_empty())
                 .map(|(id, name, _, profile, ..)| (id, name, profile))
                 .collect();
             return;
@@ -3039,8 +3189,14 @@ impl Shell {
                     if !icon.is_empty() {
                         log!("browser: iconed space {id} {icon}");
                     }
-                    if !theme.is_empty() {
-                        log!("browser: themed space {id} {theme}");
+                    // Its Transparency (P6) is logged on a line of its own.
+                    let themed = crate::space_transparency::without(&theme);
+                    if !themed.is_empty() {
+                        log!("browser: themed space {id} {themed}");
+                    }
+                    let transparency = crate::space_transparency::read(&theme);
+                    if let Some(transparency) = transparency {
+                        log!("browser: space {id} transparency {transparency:.3}");
                     }
                     log!("browser: profiled space {id} {profile}");
                     return Space {
@@ -3048,6 +3204,7 @@ impl Shell {
                         name,
                         color,
                         theme: Theme::parse(&theme),
+                        transparency,
                         icon,
                         profile,
                         agent,
@@ -3058,6 +3215,7 @@ impl Shell {
                         shown: 0,
                         peeked: Vec::new(),
                         live_rooms: Default::default(),
+                        placed: Vec::new(),
                     };
                 };
                 if space.name != name {
@@ -3079,6 +3237,11 @@ impl Shell {
                     log!("browser: profiled space {id} {profile}");
                     reprofiled.push(id);
                 }
+                let transparency = crate::space_transparency::read(&theme);
+                if space.transparency != transparency {
+                    let shown = transparency.map_or("none".to_string(), |at| format!("{at:.3}"));
+                    log!("browser: space {id} transparency {shown}");
+                }
                 let theme = Theme::parse(&theme);
                 if space.theme != theme {
                     let text = theme.map_or("none".to_string(), |theme| theme.to_text());
@@ -3089,6 +3252,7 @@ impl Shell {
                     name,
                     color,
                     theme,
+                    transparency,
                     icon,
                     profile,
                     agent,
@@ -3099,6 +3263,7 @@ impl Shell {
                     shown: space.shown,
                     peeked: std::mem::take(&mut space.peeked),
                     live_rooms: std::mem::take(&mut space.live_rooms),
+                    placed: std::mem::take(&mut space.placed),
                 }
             })
             .collect();
@@ -3107,9 +3272,11 @@ impl Shell {
         let kept = |of: &[u64], with: &[u64]| -> Vec<u64> {
             of.iter().copied().filter(|id| with.contains(id)).collect()
         };
-        self.glide_spaces(places, kept(&order, &now) != kept(&now, &order));
+        self.glide_spaces(places, kept(&order, &now) != kept(&now, &order), cx);
         self.live_profiles_changed(&reprofiled, cx);
         self.settle_theme_preview();
+        self.settle_glass_preview();
+        self.carry_transparency(cx);
         if let Some(form) = &self.form
             && !self.spaces.iter().any(|space| space.id == form.space)
         {
@@ -3132,7 +3299,7 @@ impl Shell {
             self.toast_spaces(made, cx);
         }
         self.task_spaces_changed(cx);
-        self.follow_dock(cx);
+        self.place_cards(cx);
         self.update_menus(cx);
         self.update_title(cx);
         cx.notify();
@@ -3160,6 +3327,10 @@ impl Shell {
 
     /// The Space the window shows. Which of its tabs shows follows in set_selected.
     pub fn set_space(&mut self, space: u64, cx: &mut Context<Self>) {
+        // Another Space shown leaves the empty page the composer's start was made from.
+        if space != self.space() {
+            self.show_started = None;
+        }
         // Another Space shown ends ⌘W's wait for the tab its own showed next (#3570).
         if self.close_waits.is_some_and(|(waits, _)| waits != space) {
             self.close_waits = None;
@@ -3218,6 +3389,11 @@ impl Shell {
                 next_door: from.abs_diff(to) == 1,
             });
         }
+        if let (Some(from), Some(to)) = (index(before), index(space))
+            && from != to
+        {
+            self.switch_space_button(before, to > from);
+        }
         self.slides.clear();
         self.opened = None;
         self.closing.clear();
@@ -3247,10 +3423,10 @@ impl Shell {
         if self.form().is_some() {
             self.focus_form(cx);
         }
-        self.follow_dock(cx);
         self.update_menus(cx);
         self.update_title(cx);
         self.history_space_shown(cx);
+        self.card_space_shown(cx);
         cx.notify();
     }
 
@@ -3278,7 +3454,8 @@ impl Shell {
             .filter(|&tab| listed.insert(tab))
             .collect();
         entry.pinned = pinned;
-        entry.today = today;
+        let was = std::mem::replace(&mut entry.today, today);
+        task_cards::stand_again(&mut entry.placed, &was, &entry.today);
         for split in &splits {
             let was = entry
                 .splits
@@ -3305,6 +3482,13 @@ impl Shell {
             if entry.folders.icons.get(folder) != Some(icon) {
                 // check.sh waits for this line.
                 log!("browser: iconed folder {folder} {icon}");
+            }
+        }
+        // A folder without an icon isn't in `icons`, so one taken away is said as none.
+        for folder in entry.folders.icons.keys() {
+            if folders.folders.contains_key(folder) && !folders.icons.contains_key(folder) {
+                // check.sh waits for this line.
+                log!("browser: iconed folder {folder} none");
             }
         }
         let dotted = |space: &Space| {
@@ -3542,10 +3726,21 @@ impl Shell {
             .into_iter()
             .filter(|&row| !self.is_folder(row) && !shut(row))
             .collect();
+        // Collapsing the pinned tabs leaves Today's; a closed today's folder hides its own.
+        let closed = |row: u64| {
+            space.is_some_and(|space| space.holders(row).any(|folder| !space.is_open(folder)))
+        };
+        let today = (today.into_iter())
+            .filter(|&row| !self.is_folder(row) && !closed(row))
+            .collect();
         [self.favorites.clone(), pinned, today].concat()
     }
 
     pub fn set_selected(&mut self, tab: u64, cx: &mut Context<Self>) {
+        // Another page shown leaves the one the start would have opened its conversation over.
+        if (self.show_started.as_ref()).is_some_and(|started| started.over() != tab) {
+            self.show_started = None;
+        }
         // ⌘W's wait is for this selection only, whichever way it goes (#3570).
         let close_waits = self.close_waits.take();
         if self.task_tab_shown(tab, cx) {
@@ -3657,11 +3852,12 @@ impl Shell {
         cx.notify();
         self.refresh_menus(cx);
         self.refresh_picture(cx);
-        self.follow_dock(cx);
     }
 
     /// The command bar closed with no tab chosen in it: the user left it, or its ask ran a task.
     pub fn command_bar_dismissed(&mut self, cx: &mut Context<Self>) {
+        // First run's hint was under its field.
+        self.drop_hint();
         self.field_let_go(cx);
         self.set_bar_over_card(false, cx);
         self.set_new_tab(false, cx);
@@ -3776,6 +3972,27 @@ impl Shell {
         self.tab_changed(tab, changed, cx);
     }
 
+    /// The page of `tab` has the background colour `color`, 0xRRGGBB in sRGB, or with None no
+    /// single opaque one (tab_background_color_changed, and bc_tab_background_color as a tab is
+    /// shown).
+    pub fn set_tab_background(&mut self, tab: u64, color: Option<u32>, cx: &mut Context<Self>) {
+        let changed = self.tabs.entry(tab).or_default().keep_background(color);
+        self.tab_changed(tab, changed, cx);
+    }
+
+    /// The main colour of `tab`'s icon, which lights its open line and tints its shown tile: none
+    /// for an emoji in the favicon's place or a split view, which has no one icon.
+    pub(super) fn icon_colour(&self, tab: u64) -> Option<[f32; 3]> {
+        let each = self.tabs.get(&tab).filter(|_| self.panes(tab).len() == 1)?;
+        each.colour
+            .filter(|_| !crate::space_icon::has_icon(&each.page.icon))
+    }
+
+    /// The background colour of the page of `tab`, as set_tab_background last had it.
+    pub fn tab_background(&self, tab: u64) -> Option<u32> {
+        self.tabs.get(&tab)?.background
+    }
+
     fn tab_changed(&self, tab: u64, changed: bool, cx: &mut Context<Self>) {
         let (selected, space) = (self.selected, self.shown_space());
         if changed
@@ -3793,14 +4010,18 @@ impl Shell {
 
     pub fn set_page(&mut self, tab: u64, page: Page, cx: &mut Context<Self>) {
         let developer_mode = self.developer_mode(tab);
-        // check.sh reads these lines.
+        // check.sh reads these lines. A sign-in's page's address can hold its code or a token
+        // (#4100), so its line names none of it.
         let flag = |on| if on { 1 } else { 0 };
+        let url = match crate::agents::sign_in::quiet(tab) {
+            true => "(a sign-in's page)",
+            false => &*page.url,
+        };
         log!(
-            "browser: page {tab} back {} forward {} loading {} {}",
+            "browser: page {tab} back {} forward {} loading {} {url}",
             flag(page.can_go_back),
             flag(page.can_go_forward),
             flag(page.loading),
-            page.url
         );
         // Asked here, once a report, as the row drawn each frame needs only the answer.
         let left_pinned_host =
@@ -4084,34 +4305,12 @@ impl Shell {
         }
     }
 
-    /// Deletes the Space, asking first if it has tabs, which go with it: its Today tabs to the
-    /// archive, its pinned tabs with the Space, and ⌘Z brings them all back.
+    /// Deletes the Space at once, with its tabs: its Today tabs to the archive, its pinned tabs with
+    /// the Space. ⌘Z brings them all back, so it never asks (#4409).
     fn delete_space(&mut self, space: u64, cx: &mut Context<Self>) {
-        let Some(found) = self.spaces.iter().find(|each| each.id == space) else {
-            return;
-        };
-        let tabs = found.pinned.len() + found.today.len();
-        if tabs == 0 {
+        if self.spaces.iter().any(|each| each.id == space) {
             self.delete_space_now(space, cx);
-            return;
         }
-        let shell = cx.weak_entity();
-        let undo = keystroke_label("cmd-z");
-        self.browser.confirm(
-            format!("Delete “{}”?", found.name),
-            if tabs == 1 {
-                format!("Its tab goes with it. {undo} brings it back.")
-            } else {
-                format!("Its {tabs} tabs go with it. {undo} brings them back.")
-            },
-            "Delete",
-            Box::new(move |cx| {
-                shell
-                    .update(cx, |shell, cx| shell.delete_space_now(space, cx))
-                    .ok();
-            }),
-            cx,
-        );
     }
 
     /// Deletes the Space, for ⌘Z to bring back, and says so in the toast (Arc).
@@ -4132,14 +4331,6 @@ impl Shell {
 
     fn shown_space(&self) -> Option<&Space> {
         self.spaces.iter().find(|space| space.id == self.space)
-    }
-
-    /// The Dock icon's dot takes the key window's Space's color. A private window has no Space of
-    /// the user's, so its dot is the icon's own.
-    fn follow_dock(&self, cx: &mut Context<Self>) {
-        if commands::key_shell(cx).is_some_and(|key| key == cx.weak_entity()) {
-            crate::dock_dot::follow(self.shown_space().and_then(|space| space.color), cx);
-        }
     }
 
     /// The core let the agent with the id `agent` act in `tab`, for the activity log: it's at work
@@ -4180,6 +4371,9 @@ impl Shell {
         if space == self.space {
             return;
         }
+        // The Library shows no Space's tabs, so going to one leaves it, by any way (#4414). A
+        // swipe out of it sets its own motion after.
+        self.set_library(false, cx);
         self.switching = Some((Switch::Space(space), Instant::now()));
         self.browser.show_space(space, cx);
     }
@@ -4399,15 +4593,44 @@ impl Shell {
             |_, _, _| {},
             move |_, _, window, _| {
                 let shell = shell.clone();
-                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
-                        shell.update(cx, |shell, _| shell.page_keyboard = None).ok();
+                        let x = f32::from(event.position.x);
+                        shell.update(cx, |shell, cx| shell.ui_pressed(x, cx)).ok();
                     }
                 });
             },
         )
         .absolute()
         .size_full()
+    }
+
+    /// A press `x` across the window's own view. One in a strip at its side over the page leaves
+    /// the page the keyboard it had: the strip brings the sidebar out on hover and, on Linux,
+    /// resizes the window, neither of which is a press in the UI, so the host's move of the
+    /// keyboard to the UI with it is undone.
+    pub(super) fn ui_pressed(&mut self, x: f32, cx: &mut Context<Self>) {
+        if self.page_keyboard.is_some() && self.in_edge_strip(x) {
+            self.browser.focus_page(cx);
+            return;
+        }
+        self.page_keyboard = None;
+    }
+
+    /// Whether `x` across the window is in a strip at its side the UI keeps over the page: the
+    /// hidden sidebar's edge (`reveal_edge`) or, on Linux, a band that resizes the window
+    /// (`resize_bands`).
+    fn in_edge_strip(&self, x: f32) -> bool {
+        let width = f32::from(self.viewport.width);
+        let reveal = self.sidebar_hidden
+            && !self.page_fullscreen
+            && self.little.is_none()
+            && self.at_edge(x);
+        let band = cfg!(target_os = "linux")
+            && !self.maximized
+            && !self.full_screen
+            && (x < EDGE_STRIP || x >= width - EDGE_STRIP);
+        reveal || band
     }
 
     /// The pointer leaving the window's own view, for the page's or another window, which ends a
@@ -4454,7 +4677,7 @@ impl Shell {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .w(px(RESIZE_EDGE))
+                    .w(px(EDGE_STRIP))
                     .cursor(match right {
                         true => CursorStyle::ResizeRight,
                         false => CursorStyle::ResizeLeft,
@@ -4624,8 +4847,6 @@ impl Render for Shell {
                 cx.defer_in(window, |shell, _, cx| shell.live_space_shown(cx));
             }
         }
-        self.see_gone_keyboard(window, cx);
-        self.step_card_keys(window, cx);
         self.lone_header = cx
             .try_global::<LoneSpaceHeader>()
             .is_some_and(|kept| kept.0);
@@ -4633,10 +4854,6 @@ impl Render for Shell {
         let right = sidebar::sidebar_right(cx) && self.little.is_none();
         if right != self.right {
             self.set_sidebar_right(right, cx);
-        }
-        let top_bar = sidebar::top_bar(cx) && self.little.is_none();
-        if top_bar != self.top_bar {
-            self.set_top_bar(top_bar, cx);
         }
         self.full_screen_step("drawn", window.viewport_size());
         self.shape_safe_start(cx);
@@ -4686,7 +4903,6 @@ impl Render for Shell {
             let favicon = hover.1.map_or("none".into(), |tab| tab.to_string());
             log!("browser: hover {row} close {close} favicon {favicon}");
         }
-        self.step_clear_arrow();
         let now = self.clock.now();
         self.swaps.step(window, now);
         // As the outline's, so a capture of the URL field's button shows the glyph it logged.
@@ -4782,7 +4998,7 @@ impl Render for Shell {
         self.step_new_space(window);
         self.step_flight(window, cx);
         self.step_task_area(window, cx);
-        self.step_foot(window, cx);
+        self.step_task_list(window, cx);
         self.step_picture(window, cx);
         self.step_recent_downloads(window, cx);
         self.step_media_stack(window, cx);
@@ -4803,7 +5019,8 @@ impl Render for Shell {
         self.step_drag_shape(window, cx);
         self.step_held_row(window);
         self.step_held_nav(window, cx);
-        self.step_space_slides(window);
+        self.step_space_slides(window, cx);
+        self.step_space_button(window);
         self.step_form_going(cx);
         // The window that draws the list measures it: with the sidebar hidden that's the reveal's,
         // and the two of different sizes measuring it in turn each asked the other for a frame.
@@ -4822,7 +5039,6 @@ impl Render for Shell {
             .as_ref()
             .is_some_and(|drag| drag.over_page.is_some())
             || self.link_over.is_some()
-            || self.agent_pointer_shown()
             || self.download_flying(cx);
         if drop_targets || self.drop_targets_shown {
             self.drop_targets_shown = drop_targets;
@@ -4884,11 +5100,6 @@ impl Render for Shell {
             self.window_buttons = window_buttons;
             self.browser.show_window_buttons(window_buttons, cx);
         }
-        let at_bar_end = self.buttons_at_bar_end();
-        if at_bar_end != self.buttons_at_bar_end {
-            self.buttons_at_bar_end = at_bar_end;
-            self.browser.set_window_buttons_right(at_bar_end, cx);
-        }
         // AppKit's say how they're drawn once they show, out of full screen, as at rest.
         if self.window_button_geometry.is_none() && window_buttons {
             self.window_button_geometry = self.browser.window_button_geometry(cx);
@@ -4907,9 +5118,10 @@ impl Render for Shell {
             Section::Spaces => (None, library),
             _ => (library, None),
         };
-        // The sidebar leaves with the card's edge, all of it by the time the edge stops.
+        // The sidebar leaves with the card's edge, all of it by the time the edge stops at the
+        // window's.
         let width = self.width();
-        let sidebar_left = (card_left - width) * width / (width - CARD_INSET);
+        let sidebar_left = (card_left - width).min(0.);
         // On the right, the same motion mirrored: it leaves past the window's right edge.
         let sidebar_left = match self.right {
             true => f32::from(self.viewport.width) - width - sidebar_left,
@@ -4955,6 +5167,15 @@ impl Render for Shell {
             .then(|| self.window_buttons(self.viewport.width, cx));
         let normal = self.task_area.is_none();
         let task_area = self.task_area_element(cx);
+        let empty_card = self.empty_card(window, cx);
+        let shown = self.content_shown();
+        // Drawn each frame while it comes in, and then never again.
+        if self.content_since.is_some() {
+            match shown < 1. {
+                true => window.request_animation_frame(),
+                false => self.content_since = None,
+            }
+        }
         self.breath.arm(cx);
         div()
             .id("shell")
@@ -5022,39 +5243,47 @@ impl Render for Shell {
                     }
                 }),
             )
-            .child(self.window_background())
-            .child(self.leave_listener(cx))
-            .child(self.ui_press_listener(cx))
-            // The page views go over the cards, as native views. A task the page area shows takes
-            // the card's place, the Space's page pushed out of the window (task_area.rs).
-            .when(normal, |shell| {
-                shell
-                    .children(self.cards())
-                    .children(self.little_bar(cx))
-                    .children(
-                        self.little
-                            .is_some()
-                            .then(|| self.question_card(cx))
-                            .flatten(),
-                    )
-                    .children(self.picture_element(cx))
-                    .children(self.empty_card(cx))
-                    .children(self.crash_cards(self.page_frame(self.viewport).0, cx))
-                    .children(self.pane_gaps(cx))
-                    .children(self.pane_handles(cx))
-            })
-            .children(task_area)
-            .children(self.side_panel(cx))
-            .children(under)
-            .children(sidebar)
-            .children(self.top_bar_row(cx))
-            .children(over)
-            .children(edge)
-            .children(own_buttons)
-            .child(self.scroll_listener(true, cx))
-            .child(self.navigate_listener(cx))
-            .children(self.onboarding_layer(window, cx))
-            .children(self.resize_bands(cx))
+            // All it draws over its tint, which comes in after first run's grown card.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when(shown < 1., |content| content.opacity(shown))
+                    .child(self.window_background())
+                    .child(self.leave_listener(cx))
+                    .child(self.ui_press_listener(cx))
+                    // The page views go over the cards, as native views. A task the page area shows takes
+                    // the card's place, the Space's page pushed out of the window (task_area.rs).
+                    .when(normal, |shell| {
+                        shell
+                            .children(self.cards())
+                            .children(self.little_bar(cx))
+                            .children(self.sign_in_bar(cx))
+                            .children(
+                                self.little
+                                    .is_some()
+                                    .then(|| self.question_card(cx))
+                                    .flatten(),
+                            )
+                            .children(self.picture_element(cx))
+                            .children(empty_card)
+                            .children(self.crash_cards(self.page_frame(self.viewport).0, cx))
+                            .children(self.pane_gaps(cx))
+                            .children(self.pane_handles(cx))
+                    })
+                    .children(task_area)
+                    .children(self.side_panel(cx))
+                    .children(under)
+                    .children(sidebar)
+                    .children(over)
+                    .children(edge)
+                    .children(own_buttons)
+                    .child(self.scroll_listener(true, cx))
+                    .child(self.navigate_listener(cx))
+                    .children(self.reveal_edge(cx))
+                    .children(self.resize_bands(cx))
+                    .children(self.task_announcer()),
+            )
     }
 }
 
@@ -5066,11 +5295,22 @@ impl Shell {
         let (frame, _) = self.page_frame(self.viewport);
         // At the pages' scale, as a tab or a link over them draws them smaller.
         let (scale, radius) = (self.content_scale.now(), self.card_radius());
-        let card = |bounds, fill| {
-            card(
-                split_targets::scaled_about(bounds, frame.center(), scale),
+        let scaled = |bounds| split_targets::scaled_about(bounds, frame.center(), scale);
+        // A window with no page shows ilo's own on its plane, the card's place and corners.
+        if self.selected == 0 && self.adding_pane.is_none() {
+            return vec![self.own_plane(scaled(frame))];
+        }
+        let card = |bounds, fill| card(scaled(bounds), radius, fill);
+        // A page that takes the window has no edge to keep, and the side that meets the docked
+        // sidebar has no line.
+        let outlined = self.card_left() > 0.;
+        let meets_sidebar = self.card_left() == self.width();
+        let outline = |bounds| {
+            card_outline(
+                scaled(bounds),
                 radius,
-                fill,
+                meets_sidebar.then_some(self.right),
+                self.page_outline_ink(),
             )
         };
         let panes = self.panes(self.selected);
@@ -5083,24 +5323,53 @@ impl Shell {
         };
         let split = panes.len() > 1;
         let (stacked, shares) = (self.stacked(self.selected), self.shares(self.selected));
-        let mut cards: Vec<_> = pane_frames(frame, panes.len(), stacked, &shares)
-            .into_iter()
-            .zip(&panes)
-            .map(|(bounds, &tab)| {
-                let focused = split && tab == self.selected;
-                card(bounds, self.palette.page)
-                    .when(focused, |card| card.shadow(vec![glow.clone()]))
-            })
-            .collect();
+        let mut frames = pane_frames(frame, panes.len(), stacked, &shares);
+        let focused = (panes.iter()).position(|&tab| split && tab == self.selected);
         if let Some(with) = self.adding_pane {
             let count = self.panes(with).len() + 1;
             let (full, _) = self.card_frames(self.viewport);
-            cards.push(card(
-                pane_frames(full, count, self.stacked(with), &[])[count - 1],
-                self.palette.page,
-            ));
+            frames.push(pane_frames(full, count, self.stacked(with), &[])[count - 1]);
         }
-        cards
+        // The lines first, under every card and its glow.
+        let outlines = frames
+            .iter()
+            .filter(|_| outlined)
+            .map(|&bounds| outline(bounds));
+        let cards = frames.iter().enumerate().map(|(index, &bounds)| {
+            card(bounds, self.palette.page).when(focused == Some(index), |card| {
+                card.shadow(vec![glow.clone()])
+            })
+        });
+        outlines.chain(cards).collect()
+    }
+
+    /// The plane ilo's own page lies on at `bounds`, a page's card's place: the card's corners in
+    /// the own-page fill, darker than the sidebar's glass, told from it by fill and corners alone,
+    /// with no line (LOOK-3).
+    pub(super) fn own_plane(&self, bounds: Bounds<Pixels>) -> gpui::Div {
+        let (radius, fill) = (self.card_radius(), self.palette.own_page);
+        #[cfg(test)]
+        OWN_PLANES.with_borrow_mut(|planes| planes.push((bounds, radius, fill)));
+        if self.own_plane_at.replace(Some(bounds)) != Some(bounds) {
+            // Once a change, so a capture can find the plane.
+            log!(
+                "browser: own page plane at {:.0} {:.0} {:.0} {:.0}",
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height)
+            );
+        }
+        card(bounds, radius, fill)
+    }
+
+    /// The line round a page's card where it faces the window, in either look.
+    pub(super) fn page_outline_ink(&self) -> Hsla {
+        rgba(match self.palette.tone {
+            Tone::Dark => PAGE_OUTLINE,
+            Tone::Light => PAGE_OUTLINE_LIGHT,
+        })
+        .into()
     }
 
     /// The sidebar: the header's buttons, the URL field and the Space's tabs, or the Create a
@@ -5112,12 +5381,7 @@ impl Shell {
             .top_0()
             .bottom_0()
             .w(px(self.width()))
-            .children(
-                (!self.bar_on())
-                    .then(|| self.nav_buttons(cx))
-                    .into_iter()
-                    .flatten(),
-            );
+            .children(self.nav_buttons(cx));
         let leaving = self
             .leaving_form
             .as_ref()
@@ -5161,7 +5425,7 @@ impl Shell {
                     .w(px(self.width()))
                     .when(leaving.is_some(), |page| page.opacity(0.));
                 let page = page
-                    .children((!self.bar_on()).then(|| self.with_page(self.url_field(cx))))
+                    .child(self.with_page(self.url_field(cx)))
                     .children(self.scroll_edge_line().map(|line| self.with_page(line)))
                     .children(self.foot_edge_line().map(|line| self.with_page(line)))
                     .child(self.space_pages(cx))
@@ -5178,12 +5442,8 @@ impl Shell {
                     .children(self.chooser_card(cx))
                     .children(self.pair_card(cx))
                     .children(self.cast_card(cx))
-                    .children(self.task_foot(cx))
-                    // Over the tasks' plates, which a tall request's card reaches past (#3548).
-                    .children(self.agent_question_card(cx))
-                    // Over the tasks' plates, which its open grows over.
                     .children(self.media_player_cards(cx))
-                    // Over the players and the task's foot, which it opens over.
+                    // Over the players, which it opens over.
                     .children(self.update_banner(cx))
                     .children(self.safe_start_card(cx))
                     .children(self.task_ghosts())
@@ -5199,10 +5459,10 @@ impl Shell {
             .children(self.recent_download_rows(cx))
             .children((!self.blank).then(|| self.library_button(cx)))
             .children(self.download_bin(cx))
-            .children(self.archive_flights())
-            .children((!self.one_space()).then(|| self.plus_button(cx)))
+            // A private or blank window keeps its one Space, as it had no +.
+            .children((!self.one_space()).then(|| self.space_button(cx)).flatten())
+            .children((!self.one_space()).then(|| self.space_pill()).flatten())
             .children(self.menu_control.then(|| self.menu_button(cx)))
-            .children(self.switcher(cx))
             .child(self.press_listener())
             .children(self.paging_frame(started))
     }
@@ -5333,7 +5593,7 @@ impl Shell {
                 return row.child(
                     split_plate(segments)
                         .when(panes.contains(&selected), |plate| {
-                            selected_plate(&self.palette, plate, 1., 0., developer)
+                            selected_plate(&self.palette, plate, 1., 0.)
                         })
                         .when(developer, |plate| {
                             plate.child(developer_outline(&self.palette, PLATE_RADIUS))
@@ -5359,7 +5619,7 @@ impl Shell {
                     title(&self.palette, self.title(tab), bright).pr(px(TITLE_END_INSET)),
                 )
                 .when(tab == selected, |plate| {
-                    selected_plate(&self.palette, plate, 1., 0., developer)
+                    selected_plate(&self.palette, plate, 1., 0.)
                 })
                 .when(developer, |plate| {
                     plate.child(developer_outline(&self.palette, PLATE_RADIUS))
@@ -5381,13 +5641,21 @@ impl Shell {
             )
             .children(pinned.into_iter().map(row))
             .when(!today.is_empty(), |page| {
-                let clear = self.tools_shown().then(|| {
-                    still_clear(&self.palette, space.clears_last(space.shown))
-                        .opacity(self.tools_opacity())
-                });
-                page.child(divider_box(&self.palette, self.hairline(), clear))
+                page.child(div().flex_none().h(px(TODAY_GAP)))
             })
-            .child(row_box().child(plate(plus, new_tab)))
+            .child(
+                row_box().child(plate(plus, new_tab).when(!today.is_empty(), |plate| {
+                    // No broom: what it shows is the browser's answer for the Space shown, and
+                    // Clear stands where it will with one or without.
+                    let clear = clear_label(&self.palette, self.palette.tertiary());
+                    plate.child(today_line(
+                        &self.palette,
+                        self.hairline(),
+                        None::<gpui::Div>,
+                        clear,
+                    ))
+                })),
+            )
             .children(today.into_iter().map(row))
     }
 
@@ -5425,11 +5693,20 @@ impl Shell {
             }
         }
         if !today.is_empty() {
-            rows.push((None, self.divider(cx).into_any_element()));
+            rows.push((None, self.today_gap(cx).into_any_element()));
         }
         rows.push((None, self.new_tab_row(cx).into_any_element()));
-        for tab in today {
-            rows.push((Some(tab), self.list_row(tab, cx)));
+        // The task cards among the Today tabs, each where `slots` puts it.
+        let cards = (self.shown_space())
+            .map(|space| task_cards::blocks(&space.placed, &today))
+            .unwrap_or_default();
+        for at in 0..=today.len() {
+            for &(_, n, _) in cards.iter().filter(|card| card.0 == at) {
+                rows.push((None, self.task_card(n, cx)));
+            }
+            if let Some(&tab) = today.get(at) {
+                rows.push((Some(tab), self.list_row(tab, cx)));
+            }
         }
         // A dragged row's ghost, over the rest where the pointer has it, unless it's over the
         // favorites or the page. The system draws links and files dragged in.
@@ -5519,12 +5796,13 @@ impl Shell {
     /// `depth` folders in, with a ring at its start, as Arc's (docs/ux-spec.md › Tab rows).
     fn drop_line(&self, y: f32, depth: usize, room: f32) -> impl IntoElement + use<> {
         let left = PLATE_INSET + depth as f32 * FOLDER_INDENT + DROP_RING_X;
+        let colour = self.palette.drop_line();
         let ring = div()
             .flex_none()
             .size(px(DROP_RING))
             .rounded_full()
             .border(px(DROP_LINE))
-            .border_color(rgba(DROP));
+            .border_color(colour);
         div()
             .absolute()
             .top(px(room + y - DROP_RING / 2.))
@@ -5534,7 +5812,7 @@ impl Shell {
             .flex()
             .items_center()
             .child(ring)
-            .child(div().flex_1().h(px(DROP_LINE)).bg(rgba(DROP)))
+            .child(div().flex_1().h(px(DROP_LINE)).bg(colour))
     }
 
     /// What the reveal's window shows: the sidebar in a panel, as far out as it is.
@@ -5552,6 +5830,9 @@ impl Shell {
                 } else {
                     log!("browser: reveal hidden");
                     self.browser.hide_reveal(cx);
+                    // Only this window draws as its motion ends, so the edge knot it hid comes
+                    // back from here (#4499).
+                    self.place_edge_knot(cx);
                 }
             }
         }
@@ -5574,13 +5855,14 @@ impl Shell {
         self.step_drag_shape(window, cx);
         self.step_held_row(window);
         self.step_held_nav(window, cx);
-        self.step_space_slides(window);
+        self.step_space_slides(window, cx);
+        self.step_space_button(window);
         self.step_form_going(cx);
         self.step_scroll_edge(window, cx);
         self.step_tools(window);
         self.step_pinned_turn(window);
         self.step_split_folds(window, cx);
-        self.step_foot(window, cx);
+        self.step_task_list(window, cx);
         let left = REVEAL_INSET - (REVEAL_INSET + self.width()) * (1. - self.reveal_out());
         // On the right, its window ends at the browser window's right edge, and the panel comes
         // out of that edge.
@@ -5624,40 +5906,19 @@ impl Shell {
                 div()
                     .absolute()
                     .left(px(left))
-                    .top(px(match self.bar_on() {
-                        true => crate::tokens::shell::TOP_BAR,
-                        false => REVEAL_INSET,
-                    }))
+                    .top(px(REVEAL_INSET))
                     .bottom(px(REVEAL_INSET))
                     .w(px(self.width()))
                     .rounded(px(REVEAL_RADIUS))
-                    .border(px(0.5))
-                    .border_color(self.palette.faint(REVEAL_BORDER))
-                    .bg(self.gradient(Some(self.palette.underlay.into())))
-                    .children((!self.bar_on()).then(|| self.window_buttons(px(self.width()), cx)))
+                    // It floats over the page, so its edge is the floating level's rim (#4401).
+                    .border(px(HAIRLINE))
+                    .border_color(crate::elevation::Level::Popover.rim_in(&self.palette))
+                    .bg(self.window_fill())
+                    .child(self.window_buttons(px(self.width()), cx))
                     .child(self.sidebar(cx).left_0())
                     .children(edge)
                     .child(self.scroll_listener(false, cx)),
             )
-            // Its window spans the bar's end over the sidebar's column, so it draws the bar's
-            // buttons and the window's where the bar has them, and they take its clicks.
-            .children(self.bar_on().then(|| {
-                let column = match self.right {
-                    true => span - self.width(),
-                    false => 0.,
-                };
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(column))
-                    .w(px(self.width()))
-                    .h(px(crate::tokens::shell::TOP_BAR))
-                    .children(
-                        (!self.buttons_at_bar_end())
-                            .then(|| self.window_buttons(px(self.width()), cx)),
-                    )
-                    .children(self.nav_buttons(cx))
-            }))
             .child(self.reveal_listener(cx))
             // The mouse's back and forward buttons over the panel page the Spaces, as over the
             // docked sidebar, its window hearing them as the browser window does.
@@ -5684,7 +5945,7 @@ impl Shell {
     fn window_buttons(&self, across: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let right = self.right;
         if cfg!(target_os = "windows") {
-            return self.windows_buttons(right || self.buttons_at_bar_end(), cx);
+            return self.windows_buttons(right, cx);
         }
         let zoom = if self.maximized {
             "icons/window-restore.svg"
@@ -5801,7 +6062,9 @@ impl Shell {
                             .size(px(WINDOWS_BUTTON_GLYPH))
                             .text_color(ink)
                             .when(close, |svg| {
-                                svg.group_hover(glyph, |style| style.text_color(gpui::white()))
+                                svg.group_hover(glyph, |style| {
+                                    style.text_color(rgb(WINDOWS_CLOSE_GLYPH))
+                                })
                             }),
                     )
             }))
@@ -5826,6 +6089,42 @@ fn card(bounds: Bounds<Pixels>, radius: f32, fill: Rgba) -> gpui::Div {
         .h(bounds.size.height)
         .rounded(px(radius))
         .bg(fill)
+}
+
+/// The line round a card at `bounds` where it faces the window, outside it, on every side but
+/// the one that meets the sidebar: `open` is None with no sidebar beside it, or whether that side
+/// is the right. It has no fill, as the card's own may show the window through.
+fn card_outline(bounds: Bounds<Pixels>, radius: f32, open: Option<bool>, color: Hsla) -> gpui::Div {
+    #[cfg(test)]
+    PAGE_OUTLINES.with_borrow_mut(|lines| lines.push((bounds, radius, open, color)));
+    let width = px(PAGE_OUTLINE_WIDTH);
+    let [left, right] = [Some(false), Some(true)].map(|side| match open == side {
+        true => px(0.),
+        false => width,
+    });
+    div()
+        .absolute()
+        .left(bounds.left() - left)
+        .top(bounds.top() - width)
+        .w(bounds.size.width + left + right)
+        .h(bounds.size.height + 2. * width)
+        .rounded(px(radius + PAGE_OUTLINE_WIDTH))
+        .border_color(color)
+        .border_t(width)
+        .border_b(width)
+        .border_l(left)
+        .border_r(right)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What `card_outline` was asked for since a test last took it: each page's box, its corner,
+    /// its side with no line and the line's colour, for a test of the page area's outline.
+    static PAGE_OUTLINES: std::cell::RefCell<Vec<(Bounds<Pixels>, f32, Option<bool>, Hsla)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// What `own_plane` drew since a test last took it: each plane's box, its corner and its fill.
+    static OWN_PLANES: std::cell::RefCell<Vec<(Bounds<Pixels>, f32, Rgba)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// `way`, but past `low` or `high` only a little further, on the Space pages' rubber band.
@@ -5853,7 +6152,7 @@ fn settle_progress(start: Instant) -> Option<f32> {
 }
 
 /// How far the list's motion is `t` seconds in, or None once it's done.
-fn row_spring(t: f32) -> Option<f32> {
+pub(crate) fn row_spring(t: f32) -> Option<f32> {
     spring(t, ROW_RESPONSE, ROW_DAMPING)
 }
 
@@ -5908,6 +6207,7 @@ fn slots(
     pinned: &[u64],
     blocks: &[(usize, u64, usize, f32)],
     today: &[u64],
+    cards: &[(usize, u64, f32)],
 ) -> HashMap<Slot, f32> {
     let rows = (pinned.iter().enumerate())
         .flat_map(|(at, &tab)| {
@@ -5916,9 +6216,14 @@ fn slots(
                 .map(|&(_, folder, run, room)| (Slot::Live(folder, run), room));
             std::iter::once((Slot::Tab(tab), ROW_PITCH)).chain(live)
         })
-        .chain((!today.is_empty()).then_some((Slot::Divider, DIVIDER_HEIGHT)))
+        .chain((!today.is_empty()).then_some((Slot::Divider, TODAY_GAP)))
         .chain([(Slot::NewTab, ROW_PITCH)])
-        .chain(today.iter().map(|&tab| (Slot::Tab(tab), ROW_PITCH)));
+        .chain((0..=today.len()).flat_map(|at| {
+            let cards = (cards.iter())
+                .filter(move |card| card.0 == at)
+                .map(|&(_, n, room)| (Slot::Task(n), room));
+            cards.chain(today.get(at).map(|&tab| (Slot::Tab(tab), ROW_PITCH)))
+        }));
     let mut top = head;
     rows.map(|(slot, height)| {
         top += height;
@@ -5995,25 +6300,18 @@ pub(super) fn dashed_plate(color: Hsla, radius: f32) -> gpui::Canvas<()> {
     )
 }
 
-/// A Space's icon before its name, in the name row `name_box` makes, if it has one: its emoji, or
-/// its glyph in the name's colour.
+/// A Space's glyph before its name, in the name row `name_box` makes, if it has one.
 pub(super) fn space_icon(palette: &Palette, icon: &str) -> Option<gpui::Div> {
     space_icon_drawn(palette, icon).map(icon_slot)
 }
 
-/// A Space's emoji, or its glyph in the name's colour, if it has an icon.
+/// A Space's glyph in the name's colour, if it has one. A Space with none, or with an emoji kept
+/// from before marks were glyphs only (#4400), has no mark beside its name, where its letter
+/// would only say the name's first again.
 pub(super) fn space_icon_drawn(palette: &Palette, icon: &str) -> Option<gpui::AnyElement> {
-    match SpaceIcon::parse(icon) {
-        SpaceIcon::Dot => None,
-        SpaceIcon::Emoji(emoji) => Some(SharedString::from(emoji.to_string()).into_any_element()),
-        SpaceIcon::Glyph(index) => Some(
-            svg()
-                .path(GLYPHS[index].1)
-                .size(px(SPACE_GLYPH))
-                .text_color(palette.text(SPACE_NAME))
-                .into_any_element(),
-        ),
-    }
+    let ink = palette.text(SPACE_NAME);
+    (SpaceIcon::parse(icon).glyph_path())
+        .map(|_| crate::space_icon::mark(icon, "", SPACE_GLYPH, ink))
 }
 
 /// The place before a Space's name that its icon takes, with `drawn` in it.
@@ -6031,7 +6329,56 @@ pub(super) fn icon_slot(drawn: impl IntoElement) -> gpui::Div {
         .child(drawn)
 }
 
-/// The divider under the pinned tabs: a line, and `clear` at its end while it shows.
+#[cfg(test)]
+thread_local! {
+    /// The room the New Tab line's hairline had when it was last painted, and whether it was
+    /// drawn in it, for a test of a narrow sidebar's.
+    static TODAY_HAIRLINE: std::cell::Cell<Option<(Pixels, bool)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The New Tab line's hairline in `color`, `line` thick, over the room it's laid out in. In room
+/// shorter than the line's own gap it isn't drawn: what would be left of it is a dot between the
+/// label and Clear, which reads as a fault and not as a line.
+fn today_hairline(color: Hsla, line: Pixels) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |room, _, window, _| {
+            let drawn = room.size.width >= px(DIVIDER_GAP);
+            #[cfg(test)]
+            TODAY_HAIRLINE.set(Some((room.size.width, drawn)));
+            if drawn {
+                window.paint_quad(gpui::fill(room, color));
+            }
+        },
+    )
+    .flex_1()
+    .h(line)
+}
+
+/// The New Tab line's own line, after its label while there are tabs today: a hairline that takes
+/// the room the label leaves, where that is a line's worth, then `clear`, which ends where the
+/// titles do, with or without `broom` before it: the hairline alone gives way to that.
+fn today_line(
+    palette: &Palette,
+    line: Pixels,
+    broom: Option<impl IntoElement>,
+    clear: impl IntoElement,
+) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(CLEAR_HEIGHT))
+        .ml(px(DIVIDER_GAP))
+        .mr(px(TITLE_END_INSET))
+        .flex()
+        .items_center()
+        .child(today_hairline(palette.faint(DIVIDER), line))
+        .children(broom)
+        .child(clear)
+}
+
+/// The divider of a Space's card in the Library: a line, and `clear` at its end while it shows.
 fn divider_box(palette: &Palette, line: Pixels, clear: Option<impl IntoElement>) -> gpui::Div {
     // Clear ends where the titles do, 17 in from the edge.
     let right = if clear.is_some() {
@@ -6053,11 +6400,9 @@ fn divider_box(palette: &Palette, line: Pixels, clear: Option<impl IntoElement>)
     )
 }
 
-/// The divider's Clear: the word, after `arrow` while it would close the last Today tabs (Arc).
-/// The word stays at the titles' end, and the arrow's room opens `room` of the way before it, which
-/// moves the line's end, so nothing jumps as the arrow comes and goes. It hangs out by a margin
-/// that takes its clicks, and the word keeps its place.
-fn clear_label(palette: &Palette, arrow: AnyElement, room: f32, color: f32) -> gpui::Div {
+/// The divider's Clear: the word alone, at the titles' end, whatever Clear would close. It hangs
+/// out by a margin that takes its clicks, and the word keeps its place.
+fn clear_label(palette: &Palette, color: f32) -> gpui::Div {
     div()
         .flex_none()
         .ml(px(DIVIDER_GAP - CLEAR_HIT_OUT))
@@ -6067,36 +6412,8 @@ fn clear_label(palette: &Palette, arrow: AnyElement, room: f32, color: f32) -> g
         .flex()
         .items_center()
         .text_size(px(text::SMALL))
-        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.text(color))
-        .child(
-            div()
-                .relative()
-                .flex_none()
-                .h_full()
-                .w(px(room * CLEAR_ARROW_ROOM))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px((CLEAR_HEIGHT - CLEAR_ARROW) / 2.))
-                        .right(px(CLEAR_GAP - CLEAR_ARROW_INSET))
-                        .child(arrow),
-                ),
-        )
         .child("Clear")
-}
-
-/// Clear, with the arrow while `arrow`, where it doesn't change on the button: a Space's page
-/// beside the one shown, and a Library card.
-fn still_clear(palette: &Palette, arrow: bool) -> gpui::Div {
-    let glyph = match arrow {
-        true => svg()
-            .path(ARROW_DOWN)
-            .size(px(CLEAR_ARROW))
-            .text_color(palette.text(CLEAR)),
-        false => return clear_label(palette, div().into_any_element(), 0., CLEAR),
-    };
-    clear_label(palette, glyph.into_any_element(), 1., CLEAR)
 }
 
 /// "+ New Tab": its plus and its label. The plus is drawn as a favicon is, so it centres on the
@@ -6105,10 +6422,11 @@ fn new_tab_label(palette: &Palette) -> (gpui::Svg, gpui::Div) {
     let plus = svg()
         .path("icons/plus.svg")
         .size(px(FAVICON_DRAWN))
-        .text_color(palette.glyph(NEW_TAB_PLUS));
+        .text_color(palette.glyph(palette.secondary()));
     let label = div()
+        .flex_none()
         .text_size(px(text::BODY))
-        .text_color(palette.text(NEW_TAB))
+        .text_color(palette.text(palette.secondary()))
         .child("New Tab");
     (plus, label)
 }
@@ -6139,7 +6457,7 @@ fn folder_icon(palette: &Palette, open: bool, elided: bool) -> AnyElement {
     svg()
         .path(swap::folder_glyph(open, elided))
         .size(px(FAVICON_DRAWN))
-        .text_color(palette.text(SECONDARY))
+        .text_color(palette.glyph(ICON_INK))
         .into_any_element()
 }
 
@@ -6177,28 +6495,20 @@ fn split_plate(segments: impl IntoIterator<Item = impl IntoElement>) -> gpui::Di
         .children(segments)
 }
 
-/// The selected tab's plate, at `opacity` while it fades in, a step firmer at rest in Developer
-/// Mode, which the pointer takes to the same plate as another tab's.
-fn selected_plate(
-    palette: &Palette,
-    plate: gpui::Div,
-    opacity: f32,
-    hover: f32,
-    developer: bool,
-) -> gpui::Div {
-    let fill = palette.selected(hover);
-    let firmer = if developer {
-        DEVELOPER_SELECTED - crate::palette::STATE_SELECTED
-    } else {
-        0.
-    };
-    let fill = Hsla {
-        a: (fill.a + firmer * (1. - hover)).min(1.),
-        ..fill
-    };
-    plate
-        .bg(fill.opacity(fill.a * opacity))
-        .shadow(palette.selected_shadow(opacity))
+/// The selected tab's plate, at `opacity` while it fades in. It's the palette's in every mode: a
+/// fill firmer than the one the palette reckoned takes its title under what text needs over a
+/// bright window, so Developer Mode's mark is its outline alone.
+fn selected_plate(palette: &Palette, plate: gpui::Div, opacity: f32, hover: f32) -> gpui::Div {
+    let fill = palette.shown(hover).opacity(opacity);
+    #[cfg(test)]
+    SHOWN_FILL.set(Some(fill));
+    plate.bg(fill)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The fill `selected_plate` last laid, for a test of what a row's plate is drawn in.
+    static SHOWN_FILL: Cell<Option<Hsla>> = const { Cell::new(None) };
 }
 
 /// The shown tab's outline in Developer Mode, inside its plate's or tile's `radius` corners, over
@@ -6220,8 +6530,13 @@ fn title(palette: &Palette, title: SharedString, selected: bool) -> gpui::Div {
         .min_w_0()
         .truncate()
         .text_size(px(text::BODY))
-        .text_color(palette.text(if selected { TITLE } else { UNSELECTED_TITLE }))
+        .text_color(title_ink(palette, selected))
         .child(title)
+}
+
+/// A row's title's ink, the selected row's firmer.
+fn title_ink(palette: &Palette, selected: bool) -> gpui::Hsla {
+    palette.text(if selected { TITLE } else { UNSELECTED_TITLE })
 }
 
 /// How far a fade from `from` to `to` has come `elapsed` seconds into `duration`, on the scroll
@@ -6453,6 +6768,7 @@ mod tests {
             name: "Space 1".into(),
             color: None,
             theme: None,
+            transparency: None,
             icon: Default::default(),
             profile: 0,
             agent: Default::default(),
@@ -6463,6 +6779,7 @@ mod tests {
             shown: 0,
             peeked: Vec::new(),
             live_rooms: Default::default(),
+            placed: Vec::new(),
         }
     }
 

@@ -52,13 +52,17 @@ struct Overlay {
 }
 
 /// The size an overlay grows from, over how long, how long its fade in takes, and how long it fades
-/// out as it hides, or None for a popover's shrink.
+/// out as it hides, or None for a popover's shrink, and the curves its growth, its fade in and its
+/// going run on.
 #[derive(Clone, Copy)]
 struct Growth {
     from: f32,
     seconds: f32,
     fade: f32,
     out: Option<f32>,
+    grow_curve: Curve,
+    fade_curve: Curve,
+    out_curve: Curve,
 }
 
 const POPOVER: Growth = Growth {
@@ -66,6 +70,9 @@ const POPOVER: Growth = Growth {
     seconds: GROW,
     fade: GROW_FADE,
     out: None,
+    grow_curve: GROW_CURVE,
+    fade_curve: LINEAR,
+    out_curve: motion::EASE_IN,
 };
 
 struct Shown {
@@ -74,8 +81,8 @@ struct Shown {
 }
 
 thread_local! {
-    static OVERLAYS: RefCell<[Option<Overlay>; 7]> =
-        const { RefCell::new([None, None, None, None, None, None, None]) };
+    static OVERLAYS: RefCell<[Option<Overlay>; 6]> =
+        const { RefCell::new([None, None, None, None, None, None]) };
     /// The app's overlays that have each browser window's keyboard, by their views.
     static LENT: RefCell<Vec<(bc::bc_id, usize)>> = const { RefCell::new(Vec::new()) };
     /// Reduce Motion, under which they grow and shrink no more, and only fade.
@@ -128,14 +135,13 @@ pub(crate) fn keyboard_lent_to_another(window: bc::bc_id, view: *mut c_void) -> 
 /// and HOST_BOOST_EDITOR.
 const PICKERS: [c_int; 3] = [1, 2, 4];
 
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 6] = [
     "command bar",
     "icon picker",
     "theme picker",
     "folder preview",
     "boost editor",
     "tab switcher",
-    "agent request",
 ];
 
 fn with_overlay<R>(overlay: c_int, f: impl FnOnce(&mut Overlay) -> R) -> Option<R> {
@@ -220,16 +226,31 @@ pub extern "C" fn host_set_overlay_shrink(overlay: c_int) {
     with_overlay(overlay, |o| o.shrinks = true);
 }
 
+/// A small floating surface's motion: all of it on one curve (motion.rs).
 #[unsafe(no_mangle)]
-pub extern "C" fn host_set_overlay_motion(overlay: c_int, from: f64, seconds: f64, out: f64) {
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn host_set_overlay_motion(
+    overlay: c_int,
+    from: f64,
+    seconds: f64,
+    out: f64,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+) {
     let (from, seconds, out) = (from as f32, seconds as f32, out as f32);
     let out = (out > 0.).then_some(out);
+    let curve = Curve(x1 as f32, y1 as f32, x2 as f32, y2 as f32);
     with_overlay(overlay, |o| {
         o.motion = Growth {
             from,
             seconds,
             fade: seconds,
             out,
+            grow_curve: curve,
+            fade_curve: curve,
+            out_curve: curve,
         }
     });
 }
@@ -302,20 +323,22 @@ pub extern "C" fn host_show_overlay(
         from,
         seconds,
         fade,
+        grow_curve,
+        fade_curve,
         ..
     } = growth;
     let scale = Track {
         from: shrunk(from),
         to: 1.,
         seconds,
-        curve: GROW_CURVE,
+        curve: grow_curve,
     };
     if let Some(origin) = grows {
         let opacity = Track {
             from: 0.,
             to: 1.,
             seconds: fade,
-            curve: LINEAR,
+            curve: fade_curve,
         };
         motion::start(
             view,
@@ -332,7 +355,7 @@ pub extern "C" fn host_show_overlay(
             from: 0.,
             to: 1.,
             seconds,
-            curve: LINEAR,
+            curve: fade_curve,
         };
         shadows::follow(
             overlay,
@@ -490,7 +513,15 @@ fn hide(overlay: c_int) -> bool {
     gpui_linux::set_overlay_keyboard(view, false, left_overlay);
     lend_keyboard(window, view, false);
     // It fades where it is, unless it shrinks back.
-    let (shrinks, Growth { from, out, .. }) = growth;
+    let (
+        shrinks,
+        Growth {
+            from,
+            out,
+            out_curve,
+            ..
+        },
+    ) = growth;
     let (to, seconds) = (
         if shrinks { shrunk(from) } else { 1. },
         out.unwrap_or(SHRINK),
@@ -499,13 +530,13 @@ fn hide(overlay: c_int) -> bool {
         from: 1.,
         to,
         seconds,
-        curve: motion::EASE_IN,
+        curve: out_curve,
     };
     let opacity = Track {
         from: 1.,
         to: 0.,
         seconds,
-        curve: motion::EASE_IN,
+        curve: out_curve,
     };
     motion::start(
         view,
@@ -519,7 +550,7 @@ fn hide(overlay: c_int) -> bool {
         from: 1.,
         to: 0.,
         seconds,
-        curve: LINEAR,
+        curve: out_curve,
     };
     shadows::follow(
         overlay,

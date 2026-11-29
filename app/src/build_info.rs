@@ -140,6 +140,17 @@ fn windows_install(updater: Updater) -> &'static str {
 /// is built in a crate of its own (linux/, windows/), whose version isn't the app's.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The channel this copy's crash reports and daily counts name, so the rework's daily copy's and a
+/// nightly's never mix with a release's: the rework's whatever its track, else the track it was
+/// built for.
+pub fn channel(nightly: bool) -> &'static str {
+    match (option_env!("APP_REWORK").is_some(), nightly) {
+        (true, _) => "rework",
+        (false, true) => "nightly",
+        (false, false) => "release",
+    }
+}
+
 /// The version Settings › About shows, with the build number build.sh gives a prod build.
 pub fn version() -> String {
     match option_env!("APP_BUILD") {
@@ -269,17 +280,6 @@ fn windows_system(product: Option<&str>, release: Option<&str>, build: Option<&s
 /// The first build of Windows 11.
 const WINDOWS_11: u32 = 22000;
 
-/// Whether this is Windows 11, which rounds a window's corners, by its build.
-#[cfg(windows)]
-pub fn windows_11() -> bool {
-    static BUILD: LazyLock<u32> = LazyLock::new(|| {
-        windows_current_version("CurrentBuildNumber")
-            .and_then(|build| build.trim().parse().ok())
-            .unwrap_or(0)
-    });
-    *BUILD >= WINDOWS_11
-}
-
 /// A text value of Windows's own key for its version, as the registry holds it.
 #[cfg(windows)]
 fn windows_current_version(name: &str) -> Option<String> {
@@ -343,6 +343,13 @@ fn chip() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_names_the_channel_it_was_built_for() {
+        // The rework's copy is built with build.sh rework, never in the tests.
+        assert_eq!(channel(false), "release");
+        assert_eq!(channel(true), "nightly");
+    }
 
     fn made_up() -> BuildInfo {
         BuildInfo {

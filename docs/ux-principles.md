@@ -50,7 +50,7 @@ Each principle has what was **seen**, with the spec section it comes from, our *
 
 - **Seen.** Deleting a Space asks first, then archives its tabs instead of destroying them, and a toast offers ⌘Z. Clear asks nothing, and ⌘Z brings the tabs back. A closed Today tab goes to the archive. Cancel on a new Space deletes it and goes back to the Space it was made from.
 - **Reading.** Confirmations train people to click through. Undo lets them act fast and recover.
-- **Applies.** A destructive action gets an undo first, an edit on the window's one ⌘Z history (ux-spec › Undo, everywhere). It asks as well only when a lot goes at once, and offers the undo anyway. One no undo can bring back, such as deleting a profile with its cookies and logins or removing an extension with its data, asks every time (ours).
+- **Applies.** A destructive action gets an undo instead of a question, an edit on the window's one ⌘Z history (ux-spec › Undo, everywhere), and it never asks, however much goes at once: Arc's Delete Space asks, ours doesn't (the owner, 2026-11-27). A private window keeps its history too, in memory alone. Only what no undo can bring back asks, every time: Clear History, deleting a profile with its cookies and logins, removing an extension with its data, and removing threads' kept conversations (Library › Threads' Clear, Settings › Threads' Remove All). Quitting ends every window's history.
 
 ## Teach the keys where they're used
 
@@ -68,7 +68,7 @@ Each principle has what was **seen**, with the spec section it comes from, our *
 
 - **Seen.** Making a Space plays an illustration for about 2 s, and the pull glows. Switching, closing and clearing tabs have no flourish. A press on a row shows its tab, and one on a folder opens or closes it, before the release, 100 to 300 ms sooner than a click would (Sidebar › Behavior › Showing a tab).
 - **Reading.** What you do a hundred times a day must be instant. What you do once a month can be a moment.
-- **Applies.** Decoration goes on rare paths. Hot paths stay plain and fast (the performance gate in [roadmap.md](roadmap.md)), and act on the press when a drag that follows can carry what it did. We skip Arc's illustrations: the art is Arc's, and a 2 s wait isn't how we want it to feel.
+- **Applies.** Decoration goes on rare paths. Hot paths stay plain and fast (the performance gate in [roadmap.md](roadmap.md)), and act on the press when a drag that follows can carry what it did. The command bar opens and closes in one frame, though Dia's moves: it's the hottest path there is, and the user's next keystroke is already on its way, so any motion would only stand between them and what they type. We skip Arc's illustrations: the art is Arc's, and a 2 s wait isn't how we want it to feel.
 
 ## Pay when it's looked at
 

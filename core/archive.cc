@@ -6,6 +6,7 @@
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
+#include "browser_core/closed_rule.h"
 #include "browser_core/host.h"
 #include "browser_core/session.h"
 
@@ -100,16 +101,42 @@ void Archive(bc_id tab,
              const GURL& url,
              const std::string& title,
              const base::Uuid& space,
-             bool little) {
+             bool little,
+             bool reopens,
+             const std::string& profile) {
   Tabs().insert(Tabs().begin(), {.id = NewId(),
                                  .url = url,
                                  .title = title,
                                  .archived = base::Time::Now(),
                                  .tab = tab,
                                  .little = little,
-                                 .space = space});
+                                 .space = space,
+                                 .reopens = reopens,
+                                 .profile = profile});
   Prune();
   Changed();
+}
+
+bool ArchiveHolds(bc_id tab) {
+  if (!tab) {
+    return false;
+  }
+  return std::ranges::contains(Tabs(), tab, &ArchivedTab::tab) ||
+         std::ranges::any_of(Removals(), [tab](const Removal& removal) {
+           return std::ranges::any_of(removal.tabs,
+                                      [tab](const auto& each) { return each.second.tab == tab; });
+         });
+}
+
+std::vector<bc_id> ArchiveWithHistory() {
+  std::vector<closed_rule::Closed> rows;
+  rows.reserve(Tabs().size());
+  for (const ArchivedTab& row : Tabs()) {
+    rows.push_back({.id = row.tab, .at = row.archived, .by_user = row.reopens});
+  }
+  std::vector<bc_id> tabs = closed_rule::WithHistory(rows);
+  std::erase(tabs, 0);
+  return tabs;
 }
 
 void Unarchive(bc_id tab) {

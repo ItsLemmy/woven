@@ -133,14 +133,37 @@ sign_in() {
 # whenever the focus came later.
 sign_in_type() {
   local before=$step typed
-  [ -z "$focus_logged" ] ||
+  if [ -n "$focus_logged" ]; then
     expect "browser: sync sign-in focused a field on $1\$" "the sign-in page at $1 didn't put its focus in its field"
+    # A focused field isn't a painted page: until it has painted Blink drops the keys (#4019, #4222,
+    # #4501), which the core logs from 0.2.0 on as it does the focus.
+    expect "browser: sync sign-in painted $1\$" "the sign-in page at $1 didn't paint"
+  fi
+  sign_in_window_focused
   sign_in_keys type "$2"
   [ -n "$focus_logged" ] && [ "$step" != "$before" ] || return 0
   typed=$step
   sed -n "/^browser: drive $before: /,/^browser: drive $typed: /p" "$log" |
     grep -q "browser: sync sign-in focused a field on $1\$" ||
     fail "the keys for the sign-in page at $1 went in before the page put its focus in its field"
+  sed -n "/^browser: drive $before: /,/^browser: drive $typed: /p" "$log" |
+    grep -q "browser: sync sign-in painted $1\$" ||
+    fail "the keys for the sign-in page at $1 went in before the page had painted"
+}
+# Under Wayland, waits up to 10 s for sway to have given the sign-in window the keyboard, as X11's
+# windowactivate --sync does: the driver's keys go to whichever window sway focuses, and ones typed
+# in the middle of the focus moving were lost (#4222).
+sign_in_window_focused() {
+  [ "$(uname)" = Linux ] && [ -n "${WAYLAND_DISPLAY:-}" ] || return 0
+  installed jq "waiting for sway to focus the sign-in window"
+  for _ in $(seq 100); do
+    swaymsg -t get_tree 2> /dev/null | jq -e --argjson pid "$pid" \
+      'any(.. | objects; .pid? == $pid and .name? == "localhost" and .focused? == true)' \
+      > /dev/null && return 0
+    sleep 0.1
+  done
+  fail "sway never focused the sign-in window: it has $(swaymsg -t get_tree 2> /dev/null |
+    jq -r '[.. | objects | select(.focused? == true) | "\(.pid?) \(.name?)"] | join(", ")')"
 }
 # Once the sign-in window has closed, Settings has the keyboard again: on Linux as the window
 # manager would give it, from xdotool or sway, as Settings' window is titled by its tab; the Mac's
@@ -156,18 +179,20 @@ settings_keyboard() {
     return 0
   fi
   if windows; then
-    python3 -I check/app-windows.py foreground "$(cat "/proc/$pid/winpid")" Sync > /dev/null ||
+    python3 -I check/app-windows.py foreground "$(cat "/proc/$pid/winpid")" 'Sync & Import' \
+      > /dev/null ||
       fail "Settings couldn't have the keyboard again"
     return 0
   fi
   if [ "$(uname)" = Linux ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
-    swaymsg "[pid=$pid title=\"^Sync\$\"] focus" > /dev/null ||
+    swaymsg "[pid=$pid title=\"^Sync & Import\$\"] focus" > /dev/null ||
       fail "sway couldn't give $on's Settings the keyboard"
     return 0
   fi
   [ "$(uname)" = Linux ] && [ -z "${WAYLAND_DISPLAY:-}" ] || return 0
   installed xdotool "giving Settings the keyboard back"
-  settings=$(timeout 10 xdotool search --all --onlyvisible --pid "$(window_pid)" --name '^Sync$' | head -1)
+  settings=$(timeout 10 xdotool search --all --onlyvisible --pid "$(window_pid)" \
+    --name '^Sync & Import$' | head -1)
   [ -n "$settings" ] || fail "the X server has no Settings window"
   xdotool windowactivate --sync "$settings" 2>/dev/null || xdotool windowfocus --sync "$settings" ||
     fail "Settings couldn't have the keyboard again"
@@ -271,13 +296,13 @@ start() {
   device "$1"
   await_load
 }
-# Shows Settings › Sync and starts signing in.
+# Shows Settings › Sync & Import and starts signing in.
 open_sign_in() {
   send menu Settings…
   expect '^browser: settings shown ' "Settings… didn't show Settings on $on"
-  send clickkey $(drawn "toolbar Sync")
-  expect '^browser: settings tab Sync$' "a click on Sync didn't show its tab on $on"
-  at=$(drawn "sync sign-in") || fail "Settings › Sync didn't draw Sign In on $on"
+  send clickkey $(drawn "toolbar Sync & Import")
+  expect '^browser: settings tab Sync & Import$' "a click on Sync & Import didn't show its tab on $on"
+  at=$(drawn "sync sign-in") || fail "Settings › Sync & Import didn't draw Sign In on $on"
   send clickkey $at
   expect '^browser: account SigningIn None$' "Sign In didn't start signing in on $on"
   await 'browser: sync sign-in loaded /authorize$' ||

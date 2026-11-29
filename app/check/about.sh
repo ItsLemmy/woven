@@ -1,9 +1,9 @@
 # check.sh runs this at 420.
 # About ilo shows Settings on its About tab, and the Open of each of its Licence, Notices and
 # Libraries rows opens the file the build carries for it (tools/licences.sh) in a tab, which loads.
-# Off the Mac, where no menu bar holds ilo's menu, the footer's menu control before the + opens it
+# Off the Mac, where no menu bar holds ilo's menu, the footer's menu control before the Space button opens it
 # (#3148): escape closes it, and down and return in it run Settings…, which shows Settings.
-# Sync, which fits its card, doesn't scroll under a scroll.
+# Sync & Import, which fits its card, doesn't scroll under a scroll.
 # It names the engine's Chromium version wherever the engine carries one: the Mac's framework
 # always, and beside chrome Linux's VERSION and Windows's manifest, in engines packaged since. On
 # Windows, first, a click in the page once its window is back from minimized gives it the keyboard.
@@ -35,7 +35,7 @@ if windows; then
   in_browser RenderWidgetHostViewCocoa \
     "a click on the page once the window was back from minimized didn't give it the keyboard"
   page_shortcut , settings
-  expect '^browser: settings shown General$' "⌘, from the page didn't show Settings on its General tab"
+  settings_on_general "⌘, from the page didn't show Settings"
   settings_drew General
   send key w cmd
   expect '^browser: settings hidden$' "⌘W didn't hide Settings"
@@ -45,7 +45,7 @@ if [ "$(uname)" != Darwin ]; then
   # The control's middle: 8 and a pitch of 34 in from the sidebar's 228, 25 above the window's foot.
   check_layout
   control="170 $((${content#*x} - 25))"
-  app_menu=$(cased "Settings…, Import from Other Browsers…, Privacy Policy, About ilo, Quit ilo")
+  app_menu=$(cased "Settings…, Import from Other Browsers…, Privacy Policy, About $product, Quit $product")
   post click $control
   expect "^browser: menu shown $app_menu\$" "a click on the footer's menu control didn't show ilo's menu: \
 $(grep '^browser: menu shown' "$log" | tail -1)"
@@ -69,9 +69,9 @@ fi
 loaded=
 for row in licence:LICENSE notices:NOTICE libraries:THIRD-PARTY.txt; do
   id=${row%%:*} file=${row#*:}
-  send menu "About ilo"
+  send menu "About $product"
   # Settings says which tab it shows as it opens, changes tab or draws, which differ by OS.
-  expect '^browser: settings \(shown\|tab\|drew\) About$' "About ilo didn't show Settings' About tab"
+  expect '^browser: settings \(shown\|tab\|drew\) About$' "About $product didn't show Settings' About tab"
   if [ -z "$loaded" ] && [ -n "$engine_version" ]; then
     await '^browser: settings about Version .*, on Chromium [0-9]*\.[0-9.]*$' ||
       fail "About didn't name the engine's Chromium version"
@@ -104,22 +104,22 @@ for row in licence:LICENSE notices:NOTICE libraries:THIRD-PARTY.txt; do
   loaded="$loaded $file"
 done
 ../tools/window-screenshot.sh "$pid" "$out/about-opened.png" all || fail "no window to capture"
-# A section that fits its card doesn't scroll: a scroll over Sync, signed out, holds nothing of its
-# name at the card's top, over its title (#2102).
-send menu "About ilo"
-expect '^browser: settings \(shown\|tab\|drew\) About$' "About ilo didn't show Settings again"
+# A section that fits its card doesn't scroll: a scroll over Sync & Import, signed out, holds
+# nothing of its name at the card's top, over its title (#2102).
+send menu "About $product"
+expect '^browser: settings \(shown\|tab\|drew\) About$' "About $product didn't show Settings again"
 # shellcheck disable=SC2046 # x and y
-send clickkey $(drawn "toolbar Sync")
-expect '^browser: settings tab Sync$' "a click on Sync didn't show its tab"
-settings_drew Sync
+send clickkey $(drawn "toolbar Sync & Import")
+expect '^browser: settings tab Sync & Import$' "a click on Sync & Import didn't show its tab"
+settings_drew 'Sync & Import'
 sight=$(grep '^browser: settings card shows ' "$log" | tail -1 | cut -d' ' -f5-)
-at=$(drawn "toolbar Sync")
+at=$(drawn "toolbar Sync & Import")
 send scrollkey $((${at% *} + 300)) $(((${sight%% to *} + ${sight##* to }) / 2)) 120 4
 # The scroll's frames, drawn by the time the next command's done.
 send state
 held=$(sed -n "/^browser: drive $((step - 1)): /,\$p" "$log" | grep '^browser: settings held ' | tail -1)
 [ -z "$held" ] || [ "$held" = 'browser: settings held none' ] ||
-  fail "a scroll over Sync, which fits its card, scrolled it: $held"
+  fail "a scroll over Sync & Import, which fits its card, scrolled it: $held"
 ../tools/window-screenshot.sh "$(app_pid)" "$out/settings-sync-scrolled.png" ||
   fail "no window to capture"
 send key w cmd
@@ -128,4 +128,4 @@ exec 3>&-
 quit
 [ -n "$engine_version" ] || echo "skip: about's engine version. This engine was packaged before" \
   "it carried one (engine/linux/package.sh)."
-echo "ok: About ilo showed About$engine_version_said, and its rows' Open loaded$loaded in tabs.$build_said$minimized$app_menu_said Windows: $out/about.png, $out/about-opened.png"
+echo "ok: About $product showed About$engine_version_said, and its rows' Open loaded$loaded in tabs.$build_said$minimized$app_menu_said Windows: $out/about.png, $out/about-opened.png"

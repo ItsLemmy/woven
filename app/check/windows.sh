@@ -96,20 +96,17 @@ done
 [ "$(grep -c '^browser: empty card shown$' "$log")" -gt "$empties" ] ||
   fail "the new window's empty card didn't show its line"
 ../tools/window-screenshot.sh "$pid" "$out/empty-window.png" all || fail "no window to capture"
-# A click on the card with ⌘T's bar open only closes it: the host closes the bar at the press, and
-# the release mustn't open it again. Another driver step after the bar's report is in gives the
-# release time to have run.
-send key t cmd
-expect '^browser: command bar shown$' "⌘T didn't open the command bar in the new window"
-expect '^browser: new tab plate 1$' "⌘T didn't give New Tab the selected plate"
-opened=$(grep -c '^browser: command new-tab via card$' "$log" || true)
-# Below the bar, which reaches y 410 and covers $page_point.
+# The sidebar's "+ New Tab" gives the card's resting bar the caret, as ⌘T does, and no bar opens
+# over the card, which shows no page (#4140, #4542). A click on the card gives it the caret too.
+send click 100 148
+new_tab_at=$step
+expect '^browser: command new-tab via sidebar$' "a click on \"+ New Tab\" in the new window didn't run New Tab"
+expect '^browser: resting field has the keyboard$' "a click on \"+ New Tab\" didn't give the new window's resting bar the caret"
+# Below the resting bar's rows, which reach y 410.
 send click 600 600
-expect '^browser: command bar hidden$' "a click on the card didn't close the command bar"
-expect '^browser: new tab plate 0$' "a click on the card left New Tab's plate"
 send window 2
-[ "$(grep -c '^browser: command new-tab via card$' "$log" || true)" = "$opened" ] ||
-  fail "the click that closed the command bar opened it again"
+since "$new_tab_at" | grep -q '^browser: \(command bar shown\|new tab plate 1\)$' &&
+  fail "\"+ New Tab\" or a click on the card opened the floating bar over the new window's resting bar"
 
 # Settings opened from the second window and closed by its close button gives the keyboard back to
 # that window, which AppKit makes key from inside the close (#819: the shell heard it there, inside
@@ -558,6 +555,32 @@ if [ -n "${WAYLAND_DISPLAY:-}" ]; then
   echo "skip: Stay On Top: Wayland gives a window no way to stay on top"
 else
   send window 1
+  # On the Mac an overlay's shadow, a window of its own, keeps to the overlay's level as the
+  # window's changes under them: Window › Stay On Top, from the menu bar with ⌘L's bar open, takes
+  # the bar and its shadow up with the window and back down (#4540: the shadow stayed behind, under
+  # the window on top, and over other apps' windows once it went back).
+  if [ "$(uname)" = Darwin ]; then
+    shadow_levels() {
+      send levels
+      levels=$(grep '^browser: levels ' "$log" | tail -1)
+      panel=$(echo "$levels" | sed -n 's/.*GPUIPanel \([0-9-]*\).*/\1/p')
+      shadows=$(echo "$levels" | grep -o 'HostShadowWindow [0-9-]*' | cut -d' ' -f2 | sort -u)
+      [ -n "$shadows" ] || fail "the command bar has no shadow over the window $1: $levels"
+      [ "$shadows" = "$panel" ] ||
+        fail "the command bar's shadow isn't at the bar's level over the window $1: $levels"
+    }
+    send key l cmd
+    expect '^browser: command bar shown$' "⌘L didn't open the command bar for Stay On Top"
+    send menu "Stay On Top"
+    expect '^browser: stays on top 1$' "Window › Stay On Top didn't keep the window on top"
+    shadow_levels "on top"
+    ../tools/window-screenshot.sh "$pid" "$out/stay-on-top-shadow.png" all || fail "no window to capture"
+    send menu "Stay On Top"
+    expect '^browser: stays on top 0$' "Window › Stay On Top didn't let the window go back"
+    shadow_levels "let go"
+    send key escape
+    expect '^browser: command bar hidden$' "escape didn't close the command bar after Stay On Top"
+  fi
   bar_command stay-on-top "Stay On Top" "stay on top"
   expect '^browser: stays on top 1$' "Stay On Top didn't keep the window on top"
   send window $driven_fourth
@@ -577,8 +600,8 @@ else
     send key s cmd
     expect '^browser: sidebar hidden$' "⌘S didn't hide the sidebar of the window on top"
     send move 600 400
-    send move 3 300
-    send move 3 306
+    send move 0 300
+    send move 0 306
     expect '^browser: reveal shown$' "the pointer at the edge of the window on top didn't bring its sidebar out"
     expect '^browser: reveal window shown$' "the sidebar out of the window on top didn't come on screen"
     send stack
@@ -637,8 +660,8 @@ else
   echo "skip: a launch asking for a new window: the Mac's Dock has the items, which little checks, and on Windows the engine isn't built with this core/main_delegate.cc."
 fi
 
-# ⌘N from a window full screen of its own opens one that goes full screen too, then opens its command
-# bar (#669), on Windows as elsewhere.
+# ⌘N from a window full screen of its own opens one that goes full screen too, then gives its resting
+# bar the caret (#669, #4542), on Windows as elsewhere.
 send window 1
 send fullscreen
 expect '^browser: window entered full screen$' "the first window didn't go full screen for ⌘N"
@@ -715,8 +738,8 @@ if [ "$(uname)" = Darwin ] || windows || x11; then
   # the first window: the driver stands in for that, as it does for another app's.
   send window $driven_sixth
   set -- $(row 0)
-  send dragover $1 $(($2 - 20)) tab $c
-  send dragdrop $1 $(($2 - 20))
+  send dragover $1 $(($2 - 17)) tab $c
+  send dragdrop $1 $(($2 - 17))
   expect '^browser: drag dropped$' "the second window's list didn't take the tab dragged from the first"
   expect "^browser: tab $c dropped from window $first in today 0\$" \
     "the second window's list didn't put the tab where its line was"
@@ -731,16 +754,16 @@ if [ "$(uname)" = Darwin ] || windows || x11; then
   send key z cmd shift
   expect "^browser: window $sixth shows $c\$" "⇧⌘Z didn't bring the tab back to the second window's list"
   if windows; then
-    # The picture a drag of its row shows (#1859): the row's band of the sidebar, 228 by 40 points,
+    # The picture a drag of its row shows (#1859): the row's band of the sidebar, 228 by 34 points,
     # as the window draws it, at the window's scale. The driver carries the drag without Windows'
     # own, which shows the picture (#1583), so it has the host make the picture and write it to a
     # file.
     set -- $(row_of $c)
-    send tabpicture 0 $(($2 - 20)) 228 40 "$(cygpath -aw "$out/windows-tab-picture.bmp")"
+    send tabpicture 0 $(($2 - 17)) 228 34 "$(cygpath -aw "$out/windows-tab-picture.bmp")"
     expect '^browser: tab picture [1-9][0-9]*x[1-9][0-9]*$' "the host made no picture of the tab's row"
     picture=$(grep '^browser: tab picture ' "$log" | tail -1 | cut -d' ' -f4)
-    echo "$picture" | awk -Fx '{ exit !($1 >= 228 && $2 >= 40 && $1 / $2 > 5.6 && $1 / $2 < 5.8) }' ||
-      fail "the picture of the tab's row is $picture, not the row's 228 by 40 at the window's scale"
+    echo "$picture" | awk -Fx '{ exit !($1 >= 228 && $2 >= 34 && $1 / $2 > 6.6 && $1 / $2 < 6.8) }' ||
+      fail "the picture of the tab's row is $picture, not the row's 228 by 34 at the window's scale"
   fi
   # Dragged past the second window's bottom edge, its row leaves as the system's drag, and let go
   # over the page, which takes no tab, it opens in a window of its own there, under the pointer.
@@ -805,19 +828,32 @@ send key n cmd
 expect '^browser: window opened [0-9]' "⌘N didn't open a window for the closes in a row"
 closing=$(grep '^browser: window opened ' "$log" | tail -1 | cut -d' ' -f4)
 new_window_bar
+# On the Mac each window closed is freed: nothing of the host's holds it (#4540).
+if [ "$(uname)" = Darwin ]; then
+  send alive mark
+  open_marked=$(sed -n 's/^browser: alive marked //p' "$log" | tail -1)
+fi
 for round in 1 2 3 4; do
   send key w cmd shift
   expect '^browser: window closed [0-9]' "⇧⌘W closed no window in round $round"
   closed=$(since | sed -n 's/^browser: window closed //p' | head -1)
   [ "$closed" = "$closing" ] ||
-    fail "⇧⌘W after ⌘N and escape closed window $closed, not ⌘N's $closing, in round $round (#2648)"
+    fail "⇧⌘W after ⌘N closed window $closed, not ⌘N's $closing, in round $round (#2648)"
   [ "$round" = 4 ] && break
   send key n cmd
   expect '^browser: window opened [0-9]' "⌘N right after ⇧⌘W didn't open a window in round $round"
   closing=$(grep '^browser: window opened ' "$log" | tail -1 | cut -d' ' -f4)
   new_window_bar
 done
-closes_in_a_row=", ⌘N right after ⇧⌘W, escape and ⇧⌘W close ⌘N's window"
+closes_in_a_row=", ⌘N right after ⇧⌘W and ⇧⌘W close ⌘N's window"
+if [ "$(uname)" = Darwin ]; then
+  # The marked window ⌘N opened is closed, and the others stay open.
+  send alive $((open_marked - 1))
+  alive=$(sed -n 's/^browser: alive \([0-9]*\) of [0-9]*$/\1/p' "$log" | tail -1)
+  [ "$alive" = $((open_marked - 1)) ] ||
+    fail "a closed window is still in memory: $alive of the $open_marked open before the closes are, with $((open_marked - 1)) still open"
+  closes_in_a_row="$closes_in_a_row, and each closed window is freed"
+fi
 
 # ⇧⌘W in the last window quits. It's the driver's last command: the app doesn't report it done.
 post key w cmd shift
@@ -825,4 +861,4 @@ exec 3>&-
 await "^browser: window closed $first\$" || fail "⇧⌘W didn't close the last window"
 exited
 forget_engine_sites
-echo "ok: ⌘N opens a window on the same Spaces with no page, whose card shows its one line, and a click on it with the command bar open only closes the bar, which never takes another window's page on a Space switch, is the one other apps take for the window in front with the first in full screen, the Spaces menu acts on it, a click on a row moves its page there live and the window it left draws a picture of the page, a click on which takes the page back, a window switching away from the page gives it back to the one with its picture and keeps the keyboard, ⇧⌘W gives the closed window's tabs back to the other, live, and quits from the last, ⇧↩ in the command bar opens a new window, and Switch to Tab brings forward the window showing the tab${webkit_moved:-}${dragged_out:-}${closes_in_a_row}. Each stage of a page's move between windows: $out/handover-summary.txt. Windows: $out/windows-new.png, $out/empty-window.png, $out/windows-moved.png, $out/windows-pictured.png, $out/windows-pictured-back.png, $out/windows-handed-back.png, $out/windows-closed.png, $out/windows-shift-return.png, $out/windows-switch.png${webkit_moved:+, $out/windows-webkit-pictured.png}"
+echo "ok: ⌘N opens a window on the same Spaces with no page, whose card shows its one line, and "+ New Tab" there gives its resting bar the caret with no bar over it, which never takes another window's page on a Space switch, is the one other apps take for the window in front with the first in full screen, the Spaces menu acts on it, a click on a row moves its page there live and the window it left draws a picture of the page, a click on which takes the page back, a window switching away from the page gives it back to the one with its picture and keeps the keyboard, ⇧⌘W gives the closed window's tabs back to the other, live, and quits from the last, ⇧↩ in the command bar opens a new window, and Switch to Tab brings forward the window showing the tab${webkit_moved:-}${dragged_out:-}${closes_in_a_row}. Each stage of a page's move between windows: $out/handover-summary.txt. Windows: $out/windows-new.png, $out/empty-window.png, $out/windows-moved.png, $out/windows-pictured.png, $out/windows-pictured-back.png, $out/windows-handed-back.png, $out/windows-closed.png, $out/windows-shift-return.png, $out/windows-switch.png${webkit_moved:+, $out/windows-webkit-pictured.png}"

@@ -20,10 +20,12 @@ use gpui::{
     size, svg,
 };
 
+use crate::dismissal::{self, By, Why};
 use crate::elevation::Level;
 use crate::icon_picker::outline;
-use crate::palette::{self, Palette, STATE_HOVERED, STATE_PRESSED};
-use crate::shell::{cubic_bezier, keystroke_keys, scaled::scaled};
+use crate::motion::{LARGE, large, large_opacity};
+use crate::palette::{self, Float, Palette, STATE_HOVERED, STATE_PRESSED};
+use crate::shell::{keystroke_keys, scaled::scaled};
 use crate::tokens::dialog::DIM;
 use crate::tokens::link_preview::{
     BUTTON_GAP, CONTROLS, CONTROLS_GAP, DIM_OPACITY, GLYPH, INSET_MAX, INSET_MIN, INSET_SHARE,
@@ -38,15 +40,11 @@ actions!(link_preview, [Close, Keep]);
 /// The controls' row over the card: their height and the gap under them.
 const OVER_CARD: f32 = CONTROLS + CONTROLS_GAP;
 
-/// The dialog's measured motion, from the link: it grows in over 0.275 s from half its size,
-/// opaque after the first 0.135 s, as the window dims. It shrinks back into the link in 0.2 s,
-/// as fast as an overlay grows in, and grows into the tab's place in 0.275 s. A task's page watched
-/// in the page area zooms out of its thumbnail and back on the same curves (shell/task_area.rs).
-pub(crate) const OPEN: f32 = 0.275;
-const FADE_IN: f32 = 0.135;
+/// A large surface's motion, the dialog's (motion.rs), from the link: it grows in from half its
+/// size, opaque after `LARGE_OPAQUE`, as the window dims, and shrinks back into the link or grows
+/// into the tab's place, each over `LARGE`. A task's page watched in the page area zooms out of its
+/// thumbnail and back the same way (shell/task_area.rs).
 const FROM_SCALE: f32 = 0.5;
-pub(crate) const CLOSE: f32 = 0.2;
-const KEEP: f32 = 0.275;
 /// How long a page under the window is waited for, at most, to be on screen where it was laid out
 /// (page_shown): far past the 26–37 ms it took on Wayland's runner, so it runs out only when the
 /// core can't say, such as for a window with nothing on screen, and the preview goes on as if it
@@ -278,10 +276,10 @@ struct Pose {
 impl Pose {
     /// `seconds` after the window was first on screen.
     fn arriving(seconds: f32) -> Self {
-        let t = (seconds / OPEN).min(1.);
-        let opacity = (seconds / FADE_IN).min(1.);
+        let t = (seconds / LARGE).min(1.);
+        let opacity = large_opacity(seconds);
         Pose {
-            scale: FROM_SCALE + (1. - FROM_SCALE) * cubic_bezier(0., 0., 0.58, 1., t),
+            scale: FROM_SCALE + (1. - FROM_SCALE) * large(seconds),
             kept: 0.,
             page: opacity,
             card: opacity,
@@ -291,8 +289,8 @@ impl Pose {
 
     /// `seconds` after it started leaving back into the link, from `self`.
     fn closing(self, seconds: f32) -> Self {
-        let t = (seconds / CLOSE).min(1.);
-        let shrink = cubic_bezier(0.42, 0., 1., 1., t);
+        let t = (seconds / LARGE).min(1.);
+        let shrink = large(seconds);
         Pose {
             scale: self.scale + (FROM_SCALE - self.scale) * shrink,
             page: self.page * (1. - t),
@@ -304,7 +302,7 @@ impl Pose {
 
     /// `seconds` after it started growing into the tab's place, from `self`.
     fn keeping(self, seconds: f32) -> Self {
-        let t = cubic_bezier(0.42, 0., 0.58, 1., (seconds / KEEP).min(1.));
+        let t = large(seconds);
         Pose {
             scale: self.scale + (1. - self.scale) * t,
             kept: self.kept + (1. - self.kept) * t,
@@ -404,7 +402,7 @@ fn plate(id: &'static str, palette: &Palette, shadow: Vec<BoxShadow>) -> gpui::S
         .flex_none()
         .h(px(CONTROLS))
         .rounded_full()
-        .bg(palette.overlay)
+        .bg(Float::LinkPreview.fill(palette.tone))
         .border(px(RIM))
         .border_color(Level::Popover.rim_in(palette))
         .shadow(shadow)
@@ -635,7 +633,7 @@ impl Preview {
         self.leaving.is_some()
             || self
                 .shown
-                .is_none_or(|shown| shown.elapsed().as_secs_f32() < OPEN)
+                .is_none_or(|shown| shown.elapsed().as_secs_f32() < LARGE)
     }
 
     /// The page's corners, which the card's follow outside its rim: the preview's own at rest, and
@@ -762,7 +760,12 @@ pub fn show(
     update(cx, |preview, gpui_window, cx| {
         preview.finish(cx);
         // check.sh reads this line.
-        log!("browser: link preview {tab} {url}");
+        // Nor a link from a sign-in's page (#4100).
+        let logged = crate::agents::sign_in::logged;
+        log!(
+            "browser: link preview {tab} {}",
+            logged(over, logged(tab, &url))
+        );
         let mut shown = Preview {
             window,
             page,
@@ -896,15 +899,19 @@ pub fn key(window: u64, tab: u64, keystroke: &str, reserved: bool, cx: &mut App)
         return None;
     }
     update(cx, |preview, _, cx| match key_action(keystroke, reserved) {
-        Some(KeyAction::Close) => preview.close(keystroke, cx),
+        Some(KeyAction::Close) => {
+            let why = match keystroke {
+                "escape" => Why::Escape,
+                _ => Why::CloseCommand,
+            };
+            preview.close(dismissal::Close::new(why, By::Keyboard), cx)
+        }
         Some(KeyAction::Keep) => preview.keep(keystroke, cx),
         Some(KeyAction::CopyUrl) => {
-            let url = preview
-                .preview
-                .as_ref()
-                .map(|shown| shown.url.clone())
+            let (url, tabs) = (preview.preview.as_ref())
+                .map(|shown| (shown.url.clone(), vec![shown.tab, shown.over]))
                 .unwrap_or_default();
-            crate::shell::copy_url_of_preview(&url, cx);
+            crate::shell::copy_url_of_preview(&url, &tabs, cx);
             true
         }
         None => false,
@@ -919,14 +926,16 @@ pub fn close_over(window: u64, over: u64, cx: &mut App) -> bool {
             return false;
         };
         shown.undone = true;
-        preview.close("redo", cx)
+        preview.close(dismissal::Close::new(Why::CloseCommand, By::Code), cx)
     })
     .unwrap_or(false)
 }
 
 /// The user left the preview for another window. The host has released it already.
 pub fn dismissed(cx: &mut App) {
-    update(cx, |preview, _, cx| preview.close("dismissed", cx));
+    update(cx, |preview, _, cx| {
+        preview.close(dismissal::Close::new(Why::WindowLeft, By::Pointer), cx)
+    });
 }
 
 /// The tab closed, and its preview goes with it at once.
@@ -945,25 +954,48 @@ pub fn tab_closed(tab: u64, cx: &mut App) {
     });
 }
 
+/// The words the log gives `close`, which check.sh reads. The app closes a preview itself only for
+/// redo, which closes the one ⌘Z reopened.
+fn words(close: dismissal::Close) -> &'static str {
+    match (close.why, close.by) {
+        (Why::Escape, _) => "escape",
+        (Why::CloseCommand, By::Keyboard) => "cmd-w",
+        (Why::CloseCommand, By::Pointer) => "button",
+        (Why::CloseCommand, _) => "redo",
+        (Why::PressOutside, _) => "click outside",
+        (Why::WindowLeft, _) => "dismissed",
+        (Why::Toggled | Why::Chosen | Why::FocusLeft | Why::PointerLeft, _) => "left",
+    }
+}
+
 impl LinkPreview {
     /// Closes the preview back into its link, giving the browser window the keyboard and the
     /// clicks at once, and its page once it has left. Whether it was showing.
-    fn close(&mut self, why: &str, cx: &mut Context<Self>) -> bool {
+    fn close(&mut self, close: dismissal::Close, cx: &mut Context<Self>) -> bool {
         // A page under the window can't leave once the user has left it, as laying it out would
         // take the keyboard after them, so the preview goes at once rather than shrink over it.
-        let seconds = match why == "dismissed" && self.host.page_under() {
+        let left = close.why == Why::WindowLeft;
+        let seconds = match left && self.host.page_under() {
             true => 0.,
-            false => CLOSE,
+            false => LARGE,
         };
-        self.leave(Leave::Close, why, seconds, cx)
+        self.leave(Leave::Close, words(close), left, seconds, cx)
     }
 
     /// Grows the preview into the tab's place, then keeps its page there as a Today tab.
     fn keep(&mut self, why: &str, cx: &mut Context<Self>) -> bool {
-        self.leave(Leave::Keep, why, KEEP, cx)
+        self.leave(Leave::Keep, why, false, LARGE, cx)
     }
 
-    fn leave(&mut self, how: Leave, why: &str, seconds: f32, cx: &mut Context<Self>) -> bool {
+    /// Leaves `how`, for the log's `why`; `left` once the user has left for another window.
+    fn leave(
+        &mut self,
+        how: Leave,
+        why: &str,
+        left: bool,
+        seconds: f32,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // A click on a button ends its tooltip, as on other buttons, and a key does too.
         self.end_tip(cx);
         let Some(shown) = self
@@ -986,7 +1018,7 @@ impl LinkPreview {
         // opened over it, and before, where an Esc as the card lands finds it under the plate
         // (#3319).
         let laid = self.host.page_under() && shown.placed == page_in(card(shown.page));
-        shown.releasing = how == Leave::Close && laid && why != "dismissed";
+        shown.releasing = how == Leave::Close && laid && !left;
         // And the card holds at rest until it has, as shrinking would show it round the card, or
         // the window's page in it where the page left with the hole (#2640).
         shown.held = shown.releasing;
@@ -1109,7 +1141,7 @@ impl Render for LinkPreview {
             .key_context("LinkPreview")
             .track_focus(&self.focus)
             .on_action(cx.listener(|preview, _: &Close, _, cx| {
-                preview.close("escape", cx);
+                preview.close(dismissal::Close::new(Why::Escape, By::Keyboard), cx);
             }))
             .on_action(cx.listener(|preview, _: &Keep, _, cx| {
                 preview.keep("cmd-enter", cx);
@@ -1224,7 +1256,7 @@ impl Render for LinkPreview {
                 if let Some((at, ..)) = shown.leaving.as_mut() {
                     *at = Instant::now();
                 }
-                shown._leave = Some(finish_after(shown.tab, CLOSE, cx));
+                shown._leave = Some(finish_after(shown.tab, LARGE, cx));
             }
         }
         // Nothing moves while it waits for the core, which draws it again once the page is there.
@@ -1285,7 +1317,7 @@ impl Render for LinkPreview {
         let card = match under {
             // The page lies over all of it but the rim.
             false => card
-                .bg(palette.overlay)
+                .bg(Float::LinkPreview.fill(palette.tone))
                 .border(px(RIM))
                 .border_color(Level::Modal.rim_in(&palette))
                 .shadow(shadow(Level::Modal)),
@@ -1351,7 +1383,7 @@ impl Render for LinkPreview {
                         preview.hover_button(Leave::Close, *hovered, window.viewport_size(), cx);
                     }))
                     .on_click(cx.listener(|preview, _, _, cx| {
-                        preview.close("button", cx);
+                        preview.close(dismissal::Close::new(Why::CloseCommand, By::Pointer), cx);
                     })),
             );
         let dim = div()
@@ -1361,7 +1393,7 @@ impl Render for LinkPreview {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|preview, _, _, cx| {
-                    preview.close("click outside", cx);
+                    preview.close(dismissal::Close::new(Why::PressOutside, By::Pointer), cx);
                 }),
             );
         // Round a page under the window, which it leaves as it is.

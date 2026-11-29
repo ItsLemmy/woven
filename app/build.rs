@@ -1,12 +1,72 @@
 use std::path::{Path, PathBuf};
 
+/// The files wall's launcher (#4101), built for the tests that start it by the script build.sh
+/// builds the app's with: one C file and the system's compiler, on the Mac alone.
+fn wall_launcher(root: &Path) {
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("wall-launcher");
+    let built = std::process::Command::new("bash")
+        .arg(root.join("platform/mac/wall_launcher.sh"))
+        .arg(&out)
+        .status();
+    assert!(
+        built.is_ok_and(|status| status.success()),
+        "the files wall's launcher didn't compile: platform/mac/wall_launcher.sh needs cc"
+    );
+    println!("cargo:rustc-env=WALL_LAUNCHER={}", out.display());
+}
+
 fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let header = root.join("../core/public/browser_core.h");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
 
     println!("cargo::rustc-check-cfg=cfg(engine_header_mismatch)");
+    // Whether the core's header can make today's folders (#4252), read from the header itself so
+    // nobody has to remember to turn Sort Tabs into Folders on where it can work.
+    println!("cargo::rustc-check-cfg=cfg(today_folders)");
+    let declared = std::fs::read_to_string(&header).expect("couldn't read the core's header");
+    if declared.contains("bc_folder_create_today(") {
+        println!("cargo::rustc-cfg=today_folders");
+    }
+    // The field wait's callback (#4462) is in the build line's header before dev/rework's, so the
+    // browser sets it only where its header has it, and dev/rework builds without it.
+    println!("cargo::rustc-check-cfg=cfg(header_page_in_field)");
+    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("tab_page_in_field")) {
+        println!("cargo:rustc-cfg=header_page_in_field");
+    }
+    // So is the held page's (#4520), which ends a hand-off once its page moves on.
+    println!("cargo::rustc-check-cfg=cfg(header_held_page)");
+    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("bc_held_page")) {
+        println!("cargo:rustc-cfg=header_held_page");
+    }
+    // And the file chosen in a held page's (#4520), which ends an upload's hand-off.
+    println!("cargo::rustc-check-cfg=cfg(header_held_files)");
+    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("held_files_chosen")) {
+        println!("cargo:rustc-cfg=header_held_files");
+    }
+    // A private window's thread's Space (#4465) is in the build line's header before dev/rework's,
+    // so the adapter asks for it only where its header has it, and dev/rework starts no such thread.
+    println!("cargo::rustc-check-cfg=cfg(header_space_private)");
+    // Which secret a field is for (#4410) is in the build line's header before dev/rework's too,
+    // so the app checks its own number for a card's against the header only where it has one.
+    println!("cargo::rustc-check-cfg=cfg(header_secret_kind)");
+    let header_text = std::fs::read_to_string(&header).unwrap_or_default();
+    if header_text.contains("bc_space_create_for_agent_private") {
+        println!("cargo:rustc-cfg=header_space_private");
+    }
+    if header_text.contains("BC_SECRET_KIND_CARD") {
+        println!("cargo:rustc-cfg=header_secret_kind");
+    }
+    // Pausing a thread's media (#4530) is in the build line's header before dev/rework's, as
+    // above.
+    println!("cargo::rustc-check-cfg=cfg(header_agent_pause_media)");
+    if header_text.contains("bc_agent_pause_media") {
+        println!("cargo:rustc-cfg=header_agent_pause_media");
+    }
     native(&root, &header, &os);
+    if os == "macos" {
+        wall_launcher(&root);
+    }
 
     // The core's API, read from its header, so the two can't drift.
     bindgen::Builder::default()
@@ -21,11 +81,44 @@ fn main() {
         .write_to_file(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("browser_core.rs"))
         .unwrap();
 
-    // The name the user reads, from branding/, which build.sh also reads for the app's bundle.
-    let name = root.join("branding/name");
+    // The name the user reads, from branding/, which build.sh also reads for the app's bundle. The
+    // rework's copy has its own (branding/rework), which names its profile folder apart too.
+    let name = match std::env::var_os("CARGO_FEATURE_REWORK") {
+        Some(_) => root.join("branding/rework/name"),
+        None => root.join("branding/name"),
+    };
     let name_text = std::fs::read_to_string(&name).expect("no branding/name");
     println!("cargo:rustc-env=APP_NAME={}", name_text.trim());
     println!("cargo:rerun-if-changed={}", name.display());
+    // The rework's daily copy (the rework feature, build.sh rework), whose crash reports and counts
+    // name a channel of their own (build_info::channel).
+    if std::env::var_os("CARGO_FEATURE_REWORK").is_some() {
+        println!("cargo:rustc-env=APP_REWORK=1");
+    }
+    // The product's name as the app's own strings say it (src/product.rs), which a fork changes
+    // as it does the name above; the bundle, its file and data folder keep branding/name.
+    let product = root.join("branding/product");
+    let product_text = std::fs::read_to_string(&product).expect("no branding/product");
+    println!("cargo:rustc-env=PRODUCT_NAME={}", product_text.trim());
+    println!("cargo:rerun-if-changed={}", product.display());
+    // What agents know the browser by, the ilo command's link and the MCP server's name: the
+    // product's, and the rework's copy its own (branding/rework/command), so the two never share
+    // an agent's config, a link or a skill with the woven that ships.
+    let command = match std::env::var_os("CARGO_FEATURE_REWORK") {
+        Some(_) => {
+            let file = root.join("branding/rework/command");
+            println!("cargo:rerun-if-changed={}", file.display());
+            std::fs::read_to_string(&file).expect("no branding/rework/command")
+        }
+        None => product_text.clone(),
+    };
+    let command = command.trim();
+    println!("cargo:rustc-env=COMMAND_NAME={command}");
+    // The variable that names the command's agent, from the command's name (agents::command).
+    println!(
+        "cargo:rustc-env=PRODUCT_AS={}_AS",
+        command.to_uppercase().replace('-', "_")
+    );
     // Default service URLs a fork changes (principle 2): the site, for help and release notes, and
     // where a new issue is filed (src/build_info.rs).
     for (file, variable) in [
@@ -90,8 +183,8 @@ fn native(root: &Path, header: &Path, os: &str) {
             host.file("platform/mac/host.mm")
                 .file("platform/mac/drive.mm")
                 .file("platform/mac/menu_window.mm")
+                .file("platform/mac/glass.mm")
                 .file("platform/mac/emoji.mm")
-                .file("platform/mac/dock.mm")
                 .file("platform/mac/needs_you.mm")
                 .file("platform/mac/updates.mm")
                 .file("platform/mac/scripting.mm")
@@ -419,12 +512,20 @@ fn tokens_rs(toml: &str) -> String {
             }
             name.replace('-', "_")
         };
+        // A word is quoted letters, digits and spaces, so it needs no escapes and holds no `,` or
+        // `#` the lines here split on.
         let number = |value: &str| match value.strip_prefix("0x") {
             Some(hex) if hex.chars().all(|c| c.is_ascii_hexdigit() || c == '_') => "u32",
             Some(_) => fail(n, line, "not a hex number"),
             None if value.chars().all(|c| c.is_ascii_digit() || c == '_') => "u32",
             None if value.replace('_', "").parse::<f64>().is_ok() => "f32",
-            None => fail(n, line, "not a number"),
+            None => match value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+            {
+                Some(word) if word.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ') => "&str",
+                _ => fail(n, line, "not a number or a word"),
+            },
         };
         if line.is_empty() {
             docs.clear();

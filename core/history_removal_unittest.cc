@@ -95,6 +95,18 @@ class HistoryRemovalTest : public testing::Test,
     return removed;
   }
 
+  // As the Library's History clears browsing history for yesterday, and returns once it's done.
+  scoped_refptr<RemovedHistory> ClearYesterday() {
+    auto removed = base::MakeRefCounted<RemovedHistory>();
+    base::RunLoop loop;
+    history()->ScheduleDBTask(
+        FROM_HERE,
+        std::make_unique<KeepHistory>(removed, day_, day_ + base::Days(1), loop.QuitClosure()),
+        &tracker_);
+    loop.Run();
+    return removed;
+  }
+
   void PutBack(scoped_refptr<RemovedHistory> removed) {
     base::RunLoop loop;
     history()->ScheduleDBTask(
@@ -297,6 +309,36 @@ TEST_F(HistoryRemovalTest, NothingHasARemovedVisitUntilTheUndo) {
   EXPECT_EQ(back.row.visit_count(), was.row.visit_count());
   EXPECT_EQ(back.row.typed_count(), was.row.typed_count());
   EXPECT_EQ(back.row.last_visit(), was.row.last_visit());
+  EXPECT_EQ(back.row.title(), was.row.title());
+}
+
+// Clearing browsing history for a span takes every page's visits in it, as the user's deletion
+// over the span and not one page's, and leaves those outside it; the undo puts the span back as it
+// was (#4084).
+TEST_F(HistoryRemovalTest, ClearingASpanTakesEveryPagesVisitsInItAndTheUndoPutsThemBack) {
+  const history::QueryURLAndVisitsResult was = Visits(GURL(kPage));
+  ASSERT_TRUE(was.success);
+
+  scoped_refptr<RemovedHistory> removed = ClearYesterday();
+  EXPECT_EQ(removed->pages.size(), 2u) << "it read other than the span's two pages";
+  const history::QueryResults all = List(u"");
+  EXPECT_FALSE(ListsYesterday(all, kPage));
+  EXPECT_FALSE(ListsYesterday(all, kOnce));
+  ASSERT_EQ(deletions_.size(), 1u);
+  EXPECT_FALSE(deletions_[0].from_expiration);
+  EXPECT_EQ(deletions_[0].time_range.begin(), day_);
+  EXPECT_EQ(deletions_[0].time_range.end(), day_ + base::Days(1));
+  const history::QueryURLAndVisitsResult left = Visits(GURL(kPage));
+  ASSERT_EQ(left.visits.size(), 1u) << "the day before went too";
+  EXPECT_EQ(left.visits[0].visit_time, before_);
+  EXPECT_TRUE(Visits(GURL(kOnce)).visits.empty());
+
+  PutBack(removed);
+  EXPECT_TRUE(ListsYesterday(List(u""), kOnce));
+  const history::QueryURLAndVisitsResult back = Visits(GURL(kPage));
+  ASSERT_EQ(back.visits.size(), was.visits.size());
+  EXPECT_EQ(back.row.visit_count(), was.row.visit_count());
+  EXPECT_EQ(back.row.typed_count(), was.row.typed_count());
   EXPECT_EQ(back.row.title(), was.row.title());
 }
 

@@ -4,6 +4,8 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use crate::dismissal::{By, Close, Why};
+
 use gpui::{
     Context, DispatchPhase, Point, ScrollDelta, ScrollEvent, TouchPhase, Window, canvas, div,
     prelude::*, px,
@@ -112,10 +114,11 @@ impl Shell {
     }
 
     /// Whether fingers going right from `space` bring out the Library: from the first Space, in the
-    /// docked sidebar, of a regular window.
+    /// docked sidebar, of any window but a Blank Window, which has none. A private window's holds
+    /// its own session's things alone (the owner's call, 27 Nov).
     fn library_beside(&self, space: u64) -> bool {
         let first = self.spaces.first().is_some_and(|first| first.id == space);
-        first && !self.sidebar_hidden && !self.page_fullscreen && !self.one_space()
+        first && !self.sidebar_hidden && !self.page_fullscreen && !self.blank
     }
 
     /// How far out a swipe has taken the Library (`library_out`), while it moves the Library.
@@ -273,6 +276,7 @@ impl Shell {
             }
             self.ready_new_space(&mut swipe, cx);
             if self.library_swiped(&swipe).is_some() && self.library.is_none() {
+                self.section = self.opening_section();
                 self.show_section(self.section, cx);
             }
             // The trackpad clicks as where letting go would take the pages changes, by the rule
@@ -346,7 +350,9 @@ impl Shell {
             next_door: false,
         });
         if cancel {
-            self.form_going = self.close_form(window, cx);
+            // The user went to another Space, by the pointer.
+            let close = Close::new(Why::FocusLeft, By::Pointer);
+            self.form_going = self.close_form(close, window, cx);
         } else if space != self.space {
             // check.sh waits for this line.
             log!("browser: command select-space via swipe");
@@ -426,7 +432,7 @@ impl Shell {
             && space != self.space
         {
             if self.form().is_some() {
-                self.cancel_space(window, cx);
+                self.cancel_space(Close::new(Why::FocusLeft, By::Pointer), window, cx);
                 return;
             }
             // check.sh waits for this line.
@@ -681,6 +687,7 @@ mod tests {
             name: format!("Space {id}").into(),
             color: None,
             theme: None,
+            transparency: None,
             icon: Default::default(),
             profile: 0,
             agent: Default::default(),
@@ -691,6 +698,7 @@ mod tests {
             shown: 0,
             peeked: Vec::new(),
             live_rooms: Default::default(),
+            placed: Vec::new(),
         };
         ids.iter().map(space).collect()
     }
@@ -1322,11 +1330,11 @@ mod tests {
         let centre = rest[0] + rest[2] / 2. + page;
         let at = f32::from(tile_at.center().x);
         assert!((at - centre).abs() < 0.5, "the tile isn't with the rows");
-        // The field is where the page puts it: a press in its drawn part opens the command bar.
+        // The field is where the page puts it: a press in its drawn part is the URL field's, which
+        // with no page shown goes to the page's own field (#4542).
         cx.simulate_click(point(px(100.), px(64.)), Modifiers::none());
-        assert_eq!(
-            host.command_bars.take().len(),
-            1,
+        assert!(
+            cx.update(|window, cx| shell.read(cx).field_asked(window, cx)),
             "the URL field wasn't drawn"
         );
 
@@ -1445,9 +1453,8 @@ mod tests {
         // The shown field's part still in the sidebar, at its left.
         let x = shell.read_with(cx, |shell, _| shell.top_offset());
         cx.simulate_click(point(px((x + width) / 2.), px(64.)), Modifiers::none());
-        assert_eq!(
-            host.command_bars.take().len(),
-            1,
+        assert!(
+            cx.update(|window, cx| shell.read(cx).field_asked(window, cx)),
             "the URL field isn't with its page"
         );
         move_by(&shell, cx, TouchPhase::Ended, 0.);

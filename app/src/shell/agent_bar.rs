@@ -1,21 +1,11 @@
 //! What the strip under an agent's page watched says (#365): while the agent is at work there,
-//! what it did last, with Take Over, which makes the tab the user's, and Stop; on a tab the user
-//! holds, Hand Back, which gives it back. ⌘↩ is Take Over or Hand Back, and ⌘. Stop while the
-//! agent is at work, with focus in the page too. The strip is the task area's (task_area.rs).
-
-#[cfg(target_os = "linux")]
-use std::time::Instant;
-#[cfg(target_os = "linux")]
-use std::{cell::Cell, time::Duration};
+//! what it did last, with Stop; on a tab it handed the user, what it asked of them. A thread's tabs
+//! stay its own, so nothing on the strip takes one over or hands it back (#4462). ⌘. is Stop while
+//! the agent is at work, with focus in the page too. The strip is the task area's (task_area.rs).
 
 use gpui::{App, Context, SharedString};
 
-use super::{
-    Shell,
-    commands::{Command, keystroke_label},
-    extensions::keystroke_text,
-    keys::user_keys,
-};
+use super::{Shell, commands::keystroke_label, extensions::keystroke_text};
 use crate::agents::Status;
 
 /// What the bar shows.
@@ -28,7 +18,7 @@ pub(super) enum Bar {
         doing: SharedString,
         tab: u64,
     },
-    /// The user holds the tab shown from the agent: handed to them for `why`, or taken over.
+    /// The user holds the tab shown from the agent, handed to them for `why`.
     Held {
         name: SharedString,
         why: SharedString,
@@ -50,29 +40,6 @@ impl Bar {
 /// would lose its work.
 const STOP_KEY: &str = "cmd-.";
 
-/// How soon after ⌘↩ handed a page back from it the UI's ⌘↩ is the same press: GPUI reads it from
-/// the same display in the same turn.
-#[cfg(target_os = "linux")]
-const SAME_PRESS_WITHIN: Duration = Duration::from_millis(500);
-
-#[cfg(target_os = "linux")]
-thread_local! {
-    /// When ⌘↩ last handed back a page it was kept from (`run_agent_page_key`). Under Wayland GPUI
-    /// gets every key the page gets too, after the app has answered it, and by then Hand Back has
-    /// given the UI the keyboard, where that press would run Back to Pinned URL as well.
-    static HANDED_BACK_AT: Cell<Option<Instant>> = const { Cell::new(None) };
-}
-
-/// Whether `keystroke`, the UI's, is GPUI's copy of the press that just handed a page back. Any
-/// key the UI gets ends the wait for it, as it's the next after that press.
-#[cfg(target_os = "linux")]
-fn same_press_as_hand_back(keystroke: &str, cx: &App) -> bool {
-    HANDED_BACK_AT
-        .take()
-        .is_some_and(|at| at.elapsed() < SAME_PRESS_WITHIN)
-        && user_keys(cx).command_for(keystroke, false) == Some(Command::BackToPinnedUrl)
-}
-
 /// ⌘. for Stop while the UI has the keyboard, before it's Stop Loading. The page hands it over
 /// before it sees it (`run_agent_key`).
 pub(super) fn bind(cx: &mut App) {
@@ -84,11 +51,6 @@ pub(super) fn bind(cx: &mut App) {
             return;
         };
         let keystroke = keystroke_text(&event.keystroke);
-        #[cfg(target_os = "linux")]
-        if same_press_as_hand_back(&keystroke, cx) {
-            cx.stop_propagation();
-            return;
-        }
         if shell
             .update(cx, |shell, cx| shell.run_agent_key(&keystroke, cx))
             .unwrap_or(false)
@@ -114,25 +76,10 @@ impl Shell {
         true
     }
 
-    /// As `run_agent_key`, for a key the agent's page would get first: also Take Over's and Hand
-    /// Back's key (⌘↩, Back to Pinned URL's), which a form in the page would otherwise take as its
-    /// own, such as a comment box's Send. Not from the UI's keys, where the command bar's and the
-    /// link preview's ⌘↩ are theirs.
+    /// As `run_agent_key`, for a key the agent's page would get first. Every other key, ⌘↩ too, is
+    /// the page's: typing in a thread's page is using it, not taking it (#4462).
     pub fn run_agent_page_key(&mut self, keystroke: &str, cx: &mut Context<Self>) -> bool {
-        if self.run_agent_key(keystroke, cx) {
-            return true;
-        }
-        if self.agent_bar().is_none()
-            || user_keys(cx).command_for(keystroke, false) != Some(Command::BackToPinnedUrl)
-        {
-            return false;
-        }
-        #[cfg(target_os = "linux")]
-        if matches!(self.agent_bar(), Some(Bar::Held { .. })) {
-            HANDED_BACK_AT.set(Some(Instant::now()));
-        }
-        self.agent_bar_primary(cx);
-        true
+        self.run_agent_key(keystroke, cx)
     }
 
     /// What the agents do and what the user holds from them, as the Agents tell every window.
@@ -145,30 +92,34 @@ impl Shell {
 
     /// A press on the page of the agent's tab `tab`, which a window shows, or on its dialog
     /// (tab_page_pressed). In a page of the task the window watches, the one watched or one beside
-    /// it in its split view, the user takes that tab over, as Take Over does, and the press goes on
-    /// to the page (#1080, #3243): whose tab it is decides, not where the agent acted last, so a
-    /// press after another of its tabs was taken over takes this one too (#3503). In a tab the user
-    /// holds, or once the agent's session has ended, it's a press like any other.
+    /// it in its split view, typing follows the press, whether or not the press itself reached the
+    /// page (#4518). The tab stays the thread's: a press is using it, not taking it (#4462).
     pub fn page_pressed(&mut self, tab: u64, cx: &mut Context<Self>) {
         // The core keeps a task's split views: what the window shows of the task watched is the
         // page watched and those beside it.
-        let Some((space, _)) = self.agent_page() else {
+        let Some((space, shown)) = self.agent_page() else {
             return;
         };
         if !space.pinned.contains(&tab) && !space.today.contains(&tab) {
             return;
         }
         let space = space.id;
-        let Some(status) = self.agent_status.iter().find(|each| each.space == space) else {
-            return;
-        };
-        if status.held.iter().any(|(held, _)| *held == tab) {
+        if !self.agent_status.iter().any(|each| each.space == space) {
             return;
         }
-        let agent = status.agent.clone();
         // check.sh reads this line.
         log!("browser: agent page pressed in {tab}");
-        self.browser.take_over(agent, tab, cx);
+        // Not under a dialog of ilo's over it, which keeps the keys it was pressed for. A press on
+        // Chrome's own dialog over the page comes the same way, and that dialog takes the keyboard
+        // back as its page takes it (dialog_keys::PageFocused).
+        if self.page_dialogs.contains_key(&tab) {
+            return;
+        }
+        // The page beside the one watched shows focused first, as a click there focuses it.
+        if tab != shown {
+            self.task_select(tab, cx);
+        }
+        self.browser.focus_page(cx);
     }
 
     /// The bar of the agent's page the window shows (`agent_page`), if the agent is at work in its
@@ -197,32 +148,12 @@ impl Shell {
         })
     }
 
-    /// Why the user holds `tab` from its agent, if they do: what the agent asked of them, or empty
-    /// if they took it over.
+    /// Why the user holds `tab` from its agent, if they do: what the agent asked of them.
     pub(super) fn held_why(&self, tab: u64) -> Option<SharedString> {
         (self.agent_status.iter())
             .flat_map(|status| status.held.iter())
             .find(|(each, _)| *each == tab)
             .map(|(_, why)| why.clone())
-    }
-
-    /// Take Over, or Hand Back: the bar's first button and ⌘↩.
-    pub(super) fn agent_bar_primary(&mut self, cx: &mut Context<Self>) {
-        match self.agent_bar() {
-            Some(Bar::Working { agent, tab, .. }) => {
-                self.browser.take_over(agent, tab, cx);
-                self.select(tab, cx);
-            }
-            Some(Bar::Held { tab, .. }) => {
-                self.browser.hand_back(tab, cx);
-                // A task's page watched is the agent's again, so the keys the user types next
-                // aren't its.
-                if self.watched_task_page().is_some() {
-                    self.take_keyboard(cx);
-                }
-            }
-            None => {}
-        }
     }
 }
 
@@ -230,19 +161,4 @@ impl Shell {
 /// spells it.
 pub(super) fn stop_keys() -> String {
     keystroke_label(STOP_KEY)
-}
-
-/// What the bar says, its title and the line under it, and the tab it's about.
-pub(super) fn bar_words(bar: &Bar) -> (String, String, u64) {
-    match bar {
-        Bar::Working {
-            name, doing, tab, ..
-        } => (format!("{name} is at work"), doing.to_string(), *tab),
-        Bar::Held { name, why, tab } if why.is_empty() => (
-            "You're driving".to_string(),
-            format!("{name} can't act here"),
-            *tab,
-        ),
-        Bar::Held { name, why, tab } => (format!("{name} needs you"), why.to_string(), *tab),
-    }
 }

@@ -20,6 +20,17 @@ impl browser::needs_you::Host for NeedsYou {
         }
     }
 
+    fn key_space(&self, cx: &App) -> Option<u64> {
+        // The window first is the browser window last made key; on the Mac it's asked whether it
+        // still is, as Settings or a panel may be key over it.
+        let window = WINDOWS.with_borrow(|windows| windows.first().cloned())?;
+        #[cfg(target_os = "macos")]
+        if !unsafe { platform::host_window_is_key(window.ui_view) } {
+            return None;
+        }
+        Some(window.shell.upgrade()?.read(cx).space())
+    }
+
     fn notify(&self, id: u64, title: &str, body: &str) {
         #[cfg(not(target_os = "linux"))]
         {
@@ -65,7 +76,29 @@ fn open_clicked(id: u64, cx: &mut App) {
         return;
     };
     unsafe { platform::host_activate(window.ui_view) };
+    show_needed(window, agent, cx);
+}
+
+fn show_needed(window: BrowserWindow, agent: SharedString, cx: &mut App) {
     update_window_in(window.id, cx, |shell, cx| shell.show_needed_task(agent, cx));
+}
+
+/// The Mac driver's `needsyou`: a click on task `agent`'s notification, the app already in front,
+/// as a check can't click macOS's banner.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn browser_drive_needs_you_clicked(agent: *const c_char) {
+    let agent = SharedString::from(
+        unsafe { CStr::from_ptr(agent) }
+            .to_string_lossy()
+            .into_owned(),
+    );
+    update_app_later(move |cx| {
+        let window = WINDOWS.with_borrow(|windows| windows.iter().find(|w| w.regular()).cloned());
+        if let Some(window) = window {
+            show_needed(window, agent, cx);
+        }
+    });
 }
 
 /// Linux's, over D-Bus: the desktop's notification server, or the portal's in a Flatpak.

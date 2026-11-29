@@ -44,6 +44,8 @@ class AgentFileField {
   // See bc_file_field_choose and bc_file_field_drop.
   static bool Choose(bc_id field, bc_id window);
   static void Drop(bc_id field);
+  // See bc_file_field_put.
+  static bool Put(bc_id field, std::vector<std::string> files);
   // The tab closed, or the agent's session in it ended: its fields are dropped.
   static void TabEnded(bc_id tab);
 
@@ -51,6 +53,9 @@ class AgentFileField {
   // a file input's (kind 1) or a File System Access picker (kind 2). Each refusal is in the
   // activity log.
   static bool PageMayOpen(content::WebContents* contents, int kind);
+  // g_browser_core_page_files_chosen: a file input's chooser in |contents|'s page ended with |any|
+  // file. The app hears of a held tab's (held_files_chosen), never what or how many.
+  static void PageChose(content::WebContents* contents, bool any);
 
  private:
   AgentFileField(bc_id tab,

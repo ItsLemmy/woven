@@ -81,17 +81,16 @@ impl World {
         }
         let left =
             before != Life::Free && (life == Life::Free || (before.waits() && !life.waits()));
-        let noted_per_agent = matches!(event, Event::Stop { .. } | Event::Gone { .. });
-        if left && !noted_per_agent {
+        // The agent's own entry says a stop or a going, and a return's says the return.
+        let noted_elsewhere = matches!(
+            event,
+            Event::Stop { .. } | Event::Gone { .. } | Event::Returned | Event::GivenBack { .. }
+        );
+        if left && !noted_elsewhere {
             assert!(
                 actions.has(Actions::NOTE) && !event.way().is_empty(),
                 "{event:?} let the tab go from {before:?} without a log entry saying how"
             );
-        }
-        if actions.has(Actions::TAKE_BACK) {
-            // bc_tab_take_back: the session ends, and with it what the agent was doing.
-            self.core_held = true;
-            self.acting = false;
         }
         if actions.has(Actions::HAND_BACK) {
             self.core_held = false;
@@ -141,9 +140,6 @@ impl World {
                 }
             });
         }
-        if self.tab == Place::Agents && !self.unheard {
-            go("the user takes it over", &|w| _ = w.app(Event::TakeOver));
-        }
         if self.may_act() {
             go("the page asks for a passkey", &|w| {
                 w.core_held = true;
@@ -168,10 +164,24 @@ impl World {
             assert_eq!(*w, before, "B's ask changed the tab");
         });
         if self.life != Life::Free {
-            go("the user hands it back", &|w| _ = w.app(Event::HandBack));
+            go("the user replies", &|w| _ = w.app(Event::HandBack));
+        }
+        // The core reports a page only for a tab it holds.
+        if self.core_held && self.tab == Place::Agents {
+            go("the page moves on", &|w| {
+                let handed_off = w.life == Life::HandedOff;
+                w.app(Event::MovedOn);
+                assert!(
+                    !handed_off || (w.life == Life::Free && !w.core_held),
+                    "the page moved on and the hand-off didn't end"
+                );
+            });
         }
         if self.life == Life::Asked {
             go("the user keeps it", &|w| _ = w.app(Event::Keep));
+        }
+        if self.life != Life::Free {
+            go("the user says Not Now", &|w| _ = w.app(Event::NotNow));
         }
         if self.timer {
             go("the handoff's 15 minutes pass", &|w| {
@@ -213,6 +223,28 @@ impl World {
                     w.acting = false;
                 }
             });
+        }
+        if self.tab == Place::Agents && !self.unheard {
+            // A tab of theirs they had handed to A: the app ends the hold as it asks the core for
+            // the return, and hears of the move after.
+            let returns = [
+                ("the user returns it to their tabs", Event::Returned),
+                (
+                    "it goes back as its thread stops being under way",
+                    Event::GivenBack { stopped: true },
+                ),
+                (
+                    "it goes back with no return of the user's",
+                    Event::GivenBack { stopped: false },
+                ),
+            ];
+            for (how, event) in returns {
+                go(how, &|w| {
+                    w.app(event);
+                    assert_eq!(w.waiting, None, "a return left a call waiting");
+                    (w.tab, w.unheard, w.acting) = (Place::Users, true, false);
+                });
+            }
         }
         if self.tab != Place::Agents {
             // The app hears once from space_changed and once more from tab_closed, in either
@@ -265,7 +297,7 @@ impl World {
     }
 
     /// The world once things settle: the app hears, A's action finishes, the timer fires, and
-    /// the user answers and hands back what they hold.
+    /// the user answers and replies, which hands back what they hold.
     fn settled(&self) -> World {
         let mut world = self.clone();
         if world.unheard {
@@ -278,7 +310,7 @@ impl World {
             world = world.after("the handoff's 15 minutes pass");
         }
         if world.life != Life::Free {
-            world = world.after("the user hands it back");
+            world = world.after("the user replies");
         }
         world
     }
