@@ -560,6 +560,32 @@ if [ -n "${WAYLAND_DISPLAY:-}" ]; then
   echo "skip: Stay On Top: Wayland gives a window no way to stay on top"
 else
   send window 1
+  # On the Mac an overlay's shadow, a window of its own, keeps to the overlay's level as the
+  # window's changes under them: Window › Stay On Top, from the menu bar with ⌘L's bar open, takes
+  # the bar and its shadow up with the window and back down (#4540: the shadow stayed behind, under
+  # the window on top, and over other apps' windows once it went back).
+  if [ "$(uname)" = Darwin ]; then
+    shadow_levels() {
+      send levels
+      levels=$(grep '^browser: levels ' "$log" | tail -1)
+      panel=$(echo "$levels" | sed -n 's/.*GPUIPanel \([0-9-]*\).*/\1/p')
+      shadows=$(echo "$levels" | grep -o 'HostShadowWindow [0-9-]*' | cut -d' ' -f2 | sort -u)
+      [ -n "$shadows" ] || fail "the command bar has no shadow over the window $1: $levels"
+      [ "$shadows" = "$panel" ] ||
+        fail "the command bar's shadow isn't at the bar's level over the window $1: $levels"
+    }
+    send key l cmd
+    expect '^browser: command bar shown$' "⌘L didn't open the command bar for Stay On Top"
+    send menu "Stay On Top"
+    expect '^browser: stays on top 1$' "Window › Stay On Top didn't keep the window on top"
+    shadow_levels "on top"
+    ../tools/window-screenshot.sh "$pid" "$out/stay-on-top-shadow.png" all || fail "no window to capture"
+    send menu "Stay On Top"
+    expect '^browser: stays on top 0$' "Window › Stay On Top didn't let the window go back"
+    shadow_levels "let go"
+    send key escape
+    expect '^browser: command bar hidden$' "escape didn't close the command bar after Stay On Top"
+  fi
   bar_command stay-on-top "Stay On Top" "stay on top"
   expect '^browser: stays on top 1$' "Stay On Top didn't keep the window on top"
   send window $driven_fourth
@@ -807,6 +833,11 @@ send key n cmd
 expect '^browser: window opened [0-9]' "⌘N didn't open a window for the closes in a row"
 closing=$(grep '^browser: window opened ' "$log" | tail -1 | cut -d' ' -f4)
 new_window_bar
+# On the Mac each window closed is freed: nothing of the host's holds it (#4540).
+if [ "$(uname)" = Darwin ]; then
+  send alive mark
+  open_marked=$(sed -n 's/^browser: alive marked //p' "$log" | tail -1)
+fi
 for round in 1 2 3 4; do
   send key w cmd shift
   expect '^browser: window closed [0-9]' "⇧⌘W closed no window in round $round"
@@ -820,6 +851,14 @@ for round in 1 2 3 4; do
   new_window_bar
 done
 closes_in_a_row=", ⌘N right after ⇧⌘W, escape and ⇧⌘W close ⌘N's window"
+if [ "$(uname)" = Darwin ]; then
+  # The marked window ⌘N opened is closed, and the others stay open.
+  send alive $((open_marked - 1))
+  alive=$(sed -n 's/^browser: alive \([0-9]*\) of [0-9]*$/\1/p' "$log" | tail -1)
+  [ "$alive" = $((open_marked - 1)) ] ||
+    fail "a closed window is still in memory: $alive of the $open_marked open before the closes are, with $((open_marked - 1)) still open"
+  closes_in_a_row="$closes_in_a_row, and each closed window is freed"
+fi
 
 # ⇧⌘W in the last window quits. It's the driver's last command: the app doesn't report it done.
 post key w cmd shift

@@ -4,7 +4,9 @@
 # starts it, as check.sh's driven runs do, which need it active. A launch that asks not to activate
 # the app, as `open -g` does for a script or an app working in the background, puts its window on
 # screen behind the app the user is in, which keeps the front and the keyboard, and the app stays
-# inactive once its UI has shown (#4519). Each launch is made with a Finder window in front. A Mac
+# inactive once its UI has shown (#4519). The user's own action then brings it forward: the Dock
+# menu's New Window opens its window in front of Finder's, the app active (#4540). Each launch is
+# made with a Finder window in front. A Mac
 # whose system activates Calculator launched by `open -g` too, as GitHub's hosted macOS 26 runner
 # does, by `open -g` and by NSWorkspace with activates off alike (run 46233897220), skips that
 # launch, saying so: what the app does there can't be told from what the system does.
@@ -39,16 +41,25 @@ finder_in_front() {
   done
   fail "Finder didn't come to the front: the app in front is $(frontmost)"
 }
-# Launches the app by `open`, with -g when $1 is behind, logging to background-$1.log, and sets
-# $pid once it runs.
+# Launches the app by `open`, with -g when $1 is behind or acted, logging to background-$1.log, and
+# sets $pid once it runs. Acted's takes the driver's commands, which send writes to it.
 launch() {
   log="$out/background-$1.log"
   : > "$log"
   g=
-  [ "$1" != behind ] || g=-g
+  [ "$1" = front ] || g=-g
+  set -- "$1" --env BROWSER_DISPLAY="$BROWSER_DISPLAY" --env BROWSER_CHECK=1
+  if [ "$1" = acted ]; then
+    rm -f "$out/drive"
+    mkfifo "$out/drive"
+    # Read and written, so the open doesn't wait for the app to read it.
+    exec 3<> "$out/drive"
+    step=0
+    set -- "$@" --env BROWSER_DRIVE=1 --stdin "$out/drive"
+  fi
+  shift
   # shellcheck disable=SC2086 # -g or nothing
-  open $g -a "$app" --env BROWSER_DISPLAY="$BROWSER_DISPLAY" --env BROWSER_CHECK=1 \
-    --stdout "$log" --stderr "$log"
+  open $g -a "$app" "$@" --stdout "$log" --stderr "$log"
   pid=
   for _ in $(seq 100); do
     pid=$(pgrep -nf "$browser" || true)
@@ -133,3 +144,61 @@ steps="$steps ui:$(app_active)"
 front=$(frontmost)
 [ "$front" = "$finder" ] || fail "the launch by open -g took the front from Finder, to $front"
 quit_launched
+
+# The user's own action after a launch by `open -g` brings the app forward, where the app's own
+# activations wait for the system's: the Dock menu's New Window, as the menu bar's Little ilo button
+# and a needs-you notification's click do too, opens its window in front, with the keyboard. It's
+# chosen in the Dock's own menu, through System Events, as the system lets an app come forward on
+# the user's action alone, which the driver's dock command, from inside the app, isn't.
+# Chooses $1 in the app's Dock menu, or fails where System Events isn't allowed to.
+dock_choose() {
+  osascript - "$(basename "$app" .app)" "$1" << 'EOF' > "$out/background-dock.txt" 2>&1
+on run argv
+  tell application "System Events" to tell process "Dock"
+    set icon to UI element (item 1 of argv) of list 1
+    perform action "AXShowMenu" of icon
+    repeat 50 times
+      if exists menu 1 of icon then exit repeat
+      delay 0.1
+    end repeat
+    click menu item (item 2 of argv) of menu 1 of icon
+  end tell
+end run
+EOF
+}
+finder_in_front
+launch acted
+await '^browser: UI shown at ' || fail "the UI launched behind to be acted on didn't come out from under the launch picture"
+grep -q '^browser: launched behind$' "$log" || fail "the launch by open -g to be acted on put its window in front"
+[ "$(app_active)" = 0 ] || fail "the app launched by open -g to be acted on came forward by itself"
+opened=$(grep -c '^browser: window opened ' "$log")
+if ! dock_choose "New Window"; then
+  echo "skip: background: the Dock menu's New Window after a launch by open -g, as System Events can't use the Dock here: $(tail -1 "$out/background-dock.txt")"
+  quit_launched
+  exec 3>&-
+  exit 0
+fi
+for _ in $(seq 100); do
+  [ "$(grep -c '^browser: window opened ' "$log")" -gt "$opened" ] && break
+  sleep 0.1
+done
+[ "$(grep -c '^browser: window opened ' "$log")" -gt "$opened" ] || fail "the Dock menu's New Window opened no window"
+for _ in $(seq 100); do
+  [ "$(app_active)" = 1 ] && break
+  sleep 0.1
+done
+active_after=$(app_active)
+# Driven, where it is: the last window opened, the Dock menu's.
+send window "$(grep -c '^browser: window opened ' "$log")" behind
+send stack
+../tools/window-screenshot.sh "$pid" "$out/background-acted.png" all || fail "no window to capture"
+[ "$active_after" = 1 ] ||
+  fail "the Dock menu's New Window after a launch by open -g left the app behind $(frontmost): $(grep '^browser: stack ' "$log" | tail -1)"
+[ "$(frontmost)" = "$pid" ] || fail "the Dock menu's New Window left $(frontmost) in front"
+case $(grep '^browser: stack ' "$log" | tail -1) in
+  "browser: stack driven") ;;
+  *) fail "the window the Dock menu's New Window opened isn't in front: $(grep '^browser: stack ' "$log" | tail -1)" ;;
+esac
+quit_launched
+exec 3>&-
+echo "ok: background: a launch by open with no -g activates the app; one by open -g leaves Finder in front, and the Dock menu's New Window after it brings the app forward with its window in front"

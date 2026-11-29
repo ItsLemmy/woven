@@ -155,6 +155,14 @@
 //   onscreen                              logs the sizes of the app's windows the window server
 //                                         lists on screen and not clear, as "browser: onscreen
 //                                         <width>x<height> …"
+//   levels                                logs the driven window's level and its child windows',
+//                                         front first, as "browser: levels window <level>,
+//                                         <class> <level>, …"
+//   alive mark | <n>                      mark marks the browser windows open now, logging
+//                                         "browser: alive marked <count>"; <n> waits up to 10 s
+//                                         for at most <n> of them still in memory and logs
+//                                         "browser: alive <count> of <marked>": a closed one
+//                                         nothing holds is freed
 //   menuback                              orders ilo's menu's window in, hidden, at the level it
 //                                         went over the page at, as something did after its hide
 //                                         on the owner's Mac (#4506), and logs "browser: menu
@@ -1444,6 +1452,27 @@ void AwaitKeyTitle(NSString* text, int tries, void (^done)(void)) {
                  });
 }
 
+// The browser windows "alive mark" marked, held weakly, so a freed one leaves, and how many it
+// marked.
+NSHashTable<NSWindow*>* g_alive_marked;
+NSUInteger g_alive_marked_count;
+
+// Logs how many of the marked windows are still in memory once at most |most| are, or after
+// |tries| tenths of a second: a closed window is freed a moment after its close.
+void AwaitAlive(NSUInteger most, int tries, void (^done)(void)) {
+  const NSUInteger count = g_alive_marked.allObjects.count;
+  if (count <= most || tries == 0) {
+    fprintf(stderr, "browser: alive %lu of %lu\n", (unsigned long)count,
+            (unsigned long)g_alive_marked_count);
+    done();
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                 ^{
+                   AwaitAlive(most, tries - 1, done);
+                 });
+}
+
 // Picks |path| in the save panel the app began, once it has, which may be a moment after the app
 // asked for it: for up to 5 s.
 // With no |path|, as its Cancel.
@@ -2474,6 +2503,49 @@ bool Run(const std::string& line, void (^done)(void)) {
     }
     fprintf(stderr, "browser: onscreen %s\n", [shown componentsJoinedByString:@" "].UTF8String);
     done();
+    return true;
+  }
+  if (action == "levels") {
+    // The driven window's level and its child windows', each by its class, front first.
+    // Its own list, as AppKit's ordered one leaves out panels, GPUI's overlays among them.
+    NSArray<NSWindow*>* ordered = [window.childWindows
+        sortedArrayUsingComparator:^NSComparisonResult(NSWindow* a, NSWindow* b) {
+          return a.orderedIndex < b.orderedIndex   ? NSOrderedAscending
+                 : a.orderedIndex > b.orderedIndex ? NSOrderedDescending
+                                                   : NSOrderedSame;
+        }];
+    NSMutableArray<NSString*>* children = [NSMutableArray array];
+    for (NSWindow* child in ordered) {
+      [children addObject:[NSString stringWithFormat:@"%s %ld", object_getClassName(child),
+                                                     (long)child.level]];
+    }
+    fprintf(stderr, "browser: levels window %ld, %s\n", (long)window.level,
+            [children componentsJoinedByString:@", "].UTF8String);
+    done();
+    return true;
+  }
+  if (action == "alive") {
+    // "alive mark" marks the browser windows open now; "alive <n>" waits up to 10 s for at most
+    // <n> of them still in memory, as a closed one is freed once nothing holds it, and logs how
+    // many are, as "browser: alive <count> of <marked>".
+    std::string what;
+    words >> what;
+    if (what == "mark") {
+      g_alive_marked = [NSHashTable weakObjectsHashTable];
+      for (size_t index = 0; index < 64; index++) {
+        if (NSWindow* each = (__bridge NSWindow*)host_browser_window(index)) {
+          [g_alive_marked addObject:each];
+        }
+      }
+      g_alive_marked_count = g_alive_marked.allObjects.count;
+      fprintf(stderr, "browser: alive marked %lu\n", (unsigned long)g_alive_marked_count);
+      done();
+      return true;
+    }
+    if (!g_alive_marked || what.empty() || what.find_first_not_of("0123456789") != what.npos) {
+      return false;
+    }
+    AwaitAlive(std::stoul(what), 100, done);
     return true;
   }
   if (action == "menuback") {
