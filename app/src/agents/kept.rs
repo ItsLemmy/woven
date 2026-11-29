@@ -1,6 +1,7 @@
-//! Finished tasks the user can reply to (#4105). The assistant keeps a task's conversation in its
+//! Finished tasks the user can reply to (#4105). A program keeps a task's conversation in its
 //! own store, as it keeps one started in a terminal, and ilo holds the conversation's id beside
-//! the task and nothing else of it: no transcript, no page text. This is the one place that decides
+//! the task and nothing else of it: no transcript, no page text. A thread in ilo's own loop has
+//! no program to keep it, so its card keeps it (transcript.rs) and its row here names its model. This is the one place that decides
 //! whether a run is kept (`decide`), what the runner starts it with (`claude_args`), the access a
 //! task comes back at (`comes_back`) and how a kept conversation is removed (`remove`).
 //!
@@ -28,10 +29,12 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::runner::Cli;
+use super::task::Road;
 use super::tier::Tier;
 
 pub mod cards;
 pub mod log;
+pub mod transcript;
 pub mod unkept;
 
 use cards::CardId;
@@ -279,7 +282,10 @@ pub struct Record {
     /// Its task, or None once the task went and the conversation couldn't be removed with it, or
     /// for one an earlier run of the browser left, until `give` makes it a task again.
     pub task: Option<String>,
-    pub cli: Cli,
+    /// What its task runs on: a program, which keeps the conversation itself under `id`, or a
+    /// model in ilo's own loop, whose conversation is its card's (transcript.rs) and `id` names
+    /// nothing outside this file.
+    pub road: Road,
     pub id: Id,
     /// Its card's own id, which names the card's folder (cards.rs): never the conversation's.
     pub card: CardId,
@@ -352,7 +358,7 @@ impl Kept {
     fn hold_for(
         &mut self,
         task: Option<&str>,
-        cli: Cli,
+        road: Road,
         id: Id,
         card: CardId,
         profile: &str,
@@ -360,7 +366,7 @@ impl Kept {
     ) {
         self.records.push(Record {
             task: task.map(String::from),
-            cli,
+            road,
             id,
             card,
             past,
@@ -375,18 +381,27 @@ impl Kept {
     }
 
     /// Holds `id` for `task`, new, asked in `profile` and under way since `at`.
-    pub fn hold(&mut self, task: &str, cli: Cli, id: Id, profile: &str, at: u64) {
+    pub fn hold(&mut self, task: &str, road: impl Into<Road>, id: Id, profile: &str, at: u64) {
         let under_way = Past::under_way(String::new(), at);
-        self.hold_for(Some(task), cli, id, CardId::new(), profile, Some(under_way));
+        self.hold_for(
+            Some(task),
+            road.into(),
+            id,
+            CardId::new(),
+            profile,
+            Some(under_way),
+        );
     }
 
     /// The tasks an earlier run of the browser left that ended, each by its conversation's id,
     /// the last to end first: those `read` took that the file says more of than an id.
-    pub fn left(&self) -> Vec<(Id, Cli, Past)> {
+    pub fn left(&self) -> Vec<(Id, Road, Past)> {
         // The last held first, so of two that ended in one second the later is the newer.
         let mut left: Vec<_> = (self.records.iter().rev())
             .filter(|record| record.task.is_none() && !record.removing)
-            .filter_map(|record| Some((record.id.clone(), record.cli, record.past.clone()?)))
+            .filter_map(|record| {
+                Some((record.id.clone(), record.road.clone(), record.past.clone()?))
+            })
             .collect();
         left.sort_by_key(|(.., past)| std::cmp::Reverse(past.at));
         left
@@ -410,7 +425,7 @@ impl Kept {
 
     /// The ids to remove of those `which` picks, each with its assistant, now marked as under way
     /// so none is taken up or removed twice meanwhile.
-    pub fn removing(&mut self, which: impl Fn(&Record) -> bool) -> Vec<(Id, Cli)> {
+    pub fn removing(&mut self, which: impl Fn(&Record) -> bool) -> Vec<(Id, Road)> {
         let removed_from = &mut self.removed_from;
         (self.records.iter_mut())
             .filter(|record| !record.removing && which(record))
@@ -419,7 +434,7 @@ impl Kept {
                 record.stuck = false;
                 // Its task has gone, or is left with none.
                 removed_from.extend(record.task.take());
-                (record.id.clone(), record.cli)
+                (record.id.clone(), record.road.clone())
             })
             .collect()
     }
@@ -475,7 +490,14 @@ impl Kept {
             let id = text("id").and_then(Id::parse);
             let cli =
                 text("cli").and_then(|cli| Cli::ALL.into_iter().find(|each| each.id() == cli));
-            let (Some(id), Some(cli)) = (id, cli) else {
+            // A thread in the loop, by its account's and model's ids, one line each.
+            let looped = (text("account").zip(text("model")))
+                .filter(|(account, model)| !format!("{account}{model}").contains(char::is_control))
+                .map(|(account, model)| Road::Loop {
+                    account: account.into(),
+                    model: model.into(),
+                });
+            let (Some(id), Some(road)) = (id, cli.map(Road::Program).or(looped)) else {
                 continue;
             };
             if self.records.iter().any(|record| record.id == id) {
@@ -485,7 +507,7 @@ impl Kept {
             let profile = text("profile").filter(|name| !name.contains(['/', '\\']));
             // A row with no card of its own gets a new id, which names no card there is.
             let card = text("card").and_then(CardId::parse).unwrap_or_default();
-            self.hold_for(None, cli, id, card, profile.unwrap_or_default(), None);
+            self.hold_for(None, road, id, card, profile.unwrap_or_default(), None);
             let end =
                 text("state").and_then(|end| End::ALL.into_iter().find(|each| each.id() == end));
             let at = each.get("ended").and_then(Value::as_u64);
@@ -522,7 +544,12 @@ impl Kept {
         }
         let saved: Vec<Value> = (self.records.iter())
             .map(|record| {
-                let mut row = json!({ "id": record.id.as_str(), "cli": record.cli.id() });
+                let mut row = match &record.road {
+                    Road::Program(cli) => json!({ "id": record.id.as_str(), "cli": cli.id() }),
+                    Road::Loop { account, model } => {
+                        json!({ "id": record.id.as_str(), "account": account, "model": model })
+                    }
+                };
                 let listed = record.task.is_some() && !record.gone && !record.removing;
                 if let Some(past) = record.past.as_ref().filter(|_| listed) {
                     row["title"] = json!(past.title);

@@ -113,7 +113,10 @@ impl command_bar::Host for RestingBar {
         let claude = TaskAgent {
             id: "claude".into(),
             name: "Claude".into(),
-            glyph: "icons/terminal.svg",
+            efforts: vec![(
+                String::new(),
+                crate::command_bar::efforts_of("claude").to_vec(),
+            )],
             model: Some("Opus".into()),
             model_id: "opus".into(),
             default_id: Some("sonnet".into()),
