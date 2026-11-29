@@ -2383,6 +2383,28 @@ void bc_agent_set_working(const char* agent, bool working) {
   }
 }
 
+void bc_agent_pause_media(const char* agent) {
+  if (!agent || !*agent) {
+    return;
+  }
+  for (const browser_core::Space* space : browser_core::Space::All()) {
+    if (!space->agent() || space->agent()->id != agent) {
+      continue;
+    }
+    std::vector<bc_id> tabs = space->pinned();
+    std::ranges::copy(space->today(), std::back_inserter(tabs));
+    for (bc_id id : tabs) {
+      // What the user handed it or holds plays on as theirs.
+      if (browser_core::IsHeld(id) || browser_core::handed::Of(id)) {
+        continue;
+      }
+      if (browser_core::Tab* tab = browser_core::Tab::Get(id)) {
+        tab->PauseMedia();
+      }
+    }
+  }
+}
+
 bool bc_ad_blocking(void) {
   return browser_core::UserSettings().ad_blocking;
 }

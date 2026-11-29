@@ -9,8 +9,10 @@
 namespace browser_core::agent_space_rule {
 namespace {
 
-constexpr Ask kAsks[] = {Ask::kPaste,  Ask::kCopy,        Ask::kFilePicker,
-                         Ask::kDevice, Ask::kLinkPreview, Ask::kPictureInPicture};
+constexpr Ask kAsks[] = {Ask::kPaste,       Ask::kCopy,
+                         Ask::kFilePicker,  Ask::kDevice,
+                         Ask::kLinkPreview, Ask::kPictureInPicture,
+                         Ask::kAutoplay};
 
 TEST(AgentSpaceRuleTest, ATabOfTheUsersIsRefusedNothing) {
   for (Ask ask : kAsks) {
@@ -33,6 +35,17 @@ TEST(AgentSpaceRuleTest, AHeldTabTakesTheUsersPaste) {
 // And what they copy there is theirs to copy.
 TEST(AgentSpaceRuleTest, AHeldTabTakesTheUsersCopy) {
   EXPECT_FALSE(Refuses(Ask::kCopy, {.agents = true, .held = true}));
+}
+
+// A thread's page doesn't play media of its own accord, where a page of the user's does (#4530).
+TEST(AgentSpaceRuleTest, AThreadsTabIsRefusedAutoplayWhereTheUsersIsNot) {
+  EXPECT_TRUE(Refuses(Ask::kAutoplay, {.agents = true, .held = false}));
+  EXPECT_FALSE(Refuses(Ask::kAutoplay, {.agents = false, .held = false}));
+}
+
+// While they hold it, the page is theirs, and plays as one of theirs does.
+TEST(AgentSpaceRuleTest, AHeldTabAutoplaysAsTheUsersDoes) {
+  EXPECT_FALSE(Refuses(Ask::kAutoplay, {.agents = true, .held = true}));
 }
 
 // A file picked while they hold the tab would stay the page's once the agent has it again.
