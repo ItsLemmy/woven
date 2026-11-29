@@ -12603,8 +12603,9 @@ mod tasks {
         // Settings' effort outlasts a composer's start, which never sets it.
         let looked = Last {
             tier: Tier::Look,
-            model: haiku.clone(),
+            pick: haiku.clone(),
             effort: Some("high"),
+            started: None,
         };
         let full = Last {
             tier: Tier::Full,

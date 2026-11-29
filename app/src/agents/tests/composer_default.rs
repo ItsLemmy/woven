@@ -47,7 +47,7 @@ fn named_as_they_sign_in(
         agents.update(cx, |agents, cx| agents.look_for_task_agents(cx));
         cx.run_until_parked();
         seen.push(agents.read_with(cx, |agents, _| {
-            let picked = (agents.composer_last(1).model)
+            let picked = (agents.composer_last(1).model().cloned())
                 .map(|(cli, model)| (SharedString::from(cli.id()), model));
             crate::model_menu::named(&offered(agents), picked.as_ref())
         }));
@@ -141,4 +141,87 @@ fn one_signed_out_starts_nothing_and_one_at_its_limit_gives_way(cx: &mut TestApp
         let on = starts_on(&offered, None).map(|agent| agent.id.as_ref());
         assert_eq!(on, Some("codex"), "one at its limit didn't give way");
     });
+}
+
+/// Both signed in, as after a look that found them.
+fn both_signed_in(cx: &mut TestAppContext) -> (Rc<Made>, Arc<Configs>, Entity<Agents>) {
+    let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+    let agents = agents(&browser, &configs, None, cx);
+    agents.update(cx, |agents, cx| agents.set_threads(true, cx));
+    *configs.looked.lock().unwrap() = vec![
+        found(Cli::Claude, Ready::SignedIn),
+        found(Cli::Codex, Ready::SignedIn),
+    ];
+    agents.update(cx, |agents, cx| agents.look_for_task_agents(cx));
+    cx.run_until_parked();
+    (browser, configs, agents)
+}
+
+/// The assistant the composer names in Space 1's profile.
+fn named_now(agents: &Agents) -> Option<SharedString> {
+    let picked = (agents.composer_last(1).model().cloned())
+        .map(|(cli, model)| (SharedString::from(cli.id()), model));
+    crate::model_menu::named(&offered(agents), picked.as_ref())
+}
+
+/// Settings' pick is the user's alone: a thread started on another assistant doesn't move it,
+/// so the next new thread is still on the pick. With no pick, the last started names it.
+#[gpui::test]
+fn a_start_on_another_never_moves_settings_pick(cx: &mut TestAppContext) {
+    let (_browser, _configs, agents) = both_signed_in(cx);
+    agents.update(cx, |agents, _| {
+        agents.remember_start(1, Cli::Codex, Tier::default(), Some(String::new()), None);
+        assert_eq!(
+            named_now(agents).as_deref(),
+            Some("codex"),
+            "no pick: the last started"
+        );
+        agents.remember_composer(1, Tier::default(), Some((Cli::Claude, String::new())));
+        agents.remember_start(1, Cli::Codex, Tier::default(), Some(String::new()), None);
+        assert_eq!(
+            named_now(agents).as_deref(),
+            Some("claude"),
+            "the start moved the pick"
+        );
+        // Settings' Access is no pick of an assistant.
+        agents.remember_composer(1, Tier::Look, Some((Cli::Claude, String::new())));
+        agents.remember_start(1, Cli::Codex, Tier::Look, Some(String::new()), None);
+        assert_eq!(named_now(agents).as_deref(), Some("claude"));
+    });
+}
+
+/// The pick and the last started are kept apart across a relaunch, and a profile saved before
+/// there were two reads its one `model`, which every start wrote, as the last started: no pick.
+#[gpui::test]
+fn the_pick_and_the_last_started_are_saved_apart(cx: &mut TestAppContext) {
+    let folder = std::env::temp_dir().join(format!("ilo-composer-pick-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("Agents");
+    let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+    let agents = agents(&browser, &configs, Some(path.clone()), cx);
+    agents.update(cx, |agents, _| {
+        agents.remember_composer(1, Tier::default(), Some((Cli::Claude, "haiku".into())));
+        agents.remember_start(1, Cli::Codex, Tier::default(), Some(String::new()), None);
+    });
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let again = super::agents(&browser, &configs, Some(path.clone()), cx);
+    again.update(cx, |agents, cx| agents.load(&saved, cx));
+    again.read_with(cx, |agents, _| {
+        let last = agents.composer_last(1);
+        assert_eq!(last.pick, Some((Cli::Claude, "haiku".into())));
+        assert_eq!(last.started, Some((Cli::Codex, String::new())));
+    });
+    let old = json!({ "tasks": { "last": { "Default": {
+        "level": "look", "model": ["codex", ""], "effort": null
+    } } } })
+    .to_string();
+    let before = super::agents(&browser, &configs, None, cx);
+    before.update(cx, |agents, cx| agents.load(&old, cx));
+    before.read_with(cx, |agents, _| {
+        let last = agents.composer_last(1);
+        assert_eq!(last.pick, None, "an old profile's model read as a pick");
+        assert_eq!(last.started, Some((Cli::Codex, String::new())));
+        assert_eq!(last.model(), Some(&(Cli::Codex, String::new())));
+    });
+    std::fs::remove_dir_all(folder).unwrap();
 }

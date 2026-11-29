@@ -333,7 +333,7 @@ impl command_bar::Host for Bar {
         let last = agents.read(cx).composer_last(front_space(cx));
         command_bar::Opens {
             tier: last.tier,
-            model: last.model.map(|(cli, model)| (cli.id().into(), model)),
+            model: (last.model().cloned()).map(|(cli, model)| (cli.id().into(), model)),
             effort: last.effort,
         }
     }

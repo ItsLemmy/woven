@@ -34,8 +34,7 @@ impl Settings {
             .into_any_element()
         };
         let mut rows = vec![setting(look, ACCESS, None, vec![access])];
-        let picked =
-            (last.model.as_ref()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
+        let picked = (last.model()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
         let starts_on = command_bar::starts_on(&offered, picked.as_ref());
         let next = starts_on.map(|agent| command_bar::next_model(picked.as_ref(), agent));
         // One named but signed out keeps its row, which says to sign in to it, as the composer's
@@ -97,7 +96,7 @@ impl Settings {
                 let space = crate::command_bar_host::front_space(cx);
                 agents.update(cx, |agents, cx| {
                     let last = agents.composer_last(space);
-                    agents.remember_composer(space, tier, last.model);
+                    agents.remember_composer(space, tier, last.pick);
                     cx.notify();
                 });
             }
@@ -142,8 +141,7 @@ impl Settings {
         let space = crate::command_bar_host::front_space(cx);
         let last = agents.read(cx).composer_last(space);
         let offered = browser::model_menu::offered(agents.read(cx));
-        let picked =
-            (last.model.as_ref()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
+        let picked = (last.model()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
         let (items, picks) = command_bar::model_choices(&offered, picked.as_ref(), false);
         let (settings, agents) = (cx.weak_entity(), agents.clone());
         let picked = Box::new(move |picked: Option<usize>, cx: &mut App| {
