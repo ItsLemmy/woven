@@ -394,17 +394,22 @@ impl Never {
     pub fn at(&self, real: &Path, folders: &[Listed], attached: Option<&Path>) -> At {
         let folded = &self.fold(real);
         let real = &key(real);
-        let inside = |root: &Path| real.starts_with(key(root));
+        // As the disk names it: on one that folds case, any case of a folder's name is that folder.
         let folded_in = |root: &Path| folded.starts_with(self.fold(root));
-        if attached.is_some_and(inside) {
+        // Before the copies, so a way out of them answers as any other and says nothing of what's
+        // there.
+        let never = !real.is_absolute() || real.components().any(|part| part.as_os_str() == "..");
+        if never {
+            return At::Never;
+        }
+        if attached.is_some_and(folded_in) {
             return At::Attached;
         }
-        let never = !real.is_absolute() || real.components().any(|part| part.as_os_str() == "..");
-        if never || self.in_whole(real) {
+        if self.in_whole(real) {
             return At::Never;
         }
         // The deepest folder holding it says its row.
-        let folder = (folders.iter().filter(|folder| inside(folder.root())))
+        let folder = (folders.iter().filter(|folder| folded_in(folder.root())))
             .max_by_key(|folder| folder.root().components().count());
         match folder {
             Some(folder) => At::Folder(folder.row),
@@ -1549,10 +1554,61 @@ mod tests {
         ] {
             assert_eq!(at(path), At::Never, "{path}");
         }
+        // A way out of the copies is no copy, and says nothing of what's there (#4536).
+        for path in [
+            "/srv/ilo/Tasks/task-1/Attached/../x",
+            "/srv/ilo/Tasks/task-1/Attached/../../../../Users/sam/.ssh/id_ed25519",
+        ] {
+            assert_eq!(at(path), At::Never, "{path}");
+        }
         // A folder picked on the never list doesn't open it.
         let ssh = [listed("/Users/sam/.ssh", Row::Change)];
         let ssh_at = never.at(Path::new("/Users/sam/.ssh/id_ed25519"), &ssh, None);
         assert_eq!(ssh_at, At::Never);
+    }
+
+    /// On a disk that folds case, as the Mac's does, a path is in the folder its folded name is
+    /// in: a Can view folder inside a Can edit one keeps a write by another case of its name out
+    /// (#4536), and the copies are found by any case of theirs.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_folder_is_found_by_any_case_of_its_name_where_the_disk_folds_it() {
+        let never = on_a_mac();
+        let folders = [
+            listed("/Users/sam/Work", Row::Change),
+            listed("/Users/sam/Work/ReadOnly", Row::Read),
+        ];
+        let attached = Path::new("/srv/ilo/Tasks/task-1/Attached");
+        let at = |path: &str| never.at(Path::new(path), &folders, Some(attached));
+        for path in [
+            "/Users/sam/Work/ReadOnly/x",
+            "/Users/sam/Work/readonly/x",
+            "/Users/sam/work/READONLY/x",
+        ] {
+            assert_eq!(at(path), At::Folder(Row::Read), "{path}");
+            // A change there decides as it does in the folder it only reads, never as one in the
+            // folder around it: Work on pages doesn't go ahead with it, Look only refuses it.
+            for tier in Tier::ALL {
+                let write = decide(tier, at(path), Op::Change, false);
+                let read_only = decide(tier, At::Folder(Row::Read), Op::Change, false);
+                assert_eq!(write, read_only, "{path} at {tier:?}");
+            }
+            assert_ne!(
+                decide(Tier::Work, at(path), Op::Change, false),
+                Decision::Allow
+            );
+            assert!(matches!(
+                decide(Tier::Look, at(path), Op::Change, false),
+                Decision::Refuse(_)
+            ));
+        }
+        assert_eq!(at("/Users/sam/work/plan.md"), At::Folder(Row::Change));
+        assert_eq!(at("/srv/ilo/Tasks/task-1/attached/a.txt"), At::Attached);
+        // Where the disk keeps case, another case is another folder.
+        let mut kept = super::tests::never();
+        kept.folded = false;
+        let at = |path: &str| kept.at(Path::new(path), &folders, None);
+        assert_eq!(at("/Users/sam/Work/readonly/x"), At::Folder(Row::Change));
     }
 
     /// woven's own store of the user's keys and sign-ins is in its profile (a 0600 file in a dev
