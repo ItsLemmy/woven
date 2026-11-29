@@ -90,6 +90,10 @@ impl Shell {
         }
     }
 
+    /// A press on the page of the agent's tab `tab`, which a window shows, or on its dialog
+    /// (tab_page_pressed).
+    pub fn page_pressed(&mut self, _tab: u64, _cx: &mut Context<Self>) {}
+
     /// The bar of the agent's page the window shows (`agent_page`), if the agent is at work in its
     /// Space or the user holds that page.
     pub(super) fn agent_bar(&self) -> Option<Bar> {
