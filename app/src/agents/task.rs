@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use super::files::{self, Given, Names, Never, Picked, never_grantable};
 use super::helpers::{self, Helpers};
+use super::picture::Picture;
 use super::ready::{Found, Ready};
 use super::runner::{self, Cli, Failure, Launch, Out, Process};
 use super::sign_in::Offer;
@@ -618,7 +619,9 @@ pub struct Task {
     /// The user's messages written while it worked, which wait for its turn to end (Q3's
     /// `Waits its turn`), oldest first: the row above the composer shows them, and a Stop leaves
     /// them there.
-    pub queued: Vec<String>,
+    pub queued: Vec<Queued>,
+    /// The images pasted with the user's message on its way, which go with it (`Pictures`).
+    pub(in crate::agents) pictures: Vec<Picture>,
     /// The ends of turns that a steer interrupted, still to come, which aren't the task's own.
     pub(super) steered: u32,
     /// The user's tabs its last your_tabs listed, by their numbers there less one, which
@@ -975,6 +978,8 @@ pub enum TaskAction {
     /// ⌘↩ in its composer: mid-turn the message goes the other way from Q3's setting, into the
     /// turn under way where it would wait, or waiting where it would go in; else as a reply.
     ReplyOtherWay(SharedString),
+    /// The images the user's next message carries, pasted into its composer, which go with it.
+    Pictures(Vec<super::picture::Picture>),
     Retry,
     Stop,
     /// Done's Open <site> or Open 3 pages: every tab it left the user.
@@ -1024,6 +1029,13 @@ pub enum TaskAction {
     RemoveFile(usize),
 }
 
+/// A message that waits for the turn to end, with the images pasted into it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub text: String,
+    pub pictures: Vec<Picture>,
+}
+
 /// What the composer starts a task with beside what was asked: the user's picks on its line, which
 /// hold for this task alone and change nothing in Settings.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1039,6 +1051,8 @@ pub struct Start {
     pub pages: Vec<String>,
     /// The files and the folder picked on the `+` menu (#4101), given at the start alone.
     pub files: super::files::Picked,
+    /// The images pasted into the composer, which go with the first message.
+    pub pictures: Vec<Picture>,
 }
 
 /// What the composer opens with in a profile: its level, the assistant and model Settings'
@@ -1442,7 +1456,9 @@ impl Agents {
         // Whether `action` asks more of the agent: a reply to its ask only lets it finish.
         let answers = self.task(agent).is_some_and(|task| task.asking.is_some());
         let asks = match action {
-            TaskAction::Reply(_) | TaskAction::ReplyOtherWay(_) => !answers,
+            TaskAction::Reply(_) | TaskAction::ReplyOtherWay(_) | TaskAction::Pictures(_) => {
+                !answers
+            }
             TaskAction::Retry => true,
             _ => false,
         };
@@ -1460,6 +1476,11 @@ impl Agents {
             TaskAction::Restore => {
                 let named = Some(agent).filter(|agent| !agent.is_empty());
                 return (None, self.restore_task(named, cx));
+            }
+            TaskAction::Pictures(pictures) => {
+                if let Some(task) = self.task_mut(agent) {
+                    task.pictures = pictures;
+                }
             }
             TaskAction::Reply(text) => self.reply(agent, &text, cx),
             TaskAction::ReplyOtherWay(text) => self.reply_way(agent, &text, true, cx),
@@ -1693,7 +1714,7 @@ impl Agents {
                     (caps, default, picked)
                 }),
             queued: (task.queued.iter())
-                .map(|text| text.clone().into())
+                .map(|queued| queued.text.clone().into())
                 .collect(),
         })
     }
@@ -2288,6 +2309,7 @@ impl Agents {
             effort,
             pages,
             files: given,
+            pictures,
         } = start.into();
         // Only a level its CLI's own program offers is passed it.
         let effort = effort.filter(|level| cli.efforts().contains(&level.as_str()));
@@ -2370,6 +2392,7 @@ impl Agents {
             placed: Vec::new(),
             told: None,
             copies: Vec::new(),
+            pictures,
             reach_changed: false,
             helpers: Helpers::default(),
             files: self.files_at_start(),
@@ -2678,6 +2701,7 @@ impl Agents {
             tools: tools::names(strand),
             wall,
             reads: task.reads(),
+            pictures: Vec::new(),
         };
         let events = self.task_events(cx);
         Process::start(&launch, strand, first, events).map_err(|error| {
@@ -2692,6 +2716,10 @@ impl Agents {
     /// Starts the task's CLI with its first message, in its box where it runs in one (boxed.rs).
     /// Whether it started: a run that couldn't fails the task.
     pub(super) fn launch(&mut self, agent: &str, first: &str, cx: &mut Context<Self>) -> bool {
+        // The images due go with this run's first message.
+        let pictures = (self.task_mut(agent))
+            .map(|task| std::mem::take(&mut task.pictures))
+            .unwrap_or_default();
         let Some(cli) = self.task(agent).and_then(|task| task.cli) else {
             return false;
         };
@@ -2743,6 +2771,7 @@ impl Agents {
                 .collect(),
             wall,
             reads: task.reads(),
+            pictures,
         };
         let events = self.task_events(cx);
         match Process::start_kept(&launch, &keep, agent, first, events) {
@@ -3070,22 +3099,30 @@ impl Agents {
     /// As `reply`, the other way from Q3's setting mid-turn, if `other_way` (⌘↩).
     fn reply_way(&mut self, agent: &str, text: &str, other_way: bool, cx: &mut Context<Self>) {
         let text = text.trim();
-        if text.is_empty() {
+        let pictures = (self.task_mut(agent))
+            .map(|task| std::mem::take(&mut task.pictures))
+            .unwrap_or_default();
+        if text.is_empty() && pictures.is_empty() {
             return;
         }
-        // A reply answers the ask waiting, as a button would.
-        if self.task(agent).is_some_and(|task| task.asking.is_some()) {
-            return self.answer_ask(agent, text, cx);
-        }
-        // One a run before left comes back in its own profile, or not at all (#4105).
-        if !self.goes_on(agent) {
-            return cx.notify();
+        // A reply answers the ask waiting, as a button would, in words: its images wait for the
+        // next message, as do those of one that doesn't go on.
+        let asked = self.task(agent).is_some_and(|task| task.asking.is_some());
+        if asked || !self.goes_on(agent) {
+            if let Some(task) = self.task_mut(agent) {
+                task.pictures = pictures;
+            }
+            return match (asked, text.is_empty()) {
+                (true, false) => self.answer_ask(agent, text, cx),
+                // One a run before left comes back in its own profile, or not at all (#4105).
+                _ => cx.notify(),
+            };
         }
         // Mid-turn, a message of the user's waits for the turn to end, or goes into it (Q3).
         if self.task(agent).is_some_and(Task::mid_turn) {
             return match self.goes_in_now != other_way {
-                true => self.steer(agent, text, cx),
-                false => self.queue(agent, text, cx),
+                true => self.steer(agent, text, pictures, cx),
+                false => self.queue(agent, text, pictures, cx),
             };
         }
         // A reply to a task that has ended takes it up, if its conversation is kept (#4105).
@@ -3117,6 +3154,7 @@ impl Agents {
         // Its assistant hasn't started: the reply goes with its one start, once the copies end.
         if task.copying {
             task.hold(text.to_string());
+            task.pictures.extend(pictures);
             return cx.notify();
         }
         // What ilo had to tell it since its last turn comes first, as ilo's, not the user's.
@@ -3125,10 +3163,11 @@ impl Agents {
             None => text.to_string(),
         };
         let text = text.as_str();
-        let sent = task.process.as_mut().map(|process| process.say(text));
+        let sent = (task.process.as_mut()).map(|process| process.say_with(text, &pictures));
         if !matches!(sent, Some(Ok(()))) {
             // Gone, or never started: a new run, which goes on with the conversation its assistant
-            // kept, or is given the conversation so far.
+            // kept, or is given the conversation so far, the images with this message.
+            task.pictures = pictures;
             let first = match resumes {
                 true => text.to_string(),
                 false => conversation(task),
@@ -3140,11 +3179,14 @@ impl Agents {
     }
 
     /// A message the user wrote while `agent` worked, which waits for its turn to end.
-    fn queue(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
+    fn queue(&mut self, agent: &str, text: &str, pictures: Vec<Picture>, cx: &mut Context<Self>) {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        task.queued.push(text.to_string());
+        task.queued.push(Queued {
+            text: text.to_string(),
+            pictures,
+        });
         // A count, never the words.
         log!("browser: task {agent} queued {}", task.queued.len());
         cx.notify();
@@ -3153,7 +3195,7 @@ impl Agents {
     /// The user's message goes into `agent`'s turn under way (runner `steer`), as theirs. After
     /// another effort is picked it ends the run under way instead, which holds the old one, and
     /// starts the next at the new level, as a reply between turns does.
-    fn steer(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
+    fn steer(&mut self, agent: &str, text: &str, pictures: Vec<Picture>, cx: &mut Context<Self>) {
         if self.task(agent).is_some_and(Task::effort_outgrown) {
             self.end_outgrown_run(agent, cx);
         }
@@ -3169,7 +3211,7 @@ impl Agents {
             Some(told) => format!("{told}\n\n{text}"),
             None => text.to_string(),
         };
-        let steered = task.process.as_mut().map(|process| process.steer(&text));
+        let steered = (task.process.as_mut()).map(|process| process.steer(&text, &pictures));
         match steered {
             Some(Ok(ends)) => {
                 task.steered += u32::from(ends);
@@ -3178,6 +3220,7 @@ impl Agents {
             // Gone, or ended for its effort: a new run, which goes on with the conversation its
             // assistant kept, or is given the conversation with this in it, as a reply's is.
             _ => {
+                task.pictures = pictures;
                 let first = match resumes {
                     true => text,
                     false => conversation(task),
@@ -3195,10 +3238,13 @@ impl Agents {
         let Some(task) = self.task_mut(agent).filter(|task| at < task.queued.len()) else {
             return;
         };
-        let text = task.queued.remove(at);
+        let Queued { text, pictures } = task.queued.remove(at);
         match task.mid_turn() {
-            true => self.steer(agent, &text, cx),
-            false => self.reply(agent, &text, cx),
+            true => self.steer(agent, &text, pictures, cx),
+            false => {
+                task.pictures = pictures;
+                self.reply(agent, &text, cx)
+            }
         }
     }
 
@@ -3220,7 +3266,8 @@ impl Agents {
         if task.queued.is_empty() || !matches!(task.state, State::Done { .. }) {
             return;
         }
-        let text = task.queued.remove(0);
+        let Queued { text, pictures } = task.queued.remove(0);
+        task.pictures = pictures;
         self.reply(agent, &text, cx);
     }
 
@@ -4243,6 +4290,7 @@ impl Agents {
             placed: Vec::new(),
             told: None,
             copies: Vec::new(),
+            pictures: Vec::new(),
             reach_changed: false,
             helpers: Helpers::default(),
             files: Given::default(),

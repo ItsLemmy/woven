@@ -1004,6 +1004,7 @@ impl Task {
             placed: Vec::new(),
             told: None,
             copies: Vec::new(),
+            pictures: Vec::new(),
             reach_changed: false,
             helpers: Helpers::default(),
             files: crate::agents::files::Given::default(),

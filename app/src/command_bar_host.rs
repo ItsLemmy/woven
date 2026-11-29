@@ -256,6 +256,7 @@ impl command_bar::Host for Bar {
         model: Option<String>,
         effort: Option<&'static str>,
         files: browser::agents::files::Picked,
+        pictures: Vec<browser::agents::picture::Picture>,
         cx: &mut App,
     ) {
         let Some(cli) = browser::agents::runner::Cli::from_id(agent) else {
@@ -297,7 +298,13 @@ impl command_bar::Host for Bar {
             shell.fold_started(folded, cx);
             shell.bar_starting();
         });
-        start_thread(cli, asked, (tier, model, effort, files), window, cx);
+        start_thread(
+            cli,
+            asked,
+            (tier, model, effort, files, pictures),
+            window,
+            cx,
+        );
     }
 
     fn run_task_at_rest(
@@ -308,6 +315,7 @@ impl command_bar::Host for Bar {
         model: Option<String>,
         effort: Option<&'static str>,
         files: browser::agents::files::Picked,
+        pictures: Vec<browser::agents::picture::Picture>,
         cx: &mut App,
     ) {
         let Some(cli) = browser::agents::runner::Cli::from_id(agent) else {
@@ -315,7 +323,13 @@ impl command_bar::Host for Bar {
         };
         let window = front().0;
         update_window_in(window, cx, |shell, _| shell.bar_starting());
-        start_thread(cli, asked, (tier, model, effort, files), window, cx);
+        start_thread(
+            cli,
+            asked,
+            (tier, model, effort, files, pictures),
+            window,
+            cx,
+        );
     }
 
     fn files_available(&self, _: &App) -> bool {
@@ -370,11 +384,12 @@ pub(crate) fn front_space(cx: &App) -> u64 {
 fn start_thread(
     cli: browser::agents::runner::Cli,
     asked: &str,
-    (tier, model, effort, files): (
+    (tier, model, effort, files, pictures): (
         browser::agents::tier::Tier,
         Option<String>,
         Option<&'static str>,
         browser::agents::files::Picked,
+        Vec<browser::agents::picture::Picture>,
     ),
     window: bc::bc_id,
     cx: &mut App,
@@ -390,6 +405,8 @@ fn start_thread(
             // From the system's panel off the composer's plus alone, which the start gives the
             // thread only inside its wall.
             files: files.clone(),
+            // Pasted into the composer, which go with the first message.
+            pictures: pictures.clone(),
         };
         let started = agents.start_task(cli, &asked, None, home, start, cx);
         if started.is_some() {

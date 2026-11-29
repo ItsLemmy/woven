@@ -114,6 +114,15 @@ pub struct Away;
 
 impl EventEmitter<Away> for TextInput {}
 
+/// What a composer's field (`keeps_pastes`) hands its owner instead of taking it as text: a long
+/// paste, to fold into a chip, or the clipboard's images.
+pub enum Kept {
+    Long(String),
+    Images(Vec<crate::pastes::Offered>),
+}
+
+impl EventEmitter<Kept> for TextInput {}
+
 /// Calls `listener` once the field loses the keyboard, however it goes (owner, 2026-11-02, #1414):
 /// to something else in its window, with a press away from it (`Away`), or with its window, to an
 /// overlay, another window or another app. Its own menu takes the window's keyboard and gives it
@@ -409,6 +418,7 @@ pub struct TextInput {
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
     pasted: bool,
+    keeps_pastes: bool,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the line has scrolled left to keep the caret in view.
@@ -458,6 +468,7 @@ impl TextInput {
             selection_reversed: false,
             marked_range: None,
             pasted: false,
+            keeps_pastes: false,
             last_layout: None,
             last_bounds: None,
             scroll: px(0.),
@@ -585,6 +596,18 @@ impl TextInput {
     pub fn paste_and_go(mut self) -> Self {
         self.paste_and_go = true;
         self
+    }
+
+    /// A composer's field: a long paste and the clipboard's images go to its owner (`Kept`), and
+    /// ⇧⌘V pastes text as it is, however long.
+    pub fn keeps_pastes(mut self) -> Self {
+        self.keeps_pastes = true;
+        self
+    }
+
+    /// As `keeps_pastes`, for a field that is a composer's only while it composes.
+    pub fn set_keeps_pastes(&mut self, keeps: bool) {
+        self.keeps_pastes = keeps;
     }
 
     /// ⌘Z and ⇧⌘Z go on to the window while the field holds no text, the user hasn't changed it
@@ -1139,6 +1162,14 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_as(true, window, cx)
+    }
+
+    /// A paste, which in a field that `keeps_pastes` is a chip when long and `folds`.
+    fn paste_as(&mut self, folds: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keeps_pastes {
+            return self.paste_kept(folds, window, cx);
+        }
         let field = cx.entity().downgrade();
         let window = window.window_handle();
         crate::clipboard::read_text(cx, move |text, cx| {
@@ -1146,6 +1177,34 @@ impl TextInput {
             window
                 .update(cx, |_, window, cx| {
                     field.update(cx, |field, cx| field.paste_text(&text, window, cx))
+                })
+                .ok();
+        });
+    }
+
+    /// A composer's paste: images to its owner, and text into the field, or to its owner when
+    /// it's long and `folds`.
+    fn paste_kept(&mut self, folds: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let field = cx.entity().downgrade();
+        let window = window.window_handle();
+        crate::clipboard::read(cx, move |item, cx| {
+            let Some(item) = item else { return };
+            let images = crate::pastes::offered(&item);
+            let text = item.text().filter(|text| !text.is_empty());
+            window
+                .update(cx, |_, window, cx| {
+                    field.update(cx, |field, cx| {
+                        if !images.is_empty() {
+                            cx.emit(Kept::Images(images));
+                        }
+                        match text {
+                            Some(text) if folds && crate::pastes::is_long(&text) => {
+                                cx.emit(Kept::Long(text))
+                            }
+                            Some(text) => field.paste_text(&text, window, cx),
+                            None => {}
+                        }
+                    })
                 })
                 .ok();
         });
@@ -2197,9 +2256,9 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::select_up))
             .on_action(cx.listener(Self::select_down))
-            // A field's text has no style, so it pastes as Paste does.
+            // A field's text has no style, so it pastes as Paste does, but never as a chip.
             .on_action(cx.listener(|field, _: &PasteAndMatchStyle, window, cx| {
-                field.paste(&Paste, window, cx)
+                field.paste_as(false, window, cx)
             }))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))

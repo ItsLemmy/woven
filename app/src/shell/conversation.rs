@@ -47,7 +47,7 @@ use crate::agents::tier::Tier;
 use crate::command_bar::choices;
 use crate::palette::{Ground, STATE_HOVERED, STATE_PRESSED, Tone};
 use crate::selectable::Selection;
-use crate::text_input::TextInput;
+use crate::text_input::{Kept, TextInput};
 use crate::tokens::command_bar::CHIP as BAR_CHIP;
 use crate::tokens::command_bar::CHOICES_MENU_DROP;
 use crate::tokens::mark::INK as MARK_INK;
@@ -325,6 +325,8 @@ pub struct TalkView {
     folder_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the files' chip under the reply field was drawn.
     files_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// What the reply holds pasted beside its words (pastes.rs).
+    pastes: crate::pastes::Pastes,
     /// The plus before the level's chip, the add menu's (`crate::plus`).
     plus: crate::plus::Plus,
     /// Where the last frame drew Take Over on the lines: once, on the live line.
@@ -508,6 +510,7 @@ impl Shell {
                         .placeholder_after_caret()
                         .multi_line(crate::tokens::command_bar::COMPOSER_ROWS as usize)
                         .with_draft(draft)
+                        .keeps_pastes()
                 });
                 let shell = cx.weak_entity();
                 let ilo_stops = std::array::from_fn(|_| cx.focus_handle());
@@ -519,72 +522,76 @@ impl Shell {
                         shell.update(cx, |shell, cx| shell.take_keyboard(cx));
                     }
                 });
-                cx.new(|_| TalkView {
-                    shell,
-                    agent: agent.clone(),
-                    shown: None,
-                    reply,
-                    replies,
-                    pictures: Vec::new(),
-                    keeps_asked: Vec::new(),
-                    unpictured: Vec::new(),
-                    drawn: Rc::default(),
-                    drawn_logged: Rc::default(),
-                    said_logged: RefCell::default(),
-                    visited: HashSet::new(),
-                    stop_logged: Rc::default(),
-                    round_drawn: Rc::default(),
-                    sent_by_press: Cell::new(None),
-                    recalled: None,
-                    stale: false,
-                    shimmering: false,
-                    scroll: ScrollHandle::new(),
-                    rail_scroll: ScrollHandle::new(),
-                    viewport: Default::default(),
-                    opened: HashMap::new(),
-                    was_open: HashMap::new(),
-                    folding: HashMap::new(),
-                    heights: Rc::default(),
-                    made: Instant::now(),
-                    motion: Motion::default(),
-                    reply_drawn: Rc::default(),
-                    sign: Default::default(),
-                    sign_drawn: Rc::default(),
-                    composer_drawn: Rc::default(),
-                    from_drawn: Rc::default(),
-                    answers_drawn: Rc::default(),
-                    chip_drawn: Rc::default(),
-                    ilo_drawn: Rc::default(),
-                    ilo_hovered: Rc::default(),
-                    ilo_keys: None,
-                    ilo_stops,
-                    ilo_left: None,
-                    ilo_words_drawn: Rc::default(),
-                    ilo_links: Rc::default(),
-                    level_drawn: Rc::default(),
-                    model_drawn: Rc::default(),
-                    effort_drawn: Rc::default(),
-                    queued_drawn: Rc::default(),
-                    menu_open: None,
-                    folder_drawn: Rc::default(),
-                    files_drawn: Rc::default(),
-                    plus: crate::plus::Plus::default(),
-                    take_over_drawn: Rc::default(),
-                    row_logged: Cell::default(),
-                    hand_back_drawn: Rc::default(),
-                    speaker_drawn: Rc::default(),
-                    landed: Rc::default(),
-                    drawn_at: Rc::default(),
-                    drawn_standing: Cell::default(),
-                    drawn_pages: Cell::default(),
-                    rail_slide: Cell::default(),
-                    a11y: false,
-                    spoken: None,
-                    answer_due: false,
-                    selection,
-                    parsed: RefCell::default(),
-                    parses: Cell::default(),
-                    plates_drawn: Rc::default(),
+                cx.new(|cx| {
+                    cx.subscribe(&reply, TalkView::kept).detach();
+                    TalkView {
+                        shell,
+                        agent: agent.clone(),
+                        shown: None,
+                        reply,
+                        replies,
+                        pictures: Vec::new(),
+                        keeps_asked: Vec::new(),
+                        unpictured: Vec::new(),
+                        drawn: Rc::default(),
+                        drawn_logged: Rc::default(),
+                        said_logged: RefCell::default(),
+                        visited: HashSet::new(),
+                        stop_logged: Rc::default(),
+                        round_drawn: Rc::default(),
+                        sent_by_press: Cell::new(None),
+                        recalled: None,
+                        stale: false,
+                        shimmering: false,
+                        scroll: ScrollHandle::new(),
+                        rail_scroll: ScrollHandle::new(),
+                        viewport: Default::default(),
+                        opened: HashMap::new(),
+                        was_open: HashMap::new(),
+                        folding: HashMap::new(),
+                        heights: Rc::default(),
+                        made: Instant::now(),
+                        motion: Motion::default(),
+                        reply_drawn: Rc::default(),
+                        sign: Default::default(),
+                        sign_drawn: Rc::default(),
+                        composer_drawn: Rc::default(),
+                        from_drawn: Rc::default(),
+                        answers_drawn: Rc::default(),
+                        chip_drawn: Rc::default(),
+                        ilo_drawn: Rc::default(),
+                        ilo_hovered: Rc::default(),
+                        ilo_keys: None,
+                        ilo_stops,
+                        ilo_left: None,
+                        ilo_words_drawn: Rc::default(),
+                        ilo_links: Rc::default(),
+                        level_drawn: Rc::default(),
+                        model_drawn: Rc::default(),
+                        effort_drawn: Rc::default(),
+                        queued_drawn: Rc::default(),
+                        menu_open: None,
+                        folder_drawn: Rc::default(),
+                        files_drawn: Rc::default(),
+                        pastes: crate::pastes::Pastes::default(),
+                        plus: crate::plus::Plus::default(),
+                        take_over_drawn: Rc::default(),
+                        row_logged: Cell::default(),
+                        hand_back_drawn: Rc::default(),
+                        speaker_drawn: Rc::default(),
+                        landed: Rc::default(),
+                        drawn_at: Rc::default(),
+                        drawn_standing: Cell::default(),
+                        drawn_pages: Cell::default(),
+                        rail_slide: Cell::default(),
+                        a11y: false,
+                        spoken: None,
+                        answer_due: false,
+                        selection,
+                        parsed: RefCell::default(),
+                        parses: Cell::default(),
+                        plates_drawn: Rc::default(),
+                    }
                 })
             }
         };
@@ -1055,12 +1062,17 @@ impl TalkView {
         if input.composing() {
             return;
         }
-        let text = input.text().trim().to_string();
-        if text.is_empty() {
+        // Its long pastes go after its words, and its images with them.
+        let text = self.pastes.message(input.text().trim());
+        let pictures = self.pastes.pictures();
+        if text.is_empty() && pictures.is_empty() {
             return;
         }
+        self.pastes.clear();
         // It goes from where it was typed to its plate, the field's box around its words.
-        if let Some(field) = self.reply_drawn.get().filter(|_| !crate::motion::still(cx)) {
+        if let Some(field) =
+            (self.reply_drawn.get()).filter(|_| !crate::motion::still(cx) && !text.is_empty())
+        {
             let style = window.text_style();
             // Its widest line, as a line is shaped alone.
             let widest = (text.lines())
@@ -1111,6 +1123,9 @@ impl TalkView {
             _ => self.scroll.scroll_to_bottom(),
         }
         let text = text.into();
+        if !pictures.is_empty() {
+            self.act(TaskAction::Pictures(pictures), cx);
+        }
         self.act(
             match other_way {
                 true => TaskAction::ReplyOtherWay(text),
@@ -3355,6 +3370,12 @@ impl TalkView {
             );
         div()
             .id("conversation-reply")
+            .capture_action(cx.listener(Self::fold_paste))
+            .capture_key_down(cx.listener(|view, _, _, cx| {
+                if view.pastes.key() {
+                    cx.notify()
+                }
+            }))
             .flex_none()
             .flex()
             .flex_col()
@@ -3678,11 +3699,92 @@ impl TalkView {
             held: (self.folder_chip(look, cx).into_iter())
                 .chain(self.files_chip(look, cx))
                 .map(|chip| chip.into_any_element())
+                .chain(self.paste_chips(inks, look.a11y, cx))
                 .collect(),
             open: self.menu_open,
             round: ("conversation-round", said, round, go),
             round_at: Some(round_at),
         })
+    }
+
+    /// The reply field's long paste or images, held beside its words (pastes.rs), each said as
+    /// it comes.
+    fn kept(&mut self, _: Entity<TextInput>, kept: &Kept, cx: &mut Context<Self>) {
+        let said = match kept {
+            Kept::Long(text) => Some(self.pastes.add_text(text.clone())),
+            Kept::Images(offered) => {
+                let takes = (self.shown.as_ref())
+                    .and_then(|shown| shown.effort)
+                    .is_none_or(|(caps, ..)| caps.images_in);
+                self.pastes.add_images(offered.clone(), takes)
+            }
+        };
+        if let Some(said) = said {
+            self.tell(said);
+        }
+        cx.notify();
+    }
+
+    /// The chips of what the reply holds pasted, and PC1e's line after them.
+    fn paste_chips(
+        &self,
+        inks: choices::Inks,
+        a11y: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let chips = self.pastes.chips();
+        let mut held: Vec<gpui::AnyElement> = (chips.iter().enumerate())
+            .map(|(at, chip)| {
+                let expand = (!chip.image).then(|| -> choices::Click {
+                    Box::new(
+                        cx.listener(move |view, _, window, cx| view.expand_paste(at, window, cx)),
+                    )
+                });
+                let remove: choices::Click = Box::new(cx.listener(move |view, _, _, cx| {
+                    if let Some(said) = view.pastes.remove(at) {
+                        view.tell(said);
+                    }
+                    cx.notify();
+                }));
+                choices::paste_chip(inks, a11y, ("conversation-paste", at), chip, expand, remove)
+            })
+            .collect();
+        held.extend((self.pastes.hint()).map(|hint| choices::paste_hint(inks, a11y, hint)));
+        held
+    }
+
+    /// A long paste's chip, pressed: its text goes back into the field, the keyboard with it.
+    fn expand_paste(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.reply.read(cx).text().to_string();
+        let Some(text) = self.pastes.expand(at, &typed) else {
+            return;
+        };
+        let caret = text.len();
+        self.reply.update(cx, |input, cx| {
+            input.set_text(text.into(), caret, window, cx)
+        });
+        window.focus(&self.reply.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// ⌘Z after a long paste was expanded, before the field changed: it's a chip again.
+    fn fold_paste(
+        &mut self,
+        _: &crate::text_input::Undo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.reply.read(cx).text().to_string();
+        // Otherwise the field has it, as a capture goes on by itself.
+        let Some(before) = self.pastes.fold(&now) else {
+            return;
+        };
+        cx.stop_propagation();
+        let caret = before.len();
+        self.reply.update(cx, |input, cx| {
+            input.set_text(before.into(), caret, window, cx)
+        });
+        cx.notify();
     }
 
     /// The plus's rows under the reply field: File or Folder, as the bar's, where the thread takes

@@ -12580,6 +12580,7 @@ mod tasks {
             efforts: &["brisk", "thorough"],
             // Glide 3 by name, and the rest of the Wade family.
             effort_defaults: &[("Glide 3", "thorough"), ("Wade", "brisk")],
+            images_in: true,
         };
         let named = |list: &[(&str, &str)]| -> Vec<(String, String)> {
             (list.iter())

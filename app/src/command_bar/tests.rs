@@ -249,6 +249,7 @@ impl Host for Recorder {
         model: Option<String>,
         effort: Option<&'static str>,
         files: Picked,
+        pictures: Vec<crate::agents::picture::Picture>,
         _: &mut App,
     ) {
         let tier = match tier {
@@ -275,7 +276,13 @@ impl Host for Recorder {
             Some(folder) => format!(" folder {}", name(folder.root())),
             None => String::new(),
         };
-        self.record(format!("task {agent} {asked}{tier}{model}{effort}{files}"));
+        let images = match pictures.len() {
+            0 => String::new(),
+            count => format!(" images {count}"),
+        };
+        self.record(format!(
+            "task {agent} {asked}{tier}{model}{effort}{files}{images}"
+        ));
     }
 
     fn run_task_at_rest(
@@ -286,9 +293,10 @@ impl Host for Recorder {
         model: Option<String>,
         effort: Option<&'static str>,
         files: Picked,
+        pictures: Vec<crate::agents::picture::Picture>,
         cx: &mut App,
     ) {
-        self.run_task(agent, asked, tier, model, effort, files, cx);
+        self.run_task(agent, asked, tier, model, effort, files, pictures, cx);
         self.record("at rest".into());
     }
 
@@ -5998,4 +6006,99 @@ fn the_bars_model_trigger_says_its_assistant_and_its_model(cx: &mut TestAppConte
         width.0,
         width.1
     );
+}
+
+/// What a screen reader has of the bar: each named node by its role, and what the live region
+/// says.
+fn bar_read_out(bar: &mut Bar) -> (Vec<(String, String)>, Option<String>) {
+    use gpui::accesskit::Role;
+    bar.cx.run_until_parked();
+    let tree = bar.cx.a11y_tree().expect("GPUI built a tree");
+    let named = (tree.nodes.iter())
+        .filter(|(_, node)| node.role() == Role::Button)
+        .filter_map(|(_, node)| Some((format!("{:?}", node.role()), node.label()?.to_string())))
+        .collect();
+    let told = (tree.nodes.iter())
+        .find(|(_, node)| node.role() == Role::Status)
+        .and_then(|(_, node)| node.value().map(String::from));
+    (named, told)
+}
+
+fn bar_paste(bar: &mut Bar, item: gpui::ClipboardItem) {
+    bar.cx.write_to_clipboard(item);
+    bar.cx.dispatch_action(text_input::Paste);
+    bar.cx.run_until_parked();
+}
+
+/// PC1 and PC2 in ⌘T's composer: a long paste and an image are chips beside the words, each
+/// said and announced, and go with the thread's start, the paste after the words.
+#[gpui::test]
+fn the_composer_holds_a_long_paste_and_an_image_for_the_start(cx: &mut TestAppContext) {
+    let mut bar = composing(cx, false);
+    bar.cx.simulate_a11y_activation();
+    let long = (1..=12)
+        .map(|row| format!("row {row}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    bar_paste(&mut bar, gpui::ClipboardItem::new_string(long.clone()));
+    assert_eq!(
+        bar.input().0,
+        "pack for the trip",
+        "the field keeps its words alone"
+    );
+    let (named, told) = bar_read_out(&mut bar);
+    assert!(
+        named.contains(&("Button".into(), "Pasted text, 12 lines".into())),
+        "{named:?}"
+    );
+    assert!(named.contains(&("Button".into(), "Remove pasted text".into())));
+    assert_eq!(told.as_deref(), Some("Pasted text added, 12 lines"));
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, crate::pastes::tests::png());
+    let image = gpui::ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::Image(image)],
+    };
+    bar_paste(&mut bar, image);
+    let (named, told) = bar_read_out(&mut bar);
+    assert!(
+        named.contains(&("Button".into(), "Remove image".into())),
+        "{named:?}"
+    );
+    assert_eq!(told.as_deref(), Some("Image added"));
+    bar.keys("enter");
+    assert_eq!(
+        bar.calls(),
+        [format!("task claude pack for the trip\n\n{long} images 1")]
+    );
+}
+
+/// PC1e in ⌘T's composer: a refused image makes no chip, and its line is said, until the next
+/// key.
+#[gpui::test]
+fn the_composer_says_why_an_image_was_not_added(cx: &mut TestAppContext) {
+    let mut bar = composing(cx, false);
+    bar.cx.simulate_a11y_activation();
+    let tiff = gpui::Image::from_bytes(gpui::ImageFormat::Tiff, vec![0; 8]);
+    let tiff = gpui::ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::Image(tiff)],
+    };
+    bar_paste(&mut bar, tiff);
+    let (named, told) = bar_read_out(&mut bar);
+    assert!(
+        !named.iter().any(|(_, label)| label.contains("image")),
+        "{named:?}"
+    );
+    assert_eq!(told.as_deref(), Some("TIFF images aren't supported"));
+    let hint = |bar: &mut Bar| {
+        bar.window
+            .read_with(&bar.cx.cx, |bar, _| bar.ask.as_ref().unwrap().pastes.hint())
+            .unwrap()
+    };
+    assert_eq!(
+        hint(&mut bar).as_deref(),
+        Some("TIFF images aren't supported")
+    );
+    bar.type_text("!");
+    assert_eq!(hint(&mut bar), None, "the next key takes it away");
+    bar.keys("enter");
+    assert_eq!(bar.calls(), ["task claude pack for the trip!"]);
 }

@@ -164,3 +164,164 @@ fn the_files_chip_lists_the_threads_files_and_takes_one_out(cx: &mut TestAppCont
     cx.update(|_, cx| host.choose("plan.md", cx));
     assert_eq!(host.take(), ["task task-1 RemoveFile(1)"]);
 }
+
+/// Twelve lines, as a long paste is.
+fn long_paste() -> String {
+    (1..=12)
+        .map(|line| format!("row {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a screen reader has of the window now: each node's role, name and help, and what the
+/// live region says.
+fn read_out(cx: &mut VisualTestContext) -> (Vec<(String, String, Option<String>)>, Option<String>) {
+    use gpui::accesskit::Role;
+    cx.run_until_parked();
+    let tree = cx.a11y_tree().expect("GPUI built a tree");
+    let named = (tree.nodes.iter())
+        .filter_map(|(_, node)| {
+            let label = node.label()?.to_string();
+            Some((
+                format!("{:?}", node.role()),
+                label,
+                node.description().map(String::from),
+            ))
+        })
+        .collect();
+    let told = (tree.nodes.iter())
+        .find(|(_, node)| node.role() == Role::Status)
+        .and_then(|(_, node)| node.value().map(String::from));
+    (named, told)
+}
+
+/// Whether a screen reader has a long paste's chip, a button, not what's announced of it.
+fn chipped(named: &[(String, String, Option<String>)]) -> bool {
+    (named.iter()).any(|(role, label, _)| role == "Button" && label.starts_with("Pasted text"))
+}
+
+/// The node a screen reader names `label`, to press.
+fn node_named(label: &str, cx: &mut VisualTestContext) -> gpui::accesskit::NodeId {
+    let tree = cx.a11y_tree().expect("GPUI built a tree");
+    (tree.nodes.iter())
+        .find(|(_, node)| node.label() == Some(label))
+        .map(|(id, _)| *id)
+        .unwrap_or_else(|| panic!("no node named “{label}”"))
+}
+
+fn paste(text: &str, cx: &mut VisualTestContext) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+    cx.dispatch_action(crate::text_input::Paste);
+    cx.run_until_parked();
+}
+
+/// PC2: a long paste in a thread's reply is a chip beside its words, said and announced, and
+/// goes after them when sent; ⇧⌘V pastes it as it is.
+#[gpui::test]
+fn a_long_paste_is_a_chip_the_reply_sends_after_its_words(cx: &mut TestAppContext) {
+    let (reply, host, cx) = reply_on(Vec::new(), cx);
+    cx.simulate_a11y_activation();
+    cx.simulate_input("Sum these");
+    paste(&long_paste(), cx);
+    assert_eq!(
+        typed(&reply, cx),
+        "Sum these",
+        "the field keeps its words alone"
+    );
+    let (named, told) = read_out(cx);
+    let chip = (
+        "Button".to_string(),
+        "Pasted text, 12 lines".to_string(),
+        Some("Press Return to expand".to_string()),
+    );
+    assert!(named.contains(&chip), "{named:?}");
+    assert!(named.contains(&("Button".into(), "Remove pasted text".into(), None)));
+    assert_eq!(told.as_deref(), Some("Pasted text added, 12 lines"));
+    // A short paste is the field's text, as ever.
+    paste(" now", cx);
+    assert_eq!(typed(&reply, cx), "Sum these now");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        host.take(),
+        [format!(
+            "task task-1 Reply({:?})",
+            format!("Sum these now\n\n{}", long_paste())
+        )]
+    );
+    // Sent, the chip goes with it.
+    let (named, _) = read_out(cx);
+    assert!(!named.contains(&chip));
+    // ⇧⌘V pastes it as it is, however long.
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(long_paste()));
+    cx.dispatch_action(crate::text_input::PasteAndMatchStyle);
+    cx.run_until_parked();
+    assert_eq!(typed(&reply, cx), long_paste());
+    let (named, _) = read_out(cx);
+    assert!(!chipped(&named));
+}
+
+/// The lead's PC2: a press on the chip puts its text back in the field, ⌘Z folds it again, and
+/// its ✕ takes it away, said.
+#[gpui::test]
+fn a_long_paste_opens_out_folds_back_and_goes(cx: &mut TestAppContext) {
+    use gpui::accesskit::Action;
+    let (reply, host, cx) = reply_on(Vec::new(), cx);
+    cx.simulate_a11y_activation();
+    paste(&long_paste(), cx);
+    read_out(cx);
+    let chip = node_named("Pasted text, 12 lines", cx);
+    cx.simulate_a11y_action(chip, Action::Click);
+    cx.run_until_parked();
+    assert_eq!(typed(&reply, cx), long_paste(), "opened out into the field");
+    let (named, _) = read_out(cx);
+    assert!(!chipped(&named));
+    cx.dispatch_action(crate::text_input::Undo);
+    cx.run_until_parked();
+    assert_eq!(typed(&reply, cx), "", "folded back");
+    let (named, _) = read_out(cx);
+    assert!(
+        named
+            .iter()
+            .any(|(_, label, _)| label == "Pasted text, 12 lines")
+    );
+    let remove = node_named("Remove pasted text", cx);
+    cx.simulate_a11y_action(remove, Action::Click);
+    let (named, told) = read_out(cx);
+    assert!(!chipped(&named));
+    assert_eq!(told.as_deref(), Some("Removed Pasted text, 12 lines"));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(host.take(), Vec::<String>::new(), "nothing to send");
+}
+
+/// PC1 in a thread's reply: a pasted image is a chip, said and announced, and goes with the
+/// message, ahead of it, as the images its next message carries.
+#[gpui::test]
+fn a_pasted_image_goes_with_the_reply(cx: &mut TestAppContext) {
+    let (_, host, cx) = reply_on(Vec::new(), cx);
+    cx.simulate_a11y_activation();
+    let png = crate::pastes::tests::png();
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.clone());
+    cx.write_to_clipboard(gpui::ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::Image(image)],
+    });
+    cx.dispatch_action(crate::text_input::Paste);
+    let (named, told) = read_out(cx);
+    assert!(
+        named.contains(&("Label".into(), "Image".into(), None)),
+        "{named:?}"
+    );
+    assert!(named.contains(&("Button".into(), "Remove image".into(), None)));
+    assert_eq!(told.as_deref(), Some("Image added"));
+    cx.simulate_input("What is this");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        host.take(),
+        [
+            format!("task task-1 Pictures([Png of {} bytes])", png.len()),
+            "task task-1 Reply(\"What is this\")".to_string(),
+        ]
+    );
+}

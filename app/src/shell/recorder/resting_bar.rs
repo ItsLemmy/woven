@@ -146,6 +146,7 @@ impl command_bar::Host for RestingBar {
         _: Option<String>,
         _: Option<&'static str>,
         _: crate::agents::files::Picked,
+        _: Vec<crate::agents::picture::Picture>,
         _: &mut App,
     ) {
         self.ask(format!("run task {agent} {text}"));
@@ -158,6 +159,7 @@ impl command_bar::Host for RestingBar {
         model: Option<String>,
         effort: Option<&'static str>,
         files: crate::agents::files::Picked,
+        _: Vec<crate::agents::picture::Picture>,
         _: &mut App,
     ) {
         let model = model.map_or(String::new(), |model| format!(" with {model:?}"));

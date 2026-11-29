@@ -30,6 +30,7 @@ pub mod kept;
 mod lines;
 pub mod notes;
 pub mod page;
+pub mod picture;
 #[cfg(windows)]
 mod pipe;
 pub mod provider;

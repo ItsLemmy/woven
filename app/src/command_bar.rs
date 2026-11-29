@@ -73,6 +73,7 @@ use crate::tokens::command_bar::ROW_HEIGHT;
 pub use crate::tokens::command_bar::WIDTH;
 const ROWS_SHOWN: usize = 5;
 use crate::agents::files::{self as task_files, Never, Picked, words as files_words};
+use crate::agents::picture::Picture;
 use crate::agents::tier::Tier;
 use crate::agents::wall::Granted;
 use crate::product;
@@ -374,6 +375,8 @@ struct Ask {
     /// A ↩ that came before the browser had learned which agents are ready, which runs once it
     /// has (`learned`). It goes with the ask.
     held: Option<futures::channel::oneshot::Sender<()>>,
+    /// What the field holds pasted beside its words (pastes.rs), which goes with the ask.
+    pastes: crate::pastes::Pastes,
 }
 
 /// What the composer opens with: the level and model it last started a thread with, by the
@@ -705,6 +708,7 @@ pub trait Host {
         model: Option<String>,
         effort: Option<&'static str>,
         files: Picked,
+        pictures: Vec<Picture>,
         cx: &mut App,
     );
     /// As `run_task`, from a resting bar's composer, in the Space it rests in, which shows no
@@ -717,6 +721,7 @@ pub trait Host {
         model: Option<String>,
         effort: Option<&'static str>,
         files: Picked,
+        pictures: Vec<Picture>,
         cx: &mut App,
     );
     /// Whether this system can wall a thread in with the user's files, which the composer's plus
@@ -814,6 +819,8 @@ pub struct CommandBar {
     host: Rc<dyn Host>,
     surface: Surface,
     input: Entity<TextInput>,
+    /// What the composer's announcer says of the last paste, until the next edit.
+    paste_said: Option<SharedString>,
     target: Target,
     /// What was typed, which the core was last asked to suggest for, when, and whether it was
     /// allowed to complete it.
@@ -1078,6 +1085,7 @@ fn new_bar(
             bar.edited(window, cx)
         })
         .detach();
+        cx.subscribe(&input, CommandBar::kept).detach();
         // In a window of its own, nothing else there takes the field's focus. At rest, the
         // sidebar, the URL field and the overlays over the window do, and keep it.
         if surface == Surface::Window {
@@ -1099,6 +1107,7 @@ fn new_bar(
             .detach();
         }
         CommandBar {
+            paste_said: None,
             host,
             surface,
             input,
@@ -1873,6 +1882,7 @@ fn with_calculation(text: &str, mut rows: Vec<Suggestion>) -> Vec<Suggestion> {
 impl CommandBar {
     fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         shell::field_typed(cx);
+        self.paste_said = None;
         let input = self.input.read(cx);
         let (text, selection) = (input.text().to_string(), input.selection());
         let (length, start) = std::mem::replace(&mut self.before, (text.len(), selection.start));
@@ -2360,6 +2370,7 @@ impl CommandBar {
             effort: last.effort,
             picked,
             held: None,
+            pastes: crate::pastes::Pastes::default(),
         });
         self.completion.clear();
         self.asked = typed.clone();
@@ -2455,8 +2466,11 @@ impl CommandBar {
     fn ask_shown(&self, shown: bool, cx: &mut App) {
         // A composer's field takes lines (⇧↩), the bar's search field one.
         let rows = shown.then_some(crate::tokens::command_bar::COMPOSER_ROWS as usize);
-        self.input
-            .update(cx, |input, cx| input.set_multi_line(rows, cx));
+        self.input.update(cx, |input, cx| {
+            input.set_multi_line(rows, cx);
+            // A composer's paste is held beside its words; the search field's is its text.
+            input.set_keeps_pastes(shown);
+        });
         match self.surface {
             Surface::Window => self.host.asking(shown, cx),
             Surface::InPlace if shown => self.host.look_for_agents(cx),
@@ -2469,8 +2483,10 @@ impl CommandBar {
     fn run_ask(&mut self, by: By, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.ask.as_ref() else { return };
         let (tier, effort, files) = (ask.tier, ask.effort, ask.picked.clone());
-        let asked = self.input.read(cx).text().trim().to_string();
-        if asked.is_empty() {
+        // Its long pastes go after its words, and its images with them.
+        let asked = ask.pastes.message(self.input.read(cx).text().trim());
+        let pictures = ask.pastes.pictures();
+        if asked.is_empty() && pictures.is_empty() {
             return;
         }
         // ↩ on one signed out starts its sign-in, the draft kept: after it the user sends, as
@@ -2499,7 +2515,7 @@ impl CommandBar {
         if self.surface == Surface::Window {
             return self
                 .host
-                .run_task(&id, &asked, tier, model, effort, files, cx);
+                .run_task(&id, &asked, tier, model, effort, files, pictures, cx);
         }
         // At rest the bar stays, empty for the next, as the thread's view takes the page's place.
         self.asked.clear();
@@ -2507,7 +2523,84 @@ impl CommandBar {
             .update(cx, |input, cx| input.set_text("".into(), 0, window, cx));
         self.set_rows(String::new(), Vec::new(), window, cx);
         self.host
-            .run_task_at_rest(&id, &asked, tier, model, effort, files, cx);
+            .run_task_at_rest(&id, &asked, tier, model, effort, files, pictures, cx);
+    }
+
+    /// The composer's field's long paste or images, held beside its words (pastes.rs), each said
+    /// as it comes.
+    fn kept(&mut self, _: Entity<TextInput>, kept: &text_input::Kept, cx: &mut Context<Self>) {
+        let takes = self.composer_assistant().is_none_or(|agent| {
+            crate::agents::provider::caps(&agent.id).is_none_or(|caps| caps.images_in)
+        });
+        let Some(ask) = self.ask.as_mut() else { return };
+        let said = match kept {
+            text_input::Kept::Long(text) => Some(ask.pastes.add_text(text.clone())),
+            text_input::Kept::Images(offered) => ask.pastes.add_images(offered.clone(), takes),
+        };
+        if said.is_some() {
+            self.paste_said = said;
+        }
+        cx.notify();
+    }
+
+    /// The chips of what the composer holds pasted, and PC1e's line after them.
+    fn paste_chips(&self, inks: choices::Inks, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(ask) = &self.ask else {
+            return Vec::new();
+        };
+        let mut held: Vec<AnyElement> = (ask.pastes.chips().iter().enumerate())
+            .map(|(at, chip)| {
+                let expand = (!chip.image).then(|| -> choices::Click {
+                    Box::new(
+                        cx.listener(move |bar, _, window, cx| bar.expand_paste(at, window, cx)),
+                    )
+                });
+                let remove: choices::Click = Box::new(cx.listener(move |bar, _, _, cx| {
+                    let Some(ask) = bar.ask.as_mut() else { return };
+                    bar.paste_said = ask.pastes.remove(at);
+                    cx.notify();
+                }));
+                choices::paste_chip(
+                    inks,
+                    self.a11y,
+                    ("composer-paste", at),
+                    chip,
+                    expand,
+                    remove,
+                )
+            })
+            .collect();
+        held.extend((ask.pastes.hint()).map(|hint| choices::paste_hint(inks, self.a11y, hint)));
+        held
+    }
+
+    /// A long paste's chip, pressed: its text goes back into the field.
+    fn expand_paste(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).text().to_string();
+        let Some(text) = (self.ask.as_mut()).and_then(|ask| ask.pastes.expand(at, &typed)) else {
+            return;
+        };
+        let caret = text.len();
+        self.input.update(cx, |input, cx| {
+            input.set_text(text.into(), caret, window, cx)
+        });
+        window.focus(&self.input.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// ⌘Z after a long paste was expanded, before the field changed: it's a chip again.
+    fn fold_paste(&mut self, _: &text_input::Undo, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.input.read(cx).text().to_string();
+        // Otherwise the field has it, as a capture goes on by itself.
+        let Some(before) = (self.ask.as_mut()).and_then(|ask| ask.pastes.fold(&now)) else {
+            return;
+        };
+        cx.stop_propagation();
+        let caret = before.len();
+        self.input.update(cx, |input, cx| {
+            input.set_text(before.into(), caret, window, cx)
+        });
+        cx.notify();
     }
 
     /// ↩ with no agent to start on, while the browser hasn't learned which are ready, as on the
@@ -4103,17 +4196,18 @@ impl CommandBar {
             (said, effort)
         });
         let start = cx.listener(|bar, _, window, cx| bar.run_ask(By::Pointer, window, cx));
+        let inks = choices::Inks {
+            light: palette.tone == palette::Tone::Light,
+            text: palette.on_overlay(TITLE),
+            dim: palette.on_overlay(DIM),
+            plate: palette.plate(CHIP),
+            // `primary`, the ink, with `on-primary` on it.
+            primary: palette.ink.into(),
+            on_primary: palette.on_fill(palette.ink).ink.into(),
+        };
         choices::row(choices::Row {
             form: choices::Form::BAR,
-            inks: choices::Inks {
-                light: palette.tone == palette::Tone::Light,
-                text: palette.on_overlay(TITLE),
-                dim: palette.on_overlay(DIM),
-                plate: palette.plate(CHIP),
-                // `primary`, the ink, with `on-primary` on it.
-                primary: palette.ink.into(),
-                on_primary: palette.on_fill(palette.ink).ink.into(),
-            },
+            inks,
             a11y: self.a11y,
             plus: Some(plus),
             added,
@@ -4121,7 +4215,7 @@ impl CommandBar {
             model: Some((mark, said.clone().into(), said.into(), model)),
             model_least: 0.,
             effort,
-            held: Vec::new(),
+            held: self.paste_chips(inks, cx),
             open: self.menu_open,
             round: (
                 "composer-start",
@@ -4150,8 +4244,12 @@ impl CommandBar {
     }
 
     /// The selected row and where it stands, which VoiceOver says as the keys move the selection
-    /// while the field keeps the keyboard, as Chrome's address bar does.
+    /// while the field keeps the keyboard, as Chrome's address bar does; or in the composer, what
+    /// came of a paste (PC3, PC1e), until the next edit.
     fn announced(&self) -> Option<String> {
+        if let Some(said) = &self.paste_said {
+            return Some(said.to_string());
+        }
         let row = self.rows.get(self.selected)?;
         Some(format!(
             "{}, {} of {}",
@@ -4359,6 +4457,12 @@ impl CommandBar {
     /// The bar's keys, on what holds its field: the panel in its window, the field at rest.
     fn with_keys(&self, holder: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         holder
+            .capture_action(cx.listener(Self::fold_paste))
+            .capture_key_down(cx.listener(|bar, _, _, cx| {
+                if bar.ask.as_mut().is_some_and(|ask| ask.pastes.key()) {
+                    cx.notify()
+                }
+            }))
             .key_context("CommandBar")
             .on_action(cx.listener(Self::go))
             .on_action(cx.listener(Self::go_beside))

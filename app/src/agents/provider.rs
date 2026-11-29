@@ -30,6 +30,9 @@ pub struct Caps {
     /// runs, and a stale row here can mislabel but never changes what runs. A model with none
     /// reads `Effort`.
     pub effort_defaults: &'static [(&'static str, &'static str)],
+    /// Whether its program takes images with a message, which a composer's paste holds for it:
+    /// where it doesn't, a pasted image is said not taken, never dropped (pastes.rs).
+    pub images_in: bool,
 }
 
 impl Caps {
@@ -78,6 +81,8 @@ pub const PROVIDERS: &[Caps] = &[
             ("Opus 4.6", "high"),
             ("Sonnet 4.6", "high"),
         ],
+        // Claude Code's stream-json takes image blocks; Codex's app-server image items.
+        images_in: true,
     },
     Caps {
         id: "codex",
@@ -92,6 +97,7 @@ pub const PROVIDERS: &[Caps] = &[
         // Codex's help names no effort option.
         efforts: &[],
         effort_defaults: &[],
+        images_in: true,
     },
 ];
 

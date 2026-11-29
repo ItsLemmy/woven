@@ -352,6 +352,7 @@ fn a_folders_name_is_in_ilos_line_and_nowhere_else(cx: &mut TestAppContext) {
         ("named-not-given", |run, _, cx| {
             (run.agents).update(cx, |agents, _| agents.tasks.files_available = true);
             let start = Start {
+                pictures: Vec::new(),
                 tier: Tier::default(),
                 model: None,
                 effort: None,
@@ -517,6 +518,7 @@ fn files_ilo_couldnt_copy_are_said_and_the_start_counts_them(cx: &mut TestAppCon
     (run.agents).update(cx, |agents, _| agents.tasks.files_available = true);
     let missing = std::env::temp_dir().join("ilo-test-no-such-dir/seats.pdf");
     let start = Start {
+        pictures: Vec::new(),
         tier: Tier::default(),
         model: None,
         effort: None,
@@ -585,6 +587,7 @@ fn a_folder_ilo_doesnt_give_starts_the_task_without_it_and_says_why(cx: &mut Tes
             agents.tasks.wall = Some(boxes.maker());
         });
         let start = Start {
+            pictures: Vec::new(),
             tier: Tier::default(),
             model: None,
             effort: None,

@@ -323,3 +323,60 @@ fn an_add_is_logged_by_what_with_no_name() {
     assert_eq!(added_logged(&file), "You added a file");
     assert_eq!(added_logged(&three), "You added 3 files");
 }
+
+/// The lines run `to` was sent, once it has `count`, as written.
+fn sent_raw(run: &Run, to: usize, count: usize) -> Vec<Value> {
+    let path = beside(&run.program, &format!("in.{to}"));
+    for _ in 0..500 {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        if text.lines().count() >= count && text.ends_with('\n') {
+            return (text.lines())
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("run {to} wasn't sent {count} messages");
+}
+
+/// Row 2: images pasted with a reply go with it, as Claude Code's image blocks after its words,
+/// to the run under way; and with the first message of the run a reply starts.
+#[gpui::test]
+fn images_pasted_with_a_reply_go_with_it(cx: &mut TestAppContext) {
+    use crate::agents::picture::{Kind, Picture};
+    let picture = Picture {
+        kind: Kind::Png,
+        bytes: std::sync::Arc::from(&b"png"[..]),
+    };
+    let image = serde_json::json!({
+        "type": "image",
+        "source": { "type": "base64", "media_type": "image/png", "data": "cG5n" },
+    });
+    let (run, agent) = going("pictures", Given::default(), Tier::Work, cx);
+    (run.agents).update(cx, |agents, cx| {
+        agents.task_action(&agent, TaskAction::Pictures(vec![picture.clone()]), cx);
+        agents.reply(&agent, NEXT, cx)
+    });
+    let lines = sent_raw(&run, 1, 2);
+    let content = &lines[1]["message"]["content"];
+    assert_eq!(content[0]["text"], NEXT);
+    assert_eq!(content[1], image);
+    assert!(!ran(&run, 2), "it went to the run under way");
+    // The next has none of them.
+    run.finish(&agent, cx);
+    (run.agents).update(cx, |agents, cx| agents.reply(&agent, "And the aisle", cx));
+    assert_eq!(
+        sent_raw(&run, 1, 3)[2]["message"]["content"],
+        "And the aisle"
+    );
+    // A message that starts a run, as a reach changed since does, takes its images with it.
+    run.finish(&agent, cx);
+    let trip = picked_folder(&run, "Trip");
+    add(&run, &agent, granting(&trip), cx);
+    (run.agents).update(cx, |agents, cx| {
+        agents.task_action(&agent, TaskAction::Pictures(vec![picture]), cx);
+        agents.reply(&agent, NEXT, cx)
+    });
+    let first = &sent_raw(&run, 2, 1)[0]["message"]["content"];
+    assert_eq!(first[1], image, "{first}");
+}

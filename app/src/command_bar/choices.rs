@@ -96,7 +96,7 @@ pub struct Inks {
     pub on_primary: Hsla,
 }
 
-type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// A trigger: its element's id, where it was drawn for its menu to hang from, and what a click
 /// does, if anything: a trigger whose choice a thread can't change reads it and opens nothing.
@@ -421,5 +421,90 @@ fn glyph(path: &'static str, size: f32, color: Hsla) -> AnyElement {
         .size(px(size))
         .flex_none()
         .text_color(color)
+        .into_any_element()
+}
+
+/// A paste's chip in the row's held items (pastes.rs): its kind's glyph and its words, then its
+/// ✕. A long paste's chip opens out into the field on a click, or VoiceOver's press.
+pub fn paste_chip(
+    inks: Inks,
+    a11y: bool,
+    id: (&'static str, usize),
+    chip: &crate::pastes::Chip,
+    expand: Option<Click>,
+    remove: Click,
+) -> AnyElement {
+    let crate::pastes::Chip {
+        title,
+        spoken,
+        remove: remove_said,
+        help,
+        image,
+    } = chip.clone();
+    let icon = match image {
+        true => "icons/image.svg",
+        false => "icons/text-align-start.svg",
+    };
+    let opens = expand.is_some();
+    let words = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(TRIGGER_GAP))
+        .min_w_0()
+        .child(glyph(icon, MODEL_MARK, inks.dim))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(TRIGGER_TEXT))
+                .line_height(px(TRIGGER_LINE))
+                .text_color(inks.text)
+                .child(title),
+        )
+        .when(a11y, |words| {
+            let words = words.aria_label(spoken);
+            match opens {
+                true => words.role(Role::Button),
+                false => words.role(Role::Label),
+            }
+            .when_some(help, |words, help| words.aria_description(help))
+        })
+        .when_some(expand, |words, expand| words.on_click(expand))
+        .when(!opens, |words| words.cursor_default());
+    let remove = div()
+        .id((id.0, id.1 + 1_000_000))
+        .flex_none()
+        .child(glyph("icons/x.svg", TRIGGER_CHEVRON, inks.dim))
+        .when(a11y, |remove| {
+            remove.role(Role::Button).aria_label(remove_said)
+        })
+        .on_click(remove);
+    div()
+        .h(px(TRIGGER_HEIGHT))
+        .flex_shrink(1.)
+        .min_w_0()
+        .flex()
+        .items_center()
+        .rounded(px(CHIP_RADIUS))
+        .bg(inks.plate)
+        .px(px(TRIGGER_X))
+        .gap(px(TRIGGER_GAP))
+        .child(words)
+        .child(remove)
+        .into_any_element()
+}
+
+/// PC1e's line in the row, which stays until the next key, said as it comes.
+pub fn paste_hint(inks: Inks, a11y: bool, hint: SharedString) -> AnyElement {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_size(px(TRIGGER_TEXT))
+        .line_height(px(TRIGGER_LINE))
+        .text_color(inks.dim)
+        .child(hint.clone())
+        .id("paste-hint")
+        .when(a11y, |line| line.role(Role::Label).aria_label(hint))
         .into_any_element()
 }

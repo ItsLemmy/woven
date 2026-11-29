@@ -3186,6 +3186,7 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
         },
         efforts: &["brisk", "thorough"],
         effort_defaults: &[("Glide 3", "thorough")],
+        images_in: true,
     };
     let (shell, host, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
