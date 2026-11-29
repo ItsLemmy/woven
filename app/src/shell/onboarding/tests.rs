@@ -1548,6 +1548,57 @@ fn the_preview_opens_the_card_at_a_step_by_number(cx: &mut TestAppContext) {
     assert_eq!(at("4", cx), Some(Step::Space));
     assert_eq!(at("6", cx), Some(Step::Done));
     assert_eq!(at("m1", cx), Some(Step::Moved), "the move's card");
+    // Every step opens, though this computer has nothing for it to ask: no browser to import
+    // from, no app found, none connected under ilo's name.
+    let numbers = ["1", "2", "3", "3b", "4", "5", "6", "m1", "m3"];
+    for number in numbers {
+        let step = at(number, cx);
+        assert_eq!(step.map(Step::number), Some(number), "{number}");
+        let ending = shell.read_with(cx, |shell, _| {
+            shell
+                .onboarding
+                .as_ref()
+                .map(|onboarding| onboarding.ending)
+        });
+        assert_eq!(ending, Some(None), "{number} isn't the card ending");
+    }
+    // In its place among the steps, so Back and Next go on from it as they would.
+    at("5", cx);
+    shell.read_with(cx, |shell, _| {
+        let steps = &shell.onboarding.as_ref().unwrap().steps;
+        assert!(steps.ends_with(&[Step::OtherApps, Step::Done]), "{steps:?}");
+    });
+    // The move's Other apps lists the apps it would ask to connect again.
+    at("m3", cx);
+    shell.read_with(cx, |shell, _| {
+        assert!(!shell.onboarding.as_ref().unwrap().reconnect.is_empty());
+    });
+    let _ = host;
+}
+
+/// A switch that's off on the card is the one look's: the ink at the switch's off strength with
+/// a knob of the ink, never a colour of its own. On, its knob is the card's.
+#[test]
+fn an_off_switch_on_the_card_uses_the_off_tokens() {
+    use crate::tokens::settings::{SWITCH_OFF, SWITCH_OFF_LIGHT};
+    for (light, off) in [(true, SWITCH_OFF_LIGHT), (false, SWITCH_OFF)] {
+        let inks = super::card::Inks::of(light);
+        let look = super::switch_look(inks);
+        assert_eq!(look.knob, inks.text(1.), "the knob is the ink");
+        assert_eq!(
+            look.switch_off,
+            inks.group().blend(inks.text(1.).opacity(off))
+        );
+        assert_eq!(look.knob_on, inks.fill(true));
+    }
+    // The ground's knob is white, which read as RGBA was cyan.
+    let ground = crate::settings_rows::Look::on(
+        gpui::rgb(0x202020),
+        gpui::white().into(),
+        gpui::rgb(0x3366cc),
+    );
+    assert_eq!(ground.knob_on, gpui::rgb(0xffffff));
+    assert_eq!(ground.on_primary, gpui::rgb(0xffffff));
 }
 
 /// The keyboard comes with each step: on its choice where the choice is the step, on its main
@@ -3912,4 +3963,544 @@ fn the_moves_welcome_counts_only_what_the_user_kept(cx: &mut TestAppContext) {
     });
     let kept = shell.update(cx, |shell, cx| shell.kept(cx));
     assert!(kept.sync, "sync is on, so its chip shows");
+}
+
+/// The foot's ends as the step shown lays them out: Back, the button across from it, and the
+/// progress knot, each where it's drawn.
+fn foot_ends(
+    cx: &mut VisualTestContext,
+) -> Option<(
+    gpui::Bounds<gpui::Pixels>,
+    gpui::Bounds<gpui::Pixels>,
+    gpui::Bounds<gpui::Pixels>,
+)> {
+    let back = placed("back", cx)?;
+    let across = ["just-the-browser", "main", "cancel"]
+        .into_iter()
+        .find_map(|name| placed(name, cx))?;
+    Some((back, across, placed("progress", cx)?))
+}
+
+/// On every step with both, Back is a plate as tall as the button across from it, each the card's
+/// padding in from its own edge of the foot, and the knot is centred between them; the card is
+/// centred in its window (#4510). Measured as laid out, to a point.
+#[gpui::test]
+fn the_foots_plates_sit_alike_and_the_knot_between_them(cx: &mut TestAppContext) {
+    let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() <= 1., "{what}: {a} against {b}");
+    let (shell, cx, host) = first_window(cx);
+    host.threads.set(Some(false));
+    cx.update(|_, cx| crate::agents::tests::stand_in(Vec::new(), cx));
+    started(&shell, cx);
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let card = placed("card", cx).expect("the card is drawn");
+    near(
+        f32::from(card.center().x),
+        f32::from(viewport.width) / 2.,
+        "the card across its window",
+    );
+    near(
+        f32::from(card.center().y),
+        f32::from(viewport.height) / 2.,
+        "the card down its window",
+    );
+    let mut measured = Vec::new();
+    for _ in 0..8 {
+        let Some(at) = step(&shell, cx).filter(|&step| step != Step::Done) else {
+            break;
+        };
+        if let Some((back, across, knot)) = foot_ends(cx) {
+            let (start, end) = super::card::foot_span(at);
+            let left = f32::from(back.left()) - f32::from(card.left());
+            let right = f32::from(across.right()) - f32::from(card.left());
+            near(left, start, &format!("{at:?}'s Back from its edge"));
+            near(end, right, &format!("{at:?}'s button from its edge"));
+            if !at.split() {
+                near(left, t::WIDTH - right, &format!("{at:?}'s two insets"));
+                near(
+                    left,
+                    t::FOOT_SIDE,
+                    &format!("{at:?}'s inset is the padding"),
+                );
+            }
+            near(
+                f32::from(back.size.height),
+                f32::from(across.size.height),
+                &format!("{at:?}'s plates' heights"),
+            );
+            near(
+                f32::from(knot.center().x),
+                (f32::from(back.left()) + f32::from(across.right())) / 2.,
+                &format!("{at:?}'s knot between them"),
+            );
+            measured.push(at);
+        }
+        match at {
+            Step::Assistant => click("just-the-browser", cx),
+            Step::Import if placed("skip", cx).is_some() => click("skip", cx),
+            _ => cx.simulate_keystrokes("enter"),
+        }
+        settle(&shell, cx);
+    }
+    assert!(
+        measured.contains(&Step::Import) && measured.contains(&Step::Space),
+        "a centred step and a split one were measured: {measured:?}"
+    );
+    // The move's Your assistants, after its Welcome.
+    shell.update(cx, |shell, _| shell.onboarding = None);
+    moved(&shell, cx);
+    click("main", cx);
+    settle(&shell, cx);
+    assert_eq!(step(&shell, cx), Some(Step::Assistant));
+    let (back, across, knot) = foot_ends(cx).expect("Back and Just the Browser");
+    let card = placed("card", cx).expect("the card is drawn");
+    let left = f32::from(back.left()) - f32::from(card.left());
+    let right = f32::from(card.right()) - f32::from(across.right());
+    near(left, t::FOOT_SIDE, "Back's inset");
+    near(right, t::FOOT_SIDE, "Just the Browser's inset");
+    near(
+        f32::from(back.size.height),
+        f32::from(across.size.height),
+        "their heights",
+    );
+    near(
+        f32::from(knot.center().x),
+        f32::from(card.center().x),
+        "the knot between them",
+    );
+}
+
+/// The main button sits in one place on every step: at its foot's end, on the foot's line, so
+/// Start Browsing on You're woven in is where it is on the move's Other apps, and Next on a split
+/// step at its pane's end (#4510).
+#[gpui::test]
+fn the_main_button_sits_in_one_place_on_every_step(cx: &mut TestAppContext) {
+    use crate::agents::Client;
+    let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() <= 1., "{what}: {a} against {b}");
+    let mut frames: Vec<(Step, gpui::Bounds<gpui::Pixels>)> = Vec::new();
+    let mut measure = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        for _ in 0..12 {
+            let Some(at) = step(shell, cx) else {
+                break;
+            };
+            let card = placed("card", cx).expect("the card is drawn");
+            if let Some(main) = placed("main", cx) {
+                let mut main = main;
+                main.origin -= card.origin;
+                frames.push((at, main));
+            }
+            if at == Step::Done {
+                break;
+            }
+            match at {
+                Step::Account => click("not-now", cx),
+                Step::Assistant => click("just-the-browser", cx),
+                Step::Import if placed("skip", cx).is_some() => click("skip", cx),
+                Step::Reconnect => click("main", cx),
+                _ => cx.simulate_keystrokes("enter"),
+            }
+            settle(shell, cx);
+        }
+    };
+    let (shell, cx, host) = first_window(cx);
+    host.threads.set(Some(false));
+    cx.update(|_, cx| crate::agents::tests::stand_in(Vec::new(), cx));
+    started(&shell, cx);
+    measure(&shell, cx);
+    // The move, with an app connected under ilo's name, so it ends at Other apps.
+    let (shell, cx, host) = first_window(cx);
+    host.threads.set(Some(false));
+    let (agents, _) = cx.update(|_, cx| {
+        crate::agents::tests::stand_in_with(Vec::new(), vec![Client::ClaudeCode], cx)
+    });
+    let saved = format!(
+        r#"{{ "agents": [{{ "client": "{}", "token": "before" }}] }}"#,
+        Client::ClaudeCode.id()
+    );
+    agents.update(cx, |agents, cx| agents.load(&saved, cx));
+    moved(&shell, cx);
+    measure(&shell, cx);
+    let steps: Vec<Step> = frames.iter().map(|(step, _)| *step).collect();
+    for needed in [Step::Moved, Step::Reconnect, Step::Done, Step::Space] {
+        assert!(
+            steps.contains(&needed),
+            "{needed:?} was measured: {steps:?}"
+        );
+    }
+    let line = f32::from(frames[0].1.center().y);
+    for (step, main) in &frames {
+        let (_, end) = super::card::foot_span(*step);
+        near(
+            f32::from(main.right()),
+            end,
+            &format!("{step:?}'s button at its foot's end"),
+        );
+        near(
+            f32::from(main.center().y),
+            line,
+            &format!("{step:?}'s button on the foot's line"),
+        );
+    }
+    let of = |wanted: Step| frames.iter().find(|(step, _)| *step == wanted).unwrap().1;
+    assert_eq!(
+        of(Step::Done),
+        of(Step::Reconnect),
+        "Start Browsing, the same frame"
+    );
+}
+
+/// The move's Welcome `seconds` into its picture, drawn.
+fn picture_at(
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    seconds: f32,
+) -> super::moved::Drawn {
+    shell.update(cx, |shell, cx| {
+        let onboarding = shell.onboarding.as_mut().expect("the card shows");
+        let now = onboarding.clock.now();
+        onboarding.since = now - Duration::from_secs_f32(t::STEP_FADE + seconds);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    super::moved::DRAWN.with_borrow(Clone::clone)
+}
+
+/// A profile with three Spaces of the user's, one an agent's, pinned tabs in the second, Today
+/// tabs and an extension.
+fn rich(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    shell.update(cx, |shell, cx| {
+        let space = |id: u64, agent: &str| {
+            let name = format!("Space {id}");
+            let agent = agent.to_string();
+            (
+                id,
+                name.into(),
+                Some(0x3366cc * id as u32 % 0xffffff),
+                0,
+                "".into(),
+                agent.into(),
+                "".into(),
+            )
+        };
+        shell.set_spaces(
+            vec![
+                space(1, ""),
+                space(2, ""),
+                space(3, ""),
+                space(4, "Claude Code"),
+            ],
+            cx,
+        );
+        shell.set_tabs(1, Vec::new(), vec![1], Vec::new(), Folders::default(), cx);
+        shell.set_tabs(
+            2,
+            vec![10, 11],
+            vec![12, 13],
+            Vec::new(),
+            Folders::default(),
+            cx,
+        );
+        shell.set_tabs(4, vec![14], Vec::new(), Vec::new(), Folders::default(), cx);
+        for (tab, title) in [(10, "Mail"), (11, "Calendar"), (12, "Notes"), (13, "Plans")] {
+            shell.set_title(tab, title.into(), cx);
+        }
+    });
+}
+
+/// The chips count what moved across all the user's Spaces, as the promise is everything; the
+/// picture shows the Space they land in: its pinned tabs with the folder they're in, under the
+/// favourites, as the sidebar lists them, and the other Spaces behind it.
+#[gpui::test]
+fn the_moves_chips_count_every_space_and_its_picture_the_front_one(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    rich(&shell, cx);
+    shell.update(cx, |shell, cx| {
+        let folders = Folders {
+            folders: [(20, ("Docs".into(), true))].into(),
+            parents: [(21, 20)].into(),
+            ..Default::default()
+        };
+        shell.set_tabs(
+            2,
+            vec![10, 20, 21, 11],
+            vec![12, 13],
+            Vec::new(),
+            folders,
+            cx,
+        );
+        // A pinned tab in a Space behind: counted, not in the picture.
+        shell.set_tabs(3, vec![15], Vec::new(), Vec::new(), Folders::default(), cx);
+        shell.set_title(21, "Hacker News".into(), cx);
+        shell.set_favorites(vec![(30, 0), (31, 0), (32, 0)], cx);
+    });
+    moved(&shell, cx);
+    let drawn = picture_at(&shell, cx, 0.);
+    let words: Vec<&str> = drawn
+        .chips
+        .iter()
+        .map(|(words, _)| words.as_str())
+        .collect();
+    assert_eq!(
+        words[..2],
+        ["3 Spaces", "4 pinned tabs"],
+        "every Space of the user's, not the agent's"
+    );
+    let spaces: Vec<u64> = drawn.spaces.iter().map(|(space, _)| *space).collect();
+    assert_eq!(spaces, [1, 2], "the next Space behind the front one");
+    assert_eq!(drawn.pinned, 3, "the front Space's pinned tabs only");
+    assert_eq!(drawn.folders, ["Docs"], "the folder they're in");
+    let favorites = shell.read_with(cx, |shell, _| shell.favorites.len());
+    assert_eq!(drawn.tiles.len(), favorites, "every favourite");
+    let rows: Vec<&str> = drawn.rows.iter().map(|(title, _)| title.as_ref()).collect();
+    assert_eq!(
+        rows[..3],
+        ["Mail", "Hacker News", "Calendar"],
+        "in the sidebar's order"
+    );
+}
+
+/// With three or more Spaces one sheet stands behind the front window, in the next Space's colour,
+/// 8 pt in on each side and 8 pt above its top, so none of it shows to its left; with one Space
+/// there is none.
+#[gpui::test]
+fn the_moves_back_sheet_is_a_strip_above_the_front_window(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    moved(&shell, cx);
+    assert!(picture_at(&shell, cx, 0.).sheets.is_empty(), "one Space");
+    shell.update(cx, |shell, _| shell.onboarding = None);
+    rich(&shell, cx);
+    moved(&shell, cx);
+    let drawn = picture_at(&shell, cx, 0.);
+    let [inset, _, _] = t::SPACE_PIECE;
+    let [_, side, rise] = t::MOVED_SHEETS;
+    assert_eq!([side, rise], [8., 8.]);
+    // The front window is Space 2, `inset` from the left and top and out to the plane's right.
+    let [left, top, right] = match drawn.sheets[..] {
+        [(1, frame)] => frame,
+        ref other => panic!("exactly one sheet, the next Space's: {other:?}"),
+    };
+    assert_eq!(left, inset + 8., "8 pt in at the left");
+    assert_eq!(right, 8., "8 pt in at the right");
+    assert_eq!(top, inset - 8., "8 pt above the front's top");
+    assert!(left > inset, "nothing of it shows left of the front");
+    let colour = |space| shell.read_with(cx, |shell, _| shell.space_swatch(space).from);
+    assert_ne!(colour(1), colour(2), "its own colour, not the front's");
+}
+
+/// The picture plays once: its parts arrive and the knot ties, and from then on it holds,
+/// finished, for as long as the step is open. Nothing goes back or builds again, and once it's
+/// finished no frame is asked for.
+#[gpui::test]
+fn the_moves_picture_plays_once_and_holds(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    rich(&shell, cx);
+    moved(&shell, cx);
+    let finished = shell.read_with(cx, |shell, _| {
+        shell.moved_picture_parts().unwrap().finished_at()
+    });
+    let level = |drawn: &super::moved::Drawn| {
+        let parts = drawn.spaces.iter().chain(&drawn.tiles).map(|(_, at)| *at);
+        let rows = drawn.rows.iter().map(|(_, at)| *at);
+        parts.chain(rows).chain([drawn.knot]).collect::<Vec<f32>>()
+    };
+    picture_at(&shell, cx, finished / 2.);
+    assert!(
+        asks_for_frames(&shell, cx),
+        "it plays on frames as it arrives"
+    );
+    let mut last = level(&picture_at(&shell, cx, 0.));
+    for index in 1..=80 {
+        let at = 4. * finished * index as f32 / 80.;
+        let now = level(&picture_at(&shell, cx, at));
+        assert!(
+            now.iter().zip(&last).all(|(now, before)| now >= before),
+            "nothing goes back, at {at}: {now:?} after {last:?}"
+        );
+        if at >= finished {
+            assert!(now.iter().all(|&at| at == 1.), "finished at {at}: {now:?}");
+        }
+        last = now;
+    }
+    picture_at(&shell, cx, finished + 60.);
+    assert!(
+        !asks_for_frames(&shell, cx),
+        "finished, it holds without a frame"
+    );
+    assert!(
+        level(&picture_at(&shell, cx, finished + 600.))
+            .iter()
+            .all(|&at| at == 1.)
+    );
+}
+
+/// The picture follows the sidebar's own rule for the Space's name: a lone Space with the name
+/// woven gave it has no name row, so the picture shows none either; with more Spaces it does.
+#[gpui::test]
+fn the_moves_picture_names_its_space_only_where_the_sidebar_does(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    moved(&shell, cx);
+    let lone = picture_at(&shell, cx, 0.);
+    assert!(shell.read_with(cx, |shell, _| shell.name_row_hidden()));
+    assert_eq!(lone.name, None, "one Space: no name, as the sidebar");
+    shell.update(cx, |shell, _| shell.onboarding = None);
+    rich(&shell, cx);
+    moved(&shell, cx);
+    let many = picture_at(&shell, cx, 0.);
+    assert!(!shell.read_with(cx, |shell, _| shell.name_row_hidden()));
+    assert_eq!(many.name.as_deref(), Some("Space 2"));
+}
+
+/// The move's Welcome has its two halves: its words and chips in a column at the left, centred
+/// down the card, and the user's sidebar at the right. A profile with one Space and no pinned tabs
+/// still fills the picture: its Space and its Today tabs arrive, so the right is never blank.
+#[gpui::test]
+fn the_moves_welcome_fills_its_picture_even_for_an_almost_empty_profile(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    shell.update(cx, |shell, cx| {
+        shell.set_title(1, "Island Ferries".into(), cx)
+    });
+    moved(&shell, cx);
+    assert_eq!(step(&shell, cx), Some(Step::Moved));
+    let at_start = picture_at(&shell, cx, 0.);
+    assert_eq!(at_start.spaces, [(1, 0.)], "its Space is about to arrive");
+    let [arrive, stagger, _] = t::MOVED_ARRIVE;
+    let drawn = picture_at(&shell, cx, stagger + arrive);
+    assert_eq!(drawn.spaces, [(1, 1.)], "its Space is there");
+    assert_eq!(
+        drawn.rows,
+        [("Island Ferries".into(), 1.)],
+        "and its Today tab"
+    );
+    assert_eq!(
+        drawn
+            .chips
+            .iter()
+            .map(|(words, _)| words.as_str())
+            .collect::<Vec<_>>(),
+        ["1 Space", "History"]
+    );
+    let (column, plane) = (placed("words", cx).unwrap(), placed("plane", cx).unwrap());
+    assert!(
+        column.right() <= plane.left(),
+        "the words are left of the picture"
+    );
+    let card = placed("card", cx).unwrap();
+    let middle = |bounds: gpui::Bounds<gpui::Pixels>| f32::from(bounds.center().y);
+    assert!(
+        (middle(column) - middle(card)).abs() <= 1.,
+        "the column is centred down the card"
+    );
+    assert!(
+        f32::from(plane.right()) > f32::from(card.center().x) + t::WIDTH / 4.,
+        "the picture is at the right"
+    );
+}
+
+/// Each chip comes up as its part of the picture arrives, in step with it: the Spaces' with the
+/// first Space, the pinned tabs' with the first pinned tab, and what the sidebar doesn't show
+/// with the knot. An agent's Space isn't in the picture.
+#[gpui::test]
+fn the_moves_chips_come_up_as_their_parts_arrive(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    rich(&shell, cx);
+    moved(&shell, cx);
+    let chip = |drawn: &super::moved::Drawn, words: &str| {
+        (drawn.chips.iter().find(|(each, _)| each == words)).map(|(_, lit)| *lit)
+    };
+    let [arrive, stagger, _] = t::MOVED_ARRIVE;
+    // The Space with pinned tabs is in front, the others behind it, the farthest arriving first.
+    let first = picture_at(&shell, cx, 0.);
+    assert_eq!(
+        first
+            .spaces
+            .iter()
+            .map(|(space, _)| *space)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    let mut checked = 0;
+    for step in 0..24 {
+        let drawn = picture_at(&shell, cx, step as f32 * stagger / 2.);
+        assert_eq!(
+            chip(&drawn, "3 Spaces"),
+            Some(drawn.spaces[0].1),
+            "with the first Space"
+        );
+        let pinned = drawn
+            .rows
+            .iter()
+            .find(|(title, _)| title == "Mail")
+            .unwrap()
+            .1;
+        assert_eq!(
+            chip(&drawn, "2 pinned tabs"),
+            Some(pinned),
+            "with the first pinned tab"
+        );
+        if drawn.knot == 0. {
+            assert_eq!(
+                chip(&drawn, "History"),
+                Some(0.),
+                "History waits for the knot"
+            );
+        }
+        checked += usize::from(pinned > 0. && pinned < 1.);
+    }
+    assert!(checked > 0, "a chip was seen coming up");
+    let tie = 6. * stagger + arrive;
+    let tied = picture_at(&shell, cx, tie + arrive);
+    assert_eq!(
+        chip(&tied, "History"),
+        Some(1.),
+        "History is up once the knot ties"
+    );
+    assert!(tied.knot > 0.);
+    // Once it's finished the chips stay up with it.
+    let held = picture_at(&shell, cx, tie + t::MOVED_TIE + 30.);
+    assert!(held.spaces.iter().all(|(_, at)| *at == 1.));
+    assert!(
+        held.chips.iter().all(|(_, lit)| *lit == 1.),
+        "{:?}",
+        held.chips
+    );
+}
+
+/// With Reduce Motion the Welcome is the finished sidebar, still: every part there, the knot tied,
+/// each chip up, and no frame asked for. With motion it plays on frames only while it shows.
+#[gpui::test]
+fn with_reduce_motion_the_moves_welcome_is_the_finished_sidebar_still(cx: &mut TestAppContext) {
+    let (shell, cx, host) = first_window(cx);
+    // With Your assistants after it, so the card goes on past the Welcome.
+    host.threads.set(Some(false));
+    cx.update(|_, cx| crate::agents::tests::stand_in(Vec::new(), cx));
+    rich(&shell, cx);
+    moved(&shell, cx);
+    assert!(asks_for_frames(&shell, cx), "the picture plays on frames");
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    for seconds in [0., 1., 3.] {
+        let drawn = picture_at(&shell, cx, seconds);
+        assert!(
+            drawn.spaces.iter().all(|(_, shown)| *shown == 1.),
+            "{drawn:?}"
+        );
+        assert!(
+            drawn.rows.iter().all(|(_, shown)| *shown == 1.),
+            "{drawn:?}"
+        );
+        assert_eq!(drawn.knot, 1.);
+        assert!(drawn.chips.iter().all(|(_, lit)| *lit == 1.));
+    }
+    assert!(
+        !asks_for_frames(&shell, cx),
+        "nothing moves, so no frame is asked for"
+    );
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    click("main", cx);
+    later(&shell, cx, 5.);
+    assert_eq!(step(&shell, cx), Some(Step::Assistant));
+    assert!(
+        !asks_for_frames(&shell, cx),
+        "once the Welcome has gone, its picture asks for no frame"
+    );
 }

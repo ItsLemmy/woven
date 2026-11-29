@@ -63,47 +63,17 @@ impl Shell {
     /// the plane's corners.
     pub(super) fn sidebar_piece(&self, space: u64, name: SharedString) -> gpui::Div {
         let palette = self.palette_of(space);
-        let grain = (self.space_theme(space))
-            .filter(|theme| theme.grain > 0.)
-            .map(|theme| (theme.texture, theme.grain_opacity()));
-        // The window's ground, then its grain, as the window's background has them.
-        let ground = self.glass_ground(&palette);
         #[cfg(test)]
-        DRAWN.set(Some(Drawn {
-            name: name.clone(),
-            ground: ground[ground.len() - 2],
-            space_tint: palette.space_tint,
-            selected: palette.shown(0.),
-            grain: grain.map_or(0., |(_, opacity)| opacity),
-        }));
-        let [inset, window_radius, field_top] = t::SPACE_PIECE;
-        let ink = palette.glyph(ICON_INK);
-        let field = div()
-            .relative()
-            .flex_none()
-            .mt(px(field_top))
-            .mx(px(PLATE_INSET))
-            .h(px(URL_FIELD_HEIGHT))
-            .flex()
-            .items_center()
-            .pl(px(URL_FIELD_TEXT_X - PLATE_INSET))
-            .rounded(px(PLATE_RADIUS))
-            .bg(palette.ground_plate(Ground::Field, URL_FIELD))
-            .text_size(px(crate::tokens::text::BODY))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(PLATE_RADIUS))
-                    .border(px(HAIRLINE))
-                    .border_color(Level::Resting.rim_in(&palette)),
-            )
-            .child(
-                div()
-                    .truncate()
-                    .text_color(palette.text(SECONDARY))
-                    .child(HOST),
-            );
+        {
+            let ground = self.glass_ground(&palette);
+            DRAWN.set(Some(Drawn {
+                name: name.clone(),
+                ground: ground[ground.len() - 2],
+                space_tint: palette.space_tint,
+                selected: palette.shown(0.),
+                grain: self.piece_grain(space).map_or(0., |(_, opacity)| opacity),
+            }));
+        }
         let [first, second, pinned_icon, today_icons @ ..] = t::SPACE_ICONS;
         let tiles = div()
             .flex_none()
@@ -130,21 +100,130 @@ impl Shell {
                     }),
             );
         let row = |color: u32, label: &'static str, shown: bool| {
-            let words = title(&palette, label.into(), shown)
-                .when(shown, |words| words.font_weight(FontWeight::MEDIUM));
-            let plate = plate(letter_icon(color, &label[..1]), words).relative();
-            let plate = match shown {
-                true => selected_plate(&palette, plate, 1., 0.)
-                    .children(self.place(Step::Space, "piece-shown")),
-                false => plate,
-            };
-            row_box().child(plate)
+            let over = shown
+                .then(|| self.place(Step::Space, "piece-shown"))
+                .flatten();
+            piece_row(
+                &palette,
+                letter_icon(color, &label[..1]),
+                label.into(),
+                shown,
+                over,
+            )
         };
         let today = TODAY
             .iter()
             .zip(today_icons)
             .enumerate()
-            .map(|(index, (label, color))| row(color, label, index == 0));
+            .map(|(index, (label, color))| row(color, label, index == 0).into_any_element());
+        let list = [
+            piece_field(&palette, Some(HOST.into())).into_any_element(),
+            tiles.into_any_element(),
+            piece_name(&palette, name.clone()).into_any_element(),
+            row(pinned_icon, PINNED, false).into_any_element(),
+            self.piece_divider(&palette).into_any_element(),
+        ]
+        .into_iter()
+        .chain(today);
+        let [inset, _, _] = t::SPACE_PIECE;
+        div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .rounded(px(t::PLANE_RADIUS))
+            .child(desktop())
+            .child(self.piece_window(space, name, list.collect(), inset))
+    }
+
+    /// `space`'s grain, as its window's background has it, if it has some.
+    fn piece_grain(&self, space: u64) -> Option<(crate::theme::Texture, f32)> {
+        (self.space_theme(space))
+            .filter(|theme| theme.grain > 0.)
+            .map(|theme| (theme.texture, theme.grain_opacity()))
+    }
+
+    /// `space`'s window `inset` from the plane's top left and cut off by its other edges: its ground
+    /// and grain alone, as a window behind another shows.
+    pub(super) fn piece_ground(&self, space: u64, inset: f32) -> gpui::Div {
+        self.piece_ground_in(space, [inset, inset, 0.], false)
+    }
+
+    /// `piece_ground` at `[left, top, right]` from the plane's edges; a `strip` has its own round
+    /// corners at both top ends, as a card stacked behind another has, and none at the bottom.
+    fn piece_ground_in(&self, space: u64, [left, top, right]: [f32; 3], strip: bool) -> gpui::Div {
+        let palette = self.palette_of(space);
+        let [_, window_radius, _] = t::SPACE_PIECE;
+        let layer = || {
+            let layer = div().absolute().inset_0().rounded_tl(px(window_radius));
+            if strip {
+                layer.rounded_tr(px(window_radius))
+            } else {
+                layer.rounded_br(px(t::PLANE_RADIUS))
+            }
+        };
+        div()
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .right(px(right))
+            .bottom_0()
+            .children(
+                self.glass_ground(&palette)
+                    .into_iter()
+                    .map(|fill| layer().bg(fill)),
+            )
+            .children(self.piece_grain(space).map(|(texture, opacity)| {
+                layer()
+                    .overflow_hidden()
+                    .child(super::themes::texture_layer(texture, opacity))
+            }))
+    }
+
+    /// `space` as a sheet behind another Space's window, at `frame` from the plane's left, top and
+    /// right: its ground in one tone of its colour, as its swatch has it, so it reads as that Space.
+    pub(super) fn piece_sheet(&self, space: u64, frame: [f32; 3]) -> gpui::Div {
+        let [_, window_radius, _] = t::SPACE_PIECE;
+        let tone = gpui::Rgba {
+            a: t::MOVED_SHEET,
+            ..rgb(self.space_swatch(space).from)
+        };
+        self.piece_ground_in(space, frame, true).child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_tl(px(window_radius))
+                .rounded_tr(px(window_radius))
+                .bg(tone),
+        )
+    }
+
+    /// What stands under `space`'s window `inset` from the plane's top left, in its shape: its
+    /// opaque ground, so another Space's sheet behind doesn't come through its glass and each
+    /// reads in its own colour.
+    pub(super) fn piece_backing(&self, space: u64, inset: f32) -> gpui::Div {
+        let [_, window_radius, _] = t::SPACE_PIECE;
+        div()
+            .absolute()
+            .left(px(inset))
+            .top(px(inset))
+            .right_0()
+            .bottom_0()
+            .rounded_tl(px(window_radius))
+            .rounded_br(px(t::PLANE_RADIUS))
+            .bg(self.palette_of(space).underlay)
+    }
+
+    /// `space`'s window as `piece_ground` lays it, with its sidebar, `list` top to bottom over the
+    /// foot that has `name`'s mark, and the page beside it, cut off by the plane's edges.
+    pub(super) fn piece_window(
+        &self,
+        space: u64,
+        name: SharedString,
+        list: Vec<gpui::AnyElement>,
+        inset: f32,
+    ) -> gpui::Div {
+        let palette = self.palette_of(space);
+        let ink = palette.glyph(ICON_INK);
         let foot = div()
             .absolute()
             .left_0()
@@ -196,16 +275,7 @@ impl Shell {
             .w(px(SIDEBAR_WIDTH))
             .flex()
             .flex_col()
-            .child(field)
-            .child(tiles)
-            .child(
-                name_box(&palette, false, false)
-                    .mt(px(BLOCK_GAP))
-                    .child(div().truncate().child(name)),
-            )
-            .child(row(pinned_icon, PINNED, false))
-            .child(divider_box(&palette, self.hairline(), None::<gpui::Div>))
-            .children(today)
+            .children(list)
             .child(foot);
         // The page beside the sidebar, cut off by the plane's edges, with its corner where they
         // meet.
@@ -218,35 +288,76 @@ impl Shell {
             .rounded_tl(px(CARD_RADIUS))
             .rounded_br(px(t::PLANE_RADIUS))
             .bg(palette.page);
-        let layer = || {
+        self.piece_ground(space, inset).child(sidebar).child(page)
+    }
+
+    /// The piece's divider between its pinned rows and Today's.
+    pub(super) fn piece_divider(&self, palette: &crate::palette::Palette) -> gpui::Div {
+        divider_box(palette, self.hairline(), None::<gpui::Div>)
+    }
+}
+
+/// The piece's address field, saying `host`, or with none the bar's placeholder, as the sidebar's
+/// field says them.
+pub(super) fn piece_field(
+    palette: &crate::palette::Palette,
+    host: Option<SharedString>,
+) -> gpui::Div {
+    let (words, ink) = match host {
+        Some(host) => (host, palette.text(SECONDARY)),
+        None => (
+            crate::command_bar::PLACEHOLDER_TEXT.into(),
+            palette.gray(crate::tokens::shell::header::URL_PLACEHOLDER),
+        ),
+    };
+    let [_, _, field_top] = t::SPACE_PIECE;
+    div()
+        .relative()
+        .flex_none()
+        .mt(px(field_top))
+        .mx(px(PLATE_INSET))
+        .h(px(URL_FIELD_HEIGHT))
+        .flex()
+        .items_center()
+        .pl(px(URL_FIELD_TEXT_X - PLATE_INSET))
+        .rounded(px(PLATE_RADIUS))
+        .bg(palette.ground_plate(Ground::Field, URL_FIELD))
+        .text_size(px(crate::tokens::text::BODY))
+        .child(
             div()
                 .absolute()
                 .inset_0()
-                .rounded_tl(px(window_radius))
-                .rounded_br(px(t::PLANE_RADIUS))
-        };
-        let window = div()
-            .absolute()
-            .left(px(inset))
-            .top(px(inset))
-            .right_0()
-            .bottom_0()
-            .children(ground.into_iter().map(|fill| layer().bg(fill)))
-            .children(grain.map(|(texture, opacity)| {
-                layer()
-                    .overflow_hidden()
-                    .child(super::themes::texture_layer(texture, opacity))
-            }))
-            .child(sidebar)
-            .child(page);
-        div()
-            .absolute()
-            .inset_0()
-            .overflow_hidden()
-            .rounded(px(t::PLANE_RADIUS))
-            .child(desktop())
-            .child(window)
-    }
+                .rounded(px(PLATE_RADIUS))
+                .border(px(HAIRLINE))
+                .border_color(Level::Resting.rim_in(palette)),
+        )
+        .child(div().truncate().text_color(ink).child(words))
+}
+
+/// The Space's name over its rows, a block under what's above it.
+pub(super) fn piece_name(palette: &crate::palette::Palette, name: SharedString) -> gpui::Div {
+    name_box(palette, false, false)
+        .mt(px(BLOCK_GAP))
+        .child(div().truncate().child(name))
+}
+
+/// A row of the piece: `icon` and `label` on the sidebar's own plate, the shown one's selected,
+/// with `over` over the plate.
+pub(super) fn piece_row(
+    palette: &crate::palette::Palette,
+    icon: impl IntoElement,
+    label: SharedString,
+    shown: bool,
+    over: Option<impl IntoElement>,
+) -> gpui::Div {
+    let words =
+        title(palette, label, shown).when(shown, |words| words.font_weight(FontWeight::MEDIUM));
+    let plate = plate(icon, words).relative().children(over);
+    let plate = match shown {
+        true => selected_plate(palette, plate, 1., 0.),
+        false => plate,
+    };
+    row_box().child(plate)
 }
 
 /// The stand-in desktop: the Transparency pictures' with soft lights on it, as what's behind a
