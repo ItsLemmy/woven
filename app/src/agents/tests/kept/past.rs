@@ -1739,5 +1739,8 @@ fn remove_all_and_clear_count_what_they_remove(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(run.kept(cx).0, 1, "it removed what it asked for");
     assert_eq!(counts(cx), (0, 0));
-    assert!(run.agents.read_with(cx, |agents, _| agents.task(&working).is_some()));
+    assert!(
+        run.agents
+            .read_with(cx, |agents, _| agents.task(&working).is_some())
+    );
 }

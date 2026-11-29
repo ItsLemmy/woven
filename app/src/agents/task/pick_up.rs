@@ -704,10 +704,7 @@ impl Agents {
         for agent in &over {
             self.remove_copies(agent, cx);
         }
-        self.remove_kept(
-            move |record| kept::Kept::goes(record, &working, None),
-            cx,
-        );
+        self.remove_kept(move |record| kept::Kept::goes(record, &working, None), cx);
         // Every card goes, a task's at work too: it has none to show until it's done, and is
         // written again then. What was read back of them goes from the cards shown.
         self.tasks.came_back.clear();
