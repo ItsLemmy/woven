@@ -395,6 +395,9 @@ mod unix {
             let entry = ("", Vec::new(), "");
             let names = putting.names.join(", ");
             let by = (act.connection, act.tab);
+            // The upload ends after its call, so its entry is marked as that call's, for its
+            // answer to find (`note_failed`), as one logged while the call runs is.
+            let was = std::mem::replace(&mut self.calling, act.call);
             self.note_entry(
                 &act.agent,
                 by,
@@ -404,6 +407,7 @@ mod unix {
                 refused,
                 entry,
             );
+            self.calling = was;
         }
     }
 }
