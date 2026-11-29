@@ -17,20 +17,20 @@ use gpui::{
 
 use super::Look;
 use super::plan::{Add, Existing, Plan, ProfileRef, Target};
+use crate::motion::LOOP;
 use crate::settings_rows::{end, frame, glyph_plate, group};
 use crate::shell::cubic_bezier;
 use crate::shell::swap::drawing_check;
 use crate::space_icon::SpaceIcon;
 use crate::tokens::radius;
 use crate::tokens::settings::ROW_X;
-use crate::tokens::shell::import::motion::{BREATH, CHECK};
+use crate::tokens::shell::import::motion::CHECK;
 use crate::tokens::shell::import::{
     BADGE, BADGE_INSET, CARD_COUNT, CARD_COUNT_ALPHA, CARD_COUNT_LINE, CARD_GAP, CARD_GLYPH,
     CARD_HEIGHT, CARD_HELD, CARD_INSET, CARD_NAME, CARD_NAME_LINE, CARD_TINT_BOTTOM,
     CARD_TINT_BOTTOM_LIGHT, CARD_TINT_TOP, CARD_TINT_TOP_LIGHT, CARD_WIDTH, CARD_WIDTH_SETTINGS,
     PROFILE_GAP, PROFILE_NAME, PROFILE_NAME_GAP, PROFILE_NAME_LINE,
 };
-use crate::tokens::shell::task::motion::SHIMMER;
 use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, CHIPS_STAGGER, EASE, ROLL, ROLL_RISE};
 use crate::tokens::shell::task::{SHIMMER_FROM, SHIMMER_HIGH, SHIMMER_REACH, SHIMMER_TO};
 
@@ -362,7 +362,7 @@ fn card_view(
         None => {
             let strength = match still {
                 true => 1.,
-                false => breath((since(card.came) / BREATH).fract()),
+                false => breath((since(card.came) / LOOP).fract()),
             };
             div()
                 .size(px(BADGE))
@@ -452,7 +452,7 @@ pub fn stage_row(
     let quiet = look.detail;
     let value = match stage {
         Stage::Adding(said) => {
-            let phase = (now.saturating_duration_since(since).as_secs_f32() / SHIMMER).fract();
+            let phase = (now.saturating_duration_since(since).as_secs_f32() / LOOP).fract();
             let words = shimmering(said, look, phase, still);
             div()
                 .flex()

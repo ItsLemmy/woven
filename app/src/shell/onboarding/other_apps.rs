@@ -924,7 +924,7 @@ fn drawing(x: f32) -> f32 {
     cubic_bezier(x1, y1, x2, y2, x.clamp(0., 1.))
 }
 
-/// The ring that turns while something works, the product's one sign of work, a turn a second;
+/// The ring that turns while something works, the product's one sign of work, a turn a loop;
 /// still, with Reduce Motion, as nothing loops then.
 fn ring(id: &'static str, ink: Rgba, still: bool) -> AnyElement {
     use gpui::{Animation, AnimationExt as _, Radians, Transformation};
@@ -938,7 +938,7 @@ fn ring(id: &'static str, ink: Rgba, still: bool) -> AnyElement {
         false => ring
             .with_animation(
                 id,
-                Animation::new(std::time::Duration::from_secs(1)).repeat(),
+                Animation::new(crate::motion::LOOP_PERIOD).repeat(),
                 |ring, turned| {
                     ring.with_transformation(Transformation::rotate(Radians(
                         std::f32::consts::TAU * turned,

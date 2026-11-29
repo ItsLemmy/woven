@@ -8,8 +8,9 @@
 # for `rgba`. A float is an `f32`, so a whole one keeps its `.0`. A one-line array of either is an
 # array. Comments right above a key become its docs.
 #
-# Timings, springs and other motion stay in the code, as the design file has no motion, except a
-# surface's `motion` table, which design sync leaves out: seconds, and points for distances.
+# Timings, springs and other motion stay in the code, as the design file has no motion, except the
+# family in `[motion]` and a surface's `motion` table, which design sync leaves out: seconds, and
+# points for distances.
 
 [agents.helpers]
 # A task's helpers (#4102), which aren't a look: the most a task's assistant starts in one turn of
@@ -693,11 +694,11 @@ recent-detail-bar-height = 7.0
 recent-bar-gap = 6.0
 
 [hover-card.motion]
-# Seconds: how long the pointer rests on a row before its card shows, how long the card stays
-# after the pointer leaves the row, and its fade (hover_card.rs says whose each is; #4108).
+# Seconds: how long the pointer rests on a row before its card shows, and how long the card stays
+# after the pointer leaves the row (hover_card.rs says whose each is; #4108). It fades over
+# [motion] small.
 dwell = 0.5
 leave = 0.15
-fade = 0.1
 
 [folder-preview]
 # Resting on a closed folder shows a searchable list of its tabs beside its row (Arc's Folder
@@ -733,12 +734,10 @@ title = 0.9
 hint = 0.55
 
 [folder-preview.motion]
-# Seconds: the rest on a folder's row before the preview shows, how soon it goes after the
-# pointer leaves both, and its coming in and going out (folder_preview.rs; #4108).
+# Seconds: the rest on a folder's row before the preview shows, and how soon it goes after the
+# pointer leaves both (folder_preview.rs; #4108). It comes and goes over [motion] small.
 dwell = 0.45
 leave = 0.04
-in = 0.09
-out = 0.08
 
 [link-preview]
 # Ours (the owner, 2026-11-02, #1373), as nothing of Arc's preview is recorded: a quick look over
@@ -976,6 +975,27 @@ openai-mark-dark = 0xffff_ffff
 # Claude's Spark keeps its own orange, the one coloured mark: the owner's exception (11-27) to
 # marks drawn in the text's ink, for this menu.
 claude-mark-ink = 0xd977_57ff
+
+[motion]
+# The motion family (owner, #4413), in seconds: the design file has no motion, so
+# tools/design-sync.md leaves this table out, and motion.rs reads it for every surface below.
+# A small floating surface (a picker, a popover, a hover card, the Site Controls, a folder's
+# preview) comes in and goes out over `small` on `small-ease`, ease-out cubic both ways, its fade
+# with it: one curve for them all, where each had its own. Under Reduce Motion it fades over the
+# same, at its size.
+small = 0.11
+small-ease = [0.33, 1.0, 0.68, 1.0]
+# A large one (the dialog, Peek) moves over `large` on `large-ease`, and is opaque after its first
+# `large-opaque`: the delete dialog's, ease-in-out (Arc 1.170 rec at 2×; ux-principles, Under the
+# fingers). Under Reduce Motion it fades over the same, in its place. The Library's push stays the
+# fingers' spring (ux-spec, Library push).
+large = 0.275
+large-opaque = 0.135
+large-ease = [0.42, 0.0, 0.58, 1.0]
+# Every mark that works or waits goes round, breathes or sweeps once in `loop`, on the loading
+# dots' clock where it can be, so a list at rest draws nothing. Under Reduce Motion a turn stands
+# still.
+loop = 1.4
 
 [offer]
 width = 320.0
@@ -2049,13 +2069,10 @@ form-placeholder = 0.55
 form-glyph-color = 0.5
 form-pill = 0.1
 create-unnamed = 0.4
-# The reveal panel's radius, the plates' 12 and their 8 in (ours), and its frame as the window's
-# (#4089): a 0.5 pt line of black at `reveal-border` round it and a 1 pt rim of white at
-# `reveal-rim` inside it, `reveal-rim-width` wide, both as colours. Its shadow is its window's, which the OS draws.
+# The reveal panel's radius, the plates' 12 and their 8 in (ours). It floats over the page, so its
+# edge is a hairline of the floating level's rim, [elevation]'s `popover-rim` in the palette's ink,
+# with no frame of its own (#3976). Its shadow is its window's, which the OS draws.
 reveal-radius = 20.0
-reveal-border = 0x0000_0099
-reveal-rim = 0xffff_ff1a
-reveal-rim-width = 1.0
 window-button-y = 24.0
 window-button-size = 14.0
 window-button-glyph = 0x00000080
@@ -2871,9 +2888,8 @@ kind-chip-fill = 0.2
 # Seconds. A card comes as a task's chips do ([shell.task.motion] chips, chips-stagger,
 # chips-rise, on its ease), and its count rolls as a task's status ([shell.task.motion] roll,
 # roll-rise), once a roll at most. Its badge's check draws in `check`, ease-in-out (ux-spec, Check
-# draw), and its waiting dot breathes once in `breath` (ux-spec, Status dot breath).
+# draw), and its waiting dot breathes once a [motion] loop (ux-spec, Status dot breath).
 check = 0.25
-breath = 1.6
 
 [shell.permission]
 # Ours, as Arc's wasn't recorded: under the URL field, as wide as it, with the dialog's corners
@@ -3266,11 +3282,7 @@ title = 0.2
 chips = 0.18
 chips-delay = 0.12
 chips-stagger = 0.05
-# The running ring's quarter goes round once in this, the Cast card's turn.
-ring-turn = 1.0
 chips-rise = 4.0
-# The status's highlight sweeps in `shimmer`, linear.
-shimmer = 1.8
 # Open's pages fly to their rows one after another, their contents fading in, and their rows show
 # as they land.
 ghost = 0.42
@@ -3328,7 +3340,7 @@ needs-line = 14.0
 # Unread: a dot `dot` across after the title, in the ink.
 dot = 6.0
 # The glyphs in their box. At work, a quarter arc in the ink on a ring at `track`, radius `ring`,
-# stroke `ring-stroke`, turning once a `turn`. At rest, none (#4412). Waiting, a disc of radius `pause` in the ink, with two bars in on-primary, stroke `pause-stroke`,
+# stroke `ring-stroke`, turning once a [motion] loop. At rest, none (#4412). Waiting, a disc of radius `pause` in the ink, with two bars in on-primary, stroke `pause-stroke`,
 # from `pause-top` to `pause-bottom` at `pause-left` and `pause-right` of the box.
 track = 0.2
 ring = 6.25
@@ -3347,11 +3359,6 @@ from-line = 14.0
 from-mark = 12.0
 from-stroke = 1.2
 from-ink = 0.6
-
-[shell.task-card.motion]
-# Seconds: the design file has no motion, so tools/design-sync.md leaves this table out. The ring
-# at work turns once in `turn`, on the loading dots' clock, so a list at rest draws nothing.
-turn = 1.4
 
 [shell.conversation]
 # Ours, as Arc had no tasks: a task's conversation in the page's place, a column of text no wider
@@ -3502,7 +3509,6 @@ trace-picture-width = 150.0
 trace-picture-height = 94.0
 trace-picture-radius = 6.0
 shimmer = 1.0
-shimmer-period = 1.6
 # Half the band, in the title's widths.
 shimmer-band = 0.3
 # The question's answers, and the result's Open, under its text.

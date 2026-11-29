@@ -187,7 +187,9 @@ impl command_bar::Host for Bar {
     fn task_agents(&self, cx: &App) -> Option<command_bar::TaskAgents> {
         let agents = browser::agents::global(cx)?;
         let agents = agents.read(cx);
-        agents.threads().then(|| task_agents_of(agents))
+        agents
+            .threads()
+            .then(|| browser::model_menu::offered(agents))
     }
 
     fn over_private(&self) -> bool {
@@ -254,6 +256,7 @@ impl command_bar::Host for Bar {
         model: Option<String>,
         effort: Option<&'static str>,
         files: browser::agents::files::Picked,
+        pictures: Vec<browser::agents::picture::Picture>,
         cx: &mut App,
     ) {
         let agent = agent.to_string();
@@ -293,7 +296,13 @@ impl command_bar::Host for Bar {
             shell.fold_started(folded, cx);
             shell.bar_starting();
         });
-        start_thread(&agent, asked, (tier, model, effort, files), window, cx);
+        start_thread(
+            &agent,
+            asked,
+            (tier, model, effort, files, pictures),
+            window,
+            cx,
+        );
     }
 
     fn run_task_at_rest(
@@ -304,12 +313,19 @@ impl command_bar::Host for Bar {
         model: Option<String>,
         effort: Option<&'static str>,
         files: browser::agents::files::Picked,
+        pictures: Vec<browser::agents::picture::Picture>,
         cx: &mut App,
     ) {
         let agent = agent.to_string();
         let window = front().0;
         update_window_in(window, cx, |shell, _| shell.bar_starting());
-        start_thread(&agent, asked, (tier, model, effort, files), window, cx);
+        start_thread(
+            &agent,
+            asked,
+            (tier, model, effort, files, pictures),
+            window,
+            cx,
+        );
     }
 
     fn files_available(&self, _: &App) -> bool {
@@ -327,7 +343,7 @@ impl command_bar::Host for Bar {
         let last = agents.read(cx).composer_last(front_space(cx));
         command_bar::Opens {
             tier: last.tier,
-            model: last.model.map(|(cli, model)| (cli.id().into(), model)),
+            model: (last.model().cloned()).map(|(cli, model)| (cli.id().into(), model)),
             effort: last.effort,
         }
     }
@@ -350,12 +366,6 @@ impl command_bar::Host for Bar {
     }
 }
 
-/// What the composer and Settings' `A new thread starts with` offer: the assistants signed in, the
-/// default first, and those installed but not signed in.
-pub(crate) fn task_agents_of(agents: &browser::agents::Agents) -> command_bar::TaskAgents {
-    browser::model_menu::offered(agents)
-}
-
 /// The Space shown in the front window, whose profile the composer remembers what it last started
 /// a thread with in.
 pub(crate) fn front_space(cx: &App) -> u64 {
@@ -370,11 +380,12 @@ pub(crate) fn front_space(cx: &App) -> u64 {
 fn start_thread(
     agent: &str,
     asked: &str,
-    (tier, model, effort, files): (
+    (tier, model, effort, files, pictures): (
         browser::agents::tier::Tier,
         Option<String>,
         Option<&'static str>,
         browser::agents::files::Picked,
+        Vec<browser::agents::picture::Picture>,
     ),
     window: bc::bc_id,
     cx: &mut App,
@@ -395,10 +406,16 @@ fn start_thread(
             tier,
             model: model.clone(),
             effort: effort.map(String::from),
-            pages: Vec::new(),
+            // The tabs picked on the composer's add menu, by their addresses alone.
+            pages: files.pages.clone(),
             // From the system's panel off the composer's plus alone, which the start gives the
             // thread only inside its wall.
-            files: files.clone(),
+            files: browser::agents::files::Picked {
+                pages: Vec::new(),
+                ..files.clone()
+            },
+            // Pasted into the composer, which go with the first message.
+            pictures: pictures.clone(),
         };
         let started = agents.start_task(road, &asked, None, home, start, cx);
         // The profile keeps the last program picked; an account's is kept once accounts outlive a

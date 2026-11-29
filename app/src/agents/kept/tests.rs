@@ -76,6 +76,7 @@ fn launch() -> Launch {
         tools: vec!["open_tab".into(), "finish".into()],
         wall: None,
         reads: Vec::new(),
+        pictures: Vec::new(),
     }
 }
 
