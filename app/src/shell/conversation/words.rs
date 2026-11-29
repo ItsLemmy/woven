@@ -162,6 +162,8 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
         IloKind::TierChanged { to, .. } => {
             (format!("· You set this thread to {}", to.label()), None)
         }
+        // AP9 (batch 30): the model's name as its listing gives it, set apart as a name is.
+        IloKind::Switched { model } => ("· You switched to".into(), Some(model.to_string())),
         // The pages it held then, by their count alone (Z17).
         IloKind::YouStopped { pages, client } => {
             let mut said = format!("· {YOU_STOPPED}");
@@ -328,7 +330,10 @@ pub fn body(kind: &IloKind, at: &str) -> Option<String> {
             SignedInWith::Saved(account) => format!("With your saved login, {account}"),
             SignedInWith::Extension(name) => format!("With {name}"),
         }),
-        IloKind::Yours { .. } | IloKind::TabBack { .. } | IloKind::TierChanged { .. } => None,
+        IloKind::Yours { .. }
+        | IloKind::TabBack { .. }
+        | IloKind::TierChanged { .. }
+        | IloKind::Switched { .. } => None,
         IloKind::YouStopped { .. } => None,
         IloKind::Helpers { .. } | IloKind::NotOurTools => None,
         IloKind::StartedWithout { .. }

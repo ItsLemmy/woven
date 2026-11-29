@@ -28,6 +28,7 @@ mod helpers;
 pub mod install;
 pub mod kept;
 mod lines;
+pub mod model;
 pub mod notes;
 pub mod page;
 #[cfg(windows)]
@@ -45,6 +46,7 @@ pub mod skill;
 pub mod task;
 pub mod tier;
 pub mod tools;
+pub mod turns;
 pub mod wall;
 mod your_tabs;
 
@@ -331,7 +333,8 @@ pub trait Browser {
     /// Mutes or unmutes `tab`'s sound (bc_tab_set_muted).
     fn set_muted(&self, tab: u64, muted: bool);
     /// Makes the hidden Space of the task agent `agent`, named `name`, in the profile of the
-    /// user's Space `like` (bc_space_create_for_agent, bc_space_set_profile).
+    /// user's Space `like` (bc_space_create_for_agent, bc_space_set_profile), or 0 for none, as
+    /// for a private window's until the core can make one in its off-the-record session.
     fn make_task_space(&self, agent: &str, name: &str, like: u64, cx: &mut App) -> u64;
     /// Deletes a task's Space, with its tabs.
     fn delete_space(&self, space: u64, cx: &mut App);
@@ -408,6 +411,15 @@ pub enum Event {
         image: Option<String>,
         /// The site whose notes the answer carried, by its note's name.
         notes: Option<&'static str>,
+    },
+    /// A call of a thread in ilo's own loop was answered: as `Answered`, then its answer goes
+    /// on to the loop with whether its thread's kept conversation may hold it (turns/run.rs).
+    LoopAnswered {
+        agent: String,
+        id: u64,
+        at: Instant,
+        result: ToolResult,
+        answer: turns::run::Answer,
     },
 }
 
@@ -2234,6 +2246,27 @@ impl Agents {
                     false => _ = self.stepping_from.remove(&stepping_key(&agent, id)),
                 }
                 self.answered(&agent, id, at, error, kind, image, notes, cx)
+            }
+            Event::LoopAnswered {
+                agent,
+                id,
+                at,
+                result,
+                answer,
+            } => {
+                // Decided as the answer comes, as a page held or typed into later can't take back
+                // what the model already read.
+                let withheld = !self.thread_keeps(&agent, cx);
+                let error = result.error.then(|| result.text.clone());
+                let (kind, image) = (result.kind, result.image.clone());
+                let notes = result.notes.map(|note| note.name);
+                // A failed call is kept as a step on the loop's path too (#3823).
+                match error.is_some() {
+                    true => self.note_failed(&agent, id, kind, cx),
+                    false => _ = self.stepping_from.remove(&stepping_key(&agent, id)),
+                }
+                self.answered(&agent, id, at, error, kind, image, notes, cx);
+                answer.give(result, withheld);
             }
         }
     }
@@ -4687,7 +4720,7 @@ impl Agents {
     /// numbered from 1 again each run, so kept under it an answer was listed nowhere and the next
     /// run's task of that number took it (#1913).
     fn answers_of(&self, agent: &str) -> String {
-        match self.task(agent).and_then(|task| task.cli) {
+        match self.task(agent).and_then(|task| task.cli()) {
             Some(cli) => task_answers(cli),
             None => agent.to_string(),
         }

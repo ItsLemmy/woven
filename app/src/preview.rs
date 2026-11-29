@@ -2205,7 +2205,7 @@ impl command_bar::Host for PreviewBar {
         let claude = command_bar::TaskAgent {
             id: "claude".into(),
             name: "Claude".into(),
-            glyph: "icons/terminal.svg",
+            efforts: vec![(String::new(), command_bar::efforts_of("claude").to_vec())],
             model: Some("Haiku".into()),
             model_id: "haiku".into(),
             default_id: Some("sonnet".into()),

@@ -49,6 +49,27 @@ impl Caps {
     }
 }
 
+/// Who a model menu's group is, as its rows say it: a provider's, or an account's in ilo's own
+/// loop (#4465), named as its account is and with no mark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Group<'a> {
+    pub mark: Option<MakerMark>,
+    /// Who makes its models, which a screen reader says before each of them (Z54).
+    pub maker: &'a str,
+    /// The name its one row has while it lists no model.
+    pub assistant: &'a str,
+}
+
+impl<'a> From<&'a Caps> for Group<'a> {
+    fn from(caps: &'a Caps) -> Self {
+        Group {
+            mark: Some(caps.mark),
+            maker: caps.maker,
+            assistant: caps.assistant,
+        }
+    }
+}
+
 /// The providers ilo has, in Settings' order.
 pub const PROVIDERS: &[Caps] = &[
     Caps {
