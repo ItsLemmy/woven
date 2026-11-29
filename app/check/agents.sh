@@ -1384,14 +1384,9 @@ PY
   expect '^browser: command bar runs a task on codex$' "↩ didn't run the task on codex"
   expect_late '^browser: task task-[0-9]* on codex asked from space ' "the task on codex didn't start"
   codex_task=$(sed -n 's/^browser: task \(task-[0-9]*\) on codex asked from space .*/\1/p' "$log" | tail -1)
-  # Its card in the sidebar shows its conversation, whose model chip is the Codex thread's.
-  for _ in $(seq 100); do
-    grep -q "^browser: task plate $codex_task at " "$log" && break
-    sleep 0.1
-  done
-  set -- $(grep "^browser: task plate $codex_task at " "$log" | tail -1 | cut -d' ' -f6-9)
-  send click $(($1 + $3 / 2)) $(($2 + $4 / 2))
-  expect "^browser: task $codex_task shown\$" "a click on the Codex task's card didn't show its conversation"
+  # The run shows its conversation, whose model chip is the Codex thread's; a click on its card
+  # now would close it, as a second press on the shown thread's card does.
+  expect "^browser: task $codex_task shown\$" "running the Codex task didn't show its conversation"
   # Its own chip, drawn once its conversation shows, not the Claude task's before it.
   expect '^browser: trigger conversation-model at ' "the Codex task's conversation drew no model chip"
   shown_step=$step
