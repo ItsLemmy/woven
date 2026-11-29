@@ -56,6 +56,25 @@ fn private_space_for(agent: &str, _: &str, like: u64) -> u64 {
     0
 }
 
+/// Pauses what plays in the task agent `agent`'s tabs (bc_agent_pause_media).
+#[cfg(header_agent_pause_media)]
+fn pause_media_of(agent: &str) {
+    let Ok(id) = CString::new(agent) else {
+        return;
+    };
+    // check.sh reads this line.
+    log!("browser: task {agent} pauses its media");
+    unsafe { bc::bc_agent_pause_media(id.as_ptr()) };
+}
+
+/// dev/rework's header can't pause a thread's media yet (build.rs): its tabs are muted, so
+/// bc_tab_media has no session of theirs to pause, and they play on until a build line's core.
+#[cfg(not(header_agent_pause_media))]
+fn pause_media_of(agent: &str) {
+    // check.sh reads this line.
+    log!("browser: no media pause for task {agent}");
+}
+
 /// bc_profile_search_url's shape, as browser_core.h declares it on core/profile-search-url
 /// (306b2ada4), in build 14: `size_t (bc_id profile, const char* text, char* url, size_t
 /// capacity)`. The caller's buffer takes the URL, so nothing is freed; 0 is no engine.
@@ -370,6 +389,10 @@ impl Browser for Core {
 
     fn set_muted(&self, tab: u64, muted: bool) {
         unsafe { bc::bc_tab_set_muted(tab, muted) };
+    }
+
+    fn pause_media(&self, agent: &str) {
+        pause_media_of(agent);
     }
 
     fn make_task_space(&self, agent: &str, agent_name: &str, from: TaskSpace, cx: &mut App) -> u64 {

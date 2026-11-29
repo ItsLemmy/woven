@@ -355,6 +355,9 @@ pub trait Browser {
     fn separate(&self, tab: u64, cx: &mut App);
     /// Mutes or unmutes `tab`'s sound (bc_tab_set_muted).
     fn set_muted(&self, tab: u64, muted: bool);
+    /// Pauses what plays in the tabs of the task agent `agent`'s Spaces, heard or muted, but those
+    /// the user handed it or holds (bc_agent_pause_media), as its thread rests (#4530).
+    fn pause_media(&self, agent: &str);
     /// Makes the hidden Space of the task agent `agent`, named `name`, where `from` says, or 0 for
     /// none, as for a private window's whose session has ended.
     fn make_task_space(&self, agent: &str, name: &str, from: TaskSpace, cx: &mut App) -> u64;
