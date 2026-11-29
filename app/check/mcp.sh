@@ -1245,20 +1245,32 @@ PLATE
   await_more "^browser: task page $agent_tab in place\$" "$placed" ||
     fail "the page Show Page showed didn't come to rest in place"
   still_its "$agent_tab" "Show Page on the refused change's line"
-  # A click in the page, on its plain text, gives it the keyboard and takes nothing, and Focus
-  # Agent Question's key is then the page's: it keys no line under the page and leaves the page
-  # where it is.
+  # A click in the page, on its plain text, gives it the keyboard and takes nothing. Focus Agent
+  # Question's key from the page, with the conversation beside it, rings the line's first button,
+  # Show Page, and leaves the page where it is; Escape gives the page the keyboard back, nothing
+  # pressed.
   read -r px py pw ph <<PAGE
 $(grep "^browser: task page $agent_tab at " "$log" | tail -1 | cut -d' ' -f6-)
 PAGE
   [ -n "$ph" ] || fail "the page Show Page showed was never placed"
   send click $((px + pw / 2)) $((py + ph / 2))
+  [ "$(uname)" != Darwin ] || [ "$focus" = RenderWidgetHostViewCocoa ] || fail "a click in the page Show Page showed left focus on $focus"
+  ons=$(grep -c '^browser: ilo keys on ' "$log" || true)
+  readies=$(grep -c '^browser: ilo keys ready on ' "$log" || true)
   send key $card_key
   keyed_step=$step
+  await_more '^browser: ilo keys on ' "$ons" ||
+    fail "Focus Agent Question's key from the page beside the conversation didn't give ilo's line the keyboard"
+  grep '^browser: ilo keys on ' "$log" | tail -1 | grep -q ' ShowPage$' ||
+    fail "Focus Agent Question's key from the page rang $(grep '^browser: ilo keys on ' "$log" | tail -1 | cut -d' ' -f5), not Show Page"
+  await_more '^browser: ilo keys ready on ' "$readies" || fail "the app never said a key on ilo's line would press"
+  send key escape
+  expect '^browser: ilo keys back by escape$' "Escape on ilo's line didn't give the page the keyboard back"
   send state
+  [ "$(uname)" != Darwin ] || [ "$focus" = RenderWidgetHostViewCocoa ] || fail "Escape on ilo's line, rung from the page, left focus on $focus"
   sed -n "/^browser: drive $keyed_step: /,\$p" "$log" |
-    grep -E "^browser: ilo keys on |^browser: focus key leaves task page |^browser: task page $agent_tab back\$" &&
-    fail "Focus Agent Question's key on the page with the keyboard keyed a line or left the page"
+    grep -E "^browser: ilo key pressed |^browser: focus key leaves task page |^browser: task page $agent_tab back\$" &&
+    fail "Focus Agent Question's key from the page, or Escape after it, pressed a button or left the page"
   still_its "$agent_tab" "a click in the page Show Page showed"
   # With the keyboard the window's, given by a click on the sidebar as the user's would, the key
   # goes back to the conversation, as the strip's Back does, and rings no button, none having been
