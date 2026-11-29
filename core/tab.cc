@@ -27,6 +27,7 @@
 #include "browser_core/dialog_keys.h"
 #include "browser_core/favorites.h"
 #include "browser_core/focus_leaving.h"
+#include "browser_core/forget_pages.h"
 #include "browser_core/handed.h"
 #include "browser_core/held_keys.h"
 #include "browser_core/host.h"
@@ -888,7 +889,7 @@ void Tab::Close() {
 void Tab::ReportClosed() {
   // Closed, never only unloaded: what it asked for goes with it.
   if (const std::optional<PagesToForget> forgetting = std::exchange(forgetting_, std::nullopt)) {
-    forgetting->Forget(profile(), id_);
+    ForgetPages(*forgetting, profile(), id_);
   }
   if (const std::optional<bool> said = in_field_.Closed(); said && Host().tab_page_in_field) {
     Host().tab_page_in_field(Host().context, id_, *said);
