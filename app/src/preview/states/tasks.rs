@@ -26,6 +26,10 @@ pub(crate) const TASKS: [(&str, &str, Dot); 3] = [
     ),
 ];
 
+/// The done task's answer PREVIEW_REPLY=recipe shows (#4526): a heading, an ingredient list with a
+/// nested item, a table with a link, a numbered method and a code block.
+const RECIPE: &str = "## Pancakes for four\n\nFrom [Simple pancakes · Recipes](https://recipes.example/pancakes), 4.8 stars from 1,284 reviews.\n\n**Ingredients**\n\n- 200 g plain flour\n- 2 eggs\n  - at room temperature\n- 300 ml milk\n- A pinch of salt\n\n| Pancakes | Flour | Milk | Eggs |\n|---|---|---|---|\n| 8 | 200 g | 300 ml | 2 |\n| 16 | 400 g | 600 ml | 4 |\n\n1. Whisk the flour, eggs and milk into a smooth batter.\n2. Rest it for *30 minutes*.\n3. Fry a ladleful at a time in a hot, buttered pan.\n\n```\nbatter = flour + eggs + milk\n```";
+
 /// What each task was asked, as its view says it.
 const ASKED: [&str; 3] = [
     "Find two tickets for Saturday's concert, in the stalls",
@@ -421,9 +425,19 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
         Some("two") => drop(cards.remove(1)),
         _ => {}
     }
+    // PREVIEW_KNOT=1 titles the first "Hey", to set its knot beside the Google tab's favicon.
+    if preview_knot() {
+        cards[0].title = "Hey".into();
+    }
     // Newest first, as the Agents send them.
     cards.reverse();
     cards
+}
+
+/// Whether PREVIEW_KNOT asks for a thread titled "Hey" beside a tab on Google, in the sidebar,
+/// the Library and the resting bar's recents.
+pub(crate) fn preview_knot() -> bool {
+    states::var_os("PREVIEW_KNOT").is_some()
 }
 
 /// The assistant of the task PREVIEW_TASK's bench shows as ended (#4105), if it's one of those
@@ -629,7 +643,11 @@ fn group_talk(talk: &mut Conversation, items: &[TraceItem]) {
     talk.lines = match card.word {
         Word::Done => {
             talk.finished = vec![(1, "14:02".into())];
-            vec![worked, Line::Said(card.status.clone())]
+            let answer = match states::var("PREVIEW_REPLY").as_deref() {
+                Ok("recipe") => RECIPE.into(),
+                _ => card.status.clone(),
+            };
+            vec![worked, Line::Said(answer)]
         }
         Word::NeedsYou => vec![
             worked,

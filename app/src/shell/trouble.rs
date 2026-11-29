@@ -197,7 +197,7 @@ impl Shell {
     /// still shows the tab, and its card or note says what to do.
     pub(super) fn trouble_mark(&self, tab: u64) -> Option<Div> {
         (matches!(self.page(tab).trouble, Trouble::Crashed | Trouble::Hung))
-            .then(|| mark(self.line_palette(tab).text(SECONDARY)))
+            .then(|| mark(self.palette.text(SECONDARY)))
     }
 
     /// The mark in the same place, amber, while `tab`'s page waits on the user for a permission,

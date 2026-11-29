@@ -97,6 +97,9 @@ lyon = "1.0"
 tiny-skia = "0.11"
 # The other browsers' history, in SQLite files, built in so every system reads them alike.
 rusqlite = { version = "0.41", features = ["bundled"] }
+# A thread's reply as CommonMark with tables (src/shell/conversation/markdown.rs), the version Zed's
+# workspace pins, without its HTML writer or command line. MIT.
+pulldown-cmark = { version = "0.13", default-features = false }
 # The models ilo calls itself with the user's key or at their own server (src/agents/model/http.rs):
 # blocking, on a thread per turn, so the browser starts no async runtime for it, and TLS with
 # rustls and the Mozilla roots built in, alike on every system. Its log lines go nowhere, as the
