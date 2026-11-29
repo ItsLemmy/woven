@@ -163,13 +163,18 @@ pub(super) fn swap(since: Instant, now: Instant) -> (bool, f32) {
     }
 }
 
-/// How many characters each block of `text` shows, as its Markdown makes it.
-pub(super) fn lengths(text: &str) -> Vec<usize> {
-    (markdown::blocks(text).into_iter())
-        .map(|block| match block {
-            markdown::Block::Paragraph(inline) | markdown::Block::Item { text: inline, .. } => {
-                inline.text.chars().count()
-            }
+/// How many characters each block of `text` shows, as its Markdown makes it, read as it will
+/// settle while it's `writing`: a table's all its cells'.
+pub(super) fn lengths(text: &str, writing: bool) -> Vec<usize> {
+    let blocks = match writing {
+        true => markdown::writing(text),
+        false => markdown::blocks(text),
+    };
+    (blocks.iter())
+        .map(|block| {
+            (block.texts().iter())
+                .map(|text| text.text.chars().count())
+                .sum()
         })
         .collect()
 }
@@ -330,7 +335,7 @@ impl Motion {
                     self.wrote(index, text, now);
                 }
                 (_, Line::Said(text)) => {
-                    let lengths = lengths(text);
+                    let lengths = lengths(text, false);
                     let runs = whole(lengths.len(), after);
                     self.written.insert(index, Written { lengths, runs });
                 }
@@ -455,7 +460,7 @@ impl Motion {
     /// with what came within the frame.
     fn wrote(&mut self, line: usize, text: &str, now: Instant) {
         let written = self.written.entry(line).or_default();
-        let lengths = lengths(text);
+        let lengths = lengths(text, true);
         if let Some((block, char)) = grew(&written.lengths, &lengths) {
             let last = written.runs.last().map(|run| run.since);
             if !last.is_some_and(|last| now.saturating_duration_since(last) < FRAME) {

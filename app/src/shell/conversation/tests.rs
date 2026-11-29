@@ -4126,10 +4126,10 @@ fn a_stretchs_summary_is_its_searches_and_pages_or_how_many_steps_it_ran() {
     assert_eq!(summary(Vec::new(), 0), None);
 }
 
-/// The button under an answer copies the answer's plain text, its marks taken out, and the time it
+/// The button under an answer copies the answer's Markdown as written (#4526), and the time it
 /// finished stands beside it.
 #[gpui::test]
-fn the_copy_button_copies_the_answers_plain_text(cx: &mut TestAppContext) {
+fn the_copy_button_copies_the_answers_markdown(cx: &mut TestAppContext) {
     let (shell, _, cx) = shown(cx);
     let mut talk = conversation(1);
     talk.lines.push(Line::Said(
@@ -4142,7 +4142,7 @@ fn the_copy_button_copies_the_answers_plain_text(cx: &mut TestAppContext) {
     let copied = cx.read(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(
         copied.as_deref(),
-        Some("Two shows at MAAT (https://maat.pt)")
+        Some("**Two** shows at [MAAT](https://maat.pt)")
     );
 }
 
@@ -4252,11 +4252,17 @@ fn a_links_sign_in_part_is_never_opened_or_drawn() {
     assert_eq!(address.text, "https://shop.example/a");
     let (range, url) = &address.links[0];
     assert_eq!(&address.text[range.clone()], url.as_ref());
-    let copied = super::plain("See [the shop](https://me:hunter2@shop.example/a).");
-    assert!(
-        !copied.contains("hunter2") && !copied.contains("me:"),
-        "{copied}"
-    );
+    for copied in [
+        super::plain("See [the shop](https://me:hunter2@shop.example/a)."),
+        super::source(
+            "See [the shop](https://me:hunter2@shop.example/a) or <https://me:hunter2@shop.example/b>.",
+        ),
+    ] {
+        assert!(
+            !copied.contains("hunter2") && !copied.contains("me:"),
+            "{copied}"
+        );
+    }
     let (host, rest) = super::link_tip("https://me:hunter2@shop.example/a").unwrap();
     assert!(!format!("{host}{rest}").contains("hunter2"));
 }

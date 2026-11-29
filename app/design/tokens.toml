@@ -3421,6 +3421,17 @@ list-marker = 18.0
 code-fill = 0.08
 link-line = 1.0
 link-underline = 0.35
+# A heading (#4526): `#` at the type's heading size on `title-line`, `##` at its title size and
+# deeper ones at `text`, all semibold. A code block's lines are in the mono face (src/face.rs) on
+# the code's plate, `code-pad` in from its edges (top and bottom, then sides) at `code-radius`,
+# the user's plate's padding and a button's corners. A table's columns share the column alike, so
+# a row that comes never moves those above it; each cell is `cell-pad` in, the head is semibold,
+# and each row sits over a hairline at `table-rule` of the ink, between the code's plate and a
+# said rule's.
+code-pad = [10.0, 14.0]
+code-radius = 8.0
+cell-pad = [5.0, 8.0]
+table-rule = 0.12
 # Under an answer, `answer-foot-top` down: a row `answer-foot` high, its parts `answer-foot-gap`
 # apart: the copy glyph, then the time it finished, both in the log's grey, `trace-note`.
 answer-foot-top = 10.0
