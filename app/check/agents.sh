@@ -1442,11 +1442,12 @@ PY
     expect '^browser: settings tab Threads$' "a click on Threads didn't show its section"
   fi
   settings_drew Threads
-  in_sight "remove kept threads" || fail "Settings drew no Remove All for the kept thread"
+  in_sight "remove kept threads" || fail "Settings drew no Remove All for the kept threads"
+  # Both threads above are kept: the Claude thread and the Codex thread, which keeps its own too.
   post clickkey $at
-  expect '^browser: alert shown Remove 1 thread?$' "Remove All didn't ask first"
+  expect '^browser: alert shown Remove 2 threads?$' "Remove All didn't ask first"
   send choose "Remove All"
-  expect_late "^browser: kept tasks: 1 removed, 0 couldn't be\$" "Remove All didn't remove the kept thread"
+  expect_late "^browser: kept tasks: 2 removed, 0 couldn't be\$" "Remove All didn't remove the kept threads"
   left=$(ls "$projects" | grep -c -- '-Kept-tasks-' || true)
   [ "$left" = 0 ] || fail "the removed thread left its folder under projects"
   [ -f "$theirs/conversation.jsonl" ] || fail "Remove All touched a folder under projects no thread made"
