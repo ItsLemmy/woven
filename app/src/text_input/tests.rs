@@ -6,6 +6,7 @@ use gpui::{
 };
 
 use super::*;
+use gpui::{Modifiers, PlatformInput};
 
 /// A window showing a field alone, focused.
 struct Shows(Entity<TextInput>);
@@ -523,4 +524,104 @@ fn a_field_with_no_caret_of_its_owners_draws_it_in_its_texts_colour() {
         own_or_texts(Some(given), Some(behind), text),
         (given, behind)
     );
+}
+
+/// The owner's `edit`, then presses across `field` before any frame draws it: one click and a
+/// double-click at each place. The selection after each.
+fn press_across(
+    input: &Entity<TextInput>,
+    field: Bounds<Pixels>,
+    edit: impl FnOnce(&mut TextInput, &mut Window, &mut Context<TextInput>),
+    cx: &mut VisualTestContext,
+) -> Vec<Range<usize>> {
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| edit(input, window, cx));
+        let mut landed = Vec::new();
+        let mut x = field.left();
+        while x < field.right() {
+            let position = point(x, field.center().y);
+            for click_count in [1, 2] {
+                let down = MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::none(),
+                    click_count,
+                    first_mouse: false,
+                };
+                window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                let up = MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::none(),
+                    click_count,
+                };
+                window.dispatch_event(PlatformInput::MouseUp(up), cx);
+                landed.push(input.read(cx).selected_range.clone());
+            }
+            x += px(3.);
+        }
+        landed
+    })
+}
+
+/// Japanese IME: the owner putting other text in the field mid-composition, as a completion or
+/// a new search does, ends the composition with the text it was in, and the field draws and reads
+/// what it holds now (#4539).
+#[gpui::test]
+fn other_text_mid_composition_ends_it(cx: &mut TestAppContext) {
+    let (input, mut cx) = shown("abc", cx);
+    let compose = |cx: &mut VisualTestContext| {
+        input.update_in(cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, "にほんご", None, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(input.read_with(cx, |input, _| input.composing()));
+    };
+    compose(&mut cx);
+    input.update_in(&mut cx, |input, window, cx| {
+        input.set_text("ab".into(), 2, window, cx)
+    });
+    cx.run_until_parked();
+    input.read_with(&cx, |input, _| {
+        assert!(!input.composing(), "the composition outlived its text");
+        assert_eq!(input.committed(), "ab");
+    });
+    compose(&mut cx);
+    input.update_in(&mut cx, |input, window, cx| {
+        input.complete("abc.com".into(), 2, window, cx)
+    });
+    cx.run_until_parked();
+    input.read_with(&cx, |input, _| {
+        assert!(!input.composing(), "the composition outlived its text");
+        assert_eq!(input.committed(), "abc.com");
+    });
+}
+
+/// Japanese IME: mid-composition the owner puts shorter text in, and a click or double-click comes
+/// before the frame that draws it. The press doesn't go by the line drawn before, whose places are
+/// past the text or inside its characters now: the caret stays where it is (#4539).
+#[gpui::test]
+fn a_press_right_after_an_edit_lands_in_the_text(cx: &mut TestAppContext) {
+    let (input, mut cx) = shown("aaaaaaaaaaaa", cx);
+    input.update_in(&mut cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "にほんご", None, window, cx)
+    });
+    cx.run_until_parked();
+    let field = input.read_with(&cx, |input, _| input.last_bounds.expect("drawn"));
+    let edit = |input: &mut TextInput, window: &mut Window, cx: &mut Context<TextInput>| {
+        input.set_text("日本".into(), 0, window, cx)
+    };
+    for landed in press_across(&input, field, edit, &mut cx) {
+        input.read_with(&cx, |input, _| {
+            let text = input.text();
+            assert!(
+                landed.end <= text.len()
+                    && text.is_char_boundary(landed.start)
+                    && text.is_char_boundary(landed.end),
+                "a press landed at {landed:?} in {text:?}"
+            );
+        });
+    }
+    assert!(!input.read_with(&cx, |input, _| input.composing()));
+    cx.run_until_parked();
 }

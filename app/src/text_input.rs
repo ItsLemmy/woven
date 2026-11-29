@@ -1362,16 +1362,25 @@ impl TextInput {
         if self.content.is_empty() {
             return 0;
         }
-
-        if let (Some(bounds), Some(lines)) = (self.last_bounds.as_ref(), self.lines.as_ref()) {
+        let Some(bounds) = self.last_bounds.as_ref() else {
+            return 0;
+        };
+        // A press after an edit the frame hasn't drawn yet leaves the caret where it is: the last
+        // layout is of text that's gone, and its places aren't the text's now.
+        if let Some(lines) = self.lines.as_ref() {
+            if lines.text != self.shown() {
+                return self.cursor_offset();
+            }
             let within = position - bounds.origin;
             let at = lines.index(point(within.x, within.y + self.scroll_y));
             return self.text_offset(at);
         }
-        let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
-        else {
+        let Some(line) = self.last_layout.as_ref() else {
             return 0;
         };
+        if line.text != self.shown() {
+            return self.cursor_offset();
+        }
         if position.y < bounds.top() {
             return 0;
         }
@@ -1393,6 +1402,9 @@ impl TextInput {
         };
         if self.content.is_empty() {
             return 0;
+        }
+        if line.text != self.shown() {
+            return self.cursor_offset();
         }
         match line.index_for_x(position.x - bounds.left() + self.scroll) {
             Some(index) => self.text_offset(index),
@@ -1445,6 +1457,10 @@ impl TextInput {
     /// The caret goes a row down or up, as near where it was across as that row has, selecting
     /// with `select`. From the first row up, or the last down, the key is its owner's.
     fn by_row(&mut self, down: bool, select: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The input method's while it composes, as ← and → are: its candidates take ↑ and ↓.
+        if self.composing() {
+            return;
+        }
         let Some(lines) = (self.lines.as_ref()).filter(|lines| lines.text == self.shown()) else {
             return cx.propagate();
         };
@@ -1552,6 +1568,8 @@ impl TextInput {
         self.selection_reversed = false;
         self.undirected = false;
         self.content = text;
+        // What an input method was composing went with the text it was in.
+        self.marked_range = None;
         self.edited = false;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -1580,6 +1598,7 @@ impl TextInput {
         self.selection_reversed = true;
         self.undirected = false;
         self.content = text;
+        self.marked_range = None;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -2240,9 +2259,16 @@ impl TextElement {
                 window.paint_quad(cursor);
             }
         });
-        self.input.update(cx, |input, _| {
+        self.input.update(cx, |input, cx| {
+            let rows = input.rows_drawn();
             input.last_layout = None;
             input.lines = Some(lines);
+            // An owner as tall as the field read `grown` before this frame laid it out, and a
+            // notify while drawing asks for no frame: a row more or fewer draws it once more after.
+            if input.rows_drawn() != rows {
+                let field = cx.entity();
+                cx.defer(move |cx| field.update(cx, |_, cx| cx.notify()));
+            }
         });
         self.drawn(bounds, window, cx);
     }

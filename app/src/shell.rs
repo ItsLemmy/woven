@@ -3094,7 +3094,7 @@ impl Shell {
         // own alone.
         if self.blank {
             self.blank_targets = (spaces.into_iter())
-                .filter(|(.., agent)| agent.is_empty())
+                .filter(|(.., agent, _theme)| agent.is_empty())
                 .map(|(id, name, _, profile, ..)| (id, name, profile))
                 .collect();
             return;
