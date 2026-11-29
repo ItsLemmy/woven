@@ -76,6 +76,9 @@ pub enum IloKind {
     },
     /// The user changed the task's access.
     TierChanged { from: Tier, to: Tier },
+    /// The user moved the thread to `model`, by the name its assistant or account lists, from
+    /// its next message (#4465).
+    Switched { model: SharedString },
     /// The user stopped the task, which held `pages` pages then: a count, never a page's title or
     /// its site. An outside app's says where it resumes: from `client`, the app's own name (TR6).
     YouStopped {
@@ -170,16 +173,13 @@ pub enum SignedInWith {
 /// What a press on an ilo line's button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IloButton {
-    /// The page is the user's.
-    TakeOver,
     /// The task's access goes up to this one.
     Raise(Tier),
-    /// The tab goes back to the agent.
-    HandBack,
     /// The pages of an outside agent's task the user stopped are its client's again.
     PagesBack,
-    /// The page is shown beside the conversation, and nothing else changes: a step's first
-    /// button while its page isn't the one shown.
+    /// The page is shown beside the conversation, and nothing else changes: a refusal's, for the
+    /// user to do it there, and a step's while its page isn't the one shown. The page stays the
+    /// thread's (#4462).
     ShowPage,
     /// The user leaves the step for now.
     NotNow,
@@ -207,9 +207,9 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
         IloKind::Stopped {
             why: Why::Fenced | Why::Never,
             ..
-        } => vec![IloButton::TakeOver],
+        } => vec![IloButton::ShowPage],
         // A step up only where it would let the act through.
-        IloKind::Stopped { tier, why, .. } => std::iter::once(IloButton::TakeOver)
+        IloKind::Stopped { tier, why, .. } => std::iter::once(IloButton::ShowPage)
             .chain(tier.lifting(*why).map(IloButton::Raise))
             .collect(),
         // No level lifts the limit, so no step up stands under its line; with no page to take,
@@ -219,11 +219,13 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
             limit: HelpersLimit::Depth | HelpersLimit::Kind,
             ..
         } => Vec::new(),
-        IloKind::Helpers { .. } => vec![IloButton::TakeOver],
-        IloKind::Yours { .. } => vec![IloButton::HandBack, IloButton::NotNow],
-        // Not Now keeps the tab, as the user's own.
-        IloKind::TabBack { .. } => vec![IloButton::HandBack, IloButton::NotNow],
-        IloKind::SignedIn { .. } | IloKind::TierChanged { .. } => Vec::new(),
+        IloKind::Helpers { .. } => vec![IloButton::ShowPage],
+        // The step ends as its page moves past it or the user replies, so nothing hands it back
+        // (#4462).
+        IloKind::Yours { .. } | IloKind::TabBack { .. } => vec![IloButton::NotNow],
+        IloKind::SignedIn { .. } | IloKind::TierChanged { .. } | IloKind::Switched { .. } => {
+            Vec::new()
+        }
         // Its one button, on an outside agent's task only, until pressed: the line of a task ilo
         // runs is settled from the start.
         IloKind::YouStopped { .. } => vec![IloButton::PagesBack],
@@ -246,20 +248,17 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
 }
 
 /// A line's buttons as drawn with `shown`, the page in the area: a step's page opens by itself as
-/// it turns to Needs you, so its line offers Hand Back at once, and Show Page only while the user
-/// has put another of the task's pages there (O2).
+/// it turns to Needs you, so its line offers Show Page only while the user has put another of the
+/// task's pages there (O2).
 pub fn drawn(line: &IloLine, shown: Option<u64>) -> Vec<IloButton> {
     let away = matches!(&line.kind, IloKind::Yours { tab, site: Some(_) }
         if shown.is_some_and(|shown| shown != *tab));
-    (buttons(line).into_iter())
-        .map(|button| match button {
-            IloButton::HandBack if away => IloButton::ShowPage,
-            button => button,
-        })
-        .collect()
+    let buttons = buttons(line);
+    let show = (away && !buttons.is_empty()).then_some(IloButton::ShowPage);
+    show.into_iter().chain(buttons).collect()
 }
 
-/// The tab a line is about, which Take over and Hand back act on.
+/// The tab a line is about, which Show Page shows.
 pub fn tab(kind: &IloKind) -> Option<u64> {
     match kind {
         IloKind::Stopped { tab, .. }
@@ -267,7 +266,7 @@ pub fn tab(kind: &IloKind) -> Option<u64> {
         | IloKind::Yours { tab, .. }
         | IloKind::TabBack { tab }
         | IloKind::SignedIn { tab, .. } => Some(*tab),
-        IloKind::TierChanged { .. } | IloKind::YouStopped { .. } => None,
+        IloKind::TierChanged { .. } | IloKind::Switched { .. } | IloKind::YouStopped { .. } => None,
         IloKind::NotOurTools
         | IloKind::StartedWithout { .. }
         | IloKind::EndedLeft
@@ -302,27 +301,29 @@ mod tests {
         }
     }
 
-    /// Each line's buttons, from its kind: a refusal offers the one step up, none from Full access
-    /// and none past the user's own Off limits list; a settled line none.
+    /// Each line's buttons, from its kind: a refusal offers its page, for the user to do it there,
+    /// and the one step up, none from Full access and none past the user's own Off limits list; a
+    /// settled line none. A thread's tabs stay its own, so nothing offers Take Over or Hand Back
+    /// (#4462).
     #[test]
     fn a_lines_buttons_come_from_its_kind() {
         use IloButton::*;
         let cases = [
             (
                 stopped(Why::Act, Tier::Look),
-                vec![TakeOver, Raise(Tier::Work)],
+                vec![ShowPage, Raise(Tier::Work)],
             ),
             (
                 stopped(Why::Order, Tier::Work),
-                vec![TakeOver, Raise(Tier::Full)],
+                vec![ShowPage, Raise(Tier::Full)],
             ),
-            (stopped(Why::Order, Tier::Full), vec![TakeOver]),
+            (stopped(Why::Order, Tier::Full), vec![ShowPage]),
             // Work on pages sends no message, so a message refused at Look only offers Full.
             (
                 stopped(Why::Message, Tier::Look),
-                vec![TakeOver, Raise(Tier::Full)],
+                vec![ShowPage, Raise(Tier::Full)],
             ),
-            (stopped(Why::Fenced, Tier::Work), vec![TakeOver]),
+            (stopped(Why::Fenced, Tier::Work), vec![ShowPage]),
             (
                 IloLine {
                     settled: true,
@@ -341,12 +342,9 @@ mod tests {
         };
         assert_eq!(
             buttons(&line(IloKind::Yours { tab: 1, site: None })),
-            vec![HandBack, NotNow]
+            vec![NotNow]
         );
-        assert_eq!(
-            buttons(&line(IloKind::TabBack { tab: 1 })),
-            vec![HandBack, NotNow]
-        );
+        assert_eq!(buttons(&line(IloKind::TabBack { tab: 1 })), vec![NotNow]);
         let changed = IloKind::TierChanged {
             from: Tier::Work,
             to: Tier::Full,
@@ -355,10 +353,11 @@ mod tests {
     }
 
     /// O2: a step on a page while the user has another of the task's pages in the area offers
-    /// Show Page, never Hand Back, until its page is the one shown. With none there its page opens
-    /// by itself (i), and with one page it's the task's, so either offers Hand Back at once.
+    /// Show Page until its page is the one shown. With none there its page opens by itself (i).
+    /// The thread goes on once the page moves past the step or the user replies, so nothing hands
+    /// it back (#4462).
     #[test]
-    fn a_step_shows_its_page_before_it_offers_it_back() {
+    fn a_step_shows_its_page_and_offers_nothing_back() {
         use IloButton::*;
         let line = |site: Option<&str>| IloLine {
             key: 0,
@@ -369,10 +368,10 @@ mod tests {
             settled: false,
         };
         let two = line(Some("boxoffice.example"));
-        assert_eq!(drawn(&two, None), vec![HandBack, NotNow]);
+        assert_eq!(drawn(&two, None), vec![NotNow]);
         assert_eq!(drawn(&two, Some(1)), vec![ShowPage, NotNow]);
-        assert_eq!(drawn(&two, Some(2)), vec![HandBack, NotNow]);
-        assert_eq!(drawn(&line(None), None), vec![HandBack, NotNow]);
+        assert_eq!(drawn(&two, Some(2)), vec![NotNow]);
+        assert_eq!(drawn(&line(None), None), vec![NotNow]);
         let settled = IloLine {
             settled: true,
             ..two

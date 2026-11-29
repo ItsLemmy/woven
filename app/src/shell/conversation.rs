@@ -45,6 +45,7 @@ use crate::agents::task::{
 };
 use crate::agents::tier::Tier;
 use crate::command_bar::choices;
+use crate::model_menu::ModelPick;
 use crate::palette::{Ground, STATE_HOVERED, STATE_PRESSED, Tone};
 use crate::selectable::Selection;
 use crate::text_input::TextInput;
@@ -322,12 +323,8 @@ pub struct TalkView {
     folder_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The plus before the level's chip, the add menu's (`crate::plus`).
     plus: crate::plus::Plus,
-    /// Where the last frame drew Take Over on the lines: once, on the live line.
-    take_over_drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// The page row's case as last logged, with the page it was for.
     row_logged: Cell<Option<(u64, &'static str)>>,
-    /// Where the last frame drew the live line's Hand Back, while the user has the task's page.
-    hand_back_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the panel's head drew the page's speaker this frame.
     speaker_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     landed: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -562,9 +559,7 @@ impl Shell {
                     menu_open: None,
                     folder_drawn: Rc::default(),
                     plus: crate::plus::Plus::default(),
-                    take_over_drawn: Rc::default(),
                     row_logged: Cell::default(),
-                    hand_back_drawn: Rc::default(),
                     speaker_drawn: Rc::default(),
                     landed: Rc::default(),
                     drawn_at: Rc::default(),
@@ -1128,9 +1123,9 @@ impl TalkView {
         shell.read(cx).watched_task_page().map(|(_, tab)| tab)
     }
 
-    /// The model trigger's menu, the bar's own, hanging under it: the thread's assistant's models
-    /// alone, the one it runs on checked. Only the user's pick here changes it, from the next
-    /// message.
+    /// The model trigger's menu, the bar's own, hanging under it: each assistant and account
+    /// ready to take the thread, the model it runs on checked. Only the user's pick here changes
+    /// it, from the next message.
     fn model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(trigger), Some(menu)) = (
             self.model_drawn.get(),
@@ -1150,7 +1145,9 @@ impl TalkView {
         let view = cx.entity().downgrade();
         let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
             let action = (closed.chosen()).and_then(|item| match ids.get(item) {
-                Some(Some(id)) => Some(TaskAction::PickModel(id.clone())),
+                Some(ModelPick::Model(on, id)) => {
+                    Some(TaskAction::PickModel(on.clone(), id.clone()))
+                }
                 _ => None,
             });
             let closed = |view: &mut Self, cx: &mut Context<Self>| {
@@ -1218,15 +1215,16 @@ impl TalkView {
     /// What the effort trigger reads, as ⌘T's does (`command_bar::effort_words`); None where the
     /// thread's program takes no effort, which leaves the trigger out.
     fn effort_said(&self) -> Option<SharedString> {
-        let (caps, default, picked) = self.shown.as_ref()?.effort?;
-        Some(crate::command_bar::effort_words(caps.efforts, default, picked).into())
+        let (levels, default, picked) = self.shown.as_ref()?.effort.as_ref()?;
+        Some(crate::command_bar::effort_words(levels, *default, *picked).into())
     }
 
     /// The effort trigger's menu, ⌘T's own (`command_bar::effort_choices`), hanging under it:
     /// the levels the thread's assistant's program takes, the one picked checked, else its own.
     /// Only the user's pick here changes it, from the next message.
     fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((caps, default, picked)) = self.shown.as_ref().and_then(|shown| shown.effort)
+        let Some((levels, default, picked)) =
+            (self.shown.as_ref()).and_then(|shown| shown.effort.clone())
         else {
             return;
         };
@@ -1237,7 +1235,7 @@ impl TalkView {
             return;
         };
         let menu = menu.0.clone();
-        let (picks, items) = crate::command_bar::effort_choices(caps.efforts, default, picked);
+        let (picks, items) = crate::command_bar::effort_choices(&levels, default, picked);
         let view = cx.entity().downgrade();
         let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
             let action = (closed.chosen())
@@ -1670,14 +1668,6 @@ impl TalkView {
             Live::Working if shown.stoppable && shown.on == Some(on) => {
                 under_way(&shown.lines).map(|step| RowCase::Working(step.title.clone()))
             }
-            Live::Yours { tab, .. } if shown.stoppable && *tab == on => {
-                words::live(&shown.live).map(|said| RowCase::Yours(said.into()))
-            }
-            // A page the user took over is theirs on its own row, whatever the line is about.
-            _ if shown.stoppable && shown.held.contains(&on) => {
-                let yours = crate::agents::task::yours(on, &shown.tabs);
-                words::live(&yours).map(|said| RowCase::Yours(said.into()))
-            }
             _ => None,
         };
         PageRow {
@@ -1687,17 +1677,16 @@ impl TalkView {
     }
 
     /// The page's row over the panel's reply field, for the page the user stands on: while the
-    /// thread works on it, the step's ring and the step under way with Take Over; on a page the
-    /// user took over, what `words::live` says of it with Hand Back; once the thread has ended
-    /// with the page to move, Open. An outside app's session has its Stop at the row's end, in
-    /// the round button's form, as it has no composer. None with nothing to hold.
+    /// thread works on it, the step's ring and the step under way, with no button, as the page
+    /// stays the thread's (#4462); once the thread has ended with the page to move, Open. An
+    /// outside app's session has its Stop at the row's end, in the round button's form, as it has
+    /// no composer. None with nothing to hold.
     fn page_row(&self, look: &Look, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let on = self.beside(cx)?;
         let shell = self.shell.upgrade()?;
         let row = self.page_row_for(on, shell.read(cx).task_strip_open(on));
         let case = match &row.case {
             Some(RowCase::Working(_)) => "working",
-            Some(RowCase::Yours(_)) => "yours",
             Some(RowCase::Ended(_)) => "ended",
             None => "stop",
         };
@@ -1731,34 +1720,10 @@ impl TalkView {
                 .text_color(palette.gray(TRACE_INK))
                 .child(said)
         });
-        let button = row.case.as_ref().map(|case| {
-            let (id, label, drawn): (_, SharedString, Box<dyn Fn(Bounds<Pixels>)>) = match case {
-                RowCase::Working(_) => {
-                    let drawn = self.take_over_drawn.clone();
-                    let drawn = Box::new(move |at| drawn.borrow_mut().push(at));
-                    ("conversation-take-over", words::TAKE_OVER.into(), drawn)
-                }
-                RowCase::Yours(_) => {
-                    let drawn = self.hand_back_drawn.clone();
-                    (
-                        "conversation-hand-back",
-                        words::HAND_BACK.into(),
-                        Box::new(move |at| drawn.set(Some(at))),
-                    )
-                }
-                RowCase::Ended(open) => {
-                    let told = open_told(on, shell.read(cx).task_list.strip_open.clone());
-                    ("conversation-open", open.clone(), Box::new(told))
-                }
-            };
-            let click: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)> = match case {
-                RowCase::Working(_) => Box::new(
-                    cx.listener(move |view, _, _, cx| view.act(TaskAction::TakeOver(on), cx)),
-                ),
-                RowCase::Yours(_) => Box::new(
-                    cx.listener(move |view, _, _, cx| view.act(TaskAction::HandBack(on), cx)),
-                ),
-                RowCase::Ended(_) => Box::new(cx.listener(move |view, _, _, cx| {
+        let button = match &row.case {
+            Some(RowCase::Ended(open)) => {
+                let told = open_told(on, shell.read(cx).task_list.strip_open.clone());
+                let click = cx.listener(move |view, _, _, cx| {
                     view.shell
                         .update(cx, |shell, cx| {
                             let (Some(agent), from) =
@@ -1770,23 +1735,21 @@ impl TalkView {
                             shell.open_task_pages(agent, Some(on), from, cx);
                         })
                         .ok();
-                })),
-            };
-            (
-                case.button(),
-                label.clone(),
-                held_button(palette, id, label, false)
+                });
+                let button = held_button(palette, "conversation-open", open.clone(), false)
                     .relative()
                     .child(
-                        canvas(move |bounds, _, _| drawn(bounds), |_, _, _, _| {})
+                        canvas(move |bounds, _, _| told(bounds), |_, _, _, _| {})
                             .absolute()
                             .top_0()
                             .left_0()
                             .size_full(),
                     )
-                    .on_click(click),
-            )
-        });
+                    .on_click(click);
+                Some((StripStop::Open, open.clone(), button))
+            }
+            _ => None,
+        };
         // An outside app's session: Stop in the composer's round button's form, as it has none.
         let stop = row.stop.then(|| {
             let form = Composer::of(true).row;
@@ -2062,7 +2025,7 @@ impl TalkView {
                     // text's ink; the others are quiet.
                     .text_color(match said {
                         _ if acting => palette.text(TITLE),
-                        PageWord::NeedsYou | PageWord::Driving => palette.text(TITLE),
+                        PageWord::NeedsYou => palette.text(TITLE),
                         _ => palette.gray(STATUS),
                     })
                     .children(ring)
@@ -3902,9 +3865,7 @@ impl TalkView {
             return;
         }
         let action = match button {
-            IloButton::TakeOver => tab.map(TaskAction::TakeOver),
             IloButton::Raise(tier) => Some(TaskAction::SetTier(tier)),
-            IloButton::HandBack => tab.map(TaskAction::HandBack),
             IloButton::PagesBack => Some(TaskAction::PagesBack),
             // It only shows the page, as its picture's click does.
             IloButton::ShowPage => {
@@ -5119,8 +5080,6 @@ impl Render for TalkView {
         self.level_drawn.set(None);
         self.folder_drawn.set(None);
         self.plus.forget();
-        self.take_over_drawn.borrow_mut().clear();
-        self.hand_back_drawn.set(None);
         self.reply_drawn.set(None);
         self.chip_drawn.set(None);
         self.sign_drawn.set(None);
@@ -5431,28 +5390,25 @@ pub(super) struct PageRow {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum RowCase {
-    /// The thread works on the page: the step under way, with Take Over.
+    /// The thread works on the page: the step under way, with no button (#4462).
     Working(SharedString),
-    /// The user holds the page: what `words::live` says of it, with Hand Back.
-    Yours(SharedString),
     /// The thread has ended with this page to move to the user's Space: Open, as its words say.
     Ended(SharedString),
 }
 
 impl RowCase {
-    /// The ring's stop on the row's button.
-    pub(super) fn button(&self) -> StripStop {
+    /// The ring's stop on the row's button, if it has one.
+    pub(super) fn button(&self) -> Option<StripStop> {
         match self {
-            RowCase::Working(_) => StripStop::TakeOver,
-            RowCase::Yours(_) => StripStop::HandBack,
-            RowCase::Ended(_) => StripStop::Open,
+            RowCase::Working(_) => None,
+            RowCase::Ended(_) => Some(StripStop::Open),
         }
     }
 
     /// The row's words before its button, which the ring's page stop rings: none beside Open.
     pub(super) fn said(&self) -> Option<&SharedString> {
         match self {
-            RowCase::Working(said) | RowCase::Yours(said) => Some(said),
+            RowCase::Working(said) => Some(said),
             RowCase::Ended(_) => None,
         }
     }

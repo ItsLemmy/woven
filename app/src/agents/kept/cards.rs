@@ -1,6 +1,7 @@
 //! What a kept thread brings back across a quit (#4090), in a folder of its own,
 //! `<profile>/Kept threads/<card id>/`, which only its owner can open: its card's line, its
-//! page's last picture and its log as drawn closed (log.rs), and later its trace's pictures, each
+//! page's last picture, its log as drawn closed (log.rs), a thread in ilo's own loop's
+//! conversation (transcript.rs), and later its trace's pictures, each
 //! under a name this file
 //! gives it. This is the one place that writes, reads and removes them, and its `Queue` the one
 //! way they're written and removed, in the order asked. The names in it are this file's own and
@@ -71,6 +72,8 @@ enum File {
     Line,
     Picture,
     Log,
+    /// A thread in ilo's own loop's conversation (transcript.rs).
+    Transcript,
 }
 
 impl File {
@@ -79,6 +82,7 @@ impl File {
             File::Line => "line",
             File::Picture => "card.png",
             File::Log => "log",
+            File::Transcript => "transcript.jsonl",
         }
     }
 }
@@ -268,8 +272,15 @@ fn write_files(
     picture: &Picture,
     log: Option<Option<&str>>,
 ) -> bool {
+    // Nothing of the card's is left: its folder goes, unless it holds the thread's conversation.
     if line.is_none() && log == Some(None) && matches!(picture, Picture::Remove) {
-        remove(root, id);
+        if let Some(folder) = own_folder(root, id) {
+            for file in [File::Line, File::Picture, File::Log] {
+                _ = std::fs::remove_file(folder.join(file.name()));
+            }
+            // Only if it's empty.
+            _ = std::fs::remove_dir(&folder);
+        }
         return true;
     }
     let Some(id) = CardId::parse(id.as_str()) else {
@@ -341,6 +352,41 @@ fn log_file(path: &Path) -> Option<Vec<super::log::Record>> {
         .read_to_end(&mut bytes)
         .ok()?;
     super::log::read(&String::from_utf8(bytes).ok()?)
+}
+
+/// Writes `id`'s conversation in `root` in place of the one there (transcript.rs), making its card's
+/// folder if it has none yet. False if it couldn't be written.
+pub fn write_transcript(root: &Path, id: &CardId, items: &[crate::agents::model::Item]) -> bool {
+    let Some(id) = CardId::parse(id.as_str()) else {
+        return false;
+    };
+    let folder = root.join(id.as_str());
+    if private_folder(root)
+        .and_then(|_| private_folder(&folder))
+        .is_none()
+    {
+        return false;
+    }
+    let file = super::transcript::write(items);
+    write_new(&folder.join(File::Transcript.name()), file.as_bytes()).is_ok()
+}
+
+/// `id`'s conversation in `root`, if its file is no larger than one may be and the app wrote it.
+pub fn read_transcript(root: &Path, id: &CardId) -> Option<Vec<crate::agents::model::Item>> {
+    use std::io::Read;
+    let path = own_folder(root, id)?.join(File::Transcript.name());
+    if !std::fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let most = super::transcript::MOST;
+    let mut bytes = Vec::new();
+    (std::fs::File::open(&path).ok()?.take(most + 1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > most {
+        return None;
+    }
+    super::transcript::read(&String::from_utf8(bytes).ok()?)
 }
 
 fn read_line(path: &Path) -> Option<String> {
@@ -441,6 +487,14 @@ pub enum Job {
         Vec<CardId>,
         futures::channel::oneshot::Sender<Vec<(CardId, Back)>>,
     ),
+    /// A turn of a thread in ilo's own loop ended: `write_transcript`.
+    Transcript(PathBuf, CardId, Vec<crate::agents::model::Item>),
+    /// A thread in the loop a run before left is replied to: its card's `read_transcript`.
+    ReadTranscript(
+        PathBuf,
+        CardId,
+        futures::channel::oneshot::Sender<Option<Vec<crate::agents::model::Item>>>,
+    ),
     /// A thread a run before left, first shown: its card's `read_log`.
     ReadLog(
         PathBuf,
@@ -491,6 +545,8 @@ impl Job {
                 _ = answer.send(back);
             }
             Job::ReadLog(root, id, answer) => _ = answer.send(read_log(&root, &id)),
+            Job::Transcript(root, id, items) => _ = write_transcript(&root, &id, &items),
+            Job::ReadTranscript(root, id, answer) => _ = answer.send(read_transcript(&root, &id)),
         }
     }
 }

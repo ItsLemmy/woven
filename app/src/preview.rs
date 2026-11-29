@@ -1502,10 +1502,6 @@ impl Browser for Fake {
         false
     }
 
-    fn take_over(&self, _: SharedString, _: u64, _: &mut App) {}
-
-    fn hand_back(&self, _: u64, _: &mut App) {}
-
     fn stop_agent(&self, _: SharedString, _: &mut App) {}
 
     fn task(&self, _: SharedString, _: browser::agents::task::TaskAction, _: &mut App) {}
@@ -2205,7 +2201,7 @@ impl command_bar::Host for PreviewBar {
         let claude = command_bar::TaskAgent {
             id: "claude".into(),
             name: "Claude".into(),
-            glyph: "icons/terminal.svg",
+            efforts: vec![(String::new(), command_bar::efforts_of("claude").to_vec())],
             model: Some("Haiku".into()),
             model_id: "haiku".into(),
             default_id: Some("sonnet".into()),
@@ -2391,8 +2387,7 @@ fn preview_tone() -> Option<Tone> {
 }
 
 /// PREVIEW_TASK_RING=<stop> (with PREVIEW_TASKS=open) watches the working task's page, and
-/// rings the stop named, as Tab from the window does: none, header, back, page, take-over or stop
-/// (#3220). PREVIEW_TASK's bench stands on its page the same way, with no ring.
+/// rings the stop named, as Tab from the window does: none, header, back, page or stop (#3220). PREVIEW_TASK's bench stands on its page the same way, with no ring.
 fn preview_task_ring(shell: WeakEntity<Shell>, cx: &mut App) {
     let bench = states::var_os("PREVIEW_TASK").is_some();
     let Some(stop) = states::var("PREVIEW_TASK_RING")
@@ -2406,8 +2401,7 @@ fn preview_task_ring(shell: WeakEntity<Shell>, cx: &mut App) {
         "header" => Some(0),
         "back" => Some(1),
         "page" => Some(2),
-        "take-over" => Some(3),
-        "stop" => Some(4),
+        "stop" => Some(3),
         _ => None,
     };
     // The task's first page, which its Space has from the start.

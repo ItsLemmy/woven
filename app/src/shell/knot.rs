@@ -18,8 +18,8 @@ use crate::tokens::shell::task::motion::EASE;
 pub(crate) enum Knot {
     /// A step, or the turn, is under way.
     Working,
-    /// The thread waits on the user: a page handed to them or taken over, a step ilo refused, or
-    /// its own question.
+    /// The thread waits on the user, exactly where its card does (`Live::waits`): a step handed
+    /// to them, or its own question. A refusal alone leaves it at work (#4410).
     Waiting,
 }
 
@@ -27,9 +27,9 @@ impl Knot {
     /// The knot of a thread `live` says this of, none once it can't be stopped: it has ended, or
     /// it is a kept log read back, which never draws it moving.
     pub fn of(stoppable: bool, live: &Live) -> Option<Self> {
-        stoppable.then_some(match live {
-            Live::Working => Self::Working,
-            Live::Refused | Live::Handed | Live::Yours { .. } | Live::Asked => Self::Waiting,
+        stoppable.then_some(match live.waits() {
+            false => Self::Working,
+            true => Self::Waiting,
         })
     }
 }

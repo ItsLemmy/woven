@@ -21,6 +21,20 @@ fn main() {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
 
     println!("cargo::rustc-check-cfg=cfg(engine_header_mismatch)");
+    // The field wait's callback (#4462) is in the build line's header before dev/rework's, so the
+    // browser sets it only where its header has it, and dev/rework builds without it.
+    println!("cargo::rustc-check-cfg=cfg(header_page_in_field)");
+    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("tab_page_in_field")) {
+        println!("cargo:rustc-cfg=header_page_in_field");
+    }
+    // A private window's thread's Space (#4465) is in the build line's header before dev/rework's,
+    // so the adapter asks for it only where its header has it, and dev/rework starts no such thread.
+    println!("cargo::rustc-check-cfg=cfg(header_space_private)");
+    if std::fs::read_to_string(&header)
+        .is_ok_and(|text| text.contains("bc_space_create_for_agent_private"))
+    {
+        println!("cargo:rustc-cfg=header_space_private");
+    }
     native(&root, &header, &os);
     if os == "macos" {
         wall_launcher(&root);

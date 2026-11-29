@@ -81,7 +81,7 @@ fn a_refusal_counts_on_its_line_and_a_change_of_access_settles_it(cx: &mut TestA
     assert_eq!((*at, *why, *tier, *count), (tab, Why::Act, Tier::Look, 2));
     assert_eq!(
         ilo::buttons(stopped),
-        [IloButton::TakeOver, IloButton::Raise(Tier::Work)]
+        [IloButton::ShowPage, IloButton::Raise(Tier::Work)]
     );
 
     (run.agents).update(cx, |agents, cx| agents.set_tier(&agent, Tier::Work, cx));
@@ -116,12 +116,12 @@ fn handed_back(tab: u64) -> String {
     format!("The user handed tab {tab} back. Take a snapshot to see where it is now.")
 }
 
-/// A step handed to the user is its tab's line, Hand Back and Not Now, with the page named only
-/// among several (O1). The thread's hand_off returns at once and the tab is the user's: a call on
-/// it is refused. Hand Back gives the tab back and tells the thread as a steer arrives, and the
-/// line keeps its words without its buttons.
+/// A step handed to the user is its tab's line, with Not Now and no Hand Back, and the page named
+/// only among several (O1). The thread's hand_off returns at once and a call on its tab waits on
+/// the user meanwhile: it's refused. The user's reply ends the step, as the page moving past it
+/// does (#4462): the tab is the thread's again and the line keeps its words without its button.
 #[gpui::test]
-fn a_step_handed_over_is_its_tabs_line_until_hand_back(cx: &mut TestAppContext) {
+fn a_step_handed_over_is_its_tabs_line_until_the_user_replies(cx: &mut TestAppContext) {
     let (run, agent) = started("yours", 1, cx);
     let tab = PAGES[0].0;
     let reason = json!({ "tab": tab, "reason": "Sign in, please." });
@@ -131,25 +131,23 @@ fn a_step_handed_over_is_its_tabs_line_until_hand_back(cx: &mut TestAppContext) 
         panic!("{:?}", lines(&run, &agent, cx));
     };
     assert_eq!(line.kind, IloKind::Yours { tab, site: None });
-    assert_eq!(
-        ilo::drawn(line, None),
-        [IloButton::HandBack, IloButton::NotNow]
-    );
+    assert_eq!(ilo::drawn(line, None), [IloButton::NotNow]);
     let refused = call(&run.agents, &agent, "snapshot", json!({ "tab": tab }), cx);
-    assert!(refused.recv().unwrap().error, "it acted on the user's tab");
-    assert_eq!(
-        sent(&run, 1, 1).len(),
-        1,
-        "it was told before the tab came back"
+    assert!(
+        refused.recv().unwrap().error,
+        "it acted while the user's step waited"
     );
 
-    act(&run, &agent, TaskAction::HandBack(tab), cx);
-    assert_eq!(sent(&run, 1, 2)[1], handed_back(tab));
-    assert!(!run.browser.held.borrow().contains(&tab));
+    (run.agents).update(cx, |agents, cx| agents.reply(&agent, "Signed in.", cx));
+    cx.run_until_parked();
+    assert!(
+        !run.browser.held.borrow().contains(&tab),
+        "the reply left the tab with the user"
+    );
     let [line] = &lines(&run, &agent, cx)[..] else {
         panic!("{:?}", lines(&run, &agent, cx));
     };
-    assert!(line.settled, "its buttons stayed once the tab came back");
+    assert!(line.settled, "its button stayed once the user replied");
 }
 
 /// O1 and O2 on the real path: with two pages the step's line names its site, and offers Show
@@ -169,15 +167,9 @@ fn a_step_on_one_of_two_pages_names_its_site(cx: &mut TestAppContext) {
         ilo::drawn(line, Some(PAGES[0].0)),
         [IloButton::ShowPage, IloButton::NotNow]
     );
-    assert_eq!(
-        ilo::drawn(line, Some(tab)),
-        [IloButton::HandBack, IloButton::NotNow]
-    );
-    // With no page in the area, the step's page opens by itself, so Hand Back is at once (i).
-    assert_eq!(
-        ilo::drawn(line, None),
-        [IloButton::HandBack, IloButton::NotNow]
-    );
+    assert_eq!(ilo::drawn(line, Some(tab)), [IloButton::NotNow]);
+    // With no page in the area, the step's page opens by itself (i), and nothing hands it back.
+    assert_eq!(ilo::drawn(line, None), [IloButton::NotNow]);
 }
 
 /// A hand-off whose page moved past the sign-in tells the thread what Hand Back does, and
@@ -246,20 +238,23 @@ fn not_now_keeps_the_tab_and_answers_the_wait(cx: &mut TestAppContext) {
     assert!(lines(&run, &agent, cx)[0].settled);
 }
 
-/// An agent asking for a tab the user took is ilo's line, Hand Back and Not Now; Not Now keeps
-/// the tab as Keep did, and Hand Back gives it back.
+/// An agent asking for a tab the user kept after its hand-off is ilo's line, with Not Now; Not Now
+/// keeps the tab as Keep did, and the user's reply gives it back (#4462).
 #[gpui::test]
 fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
     let (run, agent) = started("tab-back", 1, cx);
     let tab = PAGES[0].0;
     let ask = || json!({ "tab": tab, "reason": "To pick the seats." });
-    (run.agents).update(cx, |agents, cx| agents.take_over(&agent, tab, cx));
+    let reason = json!({ "tab": tab, "reason": "Sign in, please." });
+    returned_at_once(call(&run.agents, &agent, "hand_off", reason, cx), tab);
+    let handed = lines(&run, &agent, cx)[0].key;
+    act(&run, &agent, TaskAction::NotNow(handed), cx);
     let asked = call(&run.agents, &agent, "ask_for_tab", ask(), cx);
-    let [line] = &lines(&run, &agent, cx)[..] else {
+    let [_, line] = &lines(&run, &agent, cx)[..] else {
         panic!("{:?}", lines(&run, &agent, cx));
     };
     assert_eq!(line.kind, IloKind::TabBack { tab });
-    assert_eq!(ilo::buttons(line), [IloButton::HandBack, IloButton::NotNow]);
+    assert_eq!(ilo::buttons(line), [IloButton::NotNow]);
     act(&run, &agent, TaskAction::NotNow(line.key), cx);
     let kept = asked.recv().unwrap();
     assert!(kept.error && kept.text.contains("keeps tab"), "{kept:?}");
@@ -267,9 +262,10 @@ fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
 
     let asked = call(&run.agents, &agent, "ask_for_tab", ask(), cx);
     let shown = lines(&run, &agent, cx);
-    assert_eq!(shown.len(), 2, "{shown:?}");
-    act(&run, &agent, TaskAction::HandBack(tab), cx);
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    (run.agents).update(cx, |agents, cx| agents.reply(&agent, "Take it.", cx));
     assert!(!asked.recv().unwrap().error);
+    assert!(!run.browser.held.borrow().contains(&tab));
     assert!(lines(&run, &agent, cx).iter().all(|line| line.settled));
 }
 

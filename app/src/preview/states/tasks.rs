@@ -511,7 +511,6 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
             (FIRST_TASK + 203, "maps.example".into()),
         ],
         on: Some(FIRST_TASK + 200),
-        held: Vec::new(),
         stoppable: true,
         live: Default::default(),
         open: None,
@@ -521,7 +520,7 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         finished: Vec::new(),
         folder: None,
         model: Some(model(Cli::Claude, Some("Opus"))),
-        effort: Some((Cli::Claude.caps(), None, None)),
+        effort: Some((Cli::Claude.efforts().to_vec(), None, None)),
         queued: Vec::new(),
     };
     group_talk(&mut talk, &items);
