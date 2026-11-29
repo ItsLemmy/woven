@@ -5,13 +5,13 @@ use std::time::Instant;
 use std::{cell::Cell, f32::consts::FRAC_PI_2, time::Duration};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, FontWeight, Global, Hsla, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, Radians, Rgba, Role, SharedString,
-    Transformation, Window, canvas, div, prelude::*, px, svg,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, FontWeight, Global, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, Radians, Role, SharedString, Transformation,
+    Window, canvas, div, prelude::*, px, svg,
 };
 
 use super::Space;
-use super::own_shape::own_shape;
+use super::noted::noted;
 use super::{
     BREATH, BREATH_LOW, CHOSEN, CLEAR_HOVERED, CLOSE_GLYPH, CLOSE_HOVERED, CLOSE_RIGHT, CLOSE_SIZE,
     CancelName, Closing, Command, Curve, EMOJI_SIZE, FAVICON_DRAWN, FAVICON_SIZE, FAVICON_X,
@@ -35,7 +35,7 @@ use super::{
     sidebar_keys,
 };
 use crate::palette::Tone;
-use crate::tokens::shell::{DIVIDER, LIGHT_SEGMENT_RULE, SEGMENT_RULE};
+use crate::tokens::shell::{LIGHT_SEGMENT_RULE, SEGMENT_RULE};
 use crate::{
     icon_picker::{self, Subject},
     palette::Palette,
@@ -304,16 +304,13 @@ impl Shell {
             && matches!(row, Row::Tab(_))
             && !folder
             && self.page(self.selected).developer_mode;
-        // The open tab's line is its page's own colour, a shape of its own (own_shape.rs); the
-        // plain plate is for a page that has reported none.
-        let page = match row {
-            Row::Tab(tab) if selected => self.page_fill(tab),
-            _ => None,
-        };
+        // The open tab's line is a pane lifted out of the sidebar's glass (pane.rs); the plain
+        // plate is for a line that has none.
+        let open_pane = matches!(row, Row::Tab(_)) && selected && !developer && self.pane_shows();
         let plate = content
             .relative()
             .children(ring)
-            .when(selected && page.is_none(), |plate| {
+            .when(selected && !open_pane, |plate| {
                 selected_plate(&self.palette, plate, plate_in, hover.unwrap_or(0.))
             })
             .when(developer && !ghost, |plate| {
@@ -344,13 +341,11 @@ impl Shell {
                     .on_mouse_down(MouseButton::Left, |_, _, _| {})
                     .group_active("row", |style| style.bg(self.palette.shown(0.)))
             })
-            // A ghost covers the rows it passes, in the colours its row has in place: the open
-            // tab's in its page's colour.
+            // A ghost covers the rows it passes, in the colours its row has in place.
             .when(ghost, |plate| {
-                let fill = match (page, selected) {
-                    (Some(page), _) => return plate.bg(page),
-                    (None, true) => self.palette.shown(0.),
-                    (None, false) => self.palette.hovered_row(),
+                let fill = match selected {
+                    true => self.palette.shown(0.),
+                    false => self.palette.hovered_row(),
                 };
                 plate.bg(self.window_fill().blend(fill))
             });
@@ -381,10 +376,11 @@ impl Shell {
                 self.row_access(element, row, selected)
             })
             // Under the plate, in its place and pressed smaller with it, as its plain fill is.
-            .children(
-                page.filter(|_| !ghost)
-                    .map(|page| scaled_from_middle(self.own_line(page, depth, plate_in), scale)),
-            )
+            .children((open_pane && !ghost).then(|| {
+                let Row::Tab(tab) = row else { unreachable!() };
+                let pane = self.open_pane(tab, depth, plate_in, hover.unwrap_or(0.));
+                scaled_from_middle(pane, scale)
+            }))
             .child(scaled_from_middle(plate, scale))
     }
 
@@ -432,52 +428,34 @@ impl Shell {
         }
     }
 
-    /// The page's own colour for the line or the tile of `tab`, once its page has reported one:
-    /// the tab shown, alone in the page area beside the docked sidebar. A split view's line is no
-    /// one page's and keeps the plain plate whatever its panes' colours, and Developer Mode's
-    /// line keeps its own look.
-    pub(super) fn page_fill(&self, tab: u64) -> Option<Rgba> {
-        let shown = tab == self.selected && self.shown_has_plate();
-        let color = self.tab_background(tab).filter(|_| shown)?;
-        let own = self.panes(tab).len() == 1 && !self.page(tab).developer_mode;
-        (self.beside_page_area() && own).then(|| gpui::rgb(color))
+    /// Whether the open tab's line, or its split view's, is the pane: beside the docked sidebar,
+    /// with the page area beside it. Developer Mode's line keeps its own look, and a hidden
+    /// sidebar's line, brought out over the page, the plain plate.
+    pub(super) fn pane_shows(&self) -> bool {
+        self.shown_has_plate()
+            && self.beside_page_area()
+            && !self.page(self.selected).developer_mode
     }
 
-    /// The inks of `tab`'s line or tile: the window's, or on its page's own colour the ink that
-    /// reads there, so no page makes its own tab unreadable.
-    pub(super) fn line_palette(&self, tab: u64) -> Palette {
-        match self.page_fill(tab) {
-            Some(fill) => self.palette.on_fill(fill),
-            None => self.palette,
-        }
-    }
-
-    /// The open tab's line in `page`, its page's own colour, at `opacity`: a shape of its own in
-    /// its plate's place, `depth` folders in, on whichever side the sidebar is.
-    fn own_line(&self, page: Rgba, depth: usize, opacity: f32) -> Div {
+    /// The open tab's pane at `opacity`, `hover` of the way to its pointer's step, in its plate's
+    /// place, `depth` folders in, with the light of its favicon's main colour behind the icon. A
+    /// split view's has no one icon, and no light.
+    fn open_pane(&self, tab: u64, depth: usize, opacity: f32, hover: f32) -> Div {
         let inset = (ROW_HEIGHT - PLATE_HEIGHT) / 2.;
+        let glow = (self.icon_colour(tab))
+            .map(|colour| (colour, FAVICON_X - PLATE_INSET + FAVICON_SIZE / 2.));
+        let look = super::pane::Pane {
+            tone: self.palette.tone,
+            glow,
+            hovered: hover,
+        };
         div()
             .absolute()
             .top(px(inset))
             .bottom(px(inset))
             .left(px(PLATE_INSET + depth as f32 * FOLDER_INDENT))
             .right(px(PLATE_INSET))
-            .child(self.in_own_colour(page, opacity, PLATE_RADIUS))
-    }
-
-    /// A line of the sidebar in `fill`, the colour of what it opens in the page area, at
-    /// `opacity`, as a shape of its own with corners of `corner` (own_shape.rs): the open tab's
-    /// line in its page's colour, and the shown thread's card in its stage's.
-    pub(super) fn in_own_colour(
-        &self,
-        fill: Rgba,
-        opacity: f32,
-        corner: f32,
-    ) -> impl IntoElement + use<> {
-        let on = self.palette.on_fill(fill);
-        // A dark shape is told from a dark window by a line of light round it.
-        let outline = (on.tone == Tone::Dark).then(|| on.faint(DIVIDER).opacity(opacity));
-        own_shape(Hsla::from(fill).opacity(opacity), outline, corner)
+            .child(super::pane::pane(look, PLATE_RADIUS, opacity))
     }
 
     /// Whether the page area starts at the sidebar's edge, where a line of the sidebar wears the
@@ -693,7 +671,7 @@ impl Shell {
             true => SEPARATE.into(),
             false => super::assets::bars_path(angle),
         };
-        let palette = self.line_palette(row);
+        let palette = self.palette;
         let name = match (separate, unload) {
             (true, _) => "Separate All Tabs",
             (false, true) => "Unload Tab",
@@ -773,7 +751,7 @@ impl Shell {
     /// (owner, 2026-11-02, #1349). It names itself after a moment, as a header button does.
     fn remove_button(&self, tabs: Vec<u64>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let row = tabs[0];
-        let palette = self.line_palette(row);
+        let palette = self.palette;
         div()
             .id(("remove", row))
             .when(self.a11y, |button| button.button_named(REMOVE_TIP))
@@ -850,7 +828,7 @@ impl Shell {
     fn speaker(&self, tab: u64, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         let page = self.page(tab);
         let icon = speaker_glyph(page.muted);
-        let palette = self.line_palette(tab);
+        let palette = self.palette;
         (page.audible || page.muted).then(|| {
             div()
                 .id(("speaker", tab))
@@ -905,7 +883,7 @@ impl Shell {
                     svg()
                         .path(glyph)
                         .size(px(SPEAKER_DRAWN))
-                        .text_color(self.line_palette(tab).text(SECONDARY)),
+                        .text_color(self.palette.text(SECONDARY)),
                 ),
         )
     }
@@ -1545,14 +1523,15 @@ impl Shell {
         };
         let open = Some(Row::Tab(tab)) == self.selected_row();
         let bright = open || page.developer_mode;
-        let palette = self.line_palette(tab);
+        let palette = self.palette;
         // A tab opened from a Live Folder is its item's row: its title and place, and its state's
         // glyph, merged or closed too, while the tab stays.
         let item = self.live_item_of(tab).filter(|_| !back).cloned();
         let label = item.as_ref().map_or(label, |item| item.title.clone());
         // The open tab's title is a step heavier, as text on a plate is.
         let title = title(&palette, label, bright)
-            .when(open, |title| title.font_weight(FontWeight::MEDIUM));
+            .when(open, |title| title.font_weight(FontWeight::MEDIUM))
+            .children(noted(move || format!("title {tab}")));
         let host = item
             .as_ref()
             .map(|item| item.place())
@@ -1621,6 +1600,7 @@ impl Shell {
         };
         let icon = div()
             .id(("favicon", tab))
+            .children(noted(move || format!("favicon {tab}")))
             .size_full()
             .flex()
             .items_center()
@@ -2233,7 +2213,7 @@ impl Breath {
 
 /// A dot's strength `phase` of the way through its breath: from BREATH_LOW up to full half way
 /// and back, eased in and out.
-fn breath_strength(phase: f32) -> f32 {
+pub(super) fn breath_strength(phase: f32) -> f32 {
     BREATH_LOW + (1. - BREATH_LOW) * (1. - (std::f32::consts::TAU * phase).cos()) / 2.
 }
 
@@ -2247,7 +2227,7 @@ impl Shell {
         let dot = div()
             .size(px(STATUS_DOT))
             .rounded_full()
-            .bg(self.line_palette(tab).text(STATUS_LOADING));
+            .bg(self.palette.text(STATUS_LOADING));
         let strength = self.breath.strength(self.clock.now());
         Some(
             div()

@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
 use super::Item;
 use crate::agent_history::{Past, Step, read, write};
@@ -39,14 +39,22 @@ fn past(id: &str, ended: u64) -> Past {
 /// A window on Space 1 of profile 0, whose file keeps task 2, a minute old, task 1, a day old,
 /// and task 0, 30 days old, with the Library open on Agents.
 fn agents(cx: &mut TestAppContext) -> (Entity<Shell>, Rc<Recorder>, &mut VisualTestContext) {
-    let host = Rc::new(Recorder::default());
     let now = crate::usage::now();
     let kept = [
         past("2", now - 60),
         past("1", now - DAY),
         past("0", now - 30 * DAY),
     ];
-    host.agent_history.borrow_mut().insert(0, write(&kept));
+    keeping(&kept, cx)
+}
+
+/// A window on Space 1 of profile 0, whose file keeps `kept`, with the Library open on Agents.
+fn keeping<'a>(
+    kept: &[Past],
+    cx: &'a mut TestAppContext,
+) -> (Entity<Shell>, Rc<Recorder>, &'a mut VisualTestContext) {
+    let host = Rc::new(Recorder::default());
+    host.agent_history.borrow_mut().insert(0, write(kept));
     let browser = host.clone();
     let (shell, cx) = cx.add_window_view(|_, cx| Shell::new(browser, cx));
     shell.update(cx, |shell, cx| {
@@ -108,6 +116,41 @@ fn agents_lists_the_profiles_past_tasks_for_30_days(cx: &mut TestAppContext) {
     );
 }
 
+/// A thread of the user's own has the knot where the list's marks stand, in a favicon's place,
+/// still, as it's over, and its title where a session's is; a session keeps its mark.
+#[gpui::test]
+fn a_past_thread_has_the_knot_where_a_past_session_has_its_mark(cx: &mut TestAppContext) {
+    use crate::tokens::shell::FAVICON_DRAWN;
+    let now = crate::usage::now();
+    let kept = [
+        past("task-3-100", now - 60),
+        past("session-1-100", now - 120),
+    ];
+    let (_, _, _) = keeping(&kept, cx);
+    let drawn = |name: &str| crate::shell::noted::drawn(name);
+    let knot = drawn("knot past task-3-100").expect("a past thread has no knot");
+    let mark = drawn("mark past session-1-100").expect("a past session has no mark");
+    assert!(
+        drawn("knot past session-1-100").is_none(),
+        "a session has the knot"
+    );
+    assert!(
+        drawn("mark past task-3-100").is_none(),
+        "a thread kept the session's mark"
+    );
+    assert_eq!(knot.size.width, px(FAVICON_DRAWN));
+    assert_eq!(knot.size.height, px(FAVICON_DRAWN));
+    assert_eq!(knot.center().x, mark.center().x, "off the marks' column");
+    let title = drawn("title past task-3-100").expect("no thread title");
+    let other = drawn("title past session-1-100").expect("no session title");
+    assert_eq!(title.left(), other.left(), "the titles don't line up");
+    assert_eq!(
+        knot.center().y,
+        (title.top() + drawn("about past task-3-100").unwrap().bottom()) / 2.,
+        "off its row's middle"
+    );
+}
+
 /// A row's ✕ deletes it alone at once, which ⌘Z brings back, and Clear the rest, which can't come
 /// back, so it asks first (#4409).
 #[gpui::test]
@@ -133,6 +176,72 @@ fn one_deletes_alone_and_clear_takes_them_all(cx: &mut TestAppContext) {
     cx.update(|_, cx| confirmed(cx));
     assert!(listed(&shell, cx).is_empty());
     assert!(file(&host).is_empty());
+}
+
+/// Clear's count is the threads the list shows: a sort's entry, which draws nowhere, is no thread
+/// of it, and stays. Confirmed, Clear has the profile's kept conversations removed, as its words
+/// say (#4537).
+#[gpui::test]
+fn clear_counts_what_it_shows_and_removes_their_conversations(cx: &mut TestAppContext) {
+    let (shell, host, cx) = agents(cx);
+    let now = crate::usage::now();
+    let sorted = crate::agent_history::Sorted {
+        handed: 3,
+        moved: 3,
+        folders: 1,
+    };
+    let sort = Past::sort("claude", now - 120, now - 100, sorted);
+    let text = host.agent_history.borrow().get(&0).cloned().unwrap();
+    let with_sort = write(&[sort.clone()]) + &text;
+    host.agent_history.borrow_mut().insert(0, with_sort);
+    shell.update(cx, |shell, cx| shell.clear_agent_history(cx));
+    let (message, detail, confirmed) = host.confirming.take().expect("Clear didn't ask");
+    assert_eq!(
+        message, "Remove 2 threads?",
+        "it counted what it doesn't show"
+    );
+    assert_eq!(
+        detail,
+        "Their conversations are removed from this computer."
+    );
+    assert!(
+        host.kept_removed.borrow().is_empty(),
+        "it went before it asked"
+    );
+    cx.update(|_, cx| confirmed(cx));
+    assert_eq!(
+        file(&host),
+        [sort.id],
+        "the sort's entry went with the threads"
+    );
+    assert_eq!(
+        host.kept_removed.borrow().as_slice(),
+        [0],
+        "the conversations stayed"
+    );
+}
+
+/// ⌘Z after a thread's ✕ brings back that thread alone: a thread kept since stays, and those
+/// Clear removed since stay gone (#4537).
+#[gpui::test]
+fn undoing_a_threads_delete_puts_back_it_alone(cx: &mut TestAppContext) {
+    let (shell, host, cx) = agents(cx);
+    shell.update(cx, |shell, cx| shell.delete_past_task("2", cx));
+    let now = crate::usage::now();
+    let text = host.agent_history.borrow().get(&0).cloned().unwrap();
+    let newer = write(&[past("3", now - 5)]) + &text;
+    host.agent_history.borrow_mut().insert(0, newer);
+    shell.update(cx, |shell, cx| shell.undo(cx));
+    assert_eq!(file(&host), ["3", "2", "1"], "⌘Z wrote over a newer thread");
+    shell.update(cx, |shell, cx| shell.redo(cx));
+    assert_eq!(file(&host), ["3", "1"]);
+
+    shell.update(cx, |shell, cx| shell.clear_agent_history(cx));
+    let (_, _, confirmed) = host.confirming.take().expect("Clear didn't ask");
+    cx.update(|_, cx| confirmed(cx));
+    assert!(file(&host).is_empty());
+    shell.update(cx, |shell, cx| shell.undo(cx));
+    assert_eq!(file(&host), ["2"], "⌘Z brought back what Clear removed");
 }
 
 /// Deleting the profile's history takes the past tasks that ran in the time it deleted, and all

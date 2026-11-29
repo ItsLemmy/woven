@@ -573,6 +573,38 @@ fn down_moves_into_the_recents_and_return_opens_the_row(cx: &mut TestAppContext)
     assert!(field_focused(&shell, cx), "Esc didn't go back to the field");
 }
 
+/// The bar's recents list a thread with the knot, at rest, where a closed tab's row has its
+/// favicon, its title where the tab's is.
+#[gpui::test]
+fn a_recent_thread_has_the_knot_where_a_recent_tab_has_its_favicon(cx: &mut TestAppContext) {
+    use crate::tokens::shell::FAVICON_DRAWN;
+    let (shell, cx, _) = resting_with_recents(true, cx);
+    assert_eq!(listed(&shell, cx), ["tab 5", "task-1", "tab 6"]);
+    let knot = crate::shell::noted::drawn("knot recent-1").expect("a recent thread has no knot");
+    assert_eq!(
+        crate::shell::noted::drawn("knot recent-0"),
+        None,
+        "a recent tab has the knot"
+    );
+    let (thread, tab) = (
+        crate::shell::noted::drawn("recent-icon 1"),
+        crate::shell::noted::drawn("recent-icon 0"),
+    );
+    let (thread, tab) = (thread.expect("no thread icon"), tab.expect("no tab icon"));
+    assert_eq!(knot, thread, "the knot isn't in the favicon's place");
+    assert_eq!(f32::from(knot.size.width), FAVICON_DRAWN);
+    assert_eq!(thread.left(), tab.left(), "off the favicons' column");
+    let (thread, tab) = (
+        crate::shell::noted::drawn("recent-title 1"),
+        crate::shell::noted::drawn("recent-title 0"),
+    );
+    assert_eq!(
+        thread.expect("no thread title").left(),
+        tab.expect("no tab title").left(),
+        "the titles don't line up"
+    );
+}
+
 /// With threads off the recents are the closed tabs alone.
 #[gpui::test]
 fn with_agents_off_the_recents_are_closed_tabs_alone(cx: &mut TestAppContext) {

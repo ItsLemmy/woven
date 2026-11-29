@@ -93,9 +93,9 @@ const READING: [(&str, &str); 4] = [
     ("Wikipedia", "https://www.wikipedia.org/"),
 ];
 
-// The favorites, which every Space shows above its tabs, with made-up icons that theme a selected
-// tile each way (docs/ux-spec.md › Favorites): colourful twice, one colour, white, and none.
-// PREVIEW_FAVORITE=<index> shows one selected.
+// The favorites, which every Space shows above its tabs, with made-up icons whose main colour
+// tints a selected tile, or doesn't (docs/ux-spec.md › Favorites): red twice, four colours, a dark
+// disc and a white one with no colour, and no icon. PREVIEW_FAVORITE=<index> shows one selected.
 const FAVORITES: [(&str, &str, Icon); 6] = [
     ("Gmail", "https://mail.google.com/", Icon::Envelope),
     ("Calendar", "https://calendar.google.com/", Icon::Blocks),
@@ -2944,7 +2944,8 @@ fn main() {
                         spaces: RefCell::new(spaces.clone()),
                         archive: RefCell::new(archive),
                         downloads: RefCell::new(downloads),
-                        opt_ins: Cell::new((false, false)),
+                        // PREVIEW_KNOT turns threads on, so the recents list one.
+                        opt_ins: Cell::new((false, preview_knot())),
                         daily_count: Cell::new(false),
                         settings: RefCell::default(),
                         archive_after: Cell::new(12. * 3600.),
@@ -2985,6 +2986,21 @@ fn main() {
                     shell.set_profiles(preview_profiles(), cx);
                     shell.set_spaces(spaces, cx);
                     shell.set_space(first_space, cx);
+                    // PREVIEW_KNOT's thread ended an hour ago, so the Library and the resting
+                    // bar's recents list it beside the archived tabs.
+                    if preview_knot() {
+                        let hey = browser::agents::task::ArchivedTask {
+                            agent: "task-hey".into(),
+                            home: first_space,
+                            title: "Hey".into(),
+                            asked: "Hey".into(),
+                            dot: Dot::Done,
+                            about: "Claude".into(),
+                            ended: now() - 3600. * 1000.,
+                            pages: SharedString::default(),
+                        };
+                        shell.set_archived_tasks(vec![hey], cx);
+                    }
                     // The shell forgets what it knows of a tab in no list, so the lists come first.
                     shell.set_favorites(favorites.iter().map(|&tab| (tab, 0)).collect(), cx);
                     for (&tab, (title, url, icon)) in favorites.iter().zip(FAVORITES) {
@@ -3009,6 +3025,12 @@ fn main() {
                             true => (&"Pull requests", &"https://github.com/pulls"),
                             false => (title, url),
                         };
+                        // PREVIEW_KNOT's tab is on Google, with a favicon, settled and silent.
+                        let google = index == 2 && preview_knot();
+                        let (title, url) = match google {
+                            true => (&"Google", &"https://www.google.com/"),
+                            false => (title, url),
+                        };
                         shell.set_title(tab, (*title).into(), cx);
                         let page = Page {
                             url: (*url).into(),
@@ -3018,11 +3040,33 @@ fn main() {
                             can_go_back: index == 0,
                             away_from_pinned_url: index == 0,
                             unloaded: index == 1,
-                            loading: index == 2,
-                            audible: index == 2,
+                            loading: index == 2 && !google,
+                            audible: index == 2 && !google,
                             ..Default::default()
                         };
                         shell.set_page(tab, page, cx);
+                        if google {
+                            let png = Icon::Disc([0.26, 0.52, 0.96]).png();
+                            let favicon = png.map(|png| {
+                                Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
+                            });
+                            shell.set_favicon(tab, favicon, cx);
+                        }
+                    }
+                    // PREVIEW_ICONS=<rrggbb>,… gives today's tabs, in turn, favicons of a disc in
+                    // those colours, for the open tab's light (#4398).
+                    if let Ok(icons) = states::var("PREVIEW_ICONS") {
+                        for (index, hex) in icons.split(',').enumerate() {
+                            let Ok(rgb) = u32::from_str_radix(hex, 16) else {
+                                continue;
+                            };
+                            let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.;
+                            let icon = Icon::Disc([channel(16), channel(8), channel(0)]);
+                            let favicon = icon.png().map(|png| {
+                                Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
+                            });
+                            shell.set_favicon(index as u64 + 1, favicon, cx);
+                        }
                     }
                     // PREVIEW_DRM=1 has the first tab's page ask for video ilo can't play, so its
                     // note shows, offering what this system's does (#2468). =moved,

@@ -261,6 +261,8 @@ pub(crate) struct Recorder {
     pub(super) profile_folders: RefCell<HashMap<u64, std::path::PathBuf>>,
     /// Each profile's Library › Agents past tasks, as the file keeps them.
     pub(super) agent_history: RefCell<HashMap<u64, String>>,
+    /// The profiles whose kept threads' conversations were asked removed, in order.
+    pub(super) kept_removed: RefCell<Vec<u64>>,
     /// The answers for good, by the key they're kept under, each its site and whether it may.
     pub(super) agent_answers: RefCell<HashMap<String, Vec<(String, bool)>>>,
     /// The pages `open_page` opened, in order.
@@ -1401,6 +1403,10 @@ impl Browser for Recorder {
         self.agent_history
             .borrow_mut()
             .insert(profile, text.to_string());
+    }
+
+    fn remove_kept_threads(&self, profile: u64, _: &mut App) {
+        self.kept_removed.borrow_mut().push(profile);
     }
 
     fn agent_answers(&self, key: &str, _: &App) -> Vec<(String, bool)> {

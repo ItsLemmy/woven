@@ -210,16 +210,10 @@ fn private_folder(folder: &Path) -> Option<()> {
     (real.is_dir() && !real.is_symlink()).then_some(())
 }
 
-/// Writes `bytes` as a new file only its owner can read, in place of what was there: a link
-/// there is taken out, never followed.
+/// Writes `bytes` as a new file only its owner can read, in place of what was there, which stays
+/// whole until the new one is (#4537): a link there is replaced, never followed.
 fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    _ = std::fs::remove_file(path);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(bytes)
+    crate::agents::clients::write_private(path, bytes)
 }
 
 /// `pixels` as a PNG.
