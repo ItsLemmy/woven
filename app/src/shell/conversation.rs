@@ -24,6 +24,7 @@ use gpui::{Role, accesskit::Live as Telling};
 use self::markdown::{Block, Inline};
 use self::motion::{Answered, Follow, Key, Landing, Motion, Run, eased, linear};
 use super::knot::{self, Knot};
+use super::noted::noted;
 use super::{
     NAV_RADIUS, SECONDARY, Shell, TITLE,
     agent_bar::stop_keys,
@@ -62,9 +63,6 @@ use crate::tokens::shell::conversation::ilo::{
 };
 use crate::tokens::shell::conversation::motion::{CHEVRON, LAND, PICK_FADE, RISE, STEPS_FADE};
 use crate::tokens::shell::conversation::panel;
-use crate::tokens::shell::conversation::sign::{
-    ABOVE as SIGN_ABOVE, RIGHT as SIGN_RIGHT, SIZE as SIGN_SIZE,
-};
 use crate::tokens::shell::conversation::{
     ANSWER_FOOT, ANSWER_FOOT_GAP, ANSWER_FOOT_TOP, ANSWER_TIME, ANSWER_TIME_LINE, BLOCK_GAP,
     BUBBLE_BOTTOM, BUBBLE_SHARE, BUBBLE_TOP, BUBBLE_X, CHIP_KEY, CHIPS_BELOW, CHIPS_TOP, CODE_FILL,
@@ -90,7 +88,7 @@ use crate::tokens::shell::task::{
     RAIL_WORD, RAIL_WORD_LINE, RING_TRACK, STATUS, TILE_FILL, TILE_LINE, TILE_LINE_ON,
     TILE_PICTURE, TILE_RADIUS, TILE_RING, TILE_RING_STROKE,
 };
-use crate::tokens::shell::task_card::FROM_LINE;
+use crate::tokens::shell::task_card::{FROM_LINE, GLYPH_GAP};
 use crate::tokens::shell::{HAIRLINE, ICON_INK};
 use crate::tokens::text;
 use crate::tokens::toast::{CHIP_FILL, CHIP_GAP, CHIP_HEIGHT, CHIP_RADIUS, CHIP_X, KEY_GAP};
@@ -1451,7 +1449,7 @@ impl TalkView {
 
     /// The task's title and, under it, what it runs on and where it is, or how many pages it
     /// works on. An outside agent's session has Stop ⌘. at its right.
-    fn header(&self, look: &Look, cx: &mut Context<Self>) -> gpui::Div {
+    fn header(&self, look: &Look, gap: Option<(f32, f32)>, cx: &mut Context<Self>) -> gpui::Div {
         let shown = self.shown.as_ref();
         let palette = look.palette;
         let title = shown.map(|shown| shown.title.clone()).unwrap_or_default();
@@ -1478,6 +1476,7 @@ impl TalkView {
                     .line_height(px(TITLE_LINE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.text(TITLE))
+                    .children(noted(|| "title header".into()))
                     .child(title),
             )
             .child(
@@ -1490,6 +1489,15 @@ impl TalkView {
                     .text_color(palette.gray(TRACE_INK))
                     .child(about),
             );
+        // The knot on the title's line, the lines under it on the title's inset.
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_start()
+            .gap(px(GLYPH_GAP))
+            .children(self.title_knot(look, TITLE_LINE, gap))
+            .child(words);
         div()
             .flex_none()
             .mb(px(HEADER_BOTTOM))
@@ -1503,7 +1511,12 @@ impl TalkView {
     /// The head of the panel beside a page, in the stage's header's place: the thread's title, then
     /// its pages as buttons, the one shown on a plate and those the user hasn't stood on quiet. A
     /// click stands on that page.
-    fn panel_head(&self, look: &Look, cx: &mut Context<Self>) -> gpui::Div {
+    fn panel_head(
+        &self,
+        look: &Look,
+        gap: Option<(f32, f32)>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let palette = look.palette;
         let shown = self.shown.as_ref();
         let title = shown.map(|shown| shown.title.clone()).unwrap_or_default();
@@ -1589,18 +1602,32 @@ impl TalkView {
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .flex_col()
+                    .items_start()
+                    .gap(px(GLYPH_GAP))
+                    .children(
+                        (self.replies)
+                            .then(|| self.title_knot(look, panel::TITLE_LINE, gap))
+                            .flatten(),
+                    )
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(text::BODY))
-                            .line_height(px(panel::TITLE_LINE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.text(TITLE))
-                            .child(title),
-                    )
-                    .children(from),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(text::BODY))
+                                    .line_height(px(panel::TITLE_LINE))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(palette.text(TITLE))
+                                    .children(noted(|| "title header".into()))
+                                    .child(title),
+                            )
+                            .children(from),
+                    ),
             )
             .children(speaker)
             .child(
@@ -3203,18 +3230,9 @@ impl TalkView {
         )
     }
 
-    /// What stands in the reply field's place, with the sign over its right corner while the
-    /// thread works or waits on the user. The sign takes no press: it is drawn over the lines'
-    /// foot, which keep theirs.
-    fn composer(
-        &self,
-        look: &Look,
-        gap: Option<(f32, f32)>,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let sign = (self.shown.as_ref()).and_then(|shown| Knot::of(shown.stoppable, &shown.live));
-        let mark = knot::knot(SIGN_SIZE, &look.palette, sign, gap);
-        let (drawn, composer) = (self.sign_drawn.clone(), self.composer_drawn.clone());
+    /// What stands in the reply field's place.
+    fn composer(&self, look: &Look, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let composer = self.composer_drawn.clone();
         div()
             .relative()
             .child(self.reply(look, cx))
@@ -3228,24 +3246,46 @@ impl TalkView {
                 .left_0()
                 .size_full(),
             )
-            .children(sign.map(|sign| {
-                div()
-                    .absolute()
-                    .right(px(SIGN_RIGHT))
-                    .top(px(-(SIGN_SIZE + SIGN_ABOVE)))
-                    .child(mark)
-                    .child(
-                        canvas(
-                            move |bounds, _, _| drawn.set(Some((sign, gap, bounds))),
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    )
-            }))
             .into_any_element()
+    }
+
+    /// The thread's mark in front of its title, on the title's `line`, where a tab's favicon is
+    /// in front of its title: the knot, with `gap` out of its cord while it moves. An outside
+    /// app's session has it only while it works or waits on the user, as its mark is its own.
+    fn title_knot(
+        &self,
+        look: &Look,
+        line: f32,
+        gap: Option<(f32, f32)>,
+    ) -> Option<gpui::AnyElement> {
+        let sign = (self.shown.as_ref()).and_then(|shown| Knot::of(shown.stoppable, &shown.live));
+        (sign.is_some() || self.replies).then_some(())?;
+        let drawn = self.sign_drawn.clone();
+        let ink = look.palette.text(TITLE);
+        Some(
+            div()
+                .flex_none()
+                .h(px(line))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .relative()
+                        .children(noted(|| "knot header".into()))
+                        .child(knot::listed(&look.palette, ink, gap))
+                        .child(
+                            canvas(
+                                move |bounds, _, _| drawn.set(sign.map(|sign| (sign, gap, bounds))),
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The reply field, the TextInput, so IME and the field's keys are a text field's. A session's
@@ -5142,8 +5182,9 @@ impl Render for TalkView {
         // the system shows and motion isn't reduced, on the shimmer's clock: no frame is asked for
         // it otherwise.
         let sign = (self.shown.as_ref()).and_then(|shown| Knot::of(shown.stoppable, &shown.live));
-        let composed = self.replies || !look.standing;
-        let gap = (self.sign).gap(sign, now, composed && knot::moves(window, cx));
+        // The knot is in the head wherever the head draws it (`title_knot`).
+        let headed = self.replies || !look.standing;
+        let gap = (self.sign).gap(sign, now, headed && knot::moves(window, cx));
         if !self.folding.is_empty() || busy {
             window.request_animation_frame();
         } else if (shimmers || gap.is_some())
@@ -5227,8 +5268,8 @@ impl Render for TalkView {
         // Beside a page, the reply field and its row are in from the panel's sides.
         let foot = |part: gpui::Div| part.when(standing, |part| part.px(px(panel::FOOT)));
         let head = match standing {
-            true => self.panel_head(&look, cx),
-            false => on_column(self.header(&look, cx).into_any_element()),
+            true => self.panel_head(&look, gap, cx),
+            false => on_column(self.header(&look, gap, cx).into_any_element()),
         };
         let column = div()
             .flex_1()
@@ -5261,7 +5302,7 @@ impl Render for TalkView {
             // beside its page: its user talks to it in its own app.
             .children(
                 (self.replies || !standing)
-                    .then(|| shut(foot(on_column(self.composer(&look, gap, cx))))),
+                    .then(|| shut(foot(on_column(self.composer(&look, cx))))),
             );
         // The rail's slot, as open as it is: the column keeps its width in the room left of it,
         // so it slides to that room's middle as the slot grows, and the rail, held at the slot's

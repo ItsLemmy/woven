@@ -14,7 +14,8 @@ use crate::tokens::shell::composer::*;
 use crate::tokens::shell::{FAVICON_DRAWN, HAIRLINE};
 use crate::tokens::text;
 
-use super::super::{Shell, favicon, knot::knot, library::Archived, library::history_when};
+use super::super::noted::noted;
+use super::super::{Shell, favicon, knot, library::Archived, library::history_when};
 
 /// The recents' key context while they have the keyboard, under the Browser one, so their keys win
 /// over the shortcuts on the same keys.
@@ -193,9 +194,12 @@ impl Shell {
                     let icon = favicon(&palette, self.page_favicons.get(url).cloned().flatten());
                     (icon, title.clone(), crate::agents::site(url))
                 }
-                // The knot at rest: a thread in the Archive isn't at work.
+                // The knot at rest, in its title's ink: a thread in the Archive isn't at work.
                 Recent::Thread { title, .. } => (
-                    knot(FAVICON_DRAWN, &palette, None, None).into_any_element(),
+                    div()
+                        .child(knot::listed(&palette, palette.text(TITLE), None))
+                        .children(noted(move || format!("knot recent-{index}")))
+                        .into_any_element(),
                     title.clone(),
                     String::new(),
                 ),
@@ -221,7 +225,13 @@ impl Shell {
                     false => row.hover(|style| style.bg(palette.plate(RECENT_HOVERED))),
                 })
                 .on_click(cx.listener(move |shell, _, _, cx| shell.open_recent_row(index, cx)))
-                .child(div().flex_none().size(px(FAVICON_DRAWN)).child(icon))
+                .child(
+                    div()
+                        .children(noted(move || format!("recent-icon {index}")))
+                        .flex_none()
+                        .size(px(FAVICON_DRAWN))
+                        .child(icon),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -235,6 +245,7 @@ impl Shell {
                                 .whitespace_nowrap()
                                 .truncate()
                                 .text_color(palette.text(TITLE))
+                                .children(noted(move || format!("recent-title {index}")))
                                 .child(title),
                         )
                         .when(!site.is_empty(), |line| {

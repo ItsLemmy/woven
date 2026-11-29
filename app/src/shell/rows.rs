@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::Space;
+use super::noted::noted;
 use super::own_shape::own_shape;
 use super::{
     BREATH, BREATH_LOW, CHOSEN, CLEAR_HOVERED, CLOSE_GLYPH, CLOSE_HOVERED, CLOSE_RIGHT, CLOSE_SIZE,
@@ -1552,7 +1553,8 @@ impl Shell {
         let label = item.as_ref().map_or(label, |item| item.title.clone());
         // The open tab's title is a step heavier, as text on a plate is.
         let title = title(&palette, label, bright)
-            .when(open, |title| title.font_weight(FontWeight::MEDIUM));
+            .when(open, |title| title.font_weight(FontWeight::MEDIUM))
+            .children(noted(move || format!("title {tab}")));
         let host = item
             .as_ref()
             .map(|item| item.place())
@@ -1621,6 +1623,7 @@ impl Shell {
         };
         let icon = div()
             .id(("favicon", tab))
+            .children(noted(move || format!("favicon {tab}")))
             .size_full()
             .flex()
             .items_center()

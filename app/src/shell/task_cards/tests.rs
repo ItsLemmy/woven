@@ -1244,13 +1244,21 @@ fn the_chip_is_the_conversations_never_the_lines(cx: &mut TestAppContext) {
 /// work draws, on the loading dots' clock, which holds still with motion reduced.
 #[gpui::test]
 fn an_idle_list_draws_nothing(cx: &mut TestAppContext) {
-    let (shell, _, cx) = shell_with(cx, cards(&[(1, Dot::Done), (2, Dot::Ended)]));
+    let waiting_session = Card {
+        replies: false,
+        ..card(4, Dot::Waiting)
+    };
+    let mut idle = cards(&[(1, Dot::Done), (2, Dot::Ended)]);
+    idle.insert(0, waiting_session);
+    let (shell, _, cx) = shell_with(cx, idle);
     draw(&shell, cx);
     shell.read_with(cx, |shell, _| {
         assert!(!shell.cards_moving(later()), "the list moves at rest");
         assert!(!shell.cards_live());
         assert!(!shell.breath.pending(), "a timer is out");
     });
+    let knots = super::KNOTS.take();
+    assert!(!knots.is_empty() && knots.iter().all(|(_, gap)| gap.is_none()));
     shell.update(cx, |shell, cx| {
         shell.set_task_cards(
             cards(&[(1, Dot::Done), (2, Dot::Ended), (3, Dot::Working)]),
@@ -1263,12 +1271,136 @@ fn an_idle_list_draws_nothing(cx: &mut TestAppContext) {
         assert!(shell.breath.pending());
         assert!(!shell.cards_moving(later()));
     });
+    // A thread waiting on the user moves its knot on the same clock.
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(cards(&[(1, Dot::Done), (5, Dot::Waiting)]), cx)
+    });
+    draw(&shell, cx);
+    assert!(
+        shell.read_with(cx, |shell, _| shell.cards_live()),
+        "the knot doesn't move"
+    );
     still(cx);
     draw(&shell, cx);
     assert!(
         !shell.read_with(cx, |shell, _| shell.cards_live()),
-        "the ring turns with motion reduced"
+        "the knot moves with motion reduced"
     );
+}
+
+/// A thread's line has the knot where a tab's row has its favicon, its title where the tab's title
+/// is: the knot at the favicon's drawn size, centred on the favicon's column and on its own
+/// title's line. An outside app's session keeps its own mark.
+#[gpui::test]
+fn a_threads_knot_and_title_stand_where_a_tabs_favicon_and_title_do(cx: &mut TestAppContext) {
+    use crate::tokens::shell::FAVICON_DRAWN;
+    let hey = Card {
+        title: "Hey".into(),
+        ..card(1, Dot::Working)
+    };
+    let session = Card {
+        replies: false,
+        ..card(2, Dot::Working)
+    };
+    let (shell, _, cx) = shell_with(cx, vec![session, hey]);
+    for motion in [false, true] {
+        cx.update(|_, cx| cx.set_reduce_motion(motion));
+        draw(&shell, cx);
+        let knot = crate::shell::noted::drawn("knot task-1").expect("a thread's line has no knot");
+        let favicon = crate::shell::noted::drawn("favicon 10").expect("a tab's row has no favicon");
+        let title = crate::shell::noted::drawn("title task-1").expect("no thread title");
+        let tab_title = crate::shell::noted::drawn("title 10").expect("no tab title");
+        let middle = |bounds: gpui::Bounds<gpui::Pixels>| {
+            (
+                f32::from(bounds.left() + bounds.size.width / 2.),
+                f32::from(bounds.top() + bounds.size.height / 2.),
+            )
+        };
+        assert_eq!(f32::from(knot.size.width), FAVICON_DRAWN);
+        assert_eq!(f32::from(knot.size.height), FAVICON_DRAWN);
+        assert_eq!(
+            middle(knot).0,
+            middle(favicon).0,
+            "off the favicon's column"
+        );
+        assert_eq!(middle(knot).1, middle(title).1, "off its title's line");
+        assert_eq!(title.left(), tab_title.left(), "the titles don't line up");
+        assert_eq!(
+            crate::shell::noted::drawn("knot task-2"),
+            None,
+            "a session has the knot"
+        );
+    }
+}
+
+/// A thread's knot moves while it works, a gap travelling its cord, and while it waits on the
+/// user, a gap opening and closing at its crown, and stands whole and still once it's done or
+/// stopped, and under Reduce Motion, where the amber dot after the title alone says it needs
+/// the user.
+#[gpui::test]
+fn a_threads_knot_moves_only_while_it_works_or_waits(cx: &mut TestAppContext) {
+    use crate::tokens::shell::conversation::sign::{LAP, OPEN, WAITING_GAP};
+    let (shell, _, cx) = shell_with(cx, cards(&[(1, Dot::Working)]));
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let drawn = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        super::KNOTS.take();
+        draw(shell, cx);
+        let knots = super::KNOTS.take();
+        let (_, gap) = (knots.iter().rev())
+            .find(|(agent, _)| agent.as_ref() == "task-1")
+            .expect("no knot drawn");
+        *gap
+    };
+    let (at, _) = drawn(&shell, cx).expect("the knot stands still at work");
+    tick(LAP / 4.);
+    let (later, _) = drawn(&shell, cx).expect("the knot stands still at work");
+    assert!(
+        (later - at - 0.25).abs() < 1e-3,
+        "the gap doesn't travel: {at} to {later}"
+    );
+    assert_eq!(
+        crate::shell::noted::drawn("dot task-1"),
+        None,
+        "a dot at work"
+    );
+
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(cards(&[(1, Dot::Waiting)]), cx)
+    });
+    drawn(&shell, cx).expect("the knot stands still while it waits");
+    tick(OPEN);
+    let (_, length) = drawn(&shell, cx).expect("the knot stands still while it waits");
+    assert!(
+        (length - WAITING_GAP).abs() < 1e-3,
+        "the gap doesn't open: {length}"
+    );
+    assert!(
+        crate::shell::noted::drawn("dot task-1").is_some(),
+        "no amber dot"
+    );
+    assert!(shell.read_with(cx, |shell, _| shell.cards_live()));
+
+    still(cx);
+    assert_eq!(
+        drawn(&shell, cx),
+        None,
+        "the knot moves with motion reduced"
+    );
+    assert!(
+        crate::shell::noted::drawn("dot task-1").is_some(),
+        "no amber dot with motion reduced"
+    );
+    assert!(!shell.read_with(cx, |shell, _| shell.cards_live()));
+
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    for dot in [Dot::Done, Dot::Ended] {
+        shell.update(cx, |shell, cx| shell.set_task_cards(cards(&[(1, dot)]), cx));
+        assert_eq!(drawn(&shell, cx), None, "the knot moves at rest: {dot:?}");
+        assert!(
+            !shell.read_with(cx, |shell, _| shell.cards_live()),
+            "{dot:?}"
+        );
+    }
 }
 
 /// An outside agent's session is numbered with the tasks, so its card and its motion are its own,

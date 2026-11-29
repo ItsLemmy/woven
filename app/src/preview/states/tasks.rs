@@ -420,9 +420,19 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
         Some("two") => drop(cards.remove(1)),
         _ => {}
     }
+    // PREVIEW_KNOT=1 titles the first "Hey", to set its knot beside the Google tab's favicon.
+    if preview_knot() {
+        cards[0].title = "Hey".into();
+    }
     // Newest first, as the Agents send them.
     cards.reverse();
     cards
+}
+
+/// Whether PREVIEW_KNOT asks for a thread titled "Hey" beside a tab on Google, in the sidebar,
+/// the Library and the resting bar's recents.
+pub(crate) fn preview_knot() -> bool {
+    states::var_os("PREVIEW_KNOT").is_some()
 }
 
 /// The assistant of the task PREVIEW_TASK's bench shows as ended (#4105), if it's one of those

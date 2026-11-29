@@ -457,6 +457,39 @@ mod tests {
         );
     }
 
+    /// The small knot's ink is centred in its box, within a quarter point at a favicon's 16, so
+    /// a thread's knot centred where a tab's favicon is has its drawn mark there, not just its box.
+    #[test]
+    fn the_small_knots_ink_is_centred_in_its_box() {
+        let svg = super::small().expect("no small drawing");
+        let number = |key: &str| -> Vec<f32> {
+            let from = svg.find(key).expect(key) + key.len();
+            let to = from + svg[from..].find('"').expect("unclosed");
+            (svg[from..to].split_whitespace())
+                .map(|n| n.parse().expect("a number"))
+                .collect()
+        };
+        let view = number("viewBox=\"");
+        let half = number("stroke-width=\"")[0] / 2.;
+        let points = super::cord(super::cord_of(svg).expect("no cord")).expect("no points");
+        let (mut left, mut top, mut right, mut bottom) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for ((x, y), _) in points {
+            (left, top) = (left.min(x - half), top.min(y - half));
+            (right, bottom) = (right.max(x + half), bottom.max(y + half));
+        }
+        let scale = 16. / view[2];
+        let across = ((left + right) / 2. - (view[0] + view[2] / 2.)) * scale;
+        let down = ((top + bottom) / 2. - (view[1] + view[3] / 2.)) * scale;
+        assert!(
+            across.abs() < 0.25,
+            "the ink is {across} pt off its box's middle across"
+        );
+        assert!(
+            down.abs() < 0.25,
+            "the ink is {down} pt off its box's middle down"
+        );
+    }
+
     /// The small drawing has no under-passes to close, so the drawn mark never uses it.
     #[test]
     fn the_drawn_mark_is_never_the_small_drawing() {

@@ -16,9 +16,9 @@ mod motion;
 #[cfg(test)]
 pub(super) mod tests;
 
-#[cfg(test)]
-pub(in crate::shell) use card::LINES;
 pub(in crate::shell) use card::from_mark;
+#[cfg(test)]
+pub(in crate::shell) use card::{KNOTS, LINES};
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -333,6 +333,8 @@ pub(super) struct TaskList {
     pub(super) strip_open: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// When the ring's turns began.
     epoch: Instant,
+    /// When each thread's knot came to say what it says, which its motion runs from.
+    knots: RefCell<HashMap<SharedString, super::knot::Timed>>,
 }
 
 impl Default for TaskList {
@@ -355,6 +357,7 @@ impl Default for TaskList {
             rested: Rc::default(),
             strip_open: Rc::default(),
             epoch: clock(),
+            knots: RefCell::default(),
         }
     }
 }
@@ -1027,7 +1030,9 @@ impl Shell {
     /// instead, as it turns all the while its task works.
     pub(super) fn step_task_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = clock();
-        self.task_list.still = crate::motion::still(cx);
+        // A ring and a knot hold still with motion reduced, and in a window the system doesn't
+        // show, where nothing would see them move.
+        self.task_list.still = !super::knot::moves(window, cx);
         self.task_list.primed = true;
         if let Some(opening) = &self.task_list.opening {
             let layout = self.layout();
@@ -1054,6 +1059,9 @@ impl Shell {
         if self.cards_moving(now) {
             window.request_animation_frame();
         }
+        let cards = &self.task_cards;
+        (self.task_list.knots.borrow_mut())
+            .retain(|agent, _| cards.iter().any(|card| &card.agent == agent));
         if self.cards_live() {
             self.breath.keep();
         }
@@ -1069,12 +1077,19 @@ impl Shell {
             || list.content.moving(now)
     }
 
-    /// Whether a ring turns in the list shown, which draws on the loading dots' clock. With motion
-    /// reduced it holds still.
+    /// Whether a ring turns or a thread's knot moves in the list shown, which draws on the loading
+    /// dots' clock: at work, or a thread waiting on the user. With motion reduced both hold still,
+    /// and a list at rest keeps no clock going.
     pub(super) fn cards_live(&self) -> bool {
+        let moves = |placed: &Placed| match placed.form {
+            Form::Working => true,
+            Form::Waits => (self.task_cards.iter())
+                .any(|card| card.agent == placed.agent && !card::outside(card)),
+            Form::Unseen | Form::Rest => false,
+        };
         !self.task_list.still
             && self.list_drawn()
-            && (self.shown_placed().iter()).any(|card| card.form == Form::Working && card.n != SLOT)
+            && (self.shown_placed().iter()).any(|placed| placed.n != SLOT && moves(placed))
     }
 
     /// Whether `tab`'s row waits for its page's flight to land, which draws it meanwhile.

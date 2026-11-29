@@ -5926,7 +5926,7 @@ fn the_panels_row_cuts_the_model_only_where_it_hasnt_room(cx: &mut TestAppContex
     }
 }
 
-/// The sign over the composer as last drawn: what it said, and where.
+/// The sign, the knot in front of the thread's title, as last drawn: what it said, and where.
 fn sign_drawn(
     view: &Entity<super::TalkView>,
     cx: &mut VisualTestContext,
@@ -5980,14 +5980,13 @@ fn the_sign_says_working_waiting_or_nothing_from_the_threads_own_state(cx: &mut 
     }
 }
 
-/// The sign stands over the composer's right corner, its right edge `right` in from the
-/// composer's and its foot `above` over it, `size` across, in the stage and in the panel beside a
-/// page alike.
+/// The thread's knot stands in front of its title where a tab's favicon stands in front of its
+/// own: at the favicon's drawn size, on the title's line, the title the task card's gap after it,
+/// in the stage and in the panel beside a page alike. At rest it stays, whole and still.
 #[gpui::test]
-fn the_sign_stands_over_the_composers_right_corner_in_the_stage_and_beside_a_page(
-    cx: &mut TestAppContext,
-) {
-    use crate::tokens::shell::conversation::sign::{ABOVE, RIGHT, SIZE};
+fn the_knot_stands_in_front_of_the_title_in_the_stage_and_beside_a_page(cx: &mut TestAppContext) {
+    use crate::tokens::shell::FAVICON_DRAWN;
+    use crate::tokens::shell::task_card::GLYPH_GAP;
     let (shell, _, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
     let mut talk = foot_talk(2, vec![handed(1)]);
@@ -6000,19 +5999,31 @@ fn the_sign_stands_over_the_composers_right_corner_in_the_stage_and_beside_a_pag
     });
     redraw(&shell, &view, cx);
     let placed = |cx: &mut VisualTestContext, at: &str| {
-        let (_, sign) = sign_drawn(&view, cx).unwrap_or_else(|| panic!("no sign {at}"));
-        let composer = view
-            .read_with(cx, |view, _| view.composer_drawn.get())
-            .unwrap_or_else(|| panic!("no composer {at}"));
-        let (right, top) = (composer.right(), composer.top());
-        assert_eq!(sign.size.width, px(SIZE), "{at}");
-        assert_eq!(sign.size.height, px(SIZE), "{at}");
-        assert_eq!(right - sign.right(), px(RIGHT), "{at}");
-        assert_eq!(top - sign.bottom(), px(ABOVE), "{at}");
+        let knot =
+            crate::shell::noted::drawn("knot header").unwrap_or_else(|| panic!("no knot {at}"));
+        let title =
+            crate::shell::noted::drawn("title header").unwrap_or_else(|| panic!("no title {at}"));
+        assert_eq!(knot.size.width, px(FAVICON_DRAWN), "{at}");
+        assert_eq!(knot.size.height, px(FAVICON_DRAWN), "{at}");
+        assert_eq!(title.left() - knot.right(), px(GLYPH_GAP), "{at}");
+        let middle = |bounds: gpui::Bounds<gpui::Pixels>| bounds.top() + bounds.size.height / 2.;
+        assert_eq!(middle(knot), middle(title), "{at}: not on the title's line");
+        assert!(
+            sign_drawn(&view, cx).is_some(),
+            "{at}: the knot in front of the title isn't the sign"
+        );
     };
     placed(cx, "in the stage");
     hand_off(&shell, &view, cx);
     placed(cx, "beside a page");
+    talk.stoppable = false;
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    redraw(&shell, &view, cx);
+    assert!(
+        crate::shell::noted::drawn("knot header").is_some(),
+        "no knot at rest"
+    );
+    assert_eq!(sign_gap(&view, cx), None, "the knot moves at rest");
 }
 
 /// The gap in the sign's cord as it was drawn last, if it was drawn moving.
@@ -6263,9 +6274,9 @@ fn at_a_wait_the_sign_alone_moves(cx: &mut TestAppContext) {
 }
 
 /// The sign asks for frames only while it moves where it can be seen: a thread waiting on the user
-/// with nothing else under way, its card still, has the shimmer's clock kept for the sign alone;
-/// with motion reduced, in a window the system doesn't show, or once the thread has ended, the
-/// clock isn't kept for it. It never asks for the display's frames, which only what opens, folds
+/// with nothing else under way has the shimmer's clock kept for its knots, the sign's and its
+/// card's; with motion reduced, in a window the system doesn't show, or once the thread has
+/// ended, the clock isn't kept for them. It never asks for the display's frames, which only what opens, folds
 /// or lands does.
 #[gpui::test]
 fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut TestAppContext) {
@@ -6326,6 +6337,12 @@ fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut Te
 
     talk.stoppable = false;
     show(&talk, cx);
+    let ended = Card {
+        dot: Dot::Done,
+        word: Word::for_dot(Dot::Done),
+        ..card()
+    };
+    shell.update(cx, |shell, cx| shell.set_task_cards(vec![ended], cx));
     assert!(!asked(cx), "once the thread has ended the clock is kept");
     assert_eq!(
         sign_drawn(&view, cx),

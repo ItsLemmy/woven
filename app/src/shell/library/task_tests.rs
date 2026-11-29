@@ -187,6 +187,25 @@ fn a_dismissed_task_lists_among_the_tabs(cx: &mut TestAppContext) {
 
 /// A click on a task's row closes the Library and brings the task back, as ⇧⌘T does, and its
 /// conversation opens as its card comes back to the foot. ⌘Z then has no dismissal to undo.
+/// An archived thread's row has the knot, at rest, where a closed tab's row beside it has its
+/// favicon, and its title where the tab's title is.
+#[gpui::test]
+fn an_archived_threads_knot_and_title_stand_where_a_closed_tabs_do(cx: &mut TestAppContext) {
+    use crate::tokens::shell::FAVICON_DRAWN;
+    let (_, _, cx) = archive(cx);
+    let knot = (crate::shell::noted::drawn("knot archived-task 1"))
+        .expect("an archived thread has no knot");
+    let favicon = (crate::shell::noted::drawn("favicon archived-tab 0"))
+        .expect("a closed tab has no favicon");
+    let title = (crate::shell::noted::drawn("title archived-task 1")).expect("no thread title");
+    let tab_title = (crate::shell::noted::drawn("title archived-tab 0")).expect("no tab title");
+    assert_eq!(knot.size.width, px(FAVICON_DRAWN));
+    assert_eq!(knot.size.height, px(FAVICON_DRAWN));
+    assert_eq!(knot.left(), favicon.left(), "off the favicons' column");
+    assert_eq!(knot.size.width, favicon.size.width);
+    assert_eq!(title.left(), tab_title.left(), "the titles don't line up");
+}
+
 #[gpui::test]
 fn a_click_brings_a_task_back_with_its_conversation(cx: &mut TestAppContext) {
     let (shell, host, cx) = archive(cx);

@@ -3665,16 +3665,14 @@ bubble-text = 13.0
 bubble-line = 18.0
 
 [shell.conversation.sign]
-# The sign above the composer (spec-thread-stage.md, "A wait on the user"): the product's mark at
-# the brand's small form, `size` across in the mark's ink, its right edge `right` in from the
-# composer's and its foot `above` over it, in the stage and in the panel beside a page alike. While
-# the thread works, a gap `working-gap` of the cord's length travels round it, a lap in `lap` at an
-# even pace; while it waits on the user, at the top of the upper right loop a gap opens to
-# `waiting-gap` over `open`, holds `hold`, closes over `open`, and the knot rests `rest` before the
-# next. In seconds. Neither working nor waiting: no sign.
-size = 22.0
-right = 4.0
-above = 6.0
+# A thread's mark, the knot (LOOK-3, 29 Nov): the product's mark at the brand's small form, where a
+# tab's favicon is, at the favicon's drawn size in its line's text colour, wherever a thread is
+# listed: its sidebar line, its title in the stage's header and the panel's head (`glyph-gap` of
+# [shell.task-card] before the title), the Library and the bar's recents. While the thread works, a
+# gap `working-gap` of the cord's length travels round it, a lap in `lap` at an even pace; while it
+# waits on the user, at the top of the upper right loop a gap opens to `waiting-gap` over `open`,
+# holds `hold`, closes over `open`, and the knot rests `rest` before the next. In seconds. Neither
+# working nor waiting, or with motion reduced, it stands whole and still and asks for no frame.
 working-gap = 0.16
 lap = 1.5
 waiting-gap = 0.14

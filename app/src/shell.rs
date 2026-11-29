@@ -121,6 +121,7 @@ mod menus;
 mod naming;
 mod new_space;
 mod new_window;
+mod noted;
 mod onboarding;
 mod own_shape;
 mod page_dialog;

@@ -5,11 +5,12 @@
 //! moves only where it can be seen to, on the frames something already asks for.
 use std::time::Instant;
 
-use gpui::{App, Styled as _, Svg, Window};
+use gpui::{App, Hsla, Styled as _, Svg, Window};
 
 use crate::agents::task::Live;
 use crate::palette::Palette;
 use crate::shell::cubic_bezier;
+use crate::tokens::shell::FAVICON_DRAWN;
 use crate::tokens::shell::conversation::sign::{HOLD, LAP, OPEN, REST, WAITING_GAP, WORKING_GAP};
 use crate::tokens::shell::task::motion::EASE;
 
@@ -74,6 +75,13 @@ pub(crate) fn knot(
         Some((at, gap)) => mark.path(crate::product::gapped_mark_path(at, gap)),
         None => mark,
     }
+}
+
+/// A thread's mark wherever threads are listed, in a tab's favicon's place: the knot at the
+/// favicon's drawn size, centred where a favicon is, in `ink`, its line's text colour. It's
+/// monotone whatever it says, so needs-you is the amber dot's to say, motion or none.
+pub(crate) fn listed(palette: &Palette, ink: Hsla, gap: Option<(f32, f32)>) -> Svg {
+    knot(FAVICON_DRAWN, palette, None, gap).text_color(ink)
 }
 
 /// Where the gap in the knot's cord is `gone` seconds into its state: how far along the cord it

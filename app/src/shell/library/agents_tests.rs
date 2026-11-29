@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
 use super::Item;
 use crate::agent_history::{Past, Step, read, write};
@@ -39,14 +39,22 @@ fn past(id: &str, ended: u64) -> Past {
 /// A window on Space 1 of profile 0, whose file keeps task 2, a minute old, task 1, a day old,
 /// and task 0, 30 days old, with the Library open on Agents.
 fn agents(cx: &mut TestAppContext) -> (Entity<Shell>, Rc<Recorder>, &mut VisualTestContext) {
-    let host = Rc::new(Recorder::default());
     let now = crate::usage::now();
     let kept = [
         past("2", now - 60),
         past("1", now - DAY),
         past("0", now - 30 * DAY),
     ];
-    host.agent_history.borrow_mut().insert(0, write(&kept));
+    keeping(&kept, cx)
+}
+
+/// A window on Space 1 of profile 0, whose file keeps `kept`, with the Library open on Agents.
+fn keeping<'a>(
+    kept: &[Past],
+    cx: &'a mut TestAppContext,
+) -> (Entity<Shell>, Rc<Recorder>, &'a mut VisualTestContext) {
+    let host = Rc::new(Recorder::default());
+    host.agent_history.borrow_mut().insert(0, write(kept));
     let browser = host.clone();
     let (shell, cx) = cx.add_window_view(|_, cx| Shell::new(browser, cx));
     shell.update(cx, |shell, cx| {
@@ -105,6 +113,41 @@ fn agents_lists_the_profiles_past_tasks_for_30_days(cx: &mut TestAppContext) {
         file(&host),
         ["2", "1"],
         "the 30-day-old task stayed in the file"
+    );
+}
+
+/// A thread of the user's own has the knot where the list's marks stand, in a favicon's place,
+/// still, as it's over, and its title where a session's is; a session keeps its mark.
+#[gpui::test]
+fn a_past_thread_has_the_knot_where_a_past_session_has_its_mark(cx: &mut TestAppContext) {
+    use crate::tokens::shell::FAVICON_DRAWN;
+    let now = crate::usage::now();
+    let kept = [
+        past("task-3-100", now - 60),
+        past("session-1-100", now - 120),
+    ];
+    let (_, _, _) = keeping(&kept, cx);
+    let drawn = |name: &str| crate::shell::noted::drawn(name);
+    let knot = drawn("knot past task-3-100").expect("a past thread has no knot");
+    let mark = drawn("mark past session-1-100").expect("a past session has no mark");
+    assert!(
+        drawn("knot past session-1-100").is_none(),
+        "a session has the knot"
+    );
+    assert!(
+        drawn("mark past task-3-100").is_none(),
+        "a thread kept the session's mark"
+    );
+    assert_eq!(knot.size.width, px(FAVICON_DRAWN));
+    assert_eq!(knot.size.height, px(FAVICON_DRAWN));
+    assert_eq!(knot.center().x, mark.center().x, "off the marks' column");
+    let title = drawn("title past task-3-100").expect("no thread title");
+    let other = drawn("title past session-1-100").expect("no session title");
+    assert_eq!(title.left(), other.left(), "the titles don't line up");
+    assert_eq!(
+        knot.center().y,
+        (title.top() + drawn("about past task-3-100").unwrap().bottom()) / 2.,
+        "off its row's middle"
     );
 }
 
