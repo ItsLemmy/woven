@@ -574,7 +574,6 @@ const FORM_LEAVE_ROWS: f32 = 0.04;
 const FORM_LEAVE_FIELD: f32 = 0.08;
 const FORM_LEAVE_TITLE: f32 = 0.13;
 const FORM_SINK: f32 = 20.;
-use crate::tokens::shell::REVEAL_BORDER;
 use crate::tokens::shell::REVEAL_RADIUS;
 // The panel draws the window's buttons itself, since AppKit's stay in the browser window, under
 // it: their centres from the panel's corner, as the docked sidebar's are from the window's, their
@@ -5825,15 +5824,9 @@ impl Shell {
                     .bottom(px(REVEAL_INSET))
                     .w(px(self.width()))
                     .rounded(px(REVEAL_RADIUS))
+                    // It floats over the page, so its edge is the floating level's rim (#4401).
                     .border(px(HAIRLINE))
-                    .border_color(rgba(REVEAL_BORDER))
-                    .shadow(vec![BoxShadow {
-                        color: rgba(crate::tokens::shell::REVEAL_RIM).into(),
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(crate::tokens::shell::REVEAL_RIM_WIDTH),
-                        inset: true,
-                    }])
+                    .border_color(crate::elevation::Level::Popover.rim_in(&self.palette))
                     .bg(self.window_fill())
                     .child(self.window_buttons(px(self.width()), cx))
                     .child(self.sidebar(cx).left_0())
