@@ -54,7 +54,8 @@
 # and dark on the Mac. Its download at Work on pages, where each
 # task starts, answers with the file, which the answer names. Its upload hands the field's step to
 # the user by the field's name, in a subdomain's frame, an object's or another site's, ilo opening
-# no dialog, and Not Now on ilo's line leaves it the user's. Before any
+# no dialog, and Not Now on ilo's line leaves it the user's; on the Mac, a file chosen through the
+# page's own Choose File… ends it (#4520). Before any
 # of that, upload is refused for a folder's field, a button, a sandboxed frame's field
 # and a field in a document whose root element frames none, and a field hidden behind its label is
 # outlined as the label's text with no ref (#3656). It sends requests to its tab's site, carrying a session it
@@ -4041,6 +4042,53 @@ for (const each of document.querySelectorAll('iframe, object'))
     fail "Not Now on the ask for the tab left with the user answered: $kept"
   held=$(call snapshot "{\"tab\":$frames_upload_tab}")
   case "$held" in "error: "*) ;; *) fail "the agent read the tab the user keeps: $held" ;; esac
+  # A file the user chooses through the page's own Choose File… ends the upload's step (#4520):
+  # the core tells the app a held tab's page took one, never which, and the agent hears what a
+  # reply would tell it, the log saying the tab was handed back. The driver picks the file in the
+  # page's open panel, kept off screen, through the panel's own handler; only the Mac's driver
+  # answers one, so Linux and Windows leave it out.
+  if [ "$(uname)" = Darwin ]; then
+    printf '%s' 'A file for the upload check.' > "$out/site/upload-pick.txt"
+    printf '%s' '<title>upload pick</title>
+<input type=file aria-label="Picked file" style="position:fixed;inset:0;width:100%;height:100%">' \
+      > "$out/site/upload-pick.html"
+    upload_page "localhost:$port/upload-pick.html"
+    pick_tab=$upload_tab
+    await_log "^browser: title $pick_tab upload pick\$" "the upload page for a file chosen didn't load"
+    pick_ref=$(ref_in "$opened" button "Picked file")
+    [ -n "$pick_ref" ] || fail "the upload page for a file chosen had no ref for its field: $opened"
+    placed=$(grep -c "^browser: task page $pick_tab in place\$" "$log" || true)
+    request upload "{\"tab\":$pick_tab,\"ref\":\"$pick_ref\"}" >&4
+    await_log "^browser: agent mcp-client hands off $pick_tab: Choose a file for “Picked file”\\.\$" \
+      "upload for “Picked file” didn't hand its step to the user"
+    await_more "^browser: task page $pick_tab in place\$" "$placed" ||
+      fail "the page of the field “Picked file”, handed to the user, didn't come to rest in place"
+    read -r px py pw ph <<PAGE
+$(grep "^browser: task page $pick_tab at " "$log" | tail -1 | cut -d' ' -f6-)
+PAGE
+    send openpanel "$out/site/upload-pick.txt"
+    # The field fills the page, so its middle, from where the app logged the page, is the field's.
+    send click $((px + pw / 2)) $((py + ph / 2))
+    await_log '^browser: open panel answered$' "a click on the held page's file field didn't open its own Choose File…"
+    await_log "^browser: page files chosen in held $pick_tab\$" \
+      "the core didn't tell the app a file was chosen in the held tab's page"
+    await_log "^browser: agent mcp-client handed back $pick_tab\$" "a file chosen in the page didn't end the upload's step"
+    noted=$(grep -c '^browser: agent logged mcp-client handed back localhost$' "$log" || true)
+    back=$(next_answer) || fail "the browser didn't answer the upload once its file was chosen"
+    back=$(printf '%s\n' "$back" | answered upload)
+    [ "$back" = "The user handed tab $pick_tab back. Take a snapshot to see where it is now." ] ||
+      fail "a file chosen in the page answered the upload: $back"
+    await_more '^browser: agent logged mcp-client handed back localhost$' "$noted" ||
+      fail "the upload's step ended by a file chosen isn't in the activity log"
+    if [ "$(grep "^browser: task page $pick_tab \(watched\|back\)\$" "$log" | tail -1)" = "browser: task page $pick_tab watched" ]; then
+      backs=$(grep -c "^browser: task page $pick_tab back\$" "$log" || true)
+      send key escape
+      await_more "^browser: task page $pick_tab back\$" "$backs" ||
+        fail "Escape didn't step back from the page of the field “Picked file”"
+    fi
+    closed=$(call close_tab "{\"tab\":$pick_tab}")
+    case "$closed" in "Closed tab $pick_tab."*) ;; *) fail "closing the upload's tab $pick_tab answered: $closed" ;; esac
+  fi
   watch "$opened_tab"
 
   # A site the user put off limits is refused whatever the task's access, Full access here, with
