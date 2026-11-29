@@ -1670,7 +1670,7 @@ impl TalkView {
             Live::Working if shown.stoppable && shown.on == Some(on) => {
                 under_way(&shown.lines).map(|step| RowCase::Working(step.title.clone()))
             }
-            Live::Yours { tab, .. } if shown.stoppable && *tab == on => {
+            Live::Yours { tab, .. } | Live::Paused { tab, .. } if shown.stoppable && *tab == on => {
                 words::live(&shown.live).map(|said| RowCase::Yours(said.into()))
             }
             // A page the user took over is theirs on its own row, whatever the line is about.

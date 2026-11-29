@@ -211,8 +211,26 @@ pub enum Live {
         tab: u64,
         site: Option<SharedString>,
     },
+    /// The user took its page `tab` over at a step ilo refused there, which is theirs now (its
+    /// card says Needs you): the line says it as `Yours` does (#4410).
+    Paused {
+        tab: u64,
+        site: Option<SharedString>,
+    },
     /// Its own question waits on the user, which the question's line says with its answers.
     Asked,
+}
+
+impl Live {
+    /// Whether the thread waits on the user, as its knot says, exactly where its card does: a step
+    /// handed to them, a refused step they took over, or its question. A refusal alone doesn't,
+    /// nor does a page they took over with nothing refused there (#4410).
+    pub fn waits(&self) -> bool {
+        match self {
+            Self::Working | Self::Refused | Self::Yours { .. } => false,
+            Self::Handed | Self::Paused { .. } | Self::Asked => true,
+        }
+    }
 }
 
 /// What the live line says of `tab`, a page of `tabs` the user holds: `site` names it while the
@@ -1490,9 +1508,17 @@ impl Agents {
         let taken = (tabs.iter())
             .find(|(tab, _)| self.held.contains_key(tab))
             .filter(|(tab, _)| on.is_none_or(|on| on == *tab));
+        // The page the card waits on as the user's step (`paused_page`) is theirs here too.
+        let paused = matches!(card.wait, Wait::Step(super::Step::Paused(_)))
+            .then(|| self.paused_page(task, &card.pages))
+            .flatten();
         let live = match (&task.state, &card.question) {
             (State::Asking { .. }, None) => Live::Asked,
             (_, Some(_)) => Live::Handed,
+            _ if let Some((tab, _)) = paused => match yours(tab, &tabs) {
+                Live::Yours { tab, site } => Live::Paused { tab, site },
+                live => live,
+            },
             _ if task.stops.iter().any(|stop| !stop.settled) => Live::Refused,
             _ if let Some((tab, _)) = taken => yours(*tab, &tabs),
             _ => Live::Working,
@@ -1757,13 +1783,35 @@ impl Agents {
         }
     }
 
+    /// The page of `task`'s, of its `pages`, the user took over at a step ilo refused there, with
+    /// that step, while it's theirs (held::Life::Paused): what its card waits on and its
+    /// conversation's live line says, so the two never disagree (#4410).
+    pub(super) fn paused_page(&self, task: &Task, pages: &[u64]) -> Option<(u64, tier::Pause)> {
+        let whose = (task.session.as_ref()).map_or(task.agent.as_str(), |its| &its.agent);
+        (self.held.iter())
+            .filter(|(tab, held)| held.agent == whose && pages.contains(tab))
+            .filter_map(|(&tab, held)| match (held.life(), held.step) {
+                (super::held::Life::Paused, super::Step::Paused(pause)) => Some((tab, pause)),
+                _ => None,
+            })
+            .min_by_key(|(tab, _)| *tab)
+    }
+
     pub fn card(&self, task: &Task, cx: &App) -> Card {
         let question = self.task_question(task);
         let asks = self.ask_shown(task);
         let refused = task.stops.iter().rfind(|stop| !stop.settled);
-        // Read from the same facts as the status, in the same order: a step handed over first.
+        let pages = self.pages(task, cx);
+        let paused = (task.state == State::Working)
+            .then(|| self.paused_page(task, &pages))
+            .flatten();
+        // Read from the same facts as the status, in the same order: a step handed over first,
+        // then one ilo refused that the user took over.
         let wait = match (&task.state, &question, refused) {
             (State::Working | State::Asking { .. }, Some(question), _) => Wait::Step(question.step),
+            (State::Working, None, _) if let Some((_, pause)) = paused => {
+                Wait::Step(super::Step::Paused(pause))
+            }
             (State::Working, None, Some(stop)) => {
                 Wait::Refused(stop.why, stop.tier.lifting(stop.why))
             }
@@ -1774,6 +1822,9 @@ impl Agents {
             (State::Working | State::Asking { .. }, Some(question)) => {
                 (needs_you(question), Dot::Waiting)
             }
+            // The refused step is the user's now they took its page over: the thread waits on
+            // them until they hand it back or it's done (#4410).
+            (State::Working, None) if paused.is_some() => (NEEDS_YOU.into(), Dot::Waiting),
             // A refusal the user hasn't settled says where it stopped, as its line says why. The
             // agent was told and goes on, so nothing waits on the user: no amber (#4410).
             (State::Working, None) if let Some(stop) = refused => {
@@ -1806,7 +1857,6 @@ impl Agents {
             (State::Failed { why, .. }, _) => (why.clone(), Dot::Ended),
         };
         let open = self.open_tabs(task, cx);
-        let pages = self.pages(task, cx);
         // A task a run before left, its card as it was: the line and picture read back of it.
         let back = self.tasks.came_back.get(&task.agent);
         let back_line: Option<SharedString> =
@@ -3819,6 +3869,19 @@ impl Agents {
                     session.agent == agent && session.connection == connection
                 })
         })
+    }
+
+    /// The step a take over of `tab` from `agent` makes the user's (#4410): the last refusal there
+    /// the user hasn't settled, of the task under way whose page it is, by that refusal's own kind
+    /// alone. None where it's of a kind that isn't a step the user does on the page.
+    pub(super) fn refused_step(&self, agent: &str, tab: u64, cx: &App) -> Option<tier::Pause> {
+        let task = (self.tasks.tasks.iter()).find(|task| {
+            let whose = (task.session.as_ref()).map_or(task.agent.as_str(), |its| &its.agent);
+            task.state == State::Working && whose == agent && self.pages(task, cx).contains(&tab)
+        })?;
+        (task.stops.iter())
+            .rfind(|stop| !stop.settled && stop.tab == tab)
+            .and_then(tier::Pause::of)
     }
 
     /// The task under way of `agent`'s whose session holds the page `tab`, among that client's

@@ -5916,8 +5916,9 @@ fn sign_drawn(
 }
 
 /// The sign says working while the thread's step or turn is under way, waiting while it waits on
-/// the user in each way it can, and is gone once the thread can't be stopped, read from the
-/// thread's own state alone: an assistant's words that say it waits change nothing.
+/// the user in each way its card does, and is gone once the thread can't be stopped, read from the
+/// thread's own state alone: an assistant's words that say it waits change nothing. A refusal
+/// alone, and a page the user took over with nothing refused there, leave it at work (#4410).
 #[gpui::test]
 fn the_sign_says_working_waiting_or_nothing_from_the_threads_own_state(cx: &mut TestAppContext) {
     use super::Knot::{Waiting, Working};
@@ -5927,14 +5928,19 @@ fn the_sign_says_working_waiting_or_nothing_from_the_threads_own_state(cx: &mut 
         tab: 30,
         site: None,
     };
+    let paused = Live::Paused {
+        tab: 30,
+        site: None,
+    };
     let mut talk = conversation(1);
     talk.lines
         .push(Line::Said("I'm waiting for you to sign in.".into()));
     for (live, stoppable, sign) in [
         (Live::Working, true, Some(Working)),
-        (Live::Refused, true, Some(Waiting)),
+        (Live::Refused, true, Some(Working)),
         (Live::Handed, true, Some(Waiting)),
-        (yours, true, Some(Waiting)),
+        (yours, true, Some(Working)),
+        (paused, true, Some(Waiting)),
         (Live::Asked, true, Some(Waiting)),
         (Live::Working, false, None),
         (Live::Asked, false, None),
@@ -6114,6 +6120,39 @@ fn the_waiting_gap_opens_and_closes_at_the_loops_top_then_rests() {
         assert!(length(gone) < 1e-3, "the knot isn't whole {gone} s in");
     }
     assert_eq!(length(cycle + OPEN), length(OPEN), "it doesn't go again");
+}
+
+/// The knot says what the thread's card says (#4410): a refused step alone leaves it at work, as
+/// does a page the user took over with nothing refused there; a refused step they took over, a
+/// step handed to them and a question wait. An ended thread has none.
+#[test]
+fn the_knot_waits_where_the_card_does() {
+    use super::Knot;
+    let site = || Some("maat.pt".into());
+    let cases = [
+        (Live::Working, Knot::Working),
+        (Live::Refused, Knot::Working),
+        (
+            Live::Yours {
+                tab: 1,
+                site: site(),
+            },
+            Knot::Working,
+        ),
+        (
+            Live::Paused {
+                tab: 1,
+                site: site(),
+            },
+            Knot::Waiting,
+        ),
+        (Live::Handed, Knot::Waiting),
+        (Live::Asked, Knot::Waiting),
+    ];
+    for (live, knot) in cases {
+        assert_eq!(Knot::of(true, &live), Some(knot), "{live:?}");
+        assert_eq!(Knot::of(false, &live), None, "{live:?}");
+    }
 }
 
 /// At a wait with nothing else under way no line of the log moves and the sign is in its waiting

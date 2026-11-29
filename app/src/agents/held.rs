@@ -14,6 +14,9 @@ pub(super) enum Life {
     /// The user holds it, and no call of the agent's waits on it. They took it over, the page
     /// asked for their passkey, or the agent's wait was answered.
     Held,
+    /// The user took it over at a step ilo refused there, and no call of the agent's waits on
+    /// it: the step is theirs until they hand it back or its page moves on, as a hand-off's is.
+    Paused,
     /// The agent handed it to the user, and its hand_off call waits for Hand Back or
     /// HANDOFF_WAIT.
     HandedOff,
@@ -42,8 +45,9 @@ pub(super) enum Event {
     /// The user handed the tab back.
     HandBack,
     /// The tab committed a page with no password field, one-time-code field or CAPTCHA, as the
-    /// core read it (`Agents::held_page`): the step the agent handed off is done. The browser
-    /// decides it, never the agent, and it ends a hand-off alone, as Hand Back would.
+    /// core read it (`Agents::held_page`): the step the agent handed off, or the refused one the
+    /// user took over, is done. The browser decides it, never the agent, and it ends those alone,
+    /// as Hand Back would.
     MovedOn,
     /// The user answered an agent's ask with Keep.
     Keep,
@@ -152,13 +156,15 @@ pub(super) fn step(life: Life, event: Event) -> (Life, Actions) {
         // Held already: the core refuses a second hold, and the first stays as it is.
         (_, HandOff | TakeOver | Passkey) => (life, A::NONE),
         (Free, Ask { .. }) | (_, Ask { holder: false }) => (life, A::NOT_HELD),
-        (Held, Ask { holder: true }) => (Asked, A::CARD),
+        (Held | Paused, Ask { holder: true }) => (Asked, A::CARD),
         (HandedOff | Asked, Ask { holder: true }) => (life, A::WAITING),
         // The core may hold what the app doesn't, and Hand Back lets go of it there too.
         (Free, HandBack) => (Free, A::HAND_BACK),
         (_, HandBack) => (Free, A::HAND_BACK | answer | A::NOTE | A::CARD),
         // Only the agent's own hand-off ends by itself: what the user took or kept stays theirs.
         (HandedOff, MovedOn) => (Free, A::HAND_BACK | A::ANSWER | A::NOTE | A::CARD),
+        // The refused step the user took over is done, so the thread's card is at work again.
+        (Paused, MovedOn) => (Free, A::HAND_BACK | A::NOTE | A::CARD),
         (_, MovedOn) => (life, A::NONE),
         (Asked, Keep) => (Held, A::ANSWER | A::NOTE | A::CARD),
         (HandedOff, Timer | NotNow) => (Held, A::ANSWER | A::NOTE | A::CARD),

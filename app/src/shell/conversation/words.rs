@@ -116,8 +116,13 @@ pub fn live(live: &Live) -> Option<String> {
     match live {
         Live::Working => None,
         Live::Refused | Live::Handed => None,
-        Live::Yours { site: None, .. } => Some(crate::agents::task::DRIVING.into()),
+        Live::Yours { site: None, .. } | Live::Paused { site: None, .. } => {
+            Some(crate::agents::task::DRIVING.into())
+        }
         Live::Yours {
+            site: Some(site), ..
+        }
+        | Live::Paused {
             site: Some(site), ..
         } => Some(format!("You're driving {site}")),
         // The question's own line says it, with its answers.

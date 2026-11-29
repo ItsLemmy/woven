@@ -4184,6 +4184,264 @@ fn the_live_line_follows_the_cards_word(cx: &mut TestAppContext) {
     assert_eq!(now(cx), (Live::Handed, Word::NeedsYou));
 }
 
+/// What Claude Code's session shows from one state: its card's dot, kind of wait and word, and
+/// whether its conversation's knot waits, which says what the card's dot says (#4410).
+fn shows(
+    agents: &Entity<Agents>,
+    cx: &mut TestAppContext,
+) -> (task::Dot, task::Wait, task::Word, bool) {
+    let key = session_key(agents, "claude-code", cx);
+    let shown = agents.read_with(cx, |agents, cx| {
+        let card = agents.card(agents.task(&key).unwrap(), cx);
+        let live = agents.conversation(&key, cx).unwrap().live;
+        (card.dot, card.wait, card.word, live.waits())
+    });
+    assert_eq!(
+        shown.0 == task::Dot::Waiting,
+        shown.3,
+        "the card and its knot disagree: {shown:?}"
+    );
+    shown
+}
+
+/// The user's Take Over, or Hand Back, of `tab` from Claude Code's session's line.
+fn on_line(agents: &Entity<Agents>, action: task::TaskAction, cx: &mut TestAppContext) {
+    let key = session_key(agents, "claude-code", cx);
+    agents.update(cx, |agents, cx| agents.task_action(&key, action, cx));
+}
+
+/// At work, as a refusal alone leaves the card and its knot (#4096, #4410).
+const AT_WORK: (task::Dot, task::Wait, task::Word, bool) = (
+    task::Dot::Working,
+    task::Wait::Other,
+    task::Word::Working,
+    false,
+);
+
+/// The user's step `pause`, which the card waits on in amber and its knot with it.
+fn users_step(pause: tier::Pause) -> (task::Dot, task::Wait, task::Word, bool) {
+    (
+        task::Dot::Waiting,
+        task::Wait::Step(Step::Paused(pause)),
+        task::Word::NeedsYou,
+        true,
+    )
+}
+
+/// A refused order is the browser's own line and leaves the thread at work, its knot too. Taken
+/// over, it's the user's step: the card waits with its order's kind, as the knot does, until they
+/// hand the page back, which the log keeps, and the thread is at work again (#4410, #4096).
+#[gpui::test]
+fn a_refused_order_taken_over_is_the_users_step_until_handed_back(cx: &mut TestAppContext) {
+    use super::task::{Live, TaskAction};
+    let (agents, browser, _) = connected(cx);
+    let answer = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    page_done(&agents, &browser, answer, shop_tree(), cx);
+    let clicked = call(
+        &agents,
+        "claude-code",
+        "click",
+        json!({ "tab": 20, "ref": "e3" }),
+        cx,
+    );
+    let what = "click “Place order” on example.com";
+    refused(
+        &agents,
+        &browser,
+        clicked,
+        what,
+        Why::Order,
+        "click “Place order”",
+        cx,
+    );
+    let refusal = (
+        task::Dot::Working,
+        task::Wait::Refused(Why::Order, Some(Tier::Full)),
+        task::Word::Working,
+        false,
+    );
+    assert_eq!(
+        shows(&agents, cx),
+        refusal,
+        "a refusal alone changed the card"
+    );
+
+    on_line(&agents, TaskAction::TakeOver(20), cx);
+    // The shop's password field is marked secret too, but it's no card: an order, not paying.
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Order));
+    let key = session_key(&agents, "claude-code", cx);
+    let live = agents.read_with(cx, |agents, cx| agents.conversation(&key, cx).unwrap().live);
+    assert_eq!(
+        live,
+        Live::Paused {
+            tab: 20,
+            site: None
+        }
+    );
+
+    on_line(&agents, TaskAction::HandBack(20), cx);
+    assert_eq!(shows(&agents, cx), AT_WORK, "it stayed amber");
+    assert!(
+        (log(&agents, "claude-code", cx).iter()).any(|entry| entry.0 == "handed back"),
+        "the log doesn't keep the hand back"
+    );
+}
+
+/// A refused order taken over is done once its page moves on to one with no step of the user's
+/// on it, as the browser reads it and never the agent: the page is the thread's again and the
+/// card is at work, which the log says. A page with a step of the user's on it keeps it theirs.
+#[gpui::test]
+fn a_refused_step_taken_over_ends_once_its_page_moves_on(cx: &mut TestAppContext) {
+    use super::task::TaskAction;
+    let (agents, browser, _) = connected(cx);
+    let answer = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    page_done(&agents, &browser, answer, shop_tree(), cx);
+    let clicked = call(
+        &agents,
+        "claude-code",
+        "click",
+        json!({ "tab": 20, "ref": "e3" }),
+        cx,
+    );
+    assert!(clicked.try_recv().expect("refused at once").error);
+    on_line(&agents, TaskAction::TakeOver(20), cx);
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Order));
+
+    let page = |password: bool| held::HeldPage {
+        document: 2,
+        password,
+        ..Default::default()
+    };
+    agents.update(cx, |agents, cx| agents.held_page(20, page(true), cx));
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Order));
+    agents.update(cx, |agents, cx| agents.held_page(20, page(false), cx));
+    assert_eq!(shows(&agents, cx), AT_WORK, "it stayed amber");
+    assert!(!agents.read_with(cx, |agents, _| agents.held.contains_key(&20)));
+    assert!(
+        !browser.held.borrow().contains(&20),
+        "the core still holds it"
+    );
+    assert!(
+        (log(&agents, "claude-code", cx).iter()).any(|entry| entry.0 == tools::MOVED_ON),
+        "the log doesn't say the page moved on"
+    );
+}
+
+/// A checkout whose form holds `button` and a card's number marked as one by its autofill kind
+/// (`cc-number`, which the core reads as a secret) or, unmarked, a field named so.
+fn card_form_tree(button: &str, marked: bool) -> String {
+    let mut number = json!({ "nodeId": "3", "role": { "value": "textbox" },
+        "name": { "value": "Card number" }, "backendDOMNodeId": 61, "autofilled": false });
+    number["secret"] = json!(marked);
+    json!({ "nodes": [
+        { "nodeId": "1", "role": { "value": "RootWebArea" }, "name": { "value": "Checkout" },
+          "childIds": ["2"] },
+        { "nodeId": "2", "role": { "value": "form" }, "name": { "value": "" },
+          "backendDOMNodeId": 60, "childIds": ["3", "4"] },
+        number,
+        { "nodeId": "4", "role": { "value": "button" }, "name": { "value": button },
+          "backendDOMNodeId": 62 },
+    ]})
+    .to_string()
+}
+
+/// An order's step is paying only where its form asks for a card, by its fields' autofill kinds:
+/// never by the page's words, so a "Place order" over card fields is paying and a "Pay now" over a
+/// form with none marked is an order (#4410, #4369).
+#[gpui::test]
+fn a_refused_order_is_paying_only_where_its_form_asks_for_a_card(cx: &mut TestAppContext) {
+    use super::task::TaskAction;
+    let (agents, browser, _) = connected(cx);
+    let cases = [
+        ("Place order", true, tier::Pause::Paying),
+        ("Pay now", false, tier::Pause::Order),
+    ];
+    for (button, marked, pause) in cases {
+        let clicked = click_on(
+            &agents,
+            &browser,
+            card_form_tree(button, marked),
+            button,
+            cx,
+        );
+        let refusal = clicked.try_recv().expect("refused at once");
+        assert!(refusal.error, "{button}: {}", refusal.text);
+        assert_eq!(shows(&agents, cx).0, task::Dot::Working, "{button}");
+        on_line(&agents, TaskAction::TakeOver(20), cx);
+        assert_eq!(shows(&agents, cx), users_step(pause), "{button}");
+        on_line(&agents, TaskAction::HandBack(20), cx);
+        assert_eq!(shows(&agents, cx), AT_WORK, "{button}");
+    }
+}
+
+/// A refused message, download and discard, each taken over, is the user's step of its own kind;
+/// handed back, the thread is at work again. A refusal of another kind taken over isn't a step
+/// of the user's: the card stays at work, and so does the knot, while the page is theirs.
+#[gpui::test]
+fn each_refused_step_taken_over_is_the_users_of_its_kind(cx: &mut TestAppContext) {
+    use super::task::TaskAction;
+    let (agents, browser, _) = connected(cx);
+
+    let sent = click_on(&agents, &browser, post_tree(), "Send", cx);
+    assert!(sent.try_recv().expect("refused at once").error);
+    on_line(&agents, TaskAction::TakeOver(20), cx);
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Message));
+    on_line(&agents, TaskAction::HandBack(20), cx);
+    assert_eq!(shows(&agents, cx), AT_WORK);
+
+    // A download's refusal is of the page that started it, which Take Over takes.
+    let looking = call(
+        &agents,
+        "claude-code",
+        "screenshot",
+        json!({ "tab": 20 }),
+        cx,
+    );
+    give(&agents, Tier::Look, cx);
+    let request = browser.pages.borrow().last().unwrap().1;
+    download_started(&agents, 20, request, 900, cx);
+    assert!(looking.try_recv().expect("refused at once").error);
+    assert_eq!(stops(&agents, cx).last().map(|stop| stop.tab), Some(20));
+    on_line(&agents, TaskAction::TakeOver(20), cx);
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Download));
+    on_line(&agents, TaskAction::HandBack(20), cx);
+    assert_eq!(shows(&agents, cx), AT_WORK);
+
+    // At Look only a click is refused as changing a page: no step of the user's.
+    let answer = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    page_done(&agents, &browser, answer, shop_tree(), cx);
+    let coupon = call(
+        &agents,
+        "claude-code",
+        "click",
+        json!({ "tab": 20, "ref": "e1" }),
+        cx,
+    );
+    assert!(coupon.try_recv().expect("refused at once").error);
+    on_line(&agents, TaskAction::TakeOver(20), cx);
+    assert_eq!(
+        shows(&agents, cx),
+        AT_WORK,
+        "a page change taken over waits"
+    );
+    on_line(&agents, TaskAction::HandBack(20), cx);
+
+    // A tab the agent didn't open, in its Space, whose page asks to stay.
+    for each in (browser.tabs.borrow_mut().iter_mut()).filter(|each| each.0 == 10) {
+        each.1 = 2;
+    }
+    browser.asks.borrow_mut().insert(10);
+    give(&agents, Tier::Work, cx);
+    let discard = json!({ "tab": 10, "discard": true });
+    let closing = call(&agents, "claude-code", "close_tab", discard, cx);
+    page_answers(&agents, &browser, 10, Closed::Asks, cx);
+    assert!(closing.try_recv().expect("refused").error);
+    on_line(&agents, TaskAction::TakeOver(10), cx);
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Discard));
+    on_line(&agents, TaskAction::HandBack(10), cx);
+    assert_eq!(shows(&agents, cx), AT_WORK);
+}
+
 /// The tree for tab 20's page with a message in its field and a Send, which sends it.
 fn post_tree() -> String {
     json!({ "nodes": [

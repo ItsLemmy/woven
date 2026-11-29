@@ -204,6 +204,8 @@ pub enum Step {
     Files { many: bool },
     /// The agent asks for the tab back (ask_for_tab).
     Back,
+    /// A step ilo refused, of the refusal's kind, which the user took over (#4410).
+    Paused(tier::Pause),
 }
 
 /// What an agent is doing, and what the user holds from it, for the bar in its Space.
@@ -1138,7 +1140,8 @@ struct Held {
     timer: Option<Task<()>>,
     /// What it was handed over for: `Step::SignIn` where the browser handed it off for its page's
     /// sign-in, which the agent's call that met it waits on (`sign_in_hand_off`), so its answer
-    /// says why. Never `Step::Back`, which `back` says.
+    /// says why; `Step::Paused` where the user took over a step ilo refused, theirs until they hand
+    /// it back or its page moves on. Never `Step::Back`, which `back` says.
     step: Step,
     /// Whether the user took the tab over (`take_over`), never handed it by the agent or held for
     /// a page's passkey.
@@ -1149,6 +1152,7 @@ impl Held {
     /// Where the tab is between the user and its agent (held::Life), from what waits on it.
     fn life(&self) -> held::Life {
         match (&self.reply, &self.back) {
+            (None, _) if matches!(self.step, Step::Paused(_)) => held::Life::Paused,
             (None, _) => held::Life::Held,
             (Some(_), None) => held::Life::HandedOff,
             (Some(_), Some(_)) => held::Life::Asked,
@@ -3682,7 +3686,10 @@ impl Agents {
 
     /// The user takes the tab the agent is at work in over: the agent may not act in it until
     /// they hand it back. A press in its page does, as Take Over did (Shell::page_pressed).
+    /// Taken over at a step ilo refused there, an order, a payment, a message, a download or a
+    /// discard, that step is the user's, which its thread's card waits on (#4410).
     pub fn take_over(&mut self, agent: &str, tab: u64, cx: &mut Context<Self>) {
+        let step = (self.refused_step(agent, tab, cx)).map_or(Step::HandOff, Step::Paused);
         let (life, actions) = self.held_step(tab, held::Event::TakeOver);
         if !actions.has(held::Actions::TAKE_BACK) {
             return;
@@ -3701,7 +3708,7 @@ impl Agents {
             back: None,
             reply: None,
             timer: None,
-            step: Step::HandOff,
+            step,
             taken: true,
         };
         self.hold(tab, held);
@@ -3714,7 +3721,9 @@ impl Agents {
     /// in the panel says it's theirs, with Hand Back. A hand-off's, a passkey's or an ask for the
     /// tab back has its own line with its own button.
     pub(crate) fn taken_over(&self, tab: u64) -> bool {
-        (self.held.get(&tab)).is_some_and(|held| held.taken && held.life() == held::Life::Held)
+        (self.held.get(&tab)).is_some_and(|held| {
+            held.taken && matches!(held.life(), held::Life::Held | held::Life::Paused)
+        })
     }
 
     /// The tabs of the agent's Space the user doesn't hold.
