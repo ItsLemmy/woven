@@ -3320,7 +3320,8 @@ impl Agents {
                 };
                 task.writing = None;
                 // A turn that ends without finish ends the task with what it said last.
-                if task.state == State::Working {
+                let rests = task.state == State::Working;
+                if rests {
                     let result = (task.messages.iter().rev())
                         .find(|message| message.who != Who::User)
                         .map_or_else(SharedString::default, |message| message.text.clone());
@@ -3330,6 +3331,9 @@ impl Agents {
                         tabs: Vec::new(),
                     };
                     task.end(SystemTime::now());
+                }
+                if rests {
+                    self.thread_rests(&agent);
                 }
                 // However it ended, and by the name it has now (#4105).
                 self.keep_ended(&agent, cx);
@@ -3384,6 +3388,15 @@ impl Agents {
         cx.notify();
     }
 
+    /// `agent`'s thread rests: it finished, was stopped or failed, or hands back to the user with a
+    /// question. What plays in its tabs pauses, muted as they are, so nothing of its wakes the
+    /// browser while the user has the turn (#4530); the core finds its tabs and leaves the user's.
+    /// It's the browser tidying the thread's tabs, as their mute is, not a step of the thread's,
+    /// so the activity log has no entry for it, and the user's play plays again.
+    fn thread_rests(&self, agent: &str) {
+        self.browser.pause_media(agent);
+    }
+
     /// The task can't go on: its card says why, and what fixes it.
     pub(super) fn fail(&mut self, agent: &str, failure: Failure, cx: &mut Context<Self>) {
         let Some(cli) = self.task(agent).and_then(|task| task.cli()) else {
@@ -3429,6 +3442,7 @@ impl Agents {
             task.waiting = None;
             task.writing = None;
         }
+        self.thread_rests(agent);
         self.keep_ended(agent, cx);
         self.forget_waiting(agent, None, cx);
         match needs_update {
@@ -3752,6 +3766,7 @@ impl Agents {
             process.interrupt();
         }
         self.you_stopped(agent, cx);
+        self.thread_rests(agent);
         self.keep_ended(agent, cx);
         self.stop_agent(agent, cx);
         cx.notify();
@@ -5383,6 +5398,7 @@ impl Agents {
                     answers: buttons,
                 };
                 task.asking = Some((number, reply));
+                self.thread_rests(agent);
                 self.note(agent, 0, "ask", "", "");
             }
             "finish" => {
@@ -5447,6 +5463,7 @@ impl Agents {
                     tabs,
                 };
                 task.end(SystemTime::now());
+                self.thread_rests(agent);
                 self.keep_ended(agent, cx);
                 self.note(agent, 0, "finish", &site, "");
                 _ = reply.send(ToolResult::text(

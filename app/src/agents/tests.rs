@@ -60,6 +60,8 @@ struct Made {
     splits: RefCell<Vec<Vec<u64>>>,
     /// Each mute or unmute asked of a tab, in order.
     muted: RefCell<Vec<(u64, bool)>>,
+    /// The task agents whose tabs' media was paused, in order.
+    paused: RefCell<Vec<String>>,
     /// Tabs the core holds in a Space that its list of the Space's tabs leaves out.
     unlisted: RefCell<HashSet<u64>>,
     /// The file fields the agents dropped.
@@ -377,6 +379,10 @@ impl Browser for Made {
 
     fn set_muted(&self, tab: u64, muted: bool) {
         self.muted.borrow_mut().push((tab, muted));
+    }
+
+    fn pause_media(&self, agent: &str) {
+        self.paused.borrow_mut().push(agent.into());
     }
 
     /// A task's Space is 100 and up, in the order they're made, where `from` says. As the core's,
@@ -16518,6 +16524,7 @@ pub(crate) mod kept;
 #[cfg(unix)]
 mod lines;
 mod looped;
+mod media_paused;
 #[cfg(unix)]
 mod not_our_tools;
 mod notes;
