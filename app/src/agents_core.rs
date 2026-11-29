@@ -6,7 +6,9 @@ use std::ffi::CString;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use browser::agents::{self, Agents, Browser, Failure, GlobalAgents, PageAction, TabInfo};
+use browser::agents::{
+    self, Agents, Browser, Failure, GlobalAgents, PageAction, TabInfo, TaskSpace,
+};
 use browser::log;
 use gpui::{App, AppContext};
 
@@ -348,13 +350,25 @@ impl Browser for Core {
         unsafe { bc::bc_tab_set_muted(tab, muted) };
     }
 
-    fn make_task_space(&self, agent: &str, agent_name: &str, like: u64, cx: &mut App) -> u64 {
-        // The core makes an agent's Space only in a profile on disk, whose history and cookies a
-        // private window's thread mustn't touch, so it gets none until one can be off the record.
-        if self.private_space(like) {
-            browser::log!("browser: no off-the-record space for a task from space {like}");
-            return 0;
-        }
+    fn make_task_space(&self, agent: &str, agent_name: &str, from: TaskSpace, cx: &mut App) -> u64 {
+        let like = match from {
+            TaskSpace::ProfileOf(like) => like,
+            TaskSpace::PrivateSessionOf(like) => {
+                let (Ok(id), Ok(named)) = (CString::new(agent), CString::new(agent_name)) else {
+                    return 0;
+                };
+                let space = unsafe {
+                    bc::bc_space_create_for_agent_private(
+                        named.as_ptr(),
+                        id.as_ptr(),
+                        named.as_ptr(),
+                        like,
+                    )
+                };
+                browser::log!("browser: made private space {space} for agent {agent} from {like}");
+                return space;
+            }
+        };
         let space = self.make_agent_space(agent, agent_name, cx);
         let profile = unsafe { bc::bc_space_profile(like) };
         if space != 0 && profile != 0 && !unsafe { bc::bc_space_set_profile(space, profile) } {

@@ -223,6 +223,29 @@ pub struct Status {
     pub held: Vec<(u64, SharedString)>,
 }
 
+/// Where a task's Space is made from the user's Space it was asked from, which the real core and a
+/// test's stand-in are both asked alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskSpace {
+    /// In the profile of a Space of the user's (bc_space_create_for_agent, bc_space_set_profile).
+    ProfileOf(u64),
+    /// In the private session of a private window's Space (bc_space_create_for_agent_private), so
+    /// its pages keep none of the profile's history, cookies or cache, and it goes with the
+    /// session: none is made once the window has gone.
+    PrivateSessionOf(u64),
+}
+
+impl TaskSpace {
+    /// From `home`, the Space a thread was asked from, and whether the thread is a private
+    /// window's (`Task::private`), which it stays after that window has gone.
+    pub fn of(home: u64, private: bool) -> TaskSpace {
+        match private {
+            true => TaskSpace::PrivateSessionOf(home),
+            false => TaskSpace::ProfileOf(home),
+        }
+    }
+}
+
 /// What the agents ask of the browser: the core, in main.rs, or what a test makes up. Calls into
 /// the core take the app, as one may tell the windows something before it returns.
 pub trait Browser {
@@ -330,10 +353,9 @@ pub trait Browser {
     fn separate(&self, tab: u64, cx: &mut App);
     /// Mutes or unmutes `tab`'s sound (bc_tab_set_muted).
     fn set_muted(&self, tab: u64, muted: bool);
-    /// Makes the hidden Space of the task agent `agent`, named `name`, in the profile of the
-    /// user's Space `like` (bc_space_create_for_agent, bc_space_set_profile), or 0 for none, as
-    /// for a private window's until the core can make one in its off-the-record session.
-    fn make_task_space(&self, agent: &str, name: &str, like: u64, cx: &mut App) -> u64;
+    /// Makes the hidden Space of the task agent `agent`, named `name`, where `from` says, or 0 for
+    /// none, as for a private window's whose session has ended.
+    fn make_task_space(&self, agent: &str, name: &str, from: TaskSpace, cx: &mut App) -> u64;
     /// Deletes a task's Space, with its tabs.
     fn delete_space(&self, space: u64, cx: &mut App);
     /// The Spaces of task agents, as a run before may have left them.
@@ -6060,8 +6082,8 @@ impl Agents {
         match self.browser.agent_space(agent) {
             0 => match self.task(agent) {
                 Some(task) => {
-                    let (named, home) = (task.name.clone(), task.home);
-                    let space = self.browser.make_task_space(agent, &named, home, cx);
+                    let (named, from) = (task.name.clone(), TaskSpace::of(task.home, task.private));
+                    let space = self.browser.make_task_space(agent, &named, from, cx);
                     self.task_space_made(agent, space);
                     space
                 }

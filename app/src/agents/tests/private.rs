@@ -39,7 +39,6 @@ fn a_private_windows_thread_in_the_loop_goes_on_from_memory_and_writes_nothing(
     let accounts = vec![account(&stand, "p-key", "Maker P")];
     let (browser, agents) = browser_with(Some(&profile), accounts, cx);
     browser.private.borrow_mut().push(PRIVATE);
-    browser.off_the_record.set(true);
     (browser.tabs.borrow_mut()).push((95, PRIVATE, "Private stay", "https://private.example/"));
     agents.update(cx, |agents, cx| agents.set_your_tabs(true, cx));
     let road = agents.read_with(cx, |agents, _| agents.loop_road("p-key", None));
@@ -50,6 +49,10 @@ fn a_private_windows_thread_in_the_loop_goes_on_from_memory_and_writes_nothing(
         .expect("started");
     let space = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().space);
     assert!(space != 0 && space != PRIVATE, "{space}");
+    assert_eq!(
+        *browser.task_from.borrow(),
+        [TaskSpace::PrivateSessionOf(PRIVATE)]
+    );
     done(&agents, &agent, cx);
     agents.update(cx, |agents, cx| agents.reply(&agent, REPLY, cx));
     done(&agents, &agent, cx);
@@ -88,7 +91,6 @@ fn a_private_windows_thread_on_a_program_keeps_no_session_and_writes_nothing(
     use crate::agents::runner::Out;
     let run = Run::new("private-program", cx);
     run.browser.private.borrow_mut().push(PRIVATE);
-    run.browser.off_the_record.set(true);
     let agent = (run.agents)
         .update(cx, |agents, cx| {
             agents.start_task(Cli::Claude, ASKED, None, PRIVATE, Tier::default(), cx)
@@ -104,6 +106,10 @@ fn a_private_windows_thread_on_a_program_keeps_no_session_and_writes_nothing(
         "{args:?}"
     );
     assert!(first.starts_with(ASKED), "{first}");
+    assert_eq!(
+        *run.browser.task_from.borrow(),
+        [TaskSpace::PrivateSessionOf(PRIVATE)]
+    );
     run.said(&agent, Out::Said(FIRST.into()), cx);
     run.said(&agent, Out::Ended(None), cx);
     (run.agents).update(cx, |agents, cx| agents.reply(&agent, REPLY, cx));
@@ -131,9 +137,9 @@ fn a_private_windows_thread_on_a_program_keeps_no_session_and_writes_nothing(
     }
 }
 
-/// While the core can make a private window's thread no Space in its off-the-record session, a
-/// private window starts none: nothing is made, no assistant runs and nothing is kept, where the
-/// same words from a Space of the user's start one.
+/// Where the core makes a private window's thread no Space in its session, as once the session has
+/// ended with the window still closing, the window starts none: nothing is made, no assistant runs
+/// and nothing is kept, where the same words from a Space of the user's start one.
 #[gpui::test]
 fn a_private_window_starts_no_thread_where_it_would_have_no_private_space(cx: &mut TestAppContext) {
     let stand = stand(vec![
@@ -143,6 +149,7 @@ fn a_private_window_starts_no_thread_where_it_would_have_no_private_space(cx: &m
     let accounts = vec![account(&stand, "p-key", "Maker P")];
     let (browser, agents) = browser_with(None, accounts, cx);
     browser.private.borrow_mut().push(PRIVATE);
+    browser.session_ended.set(true);
     let road = agents
         .read_with(cx, |agents, _| agents.loop_road("p-key", None))
         .expect("a road");
@@ -153,6 +160,10 @@ fn a_private_window_starts_no_thread_where_it_would_have_no_private_space(cx: &m
     assert_eq!(from_private, None);
     assert!(agents.read_with(cx, |agents, _| agents.tasks.tasks.is_empty()));
     assert!(browser.made.borrow().is_empty());
+    assert_eq!(
+        *browser.task_from.borrow(),
+        [TaskSpace::PrivateSessionOf(PRIVATE)]
+    );
     assert_eq!(stand.seen.lock().unwrap().len(), 1, "a turn ran");
 
     let agent = agents
@@ -162,4 +173,55 @@ fn a_private_window_starts_no_thread_where_it_would_have_no_private_space(cx: &m
         .expect("started");
     done(&agents, &agent, cx);
     assert_eq!(browser.made.borrow().len(), 1);
+}
+
+/// A private window's thread asks for its Space in the window's session, as the real adapter does
+/// (bc_space_create_for_agent_private), from its start to its end. Once the window has gone and
+/// its session with it, taking the thread's Space and tabs, the thread's next tab asks the same
+/// again and gets none: never a Space in the profile, whose history and cookies it would keep.
+#[gpui::test]
+fn a_private_windows_thread_asks_its_session_again_and_never_the_profile(cx: &mut TestAppContext) {
+    let stand = stand(vec![
+        listing("p", "P"),
+        events(&[json!({ "say": FIRST }), json!({ "done": "stop" })]),
+    ]);
+    let accounts = vec![account(&stand, "p-key", "Maker P")];
+    let (browser, agents) = browser_with(None, accounts, cx);
+    browser.private.borrow_mut().push(PRIVATE);
+    let road = agents.read_with(cx, |agents, _| agents.loop_road("p-key", None));
+    let agent = agents
+        .update(cx, |agents, cx| {
+            agents.start_task(road?, ASKED, None, PRIVATE, Tier::default(), cx)
+        })
+        .expect("started");
+    done(&agents, &agent, cx);
+    assert_eq!(
+        *browser.task_from.borrow(),
+        [TaskSpace::PrivateSessionOf(PRIVATE)]
+    );
+
+    // The window closes, and the core ends its session with the thread's Space.
+    browser.private.borrow_mut().clear();
+    browser.agent_spaces.borrow_mut().remove(&agent);
+    let tabs = browser.tabs.borrow().len();
+    let opened = call(
+        &agents,
+        &agent,
+        "open_tab",
+        json!({ "url": "https://example.com/" }),
+        cx,
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        *browser.task_from.borrow(),
+        [TaskSpace::PrivateSessionOf(PRIVATE); 2]
+    );
+    assert_eq!(
+        browser.made.borrow().len(),
+        1,
+        "a Space made in the profile"
+    );
+    assert_eq!(browser.tabs.borrow().len(), tabs, "a tab opened");
+    let answer = opened.try_recv().expect("an answer");
+    assert!(answer.error, "{}", answer.text);
 }
