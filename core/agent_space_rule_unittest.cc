@@ -307,6 +307,41 @@ TEST(AgentSpaceRuleTest, AnAgentHasNoPageTheUserKeptFromItsPrivateSpace) {
   EXPECT_FALSE(AgentHas("app", /*holder=*/""));
 }
 
+// The user gives a private thread's page they kept in a private window back to its thread, its page
+// as it is, in the session it never left (#4465).
+TEST(AgentSpaceRuleTest, APrivateWindowsTabMovesIntoAnAgentsSpaceOfItsSession) {
+  EXPECT_TRUE(MovesIntoPrivate({.from_private_window = true,
+                                .to_private_agents = true,
+                                .same_profile = true,
+                                .session_runs = true}));
+}
+
+// A tab of the profile's own, with its history and cookies, never reaches a private session's page.
+TEST(AgentSpaceRuleTest, NoTabOfTheProfilesOwnMovesIntoAnAgentsPrivateSpace) {
+  EXPECT_FALSE(
+      MovesIntoPrivate({.to_private_agents = true, .same_profile = true, .session_runs = true}));
+}
+
+// Another profile's private session is another session, whose cookies the page doesn't have.
+TEST(AgentSpaceRuleTest, NoTabOfAnotherPrivateSessionMovesIntoAnAgentsPrivateSpace) {
+  EXPECT_FALSE(MovesIntoPrivate(
+      {.from_private_window = true, .to_private_agents = true, .session_runs = true}));
+}
+
+// Once its window is closing, or the agent's Space is going, the session has nowhere to keep it.
+TEST(AgentSpaceRuleTest, NoTabMovesIntoAnAgentsPrivateSpaceOnceItsSessionHasEnded) {
+  EXPECT_FALSE(MovesIntoPrivate(
+      {.from_private_window = true, .to_private_agents = true, .same_profile = true}));
+}
+
+// A private page goes nowhere it would read or write the profile's own history and cookies: not an
+// agent's Space of the profile's own, nor the user's Spaces of it, whichever profile.
+TEST(AgentSpaceRuleTest, APrivateWindowsTabNeverMovesIntoAProfilesOwnSpace) {
+  EXPECT_FALSE(
+      MovesIntoPrivate({.from_private_window = true, .same_profile = true, .session_runs = true}));
+  EXPECT_FALSE(MovesIntoPrivate({.from_private_window = true, .session_runs = true}));
+}
+
 TEST(AgentSpaceRuleTest, AProfilesAnswerComesOnceWithTheVisitItRead) {
   std::vector<int64_t> heard;
   {

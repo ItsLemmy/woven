@@ -177,6 +177,26 @@ bool MovesOutOfPrivate(const PrivateMove& move);
 // longer.
 bool AgentHas(std::string_view agent, std::string_view holder);
 
+// A move the user asks of a tab into an agent's Space in a private session (#4465).
+struct PrivateGiveBack {
+  // The tab is in a private window's Space, the user's, whose pages are in its profile's private
+  // session.
+  bool from_private_window = false;
+  // The Space it goes to is an agent's in a private session.
+  bool to_private_agents = false;
+  // Both are of one profile, so one private session.
+  bool same_profile = false;
+  // The session runs: the tab's window is open and not closing, and the agent's Space stays.
+  bool session_runs = false;
+};
+
+// Whether the tab moves, which gives a private thread's page the user kept back to its thread:
+// only from a private window's Space into an agent's Space of that profile's private session while
+// it runs, its page as it is, as Chrome moves a tab between incognito windows. Never from the
+// profile's own Spaces, whose history and cookies the page has, nor another profile's session, nor
+// into an agent's Space of the profile's own, nor once the session has ended.
+bool MovesIntoPrivate(const PrivateGiveBack& move);
+
 // Whether a tab may open in a Space of the profile whose folder is |profile| when Chrome gives the
 // profile whose folder is |given|: only that one. Chrome gives the first profile for one that
 // hasn't loaded, and a page opened there would use another profile's sign-ins.

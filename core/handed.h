@@ -2,7 +2,8 @@
 // agent's Space: what the core keeps of it, so that it's the user's still wherever the user's tabs
 // are kept, and comes back where it left. Which tabs may be given is handed_give_rule's, where one
 // comes back handed_place's, its way back into its Space handed_back's, and how far through its
-// history one may be taken handed_history's.
+// history one may be taken handed_history's, as for a page the user gave back to a private thread
+// (BindHistory).
 
 #ifndef BROWSER_CORE_HANDED_H_
 #define BROWSER_CORE_HANDED_H_
@@ -47,8 +48,6 @@ struct Mark {
   // favorite meanwhile, or moved it into a Space, it comes back a Today tab at the top of |home|.
   // After a quit the favorite is the keeper, at that URL.
   bc_id tile = 0;
-  // The history it had then, which stays the user's.
-  handed_history::Bound history;
   // What its page's asks for the camera and the microphone are answered by
   // (agent_permission_rule.h): the origin its page was on at the give, whether the user holds it
   // by a press of their own (TakenOver) and not by a hold made for them, and which of the two its
@@ -63,8 +62,8 @@ struct Mark {
   content::WeakDocumentPtr call_in;
 };
 
-// What's kept of |tab| as it leaves |from|, a Space of the user's, for an agent's: all but its
-// history, which Given takes once it's the agent's.
+// What's kept of |tab| as it leaves |from|, a Space of the user's, for an agent's. Its history is
+// bound once it's the agent's (Given).
 Mark Leaving(const Space& from, bc_id tab);
 
 // |tab| was given to an agent, and |left| is what Leaving made of it before it went.
@@ -91,7 +90,8 @@ const Mark* Of(bc_id tab);
 // Each handed tab's mark.
 const std::map<bc_id, Mark>& All();
 
-// |tab| left the agent's Space, or closed: it's handed no longer.
+// |tab| left the agent's Space, or closed: it's handed no longer, and its history is all the
+// user's again.
 void Left(bc_id tab);
 
 // bc_tab_return_from_agent. A window showing it goes with it, unless not |follows|, as for a tab
@@ -104,14 +104,25 @@ bool Return(bc_id tab, bool follows = true);
 // unseen has that long again before it's archived or its page unloads.
 void UsersAgain(bc_id tab);
 
-// The history |tab|'s page has now is the user's from here, but for the entry it's on: at the
-// give, when the user hands the tab back after holding it, and when its page is made again, as an
-// unloaded tab's is. Nothing for a tab that isn't handed or has no page.
+// |tab| comes into an agent's hands from the user's: at the give (Given), and as the user gives a
+// private thread's page they kept back to it (bc_tab_move_to_space, #4465), which leaves the agent
+// the same. The history its page has now is the user's from here, but for the entry it's on, until
+// it leaves the agent's Space or closes (Left); a tab without its page is bound as its page is
+// made.
+void BindHistory(bc_id tab);
+
+// The same again for a tab whose history is bound: when the user hands it back after holding it,
+// and when its page is made again, as an unloaded tab's is. Nothing for one that isn't or has no
+// page.
 void BoundHistory(bc_id tab);
+
+// Whether |tab|'s history is bound (BindHistory): no copy is made of it meanwhile, as the copy
+// would be the agent's, with all of it.
+bool HistoryBound(bc_id tab);
 
 // Whether |tab| may be taken to the entry of its history with the id |entry|
 // (NavigationEntry::GetUniqueID), by a page's own traversal (|from_page|) or the browser's: any,
-// unless it's handed. What Chromium asks before each traversal of a handed tab.
+// unless its history is bound. What Chromium asks before each traversal of a bound tab.
 bool MayGoTo(bc_id tab, int entry, bool from_page);
 
 // The same for the agent's own back and forward, which ask first, to say why not: never the
@@ -120,8 +131,8 @@ bool AgentMayGoTo(bc_id tab, int entry);
 
 // Whether |tab|'s own step to the entry |offset| from the one it's on, -1 for back and 1 for
 // forward, is one it may take: what its back and forward are lit by, and its history's list made
-// of. Any for a tab that isn't handed, and none for a handed one without its page, unless the user
-// holds it: its history is bound again as its page is made.
+// of. Any for a tab whose history isn't bound, and none for a bound one without its page, unless
+// the user holds it: its history is bound again as its page is made.
 bool MayStep(bc_id tab, int offset);
 
 // |home|'s Today tabs with the Today tabs handed out of it among them, each where it would come

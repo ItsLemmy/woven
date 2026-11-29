@@ -1,6 +1,7 @@
 #include "browser_core/handed_history.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -11,20 +12,31 @@ namespace {
 
 // A tab's history as Chromium keeps it: its entries by id, and the one it's on. Each road below
 // names the entry it would take the tab to, as NavigationControllerImpl::GoToIndex is given it,
-// and goes there only if the bound lets it.
+// and goes there only if the bound lets it, which the core keeps by the tab's id (handed.cc).
 class Tab {
  public:
   Tab(std::vector<int> entries, size_t on) : entries_(std::move(entries)), on_(on) {}
 
   int on() const { return entries_[on_]; }
 
-  // bc_tab_give_to_agent, Hand Back after the user held the tab, and a page made again.
-  void Bind() { bound_.Set(entries_, on()); }
+  // The tab comes into the agent's hands from the user's: bc_tab_give_to_agent, and the user
+  // giving a private thread's page they kept back to it (bc_tab_move_to_space, #4465).
+  void Bind() { bounds_.Set(kId, entries_, on()); }
+  // The same for a tab without its page, which has no entries yet.
+  void BindWithoutPage() { bounds_.Set(kId, {}, 0); }
+  // Hand Back after the user held the tab, and its page made again: bound again if it's bound.
+  void Rebind() {
+    if (bounds_.Has(kId)) {
+      Bind();
+    }
+  }
   void TakeOver() { held_ = true; }
   void HandBack() {
     held_ = false;
-    Bind();
+    Rebind();
   }
+  // Out of the agent's Space, or closed.
+  void Leave() { bounds_.Free(kId); }
 
   // A link followed or an address opened: a new entry after the one the tab is on, and those
   // ahead of it are gone.
@@ -66,7 +78,7 @@ class Tab {
 
   bool May(int offset) const {
     const int index = static_cast<int>(on_) + offset;
-    return Has(index) && bound_.MayGoTo(entries_[index], held_, /*from_page=*/false);
+    return Has(index) && bounds_.MayGoTo(kId, entries_[index], held_, /*from_page=*/false);
   }
 
   bool Step(int offset, bool from_page) {
@@ -75,17 +87,19 @@ class Tab {
   }
 
   bool GoTo(size_t index, bool from_page) {
-    if (!bound_.MayGoTo(entries_[index], held_, from_page)) {
+    if (!bounds_.MayGoTo(kId, entries_[index], held_, from_page)) {
       return false;
     }
     on_ = index;
     return true;
   }
 
+  static constexpr uint64_t kId = 7;
+
   std::vector<int> entries_;
   size_t on_;
   bool held_ = false;
-  Bound bound_;
+  Bounds bounds_;
 };
 
 // The user's tab went 1, 2, 3 and back to 2, where they handed it over: 1 is behind, 3 ahead.
@@ -323,6 +337,57 @@ TEST(HandedHistory, ATabHandedOnItsOnlyEntryHasNothingBehindIt) {
   tab.Open(8);
   EXPECT_TRUE(tab.Back());
   EXPECT_FALSE(tab.Back());
+}
+
+// The user gives a private thread's page they kept back to it (#4465): what they visited while it
+// was theirs is theirs, as a given tab's history is, and what the agent opens from there its own.
+TEST(HandedHistory, APageGivenBackToAPrivateThreadIsBoundAsAGivenTabIs) {
+  // The thread's page went 1, 2; the user kept it, went on to 3 and 4, and gave it back on 4.
+  Tab tab({1, 2, 3, 4}, 3);
+  tab.Bind();
+  EXPECT_FALSE(tab.CanBack());
+  EXPECT_FALSE(tab.Back());
+  EXPECT_FALSE(tab.GoToEntry(-3));
+  EXPECT_FALSE(tab.HistoryGo(-1));
+  EXPECT_FALSE(tab.TraverseTo(2));
+  EXPECT_EQ(tab.on(), 4);
+  tab.Open(5);
+  tab.Open(6);
+  EXPECT_TRUE(tab.Back());
+  EXPECT_TRUE(tab.HistoryGo(-1));
+  EXPECT_EQ(tab.on(), 4);
+  EXPECT_FALSE(tab.Back());
+  EXPECT_TRUE(tab.TraverseTo(6));
+}
+
+// The agent's own tab, never the user's, goes through all of its history, held and handed back
+// too.
+TEST(HandedHistory, ATabTheAgentOpenedGoesThroughAllOfItsHistory) {
+  Tab tab({1, 2, 3}, 2);
+  tab.TakeOver();
+  tab.HandBack();
+  EXPECT_TRUE(tab.Back());
+  EXPECT_TRUE(tab.HistoryGo(-1));
+  EXPECT_EQ(tab.on(), 1);
+}
+
+// One bound without its page, as an unloaded tab is given, is bound as its page is made.
+TEST(HandedHistory, ATabBoundWithoutItsPageIsBoundAsItsPageIsMade) {
+  Tab tab({1, 2, 3}, 2);
+  tab.BindWithoutPage();
+  tab.Rebind();
+  EXPECT_FALSE(tab.Back());
+  EXPECT_EQ(tab.on(), 3);
+}
+
+// Out of the agent's Space, its history is all the user's again, and stays so through a hold.
+TEST(HandedHistory, ATabsHistoryIsUnboundAsItLeavesTheAgentsSpace) {
+  Tab tab({1, 2, 3}, 2);
+  tab.Bind();
+  tab.Leave();
+  tab.HandBack();
+  EXPECT_TRUE(tab.HistoryGo(-2));
+  EXPECT_EQ(tab.on(), 1);
 }
 
 }  // namespace
