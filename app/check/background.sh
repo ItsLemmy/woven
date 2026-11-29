@@ -69,20 +69,37 @@ quit_launched() {
   ! pgrep -f "$procs" > /dev/null || fail "Chromium helper processes were left running"
 }
 
-# Diagnosis for #4519, to come out: whether this runner's `open -g` keeps TextEdit behind.
+# Diagnosis for #4519, to come out: whether this runner keeps an app launched not to activate
+# behind, Calculator by `open -g` and by NSWorkspace with activates off.
+control() {
+  osascript -l JavaScript -e '
+    ObjC.import("AppKit");
+    let app = null;
+    for (let i = 0; i < 200 && !app; i++) {
+      const all = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.calculator");
+      if (all.count > 0 && all.objectAtIndex(0).isFinishedLaunching) app = all.objectAtIndex(0);
+      else delay(0.05);
+    }
+    delay(2);
+    app ? "active " + (app.isActive ? 1 : 0) : "didn'"'"'t launch"' 2>&1
+  osascript -e 'tell application id "com.apple.calculator" to quit' > /dev/null 2>&1 || true
+  for _ in $(seq 50); do
+    pgrep -x Calculator > /dev/null || break
+    sleep 0.1
+  done
+}
 finder_in_front
-open -g -a TextEdit
-echo "control: $(osascript -l JavaScript -e '
+open -g -a Calculator
+echo "control: Calculator by open -g $(control)"
+finder_in_front
+osascript -l JavaScript -e '
   ObjC.import("AppKit");
-  let app = null;
-  for (let i = 0; i < 200 && !app; i++) {
-    const all = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.TextEdit");
-    if (all.count > 0 && all.objectAtIndex(0).isFinishedLaunching) app = all.objectAtIndex(0);
-    else delay(0.05);
-  }
-  delay(2);
-  app ? "TextEdit by open -g active " + (app.isActive ? 1 : 0) : "TextEdit didn'"'"'t launch"' 2>&1)"
-osascript -e 'tell application "TextEdit" to quit' > /dev/null 2>&1 || true
+  const config = $.NSWorkspaceOpenConfiguration.configuration;
+  config.setActivates(false);
+  $.NSWorkspace.sharedWorkspace.openApplicationAtURLConfigurationCompletionHandler(
+    $.NSURL.fileURLWithPath("/System/Applications/Calculator.app"), config, null);
+  delay(1);' > /dev/null 2>&1 || true
+echo "control: Calculator by NSWorkspace, activates off, $(control), front $(frontmost) with Finder $finder"
 
 finder_in_front
 # When the app comes forward, from open's start.
