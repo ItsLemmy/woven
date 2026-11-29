@@ -75,7 +75,7 @@ fn up_and_down_bring_back_the_threads_own_messages(cx: &mut TestAppContext) {
     assert!(reply.read_with(cx, |input, _| input.composing()));
 }
 
-/// The plus under a thread that takes files offers the bar's File or Folder, and what the user
+/// The plus under a thread that takes files offers the bar's File… and Folder…, and what the user
 /// picks in the system's panel goes to the thread as theirs: each file, and a folder only where
 /// ilo would give it. Under one that takes none the plus is disabled and opens nothing.
 #[gpui::test]
@@ -107,9 +107,11 @@ fn the_plus_adds_a_folder_or_files_to_a_thread_that_takes_them(cx: &mut TestAppC
             false => assert_eq!(rows, None, "a disabled plus opened a menu"),
             true => assert_eq!(
                 rows,
-                Some(vec![
-                    MenuEntry::label(crate::plus::FILE_OR_FOLDER).to_string()
-                ])
+                Some(
+                    [crate::plus::FILE, crate::plus::FOLDER]
+                        .map(|row| MenuEntry::label(row).to_string())
+                        .to_vec()
+                )
             ),
         }
     }
@@ -488,4 +490,59 @@ fn a_removal_and_a_failed_copy_are_quiet_lines_by_name_or_count() {
         }),
         format!("{PRODUCT} \u{b7} Couldn\u{2019}t copy 3 files to this thread")
     );
+}
+
+/// An @ in a thread's reply opens the plus's menu on its search (AT1): File… and Folder…, as the
+/// thread takes files, no tab, as a thread going takes none. A pick takes the @ out and opens
+/// the system's panel; where the thread takes no files the @ opens nothing and stays.
+#[gpui::test]
+fn an_at_in_the_reply_opens_the_add_menu_on_its_search(cx: &mut TestAppContext) {
+    type Shown = Rc<RefCell<Option<(Vec<MenuEntry>, crate::text_input::Chosen)>>>;
+    let (shell, _, cx) = shown(cx);
+    let shown_menu: Shown = Rc::default();
+    let into = shown_menu.clone();
+    cx.update(|_, cx| {
+        cx.set_global(crate::menu::EntriesMenu(Rc::new(
+            move |items, _, _, _, chosen, _| *into.borrow_mut() = Some((items, chosen)),
+        )))
+    });
+    for adds_files in [false, true] {
+        let talk = Conversation {
+            adds_files,
+            ..conversation(1)
+        };
+        shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+        cx.run_until_parked();
+        let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+        let reply = view.read_with(cx, |view, _| view.reply.clone());
+        cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+        reply.update_in(cx, |input, window, cx| {
+            input.set_text("Sum these ".into(), 10, window, cx)
+        });
+        cx.run_until_parked();
+        cx.simulate_input("@");
+        cx.run_until_parked();
+        let Some((items, chosen)) = shown_menu.borrow_mut().take() else {
+            assert!(!adds_files, "the @ opened nothing");
+            assert_eq!(typed(&reply, cx), "Sum these @");
+            continue;
+        };
+        assert!(adds_files, "an @ opened a menu with nothing to add");
+        let titles: Vec<String> = items.iter().map(|item| item.title.to_string()).collect();
+        let rows = [
+            crate::plus::ADD_TO_THREAD,
+            crate::plus::FILE,
+            crate::plus::FOLDER,
+        ];
+        assert_eq!(titles, rows.map(|row| MenuEntry::label(row).to_string()));
+        assert!(items[0].field);
+        cx.update(|window, cx| chosen(crate::menu::Closed::Chose(1), window, cx));
+        cx.run_until_parked();
+        assert_eq!(typed(&reply, cx), "Sum these ");
+        assert!(cx.did_prompt_for_paths(), "no panel opened");
+        cx.simulate_path_prompt_response(|asked| {
+            assert!(asked.files && !asked.directories && asked.multiple);
+            None
+        });
+    }
 }

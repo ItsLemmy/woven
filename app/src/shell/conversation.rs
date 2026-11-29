@@ -338,6 +338,9 @@ pub struct TalkView {
     pastes: crate::pastes::Pastes,
     /// The plus before the level's chip, the add menu's (`crate::plus`).
     plus: crate::plus::Plus,
+    /// The reply's text as last seen, and what hears it change from the view's first frame: an @
+    /// typed there opens the add menu (`crate::plus::at_typed`).
+    reply_seen: (String, Option<gpui::Subscription>),
     /// Where the last frame drew Take Over on the lines: once, on the live line.
     take_over_drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// The page row's case as last logged, with the page it was for.
@@ -590,6 +593,7 @@ impl Shell {
                         files_drawn: Rc::default(),
                         pastes,
                         plus: crate::plus::Plus::default(),
+                        reply_seen: (String::new(), None),
                         take_over_drawn: Rc::default(),
                         row_logged: Cell::default(),
                         hand_back_drawn: Rc::default(),
@@ -3739,7 +3743,7 @@ impl TalkView {
         );
         let plus = (self.plus).draw(
             "conversation-plus",
-            self.reply_rows(cx),
+            self.reply_rows(false, cx),
             &plus,
             cx.entity_id(),
         );
@@ -3842,16 +3846,52 @@ impl TalkView {
         cx.notify();
     }
 
-    /// The plus's rows under the reply field: File or Folder, as the bar's, where the thread takes
-    /// files; with none the plus is disabled.
-    fn reply_rows(&self, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
-        if !self.shown.as_ref().is_some_and(|talk| talk.adds_files) {
-            return Vec::new();
-        }
+    /// The add menu's rows under the reply field (`crate::plus::rows`), `searched` for an @'s:
+    /// File… and Folder…, as the bar's, where the thread takes files. A thread going has no road
+    /// to take a tab, so it lists none. With none the plus is disabled.
+    fn reply_rows(&self, searched: bool, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
         let view = cx.entity().downgrade();
-        vec![crate::plus::file_or_folder(move |paths, cx| {
-            view.update(cx, |view, cx| view.added(paths, cx)).ok();
-        })]
+        let added = (self.shown.as_ref().is_some_and(|talk| talk.adds_files)).then(|| {
+            Rc::new(move |paths, cx: &mut gpui::App| {
+                view.update(cx, |view, cx| view.added(paths, cx)).ok();
+            }) as crate::plus::Added
+        });
+        crate::plus::rows(None, added, searched)
+    }
+
+    /// The reply's text changed: an @ just typed opens the add menu on its search, as the bar's.
+    fn reply_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.reply.read(cx);
+        if input.composing() {
+            return;
+        }
+        let (now, caret) = (input.text().to_string(), input.selection().start);
+        if now == self.reply_seen.0 {
+            return;
+        }
+        let before = std::mem::replace(&mut self.reply_seen.0, now);
+        let Some(at) = crate::plus::at_typed(&before, &self.reply_seen.0, caret) else {
+            return;
+        };
+        let view = cx.entity().downgrade();
+        let first: Rc<dyn Fn(&mut Window, &mut gpui::App)> = Rc::new(move |window, cx| {
+            view.update(cx, |view, cx| view.take_at(at, window, cx))
+                .ok();
+        });
+        let rows = crate::plus::after(self.reply_rows(true, cx), first);
+        let drop = crate::tokens::command_bar::CHOICES_MENU_DROP;
+        self.plus.open(rows, cx.entity_id(), drop, window, cx);
+    }
+
+    /// The @ that opened the add menu goes from the reply, the caret where it was.
+    fn take_at(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut text = self.reply.read(cx).text().to_string();
+        if text.get(at..at + 1) != Some("@") {
+            return;
+        }
+        text.remove(at);
+        self.reply
+            .update(cx, |input, cx| input.set_text(text.into(), at, window, cx));
     }
 
     /// What the user picked in the system's panel goes to the thread as theirs: each file, and
@@ -5357,6 +5397,13 @@ impl Render for TalkView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.a11y = window.is_a11y_active();
         self.step_ilo_keys(window, cx);
+        if self.reply_seen.1.is_none() {
+            self.reply_seen.0 = self.reply.read(cx).text().to_string();
+            let heard = cx.observe_in(&self.reply, window, |view: &mut Self, _, window, cx| {
+                view.reply_edited(window, cx)
+            });
+            self.reply_seen.1 = Some(heard);
+        }
         let now = Instant::now();
         let still = crate::motion::still(cx);
         let asked = self

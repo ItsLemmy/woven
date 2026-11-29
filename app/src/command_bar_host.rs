@@ -406,10 +406,14 @@ fn start_thread(
             tier,
             model: model.clone(),
             effort: effort.map(String::from),
-            pages: Vec::new(),
+            // The tabs picked on the composer's add menu, by their addresses alone.
+            pages: files.pages.clone(),
             // From the system's panel off the composer's plus alone, which the start gives the
             // thread only inside its wall.
-            files: files.clone(),
+            files: browser::agents::files::Picked {
+                pages: Vec::new(),
+                ..files.clone()
+            },
             // Pasted into the composer, which go with the first message.
             pictures: pictures.clone(),
         };

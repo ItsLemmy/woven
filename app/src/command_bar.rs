@@ -1908,9 +1908,12 @@ impl CommandBar {
         if self.commands.is_some() {
             return self.list_commands(text, window, cx);
         }
-        // What an ask types is the task, which nothing suggests for.
+        // What an ask types is the task, which nothing suggests for. An @ opens the add menu.
         if self.ask.is_some() {
-            self.asked = text;
+            let before = std::mem::replace(&mut self.asked, text);
+            if let Some(at) = crate::plus::at_typed(&before, &self.asked, selection.start) {
+                self.open_at_menu(at, window, cx);
+            }
             return cx.notify();
         }
         // Chrome completes only typing at the end: not a deletion, a paste, or with the caret
@@ -2483,7 +2486,11 @@ impl CommandBar {
     /// the level and on the model its menus hold. Nothing with no words or no assistant ready.
     fn run_ask(&mut self, by: By, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.ask.as_ref() else { return };
-        let (tier, effort, files) = (ask.tier, ask.effort, ask.picked.clone());
+        let files = Picked {
+            pages: ask.pastes.pages(),
+            ..ask.picked.clone()
+        };
+        let (tier, effort) = (ask.tier, ask.effort);
         // Its long pastes go after its words, and its images with them.
         let asked = ask.pastes.message(self.input.read(cx).text().trim());
         let pictures = ask.pastes.pictures();
@@ -2684,18 +2691,59 @@ impl CommandBar {
         Some(effort_words(levels, default, ask.effort).into())
     }
 
-    /// The plus's rows in the composer, each a `crate::plus::Row`: File or Folder where this
-    /// system can wall a thread in with the user's files, whose panel's picks come to `added`.
-    /// With none the plus is disabled.
-    fn add_rows(&self, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
-        let mut rows = Vec::new();
-        if self.host.files_available(cx) {
-            let bar = cx.entity().downgrade();
-            rows.push(crate::plus::file_or_folder(move |paths, cx| {
+    /// The add menu's rows in the composer (`crate::plus::rows`), `searched` for an @'s: the
+    /// Space's tabs, a pick of one a chip in the composer (`add_page`), then File… and Folder…
+    /// where this system can wall a thread in with the user's files, whose panel's picks come to
+    /// `added`.
+    fn add_rows(&self, searched: bool, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
+        let bar = cx.entity().downgrade();
+        let tabs = crate::plus::Tabs {
+            tabs: self.tabs.clone(),
+            picked: Rc::new(move |tab, cx| {
+                bar.update(cx, |bar, cx| bar.add_page(tab, cx)).ok();
+            }),
+        };
+        let bar = cx.entity().downgrade();
+        let added = (self.host.files_available(cx)).then(|| {
+            Rc::new(move |paths, cx: &mut App| {
                 bar.update(cx, |bar, cx| bar.added(paths, cx)).ok();
-            }));
+            }) as crate::plus::Added
+        });
+        crate::plus::rows(Some(tabs), added, searched)
+    }
+
+    /// A tab picked on the add menu: a chip in the composer, by its title, whose thread opens a
+    /// copy of it by its address alone, never the tab itself (#4403).
+    fn add_page(&mut self, tab: shell::BarTab, cx: &mut Context<Self>) {
+        let Some(ask) = &mut self.ask else { return };
+        let (title, site) = crate::plus::titled(&tab);
+        ask.pastes.add_page(title, site, tab.url.to_string());
+        // A count, never an address.
+        log!("browser: composer pages {}", ask.pastes.pages().len());
+        cx.notify();
+    }
+
+    /// An @ typed at `at` in the composer: the add menu opens on its search (AT1), and a pick
+    /// takes the @ out first. Dismissed, the @ stays as typed.
+    fn open_at_menu(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let bar = cx.entity().downgrade();
+        let first: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
+            bar.update(cx, |bar, cx| bar.take_at(at, window, cx)).ok();
+        });
+        let rows = crate::plus::after(self.add_rows(true, cx), first);
+        let view = cx.entity_id();
+        self.plus.open(rows, view, CHOICES_MENU_DROP, window, cx);
+    }
+
+    /// The @ that opened the add menu goes from the composer, the caret where it was.
+    fn take_at(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut text = self.input.read(cx).text().to_string();
+        if text.get(at..at + 1) != Some("@") {
+            return;
         }
-        rows
+        text.remove(at);
+        self.input
+            .update(cx, |input, cx| input.set_text(text.into(), at, window, cx));
     }
 
     /// Opens the plus's menu, as a click on the plus does: only while the composer is open,
@@ -2705,7 +2753,7 @@ impl CommandBar {
         if self.ask.is_none() {
             return;
         }
-        let rows = self.add_rows(cx);
+        let rows = self.add_rows(false, cx);
         let view = cx.entity_id();
         self.plus.open(rows, view, CHOICES_MENU_DROP, window, cx);
     }
@@ -4138,7 +4186,7 @@ impl CommandBar {
         // its place with nothing to add.
         let (dim, plate) = (palette.on_overlay(DIM), palette.plate(CHIP));
         let look = choices::plus_look(dim, plate, PLUS, CHOICES_MENU_DROP, self.a11y);
-        let rows = self.add_rows(cx);
+        let rows = self.add_rows(false, cx);
         let plus = self.plus.draw(PLUS_ID, rows, &look, cx.entity_id());
         let picked = self.ask.as_ref().map(|ask| ask.picked.clone());
         let picked = picked.unwrap_or_default();

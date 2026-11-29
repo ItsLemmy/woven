@@ -440,10 +440,12 @@ pub fn paste_chip(
         remove: remove_said,
         help,
         image,
+        page,
     } = chip.clone();
-    let icon = match image {
-        true => "icons/image.svg",
-        false => "icons/text-align-start.svg",
+    let icon = match (image, page) {
+        (true, _) => "icons/image.svg",
+        (false, true) => "icons/globe.svg",
+        (false, false) => "icons/text-align-start.svg",
     };
     let opens = expand.is_some();
     let words = div()

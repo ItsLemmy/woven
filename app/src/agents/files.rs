@@ -224,20 +224,26 @@ impl std::fmt::Debug for Given {
 }
 
 /// What the user picked on the composer's `+` for the next task: files to attach, as the system's
-/// panel gave them, and a folder they granted. Never more than the start's: a reply carries none.
+/// panel gave them, a folder they granted, and the addresses of tabs, whose copies the thread
+/// opens (`Start::pages`). Never more than the start's: a reply carries none.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Picked {
     pub files: Vec<PathBuf>,
     pub folder: Option<Granted>,
+    pub pages: Vec<String>,
 }
 
 impl std::fmt::Debug for Picked {
     /// How many and never which, as a start's picks may reach a log (#3656).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Picked")
+        let mut picked = f.debug_struct("Picked");
+        picked
             .field("files", &self.files.len())
-            .field("folder", &self.folder.is_some())
-            .finish()
+            .field("folder", &self.folder.is_some());
+        if !self.pages.is_empty() {
+            picked.field("pages", &self.pages.len());
+        }
+        picked.finish()
     }
 }
 

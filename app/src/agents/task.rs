@@ -2737,6 +2737,7 @@ impl Agents {
         let why = (picked.folder.as_ref()).and_then(|folder| self.not_given(folder));
         let refused = why.and_then(|_| picked.folder.take());
         let names = Names::of(&Picked {
+            pages: Vec::new(),
             folder: refused.clone().or(picked.folder.clone()),
             files: picked.files.clone(),
         });

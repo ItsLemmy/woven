@@ -258,6 +258,11 @@ impl Host for Recorder {
         };
         let model = model.map_or(String::new(), |model| format!(" with {model:?}"));
         let effort = effort.map_or(String::new(), |effort| format!(" effort {effort}"));
+        // The tabs picked, by the addresses the thread opens copies of.
+        let pages = match files.pages.is_empty() {
+            true => String::new(),
+            false => format!(" pages {}", files.pages.join(" ")),
+        };
         // The files by name and the folder by its path, as the start is given them.
         let name =
             |path: &std::path::Path| path.file_name().unwrap().to_string_lossy().into_owned();
@@ -281,7 +286,7 @@ impl Host for Recorder {
             count => format!(" images {count}"),
         };
         self.record(format!(
-            "task {agent} {asked}{tier}{model}{effort}{files}{images}"
+            "task {agent} {asked}{tier}{model}{effort}{files}{pages}{images}"
         ));
     }
 
@@ -3597,6 +3602,15 @@ impl Bar {
         &mut self,
         open: fn(&mut CommandBar, &mut Window, &mut Context<CommandBar>),
     ) -> Option<(Vec<String>, Chosen)> {
+        self.menu_after(|bar| {
+            (bar.window)
+                .update(&mut bar.cx.cx, |bar, window, cx| open(bar, window, cx))
+                .unwrap();
+        })
+    }
+
+    /// The menu `act` showed, if one: its rows marked as `shown_menu` has them, and what closes it.
+    fn menu_after(&mut self, act: impl FnOnce(&mut Self)) -> Option<(Vec<String>, Chosen)> {
         let shown: Rc<RefCell<Option<(Vec<MenuEntry>, Chosen)>>> = Rc::default();
         let into = shown.clone();
         self.cx.update(|_, cx| {
@@ -3605,9 +3619,7 @@ impl Bar {
             )))
         });
         self.cx.run_until_parked();
-        (self.window)
-            .update(&mut self.cx.cx, |bar, window, cx| open(bar, window, cx))
-            .unwrap();
+        act(self);
         let (items, chosen) = shown.borrow_mut().take()?;
         let rows = (items.iter())
             .map(|item| {
@@ -3646,21 +3658,22 @@ impl Bar {
             .unwrap()
     }
 
-    /// Picks the add menu's row in the composer, and answers the system's panel with `paths`,
-    /// after checking it offers files and folders together, several at once.
+    /// Picks the add menu's Folder… in the composer where `paths` are folders alone, else its
+    /// File…, the menu's last two rows, and answers the system's panel with `paths`, after
+    /// checking it offers folders one at a time, or files several at once.
     fn add(&mut self, paths: Vec<std::path::PathBuf>) {
         let (rows, chosen) = self.menu_of(PLUS_ID).expect("the plus showed no menu");
-        assert_eq!(
-            rows,
-            [MenuEntry::label(crate::plus::FILE_OR_FOLDER).to_string()]
-        );
-        self.pick(chosen, 0);
+        let last = [crate::plus::FILE, crate::plus::FOLDER].map(|row| MenuEntry::label(row));
+        assert!(rows.ends_with(&last.map(String::from)), "{rows:?}");
+        let folder = paths.iter().all(|path| path.is_dir());
+        self.pick(chosen, rows.len() - 2 + usize::from(folder));
         assert!(self.cx.did_prompt_for_paths(), "no panel opened");
         self.cx.simulate_path_prompt_response(|asked| {
-            assert!(
-                asked.files && asked.directories && asked.multiple,
-                "the panel doesn't offer files and folders, several at once"
-            );
+            let offers = match folder {
+                true => asked.directories && !asked.files && !asked.multiple,
+                false => asked.files && !asked.directories && asked.multiple,
+            };
+            assert!(offers, "the panel offers what its row doesn't say");
             Some(paths)
         });
         self.cx.run_until_parked();
@@ -5886,8 +5899,9 @@ fn what_the_plus_added_goes_with_the_composer(cx: &mut TestAppContext) {
     bar.add(vec![trip.join("seats.pdf"), trip.clone()]);
     bar.keys("tab tab");
     assert!(!bar.drawn(|bar| bar.files_at.get()), "the files stayed");
-    let (_, chosen) = bar.menu_of(PLUS_ID).unwrap();
-    bar.pick(chosen, 0);
+    // The folder again, on Folder…, the menu's last row.
+    let (rows, chosen) = bar.menu_of(PLUS_ID).unwrap();
+    bar.pick(chosen, rows.len() - 1);
     bar.keys("tab");
     bar.cx
         .simulate_path_prompt_response(|_| Some(vec![trip.clone()]));
@@ -6097,4 +6111,111 @@ fn the_composer_says_why_an_image_was_not_added(cx: &mut TestAppContext) {
     assert_eq!(hint(&mut bar), None, "the next key takes it away");
     bar.keys("enter");
     assert_eq!(bar.calls(), ["task claude pack for the trip!"]);
+}
+
+/// The composer over the Space's `tabs`, where files can be added.
+fn composing_over(cx: &mut TestAppContext, tabs: Vec<shell::BarTab>) -> Bar {
+    let host = Recorder {
+        agents: RefCell::new(agents(&[("claude", None)])),
+        ..Recorder::default()
+    };
+    host.files.set(true);
+    let mut bar = Bar::open(cx, tabs, host);
+    bar.type_text("pack for the trip");
+    bar.keys("tab");
+    bar.calls();
+    bar
+}
+
+fn trip_tabs() -> Vec<shell::BarTab> {
+    vec![
+        titled(4, "Seats", "https://www.airline.test/seats"),
+        titled(2, "Lisbon stay", "https://hotel.test/lisbon"),
+    ]
+}
+
+impl Bar {
+    /// The composer's chips: each one's title, spoken words and its ✕'s.
+    fn chips(&mut self) -> Vec<(String, String, String)> {
+        (self.window)
+            .read_with(&self.cx.cx, |bar, _| {
+                (bar.ask.as_ref().unwrap().pastes.chips().into_iter())
+                    .map(|chip| (chip.title.into(), chip.spoken.into(), chip.remove.into()))
+                    .collect()
+            })
+            .unwrap()
+    }
+}
+
+/// The plus lists the Space's tabs before File… and Folder…, and a pick of one is a chip in the
+/// composer, by its title and said as a tab (AT2, Z36), which goes once however often it's
+/// picked: the thread starts with its address alone, to open a copy of its own (#4403).
+#[gpui::test]
+fn a_tab_picked_on_the_plus_goes_with_the_thread_by_its_address(cx: &mut TestAppContext) {
+    let mut bar = composing_over(cx, trip_tabs());
+    let (rows, chosen) = bar.menu_of(PLUS_ID).expect("the plus showed no menu");
+    assert_eq!(
+        rows,
+        [
+            "Seats (airline.test)",
+            "Lisbon stay (hotel.test)",
+            "- ",
+            "File\u{2026}",
+            "Folder\u{2026}"
+        ]
+    );
+    bar.pick(chosen, 0);
+    let (_, chosen) = bar.menu_of(PLUS_ID).unwrap();
+    bar.pick(chosen, 0);
+    let seats = (
+        "Seats".to_string(),
+        "Seats, airline.test, tab".to_string(),
+        "Remove Seats".to_string(),
+    );
+    assert_eq!(bar.chips(), [seats]);
+    assert_eq!(bar.composer(), (true, "pack for the trip".to_string()));
+    bar.keys("enter");
+    let calls = bar.calls();
+    assert!(
+        calls
+            .contains(&"task claude pack for the trip pages https://www.airline.test/seats".into()),
+        "{calls:?}"
+    );
+}
+
+/// An @ typed alone in the composer opens the plus's menu on its search (AT1), whose AT4 waits for
+/// a search that finds no tab. A pick takes the @ out and goes as the plus's does; Escape leaves
+/// the @ typed. One inside a word, as an address's, opens nothing.
+#[gpui::test]
+fn an_at_in_the_composer_opens_the_add_menu_on_its_search(cx: &mut TestAppContext) {
+    let mut bar = composing_over(cx, trip_tabs());
+    assert!(
+        bar.menu_after(|bar| bar.type_text(" me@")).is_none(),
+        "an address opened it"
+    );
+    bar.keys("backspace backspace backspace");
+    let (rows, chosen) = (bar.menu_after(|bar| bar.type_text("@"))).expect("the @ opened nothing");
+    assert_eq!(
+        rows,
+        [
+            "? Add to thread",
+            "- No tabs match \u{201c}{query}\u{201d}",
+            "Seats (airline.test)",
+            "Lisbon stay (hotel.test)",
+            "- ",
+            "File\u{2026}",
+            "Folder\u{2026}"
+        ]
+    );
+    assert_eq!(bar.composer().1, "pack for the trip @");
+    bar.pick(chosen, 3);
+    assert_eq!(bar.composer().1, "pack for the trip ");
+    assert_eq!(bar.chips()[0].0, "Lisbon stay");
+    // Dismissed, the @ stays.
+    let (_, chosen) = (bar.menu_after(|bar| bar.type_text("@"))).unwrap();
+    bar.cx
+        .update(|window, cx| chosen(crate::menu::Closed::Otherwise, window, cx));
+    bar.cx.run_until_parked();
+    assert_eq!(bar.composer().1, "pack for the trip @");
+    assert_eq!(bar.chips().len(), 1);
 }

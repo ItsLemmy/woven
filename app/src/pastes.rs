@@ -1,6 +1,7 @@
 //! What a composer holds pasted beside its words, the same in ⌘T's and a thread's: a long paste
 //! folded into a chip (PC2) and images (PC1), with their spoken words (PC1s, PC2s), their ✕
-//! (PC1x, PC2x), what's announced (PC3) and why an image wasn't taken (PC1e).
+//! (PC1x, PC2x), what's announced (PC3) and why an image wasn't taken (PC1e); and the tabs picked
+//! on the add menu, each a chip by its title (AT2, Z36), which go as addresses alone.
 //!
 //! A long paste's chip has no view of its own: Return or a click puts its text back in the field,
 //! and ⌘Z folds it again while the field is as the expansion left it (the lead).
@@ -36,6 +37,12 @@ pub enum Paste {
     Text(String),
     /// By its file's name where it has one (`Picture::name`).
     Image(Picture),
+    /// A tab picked on the add menu, which the thread opens a copy of by its address alone.
+    Page {
+        title: SharedString,
+        site: SharedString,
+        url: String,
+    },
 }
 
 /// An image the clipboard offers: its bytes, its kind or the plain name of one no road takes
@@ -141,6 +148,8 @@ pub struct Chip {
     pub remove: SharedString,
     pub help: Option<&'static str>,
     pub image: bool,
+    /// A tab's, drawn with the globe a page with no favicon has.
+    pub page: bool,
 }
 
 /// A long paste expanded into the field, which ⌘Z folds back while the field reads `after`.
@@ -228,6 +237,27 @@ impl Pastes {
         }
     }
 
+    /// A tab picked on the add menu, by its `title`, `site` and address, once: a chip until it's
+    /// sent or its ✕ takes it out.
+    pub fn add_page(&mut self, title: SharedString, site: SharedString, url: String) {
+        let held = |item: &Paste| matches!(item, Paste::Page { url: held, .. } if *held == url);
+        if self.items.iter().any(held) {
+            return;
+        }
+        self.unfolded = None;
+        self.items.push(Paste::Page { title, site, url });
+    }
+
+    /// The addresses of the tabs picked, in order, for the thread to open copies of.
+    pub fn pages(&self) -> Vec<String> {
+        (self.items.iter())
+            .filter_map(|item| match item {
+                Paste::Page { url, .. } => Some(url.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn images(&self) -> usize {
         (self.items.iter())
             .filter(|item| matches!(item, Paste::Image(_)))
@@ -239,7 +269,10 @@ impl Pastes {
         if at >= self.items.len() {
             return None;
         }
-        let spoken = self.chip(at).spoken;
+        let spoken = match &self.items[at] {
+            Paste::Page { title, .. } => title.clone(),
+            _ => self.chip(at).spoken,
+        };
         self.items.remove(at);
         self.unfolded = None;
         Some(format!("Removed {spoken}").into())
@@ -282,7 +315,7 @@ impl Pastes {
         }
         parts.extend(self.items.iter().filter_map(|item| match item {
             Paste::Text(text) => Some(text.as_str()),
-            Paste::Image(_) => None,
+            Paste::Image(_) | Paste::Page { .. } => None,
         }));
         parts.join("\n\n")
     }
@@ -292,7 +325,7 @@ impl Pastes {
         (self.items.iter())
             .filter_map(|item| match item {
                 Paste::Image(picture) => Some(picture.clone()),
-                Paste::Text(_) => None,
+                _ => None,
             })
             .collect()
     }
@@ -339,6 +372,7 @@ impl Pastes {
                     remove: format!("Remove pasted text{number}").into(),
                     help: Some(EXPAND_HELP),
                     image: false,
+                    page: false,
                 }
             }
             Paste::Image(Picture {
@@ -349,6 +383,15 @@ impl Pastes {
                 remove: format!("Remove {name}").into(),
                 help: None,
                 image: true,
+                page: false,
+            },
+            Paste::Page { title, site, .. } => Chip {
+                title: title.clone(),
+                spoken: format!("{title}, {site}, tab").into(),
+                remove: format!("Remove {title}").into(),
+                help: None,
+                image: false,
+                page: true,
             },
             Paste::Image(Picture { name: None, .. }) => Chip {
                 title: format!("Image{number}").into(),
@@ -356,6 +399,7 @@ impl Pastes {
                 remove: format!("Remove image{number}").into(),
                 help: None,
                 image: true,
+                page: false,
             },
         }
     }

@@ -36,6 +36,7 @@ fn picked_file(run: &Run, apart: &str, name: &str, text: &str) -> PathBuf {
 /// The panel's pick of `folder`, granted as the `+` grants one.
 fn granting(folder: &Path) -> Picked {
     Picked {
+        pages: Vec::new(),
         files: Vec::new(),
         folder: Some(files::grant(folder, &Never::here(None)).expect("a folder the panel gives")),
     }
@@ -164,6 +165,7 @@ fn files_added_mid_thread_are_copied_said_and_told_by_their_copies(cx: &mut Test
     let notes = picked_file(&run, "a", "notes.txt", "Seat 41A");
     let more = picked_file(&run, "b", "notes.txt", "Seat 41B");
     let picked = Picked {
+        pages: Vec::new(),
         files: vec![notes, more],
         folder: None,
     };
@@ -177,6 +179,7 @@ fn files_added_mid_thread_are_copied_said_and_told_by_their_copies(cx: &mut Test
 
     let plan = picked_file(&run, "c", "plan.md", "Lisbon");
     let picked = Picked {
+        pages: Vec::new(),
         files: vec![plan],
         folder: None,
     };
@@ -247,6 +250,7 @@ fn a_folder_ilo_doesnt_give_isnt_added_mid_thread(cx: &mut TestAppContext) {
     ];
     for folder in refused {
         let picked = Picked {
+            pages: Vec::new(),
             files: Vec::new(),
             folder: Some(folder),
         };
@@ -267,6 +271,7 @@ fn a_file_removed_from_the_thread_goes_with_its_copy(cx: &mut TestAppContext) {
     let notes = picked_file(&run, "a", "notes.txt", "Seat 41A");
     let plan = picked_file(&run, "b", "plan.md", "Lisbon");
     let picked = Picked {
+        pages: Vec::new(),
         files: vec![notes, plan],
         folder: None,
     };
@@ -334,6 +339,7 @@ fn files_removed_together_are_one_line_and_each_is_told(cx: &mut TestAppContext)
     let notes = picked_file(&run, "a", "notes.txt", "Seat 41A");
     let plan = picked_file(&run, "b", "plan.md", "Lisbon");
     let picked = Picked {
+        pages: Vec::new(),
         files: vec![notes, plan],
         folder: None,
     };
@@ -379,11 +385,13 @@ fn a_copy_that_fails_mid_thread_is_said_in_the_conversation(cx: &mut TestAppCont
         file
     };
     let picked = Picked {
+        pages: Vec::new(),
         files: vec![gone("notes.txt")],
         folder: None,
     };
     add(&run, &agent, picked, cx);
     let picked = Picked {
+        pages: Vec::new(),
         files: vec![gone("a.txt"), gone("b.txt")],
         folder: None,
     };

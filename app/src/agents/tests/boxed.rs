@@ -358,6 +358,7 @@ fn a_folders_name_is_in_ilos_line_and_nowhere_else(cx: &mut TestAppContext) {
                 effort: None,
                 pages: Vec::new(),
                 files: Picked {
+                    pages: Vec::new(),
                     files: Vec::new(),
                     folder: Some(Granted::named_for_test(NAME)),
                 },
@@ -524,6 +525,7 @@ fn files_ilo_couldnt_copy_are_said_and_the_start_counts_them(cx: &mut TestAppCon
         effort: None,
         pages: Vec::new(),
         files: Picked {
+            pages: Vec::new(),
             files: vec![missing],
             folder: None,
         },
@@ -593,6 +595,7 @@ fn a_folder_ilo_doesnt_give_starts_the_task_without_it_and_says_why(cx: &mut Tes
             effort: None,
             pages: Vec::new(),
             files: Picked {
+                pages: Vec::new(),
                 files: Vec::new(),
                 folder: Some(folder(&run, cx)),
             },
