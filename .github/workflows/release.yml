@@ -314,6 +314,7 @@ jobs:
     with:
       release: ${{ needs.version.outputs.nightly != 'true' }}
       symbols: ${{ needs.version.outputs.nightly != 'true' && needs.version.outputs.trial != 'true' }}
+      try: ${{ needs.version.outputs.trial == 'true' }}
     secrets:
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
