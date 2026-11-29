@@ -3295,6 +3295,7 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   # tile, it gets the keyboard only once it leaves the tile, ARM after the press (#3788), and
   # nothing logs that, so the layout is read again until a page has the keyboard, for as long as
   # a wait waits.
+  presses=$(grep -c '^browser: agent page pressed in ' "$log" || true)
   send click $((content_w / 2)) 300
   keyboard_by=$((SECONDS + 20))
   edge_side left "after a click in the page"
@@ -3306,6 +3307,8 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   send key s cmd
   expect '^browser: sidebar shown$' "⌘S with the handed page focused didn't show the sidebar again after the hand-off"
   edge_gone "with the sidebar shown by ⌘S from the page"
+  # The page the click took is the agent's again, as the end of its session reads it.
+  hand_back_pressed "$presses"
   [ "$(grep -c "$opened_watched" "$log" || true)" = "$opens" ] ||
     fail "the page handed to the user took the place of the page they watched"
   # Back in the conversation, the page handed to the user says so under its picture (#1080), and
