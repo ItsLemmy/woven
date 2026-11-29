@@ -464,7 +464,7 @@ mod claude {
     fn a_codex_that_never_answers_its_sign_out_is_ended() {
         let program = stand_in("silent-codex", "exec sleep 60");
         let (done, ended) = mpsc::channel();
-        std::thread::spawn(move || _ = done.send(sign_out(Cli::Codex, &program, None)));
+        std::thread::spawn(move || _ = done.send(sign_out(Cli::Codex, &program, None, None)));
         let answer = ended.recv_timeout(SIGN_OUT_MOST + std::time::Duration::from_secs(10));
         assert_eq!(answer, Ok(Err(None)), "the sign-out never ended");
     }
