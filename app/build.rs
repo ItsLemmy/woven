@@ -24,10 +24,15 @@ fn main() {
     // A private window's thread's Space (#4465) is in the build line's header before dev/rework's,
     // so the adapter asks for it only where its header has it, and dev/rework starts no such thread.
     println!("cargo::rustc-check-cfg=cfg(header_space_private)");
-    if std::fs::read_to_string(&header)
-        .is_ok_and(|text| text.contains("bc_space_create_for_agent_private"))
-    {
+    // Which secret a field is for (#4410) is in the build line's header before dev/rework's too:
+    // without it, any secret that isn't a password's stands for a card's, as before.
+    println!("cargo::rustc-check-cfg=cfg(header_secret_kind)");
+    let header_text = std::fs::read_to_string(&header).unwrap_or_default();
+    if header_text.contains("bc_space_create_for_agent_private") {
         println!("cargo:rustc-cfg=header_space_private");
+    }
+    if header_text.contains("BC_SECRET_KIND_CARD") {
+        println!("cargo:rustc-cfg=header_secret_kind");
     }
     native(&root, &header, &os);
     if os == "macos" {

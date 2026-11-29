@@ -131,6 +131,10 @@ pub struct Element {
     /// its security code or expiry, a one-time code, a new or current password. None while the core
     /// doesn't say. Read by `shows_typed` alone: never put into an outline, an answer or a log.
     pub secret: Option<bool>,
+    /// Whether the core said the secret is a card's (`BC_SECRET_KIND_CARD`, any `cc-*` autofill
+    /// kind), as a one-time code's isn't. Read by `asks_for_card` alone.
+    #[cfg(header_secret_kind)]
+    pub card: bool,
     /// Whether the browser itself filled the field. None while the core doesn't say; read by
     /// `shows_typed` alone.
     pub autofilled: Option<bool>,
@@ -420,9 +424,14 @@ impl Outline {
     }
 
     /// Whether the form of the element on the DOM node `node`, or the page where it names none,
-    /// asks for a card's details: a field the page marks by its autofill kind (`Element::secret`,
-    /// `cc-*` in the core) that isn't a password's, as `money_forms` reads a card (#4369).
+    /// asks for a card's details: a field the page marks by its autofill kind as a card's
+    /// (`Element::card`, `cc-*` in the core), never a one-time code's (#4410). A core that can't
+    /// say which secret takes any that isn't a password's for a card's, as `money_forms` reads a
+    /// card (#4369).
     pub fn asks_for_card(&self, node: i64) -> bool {
+        #[cfg(header_secret_kind)]
+        let card = |each: &&Element| each.card && !each.password;
+        #[cfg(not(header_secret_kind))]
         let card = |each: &&Element| each.secret == Some(true) && !each.password;
         match self.elements.iter().find(|each| each.node == node) {
             Some(control) => (self.elements.iter())
@@ -756,6 +765,9 @@ impl<'a> Walk<'a> {
                 password,
                 form: self.form,
                 secret: node.get("secret").and_then(Value::as_bool),
+                #[cfg(header_secret_kind)]
+                card: node.get("secret_kind").and_then(Value::as_u64)
+                    == Some(crate::bc::BC_SECRET_KIND_CARD.into()),
                 autofilled: node.get("autofilled").and_then(Value::as_bool),
             };
             if state(node, "focused") {

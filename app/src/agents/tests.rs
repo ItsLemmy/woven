@@ -4347,21 +4347,74 @@ fn a_refused_step_taken_over_ends_once_its_page_moves_on(cx: &mut TestAppContext
 }
 
 /// A checkout whose form holds `button` and a card's number marked as one by its autofill kind
-/// (`cc-number`, which the core reads as a secret) or, unmarked, a field named so.
+/// (`cc-number`, which the core reads as a card's secret) or, unmarked, a field named so.
 fn card_form_tree(button: &str, marked: bool) -> String {
-    let mut number = json!({ "nodeId": "3", "role": { "value": "textbox" },
-        "name": { "value": "Card number" }, "backendDOMNodeId": 61, "autofilled": false });
-    number["secret"] = json!(marked);
-    json!({ "nodes": [
-        { "nodeId": "1", "role": { "value": "RootWebArea" }, "name": { "value": "Checkout" },
-          "childIds": ["2"] },
-        { "nodeId": "2", "role": { "value": "form" }, "name": { "value": "" },
-          "backendDOMNodeId": 60, "childIds": ["3", "4"] },
-        number,
-        { "nodeId": "4", "role": { "value": "button" }, "name": { "value": button },
-          "backendDOMNodeId": 62 },
-    ]})
-    .to_string()
+    let kinds: &[&str] = if marked { &["card"] } else { &["none"] };
+    secret_form_tree(button, kinds)
+}
+
+/// A form holding `button` and a field for each of `kinds`, as the core marks it by its autofill
+/// kind: "card" (`cc-number`), "code" (`one-time-code`), or "none", a field named a card's number
+/// that the page doesn't mark.
+fn secret_form_tree(button: &str, kinds: &[&str]) -> String {
+    let fields = kinds.iter().zip(61..).map(|(kind, node)| {
+        let (name, number) = match *kind {
+            "code" => ("Code we texted you", 2),
+            _ => ("Card number", 1),
+        };
+        let mut field = json!({ "nodeId": format!("f{node}"), "role": { "value": "textbox" },
+            "name": { "value": name }, "backendDOMNodeId": node, "autofilled": false,
+            "secret": *kind != "none" });
+        if *kind != "none" {
+            field["secret_kind"] = json!(number);
+        }
+        field
+    });
+    let mut ids: Vec<String> = (61..61 + kinds.len())
+        .map(|node| format!("f{node}"))
+        .collect();
+    ids.push("b".into());
+    let mut nodes = vec![
+        json!({ "nodeId": "1", "role": { "value": "RootWebArea" }, "name": { "value": "Checkout" },
+          "childIds": ["2"] }),
+        json!({ "nodeId": "2", "role": { "value": "form" }, "name": { "value": "" },
+          "backendDOMNodeId": 60, "childIds": ids }),
+    ];
+    nodes.extend(fields);
+    nodes.push(
+        json!({ "nodeId": "b", "role": { "value": "button" }, "name": { "value": button },
+        "backendDOMNodeId": 90 }),
+    );
+    json!({ "nodes": nodes }).to_string()
+}
+
+/// Paying needs a card's field: a form that asks only for a one-time code, a secret too, is an
+/// order, and one asking for both is paying (#4410).
+#[cfg(header_secret_kind)]
+#[gpui::test]
+fn a_refused_order_with_a_one_time_code_alone_is_an_order(cx: &mut TestAppContext) {
+    use super::task::TaskAction;
+    let (agents, browser, _) = connected(cx);
+    let cases: [(&[&str], tier::Pause); 3] = [
+        (&["card"], tier::Pause::Paying),
+        (&["code"], tier::Pause::Order),
+        (&["code", "card"], tier::Pause::Paying),
+    ];
+    for (kinds, pause) in cases {
+        let clicked = click_on(
+            &agents,
+            &browser,
+            secret_form_tree("Place order", kinds),
+            "Place order",
+            cx,
+        );
+        let refusal = clicked.try_recv().expect("refused at once");
+        assert!(refusal.error, "{kinds:?}: {}", refusal.text);
+        on_line(&agents, TaskAction::TakeOver(20), cx);
+        assert_eq!(shows(&agents, cx), users_step(pause), "{kinds:?}");
+        on_line(&agents, TaskAction::HandBack(20), cx);
+        assert_eq!(shows(&agents, cx), AT_WORK, "{kinds:?}");
+    }
 }
 
 /// An order's step is paying only where its form asks for a card, by its fields' autofill kinds:
