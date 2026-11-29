@@ -6720,7 +6720,7 @@ fn the_descriptions_say_how_to_use_tabs() {
         );
         assert!(tab_said[0].contains("more than one tab"), "{}", tab_said[0]);
         let instructions = match agent {
-            "task-1" => tools::TASK_INSTRUCTIONS,
+            "task-1" => tools::TASK_INSTRUCTIONS.as_str(),
             _ => tools::INSTRUCTIONS,
         };
         assert!(
@@ -7361,7 +7361,7 @@ mod tasks {
         let told = tools::list("task-1").to_string();
         for (what, text) in [
             ("the instructions", tools::INSTRUCTIONS),
-            ("a task's instructions", tools::TASK_INSTRUCTIONS),
+            ("a task's instructions", tools::TASK_INSTRUCTIONS.as_str()),
             ("a task's tools", told.as_str()),
         ] {
             assert!(

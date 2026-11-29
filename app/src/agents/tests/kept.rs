@@ -835,7 +835,7 @@ fn the_id_is_in_nothing_an_agent_or_a_client_is_told(cx: &mut TestAppContext) {
             }
         }
     }
-    assert!(!names(tools::TASK_INSTRUCTIONS));
+    assert!(!names(&tools::TASK_INSTRUCTIONS));
 
     // Ended, replied to and ended again: what the user sees, the log and the record have none.
     run.finish(&agent, cx);
