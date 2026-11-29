@@ -343,11 +343,12 @@ class AgentPage : public content::WebContentsObserver,
   // the label names one.
   void FindChoice(int slot, int scope, std::optional<std::string> id, size_t kind, ChoiceThen then);
   // Marks the text fields in |fields| that are for passwords, and those secret by their
-  // autocomplete, one at a time, then reads the contents of those that hold something.
+  // autocomplete, with which secret, one at a time, then reads the contents of those that hold
+  // something.
   void CheckPasswords(base::ListValue nodes,
                       std::vector<int64_t> fields,
                       std::set<int64_t> passwords,
-                      std::set<int64_t> secrets);
+                      std::map<int64_t, SecretKind> secrets);
   // Describes each field in |filled| that holds something from |next| on, one at a time, then
   // answers with the tree, each field as SeenOf has an agent see it, in its pictures too.
   void ReadContents(base::ListValue nodes,
@@ -538,6 +539,7 @@ struct FieldShown {
   // What the app is told of a text field (TellKinds).
   bool secret = false;
   bool autofilled = false;
+  SecretKind kind = SecretKind::kNone;
 };
 
 // What a page's accessibility tree, as DevTools' Accessibility.getFullAXTree gives it, may show

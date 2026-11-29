@@ -59,28 +59,42 @@ bool Hatches(const FieldFacts& field, Hatched hatched) {
   return hatched == Hatched::kEveryValue ? !field.value.empty() : Withheld(field);
 }
 
-bool SecretAutocomplete(std::string_view autocomplete) {
+SecretKind SecretKindOf(std::string_view autocomplete) {
+  SecretKind kind = SecretKind::kNone;
   for (std::string_view token :
        base::SplitStringPiece(autocomplete, base::kWhitespaceASCII, base::TRIM_WHITESPACE,
                               base::SPLIT_WANT_NONEMPTY)) {
-    if (base::StartsWith(token, "cc-", base::CompareCase::INSENSITIVE_ASCII) ||
-        base::EndsWith(token, "password", base::CompareCase::INSENSITIVE_ASCII) ||
-        base::EqualsCaseInsensitiveASCII(token, "one-time-code")) {
-      return true;
+    if (base::StartsWith(token, "cc-", base::CompareCase::INSENSITIVE_ASCII)) {
+      return SecretKind::kCard;
+    }
+    if (base::EqualsCaseInsensitiveASCII(token, "one-time-code")) {
+      kind = SecretKind::kCode;
+    } else if (kind == SecretKind::kNone &&
+               base::EndsWith(token, "password", base::CompareCase::INSENSITIVE_ASCII)) {
+      kind = SecretKind::kOther;
     }
   }
-  return false;
+  return kind;
+}
+
+bool SecretAutocomplete(std::string_view autocomplete) {
+  return SecretKindOf(autocomplete) != SecretKind::kNone;
 }
 
 FieldKind KindOf(const std::optional<std::string>& type,
                  const std::optional<std::string>& autocomplete) {
   const bool password = type && base::EqualsCaseInsensitiveASCII(*type, "password");
-  return {password, password || (autocomplete && SecretAutocomplete(*autocomplete))};
+  const SecretKind kind = autocomplete ? SecretKindOf(*autocomplete) : SecretKind::kNone;
+  // A password field's secret is a password's whatever its autocomplete says.
+  return {password, password || kind != SecretKind::kNone, password ? SecretKind::kNone : kind};
 }
 
-void TellKinds(base::DictValue& node, bool secret, bool autofilled) {
+void TellKinds(base::DictValue& node, bool secret, bool autofilled, SecretKind kind) {
   node.Set("secret", secret);
   node.Set("autofilled", autofilled);
+  if (secret && kind != SecretKind::kNone) {
+    node.Set("secret_kind", static_cast<int>(kind));
+  }
 }
 
 gfx::RectF IntoParent(const gfx::RectF& box, const gfx::RectF& frame) {

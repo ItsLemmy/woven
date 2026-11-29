@@ -77,6 +77,11 @@
 
 namespace browser_core {
 
+// What the app is told of a secret's kind is the header's (TellKinds).
+static_assert(static_cast<int>(SecretKind::kCard) == BC_SECRET_KIND_CARD);
+static_assert(static_cast<int>(SecretKind::kCode) == BC_SECRET_KIND_CODE);
+static_assert(static_cast<int>(SecretKind::kOther) == BC_SECRET_KIND_OTHER);
+
 namespace {
 
 constexpr base::TimeDelta kLoadTimeout = base::Seconds(15);
@@ -229,11 +234,17 @@ void AddDescribed(FieldFacts& facts, const base::DictValue* described) {
   const base::DictValue* node = described ? described->FindDict("node") : nullptr;
   if (!node) {
     facts.secret = true;
+    facts.kind = SecretKind::kOther;
     return;
   }
   const std::optional<std::string> type = AttributeOf(*node, "type");
   const std::optional<std::string> autocomplete = AttributeOf(*node, "autocomplete");
-  facts.secret |= KindOf(type, autocomplete).secret;
+  const FieldKind kind = KindOf(type, autocomplete);
+  // Only a field not yet known to be secret is described (Described), so its kind is this one's.
+  if (kind.secret && !facts.secret) {
+    facts.secret = true;
+    facts.kind = kind.kind;
+  }
   facts.markup = MarkupOf(*node);
   // A select's value is its option's label, as the tree reads it, its runs of spaces one.
   const std::string* name = node->FindString("nodeName");
@@ -488,7 +499,7 @@ base::ListValue AgentTree(base::ListValue nodes,
       // Only of a text field, whose type and autocomplete were read (CheckPasswords), and a
       // list, whose autocomplete was (Described): of any other field the two aren't said.
       if (IsTextField(*dict) || IsRole(*dict, "combobox")) {
-        TellKinds(*dict, field->second.secret, field->second.autofilled);
+        TellKinds(*dict, field->second.secret, field->second.autofilled, field->second.kind);
       }
     }
     if (IsField(*dict)) {
@@ -2809,7 +2820,7 @@ void AgentPage::FindChoice(int slot,
 void AgentPage::CheckPasswords(base::ListValue nodes,
                                std::vector<int64_t> fields,
                                std::set<int64_t> passwords,
-                               std::set<int64_t> secrets) {
+                               std::map<int64_t, SecretKind> secrets) {
   if (fields.empty()) {
     // What the agent typed or chose, which a field then shows only while it holds exactly that:
     // typing replaces what the field held, so anything else in it, even what the page or an
@@ -2831,6 +2842,11 @@ void AgentPage::CheckPasswords(base::ListValue nodes,
       facts.value = base::UTF8ToUTF16(ValueOf(*dict).value_or(std::string()));
       facts.secret = passwords.contains(*element) || secrets.contains(*element) ||
                      Has(*dict, "wasPassword");
+      // A field that was ever a password field is a password's, whatever its autocomplete says.
+      if (const auto secret = secrets.find(*element);
+          secret != secrets.end() && !Has(*dict, "wasPassword")) {
+        facts.kind = secret->second;
+      }
       facts.autofilled = Has(*dict, "autofilled");
       facts.fixed = IsDisabled(node) || Has(*dict, "readonly");
       facts.select = IsRole(*dict, "combobox");
@@ -2849,7 +2865,8 @@ void AgentPage::CheckPasswords(base::ListValue nodes,
              base::BindOnce(
                  [](base::WeakPtr<AgentPage> page, base::ListValue nodes,
                     std::vector<int64_t> fields, std::set<int64_t> passwords,
-                    std::set<int64_t> secrets, int64_t field, std::optional<FieldKind> kind) {
+                    std::map<int64_t, SecretKind> secrets, int64_t field,
+                    std::optional<FieldKind> kind) {
                    if (!page) {
                      return;
                    }
@@ -2857,7 +2874,7 @@ void AgentPage::CheckPasswords(base::ListValue nodes,
                    if (!kind || kind->password) {
                      passwords.insert(field);
                    } else if (kind->secret) {
-                     secrets.insert(field);
+                     secrets[field] = kind->kind;
                    }
                    page->CheckPasswords(std::move(nodes), std::move(fields), std::move(passwords),
                                         std::move(secrets));
@@ -2897,7 +2914,7 @@ void AgentPage::ReadContents(base::ListValue nodes,
   for (const auto& [element, facts] : filled) {
     const Seen seen = SeenOf(facts);
     contents[element] = {seen, seen == Seen::kValue ? base::UTF16ToUTF8(facts.value) : "",
-                         facts.secret, facts.autofilled};
+                         facts.secret, facts.autofilled, facts.kind};
   }
   base::DictValue answer =
       base::DictValue().Set("nodes", AgentTree(std::move(nodes), passwords, contents));
