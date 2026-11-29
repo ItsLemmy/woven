@@ -383,6 +383,9 @@ pub struct TalkView {
     /// Where each of the user's messages was drawn last, by its id: its row, the column's width,
     /// and its plate in it, for a test.
     plates_drawn: Rc<RefCell<HashMap<ElementId, (Bounds<Pixels>, Bounds<Pixels>)>>>,
+    /// Where a trace's lines and their words were drawn last, for a test.
+    #[cfg(test)]
+    pub(super) rows_drawn: RowsDrawn,
 }
 
 /// What opens in a conversation: a trace, a line of one, or a turn's same step on several tabs,
@@ -616,6 +619,8 @@ impl Shell {
                         parsed: RefCell::default(),
                         parses: Cell::default(),
                         plates_drawn: Rc::default(),
+                        #[cfg(test)]
+                        rows_drawn: Rc::default(),
                     }
                 })
             }
@@ -2658,6 +2663,7 @@ impl TalkView {
             true => &[][..],
             false => &keys[..before],
         };
+        let notes_hidden = notes_folded(&trace.items, hidden);
         nest = nest.children((before > 0).then(|| self.earlier_line(earlier, before, look, cx)));
         // Where the run of helpers in hand split, from its first helper's start: each one's time
         // counts from there.
@@ -2724,6 +2730,7 @@ impl TalkView {
                     }
                 }
                 TraceItem::Thinking => nest.child(self.between(trace.key, look)),
+                TraceItem::Said(_) if notes_hidden.contains(&index) => nest,
                 TraceItem::Said(text) => {
                     // Said words are in the text's ink, between steps as in the answer: only a
                     // thought is quiet, with its dots.
@@ -2731,6 +2738,9 @@ impl TalkView {
                         .py(px((TRACE_LINE - TEXT_LINE) / 2.))
                         .text_color(said_ink(&look.palette))
                         .child(self.said("trace-said", (trace.key << 16) | index, text, &[], look));
+                    #[cfg(test)]
+                    let said =
+                        said.child(drawn_as(&look.rows_drawn, format!("trace-said-{index}")));
                     nest.child(risen(
                         said.into_any_element(),
                         self.motion.came(Key::Aside(trace.key, index)),
@@ -4983,6 +4993,23 @@ pub(super) fn step_words(step: &TraceStep) -> (SharedString, SharedString) {
     }
 }
 
+/// Where in `items` the notes the agent wrote as it worked stand that fold with the `hidden`
+/// steps: a note goes with the step it leads to, the next after it, so it hides and comes back
+/// with that step (#4528).
+fn notes_folded(items: &[TraceItem], hidden: &[usize]) -> Vec<usize> {
+    let mut folded = Vec::new();
+    let mut notes = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        match item {
+            TraceItem::Said(_) => notes.push(index),
+            TraceItem::Step(step) if hidden.contains(&step.key) => folded.append(&mut notes),
+            TraceItem::Step(_) | TraceItem::Helper { .. } => notes.clear(),
+            TraceItem::Thinking => {}
+        }
+    }
+    folded
+}
+
 /// Each step of `trace`, a helper's line's too, and each tab's of a step on several.
 fn trace_steps(trace: &Trace) -> impl Iterator<Item = &TraceStep> {
     (trace.items.iter())
@@ -5159,6 +5186,8 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
             .into_any_element(),
     };
     let hover = group.clone();
+    #[cfg(test)]
+    let named = group.to_string();
     let mut laid = None;
     let title = div()
         .min_w_0()
@@ -5206,20 +5235,24 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
             .left_0()
             .size_full()
         }));
-    div()
+    #[cfg(test)]
+    let title = title.child(drawn_as(&look.rows_drawn, format!("{named}-words")));
+    let line = div()
         .id(id)
         .when_some(read, |line, read| line.role(Role::Label).aria_label(read))
         .group(group)
         .flex_none()
-        .max_w_full()
-        .when(at_right, |line| line.w_full())
         .flex()
         .gap(px(TRACE_GAP))
         .rounded(px(NAV_RADIUS))
         .map(|line| match ilos {
-            true => line.min_h(px(TRACE_LINE)).items_start(),
-            // Its plate hangs outside its text, which ilo's lines, which don't open, have none of.
+            true => line.max_w_full().min_h(px(TRACE_LINE)).items_start(),
+            // Its plate hangs outside its text, which ilo's lines, which don't open, have none of:
+            // its margins give the plate that room on both sides, so its words have the column's
+            // whole width and not twice the hang less (#4528).
             false => line
+                .mx(px(-TRACE_HANG))
+                .when(at_right, |line| line.self_stretch())
                 .relative()
                 .h(px(match (head, knot, quiet) {
                     (Some(_), ..) => FOLD_HEAD,
@@ -5228,7 +5261,6 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
                     _ => TRACE_LINE,
                 }))
                 .when(head.is_some(), |line| line.gap(px(FOLD_GAP)))
-                .ml(px(-TRACE_HANG))
                 .px(px(TRACE_HANG))
                 .items_center()
                 .whitespace_nowrap()
@@ -5270,7 +5302,28 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
                 false => line.child(title).children(note),
             }
         })
-        .children(chevron)
+        .children(chevron);
+    #[cfg(test)]
+    let line = line.child(drawn_as(&look.rows_drawn, named));
+    line
+}
+
+/// Where a trace's lines and their words were drawn this frame, by name, for a test.
+#[cfg(test)]
+type RowsDrawn = Rc<RefCell<HashMap<String, Bounds<Pixels>>>>;
+
+/// Puts where its parent was drawn in `rows` as `name`.
+#[cfg(test)]
+fn drawn_as(rows: &RowsDrawn, name: String) -> impl IntoElement {
+    let rows = rows.clone();
+    canvas(
+        move |bounds, _, _| _ = rows.borrow_mut().insert(name, bounds),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// How open a rail sliding in (`opening`) or out since `since` is at `now`, on the sidebar's
@@ -5323,6 +5376,8 @@ struct Look {
     a11y: bool,
     /// What the user selected of its words.
     selection: Selection,
+    #[cfg(test)]
+    rows_drawn: RowsDrawn,
 }
 
 /// What a helper's line shows of its page: its title, which a helper its task gave no name is
@@ -5545,6 +5600,11 @@ impl Render for TalkView {
                 standing: shell.task_standing(),
                 a11y: self.a11y,
                 selection: self.selection.clone(),
+                #[cfg(test)]
+                rows_drawn: {
+                    self.rows_drawn.borrow_mut().clear();
+                    self.rows_drawn.clone()
+                },
             }
         }) else {
             return div().into_any_element();
@@ -5634,6 +5694,8 @@ impl Render for TalkView {
             .px(px(TRACE_HANG))
             .pb(px(LINES_BELOW))
             .children(self.lines(&look, cx));
+        #[cfg(test)]
+        let lines = lines.child(drawn_as(&look.rows_drawn, "conversation-lines".into()));
         // The header and the reply field are the column's.
         let on_column = |child: gpui::AnyElement| {
             div()
