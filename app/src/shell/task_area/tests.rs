@@ -1296,9 +1296,15 @@ fn a_press_in_the_agents_page_takes_it_over_and_hand_back_gives_it_back(cx: &mut
         "a press in another agent's tab took it from the window watching a task"
     );
     shell.update(cx, |shell, cx| shell.page_pressed(31, cx));
-    assert_eq!(host.take(), ["take over task-1 31"]);
+    assert_eq!(
+        host.take(),
+        ["take over task-1 31", "select 31", "focus page"]
+    );
     shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
-    assert_eq!(host.take(), ["take over task-1 30", "focus page"]);
+    assert_eq!(
+        host.take(),
+        ["take over task-1 30", "select 30", "focus page"]
+    );
 
     shell.update(cx, |shell, cx| {
         shell.set_agent_status(status(vec![(30, "".into()), (31, "".into())]), cx)
@@ -1372,6 +1378,39 @@ fn the_press_that_takes_the_agents_page_over_gives_it_the_keyboard(cx: &mut Test
     }
 }
 
+/// A press in the page beside the one watched, in its split view, takes that tab over and gives it
+/// the keyboard, as a press in the watched one does (#4518): the user pressed that page, so it's
+/// the split's focused one, and typing follows the press there.
+#[gpui::test]
+fn the_press_that_takes_the_page_beside_over_gives_that_page_the_keyboard(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching(&shell, &host, cx);
+    shell.update(cx, |shell, cx| {
+        shell.set_agent_status(
+            vec![Status {
+                agent: "task-1".into(),
+                name: "Claude".into(),
+                space: 3,
+                doing: "Typed · flights.example".into(),
+                held: Vec::new(),
+            }],
+            cx,
+        );
+        shell.agent_acted("task-1".into(), 30, cx);
+    });
+    host.take();
+    shell.update(cx, |shell, cx| shell.page_pressed(31, cx));
+    assert_eq!(
+        host.take(),
+        ["take over task-1 31", "select 31", "focus page"]
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.agent_page().map(|(_, tab)| tab)),
+        Some(31),
+        "the area doesn't show the page pressed as the split's focused one"
+    );
+}
+
 /// Whose tab it is decides, not where the agent acted last (#3503): a press in the tab it acted in
 /// last takes it over, which ends its session there, and a press in the other tab of its split view
 /// then takes that one over too. A press on a tab's dialog comes as a press in its tab.
@@ -1394,7 +1433,10 @@ fn a_press_takes_over_each_of_the_agents_tabs_after_the_one_it_acted_in(cx: &mut
     });
     host.take();
     shell.update(cx, |shell, cx| shell.page_pressed(31, cx));
-    assert_eq!(host.take(), ["take over task-1 31"]);
+    assert_eq!(
+        host.take(),
+        ["take over task-1 31", "select 31", "focus page"]
+    );
     // The core ends the agent's session in the tab taken over, where it acted last.
     shell.update(cx, |shell, cx| {
         shell.agent_session_ended("task-1", 31, cx);
@@ -1404,7 +1446,7 @@ fn a_press_takes_over_each_of_the_agents_tabs_after_the_one_it_acted_in(cx: &mut
     shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
     assert_eq!(
         host.take(),
-        ["take over task-1 30", "focus page"],
+        ["take over task-1 30", "select 30", "focus page"],
         "a press in the agent's other tab took nothing once the tab it acted in last was taken over"
     );
 }

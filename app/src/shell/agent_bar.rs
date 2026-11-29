@@ -170,11 +170,17 @@ impl Shell {
         log!("browser: agent page pressed in {tab}");
         self.browser.take_over(agent, tab, cx);
         // The page is the user's now, so typing follows their press, whether or not the press
-        // itself reached the page (#4518). Not under a dialog of ilo's over it, which keeps the
-        // keys it was pressed for.
-        if tab == shown && !self.page_dialogs.contains_key(&tab) {
-            self.browser.focus_page(cx);
+        // itself reached the page (#4518): the page beside the one watched shows focused first, as
+        // a click there focuses it. Not under a dialog of ilo's over it, which keeps the keys it
+        // was pressed for. A press on Chrome's own dialog over the page comes the same way, and
+        // that dialog takes the keyboard back as its page takes it (dialog_keys::PageFocused).
+        if self.page_dialogs.contains_key(&tab) {
+            return;
         }
+        if tab != shown {
+            self.task_select(tab, cx);
+        }
+        self.browser.focus_page(cx);
     }
 
     /// The bar of the agent's page the window shows (`agent_page`), if the agent is at work in its
