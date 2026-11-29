@@ -121,6 +121,7 @@ mod menus;
 mod naming;
 mod new_space;
 mod new_window;
+mod noted;
 mod onboarding;
 #[cfg(test)]
 mod own_plane_tests;

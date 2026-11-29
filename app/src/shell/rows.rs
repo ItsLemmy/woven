@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::Space;
+use super::noted::noted;
 use super::{
     BREATH, BREATH_LOW, CHOSEN, CLEAR_HOVERED, CLOSE_GLYPH, CLOSE_HOVERED, CLOSE_RIGHT, CLOSE_SIZE,
     CancelName, Closing, Command, Curve, EMOJI_SIZE, FAVICON_DRAWN, FAVICON_SIZE, FAVICON_X,
@@ -1529,7 +1530,8 @@ impl Shell {
         let label = item.as_ref().map_or(label, |item| item.title.clone());
         // The open tab's title is a step heavier, as text on a plate is.
         let title = title(&palette, label, bright)
-            .when(open, |title| title.font_weight(FontWeight::MEDIUM));
+            .when(open, |title| title.font_weight(FontWeight::MEDIUM))
+            .children(noted(move || format!("title {tab}")));
         let host = item
             .as_ref()
             .map(|item| item.place())
@@ -1598,6 +1600,7 @@ impl Shell {
         };
         let icon = div()
             .id(("favicon", tab))
+            .children(noted(move || format!("favicon {tab}")))
             .size_full()
             .flex()
             .items_center()
@@ -2210,7 +2213,7 @@ impl Breath {
 
 /// A dot's strength `phase` of the way through its breath: from BREATH_LOW up to full half way
 /// and back, eased in and out.
-fn breath_strength(phase: f32) -> f32 {
+pub(super) fn breath_strength(phase: f32) -> f32 {
     BREATH_LOW + (1. - BREATH_LOW) * (1. - (std::f32::consts::TAU * phase).cos()) / 2.
 }
 

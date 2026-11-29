@@ -5714,7 +5714,7 @@ fn the_panels_row_cuts_the_model_only_where_it_hasnt_room(cx: &mut TestAppContex
     }
 }
 
-/// The sign over the composer as last drawn: what it said, and where.
+/// The sign, the knot in front of the thread's title, as last drawn: what it said, and where.
 fn sign_drawn(
     view: &Entity<super::TalkView>,
     cx: &mut VisualTestContext,
@@ -5758,14 +5758,13 @@ fn the_sign_says_working_waiting_or_nothing_from_the_threads_own_state(cx: &mut 
     }
 }
 
-/// The sign stands over the composer's right corner, its right edge `right` in from the
-/// composer's and its foot `above` over it, `size` across, in the stage and in the panel beside a
-/// page alike.
+/// The thread's knot stands in front of its title where a tab's favicon stands in front of its
+/// own: at the favicon's drawn size, on the title's line, the title the task card's gap after it,
+/// in the stage and in the panel beside a page alike. At rest it stays, whole and still.
 #[gpui::test]
-fn the_sign_stands_over_the_composers_right_corner_in_the_stage_and_beside_a_page(
-    cx: &mut TestAppContext,
-) {
-    use crate::tokens::shell::conversation::sign::{ABOVE, RIGHT, SIZE};
+fn the_knot_stands_in_front_of_the_title_in_the_stage_and_beside_a_page(cx: &mut TestAppContext) {
+    use crate::tokens::shell::FAVICON_DRAWN;
+    use crate::tokens::shell::task_card::GLYPH_GAP;
     let (shell, _, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
     let mut talk = foot_talk(2, vec![handed(1)]);
@@ -5775,23 +5774,35 @@ fn the_sign_stands_over_the_composers_right_corner_in_the_stage_and_beside_a_pag
     });
     redraw(&shell, &view, cx);
     let placed = |cx: &mut VisualTestContext, at: &str| {
-        let (_, sign) = sign_drawn(&view, cx).unwrap_or_else(|| panic!("no sign {at}"));
-        let composer = view
-            .read_with(cx, |view, _| view.composer_drawn.get())
-            .unwrap_or_else(|| panic!("no composer {at}"));
-        let (right, top) = (composer.right(), composer.top());
-        assert_eq!(sign.size.width, px(SIZE), "{at}");
-        assert_eq!(sign.size.height, px(SIZE), "{at}");
-        assert_eq!(right - sign.right(), px(RIGHT), "{at}");
-        assert_eq!(top - sign.bottom(), px(ABOVE), "{at}");
+        let knot =
+            crate::shell::noted::drawn("knot header").unwrap_or_else(|| panic!("no knot {at}"));
+        let title =
+            crate::shell::noted::drawn("title header").unwrap_or_else(|| panic!("no title {at}"));
+        assert_eq!(knot.size.width, px(FAVICON_DRAWN), "{at}");
+        assert_eq!(knot.size.height, px(FAVICON_DRAWN), "{at}");
+        assert_eq!(title.left() - knot.right(), px(GLYPH_GAP), "{at}");
+        let middle = |bounds: gpui::Bounds<gpui::Pixels>| bounds.top() + bounds.size.height / 2.;
+        assert_eq!(middle(knot), middle(title), "{at}: not on the title's line");
+        assert!(
+            sign_drawn(&view, cx).is_some(),
+            "{at}: the knot in front of the title isn't the sign"
+        );
     };
     placed(cx, "in the stage");
     hand_off(&shell, &view, cx);
     placed(cx, "beside a page");
+    talk.stoppable = false;
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    redraw(&shell, &view, cx);
+    assert!(
+        crate::shell::noted::drawn("knot header").is_some(),
+        "no knot at rest"
+    );
+    assert_eq!(sign_strength(&view, cx), None, "the knot moves at rest");
 }
 
 /// The gap in the sign's cord as it was drawn last, if it was drawn moving.
-fn sign_gap(view: &Entity<super::TalkView>, cx: &mut VisualTestContext) -> Option<(f32, f32)> {
+fn sign_strength(view: &Entity<super::TalkView>, cx: &mut VisualTestContext) -> Option<f32> {
     view.read_with(cx, |view, _| view.sign_drawn.get())
         .and_then(|(_, gap, _)| gap)
 }
@@ -5801,23 +5812,28 @@ fn working_alone() -> Conversation {
     conversation(0)
 }
 
-/// While the thread works, a gap of its share of the cord travels round it, a lap in its time at
-/// an even pace, from where the cord starts as the work does.
+/// A moving knot breathes a loading dot's breath, at work and waiting alike: it starts at full
+/// strength as its state does, eases down to the breath's low half a breath in and back, and goes
+/// again.
 #[test]
-fn the_working_gap_travels_round_the_cord_at_an_even_pace() {
-    use crate::shell::knot::{Knot, gap};
-    use crate::tokens::shell::conversation::sign::{LAP, WORKING_GAP};
-    for (gone, at) in [
-        (0., 0.),
-        (LAP / 4., 0.25),
-        (LAP / 2., 0.5),
-        (LAP, 0.),
-        (LAP * 1.75, 0.75),
-    ] {
-        let (was, length) = gap(Knot::Working, gone);
-        assert!((was - at).abs() < 1e-4, "{gone} s in: at {was}, not {at}");
-        assert_eq!(length, WORKING_GAP, "{gone} s in");
-    }
+fn a_moving_knot_breathes_from_full_strength() {
+    use crate::shell::knot::strength;
+    use crate::tokens::shell::BREATH_LOW;
+    let breath = crate::motion::LOOP_PERIOD.as_secs_f32();
+    assert!((strength(0.) - 1.).abs() < 1e-4, "it doesn't start full");
+    assert!(
+        (strength(breath / 2.) - BREATH_LOW).abs() < 1e-4,
+        "half a breath in"
+    );
+    let down: Vec<f32> = (0..=4)
+        .map(|n| strength(breath / 2. * n as f32 / 4.))
+        .collect();
+    assert!(
+        down.windows(2).all(|pair| pair[0] > pair[1]),
+        "it doesn't ease down steadily: {down:?}"
+    );
+    assert!((strength(breath) - 1.).abs() < 1e-4, "it doesn't come back");
+    assert!((strength(breath * 1.25) - strength(breath / 4.)).abs() < 1e-4);
 }
 
 /// The working sign moves on the shimmer's clock, which it keeps going with nothing else moving,
@@ -5825,7 +5841,6 @@ fn the_working_gap_travels_round_the_cord_at_an_even_pace() {
 /// isn't shown.
 #[gpui::test]
 fn the_working_sign_asks_for_frames_only_while_it_can_be_seen_moving(cx: &mut TestAppContext) {
-    use crate::tokens::shell::conversation::sign::WORKING_GAP;
     let (shell, _, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
     shell.update(cx, |shell, cx| {
@@ -5843,7 +5858,7 @@ fn the_working_sign_asks_for_frames_only_while_it_can_be_seen_moving(cx: &mut Te
         Some(super::Knot::Working)
     );
     assert_eq!(
-        sign_gap(&view, cx),
+        sign_strength(&view, cx),
         None,
         "with motion reduced the sign moves"
     );
@@ -5851,8 +5866,7 @@ fn the_working_sign_asks_for_frames_only_while_it_can_be_seen_moving(cx: &mut Te
 
     cx.update(|_, cx| cx.set_reduce_motion(false));
     redraw(&shell, &view, cx);
-    let (_, length) = sign_gap(&view, cx).expect("the working sign doesn't move");
-    assert_eq!(length, WORKING_GAP);
+    sign_strength(&view, cx).expect("the working sign doesn't move");
     assert!(pending(cx), "the working sign isn't on the shimmer's clock");
 
     cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
@@ -5864,57 +5878,44 @@ fn the_working_sign_asks_for_frames_only_while_it_can_be_seen_moving(cx: &mut Te
     // The sidebar's card of a thread at work keeps the shimmer's clock by itself, so what the sign
     // asks for is read from the sign: drawn still, it asks for no frame.
     assert_eq!(
-        sign_gap(&view, cx),
+        sign_strength(&view, cx),
         None,
         "the sign moves in a window not shown"
     );
 }
 
-/// While the thread waits on the user, at the top of the upper right loop a gap opens to its share
-/// of the cord over `open`, holds, closes over `open`, and the knot rests whole for `rest`, over
-/// and over, the gap's middle always at the loop's top.
-#[test]
-fn the_waiting_gap_opens_and_closes_at_the_loops_top_then_rests() {
-    use crate::shell::knot::{Knot, gap};
-    use crate::tokens::shell::conversation::sign::{HOLD, OPEN, REST, WAITING_GAP};
-    let crown = crate::product::crown();
-    let cycle = OPEN + HOLD + OPEN + REST;
-    let length = |gone: f32| {
-        let (at, length) = gap(Knot::Waiting, gone);
-        assert!(
-            (at + length / 2. - crown).abs() < 1e-4,
-            "{gone} s in the gap's middle is at {}, not the loop's top {crown}",
-            at + length / 2.
-        );
-        length
-    };
-    assert!(
-        length(0.) < 1e-4,
-        "the wait doesn't start with the knot whole"
-    );
-    let opening: Vec<f32> = (0..=4).map(|n| length(OPEN * n as f32 / 4.)).collect();
-    assert!(
-        opening.windows(2).all(|pair| pair[0] < pair[1]),
-        "the gap doesn't open steadily: {opening:?}"
-    );
-    for gone in [OPEN, OPEN + HOLD / 2., OPEN + HOLD] {
-        assert!((length(gone) - WAITING_GAP).abs() < 1e-4, "{gone} s in");
+/// The header's knot keeps the knot's resting outline in every frame while its thread works, as
+/// the sidebar's does: only how strongly it's inked moves.
+#[gpui::test]
+fn every_frame_of_the_headers_moving_knot_has_its_resting_outline(cx: &mut TestAppContext) {
+    use crate::shell::knot::DRAWN;
+    let rest = crate::product::mark_path(crate::tokens::shell::FAVICON_DRAWN);
+    let (shell, _, cx) = shown(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(working_alone()), cx)
+    });
+    let mut strengths = Vec::new();
+    for frame in 0..100 {
+        DRAWN.take();
+        redraw(&shell, &view, cx);
+        assert!(sign_drawn(&view, cx).is_some(), "no knot in the header");
+        for (path, strength) in DRAWN.take() {
+            assert_eq!(path, rest, "frame {frame} changes the outline");
+            strengths.push(strength);
+        }
+        // The head draws on the wall clock, so its knot's breath is moved on a frame's worth.
+        view.update(cx, |view, _| {
+            view.sign.rewind(std::time::Duration::from_millis(30))
+        });
     }
-    let closing: Vec<f32> = (0..=4)
-        .map(|n| length(OPEN + HOLD + OPEN * n as f32 / 4.))
-        .collect();
+    let (low, high) =
+        (strengths.iter()).fold((1f32, 0f32), |(low, high), s| (low.min(*s), high.max(*s)));
     assert!(
-        closing.windows(2).all(|pair| pair[0] > pair[1]),
-        "the gap doesn't close steadily: {closing:?}"
+        high - low > 0.5,
+        "the knot doesn't breathe: {low} to {high}"
     );
-    for gone in [
-        OPEN + HOLD + OPEN + 0.01,
-        OPEN + HOLD + OPEN + REST / 2.,
-        cycle - 0.01,
-    ] {
-        assert!(length(gone) < 1e-3, "the knot isn't whole {gone} s in");
-    }
-    assert_eq!(length(cycle + OPEN), length(OPEN), "it doesn't go again");
 }
 
 /// The knot says what the thread's card says (#4410): a refused step alone leaves it at work; a
@@ -5971,7 +5972,7 @@ fn at_a_wait_the_sign_alone_moves(cx: &mut TestAppContext) {
         Some(Knot::Waiting)
     );
     assert!(
-        sign_gap(&view, cx).is_some(),
+        sign_strength(&view, cx).is_some(),
         "the waiting sign doesn't move"
     );
     assert!(pending(cx), "the waiting sign isn't on the shimmer's clock");
@@ -6015,16 +6016,16 @@ fn at_a_wait_the_sign_alone_moves(cx: &mut TestAppContext) {
         redraw(&shell, &view, cx);
     }
     assert_eq!(
-        sign_gap(&view, cx),
+        sign_strength(&view, cx),
         None,
         "the waiting sign moves in a window not shown"
     );
 }
 
 /// The sign asks for frames only while it moves where it can be seen: a thread waiting on the user
-/// with nothing else under way, its card still, has the shimmer's clock kept for the sign alone;
-/// with motion reduced, in a window the system doesn't show, or once the thread has ended, the
-/// clock isn't kept for it. It never asks for the display's frames, which only what opens, folds
+/// with nothing else under way has the shimmer's clock kept for its knots, the sign's and its
+/// card's; with motion reduced, in a window the system doesn't show, or once the thread has
+/// ended, the clock isn't kept for them. It never asks for the display's frames, which only what opens, folds
 /// or lands does.
 #[gpui::test]
 fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut TestAppContext) {
@@ -6063,7 +6064,7 @@ fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut Te
     );
     assert!(!asked(cx), "with motion reduced the clock is kept");
     assert_eq!(
-        sign_gap(&view, cx),
+        sign_strength(&view, cx),
         None,
         "with motion reduced the sign moves"
     );
@@ -6071,7 +6072,7 @@ fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut Te
     cx.update(|_, cx| cx.set_reduce_motion(false));
     assert!(asked(cx), "the waiting sign doesn't keep the clock");
     assert!(
-        sign_gap(&view, cx).is_some(),
+        sign_strength(&view, cx).is_some(),
         "the waiting sign doesn't move"
     );
 
@@ -6085,6 +6086,12 @@ fn the_sign_asks_for_frames_only_while_it_moves_where_it_can_be_seen(cx: &mut Te
 
     talk.stoppable = false;
     show(&talk, cx);
+    let ended = Card {
+        dot: Dot::Done,
+        word: Word::for_dot(Dot::Done),
+        ..card()
+    };
+    shell.update(cx, |shell, cx| shell.set_task_cards(vec![ended], cx));
     assert!(!asked(cx), "once the thread has ended the clock is kept");
     assert_eq!(
         sign_drawn(&view, cx),

@@ -16,6 +16,8 @@ use crate::agents::task::{Card, Dot, NEEDS_YOU, Wait};
 use crate::agents::tier::{Pause, Why};
 use crate::motion::LOOP;
 use crate::palette::Palette;
+use crate::shell::knot::Knot;
+use crate::shell::noted::noted;
 use crate::shell::page_ends::StripStop;
 use crate::shell::{PLATE_INSET, Slot, TILE, TITLE, dashed_plate};
 use crate::tokens::shell::task::SLOT_DASH;
@@ -29,6 +31,10 @@ use crate::tokens::text;
 #[cfg(test)]
 thread_local! {
     pub(in crate::shell) static LINES: std::cell::RefCell<Vec<(SharedString, Form)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    // Each thread's knot it drew, by its task, and how strongly it was inked as it breathed, none
+    // while it stood still.
+    pub(in crate::shell) static KNOTS: std::cell::RefCell<Vec<(SharedString, Option<f32>)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -137,6 +143,16 @@ pub(super) fn look(card: &Card, form: Form) -> Look {
         needs: form == Form::Waits,
         dot: form == Form::Unseen,
         from: outside(card),
+    }
+}
+
+/// What a thread's knot says in `form`: it moves at work and while it waits on the user, and
+/// stands still otherwise.
+pub(super) fn says(form: Form) -> Option<Knot> {
+    match form {
+        Form::Working => Some(Knot::Working),
+        Form::Waits => Some(Knot::Waiting),
+        Form::Unseen | Form::Rest => None,
     }
 }
 
@@ -394,6 +410,10 @@ impl Shell {
             .line_height(px(TITLE_LINE))
             .font_weight(weight)
             .text_color(ink)
+            .children(noted({
+                let n = super::number(&card.agent);
+                move || format!("title task-{n}")
+            }))
             .child(card.title.clone())
     }
 
@@ -414,23 +434,44 @@ impl Shell {
             true => self.rest_ink(),
             false => self.palette.text(TITLE),
         };
-        let unseen = form == Form::Unseen;
-        let dot = unseen.then(|| {
-            div()
-                .flex_none()
-                .size(px(DOT))
-                .rounded_full()
-                .bg(Hsla::from(self.palette.ink))
+        // After the title, the unread dot in the ink, or a thread's amber dot while it needs the
+        // user, which says so with motion reduced too: its knot is the text's colour.
+        let dot = match form {
+            Form::Unseen => Some(Hsla::from(self.palette.ink)),
+            Form::Waits if !outside(card) => Some(Hsla::from(self.palette.needs_you)),
+            _ => None,
+        };
+        let n = super::number(&card.agent);
+        let dot = dot.map(|ink| {
+            (div().flex_none().size(px(DOT)).rounded_full().bg(ink))
+                .children(noted(move || format!("dot task-{n}")))
         });
         // An outside app's mark at the right; its name is the line's tooltip and spoken label, not
         // drawn.
         let from = outside(card).then(|| from_mark(&self.palette));
+        // A thread's mark is the knot, where a tab's favicon is; an outside app's session keeps
+        // its state's mark.
+        let mark = match outside(card) {
+            true => self.card_mark(card.dot),
+            false => {
+                let strength = (self.task_list.knots.borrow_mut())
+                    .entry(card.agent.clone())
+                    .or_default()
+                    .strength(says(form), clock(), !self.task_list.still);
+                #[cfg(test)]
+                KNOTS.with_borrow_mut(|knots| knots.push((card.agent.clone(), strength)));
+                (div().flex_none())
+                    .child(crate::shell::knot::listed(&self.palette, ink, strength))
+                    .children(noted(move || format!("knot task-{n}")))
+                    .into_any_element()
+            }
+        };
         let first = div()
             .h(px(TITLE_LINE))
             .flex()
             .items_center()
             .gap(px(GLYPH_GAP))
-            .child(self.card_mark(card.dot))
+            .child(mark)
             .child(self.card_title(card, weight, ink))
             .children(dot)
             .children(from);
