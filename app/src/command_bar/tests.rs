@@ -3565,16 +3565,6 @@ impl Bar {
         .expect("no menu showed")
     }
 
-    /// A click on the composer's model chip.
-    fn click_model_chip(&mut self) {
-        (self.window)
-            .update(&mut self.cx.cx, |bar, window, cx| {
-                bar.model_chip_clicked(window, cx)
-            })
-            .unwrap();
-        self.cx.run_until_parked();
-    }
-
     /// Opens the composer's effort menu as a click on its trigger does, as `choice_menu` does
     /// the others; None where no menu shows.
     fn effort_menu(&mut self) -> Option<(Vec<String>, Chosen)> {
@@ -4533,9 +4523,10 @@ fn the_ask_lists_the_agents_as_the_browser_learns(cx: &mut TestAppContext) {
 }
 
 /// The composer names the assistant its profile last started a thread on, signed in or not: one
-/// signed out isn't swapped for one that is, its chip says to sign in to it, and ↩ or a click on
-/// the chip starts its sign-in, the draft kept and nothing sent. Once it's signed in nothing
-/// sends by itself: the chip is its own and the next ↩ starts on it.
+/// signed out isn't swapped for one that is, its chip says to sign in to it, and ↩ starts its
+/// sign-in, the draft kept and nothing sent. A click on the chip opens its menu, `Sign In to
+/// {name}` first and the others after it, so the composer can always switch. Once it's signed in
+/// nothing sends by itself: the chip is its own and the next ↩ starts on it.
 #[gpui::test]
 fn the_last_started_stays_named_while_signed_out(cx: &mut TestAppContext) {
     let mut bar = Bar::with_agents(cx, &[("claude", None)]);
@@ -4555,8 +4546,19 @@ fn the_last_started_stays_named_while_signed_out(cx: &mut TestAppContext) {
     bar.keys("enter");
     assert_eq!(bar.calls(), ["sign in codex"], "↩ on one signed out");
     assert_eq!(bar.composer(), (true, "pick a seat".to_string()));
-    bar.click_model_chip();
-    assert_eq!(bar.calls(), ["sign in codex"], "the chip");
+    let (rows, chosen) = (bar.shown_menu(CommandBar::model_menu)).expect("the chip opened no menu");
+    assert_eq!(rows[1], "~ Sign In to Codex ↗", "{rows:?}");
+    assert_eq!(
+        rows[2],
+        settings_heading(Cli::Claude),
+        "the others after it"
+    );
+    let sign_ins = rows.iter().filter(|row| row.contains("Sign In")).count();
+    assert_eq!(sign_ins, 1, "Codex was offered twice: {rows:?}");
+    assert!(bar.calls().is_empty(), "the click signed in");
+    bar.pick(chosen, 1);
+    assert_eq!(bar.calls(), ["sign in codex"], "its first row");
+    assert_eq!(bar.composer(), (true, "pick a seat".to_string()));
     *bar.host.agents.borrow_mut() = agents(&[("claude", None), ("codex", None)]);
     bar.cx.cx.update(task_agents_changed);
     bar.cx.run_until_parked();

@@ -2721,17 +2721,9 @@ impl CommandBar {
         cx.notify();
     }
 
-    /// A click on the model chip: its menu, or, while it says Sign In to the assistant the
-    /// composer names, that one's sign-in.
-    fn model_chip_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.signs_in() {
-            Some(agent) => self.host.sign_in(&agent, cx),
-            None => self.model_menu(window, cx),
-        }
-    }
-
-    /// The assistant the composer names while it's installed but signed out, which ↩ and its
-    /// chip sign in to, as the chip says (`model_chip`).
+    /// The assistant the composer names while it's installed but signed out, which ↩ signs in
+    /// to, as the chip says (`model_chip`); a click on the chip opens its menu, that sign-in
+    /// first, so the composer can always switch.
     fn signs_in(&self) -> Option<SharedString> {
         if self.composer_assistant().is_some() {
             return None;
@@ -4097,7 +4089,7 @@ impl CommandBar {
             id: MODEL,
             at: self.model_at.clone(),
             click: Some(Box::new(
-                cx.listener(|bar, _, window, cx| bar.model_chip_clicked(window, cx)),
+                cx.listener(|bar, _, window, cx| bar.model_menu(window, cx)),
             )),
         };
         let effort = self.effort_words().map(|said| {
