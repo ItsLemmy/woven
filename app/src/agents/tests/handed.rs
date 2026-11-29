@@ -2719,4 +2719,3 @@ fn a_handed_tab_is_under_its_threads_level(cx: &mut TestAppContext) {
     });
     assert_eq!(level, Tier::Look.label());
 }
-

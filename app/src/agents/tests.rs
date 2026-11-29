@@ -8103,7 +8103,10 @@ mod tasks {
             agents.set_threads(true, cx);
             // Each test's run in its own folder, beside its program: in the shared temporary one,
             // tests running at once make and remove each other's task-1 and fail to start.
-            agents.tasks.dir = program.as_deref().and_then(std::path::Path::parent).map(Into::into);
+            agents.tasks.dir = program
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .map(Into::into);
             let found = Found {
                 ready: Ready::SignedIn,
                 program,

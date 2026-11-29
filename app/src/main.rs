@@ -1266,7 +1266,9 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         folder_live_answered: Some(spaces::folder_live_answered),
         file_field_done: Some(agents_core::file_field_done),
         pdf_read_done: Some(agents_core::pdf_read_done),
+        #[cfg(header_held_page)]
         held_page: Some(held_page),
+        #[cfg(header_held_files)]
         held_files_chosen: Some(held_files_chosen),
         // The core copies it in bc_main: this one is the launch's, never freed.
         product: CString::new(browser::product::PRODUCT)
