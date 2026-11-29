@@ -114,9 +114,11 @@ pub struct Message {
     pub who: Who,
     pub text: SharedString,
     pub at: Instant,
-    /// The chips of the images the user pasted into it, by the words each chip had: in memory
-    /// alone, never kept with the conversation.
+    /// The chips of the images the user pasted into it, by the words each chip had, then those of
+    /// the tabs they picked for it: in memory alone, never kept with the conversation.
     pub images: Vec<crate::pastes::Chip>,
+    /// The addresses of the tabs the user picked for it, which went with it (`with_added`).
+    pub pages: Vec<String>,
 }
 
 /// Who said a message, and as what: the conversation folds what the agent says as it works.
@@ -139,14 +141,41 @@ impl Message {
         }
     }
 
+    /// The user's message shows the chips of the tabs picked for it, after its images': the
+    /// record that their addresses went with it.
+    fn with_pages(mut self, pages: &[PickedPage]) -> Self {
+        let chips = pages
+            .iter()
+            .map(|page| crate::pastes::page_chip(&page.title, &page.site));
+        self.images.extend(chips);
+        self.pages = pages.iter().map(|page| page.url.clone()).collect();
+        self
+    }
+
+    /// What its assistant was given: its words, and a user's message's pages as a start's are.
+    pub(super) fn given(&self) -> String {
+        with_added(self.text.to_string(), &self.pages)
+    }
+
     fn new(who: Who, text: impl Into<SharedString>) -> Self {
         Self {
             who,
             text: text.into(),
             at: Instant::now(),
             images: Vec::new(),
+            pages: Vec::new(),
         }
     }
+}
+
+/// A tab the user picked on a reply's add menu: its address alone, which the thread opens a copy
+/// of as it does a start's pages (`Start::pages`), never the tab; and its title and site, which
+/// its chip shows (`crate::pastes::page_chip`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickedPage {
+    pub url: String,
+    pub title: SharedString,
+    pub site: SharedString,
 }
 
 /// What a task's conversation shows, in the page's place (Agent task): compared with the last, so
@@ -700,6 +729,8 @@ pub struct Task {
     pub queued: Vec<Queued>,
     /// The images pasted with the user's message on its way, which go with it (`Pictures`).
     pub(in crate::agents) pictures: Vec<Picture>,
+    /// The tabs picked for the user's message on its way, which go with it (`Pages`).
+    pub(in crate::agents) pages_picked: Vec<PickedPage>,
     /// The chips of the images sent with what was asked, which its line shows.
     pub(super) asked_images: Vec<crate::pastes::Chip>,
     /// The ends of turns that a steer interrupted, still to come, which aren't the task's own.
@@ -1071,6 +1102,9 @@ pub enum TaskAction {
     ReplyOtherWay(SharedString),
     /// The images the user's next message carries, pasted into its composer, which go with it.
     Pictures(Vec<super::picture::Picture>),
+    /// The tabs picked on its composer's add menu for the user's next message, which go with it
+    /// by their addresses alone.
+    Pages(Vec<PickedPage>),
     Retry,
     Stop,
     /// Done's Open <site> or Open 3 pages: every tab it left the user.
@@ -1121,11 +1155,13 @@ pub enum TaskAction {
     RemoveFile(usize),
 }
 
-/// A message that waits for the turn to end, with the images pasted into it.
+/// A message that waits for the turn to end, with the images pasted into it and the tabs picked
+/// for it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Queued {
     pub text: String,
     pub pictures: Vec<Picture>,
+    pub pages: Vec<PickedPage>,
 }
 
 /// A message of words alone, as one typed with nothing pasted.
@@ -1134,6 +1170,7 @@ impl From<&str> for Queued {
         Queued {
             text: text.to_string(),
             pictures: Vec::new(),
+            pages: Vec::new(),
         }
     }
 }
@@ -1587,9 +1624,10 @@ impl Agents {
         // Whether `action` asks more of the agent: a reply to its ask only lets it finish.
         let answers = self.task(agent).is_some_and(|task| task.asking.is_some());
         let asks = match action {
-            TaskAction::Reply(_) | TaskAction::ReplyOtherWay(_) | TaskAction::Pictures(_) => {
-                !answers
-            }
+            TaskAction::Reply(_)
+            | TaskAction::ReplyOtherWay(_)
+            | TaskAction::Pictures(_)
+            | TaskAction::Pages(_) => !answers,
             TaskAction::Retry => true,
             _ => false,
         };
@@ -1611,6 +1649,11 @@ impl Agents {
             TaskAction::Pictures(pictures) => {
                 if let Some(task) = self.task_mut(agent) {
                     task.pictures = pictures;
+                }
+            }
+            TaskAction::Pages(pages) => {
+                if let Some(task) = self.task_mut(agent) {
+                    task.pages_picked = pages;
                 }
             }
             TaskAction::Reply(text) => self.reply(agent, &text, cx),
@@ -2698,6 +2741,7 @@ impl Agents {
             copies: Vec::new(),
             asked_images: crate::pastes::image_chips(&pictures),
             pictures,
+            pages_picked: Vec::new(),
             reach_changed: false,
             helpers: Helpers::default(),
             files: self.files_at_start(),
@@ -2858,6 +2902,24 @@ impl Agents {
 
     /// The log's row for the start of `agent`'s task at the level it has, with what it starts
     /// with: counts alone, never a name or a path.
+    /// The activity log's entry for a message of the user's that went with `pages` tabs picked
+    /// for it: `You replied` with their count as a start's entry has it, never an address. A reply
+    /// that took the thread up has that entry already, which takes the count.
+    fn log_pages(&mut self, agent: &str, pages: usize) {
+        let count = match pages {
+            0 => return,
+            1 => "1 page".to_string(),
+            pages => format!("{pages} pages"),
+        };
+        let resumed = (self.log.iter_mut().rev())
+            .find(|entry| entry.agent == agent)
+            .filter(|entry| entry.action == tools::REPLIED && entry.target.is_empty());
+        match resumed {
+            Some(entry) => entry.target = count.into(),
+            None => self.note_on(agent, 0, tools::REPLIED, "", &count, ""),
+        }
+    }
+
     pub(super) fn log_start(&mut self, agent: &str, with: StartedWith) {
         let Some(task) = self.task(agent) else {
             return;
@@ -3441,18 +3503,29 @@ impl Agents {
     /// As `reply`, the other way from Q3's setting mid-turn, if `other_way` (⌘↩).
     fn reply_way(&mut self, agent: &str, text: &str, other_way: bool, cx: &mut Context<Self>) {
         let text = text.trim();
-        let pictures = (self.task_mut(agent))
-            .map(|task| std::mem::take(&mut task.pictures))
+        let (pictures, pages) = (self.task_mut(agent))
+            .map(|task| {
+                let pages = std::mem::take(&mut task.pages_picked);
+                (std::mem::take(&mut task.pictures), pages)
+            })
             .unwrap_or_default();
-        if text.is_empty() && pictures.is_empty() {
+        // Only a web page's address goes, as a start's (`added_address`).
+        let pages: Vec<PickedPage> = (pages.into_iter())
+            .filter_map(|page| {
+                let url = added_address(&page.url)?;
+                Some(PickedPage { url, ..page })
+            })
+            .collect();
+        if text.is_empty() && pictures.is_empty() && pages.is_empty() {
             return;
         }
-        // A reply answers the ask waiting, as a button would, in words: its images wait for the
-        // next message, as do those of one that doesn't go on.
+        // A reply answers the ask waiting, as a button would, in words: its images and tabs wait
+        // for the next message, as do those of one that doesn't go on.
         let asked = self.task(agent).is_some_and(|task| task.asking.is_some());
         if asked || !self.goes_on(agent) {
             if let Some(task) = self.task_mut(agent) {
                 task.pictures = pictures;
+                task.pages_picked = pages;
             }
             return match (asked, text.is_empty()) {
                 (true, false) => self.answer_ask(agent, text, cx),
@@ -3463,12 +3536,13 @@ impl Agents {
         // Mid-turn, a message of the user's waits for the turn to end, or goes into it (Q3).
         if self.task(agent).is_some_and(Task::mid_turn) {
             return match self.goes_in_now != other_way {
-                true => self.steer(agent, text, pictures, cx),
-                false => self.queue(agent, text, pictures, cx),
+                true => self.steer(agent, text, pictures, pages, cx),
+                false => self.queue(agent, text, pictures, pages, cx),
             };
         }
         // A reply to a task that has ended takes it up, if its conversation is kept (#4105).
         self.pick_up(agent, cx);
+        self.log_pages(agent, pages.len());
         // A run holds the effort it started at, and reads what it was given then: another
         // effort, or files added since, end it between turns, so this message starts the next
         // with them, going on as a run that went would. A message that waited for the turn to end
@@ -3485,8 +3559,10 @@ impl Agents {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        task.messages
-            .push(Message::new(Who::User, text.to_string()).with_images(&pictures));
+        let message =
+            (Message::new(Who::User, text.to_string()).with_images(&pictures)).with_pages(&pages);
+        let given = message.given();
+        task.messages.push(message);
         task.state = State::Working;
         task.writing = None;
         task.helpers.turned(task.trace.len());
@@ -3499,14 +3575,15 @@ impl Agents {
         };
         // Its assistant hasn't started: the reply goes with its one start, once the copies end.
         if task.copying {
-            task.hold(text.to_string());
+            task.hold(given);
             task.pictures.extend(pictures);
             return cx.notify();
         }
-        // What ilo had to tell it since its last turn comes first, as ilo's, not the user's.
+        // What ilo had to tell it since its last turn comes first, as ilo's, not the user's; the
+        // tabs picked for it after its words, as a start's (`with_added`), on every road.
         let text = match task.told.take() {
-            Some(told) => format!("{told}\n\n{text}"),
-            None => text.to_string(),
+            Some(told) => format!("{told}\n\n{given}"),
+            None => given,
         };
         let text = text.as_str();
         let sent = (task.process.as_mut()).map(|process| process.say_with(text, &pictures));
@@ -3525,13 +3602,21 @@ impl Agents {
     }
 
     /// A message the user wrote while `agent` worked, which waits for its turn to end.
-    fn queue(&mut self, agent: &str, text: &str, pictures: Vec<Picture>, cx: &mut Context<Self>) {
+    fn queue(
+        &mut self,
+        agent: &str,
+        text: &str,
+        pictures: Vec<Picture>,
+        pages: Vec<PickedPage>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
         task.queued.push(Queued {
             text: text.to_string(),
             pictures,
+            pages,
         });
         // A count, never the words.
         log!("browser: task {agent} queued {}", task.queued.len());
@@ -3541,23 +3626,33 @@ impl Agents {
     /// The user's message goes into `agent`'s turn under way (runner `steer`), as theirs. After
     /// another effort is picked it ends the run under way instead, which holds the old one, and
     /// starts the next at the new level, as a reply between turns does.
-    fn steer(&mut self, agent: &str, text: &str, pictures: Vec<Picture>, cx: &mut Context<Self>) {
+    fn steer(
+        &mut self,
+        agent: &str,
+        text: &str,
+        pictures: Vec<Picture>,
+        pages: Vec<PickedPage>,
+        cx: &mut Context<Self>,
+    ) {
         let outgrown = |task: &Task| task.effort_outgrown() || task.switched.is_some();
         if self.task(agent).is_some_and(outgrown) {
             self.end_outgrown_run(agent, cx);
             self.take_switch(agent);
         }
+        self.log_pages(agent, pages.len());
         let resumes = self.resumes(agent);
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        task.messages
-            .push(Message::new(Who::User, text.to_string()).with_images(&pictures));
+        let message =
+            (Message::new(Who::User, text.to_string()).with_images(&pictures)).with_pages(&pages);
+        let given = message.given();
+        task.messages.push(message);
         task.writing = None;
         task.helpers.turned(task.trace.len());
         let text = match task.told.take() {
-            Some(told) => format!("{told}\n\n{text}"),
-            None => text.to_string(),
+            Some(told) => format!("{told}\n\n{given}"),
+            None => given,
         };
         let steered = (task.process.as_mut()).map(|process| process.steer(&text, &pictures));
         match steered {
@@ -3586,11 +3681,16 @@ impl Agents {
         let Some(task) = self.task_mut(agent).filter(|task| at < task.queued.len()) else {
             return;
         };
-        let Queued { text, pictures } = task.queued.remove(at);
+        let Queued {
+            text,
+            pictures,
+            pages,
+        } = task.queued.remove(at);
         match task.mid_turn() {
-            true => self.steer(agent, &text, pictures, cx),
+            true => self.steer(agent, &text, pictures, pages, cx),
             false => {
                 task.pictures = pictures;
+                task.pages_picked = pages;
                 self.reply(agent, &text, cx)
             }
         }
@@ -3614,8 +3714,13 @@ impl Agents {
         if task.queued.is_empty() || !matches!(task.state, State::Done { .. }) {
             return;
         }
-        let Queued { text, pictures } = task.queued.remove(0);
+        let Queued {
+            text,
+            pictures,
+            pages,
+        } = task.queued.remove(0);
         task.pictures = pictures;
+        task.pages_picked = pages;
         self.reply(agent, &text, cx);
     }
 
@@ -4653,6 +4758,7 @@ impl Agents {
             told: None,
             copies: Vec::new(),
             pictures: Vec::new(),
+            pages_picked: Vec::new(),
             asked_images: Vec::new(),
             reach_changed: false,
             helpers: Helpers::default(),
@@ -5407,12 +5513,16 @@ pub fn first_message(asked: &str, page: Option<&AskedOn>) -> String {
 /// under the sentence, as an address may hold a comma or a bracket, which would read as the
 /// sentence's; a parsed address holds no line break (`added_address`).
 pub(super) fn with_added(first: String, pages: &[String]) -> String {
-    match pages {
-        [] => first,
-        pages => format!(
-            "{first}\n\nPages I added, to open in tabs of your own:\n{}",
+    let added = |pages: &[String]| {
+        format!(
+            "Pages I added, to open in tabs of your own:\n{}",
             pages.join("\n")
-        ),
+        )
+    };
+    match (pages, first.is_empty()) {
+        ([], _) => first,
+        (pages, true) => added(pages),
+        (pages, false) => format!("{first}\n\n{}", added(pages)),
     }
 }
 
@@ -5425,7 +5535,7 @@ pub(super) fn conversation(task: &Task) -> String {
         } else {
             "You"
         };
-        text.push_str(&format!("\n\n{who}: {}", message.text));
+        text.push_str(&format!("\n\n{who}: {}", message.given()));
     }
     text.push_str("\n\nGo on from here.");
     text
@@ -6995,6 +7105,7 @@ mod finished_tests {
             text: text.to_string().into(),
             at: Instant::now(),
             images: Vec::new(),
+            pages: Vec::new(),
         };
         let messages = [
             message(Who::Agent, "Two shows"),

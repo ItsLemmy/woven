@@ -74,7 +74,7 @@ fn carried(task: &Task, log: &[Record]) -> Vec<Item> {
     }
     for message in &task.messages {
         items.push(match message.who {
-            Who::User => user(&message.text),
+            Who::User => user(&message.given()),
             _ => Item::Said(message.text.to_string()),
         });
     }

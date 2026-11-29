@@ -242,4 +242,17 @@ fn only_an_at_typed_alone_opens_the_menu(_: &mut TestAppContext) {
     assert_eq!(at_typed("", "@a", 2), None);
     assert_eq!(at_typed("pack @", "pack @", 6), None);
     assert_eq!(at_typed("pack", "pack ", 5), None);
+    // The full-width ＠ an input method commits, by its bytes, under the same rule: after a space,
+    // an ideographic one too, or a line, never inside a word.
+    let at = "\u{ff20}";
+    assert_eq!(at_typed("", at, 3), Some(0));
+    assert_eq!(at_typed("pack ", &format!("pack {at}"), 8), Some(5));
+    assert_eq!(at_typed("pack\n", &format!("pack\n{at}"), 8), Some(5));
+    assert_eq!(
+        at_typed("旅\u{3000}", &format!("旅\u{3000}{at}"), 9),
+        Some(6)
+    );
+    assert_eq!(at_typed("pack trip", &format!("pack {at}trip"), 8), Some(5));
+    assert_eq!(at_typed("me", &format!("me{at}"), 5), None);
+    assert_eq!(at_typed("旅", &format!("旅{at}"), 6), None);
 }

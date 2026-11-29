@@ -225,7 +225,7 @@ impl std::fmt::Debug for Given {
 
 /// What the user picked on the composer's `+` for the next task: files to attach, as the system's
 /// panel gave them, a folder they granted, and the addresses of tabs, whose copies the thread
-/// opens (`Start::pages`). Never more than the start's: a reply carries none.
+/// opens (`Start::pages`). A reply's picked tabs go with its message instead (`PickedPage`).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Picked {
     pub files: Vec<PathBuf>,

@@ -478,6 +478,7 @@ fn the_finding_is_plain_and_capped() {
         text: text.to_string().into(),
         at: Instant::now(),
         images: Vec::new(),
+        pages: Vec::new(),
     };
     let answer = "## Booked\n\n**Taberna** for [two at 20:00](https://taberna.example/booking), \
                   by the `window`.\nSee <https://taberna.example/menu>.\u{202E}fdp.exe\n\n\
