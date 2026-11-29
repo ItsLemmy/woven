@@ -102,7 +102,8 @@ pub static TASK_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
      When you're done, call finish with the result in a sentence or two, and its summary in one \
      short line, such as “Gulbenkian, Sat 10:00–21:00”. Give finish tabs only when the user must \
      act there themselves: pay, sign, submit, or take over a session. Otherwise give none. Keep \
-     what you say to the user short and plain."
+     what you say to the user short and plain. A fact you took from a page links to that page \
+     inline by its title, as [Title](address), never as a bare address."
         ),
         most = crate::tokens::agents::helpers::MOST,
     )

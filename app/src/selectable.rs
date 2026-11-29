@@ -56,6 +56,8 @@ struct Drawn {
     piece: usize,
     text: SharedString,
     layout: TextLayout,
+    /// What a copy puts between it and the group's next text.
+    joins: &'static str,
 }
 
 struct Selected {
@@ -131,12 +133,22 @@ impl State {
     }
 
     /// The place in `group` nearest `position`: a point between two of its texts is the start of
-    /// the one below, and one past its last the end of that.
+    /// the one below, and one past its last the end of that. Of texts side by side, as a table's
+    /// cells, it's in the last that starts left of it.
     fn hit(&self, group: u64, position: Point<Pixels>) -> Option<Spot> {
         let drawn = self.group(group);
-        for each in &drawn {
+        for (index, each) in drawn.iter().enumerate() {
             let bounds = each.layout.bounds();
             if position.y < bounds.bottom() {
+                let beside = (drawn[index + 1..].iter())
+                    .take_while(|next| {
+                        let next = next.layout.bounds();
+                        next.top() < bounds.bottom() && next.left() > bounds.left()
+                    })
+                    .filter(|next| next.layout.bounds().left() <= position.x)
+                    .last();
+                let each = beside.unwrap_or(each);
+                let bounds = each.layout.bounds();
                 let at = match position.y < bounds.top() {
                     true => 0,
                     false => closest(&each.layout, &each.text, position),
@@ -335,6 +347,7 @@ impl Selection {
             on_link: None,
             on_hover: None,
             styled: None,
+            joins: "\n",
         }
     }
 
@@ -358,14 +371,22 @@ impl Selection {
         &self.focus
     }
 
-    /// The words selected, as plain text, a line between texts.
+    /// The words selected, as plain text, a line between texts unless a text says otherwise, as a
+    /// table's cells do.
     pub fn copied(&self) -> Option<String> {
         let state = self.state.borrow();
         let selected = state.selected.as_ref()?;
-        let parts: Vec<&str> = (selected.texts.iter())
-            .filter_map(|(piece, text)| Some(&text[selected.within(*piece, text)?]))
-            .collect();
-        let copied = parts.join("\n");
+        let (mut copied, mut joins) = (String::new(), "");
+        for (piece, text) in &selected.texts {
+            let Some(within) = selected.within(*piece, text) else {
+                continue;
+            };
+            copied.push_str(joins);
+            copied.push_str(&text[within]);
+            joins = (state.drawn.iter())
+                .find(|d| (d.group, d.piece) == (selected.group, *piece))
+                .map_or("\n", |d| d.joins);
+        }
         (!copied.is_empty()).then_some(copied)
     }
 
@@ -417,6 +438,12 @@ impl Selection {
             .map(|d| d.layout.clone())
     }
 
+    /// What `group`'s `piece` said when it was laid out last, for a test.
+    #[cfg(test)]
+    pub fn drawn_text(&self, group: u64, piece: usize) -> Option<SharedString> {
+        self.state.borrow().text(group, piece).cloned()
+    }
+
     pub fn clear(&self) {
         let mut state = self.state.borrow_mut();
         state.selected = None;
@@ -439,12 +466,19 @@ pub struct SelectableText {
     on_link: Option<OnLink>,
     on_hover: Option<OnHover>,
     styled: Option<StyledText>,
+    joins: &'static str,
 }
 
 impl SelectableText {
     /// Its styles, in order and apart.
     pub fn highlights(mut self, highlights: Vec<(Range<usize>, HighlightStyle)>) -> Self {
         self.highlights = highlights;
+        self
+    }
+
+    /// What a copy puts between it and the group's next text, a line break unless this says.
+    pub fn joins(mut self, joins: &'static str) -> Self {
+        self.joins = joins;
         self
     }
 
@@ -540,6 +574,7 @@ impl Element for SelectableText {
             piece: self.piece,
             text: self.text.clone(),
             layout: styled.layout().clone(),
+            joins: self.joins,
         };
         let mut state = self.selection.state.borrow_mut();
         state
