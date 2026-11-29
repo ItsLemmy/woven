@@ -6720,3 +6720,77 @@ fn the_browsers_keys_beside_cmd_t_work_over_a_thread(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// An Ask from ⌘T over a thread shows the thread it starts in the old one's place, as over a web
+/// tab, and the old one goes on, its card still listed and nothing stopping it (#4523).
+#[gpui::test]
+fn an_ask_from_cmd_t_over_a_thread_shows_the_thread_it_starts(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    cx.simulate_keystrokes("cmd-t");
+    cx.run_until_parked();
+    assert!(host.bar_open.take(), "⌘T opened no bar");
+    let started = Card {
+        agent: "task-2".into(),
+        space: 4,
+        title: "Hotel in Porto".into(),
+        ..card()
+    };
+    host.space_agents
+        .borrow_mut()
+        .insert(4, started.agent.clone());
+    host.take();
+    // As the host does for the bar's ↩ in Ask, and as the Agents answer: the card, then its Space.
+    shell.update(cx, |shell, cx| {
+        shell.bar_starting();
+        shell.composed_started(Some("task-2".into()));
+        shell.set_task_cards(vec![card(), started.clone()], cx);
+    });
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| {
+        let space = |id, name: &str, agent: &str| {
+            (
+                id,
+                gpui::SharedString::from(name.to_string()),
+                None,
+                0,
+                "".into(),
+                agent.to_string().into(),
+                "".into(),
+            )
+        };
+        shell.set_spaces(
+            vec![
+                space(1, "Space 1", ""),
+                space(3, "Flight to Lisbon", "Claude"),
+                space(4, "Hotel in Porto", "Claude"),
+            ],
+            cx,
+        );
+        shell.set_tabs(4, Vec::new(), vec![40], Vec::new(), Folders::default(), cx);
+    });
+    cx.run_until_parked();
+    let agent = shell.read_with(cx, |shell, _| shell.talk_agent());
+    assert_eq!(
+        agent.as_deref(),
+        Some("task-2"),
+        "the started thread didn't show"
+    );
+    let listed = shell.read_with(cx, |shell, _| {
+        shell
+            .task_cards
+            .iter()
+            .map(|card| card.agent.clone())
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        listed.contains(&"task-1".into()),
+        "the old thread's card went"
+    );
+    let told = host.take();
+    assert!(
+        !told
+            .iter()
+            .any(|call| call == "task task-1 Stop" || call == "stop agent task-1"),
+        "the old thread was stopped: {told:?}"
+    );
+}
