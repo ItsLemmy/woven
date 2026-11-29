@@ -22,6 +22,21 @@ pub fn keeps_passkeys() -> bool {
     false
 }
 
+/// How long the caret shows, then hides, as the system blinks it: the Mac's insertion-point
+/// blink, where the user's defaults set one. Elsewhere None, and the caret blinks half a second
+/// each.
+pub fn caret_blink() -> Option<(std::time::Duration, std::time::Duration)> {
+    #[cfg(target_os = "macos")]
+    {
+        let (mut on, mut off) = (0., 0.);
+        if unsafe { host_caret_blink(&mut on, &mut off) } {
+            let ms = |ms: f64| std::time::Duration::from_secs_f64(ms / 1000.);
+            return Some((ms(on), ms(off)));
+        }
+    }
+    None
+}
+
 /// Makes `overlay`, which the host grows in, come and go as a small floating surface does
 /// (motion.rs): from `from` of its size, over `motion::SMALL` on its curve both ways, its fades
 /// too, so every host takes them from the token file (#4413).
@@ -152,6 +167,8 @@ unsafe extern "C" {
     pub fn host_reduce_motion() -> bool;
     #[cfg(not(target_os = "linux"))]
     pub fn host_watch_reduce_motion(changed: extern "C" fn());
+    #[cfg(target_os = "macos")]
+    fn host_caret_blink(on: *mut f64, off: *mut f64) -> bool;
     #[cfg(not(target_os = "linux"))]
     pub fn host_twelve_hour_clock() -> bool;
     pub fn host_is_default_browser() -> bool;

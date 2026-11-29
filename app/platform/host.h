@@ -239,6 +239,10 @@ bool host_reduce_motion(void);
 // Calls |changed| on the UI thread each time that setting changes.
 void host_watch_reduce_motion(void (*changed)(void));
 
+// The Mac's insertion-point blink: how many milliseconds the caret shows, then hides. False where
+// the user's defaults set none, and the UI blinks half a second each. Only the Mac's host has it.
+bool host_caret_blink(double* on, double* off);
+
 // Whether the system shows times on a 12-hour clock: the Mac's "24-hour time" in Date & Time,
 // through its locale's preferred hour, and Windows' time format. Linux's desktop says so through
 // its settings portal or its locale, which platform/linux/clock.rs reads instead.

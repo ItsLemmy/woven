@@ -3145,6 +3145,17 @@ void host_watch_active(void (*became_active)(void)) {
                                               }];
 }
 
+bool host_caret_blink(double* on, double* off) {
+  // AppKit's text views read these defaults, which have no API of their own; unset, they're 0.
+  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+  double period = [defaults doubleForKey:@"NSTextInsertionPointBlinkPeriod"];
+  double shown = [defaults doubleForKey:@"NSTextInsertionPointBlinkPeriodOn"];
+  double hidden = [defaults doubleForKey:@"NSTextInsertionPointBlinkPeriodOff"];
+  *on = shown > 0 ? shown : period;
+  *off = hidden > 0 ? hidden : period;
+  return *on > 0 && *off > 0;
+}
+
 bool host_reduce_motion(void) {
   return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
