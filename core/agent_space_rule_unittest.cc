@@ -263,6 +263,50 @@ TEST(AgentSpaceRuleTest, AnAgentsPrivateSpaceIsHeldByNoOtherWindow) {
             -1);
 }
 
+// The user keeps a private thread's page in a private window of its profile, its page as it is,
+// as Chrome moves a tab between incognito windows (#4465).
+TEST(AgentSpaceRuleTest, AnAgentsPrivatePageMovesToAPrivateWindowOfItsProfile) {
+  EXPECT_TRUE(
+      MovesOutOfPrivate({.to_private_window = true, .same_profile = true, .session_runs = true}));
+}
+
+// Where its page would read and write the profile's own history and cookies.
+TEST(AgentSpaceRuleTest, AnAgentsPrivatePageNeverMovesToTheProfilesOwnSpaces) {
+  EXPECT_FALSE(MovesOutOfPrivate({.same_profile = true, .session_runs = true}));
+}
+
+TEST(AgentSpaceRuleTest, AnAgentsPrivatePageNeverMovesToAnotherProfile) {
+  EXPECT_FALSE(MovesOutOfPrivate({.to_private_window = true, .session_runs = true}));
+  EXPECT_FALSE(MovesOutOfPrivate({.session_runs = true}));
+}
+
+// Its own or another's, whichever session that's in.
+TEST(AgentSpaceRuleTest, AnAgentsPrivatePageNeverMovesToAnAgentsSpace) {
+  EXPECT_FALSE(MovesOutOfPrivate({.to_agents = true, .same_profile = true, .session_runs = true}));
+  EXPECT_FALSE(MovesOutOfPrivate(
+      {.to_agents = true, .to_private_window = true, .same_profile = true, .session_runs = true}));
+}
+
+// Once the session has ended, or the window it would go to is closing, there's nowhere for its
+// page to go as it is.
+TEST(AgentSpaceRuleTest, AnAgentsPrivatePageNeverMovesOnceItsSessionHasEnded) {
+  EXPECT_FALSE(MovesOutOfPrivate({.to_private_window = true, .same_profile = true}));
+}
+
+TEST(AgentSpaceRuleTest, AnAgentHasATabOnlyInItsOwnSpace) {
+  EXPECT_TRUE(AgentHas("app", "app"));
+  EXPECT_FALSE(AgentHas("app", "other"));
+  EXPECT_FALSE(AgentHas("", ""));
+}
+
+// Kept, the tab is in a private window's Space, the user's: the agent lists it no longer and its
+// calls on it are refused.
+TEST(AgentSpaceRuleTest, AnAgentHasNoPageTheUserKeptFromItsPrivateSpace) {
+  ASSERT_TRUE(
+      MovesOutOfPrivate({.to_private_window = true, .same_profile = true, .session_runs = true}));
+  EXPECT_FALSE(AgentHas("app", /*holder=*/""));
+}
+
 TEST(AgentSpaceRuleTest, AProfilesAnswerComesOnceWithTheVisitItRead) {
   std::vector<int64_t> heard;
   {

@@ -2050,10 +2050,11 @@ BC_EXPORT bc_id bc_space_create_for_agent(const char* name,
 // has one there in the session, that one is returned, and if it has the profile's own, none is
 // made. The agent's rules are as in any agent's Space: the private window's own tabs are the
 // user's, never the agent's, and no tab moves or is given into it (bc_tab_move_to_space,
-// bc_tab_give_to_agent), nor out of the session. No window shows it, as only a private window
-// may hold its pages, which tiles show (bc_tab_show_tile); it's never saved, nor undone once
-// deleted. As the session ends with its last private window (private_session_ended), the Space
-// goes with its tabs, then spaces_changed. Returns 0, making none, if |agent| or |agent_name| is
+// bc_tab_give_to_agent), nor out of the session: the user keeps one of its tabs by moving it to a
+// private window of the profile. No window shows it, as only a private window may hold its pages,
+// which tiles show (bc_tab_show_tile); it's never saved, nor undone once deleted. As the session
+// ends with its last private window (private_session_ended), the Space goes with its tabs, then
+// spaces_changed. Returns 0, making none, if |agent| or |agent_name| is
 // empty, |like| isn't a private window's Space or its session has ended, or the agent has the
 // profile's own Space. Then spaces_changed.
 BC_EXPORT bc_id bc_space_create_for_agent_private(const char* name,
@@ -4487,7 +4488,11 @@ BC_EXPORT void bc_tab_close_below(bc_id tab);
 // Space the tab goes as a new one, with its history, name and mute, which loads once it's shown.
 // The old one closes, kept out of the archive and ⇧⌘T's tabs, as it lives on in the new one; then
 // tab_closed. Nothing moves into an agent's Space: a tab leaves one only, unless the user gives an
-// agent the tab (bc_tab_give_to_agent).
+// agent the tab (bc_tab_give_to_agent). A tab of an agent's Space in a private session
+// (bc_space_create_for_agent_private) moves only into a private window's Space of its profile
+// while the session runs, its page as it is, as Chrome moves a tab between incognito windows, a
+// pinned one as a Today tab; it's the user's then, so the agent lists it no longer and may not act
+// in it (#4465). The user's: agents never move a tab.
 BC_EXPORT void bc_tab_move_to_space(bc_id tab, bc_id space);
 
 // Zooms the tab's page in (|step| 1) or out (-1) to Chrome's next level, or back to 100 % (0), for
