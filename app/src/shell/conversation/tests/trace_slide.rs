@@ -266,3 +266,30 @@ fn no_frame_of_the_handover_is_empty() {
     }
     assert_eq!(last, 1., "Thinking stays");
 }
+
+/// The frame that brings the lane lays out its tile, which can take a while to reach the screen:
+/// the slide's clock starts on the frame after it, so the wait never shows as a jump at its start.
+#[gpui::test]
+fn the_slides_clock_starts_on_the_frame_after_the_lane_comes(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    let (view, _, _) = staged(&shell, cx);
+    let start = Instant::now();
+    let frame = |at: f32| start + Duration::from_secs_f32(at);
+    view.read_with(cx, |view, _| {
+        view.drawn_pages.set(Some(false));
+        let open = |at: f32| {
+            let (part, opacity, sliding) = view.rail_open(Some(true), true, frame(at), false);
+            ((part * 1000.).round() / 1000., opacity, sliding)
+        };
+        let since = || view.rail_slide.get().expect("no slide").1;
+        // The frame that brings it, then one that took long to come: the slide starts there.
+        assert_eq!(open(0.), (0., 1., true));
+        assert_eq!(since(), frame(0.));
+        assert_eq!(open(0.1), (0., 1., true), "the wait ate the slide's start");
+        assert_eq!(since(), frame(0.1));
+        let (part, _, sliding) = open(0.1 + FRAME);
+        assert!(sliding && part > 0. && part < 0.05, "{part}");
+        assert!(view.rail_slide.get().is_some());
+        assert_eq!(since(), frame(0.1), "its clock started again");
+    });
+}

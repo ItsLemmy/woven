@@ -363,6 +363,8 @@ pub struct TalkView {
     /// (`rail_open`).
     drawn_pages: Cell<Option<bool>>,
     rail_slide: Cell<Option<(bool, Instant)>>,
+    /// Whether the slide's clock starts on the next frame, as this one brought the lane.
+    rail_held: Cell<bool>,
     /// Whether an assistive app reads the window, as the last frame found: its lines have roles
     /// and names only then, so with none running a frame costs what it did (#4244).
     a11y: bool,
@@ -612,6 +614,7 @@ impl Shell {
                         drawn_standing: Cell::default(),
                         drawn_pages: Cell::default(),
                         rail_slide: Cell::default(),
+                        rail_held: Cell::default(),
                         a11y: false,
                         spoken: None,
                         answer_due: false,
@@ -2925,6 +2928,13 @@ impl TalkView {
             && fits
         {
             self.rail_slide.set(Some((pages, now)));
+            // This frame lays out the tile, which can take a while to reach the screen: the
+            // slide's clock starts on the next, so that wait never shows as a jump at its start.
+            self.rail_held.set(true);
+        } else if self.rail_held.replace(false)
+            && let Some((opening, _)) = self.rail_slide.get()
+        {
+            self.rail_slide.set(Some((opening, now)));
         }
         let at = if pages && fits { 1. } else { 0. };
         let slid = (self.rail_slide.get())
