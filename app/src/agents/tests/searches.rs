@@ -374,7 +374,7 @@ fn a_search_refused_while_it_waits_is_the_searchs_entry(cx: &mut TestAppContext)
         agents.page_done(request, shop_tree(), None, cx)
     });
     cx.run_until_parked();
-    (run.agents).update(cx, |agents, cx| agents.take_over(&agent, 30, cx));
+    passkey(&run.agents, &run.browser, &agent, 30, cx);
     cx.executor().advance_clock(Duration::from_millis(500));
     assert!(answer.try_recv().expect("the wait didn't answer").error);
     let last = (run.agents).read_with(cx, |agents, _| agents.recent().next().unwrap().clone());

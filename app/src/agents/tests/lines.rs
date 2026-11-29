@@ -81,7 +81,7 @@ fn a_refusal_counts_on_its_line_and_a_change_of_access_settles_it(cx: &mut TestA
     assert_eq!((*at, *why, *tier, *count), (tab, Why::Act, Tier::Look, 2));
     assert_eq!(
         ilo::buttons(stopped),
-        [IloButton::TakeOver, IloButton::Raise(Tier::Work)]
+        [IloButton::ShowPage, IloButton::Raise(Tier::Work)]
     );
 
     (run.agents).update(cx, |agents, cx| agents.set_tier(&agent, Tier::Work, cx));
@@ -238,20 +238,23 @@ fn not_now_keeps_the_tab_and_answers_the_wait(cx: &mut TestAppContext) {
     assert!(lines(&run, &agent, cx)[0].settled);
 }
 
-/// An agent asking for a tab the user took is ilo's line, Hand Back and Not Now; Not Now keeps
-/// the tab as Keep did, and Hand Back gives it back.
+/// An agent asking for a tab the user kept after its hand-off is ilo's line, with Not Now; Not Now
+/// keeps the tab as Keep did, and the user's reply gives it back (#4462).
 #[gpui::test]
 fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
     let (run, agent) = started("tab-back", 1, cx);
     let tab = PAGES[0].0;
     let ask = || json!({ "tab": tab, "reason": "To pick the seats." });
-    (run.agents).update(cx, |agents, cx| agents.take_over(&agent, tab, cx));
+    let reason = json!({ "tab": tab, "reason": "Sign in, please." });
+    returned_at_once(call(&run.agents, &agent, "hand_off", reason, cx), tab);
+    let handed = lines(&run, &agent, cx)[0].key;
+    act(&run, &agent, TaskAction::NotNow(handed), cx);
     let asked = call(&run.agents, &agent, "ask_for_tab", ask(), cx);
-    let [line] = &lines(&run, &agent, cx)[..] else {
+    let [_, line] = &lines(&run, &agent, cx)[..] else {
         panic!("{:?}", lines(&run, &agent, cx));
     };
     assert_eq!(line.kind, IloKind::TabBack { tab });
-    assert_eq!(ilo::buttons(line), [IloButton::HandBack, IloButton::NotNow]);
+    assert_eq!(ilo::buttons(line), [IloButton::NotNow]);
     act(&run, &agent, TaskAction::NotNow(line.key), cx);
     let kept = asked.recv().unwrap();
     assert!(kept.error && kept.text.contains("keeps tab"), "{kept:?}");
@@ -259,9 +262,10 @@ fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
 
     let asked = call(&run.agents, &agent, "ask_for_tab", ask(), cx);
     let shown = lines(&run, &agent, cx);
-    assert_eq!(shown.len(), 2, "{shown:?}");
-    act(&run, &agent, TaskAction::HandBack(tab), cx);
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    (run.agents).update(cx, |agents, cx| agents.reply(&agent, "Take it.", cx));
     assert!(!asked.recv().unwrap().error);
+    assert!(!run.browser.held.borrow().contains(&tab));
     assert!(lines(&run, &agent, cx).iter().all(|line| line.settled));
 }
 
