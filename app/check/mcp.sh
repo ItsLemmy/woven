@@ -3290,11 +3290,19 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   send key w cmd
   expect '^browser: settings hidden$' "⌘W didn't hide Settings"
   edge_side left "with the sidebar back on the left"
-  # ⌘S with the page focused brings the sidebar back for good, and the tab goes with it.
+  # ⌘S with the page focused brings the sidebar back for good, and the tab goes with it. The click
+  # is a press in the page the user watches, which takes it over. Where that page shows in its
+  # tile, it gets the keyboard only once it leaves the tile, ARM after the press (#3788), and
+  # nothing logs that, so the layout is read again until a page has the keyboard, for as long as
+  # a wait waits.
   send click $((content_w / 2)) 300
-  edge_side left "after a click in the handed page"
-  [ "$(keyboard_laid)" != none ] ||
-    fail "a click in the handed page with the sidebar hidden didn't give the page the keyboard: $(printf '%s\n' "$laid" | tr '\n' ';')"
+  keyboard_by=$((SECONDS + 20))
+  edge_side left "after a click in the page"
+  until [ "$(keyboard_laid)" != none ]; do
+    [ "$SECONDS" -lt "$keyboard_by" ] ||
+      fail "a click in the page with the sidebar hidden didn't give the page the keyboard in 20 s: $(printf '%s\n' "$laid" | tr '\n' ';')"
+    edge_side left "after a click in the page"
+  done
   send key s cmd
   expect '^browser: sidebar shown$' "⌘S with the handed page focused didn't show the sidebar again after the hand-off"
   edge_gone "with the sidebar shown by ⌘S from the page"
