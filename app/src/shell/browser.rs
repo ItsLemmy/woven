@@ -22,16 +22,24 @@ use super::{
 pub trait Browser {
     fn select(&self, tab: u64, cx: &mut App);
     /// Closes a Today tab. A pinned tab stays, and only its page goes. A tab in a split view
-    /// leaves it, unless `split` closes the rest of the split with it.
-    fn close(&self, tab: u64, split: bool, cx: &mut App);
+    /// leaves it, unless `split` closes the rest of the split with it. The shell asks from inside
+    /// its own update, where nothing can read it, so it gives the address of a page it has
+    /// (`address`) for what the close needs of one.
+    fn close(&self, tab: u64, split: bool, address: &dyn Fn(u64) -> SharedString, cx: &mut App);
     /// Closes the Today tabs below `tab`, showing `tab` if one of them showed.
     fn close_below(&self, tab: u64, cx: &mut App);
     /// Opens a copy of `tab` with its history, under it in Today, and shows it. Returns its id, or
     /// 0.
     fn duplicate(&self, tab: u64, cx: &mut App) -> u64;
     /// Moves `tab` to `space`. The window goes with it if it shows it. Into another profile's Space
-    /// it goes as a new tab, whose page loads there again.
-    fn move_to_space(&self, tab: u64, space: u64, cx: &mut App);
+    /// it goes as a new tab, whose page loads there again. `address` as `close` has it.
+    fn move_to_space(
+        &self,
+        tab: u64,
+        space: u64,
+        address: &dyn Fn(u64) -> SharedString,
+        cx: &mut App,
+    );
     /// Moves the pinned folder, with what's in it, to the bottom of `space`'s pinned tabs, as
     /// `move_to_space` moves a pinned tab.
     fn move_folder_to_space(&self, folder: u64, space: u64, cx: &mut App);
@@ -69,6 +77,12 @@ pub trait Browser {
     /// `space`, counted as `move_tab` counts, else at the bottom, and returns it.
     fn create_folder(&self, space: u64, name: &str, folder: u64, index: usize, cx: &mut App)
     -> u64;
+    /// Makes an open today's folder named `name` of `tabs`, Today tabs of `space` in no folder
+    /// and no split view, at least two, together at the first one's place, and returns it, or 0.
+    /// Only ⌘Z after Delete Folder calls it, with the name the folder had (#4252).
+    fn create_today_folder(&self, _space: u64, _name: &str, _tabs: &[u64], _cx: &mut App) -> u64 {
+        0
+    }
     fn rename_folder(&self, folder: u64, name: &str, cx: &mut App);
     /// Gives `folder` `icon`, an emoji, or takes its icon away with an empty one.
     fn set_folder_icon(&self, folder: u64, icon: &str, cx: &mut App);
@@ -83,6 +97,10 @@ pub trait Browser {
     /// Moves `folder`, with what's in it, to `index` in `to`, else in the pinned tabs, counted as
     /// `move_tab` counts.
     fn move_folder(&self, folder: u64, to: u64, index: usize, cx: &mut App);
+    /// Moves `folder`, a today's folder or a pinned one, under the divider to `index` among the
+    /// Today rows, a today's folder and its tabs counting as one row: a pinned folder's tabs are
+    /// unpinned and the folders in it emptied into it (#4252).
+    fn move_folder_to_today(&self, _folder: u64, _index: usize, _cx: &mut App) {}
     /// Deletes `folder`, leaving what was in it where it was.
     fn delete_folder(&self, folder: u64, cx: &mut App);
     /// Makes a Live Folder named `name`, filled from `source` on `space`'s profile's session, at
@@ -523,6 +541,20 @@ pub trait Browser {
     /// Revoke on a past task's page: the answer for good under `key` on `site` goes, as Settings ›
     /// Agents' Revoke has it go, with its entry in the activity log.
     fn revoke_agent_answer(&self, _key: &str, _site: &str, _cx: &mut App) {}
+    /// Those of `tabs`, the user's in the Space `space_in_view`, that the composer may offer to
+    /// hand to `agent`'s thread, or with none to a thread not yet started, in their order
+    /// (`Agents::fits_among`). The composer's alone, asked as its menu of the user's tabs opens
+    /// and for its chips before a send: never at launch, on a tab switch, as the bar opens or per
+    /// key.
+    fn tabs_to_hand(
+        &self,
+        _agent: Option<&str>,
+        _space_in_view: u64,
+        _tabs: &[u64],
+        _cx: &App,
+    ) -> Vec<u64> {
+        Vec::new()
+    }
     /// Closes the window with the keyboard if it's another of the app's, such as Chrome's Task
     /// Manager, and says whether it did.
     fn close_other_window(&self, cx: &mut App) -> bool;
@@ -575,6 +607,13 @@ pub trait Browser {
     }
     /// Deletes a profile no Space is in, with its favorites and everything the browser keeps in it.
     fn delete_profile(&self, profile: u64, cx: &mut App);
+    /// Whether `profile` always uses secure connections, as the core has it, the one place it's
+    /// kept; None for a profile the core hasn't loaded. Only Settings › Privacy reads it, as it
+    /// draws.
+    fn secure_connections(&self, profile: u64) -> Option<bool>;
+    /// Turns `profile`'s secure connections on or off, and returns whether the core did: not for a
+    /// profile it hasn't loaded, or one a policy sets. The user's click alone calls it.
+    fn set_secure_connections(&self, profile: u64, on: bool, cx: &mut App) -> bool;
     /// Who shares the favorites, as Settings has it.
     fn favorites_scope(&self, cx: &mut App) -> super::FavoritesScope;
     /// Whether a profile can keep passkeys on this computer, which go with it when it's deleted.
@@ -632,6 +671,9 @@ pub trait Browser {
     /// Lays the page out at `frame` in the window, with corners of `radius`
     /// (`Shell::page_frame`). A split view's pages share it.
     fn lay_out_page(&self, frame: Bounds<Pixels>, radius: f32, cx: &mut App);
+    /// The size a thread's page watched here is laid out at, so the core makes each agent's page
+    /// at it and a watch lays nothing out again (#4355).
+    fn set_agent_page_size(&self, size: Size<Pixels>, cx: &mut App);
     /// The colour of the ring inside a split view's focused page, 0xRRGGBB.
     fn set_focus_color(&self, color: u32, cx: &mut App);
     /// What the window's pages show until their first frame, 0xRRGGBB.
@@ -1229,6 +1271,17 @@ pub trait Browser {
     /// Shows `tab` in browser window `window`, its page moving there live, as a click on its row
     /// there does.
     fn show_in_window(&self, _window: u64, _tab: u64, _cx: &mut App) {}
+    /// Shows `tab`'s page live in this window at `at`, with corners of `radius`, over what the
+    /// UI draws there: an agent's page no window shows, which takes nothing from the user and
+    /// hears no click (#4115). With `takes_wheel`, the trackpad over it scrolls its page, as over
+    /// the page a thread is watched in, without taking it over (#4441); without it, the wheel is
+    /// the UI's under it, as a rail of pictures scrolls. Call again as `at` changes. False, with
+    /// nothing shown, for any other tab and off the Mac, where the UI draws its picture instead.
+    fn show_tile(&self, _tab: u64, _at: Bounds<Pixels>, _radius: f32, _takes_wheel: bool) -> bool {
+        false
+    }
+    /// Takes `tab`'s page out of the tile `show_tile` showed it in; nothing if it isn't one.
+    fn end_tile(&self, _tab: u64) {}
     /// Opens a window as ⌘N does with `tab` in it, its page moving there live: at the screen point
     /// `at` less `grab`, where the pointer was in this window as the drag started, so the row comes
     /// in under the pointer, or where the system puts it without `at`.
@@ -1423,7 +1476,7 @@ pub struct Split {
 pub struct Folders {
     /// Each folder's name, and whether it's open.
     pub folders: HashMap<u64, (SharedString, bool)>,
-    /// The folder holding each pinned tab or folder in one.
+    /// The folder holding each pinned tab or folder in one, and each Today tab in a today's folder.
     pub parents: HashMap<u64, u64>,
     /// Whether its pinned rows are collapsed, which hides them as a closed folder hides what's in
     /// it.

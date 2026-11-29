@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -18,6 +19,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "browser_core/agent_autofill.h"
+#include "browser_core/agent_space_page.h"
 #include "browser_core/arrange.h"
 #include "browser_core/autofill_menu.h"
 #include "browser_core/boosts.h"
@@ -25,6 +27,7 @@
 #include "browser_core/dialog_keys.h"
 #include "browser_core/favorites.h"
 #include "browser_core/focus_leaving.h"
+#include "browser_core/handed.h"
 #include "browser_core/held_keys.h"
 #include "browser_core/host.h"
 #include "browser_core/link_target.h"
@@ -44,6 +47,7 @@
 #include "browser_core/site_controls.h"
 #include "browser_core/space.h"
 #include "browser_core/system_engine.h"
+#include "browser_core/tile.h"
 #include "browser_core/window.h"
 #include "build/build_config.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
@@ -73,6 +77,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/dom_storage_context.h"
 #include "content/public/browser/favicon_status.h"
+#include "content/public/browser/focused_node_details.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
@@ -205,14 +210,24 @@ class TabLink : public content::WebContentsUserData<TabLink> {
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(TabLink);
 
+// The tabs whose page has its window's keyboard, at most one a window: the ones a window's key
+// change or a Space change can put in a field or take out of one.
+std::set<bc_id>& PageFocused() {
+  static base::NoDestructor<std::set<bc_id>> tabs;
+  return *tabs;
+}
+
 // Forgets |id|, and deletes its tab once the caller, which may be the tab, has returned.
 void Forget(bc_id id) {
+  PageFocused().erase(id);
   auto it = Tabs().find(id);
   if (it == Tabs().end()) {
     return;
   }
   std::unique_ptr<Tab> tab = std::move(it->second);
   Tabs().erase(it);
+  // Closed, it's no agent's from the user any more.
+  handed::Left(id);
   base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(tab));
 }
 
@@ -318,6 +333,19 @@ std::vector<Tab*> Tab::All() {
   return all;
 }
 
+void PageInFieldsSpacesChanged() {
+  Tab::InFieldsMayChange();
+}
+
+// static
+void Tab::InFieldsMayChange() {
+  for (bc_id id : std::set<bc_id>(PageFocused())) {
+    if (Tab* tab = Get(id)) {
+      tab->UpdateInField();
+    }
+  }
+}
+
 // static
 bc_id Tab::Restore(Profile* profile, const SavedTab& saved) {
   return profile ? Make(profile, std::string(), saved) : 0;
@@ -410,6 +438,12 @@ Tab::~Tab() = default;
 
 void Tab::Attach(content::WebContents* contents) {
   Observe(contents);
+  // A page that painted before the tab had it tells of its colour only once it changes. One that
+  // hasn't painted tells of it when it does, as Chromium has it, and until then the tab has the
+  // colour it kept without a page: the empty document a tab starts with never gives it one.
+  if (contents->CompletedFirstVisuallyNonEmptyPaint()) {
+    background_.Changed(contents->GetBackgroundColor(), /*shown=*/false, base::TimeTicks::Now());
+  }
   TabLink::CreateForWebContents(contents, id_);
   // Its page's camera, microphone and sharing, as Chrome's tab strip marks them. Not once quitting,
   // as a page's popup can still come after StopHearingCaptures.
@@ -640,6 +674,19 @@ GURL Tab::Url() const {
   return unloaded_ ? unloaded_->history[unloaded_->current].virtual_url() : GURL();
 }
 
+Tab::Captures Tab::captures() const {
+  content::WebContents* contents = web_contents();
+  if (!contents || system_page_) {
+    return {};
+  }
+  const scoped_refptr<MediaStreamCaptureIndicator> capture =
+      MediaCaptureDevicesDispatcher::GetInstance()->GetMediaStreamCaptureIndicator();
+  return {.camera = capture->IsCapturingVideo(contents),
+          .microphone = capture->IsCapturingAudio(contents),
+          .screen = capture->IsCapturingTab(contents) || capture->IsCapturingWindow(contents) ||
+                    capture->IsCapturingDisplay(contents)};
+}
+
 bool Tab::At(const GURL& url) const {
   if (content::WebContents* contents = web_contents()) {
     // A page in the system's engine, or one waiting to load, is only at its own URL.
@@ -691,12 +738,6 @@ void Tab::KeepNothing() {
     if (const content::NavigationEntry* pending = controller.GetPendingEntry()) {
       forgetting_->Asked(pending->GetURL());
     }
-  }
-}
-
-void Tab::ForgetKept() {
-  if (const std::optional<PagesToForget> forgetting = std::exchange(forgetting_, std::nullopt)) {
-    forgetting->Forget(profile(), id_);
   }
 }
 
@@ -766,7 +807,9 @@ void Tab::Unload() {
     DropSystemPage();
   }
   // The next page starts with nothing wrong, and on Chrome's white.
-  crashed_ = false;
+  if (std::exchange(crashed_, false)) {
+    CoverChangedSoon();
+  }
   ClearHang();
   reload_after_kill_.reset();
   focus_when_ready_ = false;
@@ -785,7 +828,8 @@ void Tab::Unload() {
 }
 
 content::WebContents* Tab::Wake(Window& window) {
-  if (web_contents() || !unloaded_ || !profile()) {
+  // The tab that keeps a handed favorite's tile gets no page, whatever asked for it.
+  if (web_contents() || !unloaded_ || !profile() || handed::KeepsATile(id_)) {
     return web_contents();
   }
   content::WebContents* contents = nullptr;
@@ -803,6 +847,8 @@ content::WebContents* Tab::Wake(Window& window) {
     Attach(contents);
   }
   DCHECK_EQ(web_contents(), contents);
+  // Its history came back as new entries: one the user handed an agent is bound among them.
+  handed::BoundHistory(id_);
   const bool muted = std::exchange(unloaded_, std::nullopt)->muted;
   if (muted) {
     SetMuted(true);
@@ -841,7 +887,12 @@ void Tab::Close() {
 
 void Tab::ReportClosed() {
   // Closed, never only unloaded: what it asked for goes with it.
-  ForgetKept();
+  if (const std::optional<PagesToForget> forgetting = std::exchange(forgetting_, std::nullopt)) {
+    forgetting->Forget(profile(), id_);
+  }
+  if (const std::optional<bool> said = in_field_.Closed(); said && Host().tab_page_in_field) {
+    Host().tab_page_in_field(Host().context, id_, *said);
+  }
   Window::OnTabClosing(id_);
   if (Host().tab_closed) {
     Host().tab_closed(Host().context, id_);
@@ -999,7 +1050,9 @@ void Tab::Load(const GURL& url, base::FunctionRef<void()> load) {
 bool Tab::CanGoBack() {
   content::NavigationController& history = web_contents()->GetController();
   if (!system_page_) {
-    return history.CanGoBack();
+    // Lit only over an entry the step may take it to: of a tab the user handed an agent, the
+    // history it had then is theirs (handed_history.h).
+    return history.CanGoBack() && handed::MayStep(id_, -1);
   }
   if (system_page_->can_go_back()) {
     return true;
@@ -1016,7 +1069,7 @@ bool Tab::CanGoBack() {
 
 bool Tab::CanGoForward() {
   return system_page_ ? system_page_->can_go_forward()
-                      : web_contents()->GetController().CanGoForward();
+                      : web_contents()->GetController().CanGoForward() && handed::MayStep(id_, 1);
 }
 
 void Tab::GoBack() {
@@ -1062,6 +1115,10 @@ void Tab::ListHistory(bool forward) {
     const int step = forward ? 1 : -1;
     for (int i = saved.current + step; i >= 0 && i < static_cast<int>(saved.history.size());
          i += step) {
+      // Only the pages it may be taken to: a row that did nothing would be a row too many.
+      if (!handed::MayStep(id_, i - saved.current)) {
+        continue;
+      }
       const sessions::SerializedNavigationEntry& entry = saved.history[i];
       pages.push_back({i - saved.current, entry.virtual_url(), entry.virtual_url().spec(),
                        base::UTF16ToUTF8(entry.title()), nullptr});
@@ -1140,6 +1197,46 @@ void Tab::EngineChanged() {
   StateChanged();
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&Tab::ReportTitle, weak_factory_.GetWeakPtr()));
+  // The system's engine reports no background colour, and Chromium's page has the one it had.
+  CoverChangedSoon();
+}
+
+void Tab::OnBackgroundColorChanged() {
+  // Chromium tells of the primary page's colour once the page has painted, and only when it
+  // differs from the one it last told: a new page keeps the one before until then.
+  TellBackground(background_.Changed(web_contents()->GetBackgroundColor(),
+                                     Window::Showing(id_) != nullptr, base::TimeTicks::Now()));
+}
+
+void Tab::CoverChangedSoon() {
+  // Posted, as the title is: the app may be in the call that changed the engine, and Chromium in
+  // the one telling of a page that died.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&Tab::CoverChanged, weak_factory_.GetWeakPtr()));
+}
+
+void Tab::CoverChanged() {
+  // The pane of a page that died shows the core's card and not the page, as one on the system's
+  // engine shows that engine's view: the open tab's line isn't drawn in a colour the pane hasn't.
+  TellBackground(background_.Covered(system_page_ || crashed_, Window::Showing(id_) != nullptr,
+                                     base::TimeTicks::Now()));
+}
+
+void Tab::BackgroundSettled() {
+  TellBackground(background_.Settled(Window::Showing(id_) != nullptr, base::TimeTicks::Now()));
+}
+
+void Tab::TellBackground(TabBackground::Step step) {
+  if (step.wait) {
+    // The one timer, started only while none runs: a page animating its background posts nothing
+    // per change.
+    background_wait_.Start(FROM_HERE, *step.wait, this, &Tab::BackgroundSettled);
+  }
+  if (step.tell && Host().tab_background_color_changed) {
+    const std::optional<uint32_t> color = background_.color();
+    Host().tab_background_color_changed(Host().context, id_, color.has_value(),
+                                        color.value_or(0));
+  }
 }
 
 void Tab::FetchSystemPageFavicon() {
@@ -1472,8 +1569,15 @@ void Tab::DidFinishNavigation(content::NavigationHandle* navigation) {
     }
     ShowOnPageColor();
     ClearHang();
+    // The page that was changing its background is gone, and its wait with it.
+    background_wait_.Stop();
+    // As is the page that asked for a link preview, and its ask with it.
+    link_preview_ask_.Forget();
+    TellBackground(background_.LeftPage(Window::Showing(id_) != nullptr));
     if (std::exchange(crashed_, false)) {
+      tiles::Died(id_, false);
       LayOutSoon();
+      CoverChangedSoon();
     }
   }
   // Back or forward to a page whose entry kept its title changes the tab's title with no
@@ -1533,8 +1637,8 @@ void Tab::ReportState() {
     const int current = unloaded_ ? unloaded_->current : 0;
     const bc_tab_state state = {
         .url = url.c_str(),
-        .can_go_back = current > 0,
-        .can_go_forward = current + 1 < count,
+        .can_go_back = current > 0 && handed::MayStep(id_, -1),
+        .can_go_forward = current + 1 < count && handed::MayStep(id_, 1),
         .loading = false,
         .unloaded = true,
         .away_from_pinned_url = pinned_url.is_valid() && !At(pinned_url),
@@ -1717,18 +1821,24 @@ void Tab::ShowOnPageColor() {
 void Tab::RenderFrameHostChanged(content::RenderFrameHost* old_host,
                                  content::RenderFrameHost* new_host) {
   // A page from another site comes in a view of its own, white until its first frame.
-  if (page_color_ && new_host == web_contents()->GetPrimaryMainFrame() && new_host->GetView()) {
+  if (new_host != web_contents()->GetPrimaryMainFrame()) {
+    return;
+  }
+  if (page_color_ && new_host->GetView()) {
     new_host->GetView()->SetBackgroundColor(*page_color_);
   }
+  tiles::PageViewChanged(id_);
 }
 
 void Tab::RenderViewReady() {
   if (page_color_) {
     SetPageColor(*page_color_);
   }
-  // A page that died has a renderer again, loading it: its pane shows it again.
+  // A page that died has a renderer again, loading it: its pane or its tile shows it again.
   if (std::exchange(crashed_, false)) {
+    tiles::Died(id_, false);
     LayOutSoon();
+    CoverChangedSoon();
     StateChanged();
   }
   // As Chrome's reload focuses the page, as the user asked for it. The view the keyboard was in
@@ -1891,6 +2001,33 @@ void Tab::OnVisibilityChanged(content::Visibility visibility) {
 
 void Tab::OnWebContentsFocused(content::RenderWidgetHost* render_widget_host) {
   dialog_keys::PageFocused(web_contents());
+  page_focused_ = true;
+  PageFocused().insert(id_);
+  UpdateInField();
+}
+
+void Tab::OnWebContentsLostFocus(content::RenderWidgetHost* render_widget_host) {
+  page_focused_ = false;
+  PageFocused().erase(id_);
+  UpdateInField();
+}
+
+void Tab::OnFocusChangedInPage(const content::FocusedNodeDetails& details) {
+  page_editable_ = details.editable_level != content::EditableLevel::kNotEditable;
+  UpdateInField();
+}
+
+void Tab::UpdateInField() {
+  // Asked of an agent's tab alone, so focus moving in the user's own pages costs a lookup.
+  const Space* space = Space::Holding(id_);
+  const Window* window = Window::Holding(id_);
+  const std::optional<bool> said = in_field_.Update({.agents = space && space->agent(),
+                                                     .editable = page_editable_,
+                                                     .focused = page_focused_,
+                                                     .key = window && window->active()});
+  if (said && Host().tab_page_in_field) {
+    Host().tab_page_in_field(Host().context, id_, *said);
+  }
 }
 
 // The page's renderer went away, crashed, killed or ended on purpose. check.sh waits for this line,
@@ -1910,9 +2047,11 @@ void Tab::PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) {
         FROM_HERE, base::BindOnce(&Tab::Reload, weak_factory_.GetWeakPtr(),
                                   *std::exchange(reload_after_kill_, std::nullopt)));
   } else if (Died(status) && !browser_shutdown::HasShutdownStarted()) {
-    if (Window::Showing(id_)) {
+    if (tiles::KeepsCrashed(id_)) {
       crashed_ = true;
+      tiles::Died(id_, true);
       LayOutSoon();
+      CoverChangedSoon();
     } else {
       // Behind, it has nothing to show the user, so it's unloaded, as Chrome does with a page it
       // ended for memory, and loads again once it's shown.
@@ -1996,22 +2135,32 @@ void Tab::ClearHang() {
   hung_process_ = 0;
 }
 
-void Tab::LeftWindow() {
+void Tab::LeftSight() {
   if (!crashed_) {
     return;
   }
-  // Posted: the window letting go of the tab still lists it, and another may be taking it.
+  // Posted: the window letting go of the tab still lists it, the app is in the call that ended
+  // its tile, and a window or a tile may be taking the page.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(
                      [](base::WeakPtr<Tab> tab) {
-                       if (tab && tab->crashed_ && tab->web_contents() &&
-                           !Window::Showing(tab->id_)) {
-                         tab->crashed_ = false;
-                         tab->web_contents()->GetController().SetNeedsReload();
-                         tab->StateChanged();
+                       if (tab && !tiles::KeepsCrashed(tab->id_)) {
+                         tab->UnloadDead();
                        }
                      },
                      weak_factory_.GetWeakPtr()));
+}
+
+void Tab::UnloadDead() {
+  if (!crashed_ || !web_contents()) {
+    return;
+  }
+  crashed_ = false;
+  // A tile it's parked in draws its next page.
+  tiles::Died(id_, false);
+  CoverChanged();
+  web_contents()->GetController().SetNeedsReload();
+  StateChanged();
 }
 
 void Tab::LayOutSoon() {
@@ -2103,8 +2252,10 @@ void Tab::Media(int action) {
       break;
     case BC_MEDIA_PICTURE_IN_PICTURE:
       // From its card to Chrome's window, if its card shows it, else the page's own handler if it
-      // has one, or its one video, as Chrome's media controls do.
-      if (!FloatCardVideo(web_contents())) {
+      // has one, or its one video, as Chrome's media controls do. Neither for a page in an agent's
+      // Space, which has no Picture in Picture (agent_space_rule.h).
+      if (!RefusesInAgentSpace(agent_space_rule::Ask::kPictureInPicture, web_contents()) &&
+          !FloatCardVideo(web_contents())) {
         session->EnterPictureInPicture();
       }
       break;
@@ -2203,6 +2354,9 @@ void Tab::BeforeUnloadFired(bool proceed) {
 
 void Tab::WebContentsDestroyed() {
   user_load_.Closed();
+  background_wait_.Stop();
+  background_.LeftPage(/*shown=*/false);
+  tiles::End(id_);
   // The driver is the page's too, and may go before the tab does, as may its infobars.
   favicon_observation_.Reset();
   infobar_observation_.Reset();

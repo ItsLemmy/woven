@@ -16,7 +16,7 @@
 # as busy, never as its splash alone, and navigate waits for a text it names past the page's
 # settling. A tab
 # its page opens, by a link or window.open, goes in its Space, behind, and the click's answer names
-# it. A page with fields gives its prose and none of their values in its text. Its outline gives
+# it; the page's focus() on it later shows nothing and makes no window key. A page with fields gives its prose and none of their values in its text. Its outline gives
 # the page's own values and the agent's own typing, and of the rest only that they're filled: the
 # user's typing, a script's fill as autofill's is, a card's and a password's. The agent can't type
 # into the password field. It types into another, whose line then holds what it typed (#2355).
@@ -26,7 +26,10 @@
 # and then clicked, as Tab would bring it, and a click on one off the page that can't take focus
 # is refused rather than answered as done.
 # It puts tabs of its own in a split view, adds one, lists it and separates one, each in the
-# activity log, and is refused a tab of the user's.
+# activity log, and is refused a tab of the user's. A page it opens is the user's page area from
+# its start, so watching it lays nothing out again (#4355). On the Mac, the page in the tile watched
+# draws at the tile's size and the window's scale, as its tab then shows it, and the trackpad over
+# it scrolls it without taking it over or moving the keyboard (#4441).
 # Every answer is 12,000 characters at most: an article's, a 120-row table's, a JSON response's.
 # A page's frames, of its own site and of another, are in its outline, where the agent clicks and
 # types, each answered with what changed in the outline alone, and not into a frame's password
@@ -210,15 +213,16 @@ yours='data:text/html,<title>-</title><textarea id=f style="position:fixed;inset
  onfocus="document.title=`yours focused`" onblur="document.title=`yours left`"
  oninput="document.title=`yours typed `+f.value"></textarea>
 <script>requestAnimationFrame(()=>requestAnimationFrame(()=>document.title="yours"))</script>'
-# A host of the check's server with no https, where an agent's tab comes to Chrome's warning before
-# http. The profile remembers a host that fell back to http, so each run names a new one, as
+# A host of the check's server with no https, whose page never opens in an agent's tab and has
+# Chrome's warning before http in one the user holds. The profile remembers a host that fell back to http, so each run names a new one, as
 # history.sh's $plain.
 serve
 plain="mcp-plain-$(date +%s).example.com"
 # The client's calls pause for the run's own work between them, as engine_has's git does for over a
 # minute on Windows, so its task's quiet end after its last page waits an hour, past the run, with
-# the spec's ask and handoff waits; the waits relaunch below sees the quiet end (#3652).
-BROWSER_DRIVE=1 BROWSER_MOTION=full BROWSER_URL="$yours" \
+# the spec's ask and handoff waits; the waits relaunch below sees the quiet end (#3652). The keys
+# log says where each of ⌘↩'s presses went, which a lost one's failure names.
+BROWSER_LOG=keys BROWSER_DRIVE=1 BROWSER_MOTION=full BROWSER_URL="$yours" \
   "$browser" --load-extension="$(app_path "$extension")" --agent-waits=300,900,3600 \
   --host-resolver-rules="MAP $plain 127.0.0.1:$port" < "$out/drive" > "$log" 2>&1 &
 pid=$!
@@ -983,7 +987,9 @@ hand_back_pressed() {
   handed=$(grep -c "^browser: agent mcp-client handed back $pressed\$" "$log" || true)
   send key return cmd
   await_more "^browser: agent mcp-client handed back $pressed\$" "$handed" ||
-    fail "⌘↩ didn't hand back the page a click took, $pressed"
+    fail "⌘↩ didn't hand back the page a click took, $pressed: $(since |
+      grep -e '^browser: \[keys\]' -e '^browser: tab dialog' -e '^browser: drive' | tail -6 |
+      tr '\n' ' ')"
 }
 # The tab at the window's edge is a child window of the browser window's, which the layout lists
 # as it shows; nothing logs whether it shows (#4091). Its window is the tab and the shadow's room
@@ -1123,6 +1129,72 @@ if [ -n "$yours_step" ]; then
   fi
 else
   echo "skip: mcp: the user's focus through the agent's work. Browser wasn't the active app."
+fi
+# A page in an agent's tab that opened another can ask for it with focus(). The opened tab is the
+# agent's too, so it isn't selected, its Space isn't shown and its window, the first, which holds
+# the agent's tabs, isn't made key. The user is in a second window then, with the keyboard, which a
+# window made key would take: their window, Space and keyboard stay as they were.
+if [ -n "$yours_step" ]; then
+  # window.open by name: in an inline handler a bare open( is document.open first, which with one
+  # argument empties the page and opens nothing. focus() is a second press of its own: opening the
+  # tab uses up the first press's activation, and Blink asks the browser to show a page only for a
+  # frame that still has one (Frame::FocusPage), so a focus() after it never reaches the core.
+  printf '%s' '<!doctype html><title>Focuser</title><script>let w</script>
+<button onclick="w = window.open(&quot;opened.html?focused&quot;)">Open</button>
+<button onclick="w.focus(); document.title = &quot;focused it&quot;">Focus</button>' \
+    > "$out/site/focuser.html"
+  opened=$(call open_tab "{\"url\":\"localhost:$port/focuser.html\"}")
+  focuser=$(printf '%s\n' "$opened" | sed -n '1s/^Opened tab \([0-9]*\)\..*/\1/p')
+  ref=$(printf '%s\n' "$opened" | sed -n 's/.*- button "Open" \[\(e[0-9]*\)\].*/\1/p' | head -1)
+  focus_ref=$(printf '%s\n' "$opened" | sed -n 's/.*- button "Focus" \[\(e[0-9]*\)\].*/\1/p' | head -1)
+  send key n cmd
+  expect '^browser: window opened [0-9]' "⌘N didn't open a second window"
+  focus_window=$(grep '^browser: window opened ' "$log" | tail -1 | cut -d' ' -f4)
+  new_window_bar
+  send window 2
+  send order
+  case "$(grep '^browser: order ' "$log" | tail -1)" in
+    *", key window 2") ;;
+    *) fail "the second window wasn't key: $(grep '^browser: order ' "$log" | tail -1)" ;;
+  esac
+  focus_space=$(space)
+  send state
+  focus_key=$key
+  focus_focus=$focus
+  focus_step=$step
+  behind=$(grep -c "^browser: tab [0-9]* opened by $focuser in the background\$" "$log" || true)
+  clicked=$(call click "{\"tab\":$focuser,\"ref\":\"$ref\"}")
+  await_more "^browser: tab [0-9]* opened by $focuser in the background\$" "$behind" ||
+    fail "the agent's page didn't open a tab behind: $clicked"
+  focused=$(sed -n "s/^browser: tab \([0-9]*\) opened by $focuser in the background\$/\1/p" "$log" | tail -1)
+  clicked=$(call click "{\"tab\":$focuser,\"ref\":\"$focus_ref\"}")
+  case "$clicked" in
+    "Clicked "*) ;;
+    *) fail "the agent's click on Focus answered: $clicked" ;;
+  esac
+  await_log "^browser: agent's tab $focused refused focus (page)\$" \
+    "the agent's page's focus() on the tab it opened never reached the core"
+  await_log "^browser: title $focuser focused it\$" "the agent's page never called focus() on the tab it opened"
+  # A call answered after the refusal, so a window made key in it has been by now.
+  call list_tabs '{}' > /dev/null
+  send order
+  case "$(grep '^browser: order ' "$log" | tail -1)" in
+    *", key window 2") ;;
+    *) fail "the agent's page's focus() made a window key: $(grep '^browser: order ' "$log" | tail -1)" ;;
+  esac
+  sed -n "/^browser: drive $focus_step: /,\$p" "$log" | grep -q "^browser: selected $focused\( in .*\)\{0,1\}\$" &&
+    fail "the agent's page's focus() selected the tab it opened"
+  [ "$(space)" = "$focus_space" ] || fail "the agent's page's focus() showed Space $(space)"
+  send state
+  [ "$key $focus" = "$focus_key $focus_focus" ] ||
+    fail "the agent's page's focus() took the keyboard from $focus_key, on $focus_focus, to $key, on $focus"
+  for each in "$focused" "$focuser"; do
+    closed=$(call close_tab "{\"tab\":$each}")
+    case "$closed" in "Closed tab $each."*) ;; *) fail "closing tab $each answered: $closed" ;; esac
+  done
+  send key w cmd shift
+  expect "^browser: window closed $focus_window\$" "⇧⌘W didn't close the second window"
+  send window 1
 fi
 presses=$(grep -c '^browser: agent page pressed in ' "$log" || true)
 send click $page_point
@@ -1405,6 +1477,161 @@ if [ "$driven" = 1 ]; then
     *) fail "the split view's hand_off answered: $split_handed" ;;
   esac
   to_pages "the split view"
+  # An agent's page is the user's size from the start, so watching it lays nothing out again
+  # (#4355). The page counts its resizes, and the agent's press sends its size and the count in
+  # one request, which no resize before it can overtake: once before the watch, once in it. A
+  # hidden page fires a resize only at the next frame it draws, which can be well after the resize,
+  # so a press reports at the frame after it, or half a second on if none comes, and each resize
+  # notes when it fired, the page's state then, its scale and its viewport, which a failure quotes.
+  printf '%s' '<!doctype html><title>Sized</title><script>
+let resized = 0, presses = 0;
+const seen = [];
+const note = (what) => seen.push(Math.round(performance.now()) + "ms-" + what + "-" + document.visibilityState +
+  "-dpr" + devicePixelRatio + "-vv" + visualViewport.width + "x" + visualViewport.height);
+const say = (what, drew) => fetch("/size?" + what + "=" + innerWidth + "x" + innerHeight + "&resized=" + resized +
+  "&drew=" + drew + "&seen=" + encodeURIComponent(seen.join("_")));
+const press = () => {
+  const what = presses++ ? "watched" : "before";
+  let said = false;
+  const go = (drew) => { if (!said) { said = true; say(what, drew); } };
+  requestAnimationFrame(() => go(1));
+  setTimeout(() => go(0), 500);
+};
+addEventListener("resize", () => { resized++; note("resize"); });
+addEventListener("visibilitychange", () => note("visibility"));
+addEventListener("load", () => say("made", 0));
+</script><button onclick="press()">Say size</button>' > "$out/site/sized.html"
+  opened=$(call open_tab "{\"url\":\"localhost:$port/sized.html\"}")
+  sized_tab=$(printf '%s\n' "$opened" | sed -n '1s/^Opened tab \([0-9]*\)\..*/\1/p')
+  [ -n "$sized_tab" ] || fail "open_tab sized.html answered: $opened"
+  served "localhost:$port/size?made=" "the agent's sized.html never sent its size as it loaded"
+  sent_size() { sed -n "s|.*localhost:$port/size?$1=\([0-9]*x[0-9]*&resized=[0-9]*\).*|\1|p" "$out/site.log" | tail -1; }
+  sent_resizes() { sed -n "s|.*localhost:$port/size?$1=.*&drew=\([01]\)&seen=\([^ ]*\).*|drew \1, resizes \2|p" "$out/site.log" | tail -1; }
+  made=$(sent_size made)
+  for when in before watched; do
+    [ "$when" = before ] || watch "$sized_tab"
+    ref=$(call snapshot "{\"tab\":$sized_tab}" | sed -n 's/.*- button "Say size" \[\(e[0-9]*\)\].*/\1/p' | head -1)
+    [ -n "$ref" ] || fail "the snapshot of the agent's sized.html, $when it was watched, had no Say size button"
+    clicked=$(call click "{\"tab\":$sized_tab,\"ref\":\"$ref\"}")
+    case "$clicked" in "error: "*) fail "the agent's click on sized.html, $when it was watched, answered: $clicked" ;; esac
+    served "localhost:$port/size?$when=" "the agent's click on sized.html, $when it was watched, sent no size"
+  done
+  before=$(sent_size before)
+  watched_size=$(sent_size watched)
+  [ "$before" = "$made" ] ||
+    fail "the agent's page was laid out again before it was watched: loaded at ${made%%&*} after ${made##*=} resizes, at ${before%%&*} after ${before##*=} before the watch ($(sent_resizes before))"
+  [ "$watched_size" = "$before" ] ||
+    fail "the agent's page was laid out again as it was watched: at ${before%%&*} after ${before##*=} resizes before the watch, watched at ${watched_size%%&*} after ${watched_size##*=} ($(sent_resizes watched))"
+  to_pages "tab $sized_tab"
+  closed=$(call close_tab "{\"tab\":$sized_tab}")
+  case "$closed" in "Closed tab $sized_tab."*) ;; *) fail "close_tab on sized.html answered: $closed" ;; esac
+  # A page in its tile is as sharp as in a tab and scrolls under the pointer before any click
+  # (#4441), on the Mac, the one system with tiles. The core's line says what size and scale the
+  # tile's page draws at against the tile's, which must be the same. The trackpad over the tile
+  # scrolls its page, and the keyboard, the key window and the watch stay where they were. Then a
+  # click takes the page over, and the tab it is shows what the tile showed. Each miss is said, and
+  # the run fails at the end with all of them.
+  if [ "$(uname)" = Darwin ]; then
+    {
+      printf '%s' '<!doctype html><title>Tile page</title><style>body{font:15px/1.4 -apple-system,sans-serif;margin:24px}</style>
+<script>addEventListener("scroll", () => fetch("/tile?y=" + Math.round(scrollY)));</script><h1>Tile page</h1>'
+      for row in $(seq 80); do
+        printf '<p>Row %s. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua, quis nostrud exercitation.</p>' "$row"
+      done
+    } > "$out/site/tile.html"
+    opened=$(call open_tab "{\"url\":\"localhost:$port/tile.html\"}")
+    tile_tab=$(printf '%s\n' "$opened" | sed -n '1s/^Opened tab \([0-9]*\)\..*/\1/p')
+    [ -n "$tile_tab" ] || fail "open_tab tile.html answered: $opened"
+    watch "$tile_tab"
+    misses=
+    miss() { misses="${misses:+$misses; }$1"; }
+    said="^browser: tile $tile_tab page [0-9.]*x[0-9.]* dsf [0-9.]* in tile [0-9.]*x[0-9.]* at ([0-9.-]*,[0-9.-]*) window scale [0-9.]*\$"
+    await "$said" || fail "the core said nothing of tab $tile_tab's tile: $(grep "^browser: tile $tile_tab " "$log" | tail -2 | tr '\n' ' ')"
+    # The last, from the watch at rest, which a frame after its line places.
+    send state
+    read -r page_w page_h dsf tile_w tile_h tile_x tile_y backing <<TILE
+$(grep "$said" "$log" | tail -1 | sed 's/.* page \([0-9.]*\)x\([0-9.]*\) dsf \([0-9.]*\) in tile \([0-9.]*\)x\([0-9.]*\) at (\([0-9.-]*\),\([0-9.-]*\)) window scale \([0-9.]*\)$/\1 \2 \3 \4 \5 \6 \7 \8/')
+TILE
+    [ "$page_w" = "$tile_w" ] ||
+      miss "the tile's page is laid out ${page_w} points wide in a tile ${tile_w} wide, so it's scaled"
+    [ "$dsf" = "$backing" ] ||
+      miss "the tile's page draws at scale $dsf in a window at $backing"
+    # The trackpad over the tile, as the user's two fingers.
+    send state
+    tile_key=$key tile_focus=$focus
+    send order
+    tile_order=$(grep '^browser: order ' "$log" | tail -1)
+    wheel_step=$step
+    send scroll $((${tile_x%.*} + ${tile_w%.*} / 2)) $((${tile_y%.*} + ${tile_h%.*} / 2)) 400 4
+    scrolled=0
+    for _ in $(seq 30); do
+      grep -q "localhost:$port/tile?y=[1-9]" "$out/site.log" && { scrolled=1; break; }
+      sleep 0.1
+    done
+    [ "$scrolled" = 1 ] || miss "the trackpad over the tile didn't scroll its page"
+    send state
+    [ "$key" = "$tile_key" ] && [ "$focus" = "$tile_focus" ] ||
+      miss "the trackpad over the tile moved the keyboard from $tile_key, $tile_focus to $key, $focus"
+    send order
+    [ "$(grep '^browser: order ' "$log" | tail -1)" = "$tile_order" ] ||
+      miss "the trackpad over the tile changed the windows: $(grep '^browser: order ' "$log" | tail -1)"
+    sed -n "/^browser: drive $wheel_step: /,\$p" "$log" | grep -q -E \
+      "^browser: task page $tile_tab (back|out of its tile)\$|^browser: agent mcp-client taken over in $tile_tab\$" &&
+      miss "the trackpad over the tile took it over or left the watch"
+    # What the tile shows, then what the tab shows, once the page draws where the scroll left it.
+    ../tools/window-screenshot.sh "$pid" "$out/tile-in-tile.png" || fail "no window to capture"
+    taken=$(grep -c "^browser: agent mcp-client taken over in $tile_tab\$" "$log" || true)
+    send click $((${tile_x%.*} + ${tile_w%.*} / 2)) $((${tile_y%.*} + ${tile_h%.*} / 2))
+    await_more "^browser: agent mcp-client taken over in $tile_tab\$" "$taken" ||
+      fail "a click on the tile didn't take tab $tile_tab over"
+    await "^browser: task page $tile_tab out of its tile\$" || fail "tab $tile_tab's page stayed in its tile once taken over"
+    send state
+    ../tools/window-screenshot.sh "$pid" "$out/tile-as-tab.png" || fail "no window to capture"
+    # The tile's place, inside its corners, in both: the share of its pixels that differ by more
+    # than a blur's edge would in any channel.
+    for shot in tile-in-tile tile-as-tab; do
+      sips -s format bmp "$out/$shot.png" --out "$out/$shot.bmp" > /dev/null || fail "sips couldn't read $shot.png"
+    done
+    python3 -I - "$out/tile-in-tile.bmp" "$out/tile-as-tab.bmp" "$tile_x" "$tile_y" "$tile_w" "$tile_h" "$backing" \
+      > "$out/tile-differ.txt" << 'PY' || fail "the tile's captures couldn't be compared"
+import struct, sys
+def read(path):
+    data = open(path, "rb").read()
+    offset, = struct.unpack_from("<I", data, 10)
+    width, height, _, bits = struct.unpack_from("<iiHH", data, 18)
+    stride = (bits * width + 31) // 32 * 4
+    def at(x, y):
+        row = y if height < 0 else abs(height) - 1 - y
+        i = offset + row * stride + x * bits // 8
+        return data[i:i + 3]
+    return width, abs(height), at
+(wa, ha, a), (wb, hb, b) = read(sys.argv[1]), read(sys.argv[2])
+x, y, w, h, scale = (float(v) for v in sys.argv[3:8])
+inset = 12
+left, top = int((x + inset) * scale), int((y + inset) * scale)
+right = min(int((x + w - inset) * scale), wa, wb)
+bottom = min(int((y + h - inset) * scale), ha, hb)
+count = differs = 0
+for py in range(top, bottom):
+    for px in range(left, right):
+        count += 1
+        if max(abs(p - q) for p, q in zip(a(px, py), b(px, py))) > 32:
+            differs += 1
+print("%d %d" % (differs, count))
+PY
+    read -r differs count < "$out/tile-differ.txt"
+    [ "$count" -gt 0 ] || fail "the tile's place was outside the captures: at $tile_x,$tile_y, ${tile_w}x$tile_h"
+    [ $((differs * 1000)) -le "$count" ] ||
+      miss "the tile showed its page otherwise than its tab: $differs of $count pixels differ ($out/tile-in-tile.png, $out/tile-as-tab.png)"
+    handed=$(grep -c "^browser: agent mcp-client handed back $tile_tab\$" "$log" || true)
+    send key return cmd
+    await_more "^browser: agent mcp-client handed back $tile_tab\$" "$handed" ||
+      fail "⌘↩ didn't hand back tab $tile_tab"
+    to_pages "tab $tile_tab"
+    closed=$(call close_tab "{\"tab\":$tile_tab}")
+    case "$closed" in "Closed tab $tile_tab."*) ;; *) fail "close_tab on tile.html answered: $closed" ;; esac
+    [ -z "$misses" ] || fail "a page in its tile (#4441): $misses"
+  fi
   watch "$agent_tab"
 fi
 # The split views' pages close, so the conversation's grid has the pages the steps after it count on.
@@ -1412,27 +1639,158 @@ for split_tab in $split_a $split_b $split_c; do
   closed=$(call close_tab "{\"tab\":$split_tab}")
   case "$closed" in "Closed tab $split_tab."*) ;; *) fail "closing the split view's page answered: $closed" ;; esac
 done
-# An agent's tab at Chrome's warning before http, in the agent's split view, watched from the
-# conversation, where its split's pages share the watched page's place. The warning shown doesn't
-# take the user's keyboard, on the Mac too, where it's a window of its own (#3240). Once the user's
-# click gives it the keyboard, and takes the tab over as a press in its page does (#3243), ⌘W
-# steps back to Pages from there, a press in the page beside it takes that tab over and the
-# keyboard to that page, and never to an agent's dialog: on the Mac that press gives the keyboard
-# back to the browser window (#3212). Escape there is the warning's, as Chrome's is.
+# A page that answers only over http never opens in an agent's tab, from Chromium 157: where
+# Chrome's warning before http would come, whose Continue to site is the user's to press, the core
+# shows none and puts the tab back, closed if open_tab just made it and else back on the page it
+# had. The agent's step ends in the words a refused one has and no more, and the log has one entry
+# for each, by the site's host alone. A tab the user holds has the warning as a tab of their own
+# does, here in the agent's split view, watched from the conversation, where its split's pages
+# share the watched page's place: a click gives it the keyboard, ⌘W steps back to Pages from
+# there, a press in the page beside it takes that tab over and the keyboard to that page, and never
+# to a dialog: on the Mac that press gives the keyboard back to the browser window (#3212). Escape
+# there is the warning's, as Chrome's is. Handed back with the warning up, the tab is the agent's
+# again: the warning goes and the tab is put back, as from a step of the agent's own.
 if [ "$driven" = 1 ]; then
   await '^browser: settings about Version .*, on Chromium [0-9]' || fail "the engine's version wasn't said"
   major=$(sed -n 's/^browser: settings about .*on Chromium \([0-9]*\)\..*/\1/p' "$log" | head -1)
 fi
 if [ "$driven" = 1 ] && [ "$major" -ge 157 ]; then
-  warned=$(call open_tab "{\"url\":\"http://$plain/split-a.html\"}" |
-    sed -n '1s/^Opened tab \([0-9]*\)\..*/\1/p')
-  [ -n "$warned" ] || fail "open_tab didn't open http://$plain/split-a.html"
+  # What a page that never opened leaves in the log: the core's line, and the entry's two.
+  stopped="browser: tab [0-9]* not secure, not opened: an agent's tab\$"
+  entry="^browser: agent activity mcp-client [0-9]* open_page site=$plain refused: not_secure\$"
+  noted="^browser: agent logged mcp-client open_page $plain\$"
+  # The entry of a page the user went to and left at a Hand Back has an action of its own, as
+  # no step of the agent's asked for it. The app ends no step on either entry, a step that asked
+  # for a page hearing from the core itself, and the log reads the same.
+  by_step=$entry
+  at_hand_back="^browser: agent activity mcp-client [0-9]* handed_back_page site=$plain refused: not_secure\$"
+  count_stopped() {
+    stops=$(grep -c "$stopped" "$log" || true)
+    entries=$(grep -c "$entry" "$log" || true)
+    notes=$(grep -c "$noted" "$log" || true)
+  }
+  # One more page never opened since count_stopped, for $1: one more of each line, and one entry.
+  one_stopped() {
+    await_more "$stopped" "$stops" ||
+      fail "the core didn't take the page at http://$plain from Chrome's warning before http, for $1: $(grep 'browser: tab [0-9]* error ' "$log" | tail -1)"
+    await_more "$entry" "$entries" ||
+      fail "the page at http://$plain that never opened, for $1, had no activity entry: $(grep '^browser: agent activity mcp-client ' "$log" | tail -1)"
+    await_more "$noted" "$notes" ||
+      fail "the log didn't take the entry of the page at http://$plain that never opened, for $1: $(grep '^browser: agent logged ' "$log" | tail -1)"
+    send state
+    [ "$(grep -c "$entry" "$log" || true)" = $((entries + 1)) ] ||
+      fail "the page at http://$plain that never opened, for $1, has $(($(grep -c "$entry" "$log" || true) - entries)) activity entries, not one"
+  }
+  # open_tab to it: the tab it made, which had no page before, closes.
+  count_stopped
+  answer=$(call open_tab "{\"url\":\"http://$plain/split-a.html\"}")
+  [ "$answer" = "error: The tab couldn't open." ] ||
+    fail "open_tab to http://$plain/split-a.html, which has no secure connection, answered: $answer"
+  one_stopped "the agent's open_tab"
+  gone=$(sed -n "s/.*browser: tab \([0-9]*\) not secure, not opened: an agent's tab\$/\1/p" "$log" | tail -1)
+  await_log "^browser: tab $gone closed\$" \
+    "the tab open_tab made for http://$plain/split-a.html, which never opened, stayed open"
+  # navigate to it, from a tab with a page: the tab goes back to its page, with the page that
+  # never opened ahead of it.
+  warned=$(split_tab a)
+  [ -n "$warned" ] || fail "open_tab didn't open the page the agent's navigate was to leave"
+  put_back="^browser: page $warned back 0 forward 1 loading 0 http://localhost:$port/split-a\\.html\$"
+  count_stopped
+  answer=$(call navigate "{\"tab\":$warned,\"url\":\"http://$plain/split-a.html\"}")
+  [ "$answer" = "error: The tab couldn't go there." ] ||
+    fail "navigate to http://$plain/split-a.html, which has no secure connection, answered: $answer"
   await_log "browser: tab $warned error -20\$" \
-    "the agent's tab at http://$plain/split-a.html had no warning before http: $(grep "^browser: loaded $warned " "$log" | tail -1)"
+    "the agent's navigate to http://$plain/split-a.html wasn't stopped before http: $(grep "^browser: loaded $warned " "$log" | tail -1)"
+  one_stopped "the agent's navigate"
+  await_log "$put_back" \
+    "the agent's tab $warned wasn't put back on its page after its navigate to http://$plain/split-a.html never opened: $(grep "^browser: page $warned " "$log" | tail -1)"
+  # A click whose page then goes there is no open and no navigate of the agent's. The page is
+  # stopped as any, with its one entry, and the tab put back on the page with the link. The click
+  # went, so it's never answered as one that didn't: its step goes on and reads the page the tab is
+  # put back on, the link's, not the empty one the stopped load leaves for a moment.
+  printf '%s' "<!doctype html><title>Link page</title>
+<a href=\"http://$plain/split-a.html\">Plain page</a>" > "$out/site/to-plain.html"
+  opened=$(call open_tab "{\"url\":\"localhost:$port/to-plain.html\"}")
+  linked=$(printf '%s\n' "$opened" | sed -n '1s/^Opened tab \([0-9]*\)\..*/\1/p')
+  ref=$(ref_in "$opened" link "Plain page")
+  [ -n "$linked" ] && [ -n "$ref" ] ||
+    fail "open_tab of the page with a link to http://$plain answered: $opened"
+  count_stopped
+  clicked=$(call click "{\"tab\":$linked,\"ref\":\"$ref\"}")
+  await_log "browser: tab $linked error -20\$" \
+    "the click on a link to http://$plain/split-a.html wasn't stopped before http: $(grep "^browser: loaded $linked " "$log" | tail -1)"
+  one_stopped "a click on a link to it"
+  await_log "^browser: page $linked back 0 forward 1 loading 0 http://localhost:$port/to-plain\\.html\$" \
+    "the agent's tab $linked wasn't put back on its page after a click's page never opened: $(grep "^browser: page $linked " "$log" | tail -1)"
+  case "$clicked" in
+    "error: "*) fail "a click that went, to a page at http://$plain that never opened, answered as one that didn't: $clicked" ;;
+    *"$plain"*) fail "a click's answer read the page at http://$plain that never opened, not the page its tab is put back on: $clicked" ;;
+    "Clicked link “Plain page”."*"Nothing in the outline changed."* | \
+    "Clicked link “Plain page”."*'- link "Plain page" ['*) ;;
+    *) fail "a click whose page never opened didn't answer with the page its tab is put back on: $clicked" ;;
+  esac
+  closed=$(call close_tab "{\"tab\":$linked}")
+  case "$closed" in "Closed tab $linked."*) ;; *) fail "closing the link's tab answered: $closed" ;; esac
+  # A click whose page puts the stopped one in its own place has nothing behind it, so the tab
+  # closes. The click went, and hears so as a result, in the words that has: an error would have
+  # the agent click again. Its tab is the page's only one, so no other page is behind it either.
+  went="The click went through. Its page then went on to a site with no secure connection, which ilo doesn't open for a task, so the tab closed. Don't repeat the click."
+  printf '%s' "<!doctype html><title>Leaving page</title>
+<a href=\"#\" onclick=\"location.replace('http://$plain/split-a.html'); return false\">Leave page</a>" > "$out/site/replace-plain.html"
+  opened=$(call open_tab "{\"url\":\"localhost:$port/replace-plain.html\"}")
+  replaced=$(printf '%s\n' "$opened" | sed -n '1s/^Opened tab \([0-9]*\)\..*/\1/p')
+  ref=$(ref_in "$opened" link "Leave page")
+  [ -n "$replaced" ] && [ -n "$ref" ] ||
+    fail "open_tab of the page that puts http://$plain in its own place answered: $opened"
+  count_stopped
+  clicked=$(call click "{\"tab\":$replaced,\"ref\":\"$ref\"}")
+  [ "$clicked" = "$went" ] ||
+    fail "a click that went, whose page put http://$plain in its own place and whose tab closed, answered: $clicked"
+  await_log "browser: tab $replaced error -20\$" \
+    "the page a click put in its own place, http://$plain/split-a.html, wasn't stopped before http: $(grep "^browser: loaded $replaced " "$log" | tail -1)"
+  one_stopped "a click whose page put it in its own place"
+  await_log "^browser: tab $replaced closed\$" \
+    "the agent's tab $replaced, with no page behind the one that never opened, stayed open: $(grep "^browser: page $replaced " "$log" | tail -1)"
+  # Enter after a type's text, on a form whose page then does the same: the commonest road for a
+  # step that is no click. It went, and hears so as a result, in the words a step that is no click
+  # has; the tab closes, and the page was asked for that type once, never again.
+  stepped="The step went through. The page then went on to a site with no secure connection, which ilo doesn't open for a task, so the tab closed. Don't repeat the step."
+  printf '%s' "<!doctype html><title>Leaving form</title>
+<form onsubmit=\"location.replace('http://$plain/split-a.html'); return false\">
+<input aria-label=\"Leaving field\"><button>Send</button></form>" > "$out/site/submit-plain.html"
+  opened=$(call open_tab "{\"url\":\"localhost:$port/submit-plain.html\"}")
+  entered=$(printf '%s\n' "$opened" | sed -n '1s/^Opened tab \([0-9]*\)\..*/\1/p')
+  ref=$(ref_in "$opened" textbox "Leaving field")
+  [ -n "$entered" ] && [ -n "$ref" ] ||
+    fail "open_tab of the form that puts http://$plain in its page's place answered: $opened"
+  count_stopped
+  typed=$(call type "{\"tab\":$entered,\"ref\":\"$ref\",\"text\":\"by-the-agent\",\"submit\":true}")
+  [ "$typed" = "$stepped" ] ||
+    fail "a typed Enter that went, whose form put http://$plain in its page's place and whose tab closed, answered: $typed"
+  await_log "browser: tab $entered error -20\$" \
+    "the page a typed Enter put in its own place, http://$plain/split-a.html, wasn't stopped before http: $(grep "^browser: loaded $entered " "$log" | tail -1)"
+  one_stopped "a typed Enter whose form put it in its page's place"
+  await_log "^browser: tab $entered closed\$" \
+    "the agent's tab $entered, with no page behind the one that never opened, stayed open: $(grep "^browser: page $entered " "$log" | tail -1)"
+  send state
+  [ "$(grep -c "^browser: agent activity mcp-client $entered type" "$log" || true)" = 1 ] ||
+    fail "the type whose Enter went was asked of tab $entered $(grep -c "^browser: agent activity mcp-client $entered type" "$log" || true) times, not once"
+  # An open whose page does the same as it loads, while the open still waits for it: not opened,
+  # in the words that has, and its tab closes.
+  printf '%s' "<!doctype html><title>Gone page</title>
+<script>location.replace('http://$plain/split-a.html')</script>" > "$out/site/goes-plain.html"
+  count_stopped
+  answer=$(call open_tab "{\"url\":\"localhost:$port/goes-plain.html\"}")
+  [ "$answer" = "error: Not opened: the page went on to a site with no secure connection, which ilo doesn't open for a task." ] ||
+    fail "open_tab of a page that went on to http://$plain by itself as it loaded answered: $answer"
+  one_stopped "an open whose page went on to it by itself"
+  gone=$(sed -n "s/.*browser: tab \([0-9]*\) not secure, not opened: an agent's tab\$/\1/p" "$log" | tail -1)
+  await_log "^browser: tab $gone closed\$" \
+    "the tab open_tab made for the page that went on to http://$plain by itself stayed open"
   beside=$(split_tab b)
   split=$(call split_tabs "{\"tabs\":[$warned,$beside]}")
   [ "$split" = "Tab $warned's split view, left to right: $warned, $beside." ] ||
-    fail "split_tabs with the tab at the warning answered: $split"
+    fail "split_tabs with the tab that was put back answered: $split"
   # Tab round the ring never gives the watched agent's page the keyboard: its stop is the words of
   # the panel's page row, so the handback into a page, which on Windows gives the shown page's pane
   # the keyboard straight (#3396), never runs for it. Tab from the window's keyboard rings the
@@ -1456,11 +1814,35 @@ if [ "$driven" = 1 ] && [ "$major" -ge 157 ]; then
         fail "Tab round the ring with the agent's split watched left the keyboard in $key, on $focus" ;;
     esac
   }
-  # Watches $warned, whose warning shows over its pane, at $warning, without the user's keyboard,
-  # and has a click on it give it the keyboard. $1 says how the user came to watch it, $2 is a
-  # step to take while it's watched, before the click, and $3, "watched", says it's watched already.
-  watch_warning() {
-    [ "${3:-}" = watched ] || watch "$warned"
+  # The agent's tab $warned, watched in its split view, has no warning; $1 says when.
+  no_warning() {
+    send layout
+    none_since '^browser: layout child ' ||
+      fail "the agent's tab $warned, watched in its split view $1, showed a warning before http, which is the user's alone to answer: $(since | grep '^browser: layout child ')"
+  }
+  # The user takes $warned over from its page watched, with ⌘↩, the UI given the keyboard by a
+  # click on the sidebar, and the panel's page row says so; $1 says when. The agent is at work
+  # in its Space, in $beside, which the bar's Take Over wants.
+  take_warned() {
+    took=$(grep -c "^browser: agent mcp-client taken over in $warned\$" "$log" || true)
+    driving=$(grep -c "^browser: page row $warned yours\$" "$log" || true)
+    send click $sidebar_point
+    send key return cmd
+    await_more "^browser: agent mcp-client taken over in $warned\$" "$took" ||
+      fail "⌘↩ on the agent's tab $warned, watched $1, didn't take it over: $(since | grep -e '^browser: drive' -e '^browser: agent' | tail -6 | tr '\n' ' ')"
+    await_more "^browser: page row $warned yours\$" "$driving" ||
+      fail "the panel's page row for tab $warned didn't say the user has it once they took it over $1: $(grep "^browser: page row $warned " "$log" | tail -1)"
+  }
+  # In $warned, which the user holds and watches, the user goes to $plain from the bar, as typed:
+  # https first, then Chrome's warning before http over the tab's pane, at $warning, as in a tab of
+  # their own, which the core leaves there. A click on it gives it the keyboard, and is no press
+  # that takes a tab over, as the tab is the user's. $1 says when.
+  bring_warning() {
+    errors=$(grep -c "browser: tab $warned error -20\$" "$log" || true)
+    count_stopped
+    go_from_bar "$plain/split-a.html"
+    await_more "browser: tab $warned error -20\$" "$errors" ||
+      fail "tab $warned, which the user holds, $1, wasn't stopped before http on its way to $plain/split-a.html: $(grep "^browser: page $warned " "$log" | tail -1)"
     for _ in $(seq 50); do
       send layout
       since | grep -q '^browser: layout child ' && break
@@ -1468,33 +1850,62 @@ if [ "$driven" = 1 ] && [ "$major" -ge 157 ]; then
     done
     laid=$(since | grep -m1 '^browser: layout')
     warning=$(since | sed -n 's/^browser: layout child //p' | head -1)
-    [ -n "$warning" ] || fail "the agent's tab $warned, watched in its split view $1, showed no warning before http: $laid"
-    send state
-    [ "$key" != NativeWidgetMacNSWindow ] ||
-      fail "the agent's warning before http, watched in its split view $1, took the user's keyboard as it showed: $key, $focus"
-    [ -z "${2:-}" ] || "$2"
+    [ -n "$warning" ] || fail "tab $warned, which the user holds, watched in its split view $1, showed no warning before http: $laid"
+    [ "$(grep -c "$stopped" "$log" || true)" = "$stops" ] ||
+      fail "the core took Chrome's warning before http from tab $warned, which the user holds, $1"
     warning_x=${warning%%,*} warning_y=${warning#*,}
     warning_y=${warning_y%% *} warning_size=${warning#* }
     warning_width=${warning_size%%x*} warning_height=${warning_size#*x}
+    pressed_before=$(grep -c '^browser: agent page pressed in ' "$log" || true)
     send click $((warning_x + warning_width / 2)) $((warning_y + 8))
     warning_clicked=$step
     send state
     [ "$key" = NativeWidgetMacNSWindow ] ||
-      fail "a click on the agent's warning before http at $warning, watched in its split view $1, didn't give it the keyboard: $key, $focus"
+      fail "a click on the warning before http at $warning, in tab $warned, which the user holds, watched in its split view $1, didn't give it the keyboard: $key, $focus"
+    [ "$(grep -c '^browser: agent page pressed in ' "$log" || true)" = "$pressed_before" ] ||
+      fail "a click on the warning of tab $warned, which the user holds, reached the app as a press that takes a tab over: $(since "$warning_clicked" | grep '^browser: agent' | tail -4 | tr '\n' ' ')"
+  }
+  # Watches $warned, which has no warning while it's the agent's, then the user takes it over and
+  # brings the warning. $1 says how the user came to watch it, $2 is a step to take while it's
+  # watched and the agent's, and $3, "watched", says it's watched already.
+  warn_held() {
+    [ "${3:-}" = watched ] || watch "$warned"
+    no_warning "$1"
+    [ -z "${2:-}" ] || "$2"
+    take_warned "$1"
+    bring_warning "$1"
   }
   # Hands $warned back from its page watched, the UI given the keyboard by a click on the sidebar.
+  # With Chrome's warning up in it, which $1 says as "warned", the tab is the agent's again and
+  # has none: the warning goes, the tab is put back on its page and the log has one more entry.
+  # With none up, nothing is put back.
   hand_back_warned() {
     watch "$warned"
     send click $sidebar_point
     handed=$(grep -c "^browser: agent mcp-client handed back $warned\$" "$log" || true)
+    puts=$(grep -c "$put_back" "$log" || true)
+    entry=$at_hand_back
+    count_stopped
     send key return cmd
     await_more "^browser: agent mcp-client handed back $warned\$" "$handed" ||
-      fail "⌘↩ didn't hand back tab $warned, which the click on its warning took over"
-  }
-  # Waits for the click on the warning to take $warned over, again; $1 says when.
-  took_warned() {
-    await_more "^browser: agent mcp-client taken over in $warned\$" "$took" ||
-      fail "the click on the agent's warning before http, watched $1, didn't take tab $warned over: $(since "$warning_clicked" | grep -e '^browser: drive' -e '^browser: agent' | tail -6 | tr '\n' ' ')"
+      fail "⌘↩ didn't hand back tab $warned, which the user took over"
+    if [ "${1:-}" = warned ]; then
+      one_stopped "tab $warned handed back at Chrome's warning before http"
+      await_more "$put_back" "$puts" ||
+        fail "tab $warned, handed back at Chrome's warning before http, wasn't put back on its page: $(grep "^browser: page $warned " "$log" | tail -1)"
+      for _ in $(seq 50); do
+        send layout
+        none_since '^browser: layout child ' && break
+        sleep 0.1
+      done
+      none_since '^browser: layout child ' ||
+        fail "Chrome's warning before http stayed over tab $warned once it was handed back: $(since | grep '^browser: layout child ')"
+    else
+      send state
+      [ "$(grep -c "$stopped" "$log" || true)" = "$stops" ] ||
+        fail "tab $warned, handed back with no warning up, was put back as if a page hadn't opened"
+    fi
+    entry=$by_step
   }
   # A click on the split's picture straight after Escape, while the page watched still goes back
   # into its own, watches the split: the page going back lets the click through (#3496). The
@@ -1534,10 +1945,7 @@ PICTURE
   since "$escaped" | grep -m1 -e '^browser: drive [0-9]*: click ' -e '^browser: task page in its thumbnail$' |
     grep -q '^browser: task page' &&
     echo "skip: mcp: a click on a picture while the page watched goes back: tab $agent_tab was back in its picture before the click (#3496)."
-  presses=$(grep -c '^browser: agent page pressed in ' "$log" || true)
-  took=$(grep -c "^browser: agent mcp-client taken over in $warned\$" "$log" || true)
-  watch_warning "from Pages" ring_strip watched
-  first_click=$warning_clicked
+  warn_held "from Pages" ring_strip watched
   # Linux's driver lists the pages the shell lays out, and the task area lays out a watched split
   # as one, which the core divides: the capture shows its panes there.
   if [ "$(uname)" = Linux ]; then
@@ -1552,11 +1960,6 @@ PICTURE
       fail "watching tab $warned didn't show its split view's two pages within the content, ${width:-?} wide: $laid"
   fi
   ../tools/window-screenshot.sh "$pid" "$out/agent-split-warning.png" || fail "no window to capture"
-  # The click on the agent's warning, a press on its tab's dialog, took the tab over, as a press
-  # in its page does: answering it acts on the tab, which is the user's from then (#3243).
-  await_log "^browser: agent page pressed in $warned\$" \
-    "the click on the agent's warning before http, watched from Pages, didn't reach the app as a press on tab $warned: $(since "$first_click" | grep -e '^browser: drive' -e '^browser: agent' | tail -6 | tr '\n' ' ')"
-  took_warned "from Pages"
   # From the warning with the keyboard, ⌘W steps back to Pages, as it does from its page.
   back='^browser: task page [0-9]* back$'
   thumbnail='^browser: task page in its thumbnail$'
@@ -1565,60 +1968,20 @@ PICTURE
   send key w cmd
   left=$step
   await_more "$back" "$before" ||
-    fail "⌘W on the agent's warning before http, which had the keyboard, didn't step back to Pages: $(since "$left" | grep -e '^browser: drive' -e '^browser: command' -e '^browser: task' | tail -6 | tr '\n' ' ')"
+    fail "⌘W on the warning before http of tab $warned, which had the keyboard, didn't step back to Pages: $(since "$left" | grep -e '^browser: drive' -e '^browser: command' -e '^browser: task' | tail -6 | tr '\n' ' ')"
   await_more "$thumbnail" "$shrunk" ||
     fail "the agent's split view didn't go back into its picture after ⌘W"
   # The tab is the user's, and its warning takes the keyboard as Chrome's does, so it's handed back
   # from its page watched, the UI given the keyboard by a click on the sidebar, as the user's would:
-  # the warning keeps Return, so ⌘↩ reaches ilo only from there.
-  hand_back_warned
+  # the warning keeps Return, so ⌘↩ reaches ilo only from there. The warning was unanswered.
+  hand_back_warned warned
   to_pages "tab $warned"
-  # Watched again, the agent's warning shows without the keyboard (#3240).
-  presses=$(grep -c '^browser: agent page pressed in ' "$log" || true)
-  took=$(grep -c "^browser: agent mcp-client taken over in $warned\$" "$log" || true)
-  watch_warning "again after ⌘W"
-  took_warned "again after ⌘W"
-  # The page beside, to the right of the warning's, as split_tabs put them.
-  other="$((warning_x + warning_width + 100)) $((warning_y + warning_height + 100))"
-  send click $other
-  pressed=$step
-  send state
-  [ "$key" = BrowserCoreNSWindow ] ||
-    fail "a press in the page beside the agent's warning before http left the keyboard in $key, on $focus: $(since "$pressed" | grep -e '^browser: drive' -e '^browser: agent' | tail -6 | tr '\n' ' ')"
-  ../tools/window-screenshot.sh "$pid" "$out/agent-split-pressed.png" || fail "no window to capture"
-  # The press beside takes over the tab pressed, not the one watched (#3243), and ⌘↩ from that page,
-  # which has the keyboard, hands it back.
-  await_log "^browser: agent page pressed in $beside\$" \
-    "a press in the page beside the agent's warning didn't reach the app as a press on tab $beside: $(since "$pressed" | grep -e '^browser: drive' -e '^browser: agent' | tail -6 | tr '\n' ' ')"
-  await_log "^browser: agent mcp-client taken over in $beside\$" \
-    "a press in the other pane of a watched agent split didn't take over the tab pressed, $beside"
-  taken=$(since "$warning_clicked" | sed -n 's/^browser: agent page pressed in \([0-9]*\)$/\1/p' |
-    sort -u | tr '\n' ' ')
-  [ "$taken" = "$(printf '%s\n' "$warned" "$beside" | sort -u | tr '\n' ' ')" ] ||
-    fail "the click on the agent's warning and the press beside it took over tabs $taken, not $warned and $beside"
-  hand_back_pressed "$presses"
-  # The warning's tab, which its click took, is handed back from its page watched.
-  to_pages "the split view"
-  hand_back_warned
   # Escape on the warning with the keyboard is the warning's, its Go back, on every OS: a dialog
-  # keeps the keys that answer it (dialog_keys.cc). The click that gave it the keyboard took the
-  # tab over, so the Escape is the user's act on their own tab, and the panel's page row says they
-  # have it before the page leaves. The warning goes, and the tab leaves the http page, here for the
-  # new tab page, as it had no page before it. ⌘↩ hands it back after.
-  to_pages "tab $warned"
-  # The press beside took $beside over, where the agent acted last, which ended its session there.
-  # The click on the warning in $warned, its other tab, takes that one over too: whose tab it is
-  # decides, not where the agent acted last (#3503).
-  last=$(grep '^browser: agent mcp-client \(at work\|done\) in ' "$log" | tail -1)
-  [ "$last" = "browser: agent mcp-client done in $beside" ] ||
-    fail "the press beside the agent's warning didn't end its session in $beside, where it acted last, before the click on the warning in tab $warned: $last"
-  presses=$(grep -c '^browser: agent page pressed in ' "$log" || true)
-  took=$(grep -c "^browser: agent mcp-client taken over in $warned\$" "$log" || true)
-  driving=$(grep -c "^browser: page row $warned yours\$" "$log" || true)
-  watch_warning "before Escape"
-  took_warned "before Escape"
-  await_more "^browser: page row $warned yours\$" "$driving" ||
-    fail "the panel's page row for tab $warned didn't say the user has it once the click on its warning took it: $(grep "^browser: page row $warned " "$log" | tail -1)"
+  # keeps the keys that answer it (dialog_keys.cc). The tab is the user's, and the panel's page
+  # row said so before they went anywhere, so the Escape is the user's act on their own tab. The
+  # warning goes, and the tab leaves the page that never opened for the one it had. ⌘↩ hands it
+  # back after, with no warning up.
+  warn_held "before Escape"
   send key escape
   escaped=$step
   for _ in $(seq 50); do
@@ -1626,14 +1989,64 @@ PICTURE
     sleep 0.1
   done
   since "$escaped" | grep "^browser: page $warned " | grep -qv "$plain" ||
-    fail "Escape on the agent's warning before http, which had the keyboard, didn't answer it: tab $warned stayed at http://$plain: $(since "$escaped" | grep -e '^browser: drive' -e "^browser: page $warned " -e '^browser: task' | tail -6 | tr '\n' ' ')"
+    fail "Escape on the warning before http of tab $warned, which had the keyboard, didn't answer it: the tab stayed at http://$plain: $(since "$escaped" | grep -e '^browser: drive' -e "^browser: page $warned " -e '^browser: task' | tail -6 | tr '\n' ' ')"
   for _ in $(seq 50); do
     send layout
     none_since '^browser: layout child ' && break
     sleep 0.1
   done
   none_since '^browser: layout child ' ||
-    fail "the agent's warning before http stayed after its Escape: $(since | grep '^browser: layout child ')"
+    fail "the warning before http of tab $warned stayed after its Escape: $(since | grep '^browser: layout child ')"
+  to_pages "tab $warned"
+  hand_back_warned
+  to_pages "tab $warned"
+  # Watched again, the agent's tab has no warning, and the user's has it again.
+  presses=$(grep -c '^browser: agent page pressed in ' "$log" || true)
+  warn_held "again after Escape"
+  # The page beside, to the right of the warning's, as split_tabs put them.
+  other="$((warning_x + warning_width + 100)) $((warning_y + warning_height + 100))"
+  send click $other
+  pressed=$step
+  send state
+  [ "$key" = BrowserCoreNSWindow ] ||
+    fail "a press in the page beside the warning before http left the keyboard in $key, on $focus: $(since "$pressed" | grep -e '^browser: drive' -e '^browser: agent' | tail -6 | tr '\n' ' ')"
+  ../tools/window-screenshot.sh "$pid" "$out/agent-split-pressed.png" || fail "no window to capture"
+  # The press beside takes over the tab pressed, not the one watched (#3243), and ⌘↩ from that page,
+  # which has the keyboard, hands it back.
+  await_log "^browser: agent page pressed in $beside\$" \
+    "a press in the page beside the warning didn't reach the app as a press on tab $beside: $(since "$pressed" | grep -e '^browser: drive' -e '^browser: agent' | tail -6 | tr '\n' ' ')"
+  await_log "^browser: agent mcp-client taken over in $beside\$" \
+    "a press in the other pane of a watched agent split didn't take over the tab pressed, $beside"
+  taken=$(since "$warning_clicked" | sed -n 's/^browser: agent page pressed in \([0-9]*\)$/\1/p' |
+    sort -u | tr '\n' ' ')
+  [ "$taken" = "$beside " ] ||
+    fail "the click on the warning of the tab the user holds and the press beside it took over tabs $taken, not $beside alone"
+  hand_back_pressed "$presses"
+  # The warning's tab, which the user took, is handed back from its page watched, its warning up.
+  to_pages "the split view"
+  hand_back_warned warned
+  to_pages "tab $warned"
+  # The press beside took $beside over, where the agent acted last, which ended its session there.
+  # A press in $warned's page, its other tab, takes that one over too: whose tab it is decides, not
+  # where the agent acted last (#3503). It goes where the warning stood, over $warned's pane, as
+  # the split is laid out as it was.
+  last=$(grep '^browser: agent mcp-client \(at work\|done\) in ' "$log" | tail -1)
+  [ "$last" = "browser: agent mcp-client done in $beside" ] ||
+    fail "the press beside the warning didn't end the agent's session in $beside, where it acted last, before the press in tab $warned: $last"
+  presses=$(grep -c '^browser: agent page pressed in ' "$log" || true)
+  warned_presses=$(grep -c "^browser: agent page pressed in $warned\$" "$log" || true)
+  took=$(grep -c "^browser: agent mcp-client taken over in $warned\$" "$log" || true)
+  driving=$(grep -c "^browser: page row $warned yours\$" "$log" || true)
+  watch "$warned"
+  no_warning "after the press beside"
+  send click $((warning_x + warning_width / 2)) $((warning_y + warning_height / 2))
+  pressed=$step
+  await_more "^browser: agent page pressed in $warned\$" "$warned_presses" ||
+    fail "a press in tab $warned's page, watched after the press beside, didn't reach the app as a press on it: $(since "$pressed" | grep -e '^browser: drive' -e '^browser: agent' | tail -6 | tr '\n' ' ')"
+  await_more "^browser: agent mcp-client taken over in $warned\$" "$took" ||
+    fail "a press in tab $warned's page, after the agent's session ended in $beside, didn't take tab $warned over: $(since "$pressed" | grep -e '^browser: drive' -e '^browser: agent' | tail -6 | tr '\n' ' ')"
+  await_more "^browser: page row $warned yours\$" "$driving" ||
+    fail "the panel's page row for tab $warned didn't say the user has it once the press in its page took it: $(grep "^browser: page row $warned " "$log" | tail -1)"
   send click $sidebar_point
   hand_back_pressed "$presses"
   to_pages "tab $warned"
@@ -1643,7 +2056,7 @@ PICTURE
   done
   watch "$agent_tab"
 else
-  echo "skip: mcp: an agent's warning before http in its split view, watched. Browser wasn't the active app, or the engine is before 157."
+  echo "skip: mcp: a page with no secure connection in an agent's tab, and Chrome's warning before http in one the user holds. Browser wasn't the active app, or the engine is before 157."
 fi
 
 # The agent's page watched dies, as macOS ends a renderer under memory pressure: its place shows the
@@ -1751,7 +2164,7 @@ upload_page() {
 }
 folder_why="That field takes a folder. Hand the tab to the user with hand_off."
 button_why="That element isn't a file field. Call upload on an input type=file (listed in snapshot as a button, usually “Choose File” or “Browse”)."
-no_site_why="That field is in a frame with no site of its own, so ilo can't say which site is asking. Hand the tab to the user with hand_off."
+no_site_why="That field is in a frame with no site of its own, so the browser can't say which site is asking. Hand the tab to the user with hand_off."
 upload_page "localhost:$port/upload-refused.html"
 refused_tab=$upload_tab
 await_log "^browser: title $refused_tab upload refused\$" "the upload page's sandboxed frame didn't load"
@@ -1872,6 +2285,22 @@ painted(() => document.title = "fields");
   await_log "^browser: page $agent_tab back 1 forward 0 loading 0 http://localhost:$port/fields\\.html\$" \
     "the fields page didn't finish loading"
   presses=$(grep -c '^browser: agent page pressed in ' "$log" || true)
+  # The watched page is its tile, and a press on a tile takes the page over and goes no further
+  # (#4115): the page is the window's once it's in place again, and the click after that is the
+  # field's.
+  fields_press="^browser: agent page pressed in $agent_tab\$"
+  fields_took="^browser: agent mcp-client taken over in $agent_tab\$"
+  fields_place="^browser: task page $agent_tab in place\$"
+  fields_pressed=$(grep -c "$fields_press" "$log" || true)
+  fields_taken=$(grep -c "$fields_took" "$log" || true)
+  fields_placed=$(grep -c "$fields_place" "$log" || true)
+  send click $page_point
+  await_more "$fields_press" "$fields_pressed" || fail "a click on the fields page's tile wasn't a press in the agent's page"
+  await_more "$fields_took" "$fields_taken" || fail "a click on the fields page's tile didn't take the tab over"
+  await_more "$fields_place" "$fields_placed" || fail "the fields page the user took over didn't come to rest in the window"
+  [ "$(grep -n "$fields_press" "$log" | tail -1 | cut -d: -f1)" -lt "$(grep -n "$fields_took" "$log" | tail -1 | cut -d: -f1)" ] &&
+    [ "$(grep -n "$fields_took" "$log" | tail -1 | cut -d: -f1)" -lt "$(grep -n "$fields_place" "$log" | tail -1 | cut -d: -f1)" ] ||
+    fail "the press on the fields page's tile, its take-over and the page in place came out of order"
   send click $page_point
   [ "$focus" = RenderWidgetHostViewCocoa ] || fail "a click on the fields page left focus on $focus"
   send type typed-by-ada
@@ -1958,6 +2387,34 @@ open(sys.argv[1], "wb").write(base64.b64decode(content["data"]))' "$out/agent-ty
   await_log "^browser: agent pointer $agent_tab $note at " "the agent's pointer didn't come to the note"
   ../tools/window-screenshot.sh "$pid" "$out/agent-pointer.png" || fail "no window to capture"
   await_log '^browser: agent pointer gone$' "the agent's pointer didn't go"
+
+  # A date field has a ref, and the agent's typing of its value form fills it: the core types each
+  # part into the segment the locale shows it in, as keys typed in order would give a wrong date
+  # (#4281). The page names the value the field then has, and the answer gives the field's line.
+  printf '%s' '<script src="painted.js"></script>
+<label>Day <input id=day type=date></label>
+<script>
+day.oninput = () => document.title = "dated " + day.value;
+painted(() => document.title = "date");
+</script>' > "$out/site/date.html"
+  call navigate "{\"tab\":$agent_tab,\"url\":\"localhost:$port/date.html\"}" > /dev/null
+  await_log "^browser: title $agent_tab date\$" "the date page didn't load in the agent's tab"
+  outline=$(call snapshot "{\"tab\":$agent_tab}")
+  printf '%s\n' "$outline" > "$out/mcp-date.txt"
+  day=$(ref_of Date Day)
+  [ -n "$day" ] || fail "the outline had no ref for the date field: $outline"
+  typed=$(call type "{\"tab\":$agent_tab,\"ref\":\"$day\",\"text\":\"2026-11-25\"}")
+  printf '%s\n' "$typed" >> "$out/mcp-date.txt"
+  case "$typed" in
+    "Typed into “Day”."*) ;;
+    *) fail "typing 2026-11-25 into the date field answered: $typed" ;;
+  esac
+  await_log "^browser: title $agent_tab dated 2026-11-25\$" \
+    "the date field's value didn't become 2026-11-25 from the agent's typing"
+  case "$typed" in
+    *'- Date "Day" [e'*'] (holds "2026-11-25")'*) ;;
+    *) fail "the date field's line after the agent's typing didn't hold 2026-11-25: $typed" ;;
+  esac
 
   # A page's frames are part of it: the outline has what's in a frame of the page's site and in
   # one of another, which Chromium puts in a process of its own, and the agent acts in both. A
@@ -3429,8 +3886,12 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   send key escape
   await_more "$back" "$before" || fail "Escape didn't step back to the conversation"
   await_more "$thumbnail" "$shrunk" || fail "the page watched didn't go back into its picture"
+  # Counted, as a page watched before has its lines already: the one read below is this watch's,
+  # where its tile came to rest.
+  page_places=$(grep -c "^browser: task page $opened_tab at " "$log" || true)
   watch "$opened_tab"
-  await_log "^browser: task page $opened_tab at " "the page watched was never placed beside the panel"
+  await_more "^browser: task page $opened_tab at " "$page_places" ||
+    fail "the page watched was never placed beside the panel"
   ../tools/window-screenshot.sh "$pid" "$out/agent-page.png" || fail "no window to capture"
   read -r px py pw ph <<PAGE
 $(grep "^browser: task page $opened_tab at " "$log" | tail -1 | cut -d' ' -f6-)
@@ -4171,8 +4632,8 @@ if [ "$driven" = 1 ]; then
   # Reconnected, the client's next call on a tab is a card of its own. Its conversation's Stop
   # answers the call under way that the user stopped it, then closes the client's connection,
   # which the bridge ends with, until the user reconnects it (#1080). The click comes while the
-  # step under way, the hand_off waiting on the user, shimmers: the shimmer draws on the loading
-  # dots' clock, and the driver reads its commands meanwhile, whatever the renderer (#1700).
+  # hand_off waits on the user: a step handed to them isn't under way, so nothing of its
+  # conversation moves.
   hello='^browser: agent mcp-client hello from check$'
   initialize='{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'
   bridge_on
@@ -4364,20 +4825,22 @@ PLATE
     fail "the reconnected client's handoff didn't open its page once its conversation showed"
   await_more "^browser: task page $opened_tab in place\$" "$placed" ||
     fail "the reconnected client's handoff's page didn't come to rest in place"
+  shrunk=$(grep -c "$thumbnail" "$log" || true)
   send key escape
   await_more "^browser: task page $opened_tab back\$" "$backs" ||
     fail "Escape didn't step back from the reconnected client's handoff's page"
-  # With motion reduced, as on GitHub's Windows runner, the step holds still rather than shimmer.
-  if ! grep -q '^browser: reduce motion on$' "$log"; then
-    await_log "^browser: task $session shimmers\$" "the conversation's step waiting on the user didn't shimmer"
-  fi
+  # The conversation is drawn again by the time the page is back in its picture, and holds still
+  # while the step waits on the user: it never said it shimmers, or last said it's still.
+  await_more "$thumbnail" "$shrunk" || fail "the reconnected client's handoff's page didn't go back into its picture"
+  [ "$(grep "^browser: task $session \(shimmers\|still\)\$" "$log" | tail -1)" != "browser: task $session shimmers" ] ||
+    fail "the conversation shimmered while its step waited on the user"
   await_log '^browser: task stop at ' "the new card's conversation drew no Stop"
   read -r sx sy sw sh <<STOP
 $(grep '^browser: task stop at ' "$log" | tail -1 | cut -d' ' -f5-)
 STOP
   ../tools/window-screenshot.sh "$pid" "$out/agent-session.png" || fail "no window to capture"
   send click $((sx + sw / 2)) $((sy + sh / 2))
-  expect '^browser: command stop-task via conversation$' "the click on Stop while the step shimmered didn't arrive"
+  expect '^browser: command stop-task via conversation$' "the click on Stop didn't arrive"
   expect '^browser: agent mcp-client stopped by the user$' "Stop didn't stop the client"
   # No task waits once it's stopped, and the count and the urgency go with it.
   # Waits for the last line matching $1 to be $2, for up to 10 s.
@@ -4465,7 +4928,7 @@ mcp '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"
   > /dev/null
 mcp '{"jsonrpc":"2.0","method":"notifications/initialized"}'
 stale=$(call read_page "{\"tab\":$user_tab}")
-[ "$stale" = "error: ilo restarted, so the tabs you knew are gone. Call list_tabs for the tabs open now." ] ||
+[ "$stale" = "error: The browser restarted, so the tabs you knew are gone. Call list_tabs for the tabs open now." ] ||
   fail "a call with a tab's id from before the relaunch answered: $stale"
 # The time limit (#2184): a handoff not handed back answers the agent's call, the tab staying the
 # user's.
@@ -4730,7 +5193,7 @@ if [ "$driven" = 1 ]; then
     "opens its tabs muted," \
     "is refused a tab the user took over with a press in its page until they hand it back and Not Now answers its ask for it," \
     "has a tab the user holds listed as with them and nothing of its page," \
-    "is stopped by its conversation's Stop while its waiting step shimmers," \
+    "is stopped by its conversation's Stop while its step waits on the user," \
     "which closes its connection once its call is answered," \
     "gets no saved login filled in or offered in its tab until the user takes it over," \
     "when it fills without a reload," \

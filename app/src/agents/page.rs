@@ -6,6 +6,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::bc;
+
 use super::TabInfo;
 
 /// Roles an agent can act on, each given a ref.
@@ -27,6 +29,11 @@ const INTERACTIVE: &[&str] = &[
     "menuitemradio",
     "tab",
     "treeitem",
+    // A date or time input, which `type` fills segment by segment (#4281): DateTime is
+    // datetime-local's, month's and week's.
+    "Date",
+    "DateTime",
+    "InputTime",
 ];
 /// Roles given a ref too, to scroll in: a frame, and the parts of a page a site often scrolls on
 /// their own.
@@ -670,11 +677,15 @@ impl<'a> Walk<'a> {
         self.lines.push(line);
     }
 
-    /// Whether `name` asks the user to prove they're human.
+    /// Whether `name` asks the user to prove they're human, in the words the core reads a held
+    /// page's frames for.
     fn looks_for_captcha(&mut self, name: &str) {
         let lower = name.to_lowercase();
-        let human = ["captcha", "not a robot", "verify you are human"];
-        if human.iter().any(|words| lower.contains(words)) {
+        let mut human = bc::BC_CAPTCHA_WORDS
+            .split(|&byte| byte == b'\n' || byte == 0)
+            .filter(|words| !words.is_empty())
+            .filter_map(|words| std::str::from_utf8(words).ok());
+        if human.any(|words| lower.contains(words)) {
             self.captcha = true;
         }
     }
@@ -1647,6 +1658,37 @@ mod tests {
             "{outline}"
         );
         assert!(outline.contains("x…\")\n"), "{outline}");
+    }
+
+    /// A date or time input gets a ref, as an agent types into it (#4281). A colour field and an
+    /// image, which had none, still have none.
+    #[test]
+    fn date_and_time_fields_get_refs_and_a_colour_field_still_has_none() {
+        let mut nodes = vec![
+            node("1", "RootWebArea", "Form", &["2", "3", "4", "5", "6"]),
+            node("2", "Date", "Day", &[]),
+            node("3", "InputTime", "Start", &[]),
+            node("4", "DateTime", "Meeting", &[]),
+            node("5", "ColorWell", "Tint", &[]),
+            node("6", "image", "Logo", &[]),
+        ];
+        for node in &mut nodes {
+            node["backendDOMNodeId"] =
+                json!(node["nodeId"].as_str().unwrap().parse::<i64>().unwrap());
+        }
+        nodes[1]["contents"] = json!("empty");
+        nodes[4]["contents"] = json!("filled");
+        let outline = outline(&tab(), &nodes, &mut Refs::default(), None).text();
+        for line in [
+            "- Date \"Day\" [e1] (empty)\n",
+            "- InputTime \"Start\" [e2]\n",
+            "- DateTime \"Meeting\" [e3]\n",
+            "- ColorWell \"Tint\" (filled)\n",
+            "- image \"Logo\"",
+        ] {
+            assert!(outline.contains(line), "{line} in {outline}");
+        }
+        assert!(!outline.contains("[e4]"), "{outline}");
     }
 
     /// What's typed into a field shows only where the core says both that the page marks it no
@@ -2667,6 +2709,26 @@ mod tests {
             pressing.map(|pressing| pressing.control.name),
             Some("Send".into())
         );
+    }
+
+    /// The agent is told of a CAPTCHA in the words the core reads a held page for, so the step
+    /// it hands off is the one whose end ends the hand-off (#4361).
+    #[test]
+    fn a_captcha_is_found_in_the_words_the_core_holds_a_page_for() {
+        let captcha = |title: &str| {
+            let nodes = [
+                node("1", "RootWebArea", "Sign in", &["2"]),
+                node("2", "Iframe", title, &[]),
+            ];
+            outline(&tab(), &nodes, &mut Refs::default(), None)
+                .notes
+                .iter()
+                .any(|note| note.contains("CAPTCHA"))
+        };
+        assert!(captcha("reCAPTCHA"));
+        assert!(captcha("Widget containing a Cloudflare security challenge"));
+        assert!(captcha("I'm not a robot"));
+        assert!(!captcha("Payment"));
     }
 
     #[test]

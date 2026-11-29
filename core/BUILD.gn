@@ -89,6 +89,19 @@ source_set("system_engine_choices") {
   public_deps = [ "//base" ]
 }
 
+# Which of a site's cookies cross between Chromium's store and the system's engine's, apart so
+# browser_core_unittests tests the rule alone (#4356).
+source_set("system_engine_cookies") {
+  sources = [
+    "system_engine_cookies.cc",
+    "system_engine_cookies.h",
+  ]
+  public_deps = [
+    "//base",
+    "//net",
+  ]
+}
+
 # The site searches a new profile has, and the one a word typed starts (#1397).
 source_set("site_searches") {
   sources = [
@@ -207,12 +220,46 @@ source_set("sync_trouble") {
   public_deps = [ "//components/sync" ]
 }
 
+# Where the sign-in window goes and what a server's discovery says it offers, apart so
+# browser_core_unittests tests them alone.
+source_set("sync_sign_in") {
+  sources = [
+    "sync_sign_in.cc",
+    "sync_sign_in.h",
+  ]
+  deps = [ "//net" ]
+  public_deps = [
+    "//base",
+    "//url",
+  ]
+}
+
 # Whether a newer ilo wrote one of the account's Spaces, apart so browser_core_unittests tests the
 # rule alone.
 source_set("sync_spaces_newer") {
   sources = [
     "sync_spaces_newer.cc",
     "sync_spaces_newer.h",
+  ]
+  public_deps = [ ":sync_spaces_proto" ]
+}
+
+# What sync sends of a tab the user handed an agent, apart so browser_core_unittests tests the rule
+# alone.
+source_set("sync_spaces_handed") {
+  sources = [
+    "sync_spaces_handed.cc",
+    "sync_spaces_handed.h",
+  ]
+  public_deps = [ ":sync_spaces_proto" ]
+}
+
+# Which today's folder a synced Today tab goes in, apart so browser_core_unittests tests the rule
+# alone.
+source_set("sync_today_folders") {
+  sources = [
+    "sync_today_folders.cc",
+    "sync_today_folders.h",
   ]
   public_deps = [ ":sync_spaces_proto" ]
 }
@@ -253,6 +300,16 @@ source_set("ad_block_list_check") {
   public_deps = [ "//base" ]
 }
 
+# What the Mac's Keychain item for the profiles' key is called, apart so browser_core_unittests
+# tests the rule alone.
+source_set("keychain_item") {
+  sources = [
+    "keychain_item.cc",
+    "keychain_item.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 # Whether a pinned tab is at its pinned URL, apart so browser_core_unittests tests the rule alone.
 source_set("pinned_url") {
   sources = [
@@ -260,6 +317,29 @@ source_set("pinned_url") {
     "pinned_url.h",
   ]
   deps = [ "//url" ]
+}
+
+# Sentry's fields beside a crash report: no IP address, and the build's release and channel, apart
+# so browser_core_unittests tests them alone.
+source_set("crash_report_fields") {
+  sources = [
+    "crash_report_fields.cc",
+    "crash_report_fields.h",
+  ]
+  deps = [ "//base" ]
+}
+
+# What ⇧⌘T brings back, and how the session keeps who closed each tab and window, apart so
+# browser_core_unittests tests the rule alone (#4408).
+source_set("closed_rule") {
+  sources = [
+    "closed_rule.cc",
+    "closed_rule.h",
+  ]
+  deps = [
+    "//base",
+    "//ui/gfx/geometry",
+  ]
 }
 
 # When auto-archive takes a Today tab, Never too, apart so browser_core_unittests tests the rule
@@ -270,6 +350,30 @@ source_set("archive_rule") {
     "archive_rule.h",
   ]
   deps = [ "//base" ]
+}
+
+# When a ⌘T thread's own tabs close once it's quiet, apart so browser_core_unittests tests the
+# rule alone.
+source_set("agent_tabs_close_rule") {
+  sources = [
+    "agent_tabs_close_rule.cc",
+    "agent_tabs_close_rule.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+# Settings' values over Chromium's preferences and the close time: defaults, the session file and
+# what follows the account, apart so browser_core_unittests tests them alone.
+source_set("settings_values") {
+  sources = [
+    "settings_values.cc",
+    "settings_values.h",
+  ]
+  deps = [ ":sync_settings_proto" ]
+  public_deps = [
+    ":agent_tabs_close_rule",
+    "//base",
+  ]
 }
 
 # What a Live Folder asks GitHub and what it takes from the answer, apart so
@@ -346,6 +450,33 @@ source_set("arrange_rule") {
   deps = [ "//base" ]
 }
 
+# Which of the user's tabs may be handed to an agent, apart so browser_core_unittests tests the rule
+# alone.
+source_set("handed_give_rule") {
+  sources = [
+    "handed_give_rule.cc",
+    "handed_give_rule.h",
+  ]
+}
+
+# Which entries of its history a tab the user handed an agent may be taken to, apart so
+# browser_core_unittests tests the rule alone.
+source_set("handed_history") {
+  sources = [
+    "handed_history.cc",
+    "handed_history.h",
+  ]
+}
+
+# Where a tab the user handed an agent goes among the Today tabs of the Space it left, apart so
+# browser_core_unittests tests the rule alone.
+source_set("handed_place") {
+  sources = [
+    "handed_place.cc",
+    "handed_place.h",
+  ]
+}
+
 # Who answers as Tab leaves a page at either end, apart so browser_core_unittests tests the rule
 # alone (#3220).
 source_set("focus_leaving_rule") {
@@ -354,6 +485,24 @@ source_set("focus_leaving_rule") {
     "focus_leaving_rule.h",
   ]
   deps = [ "//base" ]
+}
+
+# Which agent's tabs are tiles, and in which of the app's views, apart so browser_core_unittests
+# tests the rule alone (#4115).
+source_set("tile_rule") {
+  sources = [
+    "tile_rule.cc",
+    "tile_rule.h",
+  ]
+  deps = [ "//base" ]
+}
+
+# Which Space a window shows at launch, apart so browser_core_unittests tests it alone (#4230).
+source_set("launch_space_rule") {
+  sources = [
+    "launch_space_rule.cc",
+    "launch_space_rule.h",
+  ]
 }
 
 # A Board's folder: its names, the pictures it keeps and its writes, apart so browser_core_unittests
@@ -425,6 +574,12 @@ source_set("share_snapshot") {
 
 # Where the keyboard goes as an overlay of the app's lets it go, apart so browser_core_unittests
 # tests the rule alone (#3587).
+# When a tab's dialog takes the keyboard back from the page under it, apart so browser_core_unittests
+# tests the rule alone (#3212).
+source_set("dialog_take_back_rule") {
+  sources = [ "dialog_take_back_rule.h" ]
+}
+
 source_set("overlay_lend") {
   sources = [
     "overlay_lend.cc",
@@ -474,6 +629,48 @@ source_set("select_choices") {
   ]
 }
 
+# The size an agent's page is made at, apart so browser_core_unittests tests the rule alone.
+source_set("agent_page_area") {
+  sources = [
+    "agent_page_area.cc",
+    "agent_page_area.h",
+  ]
+
+  # Its header's geometry is its callers' too, and the geometry's headers need base's.
+  public_deps = [
+    "//base",
+    "//ui/gfx/geometry",
+  ]
+}
+
+# The strips at a window's sides a page leaves to the UI, apart so browser_core_unittests tests the
+# rule alone.
+source_set("page_edge_strips") {
+  sources = [
+    "page_edge_strips.cc",
+    "page_edge_strips.h",
+  ]
+
+  # Its header's geometry is its callers' too, and the geometry's headers need base's.
+  public_deps = [
+    "//base",
+    "//ui/gfx/geometry",
+  ]
+}
+
+# The default the Mini Player's switch gives Chrome's automatic Picture in Picture setting, apart so
+# browser_core_unittests tests the rule alone (#3310).
+source_set("mini_player_default") {
+  sources = [
+    "mini_player_default.cc",
+    "mini_player_default.h",
+  ]
+  deps = [
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
+  ]
+}
+
 # Where a video's Mini Player first shows, apart so browser_core_unittests tests the rule alone.
 source_set("mini_player_place") {
   sources = [
@@ -490,6 +687,17 @@ source_set("mini_player_place") {
 
 # The sheet a Boost's page takes with its Space's colours, apart so browser_core_unittests tests it
 # alone.
+# What an agent's page_log keeps and answers, its strip list and caps, apart so
+# browser_core_unittests tests them alone (#4377).
+source_set("page_log_rule") {
+  sources = [
+    "page_log_rule.cc",
+    "page_log_rule.h",
+  ]
+  deps = [ "//base" ]
+  public_deps = [ "//url" ]
+}
+
 source_set("boost_colors") {
   sources = [
     "boost_colors.cc",
@@ -555,12 +763,92 @@ source_set("agent_job_voter") {
   ]
 }
 
+# The background colour of a tab's page kept for the UI, and when the UI hears of a change, apart so
+# browser_core_unittests tests the rule alone.
+source_set("tab_background") {
+  sources = [
+    "tab_background.cc",
+    "tab_background.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 # What an agent's close of a tab whose page has a beforeunload handler answers, apart so
 # browser_core_unittests tests the rule alone (#3256).
 source_set("agent_close_rule") {
   sources = [
     "agent_close_rule.cc",
     "agent_close_rule.h",
+  ]
+}
+
+# Whether an agent's tab's page has the user's keyboard in a field, said as it changes, apart so
+# browser_core_unittests tests the rule alone (#4462).
+source_set("page_in_field_rule") {
+  sources = [
+    "page_in_field_rule.cc",
+    "page_in_field_rule.h",
+  ]
+}
+
+# What a held tab's page has that's the user's to do, apart so browser_core_unittests tests the rule
+# alone (#4361).
+source_set("held_page_rule") {
+  sources = [
+    "held_page_rule.cc",
+    "held_page_rule.h",
+  ]
+  deps = [
+    "//base",
+    "//ui/accessibility",
+  ]
+}
+
+# PDFium's own headers include each other from its root, which its public config doesn't add, so
+# Chromium's //pdf adds it as this does.
+config("pdfium_includes") {
+  include_dirs = [ "//third_party/pdfium" ]
+}
+
+# A PDF's pages, read by PDFium in the core's reader, a sandboxed utility process (bc_pdf_read,
+# #4367), apart so browser_core_unittests tests the reading alone.
+source_set("pdf_read") {
+  configs += [ ":pdfium_includes" ]
+  sources = [
+    "pdf_read.cc",
+    "pdf_read.h",
+  ]
+  public_deps = [
+    "//base",
+    "//ui/gfx/geometry",
+  ]
+  deps = [
+    "//skia",
+    "//third_party/pdfium",
+    "//ui/gfx/codec",
+  ]
+}
+
+# The reader's interface, from the browser to the utility process it reads in.
+mojom("pdf_reader") {
+  sources = [ "pdf_reader.mojom" ]
+  public_deps = [
+    "//mojo/public/mojom/base",
+    "//sandbox/policy/mojom",
+  ]
+}
+
+# One read in the reader, answered once, broken as its process goes or its deadline passes, apart
+# so browser_core_unittests tests its ending alone.
+source_set("pdf_read_wait") {
+  sources = [
+    "pdf_read_wait.cc",
+    "pdf_read_wait.h",
+  ]
+  public_deps = [
+    ":pdf_reader",
+    "//base",
+    "//mojo/public/cpp/bindings",
   ]
 }
 
@@ -571,6 +859,45 @@ source_set("agent_file_field_rule") {
     "agent_file_field_rule.cc",
     "agent_file_field_rule.h",
   ]
+}
+
+# What a page in an agent's Space is refused, apart so browser_core_unittests tests the rule alone.
+source_set("agent_space_rule") {
+  sources = [
+    "agent_space_rule.cc",
+    "agent_space_rule.h",
+  ]
+  # Its header holds a base::OnceCallback.
+  public_deps = [ "//base" ]
+}
+
+# Which permissions a page in an agent's Space is refused, what its activity entry carries and
+# what becomes of a question for the user there, apart so browser_core_unittests tests the rules
+# alone.
+source_set("agent_permission_rule") {
+  sources = [
+    "agent_permission_rule.cc",
+    "agent_permission_rule.h",
+  ]
+  public_deps = [ ":agent_space_rule" ]
+}
+
+# Which link preview is a page's own link, apart so browser_core_unittests tests the rule alone.
+source_set("link_preview_rule") {
+  sources = [
+    "link_preview_rule.cc",
+    "link_preview_rule.h",
+  ]
+}
+
+# A profile's Always use secure connections and an agent's page at Chrome's warning before http,
+# apart so browser_core_unittests tests the rules alone.
+source_set("secure_connections_rule") {
+  sources = [
+    "secure_connections_rule.cc",
+    "secure_connections_rule.h",
+  ]
+  public_deps = [ ":agent_space_rule" ]
 }
 
 # Whether a page's trees show only a splash, apart so browser_core_unittests tests the rule alone
@@ -732,16 +1059,24 @@ source_set("browser_core") {
     "address_import.h",
     "agent_autofill.cc",
     "agent_autofill.h",
+    "agent_devices.cc",
+    "agent_devices.h",
     "agent_close.cc",
     "agent_close.h",
+    "agent_tabs_close.cc",
+    "agent_tabs_close.h",
     "agent_file_field.cc",
     "agent_file_field.h",
     "agent_page.cc",
     "agent_page.h",
+    "agent_permissions.cc",
+    "agent_permissions.h",
     "agent_request.cc",
     "agent_request.h",
     "agent_session.cc",
     "agent_session.h",
+    "agent_space_page.cc",
+    "agent_space_page.h",
     "api.cc",
     "archive.cc",
     "archive.h",
@@ -775,6 +1110,8 @@ source_set("browser_core") {
     "checked.h",
     "clear_site.cc",
     "clear_site.h",
+    "closed_windows.cc",
+    "closed_windows.h",
     "crash_reports.cc",
     "crash_reports.h",
     "daily_count.cc",
@@ -799,8 +1136,14 @@ source_set("browser_core") {
     "find.h",
     "focus_leaving.cc",
     "focus_leaving.h",
+    "handed.cc",
+    "handed.h",
+    "handed_back.cc",
+    "handed_back.h",
     "held_keys.cc",
     "held_keys.h",
+    "held_page.cc",
+    "held_page.h",
     "hooks.h",
     "history_deletions.cc",
     "history_deletions.h",
@@ -835,6 +1178,8 @@ source_set("browser_core") {
     "notes.h",
     "open_app_dialog.cc",
     "open_app_dialog.h",
+    "page_log.cc",
+    "page_log.h",
     "page_menu.cc",
     "page_menu.h",
     "page_press.cc",
@@ -849,6 +1194,8 @@ source_set("browser_core") {
     "password_offer.h",
     "passwords.cc",
     "passwords.h",
+    "pdf_reads.cc",
+    "pdf_reads.h",
     "page_dialog.cc",
     "page_dialog.h",
     "permission_question.cc",
@@ -874,6 +1221,8 @@ source_set("browser_core") {
     "script_dialog.h",
     "search.cc",
     "search.h",
+    "secure_connections.cc",
+    "secure_connections.h",
     "session.cc",
     "session.h",
     "share.cc",
@@ -904,7 +1253,11 @@ source_set("browser_core") {
     "tab.h",
     "tab_recent.cc",
     "tab_recent.h",
+    "tile.cc",
+    "tile.h",
     "trace.cc",
+    "utility_client.cc",
+    "utility_client.h",
     "webrtc.cc",
     "webrtc.h",
     "widevine.cc",
@@ -914,35 +1267,58 @@ source_set("browser_core") {
   ]
 
   deps = [
+    ":agent_tabs_close_rule",
+    ":settings_values",
     ":ad_block_carry",
     ":ad_block_list_check",
     ":native_ad_block_lists",
     ":ad_block_off_sites",
     ":system_engine_choices",
+    ":system_engine_cookies",
     ":ad_block_page",
     ":saved_read",
     ":saved_read_rule",
     ":archive_rule",
+    ":closed_rule",
     ":arrange_rule",
     ":focus_leaving_rule",
+    ":handed_give_rule",
+    ":handed_history",
+    ":handed_place",
+    ":dialog_take_back_rule",
     ":overlay_lend",
     ":live_folder_rule",
     ":pinned_url",
+    ":crash_report_fields",
     ":tab_follow_rule",
     ":tab_recent_rule",
     ":arrangement",
     ":board_store",
     ":ax_text",
     ":boost_colors",
+    ":page_log_rule",
     ":boost_script",
     ":clear_both_engines",
     ":drm_request",
+    ":pdf_read",
+    ":pdf_read_wait",
+    ":pdf_reader",
     ":history_removal",
     ":idle_check",
+    ":agent_page_area",
+    ":mini_player_default",
     ":mini_player_place",
+    ":page_edge_strips",
     ":other_tabs",
     ":agent_close_rule",
+    ":page_in_field_rule",
+    ":held_page_rule",
+    ":tab_background",
     ":agent_file_field_rule",
+    ":agent_permission_rule",
+    ":agent_space_rule",
+    ":link_preview_rule",
+    ":secure_connections_rule",
     ":agent_splash_rule",
     ":agent_reply_limit",
     ":popup_hold",
@@ -959,9 +1335,14 @@ source_set("browser_core") {
     ":split_view",
     ":sync_guard",
     ":sync_keys",
+    ":sync_spaces_handed",
     ":sync_spaces_newer",
+    ":sync_sign_in",
+    ":sync_today_folders",
     ":sync_trouble",
     ":link_card_rule",
+    ":launch_space_rule",
+    ":tile_rule",
     ":share_snapshot",
     ":shortcut_key",
     ":typed_http",
@@ -981,11 +1362,13 @@ source_set("browser_core") {
     "//chrome/browser:main_extra_parts",
     "//chrome/browser/affiliations",
     "//chrome/browser/autocomplete",
+    "//chrome/browser/bluetooth",
     "//chrome/browser/devtools",
     "//chrome/browser/download",
     "//chrome/browser/extensions",
     "//chrome/browser/external_protocol",
     "//chrome/browser/favicon",
+    "//chrome/browser/hid",
     "//chrome/browser:icon_loader",
     "//chrome/browser:icon_manager",
     "//chrome/browser/lifetime",
@@ -997,12 +1380,15 @@ source_set("browser_core") {
     "//chrome/browser/password_manager/factories",
     "//chrome/browser/performance_manager",
     "//chrome/browser/picture_in_picture",
+    "//chrome/browser/printing",
     "//chrome/browser/profiles",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles/keep_alive",
     "//chrome/browser/resource_coordinator:mojo_bindings",
     "//chrome/browser/autofill",
     "//chrome/browser/search_engines",
+    "//chrome/browser/serial",
+    "//chrome/browser/ssl",
     # Not //chrome/browser/ui, which 157 folds into //chrome/browser; on 156 //chrome/browser links
     # it, and both pass on its public dependencies.
     "//chrome/browser/ui:browser_tabrestore",
@@ -1031,11 +1417,13 @@ source_set("browser_core") {
     "//chrome/browser/ui/tabs:utils",
     "//chrome/browser/ui/views:bubble_anchor_util_views",
     "//chrome/browser/ui/toolbar",
+    "//chrome/browser/ui/webui/print_preview",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/views/extensions:extension_popup",
     "//chrome/browser/ui/views/eye_dropper",
     "//chrome/browser/ui/views/interaction:impl",
     "//chrome/browser/ui/views/overlay",
+    "//chrome/browser/usb",
     "//chrome/common",
     "//chrome/common/profiler",
     "//components/autofill/content/browser",
@@ -1074,6 +1462,7 @@ source_set("browser_core") {
     "//components/password_manager/core/browser/ui",
     "//components/password_manager/core/browser/ui:credential_ui_entry",
     "//components/password_manager/core/common",
+    "//components/language/core/browser",
     "//components/performance_manager",
     "//components/permissions",
     "//components/policy/core/common",
@@ -1086,6 +1475,7 @@ source_set("browser_core") {
     "//components/search_engines",
     "//components/services/storage/public/mojom",
     "//components/sessions",
+    "//components/spellcheck/browser",
     "//components/sync/base",
     "//components/strings:components_branded_strings_grit",
     "//components/strings:components_strings_grit",
@@ -1105,6 +1495,7 @@ source_set("browser_core") {
     "//components/zoom",
     "//content/public/browser",
     "//content/public/common",
+    "//content/public/utility",
     "//crypto",
     "//extensions/browser",
     "//extensions/common",
@@ -1160,6 +1551,7 @@ source_set("browser_core") {
     # WebKit isn't linked: system_page.mm starts it with the first system page, so a launch that
     # shows none starts no WebKit process.
     deps += [
+      ":keychain_item",
       "//chrome/browser:chrome_browser_application_mac",
       "//ui/events:dom_keyboard_layout",
       "//chrome/browser/webauthn",
@@ -1265,29 +1657,53 @@ test("browser_core_unittests") {
     "ad_block_list_check_unittest.cc",
     "ad_block_off_sites_unittest.cc",
     "system_engine_choices_unittest.cc",
+    "system_engine_cookies_unittest.cc",
     "archive_rule_unittest.cc",
     "arrange_rule_unittest.cc",
+    "closed_rule_unittest.cc",
     "focus_leaving_rule_unittest.cc",
+    # A handed tab's way back, with Space alone as space_unittest.cc has it.
+    "handed_back.cc",
+    "handed_back_unittest.cc",
+    "handed_give_rule_unittest.cc",
+    "handed_history_unittest.cc",
+    "handed_place_unittest.cc",
+    "tile_rule_unittest.cc",
+    "launch_space_rule_unittest.cc",
     "live_folder_rule_unittest.cc",
     "mojo_once_for_testing.h",
     "native_ad_block_lists_unittest.cc",
+    "keychain_item_unittest.cc",
     "pinned_url_unittest.cc",
+    "crash_report_fields_unittest.cc",
     "saved_read_rule_unittest.cc",
     "saved_read_unittest.cc",
     "arrangement_unittest.cc",
     "board_store_unittest.cc",
     "ax_text_unittest.cc",
     "agent_close_rule_unittest.cc",
+    "agent_tabs_close_rule_unittest.cc",
+    "page_in_field_rule_unittest.cc",
     "pages_to_forget_unittest.cc",
+    "held_page_rule_unittest.cc",
+    "tab_background_unittest.cc",
     "agent_file_field_rule_unittest.cc",
+    "pdf_read_unittest.cc",
+    "pdf_read_wait_unittest.cc",
+    "agent_permission_rule_unittest.cc",
+    "agent_space_rule_unittest.cc",
+    "link_preview_rule_unittest.cc",
+    "secure_connections_rule_unittest.cc",
     "agent_splash_rule_unittest.cc",
     "agent_download_hold_unittest.cc",
     "agent_reply_limit_unittest.cc",
     "agent_job_voter_unittest.cc",
     "quit_stores_wait_unittest.cc",
     "boost_colors_unittest.cc",
+    "page_log_rule_unittest.cc",
     "boost_script_unittest.cc",
     "clear_both_engines_unittest.cc",
+    "dialog_take_back_rule_unittest.cc",
     # The removals the Library's History and the command bar undo on ⌘Z, on a history service.
     "history_removal_unittest.cc",
     "idle_check_unittest.cc",
@@ -1295,7 +1711,10 @@ test("browser_core_unittests") {
     # The engine's patch to leveldb's cache, through leveldb's own API.
     "leveldb_cache_unittest.cc",
     "link_card_rule_unittest.cc",
+    "agent_page_area_unittest.cc",
+    "mini_player_default_unittest.cc",
     "mini_player_place_unittest.cc",
+    "page_edge_strips_unittest.cc",
     "share_snapshot_unittest.cc",
 
     # The engine patch that gives a history match its last visit, which the core's suggestions
@@ -1308,6 +1727,7 @@ test("browser_core_unittests") {
     "search_default_unittest.cc",
     "select_choices_unittest.cc",
     "shortcut_key_unittest.cc",
+    "settings_values_unittest.cc",
     "sidebar_backups_unittest.cc",
     "site_searches_unittest.cc",
 
@@ -1318,7 +1738,10 @@ test("browser_core_unittests") {
     "split_view_unittest.cc",
     "sync_guard_unittest.cc",
     "sync_pairing_unittest.cc",
+    "sync_sign_in_unittest.cc",
+    "sync_spaces_handed_unittest.cc",
     "sync_spaces_newer_unittest.cc",
+    "sync_today_folders_unittest.cc",
     "sync_trouble_unittest.cc",
     "sync_updates_unittest.cc",
     "system_stores_unittest.cc",
@@ -1336,13 +1759,23 @@ test("browser_core_unittests") {
     ":ad_block_list_check",
     ":ad_block_off_sites",
     ":system_engine_choices",
+    ":system_engine_cookies",
     ":archive_rule",
+    ":closed_rule",
     ":arrange_rule",
     ":focus_leaving_rule",
+    ":handed_give_rule",
+    ":handed_history",
+    ":handed_place",
+    ":launch_space_rule",
+    ":tile_rule",
+    ":dialog_take_back_rule",
     ":overlay_lend",
     ":live_folder_rule",
     ":native_ad_block_lists",
+    ":keychain_item",
     ":pinned_url",
+    ":crash_report_fields",
     ":saved_read",
     ":saved_read_rule",
     ":tab_follow_rule",
@@ -1351,18 +1784,34 @@ test("browser_core_unittests") {
     ":board_store",
     ":ax_text",
     ":agent_close_rule",
+    ":agent_tabs_close_rule",
+    ":settings_values",
+    ":sync_settings_proto",
+    ":page_in_field_rule",
+    ":held_page_rule",
+    ":tab_background",
     ":agent_file_field_rule",
+    ":pdf_read",
+    ":pdf_read_wait",
+    ":agent_permission_rule",
+    ":agent_space_rule",
+    ":link_preview_rule",
+    ":secure_connections_rule",
     ":agent_splash_rule",
     ":agent_download_hold",
     ":agent_job_voter",
     ":agent_reply_limit",
     ":quit_stores_wait",
     ":boost_colors",
+    ":page_log_rule",
     ":boost_script",
     ":clear_both_engines",
     ":history_removal",
     ":idle_check",
+    ":agent_page_area",
+    ":mini_player_default",
     ":mini_player_place",
+    ":page_edge_strips",
     ":other_tabs",
     ":popup_hold",
     ":protected_move_rule",
@@ -1375,7 +1824,10 @@ test("browser_core_unittests") {
     ":split_view",
     ":sync_guard",
     ":sync_keys",
+    ":sync_spaces_handed",
     ":sync_spaces_newer",
+    ":sync_sign_in",
+    ":sync_today_folders",
     ":sync_trouble",
     ":link_card_rule",
     ":share_snapshot",
@@ -1389,6 +1841,9 @@ test("browser_core_unittests") {
     "//base/test:run_all_unittests",
     "//base/test:test_support",
     "//chrome/browser/browsing_data:constants",
+    "//chrome/common:chrome_features",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
     "//components/history/core/browser",
     "//components/history/core/test",
     "//components/omnibox/browser",
@@ -1397,6 +1852,7 @@ test("browser_core_unittests") {
     "//components/performance_manager/test_support",
     "//components/prefs",
     "//components/prefs:test_support",
+    "//components/security_interstitials/core",
     "//components/search_engines",
     "//components/sessions",
     "//components/download/public/common:test_support",

@@ -27,10 +27,13 @@ pub(crate) struct Page<'a> {
 
 impl Page<'_> {
     /// The steps the kept log keeps under the page's record: going to it is the page's record,
-    /// unless it failed or is under way.
+    /// unless it failed, is under way, or a line under it says more, as the profile a tab opened
+    /// in (#4376).
     pub fn shown(&self) -> impl Iterator<Item = &TraceStep> {
         let went = |step: &TraceStep| step.page.as_ref().is_some_and(|page| page.went);
-        (self.steps.iter().copied()).filter(move |step| !went(step) || step.failed || step.running)
+        (self.steps.iter().copied()).filter(move |step| {
+            !went(step) || step.failed || step.running || !step.under.is_empty()
+        })
     }
 }
 

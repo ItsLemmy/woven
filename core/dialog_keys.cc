@@ -1,5 +1,6 @@
 #include "browser_core/dialog_keys.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -13,10 +14,12 @@
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/task/single_thread_task_runner.h"
+#include "browser_core/dialog_take_back_rule.h"
 #include "browser_core/platform/keyboard.h"
 #include "browser_core/tab.h"
 #include "browser_core/window.h"
 #include "build/build_config.h"
+#include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
 #include "content/public/browser/web_contents.h"
@@ -52,6 +55,9 @@ bool Driven() {
 // The key a tab's dialog is asking the app about, while it asks.
 const input::NativeWebKeyboardEvent* g_asking = nullptr;
 
+// The pages that took the keyboard, so a dialog takes it back only from the page that still has it.
+constinit dialog_take_back_rule::Turns g_turns;
+
 // "ctrl-shift-key 0x31": a key held with ⌃ or ⌘ by its code, never what it types.
 std::string Chord(bool control, bool alt, bool shift, bool command, int code) {
   char text[64];
@@ -84,6 +90,11 @@ class DialogKeys : public ui::EventHandler, public views::WidgetObserver {
     dialog->GetRootView()->AddPreTargetHandler(this);
     dialog->GetRootView()->AddPostTargetHandler(this);
     observation_.Observe(dialog);
+#if BUILDFLAG(IS_MAC)
+    unheard_ = std::make_unique<platform::UnheardKeys>(
+        dialog->GetNativeWindow(),
+        base::BindRepeating(&DialogKeys::Unheard, base::Unretained(this)));
+#endif
   }
   DialogKeys(const DialogKeys&) = delete;
   DialogKeys& operator=(const DialogKeys&) = delete;
@@ -96,6 +107,9 @@ class DialogKeys : public ui::EventHandler, public views::WidgetObserver {
 
   // ui::EventHandler:
   void OnKeyEvent(ui::KeyEvent* event) override {
+#if BUILDFLAG(IS_MAC)
+    unheard_->Heard();
+#endif
     // What the handler hears, first: a shortcut it never sees is lost before the dialog's root
     // view, and one it hears only as a key going up or as text is let go below (#3717).
     if (Driven() && event->phase() == ui::EP_PRETARGET &&
@@ -141,15 +155,9 @@ class DialogKeys : public ui::EventHandler, public views::WidgetObserver {
       g_asking = &key;
       const content::KeyboardEventProcessingResult result =
           page->GetDelegate()->PreHandleKeyboardEvent(page, key);
-      KeyGate(key, result == content::KeyboardEventProcessingResult::HANDLED ? "asked: handled"
-                   : result == content::KeyboardEventProcessingResult::NOT_HANDLED
-                       ? "asked: not handled"
-                   : result == content::KeyboardEventProcessingResult::NOT_HANDLED_IS_SHORTCUT
-                       ? "asked: not handled, a shortcut"
-                       : "asked: another answer");
+      KeyGate(key, Answer(result));
       g_asking = nullptr;
-      if (result != content::KeyboardEventProcessingResult::NOT_HANDLED &&
-          result != content::KeyboardEventProcessingResult::NOT_HANDLED_IS_SHORTCUT) {
+      if (!LeftToDialog(result)) {
         event->StopPropagation();
       }
       return;
@@ -178,9 +186,13 @@ class DialogKeys : public ui::EventHandler, public views::WidgetObserver {
   // The page |page| took the keyboard: if this dialog shows over it, the dialog takes it back, as
   // Chrome's dialog manager does on a key or wheel the page ignored. A click the page ignores isn't
   // reported, and on the Mac AppKit makes the clicked page view first responder all the same, as
-  // Windows gives a pane's HWND the keyboard (platform/win/window_views.cc).
-  void PageFocused(content::WebContents* page) {
-    if (!dialog_->IsVisible() || ShownPage(window_) != page) {
+  // Windows gives a pane's HWND the keyboard (platform/win/window_views.cc). Only |page|'s own
+  // dialog: an agent's tab a tile shows may have one in the window over another tab's page. |turn|
+  // is the page's in g_turns.
+  void PageFocused(content::WebContents* page, uint64_t turn) {
+    tabs::TabDialogManager* dialogs = Window::DialogsOf(page);
+    if (!dialog_->IsVisible() || ShownPage(window_) != page || !dialogs ||
+        !dialogs->IsDialogManaged(dialog_)) {
       return;
     }
     // Posted, so it's after AppKit's click and once the window says it's active: AppKit may tell
@@ -188,9 +200,17 @@ class DialogKeys : public ui::EventHandler, public views::WidgetObserver {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(
-            [](base::WeakPtr<views::Widget> dialog, base::WeakPtr<views::Widget> window) {
+            [](base::WeakPtr<views::Widget> dialog, base::WeakPtr<views::Widget> window,
+               uint64_t turn) {
               if (!dialog || !window || dialog->IsClosed() || !dialog->IsVisible() ||
                   !window->IsActive()) {
+                return;
+              }
+              // Another page took the keyboard since, as the page a press beside the dialog
+              // focuses once the window it made key has focused the dialog's (#3212).
+              if (!g_turns.Holds(turn)) {
+                fprintf(stderr,
+                        "browser: tab dialog left the keyboard to a page focused since\n");
                 return;
               }
               if (views::WidgetDelegate* delegate = dialog->widget_delegate()) {
@@ -201,11 +221,11 @@ class DialogKeys : public ui::EventHandler, public views::WidgetObserver {
               dialog->Activate();
               fprintf(stderr, "browser: tab dialog took the keyboard back\n");
             },
-            dialog_->GetWeakPtr(), window_->GetWeakPtr()));
+            dialog_->GetWeakPtr(), window_->GetWeakPtr(), turn));
   }
 
 #if !BUILDFLAG(IS_MAC)
-  void PageViewFocused(gfx::NativeView view) {
+  void PageViewFocused(gfx::NativeView view, uint64_t turn) {
     content::WebContents* page = ShownPage(window_);
     if (!page || !view) {
       return;
@@ -214,7 +234,7 @@ class DialogKeys : public ui::EventHandler, public views::WidgetObserver {
     // dialog, won't take it, as the pane's on Windows.
     gfx::NativeView page_view = page->GetNativeView();
     if (page_view->Contains(view) || view->Contains(page_view)) {
-      PageFocused(page);
+      PageFocused(page, turn);
     }
   }
 #endif
@@ -226,6 +246,54 @@ class DialogKeys : public ui::EventHandler, public views::WidgetObserver {
   }
 
  private:
+#if BUILDFLAG(IS_MAC)
+  // A key going down that views never heard, as AppKit's no-op for it on macOS 14 (#4469): asked
+  // about before the dialog and, as the dialog would have let it go, after it, as a key it heard.
+  void Unheard(const ui::KeyEvent& down) {
+    if (Driven()) {
+      fprintf(stderr, "browser: tab dialog's handler never heard %s going down\n",
+              Chord(down.IsControlDown(), down.IsAltDown(), down.IsShiftDown(),
+                    down.IsCommandDown(), down.key_code())
+                  .c_str());
+    }
+    if (DialogKeeps(down)) {
+      LetGo(true, down, "the dialog keeps it");
+      return;
+    }
+    content::WebContents* page = ShownPage(window_);
+    if (!page || !page->GetDelegate()) {
+      LetGo(true, down, "no shown page");
+      return;
+    }
+    const input::NativeWebKeyboardEvent key(down);
+    g_asking = &key;
+    const content::KeyboardEventProcessingResult result =
+        page->GetDelegate()->PreHandleKeyboardEvent(page, key);
+    KeyGate(key, Answer(result));
+    g_asking = nullptr;
+    if (!LeftToDialog(result)) {
+      return;
+    }
+    // The tab, the window and the dialog can go in it: nothing here is touched after.
+    page->GetDelegate()->HandleKeyboardEvent(page, key);
+  }
+#endif
+
+  static const char* Answer(content::KeyboardEventProcessingResult result) {
+    return result == content::KeyboardEventProcessingResult::HANDLED ? "asked: handled"
+           : result == content::KeyboardEventProcessingResult::NOT_HANDLED
+               ? "asked: not handled"
+           : result == content::KeyboardEventProcessingResult::NOT_HANDLED_IS_SHORTCUT
+               ? "asked: not handled, a shortcut"
+               : "asked: another answer";
+  }
+
+  // Whether the app left the key it was asked about before the dialog to the dialog.
+  static bool LeftToDialog(content::KeyboardEventProcessingResult result) {
+    return result == content::KeyboardEventProcessingResult::NOT_HANDLED ||
+           result == content::KeyboardEventProcessingResult::NOT_HANDLED_IS_SHORTCUT;
+  }
+
   // Says why a shortcut's key wasn't asked about, once a key as it goes into the dialog, so a
   // shortcut that doesn't reach the app from a dialog names its gate (#3230). Only a key held
   // with ⌃ or ⌘: one typed as text in the dialog's field may be a password's.
@@ -256,6 +324,9 @@ class DialogKeys : public ui::EventHandler, public views::WidgetObserver {
 
   const raw_ptr<views::Widget> dialog_;
   const raw_ptr<views::Widget> window_;
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<platform::UnheardKeys> unheard_;
+#endif
   base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{this};
 };
 
@@ -276,15 +347,17 @@ void KeyGate(const input::NativeWebKeyboardEvent& key, const char* why) {
 }
 
 void PageFocused(content::WebContents* page) {
+  const uint64_t turn = g_turns.Took();
   for (auto& watched : Watched()) {
-    watched.second->PageFocused(page);
+    watched.second->PageFocused(page, turn);
   }
 }
 
 #if !BUILDFLAG(IS_MAC)
 void PageViewFocused(gfx::NativeView view) {
+  const uint64_t turn = g_turns.Took();
   for (auto& watched : Watched()) {
-    watched.second->PageViewFocused(view);
+    watched.second->PageViewFocused(view, turn);
   }
 }
 #endif

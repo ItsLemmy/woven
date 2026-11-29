@@ -75,8 +75,8 @@ std::string DocumentFrame(const std::vector<DocumentChild>& children) {
 std::optional<std::string> FileFieldPlaceRefusal(const FileFieldPlace& place) {
   // An opaque origin serializes as "null", which would equal another opaque one's.
   if (place.frame.empty() || place.origin.empty() || place.origin == "null") {
-    return "That field is in a frame with no site of its own, so ilo can't say which site is "
-           "asking. Hand the tab to the user with hand_off.";
+    return "That field is in a frame with no site of its own, so the browser can't say which "
+           "site is asking. Hand the tab to the user with hand_off.";
   }
   return std::nullopt;
 }
@@ -108,6 +108,12 @@ bool FilesLand(const FileFieldPlace& shown, const FileFieldNow& now, size_t coun
          now.place.frame == shown.frame && now.place.origin == shown.origin &&
          !FileFieldPlaceRefusal(now.place) && !FileFieldRefusal(now.facts) &&
          (count == 1 || FileFieldTakesMany(now.facts));
+}
+
+bool MayPutFiles(const FileFieldPlace& shown, const FileFieldPutNow& now, size_t count) {
+  return count > 0 && (count == 1 || now.many) && now.same_document &&
+         now.origin == shown.origin && !FileFieldPlaceRefusal({shown.frame, now.origin}) &&
+         now.agents && !now.held;
 }
 
 }  // namespace browser_core

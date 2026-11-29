@@ -10,12 +10,16 @@
 
 #include "base/apple/foundation_util.h"
 #include "base/functional/callback.h"
+#include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "browser_core/page_edge_strips.h"
 #import "components/remote_cocoa/app_shim/bridged_content_view.h"
 #include "content/public/browser/frame_shown.h"
+#include "content/public/browser/page_tile_mac.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/stretch_content_on_resize_mac.h"
+#include "content/public/browser/web_contents.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/widget/widget.h"
@@ -75,11 +79,19 @@
 @property(strong, nonatomic) NSHashTable<NSView*>* awaited;
 // How many switches have kept pages, so the limit on keeping them ends only the last one's.
 @property(nonatomic) NSUInteger holds;
+// Lets the leaving pages go at the window's next frame once the pages shown have drawn, and what
+// runs then (letLeavingGoAtNextFrame:).
+@property(strong, nonatomic) CADisplayLink* leavingGoes API_AVAILABLE(macos(14.0));
+@property(copy, nonatomic) void (^leavingGone)(void);
 // What the panes are drawn at, about the centre of their frames (ScalePages); 0 is 1.
 @property(nonatomic) double pageScale;
+// Whether the window is a Little ilo one, which has no edge strips (SetLittle).
+@property(nonatomic) BOOL little;
 - (void)layOutPage;
 - (void)scalePages;
 - (void)letLeavingGo;
+- (void)letLeavingGoAtNextFrame:(void (^)(void))gone;
+- (void)keepLeaving;
 @end
 
 @implementation BrowserCoreWindowView
@@ -91,15 +103,32 @@
 @synthesize leaving = _leaving;
 @synthesize awaited = _awaited;
 @synthesize holds = _holds;
+@synthesize leavingGoes = _leavingGoes;
+@synthesize leavingGone = _leavingGone;
 @synthesize pageScale = _pageScale;
+@synthesize little = _little;
 
 - (BOOL)isFlipped {
   return YES;
 }
 
 // Through the pages a switch is leaving, as if they had gone: they only stand in for the pages it
-// shows until those draw.
+// shows until those draw. The strip along the sidebar's side is the UI's, over a page that reaches
+// it too, in full screen as well (page_edge_strips.h). The app lays each browser window's title bar
+// out on its sidebar's side, right to left for one on the right and left to right otherwise, under
+// an Arabic or Hebrew system too (host.mm's PlaceTitlebarSide), which the core reads as the
+// sidebar's side; a Little ilo window has no strip, as macOS resizes the window itself.
 - (NSView*)hitTest:(NSPoint)point {
+  NSPoint local = [self convertPoint:point fromView:self.superview];
+  const browser_core::EdgeSides sides = browser_core::SidebarEdge(
+      self.little,
+      self.window.windowTitlebarLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft);
+  if (self.uiView && [self mouse:local inRect:self.bounds] &&
+      browser_core::InPageEdgeStrip(local.x, NSWidth(self.bounds), browser_core::kPageEdgeStrip,
+                                    sides)) {
+    NSView* ui = [self.uiView hitTest:local];
+    return ui ? ui : self.uiView;
+  }
   NSView* hit = [super hitTest:point];
   if (!hit || self.leaving.count == 0) {
     return hit;
@@ -111,7 +140,6 @@
   if (!leaving) {
     return hit;
   }
-  NSPoint local = [self convertPoint:point fromView:self.superview];
   for (NSView* subview in [self.subviews reverseObjectEnumerator]) {
     if (![self.leaving containsObject:subview]) {
       if (NSView* under = [subview hitTest:local]) {
@@ -123,12 +151,49 @@
 }
 
 - (void)letLeavingGo {
+  [self keepLeaving];
   for (NSView* page in self.leaving.allObjects) {
     if (page.superview == self) {
       [page removeFromSuperview];
     }
   }
   [self.leaving removeAllObjects];
+}
+
+// Lets the leaving pages go at the window's next frame, then runs |gone|. On the Mac a page's frame
+// counts as presented once the GPU process has committed it, before the window server shows it, so
+// letting go then showed the page under them with only its background for a frame (#4353). Every
+// presentation answer the core can ask for, Chrome's tab-switch timing's included, comes at that
+// commit, so the next frame is the first at which the page is known to be on screen.
+- (void)letLeavingGoAtNextFrame:(void (^)(void))gone {
+  [self keepLeaving];
+  if (@available(macOS 14, *)) {
+    self.leavingGone = gone;
+    self.leavingGoes = [self displayLinkWithTarget:self selector:@selector(nextFrame:)];
+    [self.leavingGoes addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    return;
+  }
+  [self letLeavingGo];
+  gone();
+}
+
+- (void)nextFrame:(CADisplayLink*)link API_AVAILABLE(macos(14.0)) {
+  void (^gone)(void) = self.leavingGone;
+  const bool any = self.leaving.count > 0;
+  [self letLeavingGo];
+  if (gone && any) {
+    gone();
+  }
+}
+
+// Stops a release letLeavingGoAtNextFrame: asked for. The display link holds this view until then;
+// a window closed meanwhile stops it, and the limit on keeping pages lets them go.
+- (void)keepLeaving {
+  if (@available(macOS 14, *)) {
+    [self.leavingGoes invalidate];
+    self.leavingGoes = nil;
+  }
+  self.leavingGone = nil;
 }
 
 // After AppKit's pass rather than by autoresizing, which would resize the page twice: resizing the
@@ -218,6 +283,44 @@
 }
 @end
 
+// A tile's holder (#4115): clips the page to the tile's rounded frame, and takes no pointer, so a
+// click on the tile is the app's view's under it. The wheel too, unless it takes the wheel.
+@interface BrowserCoreTileView : NSView
+// Whether the wheel over the tile scrolls its page (#4441), as over the tile a thread's page is
+// watched in, rather than a rail of pictures that scrolls.
+@property(nonatomic) BOOL takesWheel;
+@end
+
+@implementation BrowserCoreTileView
+@synthesize takesWheel = _takesWheel;
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  // The window asks this of each event it hands to the view under the pointer. A tile's page
+  // takes only the scroll from the wheel (the engine's patch).
+  if (self.takesWheel && NSApp.currentEvent.type == NSEventTypeScrollWheel) {
+    return [super hitTest:point];
+  }
+  return nil;
+}
+@end
+
+// Between a tile and its page: shows the page at its own size, scaled to the tile's width by this
+// view's bounds, as NSScrollView's magnification scales its document. AppKit keeps a view's bounds
+// through its own layout; a transform set on the page's layer, which AppKit owns, showed the page
+// unscaled (#4115).
+@interface BrowserCoreTileScale : NSView
+@end
+
+@implementation BrowserCoreTileScale
+- (BOOL)isFlipped {
+  return YES;
+}
+@end
+
 namespace browser_core::platform {
 
 namespace {
@@ -229,6 +332,11 @@ BridgedContentView* ContentView(views::Widget* widget) {
 
 BrowserCoreWindowView* WindowView(views::Widget* widget) {
   return base::apple::ObjCCastStrict<BrowserCoreWindowView>(ContentView(widget).embeddedView);
+}
+
+// The tile holding |page|, which is in the tile's scale view, if it's in one.
+BrowserCoreTileView* TileOf(NSView* page) {
+  return base::apple::ObjCCast<BrowserCoreTileView>(page.superview.superview);
 }
 
 // Shows a page's view, or its DevTools', which Chrome's views host leaves hidden while their tab is
@@ -296,6 +404,9 @@ void HoldLeaving(BrowserCoreWindowView* view,
   const base::TimeTicks since = base::TimeTicks::Now();
   // check.sh's switch-frames run reads these lines.
   fprintf(stderr, "browser: switch keeps the page it left\n");
+  // An earlier switch's pages, drawn and waiting for the next frame, stay over these until they
+  // draw too.
+  [view keepLeaving];
   __weak BrowserCoreWindowView* weak_view = view;
   for (const Pane& pane : panes) {
     NSView* page_view = pane.page.GetNativeNSView();
@@ -310,9 +421,10 @@ void HoldLeaving(BrowserCoreWindowView* view,
         [shown_in.awaited removeObject:drawn];
       }
       if (shown_in.awaited.count == 0 && shown_in.leaving.count > 0) {
-        fprintf(stderr, "browser: switch let the page it left go after %.1f ms\n",
-                (base::TimeTicks::Now() - since).InMillisecondsF());
-        [shown_in letLeavingGo];
+        [shown_in letLeavingGoAtNextFrame:^{
+          fprintf(stderr, "browser: switch let the page it left go after %.1f ms\n",
+                  (base::TimeTicks::Now() - since).InMillisecondsF());
+        }];
       }
     }));
   }
@@ -347,6 +459,10 @@ void AddWindowViews(views::Widget* widget, void* ui_view) {
   // Without this, the content view's hit test and accessibility would skip the page and the UI
   // (engine/patches/ours/chromium-core-embedded-view.patch).
   content.embeddedView = view;
+}
+
+void SetLittle(views::Widget* widget, bool little) {
+  WindowView(widget).little = little;
 }
 
 void ShowPages(views::Widget* widget,
@@ -453,11 +569,15 @@ void ShowPages(views::Widget* widget,
       RoundCorners(page_view, corner_radius, kAllCorners);
     }
     if (page_view.superview != view) {
+      // A tile's or a parked page goes from its tile to the window's pages within the window, so
+      // Chromium needn't hear it leave the window (#3788), and the tile it leaves goes.
+      BrowserCoreTileView* tile = TileOf(page_view);
       if (lowest_leaving) {
         [view addSubview:page_view positioned:NSWindowBelow relativeTo:lowest_leaving];
       } else {
         [view addSubview:page_view];
       }
+      [tile removeFromSuperview];
     }
     if (devtools_view) {
       // Only when it's out of order: a view moved loses the keyboard.
@@ -578,6 +698,171 @@ void ShowPageIn(views::Widget*,
 
 // The page is in the app's view, which scales and fades it with the card.
 void DrawPageIn(views::Widget*, gfx::NativeView, float, const gfx::PointF&, float) {}
+
+namespace {
+
+// Fits |page|'s own width to |tile|'s, from the tile's top-left, and the tile cuts it at its foot:
+// tile width over page width, the page never laid out again for it.
+void FitTile(NSView* tile, NSView* page) {
+  NSView* scale = page.superview;
+  const NSSize own = page.frame.size;
+  const NSSize shown = tile.bounds.size;
+  if (own.width <= 0 || shown.width <= 0) {
+    return;
+  }
+  const NSRect frame = NSMakeRect(0, 0, shown.width, shown.height);
+  if (!NSEqualRects(scale.frame, frame)) {
+    scale.frame = frame;
+  }
+  const NSSize bounds = NSMakeSize(own.width, shown.height * own.width / shown.width);
+  if (!NSEqualSizes(scale.bounds.size, bounds)) {
+    [scale setBoundsSize:bounds];
+  }
+}
+
+}  // namespace
+
+bool CanTile() {
+  return true;
+}
+
+void ShowTile(content::WebContents* contents,
+              void* view,
+              const gfx::Rect& frame,
+              double corner_radius,
+              bool takes_wheel) {
+  NSView* holder = (__bridge NSView*)view;
+  NSView* page_view = contents->GetNativeView().GetNativeNSView();
+  if (!holder || !page_view) {
+    return;
+  }
+  // Before the page is in the tile's window, which tells it only that window's screen.
+  content::SetPageTile(contents, true);
+  BrowserCoreTileView* tile = TileOf(page_view);
+  const bool placed = !tile || tile.superview != holder;
+  if (!tile) {
+    tile = [[BrowserCoreTileView alloc] initWithFrame:NSZeroRect];
+    tile.wantsLayer = YES;
+    NSView* scale = [[BrowserCoreTileScale alloc] initWithFrame:NSZeroRect];
+    scale.autoresizingMask = NSViewNotSizable;
+    [tile addSubview:scale];
+    Unhide(page_view, /*hidden=*/false);
+    [page_view setFrameOrigin:NSZeroPoint];
+    [scale addSubview:page_view];
+  }
+  if (tile.superview != holder) {
+    [holder addSubview:tile];
+    // The app places a tile from the view's top and asks again only when that place changes,
+    // which a change of the window's height alone doesn't do, so the tile keeps its distance from
+    // the top: in an unflipped view, by a flexible bottom margin.
+    tile.autoresizingMask = holder.isFlipped ? NSViewNotSizable : NSViewMinYMargin;
+  }
+  tile.takesWheel = takes_wheel;
+  RoundCorners(tile, corner_radius, kAllCorners);
+  // A page taller than the tile at its width is cut at the tile's foot, whatever its corners.
+  tile.layer.masksToBounds = YES;
+  NSRect rect = frame.ToCGRect();
+  if (!holder.isFlipped) {
+    rect.origin.y = NSHeight(holder.bounds) - NSMaxY(rect);
+  }
+  tile.frame = rect;
+  FitTile(tile, page_view);
+  // Not for each frame of a tile's motion, which the app calls again for, since asking the window
+  // server about every window takes milliseconds.
+  if (placed) {
+    UpdateOcclusion(holder.window);
+  }
+}
+
+void ResizeTilePage(content::WebContents* contents, const gfx::Size& size) {
+  NSView* page_view = contents->GetNativeView().GetNativeNSView();
+  BrowserCoreTileView* tile = page_view ? TileOf(page_view) : nil;
+  content::RenderWidgetHostView* widget = contents->GetRenderWidgetHostView();
+  if (!tile || !widget) {
+    contents->Resize(gfx::Rect(size));
+    return;
+  }
+  const NSSize own = NSMakeSize(size.width(), size.height());
+  if (NSEqualSizes(page_view.frame.size, own)) {
+    return;
+  }
+  // The page hears its views' size only while they're no tile's, and as the window measures them,
+  // so for this one change the tile shows them unscaled and lets them tell it. Nothing comes
+  // between, so no input reaches the page meanwhile.
+  NSView* scale = page_view.superview;
+  [scale setBoundsSize:scale.frame.size];
+  content::SetPageTile(contents, false);
+  [page_view setFrameSize:own];
+  NSView* view = widget->GetNativeView().GetNativeNSView();
+  if (view.superview == page_view && !NSEqualRects(view.frame, page_view.bounds)) {
+    view.frame = page_view.bounds;
+  }
+  content::SetPageTile(contents, true);
+  FitTile(tile, page_view);
+}
+
+std::string DescribeTile(content::WebContents* contents) {
+  NSView* page_view = contents->GetNativeView().GetNativeNSView();
+  BrowserCoreTileView* tile = page_view ? TileOf(page_view) : nil;
+  content::RenderWidgetHostView* widget = contents->GetRenderWidgetHostView();
+  if (!tile || !widget || !tile.superview) {
+    return {};
+  }
+  NSRect at = tile.frame;
+  if (!tile.superview.isFlipped) {
+    at.origin.y = NSHeight(tile.superview.bounds) - NSMaxY(at);
+  }
+  const NSSize page = page_view.frame.size;
+  return base::StringPrintf("page %gx%g dsf %g in tile %gx%g at (%g,%g) window scale %g",
+                            page.width, page.height, widget->GetDeviceScaleFactor(),
+                            NSWidth(at), NSHeight(at), NSMinX(at), NSMinY(at),
+                            tile.window ? tile.window.backingScaleFactor : 0.0);
+}
+
+void EndTile(content::WebContents* contents, bool leaves_window) {
+  NSView* page_view = contents->GetNativeView().GetNativeNSView();
+  BrowserCoreTileView* tile = TileOf(page_view);
+  if (tile && leaves_window) {
+    [page_view removeFromSuperview];
+    [tile removeFromSuperview];
+  }
+  // Once it's out of the tile's window, so the page hears of the one it goes to next; or, staying
+  // in it, before the window's pages take it, so it hears the frame they give it.
+  content::SetPageTile(contents, false);
+}
+
+void ParkTile(content::WebContents* contents) {
+  BrowserCoreTileView* tile = TileOf(contents->GetNativeView().GetNativeNSView());
+  if (!tile) {
+    return;
+  }
+  // Shown at no size, where it was: in its window and not hidden, which is all Chromium asks of a
+  // visible page; the page keeps its own size, which a tile's views never tell it.
+  NSRect frame = tile.frame;
+  frame.size = NSZeroSize;
+  tile.frame = frame;
+  tile.takesWheel = NO;
+}
+
+void HideTile(content::WebContents* contents, bool hidden) {
+  // Not -hidden, which Chromium takes for its page hidden: a tile's page is visible while it's one.
+  TileOf(contents->GetNativeView().GetNativeNSView()).alphaValue = hidden ? 0 : 1;
+}
+
+void TilePageChanged(content::WebContents* contents) {
+  NSView* page_view = contents->GetNativeView().GetNativeNSView();
+  content::RenderWidgetHostView* widget = contents->GetRenderWidgetHostView();
+  if (!TileOf(page_view) || !widget) {
+    return;
+  }
+  // Chromium sizes a committing page's view to its container as the window measures it, which is
+  // the tile's scaled size, so the page drew in a patch at its corner. The page keeps its own size,
+  // since a tile's views never tell it theirs, and its view takes that size back.
+  NSView* view = widget->GetNativeView().GetNativeNSView();
+  if (view.superview == page_view && !NSEqualRects(view.frame, page_view.bounds)) {
+    view.frame = page_view.bounds;
+  }
+}
 
 bool FocusSettledOnActivation() {
   // AppKit can be part way through moving the keyboard, as when a committing page hides the view

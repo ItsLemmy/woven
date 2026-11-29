@@ -114,10 +114,10 @@ impl Typing {
 
     fn new_document(&self, url: &str, cx: &mut TestAppContext) {
         let tab = self.tab;
-        (self.run.agents).update(cx, |agents, _| {
-            agents.tab_state(tab, url, true);
+        (self.run.agents).update(cx, |agents, cx| {
+            agents.tab_state(tab, url, true, true, cx);
             agents.tab_loaded(tab);
-            agents.tab_state(tab, url, false);
+            agents.tab_state(tab, url, false, true, cx);
         });
     }
 

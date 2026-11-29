@@ -82,6 +82,11 @@ pub(crate) struct Recorder {
     pub(super) moves: Cell<usize>,
     /// Whether a tab's row dragged out of the window starts the system's drag, as the Mac's does.
     pub(super) drags_tabs: Cell<bool>,
+    /// What the core answers a tile with, true as the Mac's does for an agent's page (#4115),
+    /// and recording what the shell asks of tiles; nothing recorded unless a test says.
+    pub(super) shows_tiles: Cell<Option<bool>>,
+    /// The tabs whose tile was last shown taking the wheel (#4441), and still shown.
+    pub(super) tiles_taking_wheel: RefCell<HashSet<u64>>,
     /// The window that shows each tab's page, as `tab_window` answers.
     pub(super) tab_windows: RefCell<HashMap<u64, u64>>,
     /// Whether the system opens links with it, as `is_default_browser` answers.
@@ -208,6 +213,11 @@ pub(crate) struct Recorder {
     pub(super) dialog_busy: Cell<bool>,
     /// It warns before a move to another profile's Space, as `warn_moving_profiles` answers.
     pub(super) warn_profiles: Cell<bool>,
+    /// The core's secure connections, for every profile, as `secure_connections` answers; None
+    /// as for a profile it hasn't loaded.
+    pub(super) secure_connections: Cell<Option<bool>>,
+    /// The core refuses `set_secure_connections`, as for a policy.
+    pub(super) refuses_secure_connections: Cell<bool>,
     /// Who shares the favorites, as `favorites_scope` answers.
     pub(super) favorites_scope: Cell<super::FavoritesScope>,
     /// A profile keeps passkeys on this computer, as `keeps_passkeys` answers.
@@ -263,6 +273,10 @@ pub(crate) struct Recorder {
     pub(super) agent_history: RefCell<HashMap<u64, String>>,
     /// The answers for good, by the key they're kept under, each its site and whether it may.
     pub(super) agent_answers: RefCell<HashMap<String, Vec<(String, bool)>>>,
+    /// Each time the composer asked which tabs it may offer to hand: for which thread, from which
+    /// Space, and how many tabs it asked of. And the tabs a test says can't be handed.
+    pub(super) hand_asks: RefCell<Vec<(Option<String>, u64, usize)>>,
+    pub(super) not_to_hand: RefCell<Vec<u64>>,
     /// The pages `open_page` opened, in order.
     pub(super) opened_pages: RefCell<Vec<String>>,
     /// The text `copy` put on the clipboard, in order.
@@ -466,7 +480,7 @@ impl Browser for Recorder {
         self.record(format!("select {tab}"))
     }
 
-    fn close(&self, tab: u64, split: bool, _: &mut App) {
+    fn close(&self, tab: u64, split: bool, _: &dyn Fn(u64) -> SharedString, _: &mut App) {
         if split {
             self.split_closes.borrow_mut().push(tab);
         }
@@ -483,7 +497,7 @@ impl Browser for Recorder {
         self.make()
     }
 
-    fn move_to_space(&self, tab: u64, space: u64, _: &mut App) {
+    fn move_to_space(&self, tab: u64, space: u64, _: &dyn Fn(u64) -> SharedString, _: &mut App) {
         self.edit(format!("space {tab} {space}"));
     }
 
@@ -541,6 +555,12 @@ impl Browser for Recorder {
         made
     }
 
+    fn create_today_folder(&self, space: u64, name: &str, tabs: &[u64], _: &mut App) -> u64 {
+        let made = self.make();
+        self.edit(format!("today folder {made} {space} {name} {tabs:?}"));
+        made
+    }
+
     fn rename_folder(&self, folder: u64, name: &str, _: &mut App) {
         self.edit(format!("rename folder {folder} {name}"));
     }
@@ -573,6 +593,11 @@ impl Browser for Recorder {
 
     fn move_folder(&self, folder: u64, to: u64, index: usize, _: &mut App) {
         self.edit(format!("move folder {folder} {to} {index}"));
+        self.moves.set(self.moves.get() + 1);
+    }
+
+    fn move_folder_to_today(&self, folder: u64, index: usize, _: &mut App) {
+        self.edit(format!("today folder {folder} {index}"));
         self.moves.set(self.moves.get() + 1);
     }
 
@@ -1411,6 +1436,15 @@ impl Browser for Recorder {
             .unwrap_or_default()
     }
 
+    fn tabs_to_hand(&self, agent: Option<&str>, space: u64, tabs: &[u64], _: &App) -> Vec<u64> {
+        let asked = (agent.map(str::to_string), space, tabs.len());
+        self.hand_asks.borrow_mut().push(asked);
+        let refused = self.not_to_hand.borrow();
+        (tabs.iter().copied())
+            .filter(|tab| !refused.contains(tab))
+            .collect()
+    }
+
     fn revoke_agent_answer(&self, key: &str, site: &str, _: &mut App) {
         if let Some(answers) = self.agent_answers.borrow_mut().get_mut(key) {
             answers.retain(|(each, _)| each != site);
@@ -1528,6 +1562,20 @@ impl Browser for Recorder {
 
     fn delete_profile(&self, _: u64, _: &mut App) {}
 
+    fn secure_connections(&self, _: u64) -> Option<bool> {
+        self.secure_connections.get()
+    }
+
+    fn set_secure_connections(&self, _: u64, on: bool, _: &mut App) -> bool {
+        self.record(format!("secure connections {on}"));
+        let refused =
+            self.refuses_secure_connections.get() || self.secure_connections.get().is_none();
+        if !refused {
+            self.secure_connections.set(Some(on));
+        }
+        !refused
+    }
+
     fn favorites_scope(&self, _: &mut App) -> super::FavoritesScope {
         self.favorites_scope.get()
     }
@@ -1610,6 +1658,14 @@ impl Browser for Recorder {
 
     fn lay_out_page(&self, _: Bounds<Pixels>, _: f32, _: &mut App) {
         self.page_events.borrow_mut().push("layout");
+    }
+
+    fn set_agent_page_size(&self, size: Size<Pixels>, _: &mut App) {
+        self.record(format!(
+            "agent page size {}x{}",
+            f32::from(size.width),
+            f32::from(size.height)
+        ))
     }
 
     fn set_focus_color(&self, _: u32, _: &mut App) {}
@@ -2308,6 +2364,34 @@ impl Browser for Recorder {
         self.record(format!("show {tab} in window {window}"))
     }
 
+    fn show_tile(&self, tab: u64, at: Bounds<Pixels>, radius: f32, takes_wheel: bool) -> bool {
+        let Some(shows) = self.shows_tiles.get() else {
+            return false;
+        };
+        let mut wheels = self.tiles_taking_wheel.borrow_mut();
+        if shows && takes_wheel {
+            wheels.insert(tab);
+        } else {
+            wheels.remove(&tab);
+        }
+        drop(wheels);
+        self.record(format!(
+            "tile {tab} at {} {} {} {} radius {radius}",
+            f32::from(at.origin.x),
+            f32::from(at.origin.y),
+            f32::from(at.size.width),
+            f32::from(at.size.height)
+        ));
+        shows
+    }
+
+    fn end_tile(&self, tab: u64) {
+        if self.shows_tiles.get().is_some() {
+            self.tiles_taking_wheel.borrow_mut().remove(&tab);
+            self.record(format!("end tile {tab}"));
+        }
+    }
+
     fn tab_to_new_window(&self, tab: u64, at: Option<Point<f32>>, grab: Point<f32>, _: &mut App) {
         let at = at.map_or("where the system puts it".into(), |at| {
             format!("at {} {}", at.x, at.y)
@@ -2368,6 +2452,18 @@ impl crate::account::Host for Account {
 
     fn sign_in(&self) {
         self.calls.borrow_mut().push("sign in".into());
+    }
+
+    fn sign_in_google(&self) {
+        self.calls.borrow_mut().push("sign in google".into());
+    }
+
+    fn read_google(&self) {
+        self.calls.borrow_mut().push("read google".into());
+    }
+
+    fn remove_google(&self) {
+        self.calls.borrow_mut().push("remove google".into());
     }
 
     fn cancel(&self) {

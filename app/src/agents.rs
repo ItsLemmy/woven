@@ -20,6 +20,7 @@ pub mod clients;
 mod codex;
 pub mod command;
 pub mod fence;
+mod file_calls;
 pub mod files;
 pub mod folders;
 mod held;
@@ -32,6 +33,7 @@ pub mod notes;
 pub mod page;
 #[cfg(windows)]
 mod pipe;
+pub mod profiles;
 pub mod provider;
 pub mod ready;
 pub mod request;
@@ -158,6 +160,9 @@ pub enum Closed {
     /// It stays for another reason: it went to another page, or its page was unloaded, before its
     /// page answered.
     Stays,
+    /// bc_agent_archive_tab's alone: it went back to the place the user handed it from, but stays
+    /// open there, theirs again, and nothing is archived (#4278).
+    Returned,
 }
 
 /// An agent's close_tab waiting on its page's answer.
@@ -219,18 +224,40 @@ pub struct Status {
     /// The tabs the user holds from it, each with what it asked of the user, or empty if the user
     /// took it over.
     pub held: Vec<(u64, SharedString)>,
+    /// Those of `held` the user took over themselves, by Take Over or a press in the page, as the
+    /// hold's kind says, never its words: a hand-off or an ask is the agent's, whatever its reason.
+    pub taken: Vec<u64>,
 }
 
 /// What the agents ask of the browser: the core, in main.rs, or what a test makes up. Calls into
 /// the core take the app, as one may tell the windows something before it returns.
 pub trait Browser {
+    /// The Spaces of the agent with the id `agent`, one a profile it works in (#4376).
+    fn agent_spaces(&self, agent: &str) -> Vec<u64>;
+    /// The first of the agent's Spaces, or 0 if it has none.
+    fn agent_space(&self, agent: &str) -> u64 {
+        self.agent_spaces(agent).first().copied().unwrap_or(0)
+    }
+    /// The agent's Space in the profile whose folder is `profile`, or 0 if it has none there.
+    fn agent_space_in(&self, agent: &str, profile: &str) -> u64 {
+        (self.agent_spaces(agent).into_iter())
+            .find(|&space| self.space_profile(space) == profile)
+            .unwrap_or(0)
+    }
+    /// Makes the agent's Space named `name` in `profile`, or with 0 in the one the core started
+    /// with, and returns it, or the one it has there (bc_space_create_for_agent).
+    fn make_agent_space(&self, agent: &str, name: &str, profile: u64, cx: &mut App) -> u64;
+    /// The user's profiles, the one the core started with first: never a private window's, as
+    /// bc_profiles lists none.
+    fn profiles(&self) -> Vec<profiles::Profile>;
+    /// Asks the core which of `profiles` last visited `url`'s site (bc_profile_pick_for_site),
+    /// which comes to `Agents::profile_picked` with `request`.
+    fn pick_profile(&self, profiles: &[u64], url: &str, request: u64);
+    /// The Space the user's window in front shows, a private window's too.
+    fn front_space(&self) -> u64;
     /// Whether the computer opens links with the browser, where Claude Code's sign-in page opens
     /// as a tab (FR19).
     fn is_default_browser(&self) -> bool;
-    /// The Space of the agent with the id `agent`, or 0 if it has none.
-    fn agent_space(&self, agent: &str) -> u64;
-    /// Makes the agent's Space, named as the agent, and returns it.
-    fn make_agent_space(&self, agent: &str, name: &str, cx: &mut App) -> u64;
     /// The tabs of `space`, pinned first, then Today's.
     fn space_tabs(&self, space: u64, cx: &App) -> Vec<TabInfo>;
     /// The tabs of `space`, in `space_tabs`' order, without their titles: what a window's menu asks
@@ -264,11 +291,15 @@ pub trait Browser {
     /// Asks the core for the text of `tab`'s page (bc_tab_read_text), which comes to
     /// `Agents::text_read` with `request`.
     fn read_text(&self, tab: u64, request: u64);
+    /// What the page in the agent's `tab` reported (bc_agent_page_log): the core's log as JSON,
+    /// and whether the page is in Developer Mode. Empty for a tab the agent doesn't own.
+    fn page_log(&self, agent: &str, tab: u64) -> (String, bool);
     /// Tells the core the agent's client went (bc_agent_disconnected).
     fn disconnected(&self, agent: &str, cx: &mut App);
-    /// Opens `url`, http(s) only, in a new tab at the top of the agent's Space, not shown
-    /// (bc_agent_open_tab): the tab, or 0 if it couldn't.
-    fn open_tab(&self, agent: &str, url: &str, cx: &mut App) -> u64;
+    /// Opens `url`, http(s) only, in a new tab at the top of the agent's Space in `profile`, or
+    /// with 0 the Space it was given last, not shown (bc_agent_open_tab): the tab, or 0 if it
+    /// couldn't, as before the profile has loaded.
+    fn open_tab(&self, agent: &str, profile: u64, url: &str, cx: &mut App) -> u64;
     /// Loads `url`, http(s) only, in the agent's `tab` (bc_agent_navigate).
     fn navigate(&self, agent: &str, tab: u64, url: &str, cx: &mut App) -> bool;
     /// Asks the core to do `action` in the agent's `tab` (bc_agent_page), to the element whose
@@ -299,6 +330,10 @@ pub trait Browser {
     /// handler is asked, and Pending is answered later with close_answered. `discard` closes it at
     /// once and loses what it holds unsaved.
     fn close_tab(&self, agent: &str, tab: u64, discard: bool, cx: &mut App) -> Closed;
+    /// Archives `tab`, which the user handed `agent`'s thread, as their own close does, never with
+    /// its page's dialog: back to its place, then closed there into their Archive
+    /// (bc_agent_archive_tab). A page that may hold unsaved changes stays handed unless `discard`.
+    fn archive_handed(&self, agent: &str, tab: u64, discard: bool, cx: &mut App) -> Closed;
     /// Closes `tab` as the user would (bc_tab_close): a Today tab goes to the archive. For what the
     /// user does to an agent's tabs, as dropping a done session's.
     fn close_user_tab(&self, tab: u64, cx: &mut App);
@@ -307,6 +342,13 @@ pub trait Browser {
     fn answer_download(&self, download: u64, keep: bool);
     /// Forgets the page's file `field`, closing its dialog if it's up (bc_file_field_drop).
     fn file_field_drop(&self, field: u64);
+    /// Puts the app's copies at `paths` into the page's file `field`, with no dialog
+    /// (bc_file_field_put): whether it took them, whose answer comes to `Agents::file_field_done`.
+    fn file_field_put(&self, field: u64, paths: &[std::path::PathBuf]) -> bool;
+    /// Has the engine read a PDF's `bytes`, its pages `first` (from 0) on, `count` of them, in a
+    /// sandboxed process of its own (bc_pdf_read): the read's id, or 0 for one it refused. Its
+    /// answer comes to `Agents::pdf_read_done`.
+    fn pdf_read(&self, bytes: &[u8], first: usize, count: usize) -> u64;
     /// Pins `tab` in its Space at the page it's at, or unpins it to the top of its Today tabs, as
     /// the user does (bc_tab_set_pinned).
     fn set_pinned(&self, tab: u64, pinned: bool, cx: &mut App);
@@ -329,7 +371,7 @@ pub trait Browser {
     /// Mutes or unmutes `tab`'s sound (bc_tab_set_muted).
     fn set_muted(&self, tab: u64, muted: bool);
     /// Makes the hidden Space of the task agent `agent`, named `name`, in the profile of the
-    /// user's Space `like` (bc_space_create_for_agent, bc_space_set_profile).
+    /// user's Space `like` (bc_space_create_for_agent).
     fn make_task_space(&self, agent: &str, name: &str, like: u64, cx: &mut App) -> u64;
     /// Deletes a task's Space, with its tabs.
     fn delete_space(&self, space: u64, cx: &mut App);
@@ -337,6 +379,25 @@ pub trait Browser {
     fn task_spaces(&self) -> Vec<u64>;
     /// Moves `tab` out of a task's Space to the top of the user's Space `space`'s Today tabs.
     fn move_tab(&self, tab: u64, space: u64, cx: &mut App);
+    /// Whether `space` is a Space of the user's that shows `tab` as one of its own: a pinned or
+    /// Today tab of it, or a favorite it shows. No agent's Space shows a tab in this sense.
+    fn shows(&self, tab: u64, space: u64, cx: &App) -> bool;
+    /// Gives the user's `tab` to the agent whose Space is `space`, where it's one of that agent's
+    /// pages until it goes back (bc_tab_give_to_agent). Whether it moved: the core refuses the
+    /// tabs it never gives, whatever asks. The user's send alone calls it (task/handed.rs).
+    fn give_tab(&self, tab: u64, space: u64, cx: &mut App) -> bool;
+    /// Returns `tab`, which the user gave an agent and which is in its Space still, to the place
+    /// it left, on the page it's at now (bc_tab_return_from_agent). Whether it moved.
+    fn return_tab(&self, tab: u64, cx: &mut App) -> bool;
+    /// Puts `tab`, a Today tab of the user's in no folder, into the today's folder of its Space
+    /// named `name`, letter case aside, at its end; else makes a today's folder of that name of
+    /// those of `with` that are Today tabs of that Space in no folder, then `tab`
+    /// (bc_folder_create_today), which takes two. Whether it's in one now.
+    fn put_in_today_folder(&self, tab: u64, with: &[u64], name: &str, cx: &mut App) -> bool;
+    /// Whether `tab`'s page is using the camera or the microphone, as the core last said of it
+    /// (bc_tab_state). Asked of an agent's own page only, for what a task below Full access may
+    /// do there (access.rs): no tool's answer and no log line has it.
+    fn in_use(&self, tab: u64, cx: &App) -> bool;
     /// The user's Space a session's card shows in and its pages open into: the one the front
     /// window shows, if it's in the profile of `like`, an agent's Space, else the first of the
     /// user's in that profile; never a private window's.
@@ -430,12 +491,18 @@ pub struct ToolResult {
     pub error: bool,
     /// A picture, as a JPEG in base64.
     pub image: Option<String>,
+    /// Pictures for the model alone, as JPEGs in base64: a file's, which read_file looks at, never
+    /// its step's picture, as nothing of a file is kept.
+    pub pictures: Vec<String>,
     /// Of an error, the kind a task's card says it in, if any.
     pub kind: Option<tools::Kind>,
     /// The site's note the answer comes with (#4122). It's apart from `text`, which may hold a
     /// page's words, here and where it leaves for the agent, so only the app's own note is ever
     /// one: the user's line and the log go by it.
     pub notes: Option<&'static notes::Note>,
+    /// Its step went, and the core then closed its tab as the page went on to a site with no
+    /// secure connection: a run of steps ends at it, as the steps after it have no tab.
+    pub closed: bool,
 }
 
 impl ToolResult {
@@ -445,8 +512,10 @@ impl ToolResult {
             text: tools::capped(text.into()),
             error: false,
             image: None,
+            pictures: Vec::new(),
             kind: None,
             notes: None,
+            closed: false,
         }
     }
 
@@ -455,8 +524,10 @@ impl ToolResult {
             text: tools::capped(text.into()),
             error: true,
             image: None,
+            pictures: Vec::new(),
             kind: None,
             notes: None,
+            closed: false,
         }
     }
 
@@ -473,8 +544,10 @@ impl ToolResult {
             text: String::new(),
             error: false,
             image: Some(jpeg),
+            pictures: Vec::new(),
             kind: None,
             notes: None,
+            closed: false,
         }
     }
 
@@ -508,7 +581,7 @@ impl ToolResult {
         if !self.text.is_empty() || content.is_empty() && self.image.is_none() {
             content.push(part(self.text.clone()));
         }
-        if let Some(jpeg) = &self.image {
+        for jpeg in self.image.iter().chain(&self.pictures) {
             content.push(json!({ "type": "image", "data": jpeg, "mimeType": "image/jpeg" }));
         }
         json!({ "content": content, "isError": self.error })
@@ -555,6 +628,9 @@ struct Act {
     started_in: u64,
     /// The file field it asks the user to choose a file for, for "upload".
     file: Option<FileField>,
+    /// The files of the thread's it puts in that field instead, as the assistant named them, for
+    /// "upload" with files.
+    give: Vec<String>,
     /// The HTTP requests it sends (request).
     requests: Vec<request::Request>,
     /// The text open_tab or navigate waits for in the page once it settles.
@@ -738,6 +814,9 @@ struct Acting {
     wait: Option<WaitText>,
     /// Its call's entry in the log, which says so if its answer carries a site's notes, or 0.
     entry: u64,
+    /// Whether its step is a click, which the answer names if its tab closed as its page went on
+    /// to a site with no secure connection.
+    clicked: bool,
     /// Whether it's a search's, whose entries are the search's (Z46).
     searched: bool,
 }
@@ -808,6 +887,8 @@ pub struct Activity {
     /// The strand of its thread's that did it, task-N-K, or empty: `agent` is then its thread's,
     /// whose tabs and access a strand's calls are under.
     pub strand: SharedString,
+    /// Where an open's tab opened and why, while the user has several profiles (#4376).
+    pub opened_in: Option<profiles::OpenedIn>,
 }
 
 static NEXT_ENTRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -926,6 +1007,9 @@ pub struct Agents {
     opened: HashSet<u64>,
     /// The closes waiting on their page's answer, by tab: one answer for each tab.
     closing: HashMap<u64, Vec<Closing>>,
+    /// The call whose page was still loading in each tab as it stopped waiting, by its task: an
+    /// open's or a navigate's step says it opened if that load then ends well.
+    loading_late: HashMap<u64, (String, u64)>,
     /// Why each session's page that left its agent's Space went, and whose it was, for that
     /// agent's next call on it (#3660).
     gone: HashMap<u64, (String, Gone)>,
@@ -935,6 +1019,12 @@ pub struct Agents {
     sending: HashMap<u64, Sending>,
     /// What waits on each saved read under way, by read.
     saved_reading: HashMap<u64, ReadDone>,
+    /// What waits on each PDF read_file read under way, by the core's read.
+    pdf_reading: HashMap<u64, file_calls::PdfDone>,
+    /// The uploads whose files wait on the core to go in, by field.
+    putting: HashMap<u64, file_calls::Putting>,
+    /// The uploads with files so far, which number each its own folder of copies.
+    uploads: u64,
     /// Each tab's refs, from its outlines.
     refs: HashMap<u64, page::Refs>,
     /// Each tab's latest outline, and the last one an agent had, which its next answer gives the
@@ -995,6 +1085,8 @@ pub struct Agents {
     /// Whether scripts may control the browser (scripts.rs), and the Apple Event logged last.
     scripts: bool,
     script_event: u64,
+    /// The profiles each app and threads may use, and where each agent's tab opened (#4376).
+    profiles: profiles::Profiles,
 }
 
 /// A run of steps (run_steps): one at a time, each as its tool would run alone.
@@ -1108,6 +1200,9 @@ struct Held {
     call: u64,
     /// What the agent asked the user to do, or empty if they took it over.
     why: String,
+    /// Whether the user took it over themselves (`take_over`), rather than the agent or its page
+    /// handing it to them: only that hold gives the page the keyboard by itself.
+    taken: bool,
     /// The handoff's question, or the agent's asking for the tab back, for its card.
     question: u64,
     /// Why the agent asks for the tab back (ask_for_tab), while its call waits for the answer.
@@ -1121,9 +1216,6 @@ struct Held {
     /// sign-in, which the agent's call that met it waits on (`sign_in_hand_off`), so its answer
     /// says why. Never `Step::Back`, which `back` says.
     step: Step,
-    /// Whether the user took the tab over (`take_over`), never handed it by the agent or held for
-    /// a page's passkey.
-    taken: bool,
 }
 
 impl Held {
@@ -1187,11 +1279,15 @@ impl Agents {
             current: HashMap::new(),
             opened: HashSet::new(),
             closing: HashMap::new(),
+            loading_late: HashMap::new(),
             gone: HashMap::new(),
             acting: HashMap::new(),
             describing: HashMap::new(),
             sending: HashMap::new(),
             saved_reading: HashMap::new(),
+            pdf_reading: HashMap::new(),
+            putting: HashMap::new(),
+            uploads: 0,
             refs: HashMap::new(),
             outlines: HashMap::new(),
             had: HashMap::new(),
@@ -1224,11 +1320,20 @@ impl Agents {
             },
             scripts: false,
             script_event: 0,
+            profiles: Default::default(),
         }
     }
 
     /// Takes what `saved` says, from the settings file, and starts the server if it's on.
     pub fn load(&mut self, saved: &str, cx: &mut Context<Self>) {
+        // The copies a run before gave pages went with their pages, whatever ended it.
+        #[cfg(unix)]
+        if self.tasks.dir.is_some() {
+            let uploads = self.tasks_dir().join("Uploads");
+            (cx.background_executor())
+                .spawn(async move { files::give::forget(&uploads) })
+                .detach();
+        }
         let saved: Value = serde_json::from_str(saved).unwrap_or_default();
         let agents = saved
             .get("agents")
@@ -1325,6 +1430,7 @@ impl Agents {
         // that the assistants found are known, as each removes its own.
         self.take_old_kept(cx);
         self.notes_off = saved.get("notes").and_then(Value::as_bool) == Some(false);
+        self.profiles.load(saved.get("profiles_off"));
         let installed = (tasks.get("installed").and_then(Value::as_array))
             .into_iter()
             .flatten();
@@ -2052,16 +2158,22 @@ impl Agents {
 
     /// The core checked a call of an agent's on `tab` not made here, as the driver's: an entry
     /// for the log. The calls made here log their own, as the core's report comes while they
-    /// run.
+    /// run. The entry is about the site the core `named`, or with none about the tab's page.
     pub fn checked(
         &mut self,
         agent: &str,
         tab: u64,
         action: &str,
         refused: &str,
+        named: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let site = site(&self.browser.tab(tab, cx).url);
+        let named = named.map(named_site);
+        if tools::not_secure(action, refused) {
+            // Never by where the tab is, which is the page it's put back on.
+            return self.not_secure(agent, tab, &named.unwrap_or_default(), cx);
+        }
+        let site = named.unwrap_or_else(|| site(&self.browser.tab(tab, cx).url));
         self.note_page(
             agent,
             (self.holder(agent, tab), tab),
@@ -2069,6 +2181,17 @@ impl Agents {
             &site,
             refused,
         );
+        cx.notify();
+    }
+
+    /// The core stopped a page of `host` in the agent's `tab`, which answered only over http, and
+    /// puts the tab back: an entry for the log, by the host the core names, as the tab is leaving
+    /// that page, or by none. It ends no step. The open or the navigate that asked for the page
+    /// hears from the core itself (`Failure::NotSecure`), and any other step under way in the tab
+    /// still goes, so it's never told it didn't.
+    fn not_secure(&mut self, agent: &str, tab: u64, host: &str, cx: &mut Context<Self>) {
+        let by = (self.holder(agent, tab), tab);
+        self.note_page(agent, by, tools::NOT_SECURE_ACTION, host, "");
         cx.notify();
     }
 
@@ -2296,6 +2419,13 @@ impl Agents {
             _ = call.reply.send(stopped);
             return;
         }
+        // A tab of the user's they returned to their own tabs is theirs again, on whatever page
+        // it's at now: a call that names it hears so, whatever its tool, an ask for it back too,
+        // and nothing of the call is run, shown, logged or kept.
+        if self.names_returned(&call.agent, &call.arguments) {
+            _ = (call.reply).send(Refused::new(task::handed::RETURNED).into());
+            return;
+        }
         // A copy of the user's tab is open_tab's open of the page it's at, by open_tab's checks,
         // step and entry, in a tab of the thread's own (#4403). One it can't copy opens nothing.
         let copy = call.tool == tools::YOUR_TABS[1];
@@ -2363,10 +2493,9 @@ impl Agents {
         };
         // A tab the user holds, one agents may not use, or one not the agent's, is refused as it
         // is, saying nothing.
-        let space = self.browser.agent_space(&call.agent);
         if self.held.contains_key(&tab)
             || self.off_limits(&call.agent, tab, cx).is_some()
-            || !self.tabs_seen(space, cx).iter().any(|seen| seen.id == tab)
+            || !(self.agent_tabs_seen(&call.agent, cx).iter()).any(|seen| seen.id == tab)
         {
             return Some(call);
         }
@@ -2402,44 +2531,21 @@ impl Agents {
             at,
             ..
         } = call;
+        // One that waited at the fence while the user returned the tab it names hears so too.
+        if self.names_returned(&agent, &arguments) {
+            _ = reply.send(Refused::new(task::handed::RETURNED).into());
+            return;
+        }
+        // A page that is using the camera or the microphone answers only what reads it, below
+        // Full access.
+        if self.in_use_call((&agent, connection, id), &tool, &arguments, &reply, cx) {
+            return;
+        }
         match tool.as_str() {
             "list_tabs" => {
                 // Its first call makes its Space, which the core then lists.
                 self.space(&agent, cx);
-                // A tab of its own off the web is listed by its number alone, so it can close it,
-                // and one the user holds by its number and theirs, so where they go stays theirs.
-                let mut tabs = self.browser.agent_tabs(&agent, cx);
-                // A page of a task the user stopped isn't listed to its client, by number or
-                // otherwise, until they hand it back.
-                tabs.retain(|tab| !self.withheld(&agent, tab.id));
-                // A tab that came to a fenced site is listed without its page's title or address.
-                let came: HashSet<u64> = (tabs.iter())
-                    .filter(|tab| self.came_to(tab.id, cx).is_some())
-                    .map(|tab| tab.id)
-                    .collect();
-                let tabs: Vec<TabInfo> = (tabs.into_iter())
-                    .filter_map(|tab| match self.browser.off_limits(tab.id, cx) {
-                        None | Some(NOT_WEB_PAGE) if self.held.contains_key(&tab.id) => {
-                            Some(TabInfo {
-                                title: WITH_THE_USER.into(),
-                                url: "".into(),
-                                ..tab
-                            })
-                        }
-                        None if came.contains(&tab.id) => Some(TabInfo {
-                            title: fence::LISTED.into(),
-                            url: "".into(),
-                            ..tab
-                        }),
-                        None => Some(tab),
-                        Some(NOT_WEB_PAGE) => Some(TabInfo {
-                            title: OFF_THE_WEB.into(),
-                            url: "".into(),
-                            ..tab
-                        }),
-                        Some(_) => None,
-                    })
-                    .collect();
+                let tabs = self.tabs_listed(&agent, cx);
                 self.note(&agent, connection, "list_tabs", "", "");
                 cx.notify();
                 let mine: Vec<u64> = (self.pins.iter())
@@ -2448,7 +2554,10 @@ impl Agents {
                     .collect();
                 let current = (self.current.get(&(agent.clone(), connection)).copied())
                     .filter(|tab| !self.withheld(&agent, *tab));
-                _ = reply.send(ToolResult::text(tools::tab_list(&tabs, current, &mine)));
+                let profiles = self.browser.profiles();
+                let profile = |tab: u64| self.tab_profile(tab, &profiles, cx);
+                let list = tools::tab_list_in(&tabs, current, &mine, profile);
+                _ = reply.send(ToolResult::text(list));
             }
             // Each look is in the log, with no title or site of the user's (#4403).
             "your_tabs" => {
@@ -2458,24 +2567,8 @@ impl Agents {
                 _ = reply.send(ToolResult::text(listed));
             }
             "read_page" => {
-                let tab = match tools::tab_argument(&arguments) {
-                    Ok(Some(tab)) => tab,
-                    Ok(None) => match self.default_tab(&agent, connection, cx) {
-                        Ok(tab) => tab,
-                        // Its one refusal of that kind: the agent has no tab at all.
-                        Err(refused) if refused.kind == Some(tools::Kind::NotFound) => {
-                            _ = reply.send(ToolResult::text(tools::tab_list(&[], None, &[])));
-                            return;
-                        }
-                        Err(refused) => {
-                            _ = reply.send(refused.into());
-                            return;
-                        }
-                    },
-                    Err(why) => {
-                        _ = reply.send(ToolResult::error(why));
-                        return;
-                    }
+                let Some(tab) = self.call_tab(&agent, connection, &arguments, &reply, cx) else {
+                    return;
                 };
                 let from = match arguments.get("from") {
                     None | Some(Value::Null) => 0,
@@ -2506,6 +2599,11 @@ impl Agents {
                     from,
                 });
             }
+            "page_log" => {
+                if let Some(tab) = self.call_tab(&agent, connection, &arguments, &reply, cx) {
+                    self.page_log(&agent, connection, tab, &reply, cx);
+                }
+            }
             "open_tab" => {
                 let Some(url) = self.url_argument(&arguments, &reply) else {
                     return;
@@ -2521,7 +2619,7 @@ impl Agents {
                     }
                 };
                 let host = site(&url);
-                let mut act = Act {
+                let act = Act {
                     agent: agent.clone(),
                     connection,
                     call: id,
@@ -2542,6 +2640,7 @@ impl Agents {
                     download: 0,
                     started_in: 0,
                     file: None,
+                    give: Vec::new(),
                     field: String::new(),
                     requests: Vec::new(),
                     wait,
@@ -2551,8 +2650,13 @@ impl Agents {
                     let refused = Refused::of(tools::Kind::NotWebPage, WEB_ONLY);
                     return self.refuse(act, &host, refused, cx);
                 }
-                let risk = self.opening(&mut act, &host, cx);
-                self.check(act, host, risk, cx);
+                self.open_in_profile(act, host, &arguments, cx);
+            }
+            "list_profiles" => {
+                let names = self.profile_names(&agent);
+                self.note(&agent, connection, "list_profiles", "", "");
+                cx.notify();
+                _ = reply.send(ToolResult::text(names));
             }
             "navigate" | "snapshot" | "click" | "type" | "select" | "press_key" | "scroll"
             | "screenshot" => {
@@ -2650,6 +2754,8 @@ impl Agents {
                 };
                 self.upload(&agent, connection, id, tab, &arguments, reply, cx);
             }
+            #[cfg(unix)]
+            "read_file" => self.read_file(&agent, connection, id, &arguments, reply, cx),
             "hand_off" => {
                 let Some(tab) = self.tab_for(&agent, connection, &arguments, &reply, cx) else {
                     return;
@@ -2944,6 +3050,7 @@ impl Agents {
                     download: 0,
                     started_in: 0,
                     file: None,
+                    give: Vec::new(),
                     requests,
                     wait: None,
                     did: None,
@@ -2958,6 +3065,9 @@ impl Agents {
                 }
             }
             "title" => self.name_task(&agent, connection, id, &arguments, at, reply, cx),
+            "put_in_folder" if is_task(&agent) => {
+                self.put_in_folder((&agent, connection, id), &arguments, reply, cx);
+            }
             "ask" | "finish" if is_task(&agent) => {
                 self.task_tool(&agent, &tool, &arguments, reply, cx)
             }
@@ -3065,6 +3175,12 @@ impl Agents {
             says,
             cx,
         );
+        // Each step is judged as its tool is, on a page in use too: the run stops at the first
+        // that isn't a read.
+        let by = (run.agent.clone(), run.connection, run.call);
+        if self.stopped_in_use((&by.0, by.1, by.2), &tool, run.tab, &reply, cx) {
+            return self.runs.push(run);
+        }
         if tool == "wait" || tool == "check" {
             return self.wait(run, &step, reply, cx);
         }
@@ -3357,6 +3473,7 @@ impl Agents {
             opened_tabs: vec![],
             wait: None,
             entry: 0,
+            clicked: false,
             searched: false,
         };
         self.acting.insert(request, acting);
@@ -3407,7 +3524,10 @@ impl Agents {
                         let so_far = run_so_far(&run.done);
                         let why = format!("Step {n} failed: {}{so_far}", answer.text);
                         _ = run.reply.send(ToolResult::error(why));
-                    } else if run.steps.is_empty() {
+                    } else if run.steps.is_empty() || answer.closed {
+                        // A step whose tab closed as its page went on to http is the run's last
+                        // step too: the ones after it have no tab, and failing there would read as
+                        // a run to do again, that step and all.
                         let done = run.done.iter().map(|note| format!("{note}\n"));
                         let done: String = done.collect();
                         let last = match (&answer.image, answer.text.is_empty()) {
@@ -3425,6 +3545,42 @@ impl Agents {
                 }
             }
         }
+    }
+
+    /// The agent's tabs as list_tabs lists them, each with what an agent may know of it.
+    fn tabs_listed(&self, agent: &str, cx: &App) -> Vec<TabInfo> {
+        // A tab of its own off the web is listed by its number alone, so it can close it,
+        // and one the user holds by its number and theirs, so where they go stays theirs.
+        let mut tabs = self.browser.agent_tabs(agent, cx);
+        // A page of a task the user stopped isn't listed to its client, by number or
+        // otherwise, until they hand it back.
+        tabs.retain(|tab| !self.withheld(agent, tab.id));
+        // A tab that came to a fenced site is listed without its page's title or address.
+        let came: HashSet<u64> = (tabs.iter())
+            .filter(|tab| self.came_to(tab.id, cx).is_some())
+            .map(|tab| tab.id)
+            .collect();
+        (tabs.into_iter())
+            .filter_map(|tab| match self.browser.off_limits(tab.id, cx) {
+                None | Some(NOT_WEB_PAGE) if self.held.contains_key(&tab.id) => Some(TabInfo {
+                    title: WITH_THE_USER.into(),
+                    url: "".into(),
+                    ..tab
+                }),
+                None if came.contains(&tab.id) => Some(TabInfo {
+                    title: fence::LISTED.into(),
+                    url: "".into(),
+                    ..tab
+                }),
+                None => Some(tab),
+                Some(NOT_WEB_PAGE) => Some(TabInfo {
+                    title: OFF_THE_WEB.into(),
+                    url: "".into(),
+                    ..tab
+                }),
+                Some(_) => None,
+            })
+            .collect()
     }
 
     /// The tab a call names, else its default (`default_tab`); or None, having answered why.
@@ -3510,10 +3666,25 @@ impl Agents {
         }
     }
 
-    /// `tab`'s address and whether it loads, as the core said them (tabs::tab_state_changed).
-    pub fn tab_state(&mut self, tab: u64, url: &str, loading: bool) {
+    /// `tab`'s address, whether it loads and whether its page is `fine`, as the core said them
+    /// (tabs::tab_state_changed).
+    pub fn tab_state(
+        &mut self,
+        tab: u64,
+        url: &str,
+        loading: bool,
+        fine: bool,
+        cx: &mut Context<Self>,
+    ) {
         let holding = self.held.contains_key(&tab);
         self.unkept.state(tab, url, loading, holding);
+        // The load a call stopped waiting for ended: well, at the site it was to open, or not.
+        if !loading
+            && let Some((key, call)) = self.loading_late.remove(&tab)
+            && fine
+        {
+            self.opened_late(&key, call, &site(url), cx);
+        }
     }
 
     /// `tab`'s main frame finished loading (tabs::tab_loaded).
@@ -3590,11 +3761,8 @@ impl Agents {
 
     /// The tabs of the agent's Space the user doesn't hold.
     pub fn tabs_to_take(&self, agent: &str, cx: &App) -> Vec<u64> {
-        let space = self.browser.agent_space(agent);
-        if space == 0 {
-            return Vec::new();
-        }
-        let tabs = self.browser.space_tab_ids(space, cx).into_iter();
+        let spaces = self.browser.agent_spaces(agent).into_iter();
+        let tabs = spaces.flat_map(|space| self.browser.space_tab_ids(space, cx));
         tabs.filter(|tab| !self.held.contains_key(tab)).collect()
     }
 
@@ -3638,11 +3806,14 @@ impl Agents {
     /// agent or the browser didn't close, the user or its own page did.
     pub fn tab_closed(&mut self, tab: u64, cx: &mut Context<Self>) {
         self.unkept.closed(tab);
+        self.loading_late.remove(&tab);
         self.sign_in_tab_closed(tab, cx);
         self.dialogs.remove(&tab);
         self.cleared.remove(&tab);
+        self.profile_tab_closed(tab);
         self.sensitive_closed(tab);
         self.left(tab, Gone::Closed);
+        self.forget_handed(tab);
         self.let_go(tab, held::Event::Closed, cx);
     }
 
@@ -3669,7 +3840,7 @@ impl Agents {
         }
         let space = self.browser.space_of(tab, cx);
         let agent = (self.live.iter())
-            .find(|agent| space != 0 && self.browser.agent_space(agent) == space)
+            .find(|agent| space != 0 && self.browser.agent_spaces(agent).contains(&space))
             .cloned();
         if let Some(agent) = agent {
             let site = site(&self.browser.tab(tab, cx).url);
@@ -3691,13 +3862,14 @@ impl Agents {
         let tabs = self.browser.space_tab_ids(space, cx);
         let moved: Vec<u64> = (self.tasks.tasks.iter())
             .filter_map(|task| task.session.as_ref())
-            .filter(|session| self.browser.agent_space(&session.agent) == space)
+            .filter(|session| self.browser.agent_spaces(&session.agent).contains(&space))
             .flat_map(|session| session.tabs.iter().copied())
             .filter(|tab| !tabs.contains(tab) && self.browser.space_of(*tab, cx) != 0)
             .collect();
         for tab in moved {
             self.left(tab, Gone::Moved);
         }
+        self.handed_left(space, &tabs, cx);
         if self.held.is_empty() {
             return;
         }
@@ -3880,12 +4052,18 @@ impl Agents {
                     .map(|(&tab, held)| (tab, held.why.clone().into()))
                     .collect();
                 held.sort();
+                let mut taken: Vec<u64> = (self.held.iter())
+                    .filter(|(_, held)| held.agent == agent && held.taken)
+                    .map(|(&tab, _)| tab)
+                    .collect();
+                taken.sort();
                 Status {
                     agent: agent.to_string().into(),
                     name: self.agent_name(agent),
                     space: self.browser.agent_space(agent),
                     doing: self.doing.get(agent).cloned().unwrap_or_default(),
                     held,
+                    taken,
                 }
             })
             .collect()
@@ -3958,6 +4136,7 @@ impl Agents {
             download: 0,
             started_in: 0,
             file: None,
+            give: Vec::new(),
             requests: Vec::new(),
             wait: None,
             did: None,
@@ -4311,6 +4490,17 @@ impl Agents {
             _ = reply.send(ToolResult::error("upload needs a ref."));
             return;
         };
+        #[cfg(unix)]
+        let give = match self.upload_files(agent, arguments) {
+            None => Vec::new(),
+            Some(Ok(files)) => files,
+            Some(Err(told)) => {
+                _ = reply.send(ToolResult::error(told));
+                return;
+            }
+        };
+        #[cfg(not(unix))]
+        let give = Vec::new();
         let Some(element) = self.refs.get(&tab).and_then(|refs| refs.get(name)) else {
             _ = reply.send(ToolResult::error(format!(
                 "There's no element {name} in tab {tab}. Use a ref from its latest outline."
@@ -4323,6 +4513,7 @@ impl Agents {
         self.next_request += 1;
         let mut act = act_of(agent, connection, call, tab, reply);
         (act.action, act.page, act.element) = ("upload", PageAction::FileField, node);
+        act.give = give;
         self.describing.insert(request, act);
         self.act_in_page(agent, tab, request, PageAction::FileField, node, "");
     }
@@ -4356,6 +4547,12 @@ impl Agents {
         let field: Value = serde_json::from_str(&text).unwrap_or_default();
         // The core writes ids as JSON doubles, which Chromium's writer gives a ".0".
         let id = field.get("field").and_then(Value::as_f64).unwrap_or(0.0) as u64;
+        // A thread's own files go in as its copies, with no card: the field stays the core's.
+        #[cfg(unix)]
+        if !act.give.is_empty() {
+            let many = field.get("many").and_then(Value::as_bool) == Some(true);
+            return self.put_files(act, id, many, cx);
+        }
         // The user picks the file with the page's own control, so the core's hold on it goes.
         self.browser.file_field_drop(id);
         let label = field.get("label").and_then(Value::as_str).unwrap_or("");
@@ -4617,6 +4814,7 @@ impl Agents {
         self.sending
             .retain(|_, sending| !theirs(&sending.agent, sending.connection));
         self.runs.retain(|run| !theirs(&run.agent, run.connection));
+        self.forget_opens(theirs);
         let held = (self.held.iter())
             .filter(|(_, held)| theirs(&held.agent, held.connection))
             .map(|(&tab, _)| tab)
@@ -4636,6 +4834,9 @@ impl Agents {
     fn refuse_as(&mut self, act: Act, site: &str, refused: Refused, cx: &mut Context<Self>) {
         let Refused { why, kind, told } = refused;
         let why = why.as_str();
+        if act.action == "open_tab" {
+            self.unchoose(&act);
+        }
         if act.download != 0 {
             self.browser.answer_download(act.download, false);
         }
@@ -4687,6 +4888,17 @@ impl Agents {
         if act.action == "request" {
             return self.send(act, false, cx);
         }
+        // Its tab opens in the profile chosen for it, once that has loaded.
+        let mut opened_tab = 0;
+        if act.action == "open_tab" {
+            match self.open_chosen(&act, cx) {
+                Some(tab) => opened_tab = tab,
+                None => {
+                    act.fenced = open.map_or(Fenced::No, Fenced::Open);
+                    return self.park_open(act);
+                }
+            }
+        }
         let Act {
             agent,
             connection,
@@ -4709,13 +4921,23 @@ impl Agents {
         // The user said yes to closing a page the agent didn't open without saving.
         if action == "discard_tab" {
             let site = site(&self.browser.tab(tab, cx).url);
-            let closed = match self.may_act(&agent, tab, "close_tab", cx) {
-                Ok(()) => self.browser.close_tab(&agent, tab, true, cx),
-                Err(refused) => {
-                    let act = act_of(&agent, connection, call, tab, reply);
-                    return self.refuse(act, &site, refused, cx);
-                }
-            };
+            if let Err(refused) = self.may_act(&agent, tab, "close_tab", cx) {
+                let act = act_of(&agent, connection, call, tab, reply);
+                return self.refuse(act, &site, refused, cx);
+            }
+            // A tab the user handed the thread is archived, as without the discard.
+            if self.archives_handed(&agent, tab) {
+                let closing = Closing {
+                    agent,
+                    connection,
+                    call,
+                    discard: true,
+                    site,
+                    reply,
+                };
+                return self.archive_handed(tab, closing, true, cx);
+            }
+            let closed = self.browser.close_tab(&agent, tab, true, cx);
             return self.closed(
                 &agent, connection, call, tab, true, closed, &site, reply, cx,
             );
@@ -4724,9 +4946,9 @@ impl Agents {
         let logged = next_entry_id();
         if action == "open_tab" {
             let site = site(&url);
-            // An agent's first call may be this one, and the core opens a tab only in its Space.
-            self.space(&agent, cx);
-            tab = self.browser.open_tab(&agent, &url, cx);
+            // Opened above in the profile chosen for it, in the agent's Space there, which
+            // open_chosen makes first: the core opens a tab only in an agent's Space.
+            tab = opened_tab;
             self.searching = searched;
             if tab == 0 {
                 self.note(&agent, connection, action, &site, "The tab couldn't open.");
@@ -4744,12 +4966,18 @@ impl Agents {
             self.current.insert((agent.clone(), connection), tab);
             self.opened(&agent, call, tab);
             self.opened.insert(tab);
+            let profile = self.opened_in(tab).cloned();
+            self.logged_in(profile.clone());
             if let Some(entry) = open {
                 self.clear(tab, entry, cx);
             }
             // An agent's tab is quiet until the user wants to hear it (#1080).
             self.browser.set_muted(tab, true);
-            note = format!("Opened tab {tab}.");
+            // The profile by its name alone: why it's that one is the user's (#4376).
+            note = match profile {
+                Some(opened) => format!("Opened tab {tab} (profile: \"{}\").", opened.profile),
+                None => format!("Opened tab {tab}."),
+            };
         } else {
             self.searching = searched;
             if !self.act(&agent, connection, tab, action, &reply, cx) {
@@ -4789,6 +5017,7 @@ impl Agents {
             opened_tabs: vec![],
             wait,
             entry,
+            clicked: page == PageAction::Click,
             searched,
         };
         self.acting.insert(request, acting);
@@ -4875,6 +5104,7 @@ impl Agents {
             download: id,
             started_in: tab,
             file: None,
+            give: Vec::new(),
             requests: Vec::new(),
             wait: None,
             did: None,
@@ -5079,12 +5309,30 @@ impl Agents {
             opened_tabs,
             wait,
             entry,
+            clicked,
             searched,
             ..
         }) = self.acting.remove(&request)
         else {
             return;
         };
+        // The page it was to open or go to answered only over http, and the core stopped it and put
+        // the tab back or closed it: the step never went, in the words that has, and the agent
+        // learns no more. An open's tab is gone, so its answer names none.
+        if error == Some(Failure::NotSecure) {
+            // It didn't go, so the user's yes for where it was to go goes with it.
+            self.cleared.remove(&tab);
+            _ = reply.send(ToolResult::error(text));
+            return self.advance(cx);
+        }
+        // The page it opened went on by itself to one that answers only over http, with none behind
+        // it, so the core closed the tab while the open still waited: not opened, in the words
+        // that has, which are the app's as they name it.
+        if error == Some(Failure::WentOnNotSecure) {
+            self.cleared.remove(&tab);
+            _ = reply.send(ToolResult::error(tools::WENT_ON_NOT_OPENED));
+            return self.advance(cx);
+        }
         self.went_to(entry, tab, cx);
         // What it did, as a look again for the text it waits for says it too.
         let did_note = note.clone();
@@ -5122,6 +5370,11 @@ impl Agents {
                 Ok(()) => return self.advance(cx),
                 Err(reply) => reply,
             };
+            if failure == Failure::Loading
+                && let Some(key) = self.tracer(&agent, call)
+            {
+                self.loading_late.insert(tab, (key, call));
+            }
             // As a page still loading: the agent can look at the tab it opened later (#1461).
             let text = match opened {
                 true => format!("{note} {text}"),
@@ -5142,6 +5395,21 @@ impl Agents {
             return self.advance(cx);
         }
         let tree: Value = serde_json::from_str(&text).unwrap_or_default();
+        // Its step went, and the page then went on by itself to one that answers only over http,
+        // with none behind it, so the core closed the tab: a result in the words that has, as the
+        // step isn't to be done again, and no outline, as the tab is gone.
+        if tree["closed"] == tools::CLOSED_NOT_SECURE {
+            self.cleared.remove(&tab);
+            let went = match clicked {
+                true => tools::WENT_ON_CLICKED,
+                false => tools::WENT_ON_STEPPED,
+            };
+            _ = reply.send(ToolResult {
+                closed: true,
+                ..ToolResult::text(went)
+            });
+            return self.advance(cx);
+        }
         let nodes = tree["nodes"]
             .as_array()
             .map(Vec::as_slice)
@@ -5208,6 +5476,7 @@ impl Agents {
                             opened_tabs,
                             wait: Some(wait),
                             entry,
+                            clicked,
                             searched,
                         };
                         let after = LOOK_EVERY.min(until.saturating_duration_since(now));
@@ -5303,6 +5572,77 @@ impl Agents {
         cx.notify();
         _ = reply.send(refused.into());
         false
+    }
+
+    /// The tab a call of a tool that reads one page is on: the one it names, or the one its
+    /// connection used last. Else the call is answered, as a tool that lists none does when the
+    /// agent has no tab, or refused, and None comes back.
+    fn call_tab(
+        &mut self,
+        agent: &str,
+        connection: u64,
+        arguments: &Value,
+        reply: &mpsc::Sender<ToolResult>,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        match tools::tab_argument(arguments) {
+            Ok(Some(tab)) => Some(tab),
+            Ok(None) => match self.default_tab(agent, connection, cx) {
+                Ok(tab) => Some(tab),
+                // Its one refusal of that kind: the agent has no tab at all.
+                Err(refused) if refused.kind == Some(tools::Kind::NotFound) => {
+                    _ = reply.send(ToolResult::text(tools::tab_list(&[], None, &[])));
+                    None
+                }
+                Err(refused) => {
+                    _ = reply.send(refused.into());
+                    None
+                }
+            },
+            Err(why) => {
+                _ = reply.send(ToolResult::error(why));
+                None
+            }
+        }
+    }
+
+    /// page_log's answer for `tab`: what its page reported, judged as reading the page is, so the
+    /// core is asked for the log only once the tab is the agent's and may be read (#4377). The
+    /// entry names what was read, the console only for a page in Developer Mode.
+    fn page_log(
+        &mut self,
+        agent: &str,
+        connection: u64,
+        tab: u64,
+        reply: &mpsc::Sender<ToolResult>,
+        cx: &mut Context<Self>,
+    ) {
+        // The core knows no page_log action: it judges it as the read it is.
+        let checked = self.may_act(agent, tab, "read_page", cx);
+        let (answer, action) = match checked {
+            Ok(()) => {
+                let (log, developer_mode) = self.browser.page_log(agent, tab);
+                let action = match developer_mode {
+                    true => tools::CONSOLE,
+                    false => tools::PAGE_LOG_FAILED,
+                };
+                (Ok(tools::page_log_answer(log, developer_mode)), action)
+            }
+            Err(refused) => (Err(refused), tools::PAGE_LOG_FAILED),
+        };
+        let site = site(&self.browser.tab(tab, cx).url);
+        let why = answer.as_ref().err().map_or(String::new(), |refused| {
+            self.log_words(tab, &refused.why, cx)
+        });
+        self.note_page(agent, (connection, tab), action, &site, &why);
+        cx.notify();
+        match answer {
+            Ok(text) => {
+                self.current.insert((agent.into(), connection), tab);
+                _ = reply.send(ToolResult::text(text));
+            }
+            Err(refused) => _ = reply.send(refused.into()),
+        }
     }
 
     /// Asks the core for the text of `reading`'s tab, which `text_read` answers with.
@@ -5537,6 +5877,9 @@ impl Agents {
             _ = reply.send(refused.into());
             return;
         }
+        if action == "remove_tab" && self.close_gives_back(agent, tab, &reply, cx) {
+            return;
+        }
         self.current.insert((agent.into(), connection), tab);
         let answer = match (action, pinned) {
             ("pin_tab", true) => format!("Tab {tab} is pinned already."),
@@ -5557,13 +5900,20 @@ impl Agents {
                 // Removing closes the tab with its split, so each says why before the core's
                 // close would read as the user's, and one whose page kept it open says nothing.
                 let split = self.browser.split(tab, cx);
+                // A pane the thread holds of the user's is given back first, as its own close of
+                // it does, so the removal closes none.
+                for &each in split.iter().filter(|&&each| each != tab) {
+                    self.return_tab(agent, each, task::handed::By::Thread, cx);
+                }
                 for &each in &split {
                     self.went(each, agent, Gone::Removed(tab));
                 }
                 self.browser.remove_pinned(tab, cx);
                 self.pins.remove(&tab);
-                let space = self.browser.agent_space(agent);
-                let still = self.browser.space_tab_ids(space, cx);
+                let spaces = self.browser.agent_spaces(agent).into_iter();
+                let still: Vec<u64> = spaces
+                    .flat_map(|space| self.browser.space_tab_ids(space, cx))
+                    .collect();
                 for each in split.iter().filter(|each| still.contains(each)) {
                     self.gone.remove(each);
                 }
@@ -5655,13 +6005,20 @@ impl Agents {
     /// Whether `tab` is in `agent`'s own Space.
     fn owns(&self, agent: &str, tab: u64, cx: &App) -> bool {
         let space = self.browser.space_of(tab, cx);
-        space != 0 && space == self.browser.agent_space(agent)
+        space != 0 && self.browser.agent_spaces(agent).contains(&space)
     }
 
     /// The tabs of `space` an agent sees: none off limits, as `may_act` refuses those.
     fn tabs_seen(&self, space: u64, cx: &App) -> Vec<TabInfo> {
         (self.browser.space_tabs(space, cx).into_iter())
             .filter(|tab| self.browser.off_limits(tab.id, cx).is_none())
+            .collect()
+    }
+
+    /// The tabs of every Space of `agent`'s it sees, one a profile, as `tabs_seen`.
+    fn agent_tabs_seen(&self, agent: &str, cx: &App) -> Vec<TabInfo> {
+        (self.browser.agent_spaces(agent).into_iter())
+            .flat_map(|space| self.tabs_seen(space, cx))
             .collect()
     }
 
@@ -5719,6 +6076,21 @@ impl Agents {
         if let Err(refused) = self.may_act(agent, tab, "close_tab", cx) {
             let act = act_of(agent, connection, call, tab, reply);
             return self.refuse(act, &site, refused, cx);
+        }
+        // From Work on pages up a thread's close of a tab the user handed it archives it.
+        if self.archives_handed(agent, tab) {
+            let closing = Closing {
+                agent: agent.into(),
+                connection,
+                call,
+                discard,
+                site,
+                reply,
+            };
+            return self.archive_handed(tab, closing, false, cx);
+        }
+        if self.close_gives_back(agent, tab, &reply, cx) {
+            return;
         }
         // The agent's own tab, discarded while its page is asked, doesn't wait for the page. Nor
         // does one whose page shows its dialog, which can't answer before it's gone (#3536).
@@ -5821,7 +6193,7 @@ impl Agents {
         }
         let answer = match closed {
             Closed::Closed if discarded => Ok(format!("Closed tab {tab} without saving.")),
-            Closed::Closed => Ok(format!("Closed tab {tab}.")),
+            Closed::Closed | Closed::Returned => Ok(format!("Closed tab {tab}.")),
             Closed::Pinned => Err(format!("Tab {tab} stays open: the user pinned it.")),
             Closed::Asks => Err(format!(
                 "Tab {tab} stays open: {}. close_tab with discard: true closes it without \
@@ -5894,8 +6266,14 @@ impl Agents {
                     self.task_space_made(agent, space);
                     space
                 }
+                // An app's first, in the first profile it may use.
                 None => {
-                    let space = self.browser.make_agent_space(agent, name(agent), cx);
+                    let profile = self.allowed_profiles(agent).into_iter().next();
+                    let (named, id) = match &profile {
+                        Some(profile) => (self.space_name(agent, profile), profile.id),
+                        None => (name(agent).to_string(), 0),
+                    };
+                    let space = self.browser.make_agent_space(agent, &named, id, cx);
                     self.client_space_made(agent, space);
                     space
                 }
@@ -5914,8 +6292,8 @@ impl Agents {
         connection: u64,
         cx: &mut Context<Self>,
     ) -> Result<u64, Refused> {
-        let space = self.space(agent, cx);
-        let mut tabs = self.tabs_seen(space, cx);
+        self.space(agent, cx);
+        let mut tabs = self.agent_tabs_seen(agent, cx);
         // A call that names no tab never falls on a page of a task the user stopped.
         tabs.retain(|tab| !self.withheld(agent, tab.id));
         let last = self.current.get(&(agent.into(), connection)).copied();
@@ -5993,6 +6371,8 @@ impl Agents {
         refused: &str,
         (url, sent, said): (&str, Vec<request::Sent>, &str),
     ) {
+        // By whichever road an entry comes, its reason is the one the app keeps.
+        let refused = tools::kept_reason(refused);
         // A search's entry is the search's, with neither its words nor the engine's site (Z46).
         let searched = std::mem::take(&mut self.searching);
         let (action, site, target) = match searched {
@@ -6006,9 +6386,10 @@ impl Agents {
             false => log!("browser: agent logged {agent} {action} {site} refused: {refused}"),
         }
         if refused.is_empty() {
-            let doing = match site.is_empty() {
-                true => tools::describe(action).to_string(),
-                false => format!("{} · {site}", tools::describe(action)),
+            let doing = match (task::handed::entry(action, site, target), site.is_empty()) {
+                (Some(whole), _) => whole,
+                (None, true) => tools::describe(action).to_string(),
+                (None, false) => format!("{} · {site}", tools::describe(action)),
             };
             self.doing.insert(agent.into(), doing.into());
         }
@@ -6052,6 +6433,7 @@ impl Agents {
             tier: self.entry_tier(agent, connection, tab).label().into(),
             notes: SharedString::default(),
             strand: strand.into(),
+            opened_in: None,
         };
         self.logged = entry.id;
         if self.stepping == Some((agent.into(), connection)) {
@@ -6190,6 +6572,7 @@ impl Agents {
             "tasks": tasks,
             "scripts": self.scripts,
             "notes": !self.notes_off,
+            "profiles_off": self.profiles.saved(),
             "folders": self.folders.saved(),
         });
         if let Err(error) = clients::write_private(path, saved.to_string().as_bytes()) {
@@ -6227,6 +6610,11 @@ pub enum Failure {
     Loading,
     PasswordField,
     NoOption,
+    /// The open's or the navigate's own page answered only over http and was stopped.
+    NotSecure,
+    /// The page an open opened went on by itself to one that did, while the open still waited, and
+    /// the tab closed.
+    WentOnNotSecure,
 }
 
 impl Failure {
@@ -6332,6 +6720,10 @@ fn answer_of(tab: u64, event: held::Event) -> ToolResult {
         held::Event::Moved => ToolResult::error(format!(
             "The user moved tab {tab} to a Space of their own. It's theirs now."
         )),
+        // The user's own return of it alone says they returned it.
+        held::Event::Returned => ToolResult::error(task::handed::RETURNED),
+        // It went back with its thread still under way: no longer a tab of the agent's.
+        held::Event::GivenBack { stopped: false } => ToolResult::error(NOT_ITS_SPACE),
         _ => ToolResult::failed(tools::Kind::Stopped, STOPPED),
     }
 }
@@ -6370,10 +6762,13 @@ pub fn tab_at(tab: u64, url: &str, cx: &mut App) {
     }
 }
 
-/// The core's address for `tab` and whether it loads (tabs::tab_state_changed).
-pub fn tab_state(tab: u64, url: &str, loading: bool, cx: &mut App) {
+/// The core's address for `tab`, whether it loads and whether its page is `fine`
+/// (tabs::tab_state_changed).
+pub fn tab_state(tab: u64, url: &str, loading: bool, fine: bool, cx: &mut App) {
     if let Some(agents) = global(cx) {
-        agents.update(cx, |agents, _| agents.tab_state(tab, url, loading));
+        agents.update(cx, |agents, cx| {
+            agents.tab_state(tab, url, loading, fine, cx)
+        });
     }
 }
 
@@ -6485,6 +6880,7 @@ fn act_of(
         download: 0,
         started_in: 0,
         file: None,
+        give: Vec::new(),
         requests: Vec::new(),
         wait: None,
         did: None,
@@ -6542,8 +6938,10 @@ fn finish(sending: Sending, error: bool, kind: Option<tools::Kind>) {
         text,
         error,
         image: None,
+        pictures: Vec::new(),
         kind: kind.filter(|_| error),
         notes: None,
+        closed: false,
     });
 }
 
@@ -6601,8 +6999,9 @@ const UNSAVED: &str = "Its page may have unsaved changes, which closing it loses
 const FENCED: &str = "fenced";
 /// The tools whose call on a tab that came to a fenced site asks first: each reads or acts on its
 /// page. Leaving it, closing it, handing it to the user and arranging tabs don't.
-const FENCE_ASKS: [&str; 10] = [
+const FENCE_ASKS: [&str; 11] = [
     "read_page",
+    "page_log",
     "snapshot",
     "screenshot",
     "click",
@@ -6652,6 +7051,8 @@ enum Gone {
     Download,
     /// It closed as the agent removed this tab, it or one of its split, from its pinned tabs.
     Removed(u64),
+    /// The user returned it, a tab of theirs they had handed to the thread, to their own tabs.
+    Returned,
 }
 
 impl Gone {
@@ -6680,6 +7081,8 @@ impl Gone {
                 "Tab {tab} closed with its split view, as the agent removed tab {removed} from its \
                  pinned tabs."
             ),
+            // The plain answer, and nothing to carry on with: the page is the user's.
+            Gone::Returned => return task::handed::RETURNED.into(),
         };
         format!("{went} To carry on, open the page again with open_tab.")
     }
@@ -6772,6 +7175,30 @@ pub fn site(url: &str) -> String {
         None => host.split(':').next().unwrap_or_default(),
     };
     host.strip_prefix("www.").unwrap_or(host).to_string()
+}
+
+/// The site an entry of the core's names itself, as `site` gives a page's: a host alone, or
+/// nothing, which the log reads as a page. Anything of an address beside its host, a path, a
+/// query, a port or a name and password, makes it nothing rather than be cut down to one: the
+/// core sends none, so what has one isn't the core's to believe.
+pub fn named_site(named: &str) -> String {
+    let name = |host: &str| {
+        (host.chars()).all(|each| each.is_ascii_alphanumeric() || matches!(each, '.' | '-' | '_'))
+    };
+    let address = |host: &str| {
+        (host
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']')))
+        .is_some_and(|inner| {
+            inner
+                .chars()
+                .all(|each| each.is_ascii_hexdigit() || each == ':')
+        })
+    };
+    match !named.is_empty() && (name(named) || address(named)) {
+        true => named.strip_prefix("www.").unwrap_or(named).to_string(),
+        false => String::new(),
+    }
 }
 
 /// The kinds of page `site` names for a page off the web, whose address it doesn't give.

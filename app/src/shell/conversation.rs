@@ -25,9 +25,10 @@ use self::markdown::{Block, Inline};
 use self::motion::{Answered, Follow, Key, Landing, Motion, Run, eased, linear};
 use super::knot::{self, Knot};
 use super::{
-    NAV_RADIUS, SECONDARY, Shell, TITLE,
+    NAV_RADIUS, SECONDARY, Shell, TITLE, Trouble,
     agent_bar::stop_keys,
     browser::{Browser, Page},
+    live_tiles::LiveTiles,
     menus::{MenuAction, MenuEntry},
     page_ends::StripStop,
     picture::{PagePicture, next_request},
@@ -51,6 +52,7 @@ use crate::text_input::TextInput;
 use crate::tokens::command_bar::CHIP as BAR_CHIP;
 use crate::tokens::command_bar::CHOICES_MENU_DROP;
 use crate::tokens::mark::INK as MARK_INK;
+use crate::tokens::shell::FAVICON_DRAWN;
 use crate::tokens::shell::conversation::ilo::{
     ARM, BELOW as ILO_BELOW, GLYPH as ILO_GLYPH, HELD_BUTTON, HELD_BUTTON_FILL, HELD_BUTTON_HOVER,
     HELD_BUTTON_RADIUS, HELD_BUTTON_TEXT, HELD_BUTTON_TEXT_LINE, HELD_BUTTON_X, HELD_BUTTONS_GAP,
@@ -74,10 +76,10 @@ use crate::tokens::shell::conversation::{
     LIGHT_BUBBLE_FILL, LIGHT_TEXT_3, LINES_BELOW, LINK_LINE, LINK_UNDERLINE, LIST_MARKER, META_GAP,
     META_LINE, OPEN_BELOW, OPEN_TOP, PAGE_CHIP_BELOW, PAGE_CHIP_FAVICON, PAGE_CHIP_FILL,
     PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PARAGRAPH_GAP,
-    PICTURE_EMPTY_GLYPH, PICTURE_HEIGHT, PICTURE_WIDTH, RADIUS, REPLY_BOTTOM, REPLY_FILL,
-    REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SHIMMER, SHIMMER_BAND, SHIMMER_PERIOD,
-    SITE_GAP, STEP_RING, STEP_RING_STROKE, STEPS_LIVE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE,
-    TITLE_LINE, TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH,
+    PICTURE_CRASHED_WASH, PICTURE_EMPTY_GLYPH, PICTURE_HEIGHT, PICTURE_WIDTH, RADIUS, REPLY_BOTTOM,
+    REPLY_FILL, REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SHIMMER, SHIMMER_BAND,
+    SHIMMER_PERIOD, SITE_GAP, STEP_RING, STEP_RING_STROKE, STEPS_LIVE, STRETCH_GAP, TEXT, TEXT_3,
+    TEXT_LINE, TITLE_LINE, TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH,
     TRACE_GLYPH_ALPHA, TRACE_HANG, TRACE_HOVER, TRACE_INK, TRACE_LINE, TRACE_PICTURE_HEIGHT,
     TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TURN_GAP, WORDS,
 };
@@ -99,6 +101,7 @@ mod ilo_keys;
 mod markdown;
 mod motion;
 pub(crate) mod pages;
+mod picks;
 pub(crate) mod words;
 
 /// The assistant's said words, in the answer and between a stretch's steps alike: the text's ink.
@@ -197,6 +200,20 @@ pub fn send_agents(
     }
 }
 
+/// Sends the windows' `shells` what stands in for the titles of this run's threads that have
+/// none, by their pasts' ids (`Agents::past_stand_ins`), for History's rows of them.
+pub fn send_past_stand_ins(
+    titles: &[(String, gpui::SharedString)],
+    shells: &[WeakEntity<Shell>],
+    cx: &mut gpui::App,
+) {
+    for shell in shells.iter().filter_map(WeakEntity::upgrade) {
+        shell.update(cx, |shell, cx| {
+            shell.set_past_stand_ins(titles.to_vec(), cx)
+        });
+    }
+}
+
 /// The key context of the conversation, whose Return sends the reply ahead of the browser's
 /// keys. Esc, ⌘W and ⌘. are the task area's, wherever the keyboard is.
 const KEY_CONTEXT: &str = "Conversation";
@@ -220,6 +237,25 @@ pub(super) struct Talk {
     view: Entity<TalkView>,
 }
 
+impl Talk {
+    /// Its pages leave their tiles, as a page watched over it hides it and it isn't drawn.
+    pub(super) fn end_tiles(&self, cx: &mut gpui::App) {
+        let tiles = self.view.read(cx).tiles.clone();
+        tiles.end_all(cx);
+    }
+
+    /// Whether `tab` is one the user handed its thread, whose page's menu offers the way back.
+    pub(super) fn hands(&self, tab: u64, cx: &gpui::App) -> bool {
+        let shown = self.view.read(cx).shown.as_ref();
+        shown.is_some_and(|shown| shown.handed.contains(&tab))
+    }
+
+    /// The tiles its pages show live in, which a watch borrows one of.
+    pub(super) fn tiles(&self, cx: &gpui::App) -> Rc<LiveTiles> {
+        self.view.read(cx).tiles.clone()
+    }
+}
+
 /// The view the page area draws.
 pub struct TalkView {
     shell: WeakEntity<Shell>,
@@ -238,10 +274,15 @@ pub struct TalkView {
     unpictured: Vec<u64>,
     /// Where each picture was drawn last, in the window, for its page to zoom out of.
     drawn: Rc<RefCell<Vec<(u64, Bounds<Pixels>)>>>,
+    /// Where the glyph of each dead page's picture was drawn last, in the window.
+    crashed_drawn: Rc<RefCell<Vec<(u64, Bounds<Pixels>)>>>,
+    /// Its pages, live in their pictures' places where the core can.
+    tiles: Rc<LiveTiles>,
     /// Where each picture was drawn when that was logged last.
     drawn_logged: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>,
-    /// What each tile's word said when that was logged last.
-    said_logged: RefCell<HashMap<u64, &'static str>>,
+    /// What each tile's word said when that was logged last, then its page's state's word, which a
+    /// dead page's tile leaves out.
+    said_logged: RefCell<HashMap<u64, (&'static str, &'static str)>>,
     /// The thread's pages the user has stood on, which its panel's head shows at full strength.
     visited: HashSet<u64>,
     /// Where Stop was drawn when that was logged last.
@@ -316,6 +357,10 @@ pub struct TalkView {
     folder_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The plus before the level's chip, the add menu's (`crate::plus`).
     plus: crate::plus::Plus,
+    /// The user's tabs picked for the reply being written, by their clicks in the add menu
+    /// alone, and the watch on the window's tabs kept while there is one (picks.rs).
+    picks: crate::tab_picks::Picks,
+    picks_watch: Option<gpui::Subscription>,
     /// Where the last frame drew Take Over on the lines: once, on the live line.
     take_over_drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// The page row's case as last logged, with the page it was for.
@@ -509,6 +554,8 @@ impl Shell {
                     keeps_asked: Vec::new(),
                     unpictured: Vec::new(),
                     drawn: Rc::default(),
+                    crashed_drawn: Rc::default(),
+                    tiles: LiveTiles::new(self.browser.clone()),
                     drawn_logged: Rc::default(),
                     said_logged: RefCell::default(),
                     visited: HashSet::new(),
@@ -546,6 +593,8 @@ impl Shell {
                     menu_open: None,
                     folder_drawn: Rc::default(),
                     plus: crate::plus::Plus::default(),
+                    picks: Default::default(),
+                    picks_watch: None,
                     take_over_drawn: Rc::default(),
                     row_logged: Cell::default(),
                     hand_back_drawn: Rc::default(),
@@ -937,10 +986,16 @@ impl TalkView {
         picture: &Option<PagePicture>,
         cx: &mut Context<Self>,
     ) -> Option<Vec<Arc<RenderImage>>> {
+        // One a tile's end asked for stands from then, unless the conversation asked again since.
+        let at_end = self.tiles.asked_at_end(request);
         let entry = self
             .pictures
             .iter_mut()
-            .find(|(_, each, _)| *each == request)?;
+            .find(|(tab, each, _)| *each == request || (at_end == Some(*tab) && *each < request));
+        let Some(entry) = entry else {
+            return at_end.map(|_| picture.iter().map(PagePicture::image).collect());
+        };
+        entry.1 = request;
         let tab = entry.0;
         self.unpictured.retain(|each| *each != tab);
         let Some(picture) = picture else {
@@ -964,6 +1019,7 @@ impl TalkView {
 
     /// Its pictures go, as it no longer shows, and are taken again when it does.
     fn let_go(&mut self) -> Vec<Arc<RenderImage>> {
+        self.tiles.let_go();
         self.ilo_keys_undrawn("area");
         self.stale = true;
         self.motion.reset();
@@ -985,11 +1041,14 @@ impl TalkView {
             return;
         }
         let text = input.text().trim().to_string();
-        if text.is_empty() {
+        // A chip alone is a reply.
+        if text.is_empty() && !self.picked() {
             return;
         }
+        let tabs = self.take_picks(cx);
         // It goes from where it was typed to its plate, the field's box around its words.
-        if let Some(field) = self.reply_drawn.get().filter(|_| !crate::motion::still(cx)) {
+        let moves = !text.is_empty() && !crate::motion::still(cx);
+        if let Some(field) = self.reply_drawn.get().filter(|_| moves) {
             let style = window.text_style();
             // Its widest line, as a line is shaped alone.
             let widest = (text.lines())
@@ -1040,10 +1099,11 @@ impl TalkView {
             _ => self.scroll.scroll_to_bottom(),
         }
         let text = text.into();
+        let reply = crate::agents::task::handed::Reply { text, tabs };
         self.act(
             match other_way {
-                true => TaskAction::ReplyOtherWay(text),
-                false => TaskAction::Reply(text),
+                true => TaskAction::ReplyOtherWay(reply),
+                false => TaskAction::Reply(reply),
             },
             cx,
         );
@@ -1077,7 +1137,7 @@ impl TalkView {
             });
         }
         // A reply answers the ask, as the chip's words.
-        self.act(TaskAction::Reply(answer), cx);
+        self.act(TaskAction::Reply(answer.into()), cx);
     }
 
     /// ilo's line in the reply field's place: the task has ended and takes no reply (#4105).
@@ -1284,9 +1344,10 @@ impl TalkView {
             .and_then(|(_, _, picture)| picture.clone());
         // check.sh reads this line.
         log!("browser: task {} page {tab}", self.agent);
+        let tiles = Some(self.tiles.clone());
         self.shell
             .update(cx, |shell, cx| {
-                shell.watch_task_page(tab, from, picture, false, cx)
+                shell.watch_task_page_from(tab, from, picture, false, tiles, cx)
             })
             .ok();
     }
@@ -1298,8 +1359,11 @@ impl TalkView {
             .and_then(|(_, _, picture)| picture.clone());
         // check.sh reads this line.
         log!("browser: task {} page {tab}", self.agent);
+        let tiles = Some(self.tiles.clone());
         self.shell
-            .update(cx, |shell, cx| shell.stand_on_task_page(tab, picture, cx))
+            .update(cx, |shell, cx| {
+                shell.stand_on_task_page(tab, picture, tiles, cx)
+            })
             .ok();
     }
 
@@ -1645,10 +1709,12 @@ impl TalkView {
         let Some(shown) = self.shown.as_ref() else {
             return PageRow::default();
         };
+        let back = shown.handed.contains(&on);
         if self.replies && self.in_field().is_some() {
             return PageRow {
                 case: open.map(|open| RowCase::Ended(open.into())),
                 stop: false,
+                back,
             };
         }
         let case = match &shown.live {
@@ -1668,6 +1734,7 @@ impl TalkView {
         PageRow {
             case: case.or_else(|| open.map(|open| RowCase::Ended(open.into()))),
             stop: !self.replies && shown.stoppable,
+            back,
         }
     }
 
@@ -1684,6 +1751,7 @@ impl TalkView {
             Some(RowCase::Working(_)) => "working",
             Some(RowCase::Yours(_)) => "yours",
             Some(RowCase::Ended(_)) => "ended",
+            None if row.back && !row.stop => "back",
             None => "stop",
         };
         let logged = (row != PageRow::default()).then_some((on, case));
@@ -1793,6 +1861,9 @@ impl TalkView {
                 Some(told),
             )
         });
+        let back = row
+            .back
+            .then(|| self.way_back_of(("conversation-way-back", on), on, look, cx));
         // Each is the ring's stop as well as the pointer's, so the keyboard reaches what's drawn.
         let shell = shell.read(cx);
         let words = words.map(|words| {
@@ -1805,6 +1876,14 @@ impl TalkView {
         });
         let button = button
             .map(|(stop, label, button)| shell.strip_stop(button, stop, label, HELD_BUTTON_RADIUS));
+        let back = back.map(|back| {
+            shell.strip_stop(
+                back,
+                StripStop::Return,
+                words::RETURN_TAB.into(),
+                panel::WAY_BACK_RADIUS,
+            )
+        });
         let stop = stop.map(|stop| {
             shell.strip_stop(
                 stop,
@@ -1828,7 +1907,40 @@ impl TalkView {
                 .children(words)
                 .children(spring)
                 .children(button)
+                .children(back)
                 .children(stop),
+        )
+    }
+
+    /// The way back for `tab`, `id`: its click returns the tab to the user's tabs, and the pointer
+    /// on it shows Z34's tip under it.
+    fn way_back_of(
+        &self,
+        id: impl Into<ElementId>,
+        tab: u64,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let view = cx.entity().downgrade();
+        let shell = self.shell.clone();
+        way_back(
+            look.palette,
+            look.a11y,
+            id,
+            move |cx| {
+                log!("browser: command return-tab via way back");
+                (view.update(cx, |view, cx| view.act(TaskAction::ReturnTab(tab), cx))).ok();
+            },
+            move |at, cx| {
+                (shell.update(cx, |shell, cx| {
+                    let tip = at.map(|at| {
+                        let tip = crate::tooltip::Tip::named(words::RETURN_TAB.into());
+                        (tip, crate::tooltip::Anchor::under(at, shell.viewport))
+                    });
+                    shell.hover_tip(tip, cx);
+                }))
+                .ok();
+            },
         )
     }
 
@@ -1880,6 +1992,7 @@ impl TalkView {
     /// live page shows where it can (live_tiles.rs), at `drawn`.
     fn rail(&self, across: bool, look: &Look, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         self.drawn.borrow_mut().clear();
+        self.crashed_drawn.borrow_mut().clear();
         let palette = look.palette;
         let tabs = (self.shown.as_ref()).map_or_else(Vec::new, |shown| shown.tabs.clone());
         // The picture's height at the page's own shape, of which the tile shows its top.
@@ -1916,6 +2029,9 @@ impl TalkView {
             // the one that needs the user at a handoff.
             let acting = mark.is_some_and(|mark| mark.outline);
             let pictured = image.is_some();
+            // A page that died stands as its last picture, washed, under the crash card's glyph:
+            // the state's, so both go once the page loads again, whoever loaded it.
+            let crashed = page.trouble == Trouble::Crashed;
             let (drawn, logged) = (self.drawn.clone(), self.drawn_logged.clone());
             let paint = canvas(
                 |_, _, _| {},
@@ -1960,7 +2076,7 @@ impl TalkView {
                 })
             };
             // Until its picture comes the tile is blank but for its favicon.
-            let blank = (!pictured).then(|| {
+            let blank = (!pictured && !crashed).then(|| {
                 div()
                     .absolute()
                     .size_full()
@@ -1976,7 +2092,45 @@ impl TalkView {
                 .h(px(TILE_PICTURE))
                 .overflow_hidden()
                 .children(blank)
-                .child(paint);
+                .child(paint)
+                .when(crashed, |picture| {
+                    let glyph_drawn = self.crashed_drawn.clone();
+                    let wash = Hsla {
+                        a: PICTURE_CRASHED_WASH,
+                        ..Hsla::from(palette.page)
+                    };
+                    picture.child(
+                        div()
+                            .absolute()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(pictured, |over| over.bg(wash))
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .size(px(FAVICON_DRAWN))
+                                    .child(
+                                        canvas(
+                                            |_, _, _| {},
+                                            move |bounds, _, _, _| {
+                                                glyph_drawn.borrow_mut().push((tab, bounds))
+                                            },
+                                        )
+                                        .absolute()
+                                        .size_full(),
+                                    )
+                                    .child(
+                                        svg()
+                                            .path(super::trouble::CARD_GLYPH)
+                                            .size_full()
+                                            .text_color(palette.text(SECONDARY)),
+                                    ),
+                            ),
+                    )
+                });
             // While its page plays, its speaker before its title, crossed while it's muted, as
             // an agent's tabs start: a click on it unmutes or mutes it, as a row's does (#1080).
             let sound = page.audible.then(|| {
@@ -1998,14 +2152,19 @@ impl TalkView {
                     })
                     .when(look.behind, |sound| sound.relative().child(unpressed()))
             });
-            let says = said.map_or("", PageWord::label);
-            if self.said_logged.borrow_mut().insert(tab, says) != Some(says) {
+            // A dead page's tile says its name alone: the word comes back once the page loads.
+            let word = said.map_or("", PageWord::label);
+            let says = if crashed { "" } else { word };
+            let was = (self.said_logged.borrow_mut()).insert(tab, (says, word));
+            if was != Some((says, word)) {
                 // check.sh reads this line.
                 log!("browser: task picture {tab} says {says}");
                 // Once, as it turns: a tile the user scrolls away again stays away, and its page
                 // opens as itself unless the user has put another of the task's pages there.
                 // The panel beside it keeps the reply field, so it covers nothing the user types.
-                if said == Some(PageWord::NeedsYou) {
+                // By the page's state, which a death and the load after it leave as it was.
+                let turned = was.is_none_or(|(_, before)| before != word);
+                if said == Some(PageWord::NeedsYou) && turned {
                     self.rail_scroll.scroll_to_item(index);
                     let shell = self.shell.clone();
                     cx.defer(move |cx| {
@@ -2035,7 +2194,7 @@ impl TalkView {
                     palette.text(TITLE),
                 )
             });
-            let word = said.map(|said| {
+            let word = said.filter(|_| !crashed).map(|said| {
                 div()
                     .flex_none()
                     .flex()
@@ -2053,11 +2212,30 @@ impl TalkView {
                     .children(ring)
                     .child(said.label())
             });
+            // A tab the user handed the thread has its way back at the head's end, which no page
+            // the thread opened has.
+            let handed = (self.shown.as_ref()).is_some_and(|shown| shown.handed.contains(&tab));
+            let back = handed
+                .then(|| self.way_back_of(("conversation-tile-way-back", tab), tab, look, cx));
+            // Spoken, a dead page's tile is its name, then the card's own heading; a handed tab's
+            // is its own words, then Z35, which nothing draws.
+            let spoken = look.a11y.then(|| {
+                let mut said = vec![title.to_string()];
+                said.extend(crashed.then(|| super::trouble::STOPPED.to_string()));
+                said.extend(handed.then(|| words::YOUR_TAB.to_string()));
+                said.join(", ")
+            });
+            let spoken = spoken.filter(|_| crashed || handed);
             let head = div()
                 .flex_none()
                 .h(px(RAIL_HEAD))
                 .w_full()
-                .px(px(RAIL_HEAD_X))
+                .pl(px(RAIL_HEAD_X))
+                .pr(px(if handed {
+                    panel::WAY_BACK_HEAD_RIGHT
+                } else {
+                    RAIL_HEAD_X
+                }))
                 .flex()
                 .items_center()
                 .gap(px(RAIL_HEAD_GAP))
@@ -2074,7 +2252,8 @@ impl TalkView {
                         .text_color(palette.text(TITLE))
                         .child(title),
                 )
-                .children(word);
+                .children(word)
+                .children(back);
             let (fill, line) = match palette.tone {
                 Tone::Dark => (TILE_FILL, if acting { TILE_LINE_ON } else { TILE_LINE }),
                 Tone::Light => (
@@ -2098,6 +2277,9 @@ impl TalkView {
                 .flex_col()
                 .opacity(opacity)
                 .cursor_pointer()
+                .when_some(spoken, |tile, spoken| {
+                    tile.role(Role::Button).aria_label(spoken)
+                })
                 .child(head)
                 .child(picture)
                 // Its inner line, over the picture.
@@ -2330,12 +2512,16 @@ impl TalkView {
         id: ElementId,
         text: SharedString,
         page: Option<(SharedString, Option<Arc<Image>>)>,
+        said: usize,
         landing: bool,
         turn: bool,
         look: &Look,
     ) -> gpui::AnyElement {
         let palette = look.palette;
         let bubble = Bubble::of(look.standing);
+        // Its tabs' chips, after the page asked on and over its words; all of it with no words.
+        let tabs = (self.sent_chips(said, look))
+            .map(|chips| chips.when(!text.is_empty(), |chips| chips.mb(px(PAGE_CHIP_BELOW))));
         let chip = page.map(|(title, favicon)| {
             let icon = match favicon {
                 Some(favicon) => img(favicon).size(px(PAGE_CHIP_FAVICON)).into_any_element(),
@@ -2400,7 +2586,8 @@ impl TalkView {
                     .text_size(px(bubble.text))
                     .line_height(px(bubble.line))
                     .children(chip)
-                    .child(self.selection.text(group(&id), 0, text))
+                    .children(tabs)
+                    .children((!text.is_empty()).then(|| self.selection.text(group(&id), 0, text)))
                     .child(
                         canvas(
                             move |bounds, _, _| {
@@ -2904,13 +3091,15 @@ impl TalkView {
             };
             (title, look.asked_favicon.clone())
         });
-        // A session was asked in its agent's terminal, so it has no ask.
+        // A session was asked in its agent's terminal, so it has no ask. A thread started with
+        // tabs of the user's and no words has those as its first message.
         let mut lines = Vec::new();
-        if !shown.asked.is_empty() {
+        if !shown.asked.is_empty() || shown.chips.iter().any(|(which, _)| *which == 0) {
             lines.push(self.you(
                 "conversation-asked".into(),
                 shown.asked.clone(),
                 page,
+                0,
                 false,
                 false,
                 look,
@@ -2947,6 +3136,8 @@ impl TalkView {
         if !buttons.iter().any(|(_, button)| button.widens()) {
             self.ilo_hovered.set(false);
         }
+        // Which of the user's messages a line is, after the one that started the thread.
+        let mut said = 0;
         for (index, line) in shown.lines.iter().enumerate() {
             // The line in the reply field's place is drawn there.
             if matches!(line, Line::Ilo(line) if ilo::in_field(&line.kind)) {
@@ -2958,7 +3149,16 @@ impl TalkView {
             let line = match line {
                 Line::You(text) => {
                     let id = ("conversation-you", index).into();
-                    self.you(id, text.clone(), None, landing == Some(index), true, look)
+                    said += 1;
+                    self.you(
+                        id,
+                        text.clone(),
+                        None,
+                        said,
+                        landing == Some(index),
+                        true,
+                        look,
+                    )
                 }
                 Line::Said(text) => div()
                     .id(("conversation-said", index))
@@ -3292,6 +3492,7 @@ impl TalkView {
             .border_1()
             .border_color(palette.plate(COMPOSER_RIM))
             .children(self.queued(&form, look, cx))
+            .children(self.picked_chips(look, cx))
             .child(field)
             .child(self.choices(&form, look, cx))
     }
@@ -3492,7 +3693,8 @@ impl TalkView {
     fn choices(&self, form: &Composer, look: &Look, cx: &mut Context<Self>) -> gpui::Div {
         let shown = self.shown.as_ref();
         let tier = shown.map(|shown| shown.tier).unwrap_or_default();
-        let typed = !self.reply.read(cx).text().trim().is_empty();
+        // A chip alone sends, as words do.
+        let typed = !self.reply.read(cx).text().trim().is_empty() || self.picked();
         let stoppable = shown.is_some_and(|shown| shown.stoppable);
         let round = match (stoppable, typed) {
             (true, false) => choices::Round::Stop,
@@ -3576,7 +3778,7 @@ impl TalkView {
         );
         let plus = (self.plus).draw(
             "conversation-plus",
-            self.reply_rows(),
+            self.reply_rows(cx),
             &plus,
             cx.entity_id(),
         );
@@ -3601,10 +3803,11 @@ impl TalkView {
         })
     }
 
-    /// The plus's rows under the reply field: none, as a reply never carries files or a folder,
-    /// which a task is given at its start only, so the plus is disabled.
-    fn reply_rows(&self) -> Vec<crate::plus::Row> {
-        Vec::new()
+    /// The plus's rows under the reply field: the user's tabs, where the window lists any. A
+    /// reply never carries files or a folder, which a task is given at its start only, so with
+    /// no tab to list the plus is disabled.
+    fn reply_rows(&self, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
+        self.tabs_row(cx).into_iter().collect()
     }
 
     /// The folder the task holds, by its name, whose menu has its one act, Revoke: the task goes
@@ -3998,6 +4201,63 @@ fn primary(palette: super::Palette) -> (Hsla, Hsla) {
 /// Light (light-values.md, Proposed).
 /// A held step's button: the first on `primary` with `on-primary` words at semibold, the second
 /// on `button` at medium.
+/// The way back on a tab the user handed the thread, `id`: the tab-return glyph in a box with
+/// the stage's `button` plate under the pointer, named and tipped Z34. A click is `back`'s, and
+/// never the tile's or the row's under it.
+fn way_back(
+    palette: super::Palette,
+    a11y: bool,
+    id: impl Into<ElementId>,
+    back: impl Fn(&mut gpui::App) + 'static,
+    tip: impl Fn(Option<Bounds<Pixels>>, &mut gpui::App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let plate: Hsla = rgba(palette.toned(HELD_BUTTON_FILL, LIGHT_HELD_BUTTON_FILL)).into();
+    let tip = Rc::new(tip);
+    let drawn: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
+    let at = drawn.clone();
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .size(px(panel::WAY_BACK))
+        .rounded(px(panel::WAY_BACK_RADIUS))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |style| style.bg(plate))
+        .when(a11y, |button| {
+            button.role(Role::Button).aria_label(words::RETURN_TAB)
+        })
+        .child(
+            canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
+                .absolute()
+                .size_full(),
+        )
+        .child(
+            svg()
+                .path(WAY_BACK_GLYPH)
+                .size(px(panel::WAY_BACK_GLYPH))
+                .text_color(palette.text(panel::WAY_BACK_INK)),
+        )
+        .on_hover({
+            let tip = tip.clone();
+            move |hovered, _, cx| tip(drawn.get().filter(|_| *hovered), cx)
+        })
+        // The tip goes with the press, as the button goes with the tab it returns.
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            cx.stop_propagation();
+            tip(None, cx);
+        })
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            back(cx);
+        })
+}
+
+/// The way back's glyph (spec-held-abilities.md, part 1).
+const WAY_BACK_GLYPH: &str = "icons/tab-return.svg";
+
 fn held_button(
     palette: super::Palette,
     id: impl Into<ElementId>,
@@ -5164,6 +5424,11 @@ impl Render for TalkView {
             .filter(|_| !was_standing)
             .map_or(window.viewport_size().width, |area| area.size.width);
         let across = pages && !standing && f32::from(wide) < RAIL_BREAKPOINT;
+        // Its pages show live in their tiles where the core can (live_tiles.rs), but not under a
+        // page watched over them, which they'd draw over.
+        let held = look.behind
+            || (self.shell.upgrade())
+                .is_some_and(|shell| shell.read(cx).watched_task_page().is_some());
         let (rail_open, sliding) = self.rail_open(
             self.shown.as_ref().map(|_| pages),
             !across && !standing,
@@ -5214,7 +5479,10 @@ impl Render for TalkView {
                     .flex_none()
                     .w_full()
                     .mb(px(RAIL_GAP))
-                    .child(self.rail(true, &look, cx))
+                    .child(
+                        self.tiles
+                            .over(self.rail(true, &look, cx), self.drawn.clone(), held),
+                    )
             }))
             .child(middle)
             .children(
@@ -5245,7 +5513,18 @@ impl Render for TalkView {
                         .w(px(RAIL_WIDTH))
                         .h_full()
                         .py(px(RAIL_EDGE))
-                        .children(beside.then(|| self.rail(false, &look, cx))),
+                        .flex()
+                        .flex_col()
+                        // No page shows live while the slot slides: a tile is the core's own view,
+                        // which the slot's clip doesn't cut, so each would stand past the window's
+                        // edge and move on every frame. They come once the rail is in place.
+                        .children(beside.then(|| {
+                            (self.tiles).over(
+                                self.rail(false, &look, cx),
+                                self.drawn.clone(),
+                                held || sliding,
+                            )
+                        })),
                 )
         });
         if sliding {
@@ -5253,6 +5532,12 @@ impl Render for TalkView {
         }
         if !pages {
             self.drawn.borrow_mut().clear();
+            self.crashed_drawn.borrow_mut().clear();
+            self.tiles.end_all(cx);
+        } else if standing {
+            // Beside a page stood on there's no rail to place its tiles in, and one left live
+            // would stay drawn where its picture was, over the page's part.
+            self.tiles.end_all(cx);
         }
         let column = div().size_full().flex().child(column).children(rail);
         let drawn = self.drawn_at.clone();
@@ -5260,6 +5545,13 @@ impl Render for TalkView {
             .id("conversation")
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|view, _: &SendReply, window, cx| view.send_reply(window, cx)))
+            .capture_action(
+                cx.listener(|view, _: &crate::text_input::Backspace, _, cx| {
+                    if view.unpick_last(cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .on_action(cx.listener(|view, _: &SendReplyOtherWay, window, cx| {
                 view.send_reply_as(true, window, cx)
             }))
@@ -5398,6 +5690,8 @@ mod tests;
 pub(super) struct PageRow {
     pub(super) case: Option<RowCase>,
     pub(super) stop: bool,
+    /// The page is a tab the user handed the thread: the way back stands after the row's button.
+    pub(super) back: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

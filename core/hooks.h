@@ -10,11 +10,16 @@
 
 #include "base/files/file_path.h"
 #include "base/functional/callback_forward.h"
+#include "chrome/browser/download/download_confirmation_reason.h"
+#include "chrome/browser/download/download_target_determiner_delegate.h"
+#include "components/content_settings/core/common/content_settings_types.h"
 #include "components/permissions/permission_prompt.h"
 #include "components/sync/base/data_type.h"
 #include "components/sync/base/passphrase_enums.h"
 #include "components/sync/engine/commit_and_get_updates_types.h"
+#include "content/common/content_export.h"
 #include "content/public/browser/bluetooth_delegate.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/login_delegate.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "extensions/browser/extension_install_prompt_client.h"
@@ -42,9 +47,15 @@ class Profile;
 struct NavigateParams;
 
 namespace content {
+class NavigationHandle;
 class RenderFrameHost;
 class RenderWidgetHost;
 class WebContents;
+struct MediaStreamRequest;
+}
+
+namespace autofill {
+class FormData;
 }
 
 namespace extensions {
@@ -66,6 +77,7 @@ class AuthChallengeInfo;
 
 namespace permissions {
 class ChooserController;
+class PermissionRequest;
 }
 
 namespace policy {
@@ -106,6 +118,15 @@ extern void (*g_browser_core_adjust_navigate)(NavigateParams& params);
 // the Views one. Chrome sets its media router's factory to it once, as the profile starts.
 extern media_router::MediaRouterDialogController* (*g_browser_core_cast_dialog)(
     content::WebContents* contents);
+
+// chrome/browser/ssl/https_only_mode_tab_helper.cc: whether Chrome shows no warning before http
+// for the page of |navigation|, which answered only over http and was stopped in its tab: the
+// core has taken the tab, and puts it back.
+extern bool (*g_browser_core_no_http_warning)(content::NavigationHandle* navigation);
+
+// chrome/browser/ssl/ask_before_http_dialog_controller.cc: the browser's name as the app shows it,
+// for the warning before http where its text names the browser, or empty for Chrome's own.
+extern std::u16string (*g_browser_core_product_name)();
 
 // chrome/browser/devtools/devtools_window.cc: the core docks DevTools in its windows, which have no
 // DevtoolsUIController. Whether |browser|'s window can, and the call as the docked DevTools of
@@ -314,6 +335,12 @@ extern bool (*g_browser_core_no_passwords)(content::WebContents* contents);
 // of autofill's suggestions: addresses, cards, passwords and passkeys.
 extern bool (*g_browser_core_no_autofill)(content::WebContents* contents);
 
+// components/password_manager/content/browser/content_password_manager_driver.cc: |frame| loaded,
+// and the password manager is handed |forms|, those of its forms it sees rendered, possibly none.
+// The core reads a held tab's page from them (//browser_core/held_page.h).
+extern void (*g_browser_core_password_forms_rendered)(content::RenderFrameHost* frame,
+                                                      const std::vector<autofill::FormData>& forms);
+
 // chrome/browser/webauthn/chrome_authenticator_request_delegate.cc: whether Chrome is to cancel
 // the passkey request of |contents|'s page, which |asks| the user in Chrome's dialog, once it
 // knows how it would show. Not asked of one that shows only in autofill's suggestions.
@@ -353,13 +380,86 @@ extern void (*g_browser_core_register_local_state)(PrefRegistrySimple* registry)
 // chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc: |contents|
 // asked to be the tab shown, as Picture in Picture's way back to its tab, a page's window.focus()
 // and a click on its notification (chromium-core-notification-click.patch) do, once Chrome has made
-// it its Browser's active tab, before it activates the window.
-extern void (*g_browser_core_activate_contents)(content::WebContents* contents);
+// it its Browser's active tab, before it activates the window. Returns whether Chrome goes on to
+// activate the window: an agent's tab, which never takes the user's focus, leaves it as it is.
+extern bool (*g_browser_core_activate_contents)(content::WebContents* contents);
 
 // chrome/browser/ui/select_file_policy/chrome_select_file_policy.cc: whether the page in
 // |contents| may open a file dialog, a file input's (kind 1) or a File System Access picker
 // (kind 2), as it asks. False keeps it from opening, with no infobar, and the page hears a cancel.
 // The browser's own dialogs, as a download's Save As, aren't asked about.
 extern bool (*g_browser_core_page_file_dialog)(content::WebContents* contents, int kind);
+
+// components/permissions/permission_context_base.cc: whether the page in |frame| is refused the
+// permission |type| whatever is saved for its site, asked in GetPermissionStatus before any setting
+// is read, by a read of the status as much as by a request; and RequestPermission's word that a
+// request, not a read, was refused so (chromium-core-agent-no-permissions.patch).
+extern bool (*g_browser_core_no_permission)(content::RenderFrameHost* frame,
+                                            ContentSettingsType type);
+extern void (*g_browser_core_permission_refused)(content::RenderFrameHost* frame,
+                                                 ContentSettingsType type);
+
+// components/permissions/permission_request_manager.cc: whether the core takes |request|, asked by
+// the page in |frame|, first in AddRequest: before it is queued, shown, counted or recorded. One
+// taken the core has ended or left unanswered itself; the manager frees it as the call returns.
+extern bool (*g_browser_core_takes_permission_request)(content::RenderFrameHost* frame,
+                                                       permissions::PermissionRequest* request);
+
+// chrome/browser/media/webrtc/media_capture_devices_dispatcher.cc: whether the page in |contents|
+// is refused |request|, first in ProcessMediaAccessRequest, before any handler and so any picker.
+// True answers the page as a denial does.
+extern bool (*g_browser_core_no_media_access)(content::WebContents* contents,
+                                              const content::MediaStreamRequest& request);
+
+// content/browser/renderer_host/clipboard_host_impl.cc: whether a write to the clipboard by the
+// page in |frame| is dropped, asked in FrameClipboardContext::CanWrite at each write. Exported by
+// content, which is a library of its own in a component build.
+CONTENT_EXPORT extern bool (*g_browser_core_no_clipboard_write)(content::RenderFrameHost* frame);
+
+// content/browser/file_system_access/file_system_access_handle_base.cc: whether a handle on a file
+// or a folder made for |frame| keeps fixed denied grants in place of those it came with, asked in
+// the constructor every such handle runs. |site_storage| says the handle is in the site's own
+// storage. Exported as the clipboard's is.
+CONTENT_EXPORT extern bool (*g_browser_core_no_file_handle)(content::GlobalRenderFrameHostId frame,
+                                                            bool site_storage);
+
+// chrome/browser/printing/print_view_manager.cc: whether the page in |frame| is refused a print
+// preview, asked in PrintViewManager::RejectPrintPreviewRequestIfRestricted, which every preview
+// passes before its dialog is made. |by_users_command| says the browser's own Print command
+// started it, not the page. One refused ends as a restricted preview does, and its page goes on.
+extern bool (*g_browser_core_no_print)(content::RenderFrameHost* frame, bool by_users_command);
+
+// chrome/browser/webshare/share_service_impl.cc: whether the page in |frame| is refused the
+// system's sheet to share with, asked in ShareServiceImpl::RunShareOperation once Chrome's own
+// checks have let the share by and before a file of it is read or the sheet is shown. One refused
+// is answered as Chrome answers its own refusals there. Chrome has the file, and so the pointer,
+// on the Mac and Windows only, where the core sets it.
+extern bool (*g_browser_core_no_share)(content::RenderFrameHost* frame);
+
+// chrome/browser/ui/web_applications/web_app_dialog_utils.cc: whether the page in |contents| is
+// refused the dialog that asks whether to install it as an app, asked in
+// ShowWebAppInstallFlowDialog, which every such dialog passes as it would be made, beside Chrome's
+// own refusal there for a page that isn't shown. One refused ends as that one does: the install is
+// declined, and a page that asked hears it was dismissed.
+extern bool (*g_browser_core_no_app_install)(content::WebContents* contents);
+
+// content/browser/renderer_host/render_frame_host_impl.cc and
+// content/browser/web_contents/web_contents_impl.cc: whether the page in |frame| is refused a list
+// or picker of its own drawn outside it, asked in RenderFrameHostImpl::ShowPopupMenu before the
+// system's menu for a select is shown (|system_menu|) and in WebContentsImpl::ShowCreatedWidget
+// before a popup window the page draws is. One refused ends as the engine ends one for a tab that
+// isn't shown. Exported by content.
+CONTENT_EXPORT extern bool (*g_browser_core_no_page_popup)(content::RenderFrameHost* frame,
+                                                           bool system_menu);
+
+// chrome/browser/download/chrome_download_manager_delegate.cc: whether the core takes Chrome's
+// question of where |download|'s file goes, asked first in
+// ChromeDownloadManagerDelegate::RequestConfirmation, before any sheet is made for it. One taken
+// the core has answered through |callback|.
+extern bool (*g_browser_core_takes_download_question)(
+    download::DownloadItem* download,
+    const base::FilePath& suggested_path,
+    DownloadConfirmationReason reason,
+    DownloadTargetDeterminerDelegate::ConfirmationCallback* callback);
 
 #endif  // BROWSER_CORE_HOOKS_H_

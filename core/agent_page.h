@@ -21,8 +21,10 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "browser_core/agent_file_field_rule.h"
+#include "browser_core/agent_permission_rule.h"
 #include "browser_core/agent_reply_limit.h"
 #include "browser_core/public/browser_core.h"
+#include "browser_core/secure_connections_rule.h"
 #include "browser_core/withheld_fields.h"
 #include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -69,6 +71,21 @@ class AgentPage : public content::WebContentsObserver,
             Lands lands,
             base::OnceCallback<void(bool)> put);
 
+  // The agent's open, if |opened|, or its navigate started the navigation |load| in |contents|, 0
+  // if it started none. The app asks the wait for that page next, a BC_AGENT_PAGE_QUIET, which is
+  // then the load's own job (secure_connections_rule.h).
+  static void Asked(content::WebContents* contents, int64_t load, bool opened);
+  // The page the navigation |load| was to open in |tab| answered only over http and was stopped
+  // (secure_connections.h): the job that asked for that load, running or still queued, is answered
+  // now that it didn't open, with BC_AGENT_FAILURE_NOT_SECURE. Every other job there goes on, as
+  // under any page that leaves: on the page the tab is put back on, or to the tab's end.
+  static void PageTaken(bc_id tab, int64_t load);
+  // The core is about to close |tab| itself, as the page it went on to was stopped with none behind
+  // it, or, not |closing|, has asked and the page still stands, as one being dragged. Only a tab
+  // that goes between the two tells its running job more than the tab's end
+  // (secure_connections_rule::ToldAtClose).
+  static void ClosingNotSecure(bc_id tab, bool closing);
+
   // The agent's session with |tab| ended: its page stops drawing while hidden, and DevTools lets
   // it go. What's still asked is answered as an error.
   static void SessionEnded(bc_id tab);
@@ -112,11 +129,18 @@ class AgentPage : public content::WebContentsObserver,
     // Whether requests the page made were still open then, or had only just ended, though it was
     // neither loading nor changing, as a page that polls or sends beacons keeps them (#2355).
     bool requests = false;
+    // A click's: the field it landed on whose list or picker a click doesn't open on this page.
+    agent_permission_rule::ShutField shut = agent_permission_rule::ShutField::kNone;
     // A Fill's: the user's files, whether they go in, and who hears whether they did, in place of
     // the agent.
     std::vector<std::string> files;
     Lands lands;
     base::OnceCallback<void(bool)> put;
+    // The load an open's or a navigate's wait waits on, which its call started.
+    secure_connections_rule::Asked asked;
+    // Whether the step has gone to the page: a click's press, a key's or a typed Enter's, a
+    // select's choice. Set nowhere else, so every other job's stays false.
+    bool sent = false;
   };
   using Reply = base::OnceCallback<void(const base::DictValue* result)>;
   using Then = base::OnceCallback<void(std::optional<gfx::RectF>)>;
@@ -220,6 +244,15 @@ class AgentPage : public content::WebContentsObserver,
   // Types the job's text into |element|, which has the keyboard, with what it held selected.
   void TypeInto(int64_t element, bool submit);
   void TypeKeys(std::u16string text, bool submit);
+  // Types the job's text, a date or time value, into |element|'s segments where it's a date or
+  // time input that shows them, and as keys otherwise.
+  void TypeDate(int64_t element, bool submit);
+  // Focuses each of |segments| from |next| on, in its frame's |slot|, and presses its |keys|.
+  void TypeSegments(int slot,
+                    std::vector<int> segments,
+                    std::vector<std::vector<base::DictValue>> keys,
+                    size_t next,
+                    bool submit);
   void PressKey(const std::string& key, base::OnceClosure then);
   // Hears the page's requests, then turns the wheel, so the answer waits for what the scroll
   // starts loading.
@@ -309,11 +342,12 @@ class AgentPage : public content::WebContentsObserver,
   // The first control of the |kind|s from |kind| on that |scope|'s elements have, with |id| if
   // the label names one.
   void FindChoice(int slot, int scope, std::optional<std::string> id, size_t kind, ChoiceThen then);
-  // Marks the text fields in |fields| that are for passwords, one at a time, then reads the
-  // contents of those that hold something.
+  // Marks the text fields in |fields| that are for passwords, and those secret by their
+  // autocomplete, one at a time, then reads the contents of those that hold something.
   void CheckPasswords(base::ListValue nodes,
                       std::vector<int64_t> fields,
-                      std::set<int64_t> passwords);
+                      std::set<int64_t> passwords,
+                      std::set<int64_t> secrets);
   // Describes each field in |filled| that holds something from |next| on, one at a time, then
   // answers with the tree, each field as SeenOf has an agent see it, in its pictures too.
   void ReadContents(base::ListValue nodes,
@@ -325,7 +359,9 @@ class AgentPage : public content::WebContentsObserver,
   void Fail(std::string why, bc_agent_failure failure = BC_AGENT_FAILURE_NONE);
   // Answers |job|, which never ran, as the session ended or a dialog keeps its page: the agent with
   // |why|, a Fill as not put.
-  void Owe(Job& job, const std::string& why);
+  void Owe(Job& job,
+           const std::string& why,
+           bc_agent_failure failure = BC_AGENT_FAILURE_NONE);
 
   // FILE_FIELD: describes the job's element for the user's card, which may ask for a file for it
   // only if it's a file input that isn't a folder's, in a frame with a site, and keeps where it is
@@ -361,8 +397,9 @@ class AgentPage : public content::WebContentsObserver,
   void Offset(int slot, gfx::RectF box, Then then);
   // Tells the app where the element the job acts on is, for the agent's pointer.
   void Point(const gfx::RectF& box);
-  // Whether the element is a password field, from its attributes.
-  void IsPassword(int64_t element, base::OnceCallback<void(std::optional<bool>)> then);
+  // What the element is by its attributes (KindOf): a password field, and secret. Nothing if it
+  // couldn't be read.
+  void ReadKindOf(int64_t element, base::OnceCallback<void(std::optional<FieldKind>)> then);
   // Closes Chrome's autofill and password suggestions, which the keys would otherwise pick from.
   void HideSuggestions();
   // Whether an extension's control is what input at |at|, in the main frame's viewport, would
@@ -415,6 +452,10 @@ class AgentPage : public content::WebContentsObserver,
   std::optional<Job> job_;
   // Whether a download took the job running, so its answer goes nowhere.
   bool taken_ = false;
+  // What Asked said, until the next job takes or drops it.
+  secure_connections_rule::Asked asked_;
+  // Whether the core is closing the tab itself, as ClosingNotSecure says.
+  bool closing_not_secure_ = false;
   // An answer kept while a navigation's download starts, as it may take the job (#1446).
   struct Held {
     uint64_t request;
@@ -479,6 +520,12 @@ class AgentPage : public content::WebContentsObserver,
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
+// Lifts |contents|' page while one of the agent's calls is under way in it, until the runner it
+// gives back runs or goes. A hidden tab's renderer runs as a background process, which the OS
+// starves while the agent's typing or reading waits on it (#3285, #4227). The vote follows the
+// page to whichever process holds it, and goes with the page if the tab closes first.
+base::ScopedClosureRunner LiftWhileWorking(content::WebContents& contents);
+
 // Whether the frame holds a web page's content, from an http(s) origin, as do the about:blank and
 // sandboxed frames a page makes. An extension's or the browser's frame, as a password manager puts
 // in pages, is never an agent's.
@@ -488,14 +535,18 @@ bool IsWebFrame(content::RenderFrameHost* frame);
 struct FieldShown {
   Seen seen = Seen::kFilled;
   std::string value;
+  // What the app is told of a text field (TellKinds).
+  bool secret = false;
+  bool autofilled = false;
 };
 
 // What a page's accessibility tree, as DevTools' Accessibility.getFullAXTree gives it, may show
 // an agent: each node without its value, and without the nodes under a field, where Chromium puts
 // what was typed or filled into it, but for a combobox's own list of options, and with
 // "password": true on the nodes in |passwords|. A field in |contents| has "holds", what it holds,
-// for Seen::kValue, and else "contents": "empty", "filled" or "changed". A native select has
-// "choices", its options' names (select_choices.h).
+// for Seen::kValue, and else "contents": "empty", "filled" or "changed", and a text field in it
+// "secret" and "autofilled", for the app alone (TellKinds). A native select has "choices", its
+// options' names (select_choices.h).
 base::ListValue AgentTree(base::ListValue nodes,
                           const std::set<int64_t>& passwords,
                           const std::map<int64_t, FieldShown>& contents);

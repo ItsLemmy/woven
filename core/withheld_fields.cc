@@ -46,6 +46,10 @@ bool CouldShow(const FieldFacts& field) {
          (field.typed || field.fixed || field.select);
 }
 
+bool Described(const FieldFacts& field) {
+  return CouldShow(field) || (field.select && !field.secret && !field.autofilled);
+}
+
 bool Withheld(const FieldFacts& field) {
   const Seen seen = SeenOf(field);
   return seen == Seen::kFilled || seen == Seen::kChanged;
@@ -66,6 +70,17 @@ bool SecretAutocomplete(std::string_view autocomplete) {
     }
   }
   return false;
+}
+
+FieldKind KindOf(const std::optional<std::string>& type,
+                 const std::optional<std::string>& autocomplete) {
+  const bool password = type && base::EqualsCaseInsensitiveASCII(*type, "password");
+  return {password, password || (autocomplete && SecretAutocomplete(*autocomplete))};
+}
+
+void TellKinds(base::DictValue& node, bool secret, bool autofilled) {
+  node.Set("secret", secret);
+  node.Set("autofilled", autofilled);
 }
 
 gfx::RectF IntoParent(const gfx::RectF& box, const gfx::RectF& frame) {

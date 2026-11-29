@@ -64,8 +64,24 @@ impl Browser for Engine {
         unsafe { bc::bc_window_select(self.window, tab) };
     }
 
-    fn close(&self, tab: u64, split: bool, _: &mut App) {
-        unsafe { bc::bc_tab_close(tab, split) };
+    fn close(&self, tab: u64, split: bool, address: &dyn Fn(u64) -> SharedString, cx: &mut App) {
+        // A tab of the user's a thread holds never closes while it's the thread's: their close
+        // of it returns it to their own tabs, which the activity log then says. Each pane of a
+        // split is asked, and the rest close.
+        let left = match browser::agents::global(cx) {
+            Some(agents) => agents.update(cx, |agents, cx| {
+                agents.close_leaves(tab, split, address, cx)
+            }),
+            None => vec![tab],
+        };
+        if left.contains(&tab) {
+            unsafe { bc::bc_tab_close(tab, split) };
+            return;
+        }
+        // The named one went back, out of its split: the others close each by itself.
+        for pane in left {
+            unsafe { bc::bc_tab_close(pane, false) };
+        }
     }
 
     fn close_below(&self, tab: u64, _: &mut App) {
@@ -76,7 +92,18 @@ impl Browser for Engine {
         unsafe { bc::bc_tab_duplicate(tab) }
     }
 
-    fn move_to_space(&self, tab: u64, space: u64, _: &mut App) {
+    fn move_to_space(
+        &self,
+        tab: u64,
+        space: u64,
+        address: &dyn Fn(u64) -> SharedString,
+        cx: &mut App,
+    ) {
+        // A tab of the user's a thread holds is returned by their own move of it, which the
+        // activity log then says, and moves as any tab of theirs.
+        if let Some(agents) = browser::agents::global(cx) {
+            agents.update(cx, |agents, cx| agents.move_returns(tab, address, cx));
+        }
         unsafe { bc::bc_tab_move_to_space(tab, space) };
     }
 
@@ -153,6 +180,11 @@ impl Browser for Engine {
         unsafe { bc::bc_folder_create(space, name.as_ptr(), folder, index) }
     }
 
+    fn create_today_folder(&self, space: u64, name: &str, tabs: &[u64], _: &mut App) -> u64 {
+        let name = CString::new(name).unwrap_or_default();
+        unsafe { bc::bc_folder_create_today(space, name.as_ptr(), tabs.as_ptr(), tabs.len()) }
+    }
+
     fn rename_folder(&self, folder: u64, name: &str, _: &mut App) {
         let name = CString::new(name).unwrap_or_default();
         unsafe { bc::bc_folder_rename(folder, name.as_ptr()) };
@@ -180,7 +212,11 @@ impl Browser for Engine {
     }
 
     fn move_folder(&self, folder: u64, to: u64, index: usize, _: &mut App) {
-        unsafe { bc::bc_folder_move(folder, to, index) };
+        unsafe { bc::bc_folder_move(folder, true, to, index) };
+    }
+
+    fn move_folder_to_today(&self, folder: u64, index: usize, _: &mut App) {
+        unsafe { bc::bc_folder_move(folder, false, 0, index) };
     }
 
     fn delete_folder(&self, folder: u64, _: &mut App) {
@@ -1251,6 +1287,19 @@ impl Browser for Engine {
             .collect()
     }
 
+    fn tabs_to_hand(
+        &self,
+        agent: Option<&str>,
+        space_in_view: u64,
+        tabs: &[u64],
+        cx: &App,
+    ) -> Vec<u64> {
+        let Some(agents) = browser::agents::global(cx) else {
+            return Vec::new();
+        };
+        (agents.read(cx)).fits_among(agent, space_in_view, tabs, cx)
+    }
+
     fn revoke_agent_answer(&self, key: &str, site: &str, cx: &mut App) {
         if let Some(agents) = browser::agents::global(cx) {
             agents.update(cx, |agents, cx| agents.revoke(key, Some(site), cx));
@@ -1354,6 +1403,15 @@ impl Browser for Engine {
         shell::FavoritesScope::from_core(unsafe { bc::bc_favorites_scope() })
     }
 
+    fn secure_connections(&self, profile: u64) -> Option<bool> {
+        let mut on = false;
+        unsafe { bc::bc_profile_secure_connections(profile, &mut on) }.then_some(on)
+    }
+
+    fn set_secure_connections(&self, profile: u64, on: bool, _: &mut App) -> bool {
+        unsafe { bc::bc_profile_set_secure_connections(profile, on) }
+    }
+
     fn keeps_passkeys(&self) -> bool {
         crate::platform::keeps_passkeys()
     }
@@ -1425,6 +1483,16 @@ impl Browser for Engine {
 
     fn lay_out_page(&self, frame: Bounds<Pixels>, radius: f32, _: &mut App) {
         set_page_frame(self.window, (frame, radius));
+    }
+
+    fn set_agent_page_size(&self, size: Size<Pixels>, _: &mut App) {
+        unsafe {
+            bc::bc_window_set_agent_page_size(
+                self.window,
+                f64::from(f32::from(size.width)),
+                f64::from(f32::from(size.height)),
+            )
+        };
     }
 
     fn preview_page_moved(&self, page: (Bounds<Pixels>, f32), cx: &mut App) {
@@ -2264,6 +2332,14 @@ impl Browser for Engine {
                 unsafe { bc::bc_window_select(window, tab) };
             }
         });
+    }
+
+    fn show_tile(&self, tab: u64, at: Bounds<Pixels>, radius: f32, takes_wheel: bool) -> bool {
+        unsafe { bc::bc_tab_show_tile(tab, self.ui_view, rect(at), f64::from(radius), takes_wheel) }
+    }
+
+    fn end_tile(&self, tab: u64) {
+        unsafe { bc::bc_tab_end_tile(tab) };
     }
 
     fn tab_to_new_window(&self, tab: u64, at: Option<Point<f32>>, grab: Point<f32>, cx: &mut App) {

@@ -22,7 +22,7 @@ use crate::command_bar::choices;
 use crate::product::PRODUCT;
 use crate::shell::MenuEntry;
 use crate::shell::picture::PagePicture;
-use crate::shell::{Command, Folders, Page, Shell, recorder::Recorder};
+use crate::shell::{Command, Folders, Page, Shell, Trouble, recorder::Recorder};
 use crate::text_input::TextInput;
 use crate::tokens::shell::conversation::ilo::TEXT_LINE as ILO_TEXT_LINE;
 use crate::tokens::shell::conversation::{INSET, SITE, SITE_GAP, STRETCH_GAP, TRACE_LINE};
@@ -44,6 +44,7 @@ pub(super) fn card() -> Card {
         name: "Claude".into(),
         replies: true,
         title: "Flight to Lisbon".into(),
+        unnamed: false,
         status: "Searching flights".into(),
         steps: Vec::new(),
         last_tab: None,
@@ -92,6 +93,7 @@ pub(super) fn conversation(steps: usize) -> Conversation {
         about: format!("{PRODUCT} · Haiku · Working").into(),
         asked: "a flight to Lisbon next Friday".into(),
         page: None,
+        chips: Vec::new(),
         lines: vec![Line::Trace(Trace {
             key: 0,
             running: true,
@@ -101,6 +103,7 @@ pub(super) fn conversation(steps: usize) -> Conversation {
         })],
         tabs: vec![(30, "skyscanner.net".into())],
         on: Some(30),
+        handed: Vec::new(),
         held: Vec::new(),
         stoppable: true,
         live: Default::default(),
@@ -885,7 +888,7 @@ fn a_working_tasks_pages_all_say_working_where_each_is_read(cx: &mut TestAppCont
         cx.run_until_parked();
     }
     let tiles = view.read_with(cx, |view, _| {
-        [30, 31].map(|tab| view.said_logged.borrow().get(&tab).copied())
+        [30, 31].map(|tab| view.said_logged.borrow().get(&tab).map(|(says, _)| *says))
     });
     assert_eq!(tiles, [Some("Working"); 2], "the rail's tiles");
 }
@@ -934,6 +937,7 @@ fn a_tile_turning_to_needs_you_comes_into_sight_once(cx: &mut TestAppContext) {
         space: 3,
         doing: "".into(),
         held: vec![(35, "Sign in".into())],
+        taken: Vec::new(),
     };
     shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
     assert!(
@@ -1013,6 +1017,7 @@ fn a_needs_you_page_opens_once_the_page_left_is_back(cx: &mut TestAppContext) {
         space: 3,
         doing: "".into(),
         held: vec![(31, "Sign in".into())],
+        taken: Vec::new(),
     };
     shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
     draw(cx);
@@ -1110,6 +1115,7 @@ fn needs_you_beside_typing(
         space: 3,
         doing: "".into(),
         held: vec![(31, "Sign in".into())],
+        taken: Vec::new(),
     };
     shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
     for _ in 0..2 {
@@ -2436,6 +2442,7 @@ fn the_focus_command_never_leaves_a_page_the_user_has(cx: &mut TestAppContext) {
         space: 3,
         doing: "".into(),
         held: vec![(30, "Sign in".into())],
+        taken: Vec::new(),
     };
     shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
     cx.run_until_parked();
@@ -3765,6 +3772,431 @@ fn a_helpers_line_under_way_shimmers_unless_motion_is_reduced(cx: &mut TestAppCo
     cx.update(|_, cx| cx.set_reduce_motion(true));
 }
 
+/// Its pages show live in their pictures in the rail, where the core can (#4115): a tile's click
+/// watches its page as that tile grown to the area, never the window's page (#3788), which goes
+/// back to its picture once the page is back, and every tile ends as the task closes.
+#[gpui::test]
+fn its_pages_are_live_in_the_rail_and_end_as_it_goes(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    host.shows_tiles.set(Some(true));
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(conversation(1)), cx)
+    });
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let draw = |cx: &mut VisualTestContext| {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        host.take()
+    };
+    let did = draw(cx);
+    assert!(
+        did.iter().any(|line| line.starts_with("tile 30 at ")),
+        "not live in the rail: {did:?}"
+    );
+
+    let (_, at) = view.read_with(cx, |view, _| view.drawn.borrow()[0]);
+    cx.simulate_click(at.center(), Modifiers::none());
+    let did = draw(cx);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.task_shown()),
+        Some((3, Some(30)))
+    );
+    assert!(
+        did.iter().any(|line| line.starts_with("tile 30 at ")),
+        "the watch didn't grow the tile: {did:?}"
+    );
+    assert!(
+        !did.contains(&"end tile 30".to_string()) && !did.contains(&"select 30".to_string()),
+        "the watched page left its tile: {did:?}"
+    );
+
+    cx.simulate_keystrokes("escape");
+    let did = draw(cx);
+    assert!(
+        did.iter().any(|line| line.starts_with("tile 30 at ")),
+        "not back in its picture with its page back: {did:?}"
+    );
+
+    shell.update(cx, |shell, cx| shell.close_task(cx));
+    cx.run_until_parked();
+    assert!(
+        host.take().contains(&"end tile 30".to_string()),
+        "live with the task closed"
+    );
+}
+
+/// Standing on a page, the conversation is in its panel with no rail to place tiles in, so none
+/// of its other pages stays live: they end as the watch begins, and the tile of the page left
+/// behind ends as the user stands on another, whose own tile is the one shown. Only tiles move
+/// for it: no page is the window's, laid out or shown in its Space.
+#[gpui::test]
+fn standing_on_a_page_ends_the_conversations_other_tiles(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    host.shows_tiles.set(Some(true));
+    let mut talk = conversation(1);
+    talk.tabs = vec![(30, "tickets.example".into()), (31, "seats.example".into())];
+    shell.update(cx, |shell, cx| {
+        shell.set_tabs(
+            3,
+            Vec::new(),
+            vec![30, 31],
+            Vec::new(),
+            Folders::default(),
+            cx,
+        );
+        shell.set_conversation(Some(talk), cx);
+    });
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let draw = |cx: &mut VisualTestContext| {
+        shell.update(cx, |_, cx| cx.notify());
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        host.take()
+    };
+    let shown = |did: &[String], tab: u64| {
+        did.iter()
+            .any(|line| line.starts_with(&format!("tile {tab} at ")))
+    };
+    let ended = |did: &[String], tab: u64| did.contains(&format!("end tile {tab}"));
+    let untouched = |did: &[String]| {
+        !did.iter()
+            .any(|line| ["select 30", "select 31", "show space 3"].contains(&line.as_str()))
+    };
+    let did = draw(cx);
+    assert!(
+        shown(&did, 30) && shown(&did, 31),
+        "not both live in the rail: {did:?}"
+    );
+
+    let (_, at) = view.read_with(cx, |view, _| view.drawn.borrow()[0]);
+    cx.simulate_click(at.center(), Modifiers::none());
+    let did = draw(cx);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.task_shown()),
+        Some((3, Some(30)))
+    );
+    assert!(shell.read_with(cx, |shell, _| shell.task_standing()));
+    assert!(
+        ended(&did, 31),
+        "the other page's tile stayed live beside the page stood on: {did:?}"
+    );
+    assert!(
+        shown(&did, 30) && !ended(&did, 30),
+        "the watched page left its tile: {did:?}"
+    );
+    assert!(untouched(&did), "a page was the window's: {did:?}");
+
+    assert!(shell.update(cx, |shell, cx| shell.stand_on_task_page(31, None, None, cx)));
+    let did = draw(cx);
+    assert!(
+        ended(&did, 30),
+        "the page left behind kept its tile: {did:?}"
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.task_shown()),
+        Some((3, Some(31)))
+    );
+    assert!(
+        shown(&did, 31) && !ended(&did, 31),
+        "the page stood on isn't in its tile: {did:?}"
+    );
+    assert!(untouched(&did), "a page was the window's: {did:?}");
+    // Drawn again with nothing changed, nothing more is asked of either tile.
+    let did = draw(cx);
+    assert!(
+        !did.iter().any(|line| line.contains("tile")),
+        "a tile was asked for again: {did:?}"
+    );
+}
+
+/// A close a page of the user's refuses brings a page watched in its tile back in that tile grown
+/// to the area (#3788, #4202): it goes back to its picture for the close, and the window never
+/// shows the agent's tab.
+#[gpui::test]
+fn a_refused_close_brings_the_watched_tile_back(cx: &mut TestAppContext) {
+    use crate::shell::{DialogKind, PageDialog, PageReply};
+    let (shell, host, cx) = shown(cx);
+    host.shows_tiles.set(Some(true));
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(conversation(1)), cx)
+    });
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let draw = |cx: &mut VisualTestContext| {
+        shell.update(cx, |_, cx| cx.notify());
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        host.take()
+    };
+    draw(cx);
+    let (_, at) = view.read_with(cx, |view, _| view.drawn.borrow()[0]);
+    cx.simulate_click(at.center(), Modifiers::none());
+    draw(cx);
+
+    shell.update(cx, |shell, cx| shell.run(Command::CloseWindow, "ui", cx));
+    let did = draw(cx);
+    assert!(
+        !did.contains(&"end tile 30".to_string()),
+        "the tile ended for the close: {did:?}"
+    );
+    let dialog = PageDialog {
+        id: 7,
+        kind: DialogKind::Leave,
+        title: "".into(),
+        message: "".into(),
+        text: "".into(),
+        accept: "Leave".into(),
+        cancel: "Stay".into(),
+        check: "".into(),
+        username: "".into(),
+        password: "".into(),
+    };
+    shell.update(cx, |shell, cx| shell.set_page_dialog(10, Some(dialog), cx));
+    draw(cx);
+    let stay = PageReply {
+        accept: false,
+        text: String::new(),
+        password: String::new(),
+        checked: false,
+    };
+    shell.update(cx, |shell, cx| shell.answer_page_dialog(10, 7, stay, cx));
+    let did = draw(cx);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.task_shown()),
+        Some((3, Some(30))),
+        "Stay didn't bring the page watched back: {did:?}"
+    );
+    assert!(
+        did.iter().any(|line| line.starts_with("tile 30 at ")),
+        "the page watched isn't its tile again: {did:?}"
+    );
+    assert!(
+        !did.contains(&"select 30".to_string()),
+        "the window showed the agent's tab: {did:?}"
+    );
+}
+
+/// Only a picture wholly in the rail's view is live: where the row under the header holds more
+/// than fit, those past its edge keep their pictures until it scrolls to them, and those it
+/// scrolls away from end.
+#[gpui::test]
+fn only_a_picture_wholly_in_the_rails_view_is_live(cx: &mut TestAppContext) {
+    use crate::tokens::shell::task::RAIL_BREAKPOINT;
+    use gpui::size;
+    let (shell, host, cx) = shown(cx);
+    host.shows_tiles.set(Some(true));
+    cx.simulate_resize(size(px(RAIL_BREAKPOINT - 100.), px(900.)));
+    let mut talk = conversation(1);
+    talk.tabs = (30..36)
+        .map(|tab| (tab, "tickets.example".into()))
+        .collect();
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let live = |cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let did = host.take();
+        let shown = |tab: u64| {
+            did.iter()
+                .any(|line| line.starts_with(&format!("tile {tab} at ")))
+        };
+        let ended = |tab: u64| did.contains(&format!("end tile {tab}"));
+        (did.clone(), shown(30), shown(35), ended(30))
+    };
+    let (did, first, last, _) = live(cx);
+    assert!(first, "the first picture isn't live: {did:?}");
+    assert!(!last, "a picture past the row's edge is live: {did:?}");
+
+    view.update(cx, |view, _| {
+        view.rail_scroll
+            .set_offset(gpui::point(px(-10_000.), px(0.)))
+    });
+    let (did, _, last, first_ended) = live(cx);
+    assert!(last, "the last picture isn't live, scrolled to: {did:?}");
+    assert!(
+        first_ended,
+        "the first picture, scrolled away, is still live: {did:?}"
+    );
+}
+
+/// Every door to a page goes through its tile where the core shows them, as the sidebar's row and
+/// the strip's key stop do through watch_task_page: the page only watched is never the window's.
+/// A handoff while the user types in the reply field beside it leaves the field its keyboard and
+/// its words, and asks no "focus page".
+#[gpui::test]
+fn a_watch_from_any_door_is_a_tile_and_a_handoff_leaves_the_reply_field(cx: &mut TestAppContext) {
+    use crate::agents::Status;
+    let (shell, host, cx) = shown(cx);
+    host.shows_tiles.set(Some(true));
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(conversation(1)), cx)
+    });
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let draw = |cx: &mut VisualTestContext| {
+        view.update(cx, |_, cx| cx.notify());
+        shell.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        host.take()
+    };
+    draw(cx);
+
+    assert!(shell.update(cx, |shell, cx| {
+        shell.watch_task_page(30, Default::default(), None, false, cx)
+    }));
+    let did = draw(cx);
+    assert!(
+        did.iter().any(|line| line.starts_with("tile 30 at ")),
+        "the watch didn't grow the tile: {did:?}"
+    );
+    assert!(
+        !did.contains(&"select 30".to_string()),
+        "a page only watched is the window's: {did:?}"
+    );
+
+    let reply = view.read_with(cx, |view, cx| view.reply.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&reply, cx));
+    cx.simulate_input("Ryanair");
+    draw(cx);
+    let held = Status {
+        agent: "task-1".into(),
+        name: "Claude".into(),
+        space: 3,
+        doing: "".into(),
+        held: vec![(30, "Sign in".into())],
+        taken: Vec::new(),
+    };
+    shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
+    let mut did = draw(cx);
+    shell.update(cx, |shell, _| shell.age_watch_press());
+    did.extend(draw(cx));
+    assert!(
+        !did.iter().any(|line| line.starts_with("focus page")),
+        "{did:?}"
+    );
+    assert!(cx.update(|window, _| reply.is_focused(window)), "{did:?}");
+    assert_eq!(
+        view.read_with(cx, |view, cx| view.reply.read(cx).text().to_string()),
+        "Ryanair"
+    );
+}
+
+/// The thread of `card` shown with its page 30 watched, so the user stands on it beside the
+/// panel, and `lines` for its conversation's.
+fn standing_on_page_30(
+    card: Card,
+    lines: Vec<Line>,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Shell>,
+    Rc<Recorder>,
+    Entity<super::TalkView>,
+    &mut VisualTestContext,
+) {
+    let (shell, host, cx) = shown_with(card, cx);
+    host.shows_tiles.set(Some(true));
+    let talk = Conversation {
+        lines,
+        ..conversation(1)
+    };
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    assert!(shell.update(cx, |shell, cx| {
+        shell.watch_task_page(30, Default::default(), None, false, cx)
+    }));
+    view.update(cx, |_, cx| cx.notify());
+    shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(
+        shell.read_with(cx, |shell, _| shell.task_standing()),
+        "the watch doesn't stand on the page"
+    );
+    (shell, host, view, cx)
+}
+
+/// What Focus Agent Question's key from the UI wrote of leaving the page watched.
+fn focus_key_heard(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+    crate::heard::listen();
+    shell.update(cx, |shell, cx| {
+        shell.run(Command::FocusAgentQuestion, "ui", cx)
+    });
+    cx.run_until_parked();
+    (crate::heard::take().into_iter())
+        .filter(|line| line.starts_with("browser: focus key leaves task page "))
+        .collect()
+}
+
+/// Standing on a thread's page with a question asked in the panel, Focus Agent Question's key
+/// takes the question: its first button rings, and the page stays watched.
+#[gpui::test]
+fn standing_on_a_page_the_focus_key_takes_the_question_asked(cx: &mut TestAppContext) {
+    let asked = Line::Ilo(IloLine {
+        key: 7,
+        kind: IloKind::Stopped {
+            tab: 30,
+            at: "Place order".into(),
+            doing: "clicking “Place order”".into(),
+            why: Why::Order,
+            tier: Tier::Work,
+            count: 1,
+        },
+        settled: false,
+    });
+    let (shell, _host, view, cx) = standing_on_page_30(card(), vec![asked], cx);
+    let left = focus_key_heard(&shell, cx);
+    assert_eq!(view.read_with(cx, |view, _| view.ilo_ring(7)), Some(0));
+    assert_eq!(left, Vec::<String>::new(), "the key left the page");
+    assert!(shell.read_with(cx, |shell, _| shell.task_standing()));
+    let reply = view.read_with(cx, |view, cx| view.reply.focus_handle(cx));
+    assert!(
+        !cx.update(|window, _| reply.is_focused(window)),
+        "the field took the keyboard from the question"
+    );
+}
+
+/// With nothing asked, the key takes the panel's field, and the page stays watched.
+#[gpui::test]
+fn standing_on_a_page_the_focus_key_takes_the_field_with_nothing_asked(cx: &mut TestAppContext) {
+    let (shell, host, view, cx) = standing_on_page_30(card(), Vec::new(), cx);
+    let reply = view.read_with(cx, |view, cx| view.reply.focus_handle(cx));
+    let window_own = shell.read_with(cx, |shell, _| shell.focus_handle.clone());
+    cx.update(|window, cx| window.focus(&window_own, cx));
+    assert!(!cx.update(|window, _| reply.is_focused(window)));
+    host.take();
+    let left = focus_key_heard(&shell, cx);
+    assert!(
+        cx.update(|window, _| reply.is_focused(window)),
+        "the key didn't give the panel's field the keyboard"
+    );
+    assert!(
+        host.take().contains(&"focus ui".to_string()),
+        "the keyboard wasn't taken from the page"
+    );
+    assert_eq!(left, Vec::<String>::new(), "the key left the page");
+    assert!(shell.read_with(cx, |shell, _| shell.task_standing()));
+    assert!(view.read_with(cx, |view, _| view.ilo_keys.is_none()));
+}
+
+/// Where the panel has neither, an outside app's thread with nothing asked, the key leaves the
+/// page for the conversation, and says so once.
+#[gpui::test]
+fn standing_on_a_page_the_focus_key_leaves_it_where_the_panel_has_neither(cx: &mut TestAppContext) {
+    let outside = Card {
+        replies: false,
+        ..card()
+    };
+    let (shell, _host, view, cx) = standing_on_page_30(outside, Vec::new(), cx);
+    assert!(!view.read_with(cx, |view, _| view.takes_reply()));
+    let left = focus_key_heard(&shell, cx);
+    assert_eq!(left, ["browser: focus key leaves task page 30"]);
+    assert!(
+        !shell.read_with(cx, |shell, _| shell.task_standing()),
+        "the page is still stood on"
+    );
+    // Back in the conversation the key has nothing to leave.
+    assert_eq!(focus_key_heard(&shell, cx), Vec::<String>::new());
+}
+
 /// Where task-1's folder chip under the reply field was drawn, with its conversation `talk`.
 fn folder_chip_with(
     talk: Conversation,
@@ -3817,6 +4249,176 @@ fn the_folder_a_task_holds_is_under_its_reply_field_with_revoke(cx: &mut TestApp
 fn a_task_without_a_folder_has_no_folder_chip(cx: &mut TestAppContext) {
     let (drawn, _, _) = folder_chip_with(conversation(0), cx);
     assert!(drawn.is_none(), "a folder chip for a task that holds none");
+}
+
+/// Tab 30's page as the core reports it with `trouble`.
+fn page_in(trouble: Trouble) -> Page {
+    Page {
+        url: "https://skyscanner.net/".into(),
+        trouble,
+        ..Page::default()
+    }
+}
+
+/// A page that died stands in the rail under the crash card's glyph, in its picture's middle
+/// (#3433). Its tile stays the core's, which hides it and shows it again: nothing here ends it or
+/// pictures it anew, so no page is asked to draw there, and a click still shows the page large,
+/// where the card is. Once the page loads again, whoever loaded it, the glyph goes and the tile
+/// is the live one it was.
+#[gpui::test]
+fn a_rail_tile_whose_page_died_has_the_cards_glyph_until_it_loads_again(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    host.shows_tiles.set(Some(true));
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(conversation(1)), cx)
+    });
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let draw = |cx: &mut VisualTestContext| {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        host.take()
+    };
+    let glyph = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let drawn = view.crashed_drawn.borrow();
+            drawn.iter().find(|(tab, _)| *tab == 30).map(|(_, at)| *at)
+        })
+    };
+    let asked = |did: &[String], what: &str| did.iter().any(|line| line.starts_with(what));
+    let did = draw(cx);
+    assert!(asked(&did, "tile 30 at "), "not live in the rail: {did:?}");
+    assert_eq!(glyph(cx), None, "a live page's tile has the glyph");
+
+    shell.update(cx, |shell, cx| {
+        shell.set_page(30, page_in(Trouble::Crashed), cx)
+    });
+    let did = draw(cx);
+    let (_, tile) = view.read_with(cx, |view, _| view.drawn.borrow()[0]);
+    let at = glyph(cx).expect("a dead page's tile has no glyph");
+    // To the half point either way, as the glyph is laid out on whole points and a tile isn't.
+    let off = at.center() - tile.center();
+    assert!(
+        off.x.abs() <= px(0.5) && off.y.abs() <= px(0.5),
+        "not in its picture's middle: {at:?} in {tile:?}"
+    );
+    assert!(
+        !asked(&did, "tile 30 at ")
+            && !asked(&did, "end tile 30")
+            && !asked(&did, "task picture 30"),
+        "a dead page's tile was moved, ended or pictured: {did:?}"
+    );
+
+    cx.simulate_click(tile.center(), Modifiers::none());
+    let did = draw(cx);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.task_shown()),
+        Some((3, Some(30))),
+        "a click on a dead page's tile didn't show it large"
+    );
+    assert!(
+        shell.read_with(cx, |shell, _| shell.crash_cards.contains_key(&30)),
+        "shown large, the dead page has no card"
+    );
+    assert!(!asked(&did, "end tile 30"), "the tile ended: {did:?}");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(
+        glyph(cx).is_some(),
+        "back in the rail, still dead, no glyph"
+    );
+
+    shell.update(cx, |shell, cx| {
+        shell.set_page(30, page_in(Trouble::Fine), cx)
+    });
+    let did = draw(cx);
+    assert_eq!(
+        glyph(cx),
+        None,
+        "the glyph stayed on a page that loaded again"
+    );
+    assert!(
+        !asked(&did, "end tile 30"),
+        "loaded again, its tile ended: {did:?}"
+    );
+}
+
+/// A dead page's tile says its name alone: its state's word goes with the death and comes back
+/// with the load, and the other tiles keep theirs.
+#[gpui::test]
+fn a_dead_pages_tile_leaves_its_word_out_until_it_loads_again(cx: &mut TestAppContext) {
+    let mut working = card();
+    working.pages = vec![30, 31];
+    let (shell, _, cx) = shown_with(working, cx);
+    let mut talk = conversation(1);
+    talk.tabs = vec![(30, "tickets.example".into()), (31, "seats.example".into())];
+    shell.update(cx, |shell, cx| {
+        let folders = Folders::default();
+        shell.set_tabs(3, Vec::new(), vec![30, 31], Vec::new(), folders, cx);
+        shell.set_conversation(Some(talk), cx)
+    });
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let mut says = |trouble: Option<Trouble>, cx: &mut VisualTestContext| {
+        if let Some(trouble) = trouble {
+            shell.update(cx, |shell, cx| shell.set_page(30, page_in(trouble), cx));
+        }
+        for _ in 0..2 {
+            view.update(cx, |_, cx| cx.notify());
+            shell.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        view.read_with(cx, |view, _| {
+            [30, 31].map(|tab| view.said_logged.borrow().get(&tab).map(|(says, _)| *says))
+        })
+    };
+    assert_eq!(says(None, cx), [Some("Working"); 2]);
+    assert_eq!(
+        says(Some(Trouble::Crashed), cx),
+        [Some(""), Some("Working")],
+        "a dead page's tile kept its word"
+    );
+    assert_eq!(
+        says(Some(Trouble::Fine), cx),
+        [Some("Working"); 2],
+        "loaded again, its word didn't come back"
+    );
+}
+
+/// The picture a dead page's tile ends on comes back empty, as there's no page to picture
+/// (#3433): the rail keeps the one it had, which the wash and the glyph stand over.
+#[gpui::test]
+fn an_empty_picture_at_a_dead_tiles_end_leaves_the_one_the_rail_had(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    host.shows_tiles.set(Some(true));
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(conversation(1)), cx)
+    });
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let request = picture_request(&shell, 30, cx);
+    let picture = PagePicture::from_bgra(vec![255; 4 * 4], 2, 2);
+    shell.update(cx, |shell, cx| shell.page_pictured(request, picture, cx));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let held = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let held = view.pictures.iter().find(|(tab, ..)| *tab == 30);
+            held.and_then(|(.., picture)| picture.as_ref().map(PagePicture::size))
+        })
+    };
+    assert_eq!(held(cx), Some((2., 2.)));
+
+    shell.update(cx, |shell, cx| {
+        shell.set_page(30, page_in(Trouble::Crashed), cx)
+    });
+    let tiles = view.read_with(cx, |view, _| view.tiles.clone());
+    cx.update(|_, cx| tiles.end_all(cx));
+    let asked = tiles.asked_at_ends();
+    assert_eq!(asked.len(), 1, "the tile's end asked for no picture");
+    shell.update(cx, |shell, cx| shell.page_pictured(asked[0], None, cx));
+    assert_eq!(
+        held(cx),
+        Some((2., 2.)),
+        "an empty picture took the place of the one the rail had"
+    );
 }
 
 /// A stretch at work stands open, its steps flat at one indent with no page's line over them and
@@ -4666,7 +5268,8 @@ fn the_page_row_answers_the_pointer_and_the_ring_alike_in_each_case(cx: &mut Tes
                 false => cx.simulate_click(at.center(), Modifiers::none()),
             }
             cx.run_until_parked();
-            // A click moves the pointer, which takes down a tooltip it rested under, such as an
+            // The way back's tip under the pointer is the pointer's alone, and no act of it. A
+            // click moves the pointer, which takes down a tooltip it rested under, such as an
             // outside app's line's in the sidebar; a key doesn't.
             let calls: Vec<String> = (host.take().into_iter())
                 .filter(|call| {
@@ -4723,6 +5326,7 @@ fn row_cases() -> Vec<RowCaseShown> {
         space: 3,
         doing: "Searching flights".into(),
         held: Vec::new(),
+        taken: Vec::new(),
     };
     let held = |agent: &str, name: &str, why: &str| Status {
         held: vec![(30, why.into())],
@@ -4776,6 +5380,7 @@ fn row_cases() -> Vec<RowCaseShown> {
     let elsewhere = Conversation {
         tabs: vec![(30, "skyscanner.net".into()), (31, "maat.pt".into())],
         on: Some(31),
+        handed: Vec::new(),
         ..conversation(3)
     };
     let (session, session_talk) = session_panel();
@@ -4859,7 +5464,37 @@ fn row_cases() -> Vec<RowCaseShown> {
             ..case(
                 "between steps",
                 &card(),
-                between,
+                between.clone(),
+                Some(at_work("task-1", "Claude")),
+            )
+        },
+        // A tab the user handed the thread: the way back after the row's button, and alone at the
+        // row's right where the row has no case.
+        RowCaseShown {
+            ring: vec!["Page", "TakeOver", "Return"],
+            button: Some(StripStop::Return),
+            command: task_take_over,
+            ..case(
+                "working on a handed tab",
+                &card(),
+                Conversation {
+                    handed: vec![30],
+                    ..conversation(3)
+                },
+                Some(at_work("task-1", "Claude")),
+            )
+        },
+        RowCaseShown {
+            ring: vec!["Return"],
+            button: Some(StripStop::Return),
+            command: task_take_over,
+            ..case(
+                "between steps on a handed tab",
+                &card(),
+                Conversation {
+                    handed: vec![30],
+                    ..between.clone()
+                },
                 Some(at_work("task-1", "Claude")),
             )
         },
@@ -5053,6 +5688,7 @@ fn the_page_row_holds_one_case_at_a_time(cx: &mut TestAppContext) {
     assert!(matches!(row(held, None, cx).case, Some(RowCase::Yours(_))));
     let elsewhere = Conversation {
         on: Some(31),
+        handed: Vec::new(),
         ..conversation(3)
     };
     assert_eq!(
@@ -5211,6 +5847,149 @@ fn a_kept_card_is_told_only_of_a_picture_an_agent_could_have_had(cx: &mut TestAp
 
     shell.update(cx, |shell, _| shell.private = true);
     assert_eq!(taken(&|_, _| {}, cx), None);
+}
+
+/// The thread's pages: tab 30 the user handed it and 31 one it opened, each loaded, shown.
+fn handed_and_opened(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Shell>,
+    Rc<Recorder>,
+    Entity<super::TalkView>,
+    &mut VisualTestContext,
+) {
+    let mut working = card();
+    working.pages = vec![30, 31];
+    let (shell, host, cx) = shown_with(working, cx);
+    cx.simulate_a11y_activation();
+    let talk = Conversation {
+        tabs: vec![(30, "tickets.example".into()), (31, "seats.example".into())],
+        handed: vec![30],
+        ..conversation(1)
+    };
+    shell.update(cx, |shell, cx| {
+        let folders = Folders::default();
+        shell.set_tabs(3, Vec::new(), vec![30, 31], Vec::new(), folders, cx);
+        for (tab, url) in [
+            (30, "https://tickets.example/"),
+            (31, "https://seats.example/"),
+        ] {
+            let page = Page {
+                url: url.into(),
+                loading: false,
+                ..Page::default()
+            };
+            shell.set_page(tab, page, cx);
+        }
+        shell.set_conversation(Some(talk), cx)
+    });
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    redraw(&shell, &view, cx);
+    redraw(&shell, &view, cx);
+    (shell, host, view, cx)
+}
+
+/// What a screen reader has, each node's role and words.
+fn spoken(
+    cx: &mut VisualTestContext,
+) -> Vec<(gpui::Role, String, Option<gpui::Bounds<gpui::Pixels>>)> {
+    let tree = cx.a11y_tree().expect("GPUI built a tree");
+    let scale = f64::from(cx.update(|window, _| window.scale_factor()));
+    let point = |x: f64, y: f64| point(px((x / scale) as f32), px((y / scale) as f32));
+    (tree.nodes.into_iter())
+        .map(|(_, node)| {
+            let at = (node.bounds())
+                .map(|at| gpui::Bounds::from_corners(point(at.x0, at.y0), point(at.x1, at.y1)));
+            (
+                node.role(),
+                node.label().unwrap_or_default().to_string(),
+                at,
+            )
+        })
+        .collect()
+}
+
+/// Only a tab the user handed the thread has the way back on its tile, named Z34, and its tile
+/// is spoken with Z35 after its own words; a page the thread opened has neither. A click on it
+/// returns the tab, and isn't the tile's, which would stand on the page.
+#[gpui::test]
+fn only_a_handed_tabs_tile_has_the_way_back(cx: &mut TestAppContext) {
+    use gpui::Role;
+    let (_, host, _, cx) = handed_and_opened(cx);
+    let nodes = spoken(cx);
+    let backs: Vec<_> = (nodes.iter())
+        .filter(|(role, said, _)| *role == Role::Button && said == super::words::RETURN_TAB)
+        .collect();
+    assert_eq!(
+        backs.len(),
+        1,
+        "one way back, on the handed tab's tile: {nodes:?}"
+    );
+    let yours: Vec<_> = (nodes.iter())
+        .filter(|(_, said, _)| said.ends_with(&format!(", {}", super::words::YOUR_TAB)))
+        .map(|(_, said, _)| said.as_str())
+        .collect();
+    assert_eq!(
+        yours.len(),
+        1,
+        "only the handed tab's tile says it's theirs: {nodes:?}"
+    );
+    assert!(
+        !yours[0].contains("seats"),
+        "the page the thread opened says it's the user's: {yours:?}"
+    );
+    let at = backs[0].2.expect("a drawn button has its place");
+    host.take();
+    cx.simulate_click(at.center(), Modifiers::none());
+    cx.run_until_parked();
+    let calls: Vec<String> = (host.take().into_iter())
+        .filter(|call| !call.starts_with("tooltip") && !call.starts_with("picture"))
+        .collect();
+    assert_eq!(calls, ["task task-1 ReturnTab(30)"], "the way back's click");
+}
+
+/// A handed tab's page menu has the way back first, over a line, and choosing it returns the
+/// tab without running any of the page's commands; a page the thread opened has no such row.
+#[gpui::test]
+fn a_handed_tabs_page_menu_has_the_way_back_first(cx: &mut TestAppContext) {
+    use crate::shell::page_menu::PageMenuItem;
+    let (shell, host, _, cx) = handed_and_opened(cx);
+    let copy = PageMenuItem {
+        command: 4,
+        title: "Copy".into(),
+        parent: None,
+        enabled: true,
+        checked: false,
+    };
+    let titles = |host: &Recorder| -> Vec<String> {
+        (host.entries.borrow().iter())
+            .map(|entry| entry.title.to_string())
+            .collect()
+    };
+    shell.update(cx, |shell, cx| {
+        shell.show_page_menu(31, vec![copy.clone()], point(px(400.), px(300.)), cx)
+    });
+    assert_eq!(titles(&host), ["Copy"], "a page the thread opened");
+    cx.update(|_, cx| host.choose("Copy", cx));
+    host.take();
+    shell.update(cx, |shell, cx| {
+        shell.show_page_menu(30, vec![copy.clone()], point(px(400.), px(300.)), cx)
+    });
+    assert_eq!(
+        titles(&host),
+        [super::words::RETURN_TAB, "", "Copy"],
+        "a handed tab"
+    );
+    cx.update(|_, cx| host.choose(super::words::RETURN_TAB, cx));
+    cx.run_until_parked();
+    let calls: Vec<String> = (host.take().into_iter())
+        .filter(|call| !call.starts_with("picture") && !call.starts_with("context menu"))
+        .collect();
+    assert_eq!(
+        calls,
+        ["page menu 30 closes", "task task-1 ReturnTab(30)"],
+        "the way back's row"
+    );
 }
 
 /// Task-1's conversation of `lines` lines of its own and then `last`, which scroll.
@@ -5741,6 +6520,8 @@ fn the_panels_row_cuts_the_model_only_where_it_hasnt_room(cx: &mut TestAppContex
         }
     }
 }
+
+mod picks;
 
 /// The sign over the composer as last drawn: what it said, and where.
 fn sign_drawn(

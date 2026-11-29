@@ -474,7 +474,7 @@ impl Browser for Fake {
         self.later(cx, move |shell, cx| shell.set_selected(tab, cx));
     }
 
-    fn close(&self, tab: u64, _split: bool, cx: &mut App) {
+    fn close(&self, tab: u64, _split: bool, _: &dyn Fn(u64) -> SharedString, cx: &mut App) {
         self.later(cx, move |shell, cx| {
             let mut today = shell.today().to_vec();
             let Some(index) = today.iter().position(|&id| id == tab) else {
@@ -523,7 +523,7 @@ impl Browser for Fake {
     }
 
     // The made-up tabs stay in their Space.
-    fn move_to_space(&self, _: u64, _: u64, _: &mut App) {}
+    fn move_to_space(&self, _: u64, _: u64, _: &dyn Fn(u64) -> SharedString, _: &mut App) {}
 
     fn move_folder_to_space(&self, _: u64, _: u64, _: &mut App) {}
 
@@ -1102,6 +1102,11 @@ impl Browser for Fake {
             ],
             _ => Vec::new(),
         }
+    }
+
+    // Every made-up tab is a page on the web, and the user's.
+    fn tabs_to_hand(&self, _: Option<&str>, _: u64, tabs: &[u64], _: &App) -> Vec<u64> {
+        tabs.to_vec()
     }
 
     fn day_starts(&self) -> [f64; 4] {
@@ -1691,6 +1696,15 @@ impl Browser for Fake {
 
     fn delete_profile(&self, _: u64, _: &mut App) {}
 
+    // On, as a new profile has it; the preview keeps no setting.
+    fn secure_connections(&self, _: u64) -> Option<bool> {
+        Some(true)
+    }
+
+    fn set_secure_connections(&self, _: u64, _: bool, _: &mut App) -> bool {
+        false
+    }
+
     fn favorites_scope(&self, _: &mut App) -> shell::FavoritesScope {
         shell::FavoritesScope::default()
     }
@@ -1708,6 +1722,8 @@ impl Browser for Fake {
 
     // There's no page, and the window's buttons stay where GPUI put them.
     fn lay_out_page(&self, _: Bounds<Pixels>, _: f32, _: &mut App) {}
+
+    fn set_agent_page_size(&self, _: Size<Pixels>, _: &mut App) {}
 
     fn set_focus_color(&self, _: u32, _: &mut App) {}
 
@@ -2237,6 +2253,7 @@ impl command_bar::Host for PreviewBar {
         _: Option<String>,
         _: Option<&'static str>,
         _: browser::agents::files::Picked,
+        _: browser::agents::task::handed::Picked,
         _: &mut App,
     ) {
     }
@@ -2249,6 +2266,7 @@ impl command_bar::Host for PreviewBar {
         _: Option<String>,
         _: Option<&'static str>,
         _: browser::agents::files::Picked,
+        _: browser::agents::task::handed::Picked,
         _: &mut App,
     ) {
     }
@@ -2453,6 +2471,7 @@ fn preview_task_ring(shell: WeakEntity<Shell>, cx: &mut App) {
                     space: FIRST_TASK,
                     doing: "Clicking “Tickets”".into(),
                     held,
+                    taken: Vec::new(),
                 };
                 shell.set_agent_status(vec![status], cx);
                 // A page handed to the user has nothing at work on it, so no ring.
@@ -3135,6 +3154,8 @@ fn main() {
                             space: first_space + 1,
                             doing: "Clicked · en.wikipedia.org".into(),
                             held,
+                            // =back's tab is the one the user took over.
+                            taken: (back.then_some(reading[3])).into_iter().collect(),
                         };
                         shell.set_agent_status(vec![status], cx);
                         if handoff {
@@ -3240,6 +3261,7 @@ fn main() {
                                 space: card.space,
                                 doing: SharedString::default(),
                                 held: vec![(FIRST_TASK + 202, "Sign in".into())],
+                                taken: Vec::new(),
                             };
                             shell.set_agent_status(vec![status], cx);
                         }

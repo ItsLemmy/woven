@@ -1,5 +1,7 @@
 #include "browser_core/agent_autofill.h"
 
+#include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -7,6 +9,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "browser_core/agent_session.h"
+#include "browser_core/agent_space_page.h"
 #include "browser_core/host.h"
 #include "browser_core/space.h"
 #include "browser_core/tab.h"
@@ -16,6 +19,9 @@
 #include "components/autofill/core/browser/foundations/autofill_manager.h"
 #include "components/autofill/core/common/form_data.h"
 #include "components/password_manager/content/browser/content_password_manager_driver.h"
+#include "components/password_manager/core/browser/form_fetcher.h"
+#include "components/password_manager/core/browser/password_form_cache.h"
+#include "components/password_manager/core/browser/password_form_manager.h"
 #include "components/password_manager/core/browser/password_manager_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -27,8 +33,7 @@ namespace browser_core {
 namespace {
 
 bool IsAgentTab(bc_id tab) {
-  const Space* space = Space::Holding(tab);
-  return space && space->agent() && !IsHeld(tab);
+  return AgentSpaceOf(tab) && !IsHeld(tab);
 }
 
 // Gives the password manager the main frame's forms again, which it dropped while the tab was the
@@ -124,6 +129,28 @@ bool IsAgentTab(content::WebContents* contents) {
   return tab && IsAgentTab(tab->id());
 }
 
+bool SavedLoginFits(content::WebContents* contents) {
+  auto* driver = contents ? password_manager::ContentPasswordManagerDriver::GetForRenderFrameHost(
+                                contents->GetPrimaryMainFrame())
+                          : nullptr;
+  // The tab's one manager, which has the forms of every frame of its page.
+  password_manager::PasswordManagerInterface* manager =
+      driver ? driver->GetPasswordManager() : nullptr;
+  const password_manager::PasswordFormCache* forms =
+      manager ? manager->GetPasswordFormCache() : nullptr;
+  if (!forms) {
+    return false;
+  }
+  return std::ranges::any_of(
+      forms->GetFormManagers(),
+      [](const std::unique_ptr<password_manager::PasswordFormManager>& form) {
+        // One still being looked up fills once it's found, whoever has the tab by then.
+        return form->GetFormFetcher()->GetState() ==
+                   password_manager::FormFetcher::State::WAITING ||
+               !form->GetBestMatches().empty();
+      });
+}
+
 bool RefuseAgentPasskey(content::WebContents* contents, bool asks) {
   const Tab* tab = contents ? Tab::FromWebContents(contents) : nullptr;
   if (!tab || !IsAgentTab(tab->id())) {
@@ -135,7 +162,7 @@ bool RefuseAgentPasskey(content::WebContents* contents, bool asks) {
     return true;
   }
   const bc_id id = tab->id();
-  const std::string agent = Space::Holding(id)->agent()->id;
+  const std::string agent = AgentSpaceOf(id)->agent()->id;
   Hold(id);
   // With no session there, the app hears from here that the tab is the user's.
   if (!EndTabSession(id, BC_AGENT_SESSION_PASSKEY) && Host().agent_session_ended) {

@@ -1064,6 +1064,17 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
     let collector = include_str!("../branding/crash-reports").trim();
     if cfg!(feature = "prod") && !collector.is_empty() {
         args.push(format!("--crash-upload-url={collector}"));
+        // The version and channel the core marks each report with, so the rework's copy's and a
+        // nightly's crashes stay apart from a release's.
+        #[cfg(not(target_os = "linux"))]
+        let nightly = unsafe { platform::host_nightly_build() };
+        #[cfg(target_os = "linux")]
+        let nightly = false;
+        args.push(format!("--crash-release={}", browser::build_info::VERSION));
+        args.push(format!(
+            "--crash-channel={}",
+            browser::build_info::channel(nightly)
+        ));
     }
     // Where the daily usage count goes, which only the prod build names, unless the process was
     // given it, as a check is. The user's sync server doesn't change it.
@@ -1136,6 +1147,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         tab_state_changed: Some(tab_state_changed),
         tab_title_changed: Some(tab_title_changed),
         tab_favicon_changed: Some(tab_favicon_changed),
+        tab_background_color_changed: Some(tab_background_color_changed),
         tab_history: Some(tab_history),
         archive_changed: Some(archive_changed),
         page_favicon: Some(page_favicon),
@@ -1216,6 +1228,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         agent_download: Some(agent_download),
         agent_request_done: Some(agent_request_done),
         profile_read_done: Some(agents_core::profile_read_done),
+        profile_picked: Some(agents_core::profile_picked),
         agent_close_answered: Some(agent_close_answered),
         window_downloads_question: Some(window_downloads_question),
         archive_note_changed: Some(archive_note_changed),
@@ -1236,7 +1249,13 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         tab_shown_in: Some(tab_shown_in),
         tab_recent_answered: Some(recent_host::tab_recent_answered),
         folder_live_answered: Some(spaces::folder_live_answered),
-        file_field_done: Some(file_field_done),
+        file_field_done: Some(agents_core::file_field_done),
+        pdf_read_done: Some(agents_core::pdf_read_done),
+        held_page: Some(held_page),
+        // The core copies it in bc_main: this one is the launch's, never freed.
+        product: CString::new(browser::product::PRODUCT)
+            .unwrap_or_default()
+            .into_raw(),
         ..Default::default()
     };
     (args, host)

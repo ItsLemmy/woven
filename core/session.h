@@ -10,6 +10,7 @@
 #include "base/functional/callback_forward.h"
 #include "base/time/time.h"
 #include "browser_core/public/browser_core.h"
+#include "browser_core/settings_values.h"
 #include "browser_core/space.h"
 #include "components/sessions/core/serialized_navigation_entry.h"
 #include "ui/gfx/geometry/rect.h"
@@ -52,7 +53,8 @@ struct SavedTab {
   // Whether it's the tab of its favorite split view focused last. A favorite's split view is with
   // the favorite of its profile, or its Space under Each Space, saved before it.
   bool focused = false;
-  // A pinned tab's folder, among its Space's saved folders, else -1.
+  // A pinned tab's folder, among its Space's saved folders, or a Today tab's, among its saved
+  // today's folders, else -1.
   int folder = -1;
   // A pinned or Today tab's node, or none if it was saved before they had them.
   Space::Node node;
@@ -109,6 +111,9 @@ struct SavedSpace {
   // Whether its pinned tabs and folders showed, or were collapsed.
   bool pinned_open = true;
   std::vector<SavedTab> today;
+  // Its today's folders, top to bottom, each holding the run of Today tabs that name it. Only
+  // name, icon, open and node count; a build before them reads none, its tabs coming back loose.
+  std::vector<SavedFolder> today_folders;
   // The tab the window showed there, counting the pinned tabs then the Today tabs, or -1.
   int shown = -1;
   // The favorite the window showed there instead, among the session's favorites, or -1.
@@ -120,8 +125,15 @@ struct SavedSpace {
 };
 
 // |space|, where a window shows |shown|, without its shown favorite unless that's one of its own.
-// Puts the Today tabs it saved in |today| if it isn't null.
-SavedSpace SaveSpace(const Space& space, bc_id shown, std::vector<bc_id>* today = nullptr);
+// Puts the Today tabs it saved in |today| if it isn't null. With |handed_as_users|, as the session
+// is saved, a tab the user handed an agent (handed.h) is saved as theirs still: left out of the
+// agent's Space, and in the Space it left, a Today tab or a pinned tab as it was, where it would
+// come back, on the page it's at. So a session that ends with a tab handed brings it back as the
+// user's.
+SavedSpace SaveSpace(const Space& space,
+                     bc_id shown,
+                     std::vector<bc_id>* today = nullptr,
+                     bool handed_as_users = false);
 
 // Makes |saved| a Space in the profile in the directory |profile|, its tabs unloaded in |window|
 // and waiting for that profile if it's still loading (Tab::Restore), with the id |id|, a deleted
@@ -235,6 +247,9 @@ struct Settings {
   // unnamed Space's name row. The app draws both; the core keeps them so they follow the account.
   int appearance = 0;
   bool space_header = false;
+  // Third-party cookies, spell check and the languages, which the core writes into every profile
+  // (ApplyEveryday), and how long a ⌘T thread's own tabs wait once it's quiet (agent_tabs_close.h).
+  settings_values::Values values;
 };
 
 // The user's settings. Call SessionChanged after changing them.

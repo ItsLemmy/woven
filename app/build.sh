@@ -244,12 +244,16 @@ fi
 plist=$app/Contents/Info.plist
 plutil -replace CFBundleExecutable -string Browser "$plist"
 plutil -replace CFBundleIdentifier -string "$id" "$plist"
-# The name and icon the user sees, from branding/ (icon.sh compiles the icon), the rework's copy
-# with the daily app's icon. Finder, the Dock and ⌘-Tab name the app by its file, though, so this
-# one shows as Browser there.
+# The name the user sees, the product's (branding/product): the menu bar's title, and what the
+# Window menu and Mission Control call the window. Finder, the Dock and ⌘-Tab name the app by its
+# file, though, so this one shows as Browser there. Its icon, its folder below and its files keep
+# the build's name (icon.sh compiles the icon), the rework's copy its own name with the daily app's
+# icon.
+shown=$(cat branding/product)
+[ -z "$rework" ] || shown=$name
 icon=$(cat branding/name)
-plutil -replace CFBundleName -string "$name" "$plist"
-plutil -replace CFBundleDisplayName -string "$name" "$plist"
+plutil -replace CFBundleName -string "$shown" "$plist"
+plutil -replace CFBundleDisplayName -string "$shown" "$plist"
 # The prod profile's folder, ~/Library/Application Support/<name> (profile_dir in src/lib.rs, from
 # the same file), is Chromium's default by this key, "Chromium" without it: from Chromium 158 only
 # the default folder keeps the Keychain key its cookies and passwords were saved under.
@@ -283,14 +287,15 @@ done
 # The framework's alert helpers post a site's alert-style notifications, so macOS names them when it
 # asks whether the app may notify, and in System Settings › Notifications and on each alert: as the
 # engine builds them they're "Chromium", with Chromium's icon and ungoogled-chromium's bundle id,
-# which a Chromium on the same Mac shares (#2126). They're the app's, by its name, icon and id, as
-# Chrome's are Chrome's; nothing in Chromium looks for the id, which its signing names the same way.
+# which a Chromium on the same Mac shares (#2126). They're the app's, by the name it shows, its icon
+# and its id, as Chrome's are Chrome's, so macOS asks for both by one name (#4475); nothing in
+# Chromium looks for the id, which its signing names the same way.
 for helper in "$framework"/Helpers/*" Helper ("*"Alerts).app"; do
   [ -d "$helper" ] || continue
   helper_plist=$helper/Contents/Info.plist
   plutil -replace CFBundleIdentifier -string "$id.framework.AlertNotificationService" "$helper_plist"
-  plutil -replace CFBundleName -string "$name" "$helper_plist"
-  plutil -replace CFBundleDisplayName -string "$name" "$helper_plist"
+  plutil -replace CFBundleName -string "$shown" "$helper_plist"
+  plutil -replace CFBundleDisplayName -string "$shown" "$helper_plist"
   for strings in "$helper"/Contents/Resources/*.lproj/InfoPlist.strings; do
     plutil -create binary1 "$strings"
   done
@@ -299,6 +304,17 @@ for helper in "$framework"/Helpers/*" Helper ("*"Alerts).app"; do
   plutil -replace CFBundleIconFile -string "$icon" "$helper_plist"
   plutil -replace CFBundleIconName -string "$icon" "$helper_plist"
 done
+# macOS 14 names the alert helper by its file when it asks whether the app may notify (#4475), so
+# the one the engine starts, Aperitif's, takes the app's own name, its CFBundleName and " Alerts".
+# The key tells the engine (chromium-alert-helper-name.patch) to look for it by that name.
+aperitif=$(echo "$framework"/Helpers/*" Helper (Aperitif Alerts).app")
+if [ -d "$aperitif" ]; then
+  alerts="$shown Alerts"
+  mv "$aperitif/Contents/MacOS/$(basename "$aperitif" .app)" "$aperitif/Contents/MacOS/$alerts"
+  plutil -replace CFBundleExecutable -string "$alerts" "$aperitif/Contents/Info.plist"
+  mv "$aperitif" "$framework/Helpers/$alerts.app"
+  plutil -replace BrowserCoreAlertHelperNamed -bool YES "$plist"
+fi
 # Each helper is signed again, ad hoc, keeping the entitlements, flags and runtime the engine gave
 # it: an alert helper's signature seals the Info.plist rewritten above, and the engine's leaves the
 # GPU's Aperitif helper sealed with resources it hasn't got. Then the framework, whose signature
