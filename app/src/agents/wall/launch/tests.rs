@@ -761,6 +761,7 @@ mod walled {
             tools: Vec::new(),
             wall: Some(Arc::new(wall)),
             reads: Vec::new(),
+            pictures: Vec::new(),
         }
     }
 

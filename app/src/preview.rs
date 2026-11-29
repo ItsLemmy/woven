@@ -2213,6 +2213,7 @@ impl command_bar::Host for PreviewBar {
         Some(command_bar::TaskAgents {
             agents: vec![claude],
             known: true,
+            first: Some("claude".into()),
             ..Default::default()
         })
     }
@@ -2233,6 +2234,7 @@ impl command_bar::Host for PreviewBar {
         _: Option<String>,
         _: Option<&'static str>,
         _: browser::agents::files::Picked,
+        _: Vec<browser::agents::picture::Picture>,
         _: &mut App,
     ) {
     }
@@ -2245,6 +2247,7 @@ impl command_bar::Host for PreviewBar {
         _: Option<String>,
         _: Option<&'static str>,
         _: browser::agents::files::Picked,
+        _: Vec<browser::agents::picture::Picture>,
         _: &mut App,
     ) {
     }
