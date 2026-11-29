@@ -6492,8 +6492,7 @@ impl Settings {
             Section::SyncImport => {
                 let sync = Page::new(
                     Section::SyncImport,
-                    "Sync Spaces, bookmarks, passwords and open tabs across your devices, \
-                     encrypted with a key only they hold.",
+                    "Spaces, tabs, bookmarks and passwords, encrypted end to end.",
                     vec![Block::View(self.account.clone().into_any_element())],
                 );
                 joined(sync, [("Import", self.import_export(cx))])
