@@ -28,6 +28,7 @@ use std::f32::consts::FRAC_PI_2;
 use crate::{
     dismissal::{self, By, Why},
     icon_picker,
+    motion::SMALL,
     palette::{self, Float, Palette},
     passwords::{self, Login},
     shell::{Command, DeviceKind, MenuEntry, cubic_bezier, scaled::scaled},
@@ -89,10 +90,8 @@ const RESET_NAME: &str = "Reset Permissions";
 const EXTENSIONS_LABEL: &str = "Extensions";
 /// Ours: the extensions' rows are as far apart as their tiles.
 const EXTENSIONS_PER_ROW: usize = 4;
-/// Ours, as before: it opens in 0.15 s and closes in 0.1 s, growing from the beak's tip and
-/// shrinking back into it, from and to this much of its size, as it fades.
-const OPEN: f32 = 0.15;
-const CLOSE: f32 = 0.1;
+/// A small surface's motion (motion.rs): it opens and closes over `SMALL`, growing from the
+/// beak's tip and shrinking back into it, from and to this much of its size, as it fades.
 const FROM_SCALE: f32 = 0.9;
 
 /// A value of a site's permission, in Chrome's page info's words.
@@ -551,18 +550,22 @@ struct Open {
     _leave: Option<Task<()>>,
 }
 
+/// How far it has opened, from 0 to 1, `seconds` after it showed.
+fn opened(seconds: f32) -> f32 {
+    cubic_bezier(0., 0., 0.58, 1., (seconds / SMALL).min(1.))
+}
+
+/// How far it is still open `seconds` after it started closing `from` that far open.
+fn closed(from: f32, seconds: f32) -> f32 {
+    from * (1. - cubic_bezier(0.42, 0., 1., 1., (seconds / SMALL).min(1.)))
+}
+
 impl Open {
     /// How far it has opened, from 0 to 1.
     fn progress(&self) -> f32 {
         match self.closing {
-            Some((at, from)) => {
-                let t = (at.elapsed().as_secs_f32() / CLOSE).min(1.);
-                from * (1. - cubic_bezier(0.42, 0., 1., 1., t))
-            }
-            None => {
-                let opened = self.shown.map_or(0., |shown| shown.elapsed().as_secs_f32());
-                cubic_bezier(0., 0., 0.58, 1., (opened / OPEN).min(1.))
-            }
+            Some((at, from)) => closed(from, at.elapsed().as_secs_f32()),
+            None => opened(self.shown.map_or(0., |shown| shown.elapsed().as_secs_f32())),
         }
     }
 
@@ -570,7 +573,7 @@ impl Open {
         self.closing.is_some()
             || self
                 .shown
-                .is_none_or(|shown| shown.elapsed().as_secs_f32() < OPEN)
+                .is_none_or(|shown| shown.elapsed().as_secs_f32() < SMALL)
     }
 
     /// Where it grows from in its window: the beak's tip, else its top left.
@@ -1323,7 +1326,7 @@ impl SiteControls {
         log!("browser: site controls closing ({})", words(close));
         open._leave = Some(cx.spawn(async move |panel, cx| {
             cx.background_executor()
-                .timer(Duration::from_secs_f32(CLOSE))
+                .timer(Duration::from_secs_f32(SMALL))
                 .await;
             panel
                 .update(cx, |panel, cx| {

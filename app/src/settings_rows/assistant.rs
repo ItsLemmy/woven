@@ -20,7 +20,7 @@ pub fn assistant_name(cli: crate::agents::runner::Cli) -> &'static str {
 }
 
 /// The ring that turns while a sign-in is under way: the product's one sign of work, a turn a
-/// second, drawn only while it is.
+/// loop (motion.rs), drawn only while it is.
 fn working(look: &Look, index: usize) -> impl IntoElement {
     use gpui::{Animation, AnimationExt as _, Radians, Transformation};
     svg()
@@ -30,7 +30,7 @@ fn working(look: &Look, index: usize) -> impl IntoElement {
         .text_color(look.ink)
         .with_animation(
             ("assistant-working", index),
-            Animation::new(std::time::Duration::from_secs(1)).repeat(),
+            Animation::new(crate::motion::LOOP_PERIOD).repeat(),
             |ring, turned| {
                 ring.with_transformation(Transformation::rotate(Radians(
                     std::f32::consts::TAU * turned,

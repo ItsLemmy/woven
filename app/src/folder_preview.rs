@@ -38,14 +38,15 @@ use crate::tokens::shell::PLATE_INSET;
 actions!(folder_preview, [Dismiss, Choose, Up, Down]);
 
 /// Arc 1.171's timing (outside measurement, #1405): the preview starts 0.45 s after the pointer
-/// comes onto the folder's row, and goes within 40 ms of it leaving both, fading out over 80 ms.
-/// It comes in over 90 ms, fading in as it grows from 0.85 of its size about the middle of its left
-/// edge. The host grows and fades its window, as the host draws its blur and shadow.
+/// comes onto the folder's row, and goes within 40 ms of it leaving both. It comes in fading as it
+/// grows from 0.85 of its size about the middle of its left edge, and fades out, each over a small
+/// surface's `SMALL` (motion.rs). The host grows and fades its window, as the host draws its blur
+/// and shadow.
 pub const DWELL: Duration = ms(motion::DWELL);
 pub const LEAVE: Duration = ms(motion::LEAVE);
 pub const FROM: f32 = 0.85;
-pub const IN: Duration = ms(motion::IN);
-pub const OUT: Duration = ms(motion::OUT);
+pub const IN: Duration = ms(crate::motion::SMALL);
+pub const OUT: Duration = ms(crate::motion::SMALL);
 /// It's 4 right of the sidebar, and kept 18 inside the window (Arc 1.171).
 const BESIDE: f32 = 4.;
 const INSIDE: f32 = 18.;
