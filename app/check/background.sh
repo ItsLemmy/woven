@@ -25,10 +25,11 @@ app_active() {
     const app = \$.NSRunningApplication.runningApplicationWithProcessIdentifier($pid);
     !app.isNil() && app.isActive ? 1 : 0;"
 }
-# Brings Finder to the front, the app the user is in for the launch after.
+# Brings Finder to the front with a window of the check's folder, the app the user is in for the
+# launch after.
 finder_in_front() {
   finder=$(pgrep -x Finder) || fail "Finder isn't running to be in front"
-  open -a Finder
+  open "$PWD/$out"
   for _ in $(seq 100); do
     [ "$(frontmost)" = "$finder" ] && return 0
     sleep 0.1
@@ -70,13 +71,21 @@ quit_launched() {
 
 finder_in_front
 launch behind
+# Whether the app was active at each step, for a failure to say when it came forward.
+steps=
 await '^browser: launched behind, by the system, active 0$' ||
   fail "the launch by open -g didn't stay behind: $(grep -m1 '^browser: launched ' "$log")"
+steps="$steps launched:$(app_active)"
+await '^browser: window on screen at ' || fail "the window launched behind didn't come on screen"
+steps="$steps shown:$(app_active)"
 await '^browser: first frame at ' || fail "the window launched behind didn't draw"
+steps="$steps drawn:$(app_active)"
 # The UI out from under the launch picture, the launch's last step, by which Chromium has shown the
 # window and the tabs it brought back.
 await '^browser: UI shown at ' || fail "the UI launched behind didn't come out from under the launch picture"
-[ "$(app_active)" = 0 ] || fail "the app launched by open -g made itself active"
+steps="$steps ui:$(app_active)"
+[ "$(app_active)" = 0 ] ||
+  fail "the app launched by open -g made itself active, by step$steps: $(grep -m1 '^browser: active after launching behind ' "$log")"
 front=$(frontmost)
 [ "$front" = "$finder" ] || fail "the launch by open -g took the front from Finder, to $front"
 # What asked for an activation, which waited.

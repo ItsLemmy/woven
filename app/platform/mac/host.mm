@@ -1670,6 +1670,19 @@ static void Activate(NSApplication* self, SEL selector) {
   }
 }
 
+// NSRunningApplication's, the other way to ask for the app's own activation.
+static IMP g_activate_with_options;
+
+static BOOL ActivateWithOptions(NSRunningApplication* self,
+                                SEL selector,
+                                NSApplicationActivationOptions options) {
+  if ([self isEqual:NSRunningApplication.currentApplication] && HeldActivation()) {
+    return NO;
+  }
+  return ((BOOL(*)(id, SEL, NSApplicationActivationOptions))g_activate_with_options)(
+      self, selector, options);
+}
+
 // Holds the app's activations from a launch behind until the user first comes to the app, which
 // the system activates: from the Dock, a click on its window or its notification's banner.
 static void HoldActivationsUntilActive() {
@@ -1679,6 +1692,22 @@ static void HoldActivationsUntilActive() {
   if ([NSApp respondsToSelector:@selector(activate)]) {
     Replace(NSApp.class, @selector(activate), (IMP)Activate, &g_activate);
   }
+  Replace(NSRunningApplication.class, @selector(activateWithOptions:), (IMP)ActivateWithOptions,
+          &g_activate_with_options);
+  // check.sh reads this line: when the app came forward, and from what.
+  [NSNotificationCenter.defaultCenter
+      addObserverForName:NSApplicationWillBecomeActiveNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification*) {
+                if (!g_launched_behind || !Checked()) {
+                  return;
+                }
+                fprintf(stderr, "browser: active after launching behind at %.1f ms, event %ld\n",
+                        host_since_launch(), (long)NSApp.currentEvent.type);
+                void* calls[24];
+                backtrace_symbols_fd(calls, backtrace(calls, 24), STDERR_FILENO);
+              }];
   static id watching;
   watching = [NSNotificationCenter.defaultCenter
       addObserverForName:NSApplicationDidBecomeActiveNotification
