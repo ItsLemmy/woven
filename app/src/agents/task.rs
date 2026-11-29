@@ -871,6 +871,9 @@ pub enum Wait {
     /// A step its access refused, of what kind, and the lowest level that would allow it: None
     /// where no level does (Off limits, Never).
     Refused(tier::Why, Option<Tier>),
+    /// A step its access refused, of a kind the user does on the page, which it handed them
+    /// (N1f–N1i, #4410).
+    Paused(tier::Pause),
 }
 
 /// A task's state in one word. Its card, the list of tasks, the Archive's rows and the strip under

@@ -108,6 +108,10 @@ impl Agents {
             .map(|step| lowered(&tools::step_title(&step.did, tools::Tense::Now)))
             .unwrap_or_default();
         let key = self.judged_task(&act).map(|task| task.agent.clone());
+        // A refused order whose form asks for a card is paying, by its fields' autofill kinds.
+        let pays = why == Why::Order
+            && (self.outlines.get(&act.tab))
+                .is_some_and(|outline| outline.asks_for_card(act.element));
         // A download's page is the one that started it, which Show Page shows.
         let tab = act.page();
         if let Some(task) = key.as_deref().and_then(|key| self.task_mut(key)) {
@@ -126,6 +130,7 @@ impl Agents {
                     after,
                     traced,
                     settled: false,
+                    pays,
                 }),
             }
         }
