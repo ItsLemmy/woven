@@ -6434,7 +6434,7 @@ fn the_descriptions_say_how_to_use_tabs() {
         );
         assert!(tab_said[0].contains("more than one tab"), "{}", tab_said[0]);
         let instructions = match agent {
-            "task-1" => tools::TASK_INSTRUCTIONS,
+            "task-1" => tools::TASK_INSTRUCTIONS.as_str(),
             _ => tools::INSTRUCTIONS,
         };
         assert!(
@@ -7075,7 +7075,7 @@ mod tasks {
         let told = tools::list("task-1").to_string();
         for (what, text) in [
             ("the instructions", tools::INSTRUCTIONS),
-            ("a task's instructions", tools::TASK_INSTRUCTIONS),
+            ("a task's instructions", tools::TASK_INSTRUCTIONS.as_str()),
             ("a task's tools", told.as_str()),
         ] {
             assert!(
@@ -7458,7 +7458,7 @@ mod tasks {
             conversation
                 .queued
                 .iter()
-                .map(|text| text.to_string())
+                .map(|queued| queued.text.clone())
                 .collect()
         })
     }
@@ -8401,7 +8401,7 @@ mod tasks {
         assert_eq!(
             shown[shown.len() - 2..],
             [
-                Line::You("It's Ada.".into()),
+                Line::you("It's Ada."),
                 Line::Thinking {
                     key: 1,
                     failed: None
@@ -10574,6 +10574,7 @@ mod tasks {
             who,
             text: text.to_string().into(),
             at: at(seconds),
+            images: Vec::new(),
         };
         let step = |tool: &str, after, started, ended: Option<u64>| Traced {
             call: 1,
@@ -10607,7 +10608,7 @@ mod tasks {
             &[],
             Vec::new(),
         );
-        let [Line::You(_), Line::Trace(working)] = lines.as_slice() else {
+        let [Line::You(..), Line::Trace(working)] = lines.as_slice() else {
             panic!("{lines:?}")
         };
         assert!(working.running);
@@ -10632,7 +10633,7 @@ mod tasks {
             &[],
             Vec::new(),
         );
-        let [Line::You(_), Line::Trace(worked), Line::Said(said)] = lines.as_slice() else {
+        let [Line::You(..), Line::Trace(worked), Line::Said(said)] = lines.as_slice() else {
             panic!("{lines:?}")
         };
         assert!(!worked.running);
@@ -10664,6 +10665,7 @@ mod tasks {
             who,
             text: text.to_string().into(),
             at: at(seconds),
+            images: Vec::new(),
         };
         let step = |tool: &str, started, ended: u64| Traced {
             call: 1,
@@ -10697,7 +10699,7 @@ mod tasks {
                 &[],
                 Vec::new(),
             );
-            let [Line::You(_), Line::Trace(worked), Line::Said(_)] = lines.as_slice() else {
+            let [Line::You(..), Line::Trace(worked), Line::Said(_)] = lines.as_slice() else {
                 panic!("{lines:?}")
             };
             worked.summary().0
@@ -10726,6 +10728,7 @@ mod tasks {
             who,
             text: text.to_string().into(),
             at: at(seconds),
+            images: Vec::new(),
         };
         let messages = vec![
             message(Who::User, "A table for two", 0),
@@ -10762,12 +10765,12 @@ mod tasks {
             )
         };
         let by_itself = fold_with(&[]);
-        let [Line::You(_), Line::Trace(_), Line::Said(answer)] = by_itself.as_slice() else {
+        let [Line::You(..), Line::Trace(_), Line::Said(answer)] = by_itself.as_slice() else {
             panic!("{by_itself:?}")
         };
         assert_eq!(answer.as_ref(), "Tasca has 8:00 free.");
         let stopped = fold_with(&[1]);
-        let [Line::You(_), Line::Trace(worked)] = stopped.as_slice() else {
+        let [Line::You(..), Line::Trace(worked)] = stopped.as_slice() else {
             panic!("a stopped turn showed an answer: {stopped:?}")
         };
         let said: Vec<&str> = (worked.items.iter())
@@ -10821,6 +10824,7 @@ mod tasks {
             who,
             text: text.to_string().into(),
             at: at(seconds),
+            images: Vec::new(),
         };
         let trace = vec![Traced {
             call: 1,
@@ -10865,7 +10869,7 @@ mod tasks {
             Vec::new(),
         );
         assert_eq!(lines[..before.len()], before[..], "{lines:?}");
-        assert_eq!(lines.last(), Some(&Line::You("And on Sunday?".into())));
+        assert_eq!(lines.last(), Some(&Line::you("And on Sunday?")));
     }
 
     /// A turn's same step on ten tabs is one line with how many, which opens to each tab's line by
@@ -10901,6 +10905,7 @@ mod tasks {
             who: Who::User,
             text: "Close cases 1 to 10".into(),
             at: at(0),
+            images: Vec::new(),
         }];
         let lines = |trace: &[Traced]| {
             let lines = fold(
@@ -10913,7 +10918,7 @@ mod tasks {
                 &[],
                 Vec::new(),
             );
-            let [Line::You(_), Line::Trace(trace)] = lines.as_slice() else {
+            let [Line::You(..), Line::Trace(trace)] = lines.as_slice() else {
                 panic!("{lines:?}")
             };
             (trace.items.iter())
@@ -11295,7 +11300,7 @@ mod tasks {
             .expect("its conversation");
         let at = |found: &dyn Fn(&Line) -> bool| talk.lines.iter().position(found);
         let line = at(&|line| matches!(line, Line::Ilo(line) if *line == lines[0]));
-        let reply = at(&|line| matches!(line, Line::You(said) if said.as_ref() == "Go on"));
+        let reply = at(&|line| matches!(line, Line::You(said, _) if said.as_ref() == "Go on"));
         assert!(line.is_some() && line < reply, "{:?}", talk.lines);
         assert_eq!(stopped(cx), lines, "the line of its stop changed");
     }
@@ -12577,6 +12582,7 @@ mod tasks {
             efforts: &["brisk", "thorough"],
             // Glide 3 by name, and the rest of the Wade family.
             effort_defaults: &[("Glide 3", "thorough"), ("Wade", "brisk")],
+            images_in: true,
         };
         let named = |list: &[(&str, &str)]| -> Vec<(String, String)> {
             (list.iter())
@@ -12926,8 +12932,9 @@ mod tasks {
         // Settings' effort outlasts a composer's start, which never sets it.
         let looked = Last {
             tier: Tier::Look,
-            model: haiku.clone(),
+            pick: haiku.clone(),
             effort: Some("high"),
+            started: None,
         };
         let full = Last {
             tier: Tier::Full,
@@ -16453,6 +16460,7 @@ fn a_threads_hand_off_returns_at_once_and_an_outside_clients_waits() {
 
 #[cfg(unix)]
 mod boxed;
+mod composer_default;
 mod fenced;
 mod folders;
 mod holds;

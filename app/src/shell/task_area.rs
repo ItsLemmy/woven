@@ -18,10 +18,10 @@ use gpui::{
 
 use super::{
     Command, DialogKind, Folders, PagePicture, Shell, Space, SpaceEntry, Theme, agent_bar::Bar,
-    card, cubic_bezier, picture::next_request, task_cards::PageWord,
+    card, picture::next_request, task_cards::PageWord,
 };
 use crate::agents::task::{Card, Dot};
-use crate::link_preview::{CLOSE, OPEN};
+use crate::motion::{LARGE, large};
 use crate::tokens::shell::conversation::ilo::ARM;
 use crate::tokens::shell::task_area::{BESIDE, BESIDE_GAP, BESIDE_LEAST, PAGE_LEAST};
 
@@ -88,11 +88,9 @@ impl Zoom {
     fn at(self, now: Instant) -> f32 {
         let seconds = |start: Instant| now.saturating_duration_since(start).as_secs_f32();
         match self {
-            Zoom::Out(start) => cubic_bezier(0., 0., 0.58, 1., (seconds(start) / OPEN).min(1.)),
+            Zoom::Out(start) => large(seconds(start)),
             Zoom::Rest | Zoom::Asked(_) => 1.,
-            Zoom::In(start) => {
-                1. - cubic_bezier(0.42, 0., 1., 1., (seconds(start) / CLOSE).min(1.))
-            }
+            Zoom::In(start) => 1. - large(seconds(start)),
         }
     }
 }
@@ -566,7 +564,7 @@ impl Shell {
             // with.
             Zoom::Out(_) if !still => {
                 let now = Instant::now();
-                let back = Duration::from_secs_f32((1. - page.zoom.at(now)) * CLOSE);
+                let back = Duration::from_secs_f32((1. - page.zoom.at(now)) * LARGE);
                 page.zoom = Zoom::In(now.checked_sub(back).unwrap_or(now));
                 self.show_task_page_away(cx);
             }
@@ -1164,10 +1162,10 @@ impl Shell {
         let mut retake = false;
         if let Some(page) = &mut area.page {
             match page.zoom {
-                Zoom::Out(start) if still || now.duration_since(start).as_secs_f32() >= OPEN => {
+                Zoom::Out(start) if still || now.duration_since(start).as_secs_f32() >= LARGE => {
                     page.zoom = Zoom::Rest;
                 }
-                Zoom::In(start) if still || now.duration_since(start).as_secs_f32() >= CLOSE => {
+                Zoom::In(start) if still || now.duration_since(start).as_secs_f32() >= LARGE => {
                     if let Some(Watched {
                         picture: Some(picture),
                         asked: true,

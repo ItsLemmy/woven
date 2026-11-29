@@ -124,6 +124,9 @@ pub struct MenuEntry {
     /// One of a run of rows that a press on and a drag along the run reorders (#4440), as the
     /// Space button's menu's Spaces do: the others make room as its middle passes theirs.
     pub reorders: bool,
+    /// Whether it says a search found nothing, its title with `{query}` for what's typed: shown
+    /// only while what's typed leaves none of the rows a search looks through (`menu::narrowed`).
+    pub unmatched: bool,
 }
 
 impl MenuEntry {
@@ -168,6 +171,7 @@ impl MenuEntry {
             spoken: None,
             scrolls: false,
             reorders: false,
+            unmatched: false,
         }
     }
 
@@ -176,6 +180,14 @@ impl MenuEntry {
         MenuEntry {
             field: true,
             ..MenuEntry::named(placeholder, false)
+        }
+    }
+
+    /// The words table's `words` for a search that found nothing (`unmatched`), never chosen.
+    pub fn unmatched(words: &'static str) -> Self {
+        MenuEntry {
+            unmatched: true,
+            ..MenuEntry::named(words, false)
         }
     }
 

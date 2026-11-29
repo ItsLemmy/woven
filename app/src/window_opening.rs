@@ -725,6 +725,7 @@ pub(crate) fn finish_opening(
                     );
                     let (x, y) = icon_picker::ARROW_TIP;
                     platform::host_set_overlay_growth(ICON_PICKER, x.into(), y.into());
+                    grows_small(ICON_PICKER);
                 }
             }
         },
@@ -766,6 +767,7 @@ pub(crate) fn finish_opening(
                 unsafe {
                     platform::host_add_overlay(THEME_PICKER, view, 0., theme_picker_dismissed);
                     platform::host_set_overlay_shrink(THEME_PICKER);
+                    grows_small(THEME_PICKER);
                 }
             }
         },
@@ -778,6 +780,7 @@ pub(crate) fn finish_opening(
         unsafe {
             platform::host_add_overlay(BOOST_EDITOR, view, 0., boost_editor_dismissed);
             platform::host_set_overlay_shrink(BOOST_EDITOR);
+            grows_small(BOOST_EDITOR);
         }
         Some(editor)
     });
@@ -1038,4 +1041,13 @@ pub(crate) unsafe extern "C" fn window_closed(_: *mut c_void, id: bc::bc_id) {
     if left == 0 || (!own && !regular) {
         quit_because("the last window closed");
     }
+}
+
+/// The size a picker the host grows in starts from, about its arrow's tip: near nothing, as a
+/// system popover grows (Arc 1.170 rec at 2×, the Space's icon picker).
+const PICKER_FROM: f64 = 0.05;
+
+/// A picker the host grows in, `overlay`, comes in and goes out as a small surface does.
+fn grows_small(overlay: c_int) {
+    platform::overlay_moves_small(overlay, PICKER_FROM);
 }

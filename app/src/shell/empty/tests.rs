@@ -837,16 +837,19 @@ fn the_composer_at_rest_starts_its_thread_with_what_the_plus_added(cx: &mut Test
     cx.simulate_input("book a table");
     cx.simulate_keystrokes("tab");
     let bar = cx.update(|_, cx| shell.read(cx).resting.as_ref().unwrap().bar.clone());
-    let menu: Rc<std::cell::RefCell<Option<crate::text_input::Chosen>>> = Rc::default();
+    type Shown = Option<(Vec<crate::shell::MenuEntry>, crate::text_input::Chosen)>;
+    let menu: Rc<std::cell::RefCell<Shown>> = Rc::default();
     let into = menu.clone();
     cx.update(|_, cx| {
         cx.set_global(crate::menu::EntriesMenu(Rc::new(
-            move |_, _, _, _, chosen, _| *into.borrow_mut() = Some(chosen),
+            move |items, _, _, _, chosen, _| *into.borrow_mut() = Some((items, chosen)),
         )))
     });
     bar.update_in(cx, |bar, window, cx| bar.open_add_menu_for_test(window, cx));
-    let chosen = menu.take().expect("the plus showed no menu");
-    cx.update(|window, cx| chosen(crate::menu::Closed::Chose(0), window, cx));
+    let (items, chosen) = menu.take().expect("the plus showed no menu");
+    let file = crate::shell::MenuEntry::label(crate::plus::FILE);
+    let file = (items.iter().position(|item| item.title == file)).expect("no File…");
+    cx.update(|window, cx| chosen(crate::menu::Closed::Chose(file), window, cx));
     cx.run_until_parked();
     let menu = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     cx.simulate_path_prompt_response(|_| Some(vec![menu]));

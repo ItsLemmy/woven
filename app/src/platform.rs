@@ -22,6 +22,15 @@ pub fn keeps_passkeys() -> bool {
     false
 }
 
+/// Makes `overlay`, which the host grows in, come and go as a small floating surface does
+/// (motion.rs): from `from` of its size, over `motion::SMALL` on its curve both ways, its fades
+/// too, so every host takes them from the token file (#4413).
+pub fn overlay_moves_small(overlay: c_int, from: f64) {
+    let small = f64::from(browser::motion::SMALL);
+    let [x1, y1, x2, y2] = browser::motion::SMALL_EASE.map(f64::from);
+    unsafe { host_set_overlay_motion(overlay, from, small, small, x1, y1, x2, y2) };
+}
+
 unsafe extern "C" {
     pub fn host_has_window_material() -> bool;
     #[cfg(target_os = "macos")]
@@ -170,7 +179,16 @@ unsafe extern "C" {
     pub fn host_set_overlay_radius(overlay: c_int, radius: f64);
     pub fn host_set_overlay_growth(overlay: c_int, x: f64, y: f64);
     pub fn host_set_overlay_shrink(overlay: c_int);
-    pub fn host_set_overlay_motion(overlay: c_int, from: f64, seconds: f64, out: f64);
+    pub fn host_set_overlay_motion(
+        overlay: c_int,
+        from: f64,
+        seconds: f64,
+        out: f64,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+    );
     pub fn host_set_overlays_still(still: bool);
     pub fn host_show_overlay(
         overlay: c_int,

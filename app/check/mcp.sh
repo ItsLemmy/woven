@@ -1184,6 +1184,15 @@ PLATE
   await_log '^browser: ilo line [0-9]* Give Full access at ' \
     "the refused change's line drew no Give Full access"
   ../tools/window-screenshot.sh "$pid" "$out/agent-stopped.png" || fail "no window to capture"
+  # ⌘T over the thread opens the command bar as over a web tab, the keyboard where stepping back
+  # left it in the thread (#4523), and Escape closes the bar with the thread still shown.
+  thread_bar=$step
+  send key t cmd
+  expect '^browser: command bar shown$' "⌘T over the thread didn't open the command bar"
+  send key escape
+  expect '^browser: command bar hidden$' "Escape didn't close the command bar opened over the thread"
+  ! sed -n "/^browser: drive $thread_bar: /,\$p" "$log" | grep -q '^browser: task area [0-9]* closed$' ||
+    fail "⌘T over the thread, or Escape from its bar, closed the thread"
   # Focus Agent Question's key (#3955), ⌥⇧⌘A on the Mac and Alt+Shift+A elsewhere, gives the line's
   # first button the keyboard and presses nothing, leaving the conversation's area as it is; ↩
   # straight after it is ignored, and the key again gives the keyboard back.

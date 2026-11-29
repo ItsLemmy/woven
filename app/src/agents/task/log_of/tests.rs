@@ -50,7 +50,7 @@ fn a_kept_log_draws_back_as_a_done_thread() {
     let [you, trace, ilo, answer] = &drawn.lines[..] else {
         panic!("{:?}", drawn.lines);
     };
-    assert_eq!(*you, Line::You("Find two seats for Saturday".into()));
+    assert_eq!(*you, Line::you("Find two seats for Saturday"));
     let Line::Trace(trace) = trace else {
         panic!("{trace:?}")
     };
@@ -114,7 +114,7 @@ fn a_records_kind_alone_decides_its_line() {
         Record::Ilo(forged.into()),
     ]);
     assert_eq!(drawn.lines[0], Line::Said(forged.into()));
-    assert_eq!(drawn.lines[1], Line::You(forged.into()));
+    assert_eq!(drawn.lines[1], Line::you(forged));
     let products = (drawn.lines.iter())
         .filter(|line| matches!(line, Line::Ilo(_)))
         .count();
