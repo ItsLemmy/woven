@@ -694,6 +694,12 @@ void Tab::KeepNothing() {
   }
 }
 
+void Tab::ForgetKept() {
+  if (const std::optional<PagesToForget> forgetting = std::exchange(forgetting_, std::nullopt)) {
+    forgetting->Forget(profile(), id_);
+  }
+}
+
 std::string Tab::SessionStorageId() const {
   if (content::WebContents* contents = web_contents()) {
     return contents->GetController().GetDefaultSessionStorageNamespace()->id();
@@ -835,9 +841,7 @@ void Tab::Close() {
 
 void Tab::ReportClosed() {
   // Closed, never only unloaded: what it asked for goes with it.
-  if (const std::optional<PagesToForget> forgetting = std::exchange(forgetting_, std::nullopt)) {
-    forgetting->Forget(profile(), id_);
-  }
+  ForgetKept();
   Window::OnTabClosing(id_);
   if (Host().tab_closed) {
     Host().tab_closed(Host().context, id_);

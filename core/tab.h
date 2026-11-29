@@ -153,6 +153,8 @@ class Tab : public content::WebContentsObserver,
   // reopenable.
   void KeepNothing();
   bool keeps_nothing() const { return forgetting_.has_value(); }
+  // Forgets now what it asked for since KeepNothing, as it closes or as the browser quits.
+  void ForgetKept();
   // Its history, with its name, icon and mute, as the session keeps it.
   SavedTab Save() const;
   // The id of its page's sessionStorage in its profile, loaded or not, which the session file keeps
