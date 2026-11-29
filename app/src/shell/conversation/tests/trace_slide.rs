@@ -16,6 +16,11 @@ type View = Entity<super::super::TalkView>;
 /// A display's frame.
 const FRAME: f32 = 1. / 60.;
 
+/// The most of its way a drawn frame may move the column. The slide's curve moves it a little over
+/// a tenth at most (`the_slide_moves_a_little_each_frame`); a frame drawn here is later than the
+/// clock it was set by, by however long a busy machine takes to draw it, so this leaves room.
+const STEP: f32 = 0.2;
+
 fn middle(column: Bounds<Pixels>) -> f32 {
     f32::from(column.left() + column.right()) / 2.
 }
@@ -103,7 +108,7 @@ fn the_column_slides_between_its_two_places_with_no_cut(cx: &mut TestAppContext)
             let step = (pair[1] - pair[0]) * (to - from).signum();
             assert!(step >= -0.01, "it went back: {at:?}");
             assert!(
-                step <= 0.12 * travel,
+                step <= STEP * travel,
                 "a frame moved it {step} of {travel}: {at:?}"
             );
         }
@@ -111,7 +116,7 @@ fn the_column_slides_between_its_two_places_with_no_cut(cx: &mut TestAppContext)
         let half = at[(crate::motion::LARGE / FRAME / 2.).round() as usize];
         let part = (half - from) / (to - from);
         assert!(
-            (0.35..0.65).contains(&part),
+            (0.3..0.7).contains(&part),
             "halfway it was {part} there: {at:?}"
         );
     }
@@ -164,14 +169,14 @@ fn the_columns_left_edge_slides_the_whole_way_in_a_narrow_area(cx: &mut TestAppC
                 let step = (pair[1] - pair[0]) * (to - from).signum();
                 assert!(step >= -0.01, "it went back: {at:?}");
                 assert!(
-                    step <= 0.12 * travel,
+                    step <= STEP * travel,
                     "a frame moved it {step} of {travel}: {at:?}"
                 );
             }
             let half = at[(crate::motion::LARGE / FRAME / 2.).round() as usize];
             let part = (half - from) / (to - from);
             assert!(
-                (0.35..0.65).contains(&part),
+                (0.3..0.7).contains(&part),
                 "halfway it was {part} there: {at:?}"
             );
         }
@@ -365,4 +370,26 @@ fn the_slides_clock_starts_on_the_frame_after_the_lane_comes(cx: &mut TestAppCon
         assert!(view.rail_slide.get().is_some());
         assert_eq!(since(), frame(0.1), "its clock started again");
     });
+}
+
+/// On a 60 Hz display the slide moves the column a little over a tenth of its way at most in a
+/// frame, at its middle, and none at its ends: on the large surfaces' in-and-out curve.
+#[test]
+fn the_slide_moves_a_little_each_frame() {
+    use super::super::rail_slid;
+    use crate::motion::LARGE;
+    let since = Instant::now();
+    let at = |frame: usize| {
+        let now = since + Duration::from_secs_f32(FRAME * frame as f32);
+        rail_slid(true, since, now, false).map_or(1., |(open, _)| open)
+    };
+    let frames = (LARGE / FRAME).ceil() as usize;
+    let steps: Vec<f32> = (0..frames).map(|frame| at(frame + 1) - at(frame)).collect();
+    let most = steps.iter().cloned().fold(0., f32::max);
+    assert!(
+        most < 0.11 && steps.iter().all(|step| *step >= 0.),
+        "{steps:?}"
+    );
+    assert!(steps[0] < 0.01 && steps[frames - 1] < 0.02, "{steps:?}");
+    assert!((at(frames / 2) - 0.5).abs() < 0.06, "{}", at(frames / 2));
 }
