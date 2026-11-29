@@ -172,7 +172,9 @@ fn part_of(part: &Part) -> Value {
 /// is `[DONE]`, after the usage, or the stream's close where a server sends no `[DONE]`.
 #[derive(Default)]
 struct Chunks {
-    calls: Vec<(String, String, String)>,
+    /// Each call by the index the server gave it, which is a name and never a length: its id, its
+    /// name and its arguments, as they came.
+    calls: Vec<(u64, String, String, String)>,
     stop: Option<Stop>,
 }
 
@@ -181,10 +183,11 @@ impl Chunks {
         let Some(stop) = self.stop.take() else {
             return Vec::new();
         };
+        self.calls.sort_by_key(|call| call.0);
         let mut deltas: Vec<Delta> = self
             .calls
             .drain(..)
-            .map(|(id, name, args)| Delta::Call {
+            .map(|(_, id, name, args)| Delta::Call {
                 // Some servers send a call no id; a result names it by this one.
                 id: match id.is_empty() {
                     true => fresh_id(),
@@ -217,14 +220,15 @@ impl Reader for Chunks {
         }
         let choice = chunk.pointer("/choices/0");
         let delta = choice.and_then(|choice| choice.get("delta"));
-        for key in ["reasoning_content", "reasoning"] {
-            if let Some(text) = delta
-                .and_then(|delta| delta.get(key))
-                .and_then(Value::as_str)
-                && !text.is_empty()
-            {
-                deltas.push(Delta::Thinking(text.into()));
-            }
+        // Some gateways send the same thinking in both fields: it's the first one's.
+        let thinking = ["reasoning_content", "reasoning"]
+            .into_iter()
+            .find_map(|key| {
+                let text = delta?.get(key)?.as_str()?;
+                (!text.is_empty()).then_some(text)
+            });
+        if let Some(text) = thinking {
+            deltas.push(Delta::Thinking(text.into()));
         }
         if let Some(text) = delta
             .and_then(|delta| delta.get("content"))
@@ -237,11 +241,16 @@ impl Reader for Chunks {
             .and_then(|delta| delta.get("tool_calls"))
             .and_then(Value::as_array);
         for call in calls.into_iter().flatten() {
-            let index = call.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-            if self.calls.len() <= index {
-                self.calls.resize(index + 1, Default::default());
-            }
-            let (id, name, args) = &mut self.calls[index];
+            let index = call.get("index").and_then(Value::as_u64).unwrap_or(0);
+            let at = match self.calls.iter().position(|call| call.0 == index) {
+                Some(at) => at,
+                None => {
+                    self.calls
+                        .push((index, String::new(), String::new(), String::new()));
+                    self.calls.len() - 1
+                }
+            };
+            let (_, id, name, args) = &mut self.calls[at];
             if let Some(piece) = call.get("id").and_then(Value::as_str) {
                 id.push_str(piece);
             }
@@ -274,5 +283,62 @@ impl Reader for Chunks {
 
     fn end(&mut self) -> Vec<Delta> {
         self.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn chunk(delta: Value) -> String {
+        json!({ "choices": [{ "delta": delta }] }).to_string()
+    }
+
+    /// A call's index names it and is never a length: a huge one, u64::MAX too, is one call,
+    /// with nothing made for the indices below it, and the calls end in their indices' order
+    /// (#4536).
+    #[test]
+    fn a_calls_index_names_it_and_is_never_a_length() {
+        let mut chunks = Chunks::default();
+        let huge = 1u64 << 40;
+        for index in [u64::MAX, huge, 0] {
+            chunks.event(
+                None,
+                &chunk(json!({ "tool_calls": [{
+                    "index": index,
+                    "id": format!("c{index}"),
+                    "function": { "name": "read", "arguments": "{}" },
+                }] })),
+            );
+        }
+        assert_eq!(chunks.calls.len(), 3);
+        let done = json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] });
+        chunks.event(None, &done.to_string());
+        let ids: Vec<String> = (chunks.event(None, "[DONE]").into_iter())
+            .filter_map(|delta| match delta {
+                Delta::Call { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "c0".to_string(),
+                format!("c{huge}"),
+                format!("c{}", u64::MAX)
+            ]
+        );
+    }
+
+    /// A gateway that sends its thinking in both fields has it come once.
+    #[test]
+    fn thinking_sent_in_both_fields_comes_once() {
+        let mut chunks = Chunks::default();
+        let both = chunk(json!({ "reasoning_content": "Hm.", "reasoning": "Hm." }));
+        assert_eq!(chunks.event(None, &both), [Delta::Thinking("Hm.".into())]);
+        let one = chunk(json!({ "reasoning": "Ok." }));
+        assert_eq!(chunks.event(None, &one), [Delta::Thinking("Ok.".into())]);
     }
 }
