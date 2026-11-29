@@ -120,9 +120,12 @@ class Space {
   const std::optional<Agent>& agent() const { return agent_; }
   // Whether it's a window's own (CreateOwn), which no other window shows.
   bool own() const { return own_.has_value(); }
-  // Whether it's a private window's, whose tabs open in that profile's off-the-record profile
-  // instead.
-  bool off_the_record() const { return own_ == Own::kPrivate; }
+  // Whether its tabs open in its profile's off-the-record profile instead: a private window's, or
+  // an agent's made in that window's session (SetPrivateSession).
+  bool off_the_record() const { return own_ == Own::kPrivate || private_session_; }
+  // Whether it's an agent's in its profile's private session: no window shows it, it's never
+  // saved, and it goes as that session ends (#4465).
+  bool private_session() const { return private_session_; }
   // Whether it's a Little ilo window's.
   bool little() const { return own_ == Own::kLittle; }
   // Whether it's a Blank Window's.
@@ -181,6 +184,9 @@ class Space {
   // Gives the Space |theme|, and tells the app. Empty takes its theme away.
   void SetTheme(std::string theme);
   void SetProfile(std::string profile);
+  // Puts an agent's Space, as it's made and before it has a tab, in its profile's private session
+  // for as long as it lives. Nothing for the user's.
+  void SetPrivateSession();
 
   // Puts |tab| in Today. One the user opened (|opener| 0) goes at the top, under "+ New Tab". One a
   // page in this Space opened goes in Chrome's place: right under its opener if it opened in front,
@@ -360,6 +366,7 @@ class Space {
   std::string profile_;
   bool touched_ = false;
   std::optional<Own> own_;
+  bool private_session_ = false;
   Node node_;
   // Pinned tabs and folders.
   std::vector<bc_id> pinned_;

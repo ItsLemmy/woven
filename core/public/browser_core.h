@@ -2035,12 +2035,31 @@ BC_EXPORT void bc_space_move(bc_id space, bc_id after);
 // after the others. It is in |profile| from the start, which loads first if it hasn't; until it
 // has, bc_agent_open_tab there opens nothing. An agent has one Space a profile (#4376): if it has
 // one in |profile|, that one is returned and none is made. The user's actions never call this: New
-// Space makes the user's. Returns 0, making none, if |agent| or |agent_name| is empty or |profile|
-// isn't one of bc_profiles. Then spaces_changed.
+// Space makes the user's. Returns 0, making none, if |agent| or |agent_name| is empty, |profile|
+// isn't one of bc_profiles, or the agent's Space there is in its private session
+// (bc_space_create_for_agent_private). Then spaces_changed.
 BC_EXPORT bc_id bc_space_create_for_agent(const char* name,
                                           const char* agent,
                                           const char* agent_name,
                                           bc_id profile);
+
+// As bc_space_create_for_agent, for a thread the user starts from a private window, in the private
+// session of |like|, that window's Space (#4465): its pages are in the profile's off-the-record
+// profile, so they read and write none of the profile's own history, cookies or cache, and the
+// session keeps nothing once it ends. It's the agent's one Space in that profile: if the agent
+// has one there in the session, that one is returned, and if it has the profile's own, none is
+// made. The agent's rules are as in any agent's Space: the private window's own tabs are the
+// user's, never the agent's, and no tab moves or is given into it (bc_tab_move_to_space,
+// bc_tab_give_to_agent), nor out of the session. No window shows it, as only a private window
+// may hold its pages, which tiles show (bc_tab_show_tile); it's never saved, nor undone once
+// deleted. As the session ends with its last private window (private_session_ended), the Space
+// goes with its tabs, then spaces_changed. Returns 0, making none, if |agent| or |agent_name| is
+// empty, |like| isn't a private window's Space or its session has ended, or the agent has the
+// profile's own Space. Then spaces_changed.
+BC_EXPORT bc_id bc_space_create_for_agent_private(const char* name,
+                                                  const char* agent,
+                                                  const char* agent_name,
+                                                  bc_id like);
 
 // Copies the id of the agent the Space belongs to into |agent| as bc_space_name does, or nothing,
 // an empty string, for the user's own. It's the one the agent's client gave, stable across its

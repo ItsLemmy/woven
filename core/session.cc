@@ -471,6 +471,10 @@ Saved Collect() {
     saved.favorites.push_back(std::move(tab));
   }
   for (Space* space : Space::All()) {
+    // An agent's in a private session keeps nothing, and goes with it.
+    if (space->private_session()) {
+      continue;
+    }
     spaces[space->id()] = saved.spaces.size();
     // The tab the window active last showed there, else the one another window showed.
     bc_id shown = 0;
