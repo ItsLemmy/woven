@@ -421,9 +421,19 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
         Some("two") => drop(cards.remove(1)),
         _ => {}
     }
+    // PREVIEW_KNOT=1 titles the first "Hey", to set its knot beside the Google tab's favicon.
+    if preview_knot() {
+        cards[0].title = "Hey".into();
+    }
     // Newest first, as the Agents send them.
     cards.reverse();
     cards
+}
+
+/// Whether PREVIEW_KNOT asks for a thread titled "Hey" beside a tab on Google, in the sidebar,
+/// the Library and the resting bar's recents.
+pub(crate) fn preview_knot() -> bool {
+    states::var_os("PREVIEW_KNOT").is_some()
 }
 
 /// The assistant of the task PREVIEW_TASK's bench shows as ended (#4105), if it's one of those
@@ -534,9 +544,42 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
     if states::var("PREVIEW_TASK_QUEUED").is_ok() {
         talk.queued = vec!["And check whether the circle has two together".into()];
     }
-    // PREVIEW_TASK_THINKING=1 shows it mid-run between two steps: the last one done, Thinking
-    // under it, and the head counting from the send (#4527).
-    if states::var("PREVIEW_TASK_THINKING").is_ok()
+    // PREVIEW_TASK_THINKING=run plays its first turn from the send, a stage at a time
+    // (`THINKING_GAPS`): Thinking, step one under way, Thinking, step two, Thinking.
+    if thinking_runs() {
+        let stage = THINKING_STAGE.load(std::sync::atomic::Ordering::Relaxed);
+        let mut items = Vec::new();
+        if stage >= 1 {
+            let (did, took) = match stage {
+                1 => ("Opening tickets.example", String::new()),
+                _ => ("Opened tickets.example", browser::agents::task::duration(2)),
+            };
+            let step = step(0, "icons/globe.svg", did, &took, stage == 1, false);
+            items.push(TraceItem::Step(step));
+        }
+        if stage >= 3 {
+            let did = if stage == 3 { "Reading" } else { "Read" };
+            let did = format!("{did} tickets.example");
+            items.push(TraceItem::Step(step(1, read, &did, "", stage == 3, false)));
+        }
+        if stage % 2 == 0 {
+            items.push(TraceItem::Thinking);
+        }
+        // The request's line until the agent names it, alongside its first step; no page until
+        // that step opens one.
+        if stage == 0 {
+            talk.title = ASKED[0].into();
+        }
+        talk.tabs.truncate((stage > 0) as usize);
+        talk.on = (stage > 0).then_some(FIRST_TASK + 200);
+        talk.lines = vec![Line::Trace(Trace {
+            key: 0,
+            running: true,
+            took: None,
+            started: Some(*THINKING_SENT.get_or_init(std::time::Instant::now)),
+            items,
+        })];
+    } else if states::var("PREVIEW_TASK_THINKING").is_ok()
         && let Some(Line::Trace(trace)) = talk.lines.last_mut()
     {
         trace.started = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(12));
@@ -556,6 +599,24 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
     }
     talk
 }
+
+/// Whether PREVIEW_TASK_THINKING=run plays the working task's first turn from the send (#4527).
+pub(crate) fn thinking_runs() -> bool {
+    states::var("PREVIEW_TASK_THINKING").as_deref() == Ok("run")
+}
+
+/// How long after the window's first frame that turn is sent.
+pub(crate) const THINKING_LEAD: u64 = 3000;
+
+/// The wait before each stage of that turn after the first, as a model's between its calls.
+pub(crate) const THINKING_GAPS: [u64; 4] = [2400, 1800, 2600, 1600];
+
+/// The stage of that turn the working task's conversation shows.
+pub(crate) static THINKING_STAGE: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// When the user sent it, which its head counts from at every stage.
+static THINKING_SENT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 /// A thread's model as its trigger has it: mark, words, own word and whether it opens a menu.
 type Model = (

@@ -1213,14 +1213,16 @@ impl Shell {
         let standing = self.task_standing();
         let mut layer = div().absolute().size_full();
         // The Space's page goes out of the window on its card.
-        // The conversation is in the card's place, and fades under a page coming out of it. Under
-        // a page going back it takes clicks from the zoom's first frame, before it shows (#3496).
-        // Standing on the page, it's beside it in its panel instead, from the zoom's first frame.
+        // The conversation is in the card's place, on ilo's own page's plane, and fades under a
+        // page coming out of it. Under a page going back it takes clicks from the zoom's first
+        // frame, before it shows (#3496). Standing on the page, it's beside it in its panel
+        // instead, from the zoom's first frame.
         if standing || zoom < 1. || back {
             let (at, shown) = match standing {
                 true => (split(card_frame).1, 1.),
                 false => (card_frame, 1. - zoom),
             };
+            layer = layer.child(self.own_plane(at).opacity(shown));
             let view = div()
                 .absolute()
                 .left_0()
@@ -1256,9 +1258,9 @@ impl Shell {
             return Some(layer.into_any_element());
         }
         if in_place {
-            // The page is the one card, its line round it where it faces the window as the
-            // user's own page's is: beside the conversation's column, which is the window's,
-            // that's all four sides (#4396). A page that takes the window has none.
+            // The page has its line round it where it faces the window as the user's own page's
+            // is: beside the conversation's plane, which is no page's card, that's all four sides
+            // (#4396). A page that takes the window has none.
             let open =
                 (!self.task_standing() && self.card_left() == self.width()).then_some(self.right);
             let ink = self.page_outline_ink();

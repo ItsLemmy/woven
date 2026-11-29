@@ -73,7 +73,7 @@ impl Shell {
             (Some(_), Some(_)) => self.edge_knot_since,
         };
         self.edge_knot_at = at;
-        // A wait that comes again moves from its gap's opening.
+        // A wait that comes again breathes from full strength.
         if at.is_none() {
             self.edge_knot_sign = knot::Timed::default();
             self.edge_knot_moving = false;
@@ -128,9 +128,10 @@ impl Shell {
         // The knot moves as the conversation's does while its thread waits, on the loading dots'
         // clock, only where it can be seen to and motion isn't reduced: still, it asks for no frame.
         let now = self.clock.now();
-        let gap = (self.edge_knot_sign).gap(Some(Knot::Waiting), now, knot::moves(window, cx));
-        self.edge_knot_moving = gap.is_some();
-        if gap.is_some() {
+        let strength =
+            (self.edge_knot_sign).strength(Some(Knot::Waiting), now, knot::moves(window, cx));
+        self.edge_knot_moving = strength.is_some();
+        if strength.is_some() {
             self.breath.keep();
             let shell = cx.entity();
             cx.defer(move |cx| shell.update(cx, |shell, cx| shell.breath.arm(cx)));
@@ -157,7 +158,7 @@ impl Shell {
                     shell.edge_knot_pressed(cx);
                 }),
             )
-            .child(knot::knot(MARK, &palette, Some(Knot::Waiting), gap));
+            .child(knot::knot(MARK, &palette, Some(Knot::Waiting), strength));
         // Square and rimless where it meets the window's edge, and the knot as far past the middle
         // the other way.
         let tab = match self.right {
