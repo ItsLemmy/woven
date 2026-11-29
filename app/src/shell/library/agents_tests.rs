@@ -178,6 +178,72 @@ fn one_deletes_alone_and_clear_takes_them_all(cx: &mut TestAppContext) {
     assert!(file(&host).is_empty());
 }
 
+/// Clear's count is the threads the list shows: a sort's entry, which draws nowhere, is no thread
+/// of it, and stays. Confirmed, Clear has the profile's kept conversations removed, as its words
+/// say (#4537).
+#[gpui::test]
+fn clear_counts_what_it_shows_and_removes_their_conversations(cx: &mut TestAppContext) {
+    let (shell, host, cx) = agents(cx);
+    let now = crate::usage::now();
+    let sorted = crate::agent_history::Sorted {
+        handed: 3,
+        moved: 3,
+        folders: 1,
+    };
+    let sort = Past::sort("claude", now - 120, now - 100, sorted);
+    let text = host.agent_history.borrow().get(&0).cloned().unwrap();
+    let with_sort = write(&[sort.clone()]) + &text;
+    host.agent_history.borrow_mut().insert(0, with_sort);
+    shell.update(cx, |shell, cx| shell.clear_agent_history(cx));
+    let (message, detail, confirmed) = host.confirming.take().expect("Clear didn't ask");
+    assert_eq!(
+        message, "Remove 2 threads?",
+        "it counted what it doesn't show"
+    );
+    assert_eq!(
+        detail,
+        "Their conversations are removed from this computer."
+    );
+    assert!(
+        host.kept_removed.borrow().is_empty(),
+        "it went before it asked"
+    );
+    cx.update(|_, cx| confirmed(cx));
+    assert_eq!(
+        file(&host),
+        [sort.id],
+        "the sort's entry went with the threads"
+    );
+    assert_eq!(
+        host.kept_removed.borrow().as_slice(),
+        [0],
+        "the conversations stayed"
+    );
+}
+
+/// ⌘Z after a thread's ✕ brings back that thread alone: a thread kept since stays, and those
+/// Clear removed since stay gone (#4537).
+#[gpui::test]
+fn undoing_a_threads_delete_puts_back_it_alone(cx: &mut TestAppContext) {
+    let (shell, host, cx) = agents(cx);
+    shell.update(cx, |shell, cx| shell.delete_past_task("2", cx));
+    let now = crate::usage::now();
+    let text = host.agent_history.borrow().get(&0).cloned().unwrap();
+    let newer = write(&[past("3", now - 5)]) + &text;
+    host.agent_history.borrow_mut().insert(0, newer);
+    shell.update(cx, |shell, cx| shell.undo(cx));
+    assert_eq!(file(&host), ["3", "2", "1"], "⌘Z wrote over a newer thread");
+    shell.update(cx, |shell, cx| shell.redo(cx));
+    assert_eq!(file(&host), ["3", "1"]);
+
+    shell.update(cx, |shell, cx| shell.clear_agent_history(cx));
+    let (_, _, confirmed) = host.confirming.take().expect("Clear didn't ask");
+    cx.update(|_, cx| confirmed(cx));
+    assert!(file(&host).is_empty());
+    shell.update(cx, |shell, cx| shell.undo(cx));
+    assert_eq!(file(&host), ["2"], "⌘Z brought back what Clear removed");
+}
+
 /// Deleting the profile's history takes the past tasks that ran in the time it deleted, and all
 /// of them with all of it. Opening Clear Browsing Data deletes nothing: the user may cancel it.
 #[gpui::test]

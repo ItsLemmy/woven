@@ -1234,6 +1234,11 @@ impl Browser for Engine {
         bar_picks_host::set_sessions(profile, text);
     }
 
+    fn remove_kept_threads(&self, profile: u64, _: &mut App) {
+        let folder = agents_core::profile_folder(profile);
+        agents_core::update(move |agents, cx| agents.remove_kept_threads_of(&folder, cx));
+    }
+
     fn agent_answers(&self, key: &str, cx: &App) -> Vec<(String, bool)> {
         let Some(agents) = browser::agents::global(cx) else {
             return Vec::new();

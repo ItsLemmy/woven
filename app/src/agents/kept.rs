@@ -48,6 +48,8 @@ use cards::CardId;
 pub const FOLDER: &str = "Kept tasks";
 /// The file of ids, in `FOLDER`: each kept conversation's id and its assistant.
 const INDEX: &str = "index.json";
+/// Where a file of ids that won't read is set aside, as it was (`Kept::read`).
+const SET_ASIDE: &str = "index.json.unreadable";
 /// What starts a Claude Code run that keeps nothing, which a kept run's id takes the place of.
 const KEEP_NOTHING: &str = "--no-session-persistence";
 /// How long the assistant gets to remove one conversation before it counts as not removed.
@@ -327,6 +329,8 @@ pub struct Kept {
     /// The tasks whose conversation was removed from under them, as Remove All does: each had
     /// one, where a task with files never did, and the two say so apart.
     removed_from: Vec<String>,
+    /// The file of ids wouldn't read and couldn't be set aside: it's never written over.
+    unreadable: bool,
 }
 
 impl Kept {
@@ -507,14 +511,22 @@ impl Kept {
 
     /// Takes what an earlier run of the browser left in `root`'s file, each with no task: one
     /// that ended, with what the file says of it, for `left` and `give` to make a task of again,
-    /// and one with an id alone, held only to be removed. Whether there was a file: with none,
-    /// the look for it is all this does.
+    /// and one with an id alone, held only to be removed. Whether it read a file: with none,
+    /// the look for it is all this does. One that won't read, as a crash in a write before they
+    /// were made in one step could leave, is never taken as one holding none, whose cards a sweep
+    /// would take (#4537): it's set aside as it was, or else never written over.
     pub fn read(&mut self, root: &Path) -> bool {
         let Ok(saved) = std::fs::read(root.join(INDEX)) else {
             return false;
         };
-        let saved: Value = serde_json::from_slice(&saved).unwrap_or_default();
-        for each in saved.as_array().into_iter().flatten() {
+        let Ok(Value::Array(saved)) = serde_json::from_slice::<Value>(&saved) else {
+            let aside = root.join(SET_ASIDE);
+            let set = !aside.exists() && std::fs::rename(root.join(INDEX), aside).is_ok();
+            self.unreadable = !set;
+            log!("browser: the file of kept threads won't read, and is kept as it was");
+            return false;
+        };
+        for each in &saved {
             let text = |key: &str| each.get(key).and_then(Value::as_str);
             let id = text("id").and_then(Id::parse);
             let cli =
@@ -570,10 +582,19 @@ impl Kept {
         true
     }
 
+    /// Whether a launch's sweep may take the cards no row names: never while a file of ids that
+    /// wouldn't read is kept, as they may be its rows'.
+    pub fn sweeps(&self, root: &Path) -> bool {
+        !self.unreadable && !root.join(SET_ASIDE).exists()
+    }
+
     /// Writes what's held to `root`'s file, which only its owner can read, or removes the file
     /// and the folder with none left: each conversation's id and assistant, and of a task that
     /// is listed, what `Past` holds and its profile.
     pub fn write(&self, root: &Path) {
+        if self.unreadable {
+            return;
+        }
         if self.records.is_empty() {
             _ = std::fs::remove_file(root.join(INDEX));
             // Only if it's empty.

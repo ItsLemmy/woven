@@ -351,6 +351,19 @@ pub fn outside(entries: Vec<Past>, begin: u64, end: u64) -> Vec<Past> {
         .collect()
 }
 
+/// `entries` with `past` back where it ended among them, newest first, unless one of its id is
+/// there.
+pub fn restored(mut entries: Vec<Past>, past: Past) -> Vec<Past> {
+    if entries.iter().any(|each| each.id == past.id) {
+        return entries;
+    }
+    let at = (entries.iter())
+        .position(|each| each.ended < past.ended)
+        .unwrap_or(entries.len());
+    entries.insert(at, past);
+    entries
+}
+
 /// `entries` without the one `id`.
 pub fn deleted(entries: Vec<Past>, id: &str) -> Vec<Past> {
     entries.into_iter().filter(|each| each.id != id).collect()
