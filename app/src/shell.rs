@@ -122,6 +122,8 @@ mod naming;
 mod new_space;
 mod new_window;
 mod onboarding;
+#[cfg(test)]
+mod own_plane_tests;
 mod own_shape;
 mod page_dialog;
 mod page_ends;
@@ -1966,6 +1968,8 @@ pub struct Shell {
     task_live_logged: Option<u64>,
     /// Where the page watched was last placed, which check.sh reads to press in it.
     task_page_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where ilo's own page's plane was last drawn, as the log has it.
+    own_plane_at: Cell<Option<Bounds<Pixels>>>,
     /// The tabs whose player × put away until their page plays again.
     media_dismissed: HashSet<u64>,
     /// The players last drawn, as the log has them, and where the bottom one is.
@@ -2444,6 +2448,7 @@ impl Shell {
             task_core: 0,
             task_live_logged: None,
             task_page_at: Rc::default(),
+            own_plane_at: Cell::default(),
             media_dismissed: HashSet::new(),
             media_logged: RefCell::default(),
             media_stack: Default::default(),
@@ -5226,6 +5231,10 @@ impl Shell {
         // At the pages' scale, as a tab or a link over them draws them smaller.
         let (scale, radius) = (self.content_scale.now(), self.card_radius());
         let scaled = |bounds| split_targets::scaled_about(bounds, frame.center(), scale);
+        // A window with no page shows ilo's own on its plane, the card's place and corners.
+        if self.selected == 0 && self.adding_pane.is_none() {
+            return vec![self.own_plane(scaled(frame))];
+        }
         let card = |bounds, fill| card(scaled(bounds), radius, fill);
         // A page that takes the window has no edge to keep, and the side that meets the docked
         // sidebar has no line.
@@ -5278,6 +5287,26 @@ impl Shell {
             })
         });
         outlines.chain(cards).collect()
+    }
+
+    /// The plane ilo's own page lies on at `bounds`, a page's card's place: the card's corners in
+    /// the own-page fill, darker than the sidebar's glass, told from it by fill and corners alone,
+    /// with no line (LOOK-3).
+    pub(super) fn own_plane(&self, bounds: Bounds<Pixels>) -> gpui::Div {
+        let (radius, fill) = (self.card_radius(), self.palette.own_page);
+        #[cfg(test)]
+        OWN_PLANES.with_borrow_mut(|planes| planes.push((bounds, radius, fill)));
+        if self.own_plane_at.replace(Some(bounds)) != Some(bounds) {
+            // Once a change, so a capture can find the plane.
+            log!(
+                "browser: own page plane at {:.0} {:.0} {:.0} {:.0}",
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height)
+            );
+        }
+        card(bounds, radius, fill)
     }
 
     /// The line round a page's card where it faces the window, in either look.
@@ -6038,6 +6067,9 @@ thread_local! {
     /// What `card_outline` was asked for since a test last took it: each page's box, its corner,
     /// its side with no line and the line's colour, for a test of the page area's outline.
     static PAGE_OUTLINES: std::cell::RefCell<Vec<(Bounds<Pixels>, f32, Option<bool>, Hsla)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// What `own_plane` drew since a test last took it: each plane's box, its corner and its fill.
+    static OWN_PLANES: std::cell::RefCell<Vec<(Bounds<Pixels>, f32, Rgba)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
