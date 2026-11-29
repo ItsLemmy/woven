@@ -40,6 +40,9 @@ pub(super) enum Event {
     /// The user handed the tab back: they replied in its thread's conversation (#4462), or an
     /// upload's file was chosen.
     HandBack,
+    /// The user gave a tab they kept back to the agent that asked for it: Allow on its ask, or a
+    /// drag onto its card (#4520).
+    Give,
     /// The tab committed a page with no password field, one-time-code field or CAPTCHA, as the
     /// core read it (`Agents::held_page`): the step the agent handed off is done. The browser
     /// decides it, never the agent, and it ends a hand-off alone, as Hand Back would.
@@ -66,6 +69,7 @@ impl Event {
     pub(super) fn way(self) -> &'static str {
         match self {
             Event::HandBack => "handed back",
+            Event::Give => "given",
             Event::MovedOn => super::tools::MOVED_ON,
             Event::Keep => "kept",
             Event::NotNow => "not now",
@@ -152,6 +156,9 @@ pub(super) fn step(life: Life, event: Event) -> (Life, Actions) {
         // The core may hold what the app doesn't, and Hand Back lets go of it there too.
         (Free, HandBack) => (Free, A::HAND_BACK),
         (_, HandBack) => (Free, A::HAND_BACK | answer | A::NOTE | A::CARD),
+        // Only a tab the user holds is theirs to give.
+        (Free, Give) => (Free, A::NONE),
+        (_, Give) => (Free, A::HAND_BACK | answer | A::NOTE | A::CARD),
         // Only the agent's own hand-off ends by itself: what the user took or kept stays theirs.
         (HandedOff, MovedOn) => (Free, A::HAND_BACK | A::ANSWER | A::NOTE | A::CARD),
         (_, MovedOn) => (life, A::NONE),

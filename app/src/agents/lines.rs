@@ -219,6 +219,29 @@ impl Agents {
         cx.notify();
     }
 
+    /// The user's Allow on the line `key` of the task `agent`, which asks for a tab back: the
+    /// agent has the tab again, and its ask hears so (#4520).
+    pub(super) fn allow(&mut self, agent: &str, key: usize, cx: &mut Context<Self>) {
+        let Some(at) = key.checked_sub(PLACED) else {
+            return;
+        };
+        let placed = (self.task(agent))
+            .and_then(|task| task.placed.get(at))
+            .cloned();
+        let Some(Placed {
+            kind: Happened::TabBack { tab },
+            settled: false,
+            ..
+        }) = placed
+        else {
+            return;
+        };
+        if (self.held.get(&tab)).is_some_and(|held| held.life() == held::Life::Asked) {
+            self.let_go(tab, held::Event::Give, cx);
+        }
+        cx.notify();
+    }
+
     /// ilo's lines of `task`'s refusals and of the rest that happened to it, in the order they
     /// came, each with how many of the task's messages and steps came before it, for `fold` to
     /// place among them. An ended task's have no buttons.

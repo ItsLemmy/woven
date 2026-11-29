@@ -254,7 +254,7 @@ fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
         panic!("{:?}", lines(&run, &agent, cx));
     };
     assert_eq!(line.kind, IloKind::TabBack { tab });
-    assert_eq!(ilo::buttons(line), [IloButton::NotNow]);
+    assert_eq!(ilo::buttons(line), [IloButton::Allow, IloButton::NotNow]);
     act(&run, &agent, TaskAction::NotNow(line.key), cx);
     let kept = asked.recv().unwrap();
     assert!(kept.error && kept.text.contains("keeps tab"), "{kept:?}");

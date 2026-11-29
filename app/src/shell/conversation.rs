@@ -3930,6 +3930,7 @@ impl TalkView {
                 None
             }
             IloButton::NotNow => Some(TaskAction::NotNow(line)),
+            IloButton::Allow => Some(TaskAction::Allow(line)),
             IloButton::StartAgain => {
                 self.start_again(cx);
                 None

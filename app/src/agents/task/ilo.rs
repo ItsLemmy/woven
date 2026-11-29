@@ -180,6 +180,8 @@ pub enum IloButton {
     /// user to do it there, and a step's while its page isn't the one shown. The page stays the
     /// thread's (#4462).
     ShowPage,
+    /// The user gives the tab the agent asks for back (ask_for_tab).
+    Allow,
     /// The user leaves the step for now.
     NotNow,
     /// The command bar opens with what the task was first asked, to ask it anew: nothing is sent
@@ -191,7 +193,10 @@ impl IloButton {
     /// Whether it widens what the agent may do, and so takes no press until its line has stood
     /// still for a moment: an agent decides when such a line comes.
     pub fn widens(self) -> bool {
-        matches!(self, IloButton::Raise(_) | IloButton::PagesBack)
+        matches!(
+            self,
+            IloButton::Raise(_) | IloButton::PagesBack | IloButton::Allow
+        )
     }
 }
 
@@ -220,8 +225,10 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
         } => Vec::new(),
         IloKind::Helpers { .. } => vec![IloButton::ShowPage],
         // The step ends as its page moves past it or the user replies, so nothing hands it back
-        // (#4462).
-        IloKind::Yours { .. } | IloKind::TabBack { .. } => vec![IloButton::NotNow],
+        // (#4462). An ask for a tab the user kept is theirs to allow, an outside app's included,
+        // which has no reply (#4520).
+        IloKind::Yours { .. } => vec![IloButton::NotNow],
+        IloKind::TabBack { .. } => vec![IloButton::Allow, IloButton::NotNow],
         IloKind::SignedIn { .. } | IloKind::TierChanged { .. } => Vec::new(),
         // Its one button, on an outside agent's task only, until pressed: the line of a task ilo
         // runs is settled from the start.
@@ -345,7 +352,10 @@ mod tests {
             buttons(&line(IloKind::Yours { tab: 1, site: None })),
             vec![NotNow]
         );
-        assert_eq!(buttons(&line(IloKind::TabBack { tab: 1 })), vec![NotNow]);
+        assert_eq!(
+            buttons(&line(IloKind::TabBack { tab: 1 })),
+            vec![Allow, NotNow]
+        );
         let changed = IloKind::TierChanged {
             from: Tier::Work,
             to: Tier::Full,

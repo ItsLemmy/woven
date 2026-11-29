@@ -1140,6 +1140,9 @@ struct Held {
     /// sign-in, which the agent's call that met it waits on (`sign_in_hand_off`), so its answer
     /// says why. Never `Step::Back`, which `back` says.
     step: Step,
+    /// The task, by its key, the user kept this tab from with Keep as My Tab, while its agent
+    /// asks for it back: the core doesn't hold it, and given back it goes into that task's Space.
+    kept: Option<String>,
 }
 
 impl Held {
@@ -2113,6 +2116,7 @@ impl Agents {
                 back: None,
                 reply: None,
                 timer: None,
+                kept: None,
                 step: Step::HandOff,
             };
             self.hold(tab, held);
@@ -2892,6 +2896,7 @@ impl Agents {
                     back: None,
                     reply: Some(wait),
                     timer: None,
+                    kept: None,
                     step: Step::HandOff,
                 };
                 self.hold(tab, held);
@@ -3023,10 +3028,10 @@ impl Agents {
                     return;
                 };
                 // It asks for the tab back without the core's check, which may_act's would add. A
-                // tab the user doesn't hold gets NOT_HELD, which says nothing of its page.
-                if let Some(why) = self
-                    .held
-                    .contains_key(&tab)
+                // tab the user doesn't hold gets NOT_HELD, which says nothing of its page. One
+                // they kept with Keep as My Tab is theirs to give back too (#4520).
+                let kept = self.kept_tab_of(&agent, tab);
+                if let Some(why) = (self.held.contains_key(&tab) || kept.is_some())
                     .then(|| self.off_limits(&agent, tab, cx))
                     .flatten()
                 {
@@ -3047,6 +3052,21 @@ impl Agents {
                     return;
                 }
                 let site = site(&self.browser.tab(tab, cx).url);
+                if let Some(key) = kept.filter(|_| !self.held.contains_key(&tab)) {
+                    let held = Held {
+                        agent: agent.clone(),
+                        connection,
+                        call: id,
+                        why: String::new(),
+                        question: 0,
+                        back: None,
+                        reply: None,
+                        timer: None,
+                        step: Step::HandOff,
+                        kept: Some(key),
+                    };
+                    self.held.insert(tab, held);
+                }
                 let holder = self.held.get(&tab).is_some_and(|held| held.agent == agent);
                 let (life, actions) = self.held_step(tab, held::Event::Ask { holder });
                 let (refused, kind) = if actions.has(held::Actions::NOT_HELD) {
@@ -3664,7 +3684,7 @@ impl Agents {
         let Some((DialogKind::SignIn, from)) = self.dialogs.get(&tab) else {
             return Err(reply);
         };
-        let why = sign_in_why(from);
+        let why = sign_in_why(from, &self.agent_name(agent));
         let (life, actions) = self.held_step(tab, held::Event::HandOff);
         if life != held::Life::HandedOff || !self.browser.hand_off(agent, tab) {
             return Err(reply);
@@ -3684,6 +3704,7 @@ impl Agents {
             back: None,
             reply: Some(Waiter::Call(reply)),
             timer: None,
+            kept: None,
             step: Step::SignIn,
         };
         self.hold(tab, held);
@@ -3757,7 +3778,23 @@ impl Agents {
     /// say the page moved on.
     pub fn held_page(&mut self, tab: u64, page: HeldPage, cx: &mut Context<Self>) {
         if !page.users_step() {
-            self.let_go(tab, held::Event::MovedOn, cx);
+            return self.let_go(tab, held::Event::MovedOn, cx);
+        }
+        // The browser's own sign-in says what its page asks now: an agent's hand-off keeps the
+        // agent's words.
+        let Some(agent) = (self.held.get(&tab))
+            .filter(|held| held.step == Step::SignIn)
+            .map(|held| held.agent.clone())
+        else {
+            return;
+        };
+        let host = site(&self.browser.tab(tab, cx).url);
+        let why = step_why(&host, &self.agent_name(&agent), page);
+        if let Some(held) = self.held.get_mut(&tab)
+            && held.why != why
+        {
+            held.why = why;
+            cx.notify();
         }
     }
 
@@ -3885,6 +3922,7 @@ impl Agents {
             .map_or((String::new(), 0, 0), |held| {
                 (held.agent.clone(), held.connection, held.call)
             });
+        let kept = self.held.get(&tab).and_then(|held| held.kept.clone());
         // Its task's conversation says so, while the hold's entry still names whose it is.
         self.held_lines(tab, event, life);
         // What a thread of the browser's own is told, once the core lets go of the tab.
@@ -3914,7 +3952,8 @@ impl Agents {
                 }
             }
         }
-        if life == held::Life::Free {
+        // A kept tab is held only while its ask waits.
+        if life == held::Life::Free || (kept.is_some() && life == held::Life::Held) {
             self.held.remove(&tab);
         }
         if actions.has(A::TIMER) {
@@ -3925,7 +3964,13 @@ impl Agents {
             }
         }
         if actions.has(A::HAND_BACK) {
-            self.browser.hand_back(tab);
+            match &kept {
+                None => _ = self.browser.hand_back(tab),
+                Some(key) if matches!(event, held::Event::Give | held::Event::HandBack) => {
+                    _ = self.take_back(key, tab, cx);
+                }
+                Some(_) => {}
+            }
         }
         // Its trace says the step went on before the thread hears of it.
         if event == held::Event::MovedOn && actions.has(A::ANSWER) {
@@ -4538,6 +4583,7 @@ impl Agents {
             back: None,
             reply: Some(Waiter::Call(reply)),
             timer: None,
+            kept: None,
             step: Step::Files { many },
         };
         self.hold(tab, held);
@@ -6458,9 +6504,9 @@ const NOT_HELD: &str = "The user doesn't have that tab from you, so there's noth
 fn answer_of(tab: u64, event: held::Event) -> ToolResult {
     match event {
         // A page that moved on tells the agent what Hand Back does, and nothing of the page.
-        held::Event::HandBack | held::Event::MovedOn => ToolResult::text(format!(
-            "The user handed tab {tab} back. Take a snapshot to see where it is now."
-        )),
+        held::Event::HandBack | held::Event::Give | held::Event::MovedOn => ToolResult::text(
+            format!("The user handed tab {tab} back. Take a snapshot to see where it is now."),
+        ),
         held::Event::Keep => ToolResult::error(format!(
             "The user keeps tab {tab}. Don't ask for it again unless they say so."
         )),
@@ -6851,12 +6897,28 @@ const PASSKEY: &str = "The page asks for your passkey. Sign in, then hand the ta
 /// What a handoff for a sign-in the browser asks for tells the user, by `from`, the first line of
 /// its dialog's message: the address the request it challenged went to, as Chrome shows it, or a
 /// proxy's line. Its host names who asks, which can be a frame's or a request's, not the page's.
-fn sign_in_why(from: &str) -> String {
-    match site(from) {
-        host if web_site(&host) => {
-            format!("{host} asks you to sign in. Hand the tab back when you’re done.")
-        }
-        _ => "A proxy asks you to sign in. Hand the tab back when you’re done.".into(),
+fn sign_in_why(from: &str, assistant: &str) -> String {
+    let host = match site(from) {
+        host if web_site(&host) => host,
+        _ => "A proxy".into(),
+    };
+    let signing_in = HeldPage {
+        password: true,
+        ..HeldPage::default()
+    };
+    step_why(&host, assistant, signing_in)
+}
+
+/// What the browser's own step on `host`'s page tells the user, by what the core read of it:
+/// what they do there, and that `assistant`, its display name, continues after (HO1–HO3). A
+/// sign-in unless the page shows only a code or only a CAPTCHA.
+fn step_why(host: &str, assistant: &str, page: HeldPage) -> String {
+    if !page.password && page.one_time_code {
+        format!("{host} asks for a code. {assistant} continues once it's accepted.")
+    } else if !page.password && page.captcha {
+        format!("{host} wants to check you're a person. {assistant} continues once you're through.")
+    } else {
+        format!("{host} asks you to sign in. {assistant} continues once you're in.")
     }
 }
 

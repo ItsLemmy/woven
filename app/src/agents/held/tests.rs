@@ -161,6 +161,7 @@ impl World {
         });
         if self.life != Life::Free {
             go("the user replies", &|w| _ = w.app(Event::HandBack));
+            go("the user gives it back", &|w| _ = w.app(Event::Give));
         }
         // The core reports a page only for a tab it holds.
         if self.core_held && self.tab == Place::Agents {

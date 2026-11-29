@@ -971,6 +971,8 @@ pub enum TaskAction {
     PagesBack,
     /// A step's Not now, by its line's key.
     NotNow(usize),
+    /// Allow on the line `usize` asking for a tab back: the agent has it again.
+    Allow(usize),
     /// Revoke on the folder's chip under the reply field: only the user's press takes a folder
     /// back, as on Settings › Agents › Folders in use.
     RevokeFolder,
@@ -1433,6 +1435,7 @@ impl Agents {
             // A step's line: the tab stays the user's for now.
             TaskAction::PagesBack => self.pages_back(agent, cx),
             TaskAction::NotNow(key) => self.not_now(agent, key, cx),
+            TaskAction::Allow(key) => self.allow(agent, key, cx),
             TaskAction::RevokeFolder => self.revoke_folder(agent, cx),
             TaskAction::KeepAsMyTab(tab) => self.keep_as_mine(agent, tab, cx),
             TaskAction::GiveBack(tab) => self.give_back(agent, tab, cx),

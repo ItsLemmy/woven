@@ -1079,6 +1079,7 @@ ilo_press() {
     "Give Full access") ilo_button='Raise(Full)' ;;
     "Show Page") ilo_button=ShowPage ;;
     "Not Now") ilo_button=NotNow ;;
+    "Allow") ilo_button=Allow ;;
     *) fail "the check knows no button of ilo's lines named $1" ;;
   esac
   ons=$(grep -c '^browser: ilo keys on ' "$log" || true)
@@ -3373,9 +3374,8 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   asked="^browser: page $opened_tab dialog SignIn Sign in\$"
   request navigate "{\"tab\":$opened_tab,\"url\":\"$sign_in_host:$port/sign-in?agent\"}" >&4
   await_log "$asked" "the site's sign-in didn't ask in the agent's tab"
-  # Its apostrophe is typographic, which a locale reads as one character or three, and the UI's
-  # tests hold it to the letter.
-  sign_in_why="$(printf '%s' "$sign_in_host" | sed 's/\./\\./g') asks you to sign in\. Hand the tab back when you.*re done\."
+  # HO1: who goes on after is the app, by its display name, which the UI's tests hold.
+  sign_in_why="$(printf '%s' "$sign_in_host" | sed 's/\./\\./g') asks you to sign in\. .* continues once you're in\."
   await_log "^browser: agent mcp-client hands off $opened_tab: $sign_in_why\$" \
     "the sign-in didn't hand the agent's tab to the user: $(grep "^browser: agent mcp-client hands off $opened_tab" "$log" | tail -1)"
   await_more "$opened_watched" "$opens" || fail "the page that asks the user to sign in didn't open by itself"
@@ -4041,6 +4041,26 @@ for (const each of document.querySelectorAll('iframe, object'))
     fail "Not Now on the ask for the tab left with the user answered: $kept"
   held=$(call snapshot "{\"tab\":$frames_upload_tab}")
   case "$held" in "error: "*) ;; *) fail "the agent read the tab the user keeps: $held" ;; esac
+  # The way back (#4520): the agent asks for the tab it was refused again, and the user's Allow on
+  # ilo's line gives it back, in the activity log as given. The agent reads it once more.
+  request ask_for_tab "{\"tab\":$frames_upload_tab,\"reason\":\"To finish the upload\"}" >&4
+  await_log "^browser: agent mcp-client asks for $frames_upload_tab back: To finish the upload\$" \
+    "ask_for_tab again for the tab the user keeps didn't ask on ilo's line"
+  given=$(grep -c "^browser: agent mcp-client held $frames_upload_tab given\$" "$log" || true)
+  noted=$(grep -c '^browser: agent logged mcp-client given a\.localhost$' "$log" || true)
+  ilo_press "Allow"
+  await_more "^browser: agent mcp-client held $frames_upload_tab given\$" "$given" ||
+    fail "Allow on the ask for the tab the user kept didn't give it back"
+  await_more '^browser: agent logged mcp-client given a\.localhost$' "$noted" ||
+    fail "the tab given back isn't in the activity log as given"
+  back=$(next_answer) || fail "the browser didn't answer ask_for_tab for the tab given back"
+  back=$(printf '%s\n' "$back" | answered ask_for_tab)
+  [ "$back" = "The user handed tab $frames_upload_tab back. Take a snapshot to see where it is now." ] ||
+    fail "Allow on the ask for the tab the user kept answered: $back"
+  held=$(call snapshot "{\"tab\":$frames_upload_tab}")
+  case "$held" in "error: "*) fail "the agent couldn't read the tab given back: $held" ;; esac
+  closed=$(call close_tab "{\"tab\":$frames_upload_tab}")
+  case "$closed" in "Closed tab $frames_upload_tab."*) ;; *) fail "closing the tab given back answered: $closed" ;; esac
   watch "$opened_tab"
 
   # A site the user put off limits is refused whatever the task's access, Full access here, with
@@ -4736,7 +4756,7 @@ if [ "$driven" = 1 ]; then
     "a second connection of the client being a card of its own that ends alone when it closes," \
     "whose conversation watches its page," \
     "opens its tabs muted," \
-    "is refused a tab the user took over with a press in its page until they hand it back and Not Now answers its ask for it," \
+    "is refused a tab the user kept until it asks again and their Allow gives it back, after Not Now answered its first ask," \
     "has a tab the user holds listed as with them and nothing of its page," \
     "is stopped by its conversation's Stop while its waiting step shimmers," \
     "which closes its connection once its call is answered," \

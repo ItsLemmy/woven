@@ -237,11 +237,11 @@ mod tests {
     #[test]
     fn a_host_in_a_sentence_breaks_and_the_sentence_does_not() {
         let card = "sign-in.accounts.a-long-example-host-for-the-card.localhost asks you to sign \
-                    in. Hand the tab back when you’re done.";
+                    in. Claude Code continues once you're in.";
         assert_eq!(
             shown(card),
             "sign-in.|accounts.|a-|long-|example-|host-|for-|the-|card.|localhost asks you to \
-             sign in. Hand the tab back when you’re done."
+             sign in. Claude Code continues once you're in."
         );
         same_text(card);
     }
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn prose_is_not_taken_for_an_address() {
         for text in [
-            "Sign in. Hand the tab back when you’re done.",
+            "Sign in. Claude Code continues once you're in.",
             "e.g. 2.5 MB of 3.14 at 12:30, 3:2",
             "Settings › Agents: on.",
             "note: done",
