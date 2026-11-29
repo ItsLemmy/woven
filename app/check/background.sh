@@ -183,6 +183,8 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 [ "$(grep -c '^browser: window opened ' "$log")" -gt "$opened" ] || fail "the Dock menu's New Window opened no window"
+grep -q '^browser: activations let go, as the user acted$' "$log" ||
+  fail "the Dock menu's New Window didn't let go of the activations held after a launch by open -g"
 for _ in $(seq 100); do
   [ "$(app_active)" = 1 ] && break
   sleep 0.1
