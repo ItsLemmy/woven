@@ -15,6 +15,7 @@
 #include "base/observer_list.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
+#include "browser_core/closed_rule.h"
 #include "browser_core/overlay_lend.h"
 #include "browser_core/public/browser_core.h"
 #include "browser_core/session.h"
@@ -53,6 +54,7 @@ class WidgetDelegate;
 
 namespace browser_core {
 
+struct ArchivedTab;
 class SidePanel;
 class Space;
 class Suggestions;
@@ -209,6 +211,15 @@ class Window : public web_modal::WebContentsModalDialogHost,
   static void CloseTab(bc_id tab, bool discard = false);
   // |tab|'s page kept it as the user closed it, as Stay on its beforeunload does (#3890).
   static void ClosingKept(bc_id tab);
+  // Closes |tab| as CloseTab does, for auto-archive's timer: it goes in the archive but isn't among
+  // the tabs ReopenClosedTab reopens, which are the ones the user closed (#4408).
+  static void CloseForArchive(bc_id tab);
+  // The history of the closed tab |tab| while it keeps it (ArchiveWithHistory), and its place in
+  // its Space's Today tabs in |index|, for the session file to keep, or null.
+  static const SavedTab* ClosedHistory(bc_id tab, size_t* index);
+  // Gives the archive's |row|, which a relaunch brought back, the history the session file kept,
+  // |saved|, at |index|, so ⇧⌘T brings it back as before the quit.
+  static void LoadClosedHistory(const ArchivedTab& row, size_t index, SavedTab saved);
   // Keeps nothing of |tab|'s page, |url|, as it closes while still there: it isn't archived or
   // among the tabs ReopenClosedTab reopens (bc_tab_forget_page).
   static void ForgetPage(bc_id tab, const GURL& url);
@@ -342,6 +353,8 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // tabs, else at the top of the Space the window shows. Shows it, and its Space. Returns its id, or
   // 0 if there's none.
   bc_id ReopenClosedTab();
+  // What ReopenClosedTab would bring back: a tab, a window, or nothing. See bc_window_closed_next.
+  bc_closed_next ClosedNext() const;
   // As ReopenClosedTab, for the closed tab that had the id |id| rather than the one closed last,
   // and shown only if |show|: otherwise the tab shown stays. Returns the new tab's id, or 0 if it
   // isn't among the closed tabs any more.
@@ -396,6 +409,8 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // Deletes |profile|'s visits to |url| in the span, among the window's removals, which are then
   // for |profile|. See bc_window_remove_history.
   bc_id RemoveHistory(Profile* profile, const GURL& url, base::Time begin, base::Time end);
+  // As RemoveHistory, every page's visits in the span. See bc_window_clear_history.
+  bc_id ClearHistory(Profile* profile, base::Time begin, base::Time end);
   // Lets go of what each window built on |profile|, which is about to go.
   static void LetProfileGo(Profile* profile);
 
@@ -438,6 +453,9 @@ class Window : public web_modal::WebContentsModalDialogHost,
   // private window, and the last regular one, ask each Browser to close instead, which runs their
   // pages' unload handlers; a page can keep it open.
   void Close();
+  // Closes a Little ilo window auto-archive found unused, its tabs into the archive as
+  // CloseForArchive closes one.
+  void CloseUnused();
 
   // From the stand-in, as |browser| goes.
   void OnBrowserGone(BrowserWindowInterface* browser);
@@ -468,6 +486,9 @@ class Window : public web_modal::WebContentsModalDialogHost,
   void OnWidgetBoundsChanged(views::Widget* widget, const gfx::Rect& new_bounds) override;
 
  private:
+  // The newest the user closed in the profile of the Space shown, for a window not private:
+  // the archive's tabs and, for an app that opens them, the closed windows.
+  std::optional<closed_rule::Closed> NextClosed() const;
   class ClientView;
   struct Held {
     raw_ptr<BrowserWindowInterface> browser;

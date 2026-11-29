@@ -329,6 +329,19 @@ source_set("crash_report_fields") {
   deps = [ "//base" ]
 }
 
+# What ⇧⌘T brings back, and how the session keeps who closed each tab and window, apart so
+# browser_core_unittests tests the rule alone (#4408).
+source_set("closed_rule") {
+  sources = [
+    "closed_rule.cc",
+    "closed_rule.h",
+  ]
+  deps = [
+    "//base",
+    "//ui/gfx/geometry",
+  ]
+}
+
 # When auto-archive takes a Today tab, Never too, apart so browser_core_unittests tests the rule
 # alone.
 source_set("archive_rule") {
@@ -642,6 +655,19 @@ source_set("page_edge_strips") {
   public_deps = [
     "//base",
     "//ui/gfx/geometry",
+  ]
+}
+
+# The default the Mini Player's switch gives Chrome's automatic Picture in Picture setting, apart so
+# browser_core_unittests tests the rule alone (#3310).
+source_set("mini_player_default") {
+  sources = [
+    "mini_player_default.cc",
+    "mini_player_default.h",
+  ]
+  deps = [
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
   ]
 }
 
@@ -1084,6 +1110,8 @@ source_set("browser_core") {
     "checked.h",
     "clear_site.cc",
     "clear_site.h",
+    "closed_windows.cc",
+    "closed_windows.h",
     "crash_reports.cc",
     "crash_reports.h",
     "daily_count.cc",
@@ -1160,6 +1188,8 @@ source_set("browser_core") {
     "page_text.h",
     "page_translate.cc",
     "page_translate.h",
+    "pages_to_forget.cc",
+    "pages_to_forget.h",
     "password_offer.cc",
     "password_offer.h",
     "passwords.cc",
@@ -1249,6 +1279,7 @@ source_set("browser_core") {
     ":saved_read",
     ":saved_read_rule",
     ":archive_rule",
+    ":closed_rule",
     ":arrange_rule",
     ":focus_leaving_rule",
     ":handed_give_rule",
@@ -1275,6 +1306,7 @@ source_set("browser_core") {
     ":history_removal",
     ":idle_check",
     ":agent_page_area",
+    ":mini_player_default",
     ":mini_player_place",
     ":page_edge_strips",
     ":other_tabs",
@@ -1628,6 +1660,7 @@ test("browser_core_unittests") {
     "system_engine_cookies_unittest.cc",
     "archive_rule_unittest.cc",
     "arrange_rule_unittest.cc",
+    "closed_rule_unittest.cc",
     "focus_leaving_rule_unittest.cc",
     # A handed tab's way back, with Space alone as space_unittest.cc has it.
     "handed_back.cc",
@@ -1651,6 +1684,7 @@ test("browser_core_unittests") {
     "agent_close_rule_unittest.cc",
     "agent_tabs_close_rule_unittest.cc",
     "page_in_field_rule_unittest.cc",
+    "pages_to_forget_unittest.cc",
     "held_page_rule_unittest.cc",
     "tab_background_unittest.cc",
     "agent_file_field_rule_unittest.cc",
@@ -1678,6 +1712,7 @@ test("browser_core_unittests") {
     "leveldb_cache_unittest.cc",
     "link_card_rule_unittest.cc",
     "agent_page_area_unittest.cc",
+    "mini_player_default_unittest.cc",
     "mini_player_place_unittest.cc",
     "page_edge_strips_unittest.cc",
     "share_snapshot_unittest.cc",
@@ -1726,6 +1761,7 @@ test("browser_core_unittests") {
     ":system_engine_choices",
     ":system_engine_cookies",
     ":archive_rule",
+    ":closed_rule",
     ":arrange_rule",
     ":focus_leaving_rule",
     ":handed_give_rule",
@@ -1773,6 +1809,7 @@ test("browser_core_unittests") {
     ":history_removal",
     ":idle_check",
     ":agent_page_area",
+    ":mini_player_default",
     ":mini_player_place",
     ":page_edge_strips",
     ":other_tabs",
@@ -1805,6 +1842,8 @@ test("browser_core_unittests") {
     "//base/test:test_support",
     "//chrome/browser/browsing_data:constants",
     "//chrome/common:chrome_features",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
     "//components/history/core/browser",
     "//components/history/core/test",
     "//components/omnibox/browser",
