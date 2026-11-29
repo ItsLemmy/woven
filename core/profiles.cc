@@ -211,6 +211,17 @@ void ReportEnded(bc_id profile, const char* how) {
     return;
   }
   LOG(ERROR) << "browser: private session over, as " << how;
+  // An agent's Spaces in the session go with it, their pages having closed with its last private
+  // window, and nothing of them is kept to bring back.
+  std::vector<bc_id> agents;
+  for (const Space* space : Space::All()) {
+    if (space->private_session() && space->profile() == ProfileDir(profile)) {
+      agents.push_back(space->id());
+    }
+  }
+  for (bc_id space : agents) {
+    Window::DeleteSpace(space);
+  }
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(
                      [](bc_id profile) {

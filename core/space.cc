@@ -384,6 +384,12 @@ void Space::SetProfile(std::string profile) {
   ReportSpacesChanged();
 }
 
+void Space::SetPrivateSession() {
+  if (agent_ && pinned_.empty() && today_.empty()) {
+    private_session_ = true;
+  }
+}
+
 void Space::AddOpenedOver(bc_id tab, bc_id shown) {
   Add(tab, /*opener=*/0, /*foreground=*/false);
   if (shown) {

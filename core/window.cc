@@ -853,8 +853,15 @@ Window* Window::Holding(bc_id tab) {
     return in ? ForBrowser(in->GetBrowserWindowInterface()) : nullptr;
   }
   const Space* space = Space::Holding(tab);
+  // An agent's in a private session, in a private window of its profile.
+  const bool private_session = space && space->private_session();
   for (Window* window : All()) {
-    if (window->closing_ || window->off_the_record_ != OffTheRecord(held) ||
+    const Space* shown = private_session ? Space::FromId(window->space_) : nullptr;
+    if (private_session && !window->closing_ && window->off_the_record_ && shown &&
+        shown->profile() == space->profile()) {
+      return window;
+    }
+    if (private_session || window->closing_ || window->off_the_record_ != OffTheRecord(held) ||
         window->own_space_ != (space && space->own())) {
       continue;
     }
@@ -1855,7 +1862,8 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   // gives it, and Chrome never moves a page between incognito and regular windows. A tab leaves a
   // Little ilo window's Space for the user's, as ⌘O moves it, and none goes into one.
   if (!from || !to || from == to || to->agent().has_value() != to_agent ||
-      from->off_the_record() || to->own() || DeletingSpaces().contains(space)) {
+      from->off_the_record() || to->own() || to->private_session() ||
+      DeletingSpaces().contains(space)) {
     return;
   }
   // A page can't take its cookies and logins to another profile, so it opens there again.
@@ -2035,18 +2043,21 @@ bool Window::DeleteSpace(bc_id space) {
       GiveBack(tab);
     }
   }
-  // Before the windows leave it, so it keeps the tab the one active last showed there.
-  DeletedSpace& deleted = DeletedSpaces().emplace_back();
-  deleted.id = space;
-  const std::vector<Space*> all = Space::All();
-  deleted.at = static_cast<size_t>(std::ranges::find(all, space, &Space::id) - all.begin());
-  // With no window left, as at quit once the last has closed, it shows nothing (#1687).
-  const std::vector<Window*> windows = All();
-  deleted.shown = windows.empty() ? 0 : windows.front()->SelectedIn(space);
-  deleted.saved = SaveSpace(**it, deleted.shown, &deleted.today);
-  if (DeletedSpaces().size() > kMaxDeletedSpaces) {
-    // |deleted| is the last, which stays.
-    DeletedSpaces().erase(DeletedSpaces().begin());
+  // Before the windows leave it, so it keeps the tab the one active last showed there. A private
+  // session's keeps nothing, and isn't one to bring back.
+  if (!(*it)->private_session()) {
+    DeletedSpace& deleted = DeletedSpaces().emplace_back();
+    deleted.id = space;
+    const std::vector<Space*> all = Space::All();
+    deleted.at = static_cast<size_t>(std::ranges::find(all, space, &Space::id) - all.begin());
+    // With no window left, as at quit once the last has closed, it shows nothing (#1687).
+    const std::vector<Window*> windows = All();
+    deleted.shown = windows.empty() ? 0 : windows.front()->SelectedIn(space);
+    deleted.saved = SaveSpace(**it, deleted.shown, &deleted.today);
+    if (DeletedSpaces().size() > kMaxDeletedSpaces) {
+      // |deleted| is the last, which stays.
+      DeletedSpaces().erase(DeletedSpaces().begin());
+    }
   }
   for (auto& [id, window] : Windows()) {
     if (window->space_ == space) {
@@ -2547,8 +2558,11 @@ void Window::LayOutPage() {
 
 void Window::ShowSpace(bc_id space, bool page) {
   const Space* in = Space::FromId(space);
-  // A window with a Space of its own shows it alone, and no other window shows it.
-  if (!in || space == space_ || in->own() != own_space_ || (own_space_ && space_)) {
+  // A window with a Space of its own shows it alone, and no other window shows it. None shows an
+  // agent's in a private session, whose pages only a private window's Browser may hold: tiles show
+  // them (bc_tab_show_tile).
+  if (!in || space == space_ || in->own() != own_space_ || (own_space_ && space_) ||
+      in->private_session()) {
     return;
   }
   const bc_id tab = page ? TabToShowIn(space) : 0;
@@ -3542,6 +3556,19 @@ void Window::Close() {
   // so they stay in its Browser until a window shows them, and outlive it.
   if (to && own_space_ && !off_the_record_ && !browser_shutdown::IsTryingToQuit()) {
     HandOver(*to, /*others_only=*/true);
+  }
+  // A private window's Browser holds the pages of an agent's Space in its session too, which go on
+  // in another private window of the profile while one is open, and close with the last.
+  if (off_the_record_ && !browser_shutdown::IsTryingToQuit()) {
+    const Space* shown = Space::FromId(space_);
+    for (Window* window : All()) {
+      const Space* its = Space::FromId(window->space_);
+      if (window != this && !window->closing_ && window->off_the_record_ && shown && its &&
+          its->profile() == shown->profile()) {
+        HandOver(*window, /*others_only=*/true);
+        break;
+      }
+    }
   }
   // The user's close of a regular window while another stays, which ⇧⌘T opens again (#4408). Its
   // tabs stay in their Spaces, so what comes back is the window, its Space and its tab. The last

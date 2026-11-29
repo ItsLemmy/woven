@@ -329,6 +329,30 @@ browser_core::Space* AgentSpace(std::string_view agent, std::string_view profile
   return at < 0 ? nullptr : all[static_cast<size_t>(at)];
 }
 
+// Which session of its profile |space| is in, for the agent's Space rules.
+browser_core::agent_space_rule::Session SessionOf(const browser_core::Space* space) {
+  using browser_core::agent_space_rule::Session;
+  return !space ? Session::kNone
+                : (space->private_session() ? Session::kPrivate : Session::kProfiles);
+}
+
+// The window whose Browser holds the pages of the agent's Space |space|, or null for none.
+browser_core::Window* HostOf(const browser_core::Space& space) {
+  const std::vector<browser_core::Window*> all = browser_core::Window::All();
+  std::vector<browser_core::agent_space_rule::HostWindow> windows;
+  windows.reserve(all.size());
+  for (const browser_core::Window* each : all) {
+    const browser_core::Space* shown = browser_core::Space::FromId(each->space());
+    windows.push_back({.private_window = each->off_the_record(),
+                       .own = each->own_space(),
+                       .closing = each->closing(),
+                       .of_the_profile = shown && shown->profile() == space.profile(),
+                       .shows_the_space = each->space() == space.id()});
+  }
+  const int at = browser_core::agent_space_rule::HostIn(windows, SessionOf(&space));
+  return at < 0 ? nullptr : all[static_cast<size_t>(at)];
+}
+
 }  // namespace
 
 int bc_main(int argc, const char** argv, const bc_host* host) {
@@ -685,8 +709,15 @@ bc_id bc_space_create_for_agent(const char* name,
   if (!agent || !*agent || !agent_name || !*agent_name || dir.empty()) {
     return 0;
   }
-  if (browser_core::Space* own = AgentSpace(agent, dir)) {
-    return own->id();
+  browser_core::Space* own = AgentSpace(agent, dir);
+  switch (browser_core::agent_space_rule::MakingIn(
+      SessionOf(own), browser_core::agent_space_rule::Session::kProfiles)) {
+    case browser_core::agent_space_rule::Making::kGivesItsOwn:
+      return own->id();
+    case browser_core::agent_space_rule::Making::kRefuses:
+      return 0;
+    case browser_core::agent_space_rule::Making::kMakes:
+      break;
   }
   browser_core::Space* space = browser_core::Space::Create(
       name ? name : "", 0, browser_core::Space::Agent{.id = agent, .name = agent_name});
@@ -694,6 +725,39 @@ bc_id bc_space_create_for_agent(const char* name,
   // profile has loaded, bc_agent_open_tab there opens nothing.
   space->SetProfile(dir);
   browser_core::LoadProfiles({dir}, base::DoNothing());
+  return space->id();
+}
+
+bc_id bc_space_create_for_agent_private(const char* name,
+                                        const char* agent,
+                                        const char* agent_name,
+                                        bc_id like) {
+  const browser_core::Space* window_space = browser_core::Space::FromId(like);
+  if (!agent || !*agent || !agent_name || !*agent_name || !window_space ||
+      !window_space->own() || !window_space->off_the_record()) {
+    return 0;
+  }
+  // Only while the session runs: one that has ended, its window closing, is never handed out.
+  const std::string& dir = window_space->profile();
+  Profile* profile = browser_core::ProfileFor(dir);
+  if (!profile || browser_core::DirOf(profile) != dir || !browser_core::PrivateProfileOf(profile)) {
+    return 0;
+  }
+  browser_core::Space* own = AgentSpace(agent, dir);
+  switch (browser_core::agent_space_rule::MakingIn(
+      SessionOf(own), browser_core::agent_space_rule::Session::kPrivate)) {
+    case browser_core::agent_space_rule::Making::kGivesItsOwn:
+      return own->id();
+    case browser_core::agent_space_rule::Making::kRefuses:
+      return 0;
+    case browser_core::agent_space_rule::Making::kMakes:
+      break;
+  }
+  browser_core::Space* space = browser_core::Space::Create(
+      name ? name : "", 0, browser_core::Space::Agent{.id = agent, .name = agent_name});
+  // In the session before it has a tab, so none ever opens in it with the profile's own cookies.
+  space->SetPrivateSession();
+  space->SetProfile(dir);
   return space->id();
 }
 
@@ -828,7 +892,9 @@ browser_core::handed_give_rule::Tab GiveFacts(bc_id tab,
   return {
       .users = !from.agent() && !from.own(),
       .to_agent = !to || to->agent().has_value(),
-      .same_profile = !to || profile == to->profile(),
+      // A tab that may be given is in a profile's own session, so never in a private session's
+      // Space, whose pages keep nothing.
+      .same_profile = !to || (profile == to->profile() && !to->private_session()),
       .live_folder = left.pin &&
                      std::ranges::any_of(left.pin->folders,
                                          [&](const auto& folder) {
@@ -1030,19 +1096,18 @@ bc_id bc_agent_open_tab(const char* agent, bc_id profile, const char* url) {
     return 0;
   }
   browser_core::Space* space = AgentSpace(agent, dir);
-  // The window showing the agent's Space, or else the first of the user's, for its Browser.
-  browser_core::Window* window = nullptr;
-  for (browser_core::Window* each : browser_core::Window::All()) {
-    if (!each->own_space() && (!window || (space && each->space() == space->id()))) {
-      window = each;
-    }
-  }
-  // Only the Space's own profile, loaded: never the one Chrome gives in its place meanwhile.
+  // The window whose Browser holds the Space's pages (agent_space_rule::HostIn).
+  browser_core::Window* window = space ? HostOf(*space) : nullptr;
+  // Only the Space's own profile, loaded: never the one Chrome gives in its place meanwhile. In a
+  // private session, its off-the-record profile while it runs, and nothing once it has ended.
   Profile* given = space ? browser_core::ProfileFor(space->profile()) : nullptr;
   Profile* in = given && browser_core::agent_space_rule::OpensIn(space->profile(),
                                                                 browser_core::DirOf(given))
                     ? given
                     : nullptr;
+  if (in && space->private_session()) {
+    in = browser_core::PrivateProfileOf(in);
+  }
   // The agent's from before its page starts, so its first request is an agent's (#2660).
   int64_t load = 0;
   content::WebContents* contents =
@@ -1181,8 +1246,9 @@ bc_id bc_space_profile(bc_id id) {
 bool bc_space_set_profile(bc_id id, bc_id profile) {
   browser_core::Space* space = browser_core::Space::FromId(id);
   const std::string dir = browser_core::ProfileDir(profile);
-  if (!space || space->own() || dir.empty() || !space->pinned_rows().empty() ||
-      !space->today().empty()) {
+  // A private session's stays in it: in another profile it would keep that profile's history.
+  if (!space || space->own() || space->private_session() || dir.empty() ||
+      !space->pinned_rows().empty() || !space->today().empty()) {
     return false;
   }
   // At once for a profile that's loaded, as a Space's is.

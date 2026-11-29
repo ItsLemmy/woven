@@ -110,6 +110,49 @@ int AgentSpaceIn(const std::vector<AgentSpace>& spaces,
                  std::string_view agent,
                  std::string_view profile);
 
+// Which session of its profile an agent's Space there is in, or none for no Space.
+enum class Session {
+  kNone,
+  // The profile's own, which keeps its history, cookies and cache.
+  kProfiles,
+  // Its private session's, made from a private window's Space, which keeps nothing (#4465).
+  kPrivate,
+};
+
+// What a call to make an agent's Space in a profile does.
+enum class Making {
+  kMakes,
+  // Gives the Space the agent has there.
+  kGivesItsOwn,
+  kRefuses,
+};
+
+// An agent has one Space a profile, in one of its sessions, |has|. A call asking for a Space in
+// the session |asked|, kProfiles or kPrivate, gets the one it has there or a new one, and none if
+// it has the other: no call for the profile's own gives the private session's Space, nor the
+// other way round.
+Making MakingIn(Session has, Session asked);
+
+// A window as the core looks for the one whose Browser holds an agent's tab's page.
+struct HostWindow {
+  // A private window: its pages in its profile's private session.
+  bool private_window = false;
+  // It shows a Space of its own alone: a private window, a Little ilo window or a Blank Window.
+  bool own = false;
+  bool closing = false;
+  // It shows a Space of the agent's Space's profile.
+  bool of_the_profile = false;
+  // It shows the agent's Space.
+  bool shows_the_space = false;
+};
+
+// Which of |windows|, the most recently active first, holds the pages of an agent's Space in the
+// session |session|, or -1 for none. A private session's are held by the most recently active
+// private window of its profile that isn't closing, as only a private window has a Browser in
+// that session, which ends with the last of them. A profile's own are held by a window with no
+// Space of its own: the last that shows the agent's Space, else the first.
+int HostIn(const std::vector<HostWindow>& windows, Session session);
+
 // Whether a tab may open in a Space of the profile whose folder is |profile| when Chrome gives the
 // profile whose folder is |given|: only that one. Chrome gives the first profile for one that
 // hasn't loaded, and a page opened there would use another profile's sign-ins.
