@@ -1069,6 +1069,8 @@ pub trait Browser {
     /// Opens the Settings window on Agents' Access group, which explains each level: the level
     /// menu's Settings….
     fn agent_access(&self, _cx: &mut App) {}
+    /// Opens the Settings window on the skill named `name`, open to its text: a thread's skill row.
+    fn skill(&self, _name: &'static str, _cx: &mut App) {}
     /// Opens the Settings window on Agents, for what first run's assistant step leaves to it.
     fn agents_settings(&self, _cx: &mut App) {}
     /// Opens the Settings window on its Shortcuts tab.

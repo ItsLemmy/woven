@@ -454,8 +454,9 @@ pub struct TraceStep {
     pub running: bool,
     pub failed: bool,
     pub opens: Opens,
-    /// The line under it, or empty: "Included {product}’s notes on GitHub" (#4122).
-    pub under: SharedString,
+    /// The skill its answer carried (#4122), by its name, whose row stands before it: "Read the
+    /// GitHub skill" (#4532).
+    pub skill: Option<&'static str>,
     /// The page it acted on, by which the log groups a page's steps under the page; None for a
     /// step off any one page (a thought, a question, a step on several tabs).
     pub page: Option<OnPage>,
@@ -5691,7 +5692,7 @@ fn last_finished(task: &Task) -> Option<SharedString> {
     (task.trace.iter().rev())
         .filter(|step| !own(step))
         .find(|step| step.ended.is_some() && step.error.is_none())
-        .map(|step| tools::step_title(&step.did, tools::Tense::Done).into())
+        .map(|step| step_title(&step.did, tools::Tense::Done).into())
 }
 
 /// What a card's status leads with when a confirmation or a handoff waits on the user.
@@ -5707,7 +5708,7 @@ pub const CARD_STEPS: usize = 3;
 /// A task's last steps this turn, oldest first, by the line that says the step it's on.
 fn last_steps(task: &Task) -> Vec<SharedString> {
     let mut steps: Vec<SharedString> = (turn_steps(task).into_iter().take(CARD_STEPS))
-        .map(|step| tools::step_title(&step.did, tense(step)).into())
+        .map(|step| step_title(&step.did, tense(step)).into())
         .collect();
     steps.reverse();
     steps
@@ -5736,7 +5737,7 @@ fn working(task: &Task) -> SharedString {
     let taken = turn_steps(task);
     // A session's title is the agent's words or its sites, so its line leads with its client's
     // name, then what it's doing, whose room the step count would take (#3690).
-    let step = |step: &Traced| tools::step_title(&step.did, tense(step));
+    let step = |step: &Traced| step_title(&step.did, tense(step));
     match (taken.first(), &task.session) {
         (Some(first), Some(_)) => format!("{} · {}", task.name, step(first)).into(),
         (Some(first), None) => format!("Step {} · {}", taken.len(), step(first)).into(),
@@ -5790,7 +5791,7 @@ fn page_steps(task: &Task) -> Vec<(u64, SharedString)> {
         let helper = task.helpers.of(key, Some(tab));
         match helper.is_some_and(|helper| task.helpers.ended(helper)) {
             true => over.push(tab),
-            false => pages.push((tab, tools::step_title(&step.did, tense(step)).into())),
+            false => pages.push((tab, step_title(&step.did, tense(step)).into())),
         }
     }
     match pages.len() {
@@ -6475,7 +6476,7 @@ fn helper_step(key: usize, on: (usize, &Traced)) -> TraceStep {
     let step = on.1;
     match step.did.tool == "hand_off" && step.ended.is_none() {
         true => TraceStep {
-            title: tools::step_title(&step.did, tools::Tense::Done).into(),
+            title: step_title(&step.did, tools::Tense::Done).into(),
             running: false,
             ..line
         },
@@ -6495,7 +6496,7 @@ fn helper_began(key: usize, running: bool) -> TraceStep {
         running,
         failed: false,
         opens: Opens::Nothing,
-        under: SharedString::default(),
+        skill: None,
         page: None,
         says: tools::Note::default(),
     }
@@ -6521,7 +6522,7 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
             running: false,
             failed: false,
             opens: Opens::Nothing,
-            under: SharedString::default(),
+            skill: None,
             page: on_page(&step.did),
             says: tools::Note::default(),
         };
@@ -6554,12 +6555,12 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
         ),
         // A failed step says its reason in its account (TS2).
         (_, _, Some(_)) => (
-            tools::failed_account(&step.did, &description),
+            tools::failed_account(&named(&step.did), &description),
             String::new(),
         ),
         // Held while the user types in its page, it says so and no site (FW1).
         (_, None, None) if step.typing => (tools::TYPING.to_string(), String::new()),
-        _ => (tools::step_title(&step.did, tense(step)), description),
+        _ => (step_title(&step.did, tense(step)), description),
     };
     TraceStep {
         key,
@@ -6571,11 +6572,7 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
         failed: step.error.is_some(),
         opens,
         // The app's own words for the app's own note: nothing of the answer's text is read.
-        under: (step
-            .notes
-            .and_then(|name| notes::NOTES.iter().find(|note| note.name == name)))
-        .map(|note| note.with().into())
-        .unwrap_or_default(),
+        skill: (step.notes).filter(|name| notes::NOTES.iter().any(|note| note.name == *name)),
         page: on_page(&step.did),
         // The assistant's word on its step, only where the product's words needn't stand.
         says: match tools::product_words(
@@ -6587,6 +6584,26 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
             false => step.did.says.clone(),
             true => tools::Note::default(),
         },
+    }
+}
+
+/// `did`'s line, its site named as its skill names it (#4532).
+fn step_title(did: &tools::Did, tense: tools::Tense) -> String {
+    tools::step_title(&named(did), tense)
+}
+
+/// `did` with its site named as the skill for its page names it: "Google Maps" for a step on
+/// google.com/maps, the host still for one on google.com/search, which no skill is for (#4532).
+fn named(did: &tools::Did) -> std::borrow::Cow<'_, tools::Did> {
+    let skill = (!did.site.is_empty() && !did.page.is_empty())
+        .then(|| notes::note_for(&format!("https://{}", did.page)))
+        .flatten();
+    match skill {
+        Some(skill) => std::borrow::Cow::Owned(tools::Did {
+            site: skill.name.to_string(),
+            ..did.clone()
+        }),
+        None => std::borrow::Cow::Borrowed(did),
     }
 }
 
@@ -6644,7 +6661,7 @@ fn trace_group(steps: &[(usize, &Traced)]) -> TraceStep {
             running: false,
             failed: false,
             opens: Opens::Steps(tabs),
-            under: SharedString::default(),
+            skill: None,
             page: None,
             says: tools::Note::default(),
         };
@@ -6718,7 +6735,7 @@ fn trace_group(steps: &[(usize, &Traced)]) -> TraceStep {
         running: running > 0,
         failed: failed > 0,
         opens: Opens::Steps(tabs),
-        under: SharedString::default(),
+        skill: None,
         page: None,
         says: tools::Note::default(),
     }
@@ -6971,7 +6988,7 @@ mod finished_tests {
             running: false,
             failed,
             opens,
-            under: "".into(),
+            skill: None,
             page: None,
             says: tools::Note::default(),
         };
@@ -7020,7 +7037,7 @@ mod finished_tests {
             running: false,
             failed: false,
             opens: Opens::Nothing,
-            under: "".into(),
+            skill: None,
             page: Some(OnPage {
                 tab,
                 site: site.to_string().into(),
@@ -7065,7 +7082,7 @@ mod finished_tests {
             running: false,
             failed: false,
             opens,
-            under: "".into(),
+            skill: None,
             page: None,
             says: "Checking the prices first".into(),
         };

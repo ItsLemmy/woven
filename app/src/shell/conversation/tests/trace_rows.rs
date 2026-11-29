@@ -140,3 +140,93 @@ fn a_folded_step_takes_its_note_with_it(cx: &mut TestAppContext) {
     });
     assert_eq!(shown(cx), (false, false, true), "folded again");
 }
+
+/// Task-1's stretch on three steps, the second's answer having carried GitHub's skill.
+fn skilled() -> crate::agents::task::Conversation {
+    let mut talk = stepping(3, true);
+    if let TraceItem::Step(step) = &mut its_trace(&mut talk).items[1] {
+        step.skill = Some("GitHub");
+    }
+    talk
+}
+
+/// The trace's lines as a screen reader meets them, in order: each line's role, words and hint.
+fn heard(
+    shell: &Entity<Shell>,
+    view: &Entity<super::super::TalkView>,
+    cx: &mut VisualTestContext,
+) -> Vec<(gpui::accesskit::Role, String, String)> {
+    use gpui::accesskit::Role;
+    cx.simulate_a11y_activation();
+    redraw(shell, view, cx);
+    let tree = cx.a11y_tree().expect("GPUI built a tree");
+    (tree.nodes.iter())
+        .filter(|(_, node)| matches!(node.role(), Role::Label | Role::Link))
+        .filter_map(|(_, node)| {
+            let hint = node.description().unwrap_or_default().to_string();
+            Some((node.role(), node.label()?.to_string(), hint))
+        })
+        .collect()
+}
+
+/// A skill a step's answer carried has its own row, just before that step: SK1 with the skill's
+/// name, read as a link with its hint (SK1s), and no row for a step without one (#4532).
+#[gpui::test]
+fn a_skill_read_has_its_own_row_before_its_step(cx: &mut TestAppContext) {
+    use gpui::accesskit::Role;
+    let (shell, _, cx) = shown(cx);
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(skilled()), cx));
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let lines = heard(&shell, &view, cx);
+    let at = |words: &str| {
+        (lines.iter().position(|(_, each, _)| each == words))
+            .unwrap_or_else(|| panic!("no “{words}” among {lines:?}"))
+    };
+    let row = at("Read the GitHub skill");
+    assert_eq!(
+        row + 1,
+        at("Read page 1"),
+        "not just before its step: {lines:?}"
+    );
+    assert_eq!(
+        lines[row],
+        (
+            Role::Link,
+            "Read the GitHub skill".into(),
+            "Opens in Settings".into()
+        )
+    );
+    let rows = (lines.iter()).filter(|(_, words, _)| words.contains("skill"));
+    assert_eq!(rows.count(), 1, "{lines:?}");
+}
+
+/// A click on the skill's row opens that skill in Settings, as the user's own press (#4532).
+#[gpui::test]
+fn a_skills_row_opens_it_in_settings(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(skilled()), cx));
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    redraw(&shell, &view, cx);
+    let row = drawn(&view, "trace-skill-1", cx).expect("no skill row");
+    host.take();
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(host.take(), ["skill GitHub"]);
+}
+
+/// The skill's row at a column just as wide as its words keeps them whole, as a step's does
+/// (#4528, #4532).
+#[gpui::test]
+fn a_skills_row_uses_the_columns_whole_width(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(skilled()), cx));
+    let words = "Read the GitHub skill";
+    let width = fitted("trace-skill-1", words, &shell, &view, cx);
+    let title = drawn(&view, "trace-skill-1-words", cx).expect("no words");
+    assert!(
+        title.size.width >= width - px(0.5),
+        "“{words}” cut short: {:?} of the {width:?} it takes",
+        title.size.width
+    );
+}

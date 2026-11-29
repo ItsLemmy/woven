@@ -2091,6 +2091,10 @@ impl Browser for Recorder {
         self.record("agent access".into());
     }
 
+    fn skill(&self, name: &'static str, _: &mut App) {
+        self.record(format!("skill {name}"));
+    }
+
     fn agents_settings(&self, _: &mut App) {
         self.record("agents settings".into());
     }

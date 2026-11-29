@@ -177,7 +177,7 @@ fn helper_lines(count: usize, waits: bool, running: bool) -> Vec<TraceItem> {
         running: under_way,
         failed: false,
         opens: Opens::Nothing,
-        under: "".into(),
+        skill: None,
         page: None,
         says: words.into(),
     };
@@ -473,7 +473,7 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
             true => Opens::Text("No element matches “Tickets” on the page".into()),
             false => Opens::Nothing,
         },
-        under: "".into(),
+        skill: None,
         page: Some(OnPage {
             tab: (key != 0).then_some(FIRST_TASK + 200),
             site: "tickets.example".into(),
@@ -677,7 +677,7 @@ fn group_talk(talk: &mut Conversation, items: &[TraceItem]) {
             running: false,
             failed: false,
             opens: Opens::Nothing,
-            under: "".into(),
+            skill: None,
             page: Some(OnPage {
                 tab: (key != 0).then_some(pages[0].0),
                 site: site(pages[0].2),
@@ -764,7 +764,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
                 running: true,
                 failed: false,
                 opens: Opens::Nothing,
-                under: "".into(),
+                skill: None,
                 page: None,
                 says: "".into(),
             })],
@@ -1017,19 +1017,19 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
                 ),
             ]
         }
-        // A step whose answer carried a site's notes (#4122), which the line under it says.
+        // A step whose answer carried a site's skill (#4122), whose row stands before it (#4532).
         "notes" => {
             let github = browser::agents::notes::note_for("https://github.com/").unwrap();
             let opened = TraceStep {
                 kind: Default::default(),
                 key: 10,
                 glyph: "icons/globe.svg",
-                title: "Opened github.com".into(),
+                title: "Opened GitHub".into(),
                 description: browser::agents::task::duration(2).into(),
                 running: false,
                 failed: false,
                 opens: Opens::Nothing,
-                under: github.with().into(),
+                skill: Some(github.name),
                 page: None,
                 says: "".into(),
             };
@@ -1037,12 +1037,12 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
                 kind: Default::default(),
                 key: 11,
                 glyph: "icons/text-align-start.svg",
-                title: "Reading github.com".into(),
+                title: "Reading GitHub".into(),
                 description: "".into(),
                 running: true,
                 failed: false,
                 opens: Opens::Nothing,
-                under: "".into(),
+                skill: None,
                 page: None,
                 says: "Looking for the pull requests that wait on a review".into(),
             };

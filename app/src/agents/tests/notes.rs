@@ -120,7 +120,7 @@ fn logged(agents: &Entity<Agents>, cx: &mut TestAppContext) -> (String, String) 
 /// The first answer in a task that shows the agent a page on a site with a note has the note in
 /// its frame as a part of its own, ahead of the page's, and no later answer of that task does. The
 /// answer's own text is as it was, the log's entry for the call says it carried notes, and the step that
-/// opened the site says so under it. Another site has its own note, and another task its own
+/// opened the site has its skill's row before it. Another site has its own note, and another task its own
 /// first time.
 #[gpui::test]
 fn a_note_comes_once_a_site_in_a_task(cx: &mut TestAppContext) {
@@ -153,9 +153,11 @@ fn a_note_comes_once_a_site_in_a_task(cx: &mut TestAppContext) {
     assert_eq!(logged(&agents, cx), ("open_tab".into(), "GitHub".into()));
     let lines = steps(&agents, cx);
     assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0].under, github().with());
+    // The step it informs has the skill's row before it, and names the site as the skill does.
+    assert_eq!(lines[0].skill, Some("GitHub"));
+    assert_eq!(lines[0].title, "Opened GitHub");
 
-    // The same site again, by any call: no note, and no line under the step.
+    // The same site again, by any call: no note, and no skill row.
     for (tool, arguments) in [
         ("navigate", json!({ "tab": 30, "url": "github.com/pulls" })),
         ("snapshot", json!({ "tab": 30 })),
@@ -167,7 +169,7 @@ fn a_note_comes_once_a_site_in_a_task(cx: &mut TestAppContext) {
         assert_eq!(logged(&agents, cx).1, "", "{tool}");
     }
     let lines = steps(&agents, cx);
-    assert!(lines[1..].iter().all(|line| line.under.is_empty()));
+    assert!(lines[1..].iter().all(|line| line.skill.is_none()));
 
     // A site without a note has none, and another with one has its own, once.
     let plain = answered_on(
@@ -218,6 +220,26 @@ fn a_note_comes_once_a_site_in_a_task(cx: &mut TestAppContext) {
     assert_eq!(other.notes, Some(github()));
     let first = answered_on(&agents, &browser, 1, "snapshot", look, pulls_tree(), cx);
     assert_eq!(first.notes, None);
+}
+
+/// A step on a skill's path names its site as the skill does; one on another path of the same
+/// host has no skill, and keeps the host (#4532).
+#[gpui::test]
+fn a_step_names_its_site_as_its_skill_does(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    hello(&agents, 1, cx);
+    let open = json!({ "url": "https://www.google.com/maps/search/?api=1&query=lisbon" });
+    answered_on(&agents, &browser, 1, "open_tab", open, pulls_tree(), cx);
+    let go = json!({ "tab": 30, "url": "https://www.google.com/search?q=maps" });
+    answered_on(&agents, &browser, 1, "navigate", go, pulls_tree(), cx);
+    let titles: Vec<String> = (steps(&agents, cx).iter())
+        .map(|step| step.title.to_string())
+        .collect();
+    assert_eq!(titles[0], "Opened Google Maps");
+    assert!(
+        titles[1].ends_with("google.com") && !titles[1].contains("Maps"),
+        "{titles:?}"
+    );
 }
 
 /// A note comes with the answer that shows the page, not one that shows none of it: an open that
@@ -374,7 +396,7 @@ fn a_pages_text_is_never_a_note(cx: &mut TestAppContext) {
     );
     assert_eq!(parts(&shown), [shown.text.clone()]);
     assert_eq!(logged(&agents, cx), ("snapshot".into(), "".into()));
-    assert!(steps(&agents, cx)[0].under.is_empty());
+    assert!(steps(&agents, cx)[0].skill.is_none());
 
     // Its text, read, with the frame's exact line on a line of its own: one part, the page's.
     let read = |cx: &mut TestAppContext| {

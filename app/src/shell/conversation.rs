@@ -39,6 +39,7 @@ use super::{
 use crate::agents::Status;
 use crate::agents::files::{self, Picked, words as files_words};
 use crate::agents::kept::cards::Plate;
+use crate::agents::notes;
 use crate::agents::page::clip;
 use crate::agents::task::ilo::{self, IloButton, IloKind, IloLine};
 use crate::agents::task::{
@@ -3057,6 +3058,9 @@ impl TalkView {
         }
         let line = line.into_any_element();
         let line = risen(line, self.motion.came(Key::Step(step.key)), look);
+        let skill = (step.skill)
+            .and_then(|name| notes::NOTES.iter().find(|note| note.name == name))
+            .map(|note| self.skill_row(step, note, glyph, look, cx));
         let palette = look.palette;
         // What a line opens to starts under its title.
         let under = if glyph { TRACE_GLYPH + TRACE_GAP } else { 0. };
@@ -3101,14 +3105,51 @@ impl TalkView {
         let opened = content.and_then(|content| self.unfolding(fold, open, content.w_full(), look));
         // The line under its title, as the task made it (the site's notes its answer carried), in
         // the grey of a line's own detail, quieter than its title.
-        let sub = (!step.under.is_empty()).then(|| {
-            div()
-                .pl(px(under))
-                .text_color(palette.gray(TRACE_INK))
-                .child(self.selection.text(words, 1, step.under.clone()))
-                .into_any_element()
-        });
-        std::iter::once(line).chain(sub).chain(opened).collect()
+        skill.into_iter().chain([line]).chain(opened).collect()
+    }
+
+    /// The row before `step` for the skill its answer carried (#4532): the site's icon, then SK1,
+    /// whose skill's name is the link that opens it in Settings. It rises and folds with its step.
+    fn skill_row(
+        &self,
+        step: &TraceStep,
+        note: &'static notes::Note,
+        glyph: bool,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let (words, name) = note.row();
+        let mut line = TraceLine::new(LineKey::Skill(step.key), words.clone().into(), "".into());
+        line.glyph = glyph.then_some(step.glyph);
+        line.favicon = glyph
+            .then(|| look.skill_icons.get(note.name).cloned())
+            .flatten();
+        let underline = UnderlineStyle {
+            thickness: px(LINK_LINE),
+            color: Some(look.palette.text(LINK_UNDERLINE)),
+            wavy: false,
+        };
+        let link = HighlightStyle {
+            underline: Some(underline),
+            ..HighlightStyle::default()
+        };
+        line.highlights = vec![(name, link)];
+        let skill = note.name;
+        let row = trace_line(look, line)
+            .when(look.a11y, |row| {
+                (row.role(Role::Link).aria_label(words)).aria_description(notes::ROW_HINT)
+            })
+            .cursor_pointer()
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.shell
+                    .update(cx, |shell, cx| shell.browser.skill(skill, cx))
+                    .ok();
+            }));
+        risen(
+            row.into_any_element(),
+            self.motion.came(Key::Step(step.key)),
+            look,
+        )
     }
 
     /// What a screen reader hears for `step`'s line when the assistant spoke to it: its account,
@@ -4874,6 +4915,9 @@ struct LineInks {
 struct TraceLine {
     key: LineKey,
     glyph: Option<&'static str>,
+    /// A picture in its glyph's place: a skill's row's site's favicon, while a tab of the thread
+    /// has one.
+    favicon: Option<Arc<Image>>,
     /// A helper's name line (screen 4c): ilo's knot in its glyph's place, whole while the helper
     /// works and quieter once it's done, its words in the text's ink.
     knot: Option<bool>,
@@ -4915,6 +4959,7 @@ impl TraceLine {
         TraceLine {
             key: key.into(),
             glyph: None,
+            favicon: None,
             knot: None,
             quiet: false,
             mark: None,
@@ -5150,6 +5195,8 @@ enum LineKey {
     Split(usize),
     /// A helper's name line, by its step's key, which its quiet line under it is.
     Helper(usize),
+    /// The row before a step for the skill its answer carried, by the step's key (#4532).
+    Skill(usize),
 }
 
 impl From<Fold> for LineKey {
@@ -5168,6 +5215,7 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
     let TraceLine {
         key,
         glyph,
+        favicon,
         knot,
         quiet,
         mark,
@@ -5210,6 +5258,10 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
             ("trace-helper", key).into(),
             format!("trace-helper-{key}").into(),
         ),
+        LineKey::Skill(key) => (
+            ("trace-skill", key).into(),
+            format!("trace-skill-{key}").into(),
+        ),
         LineKey::Fold(Fold::Trace(key)) => (("trace", key).into(), format!("trace-{key}").into()),
         LineKey::Fold(Fold::Step(key)) => (
             ("trace-step", key).into(),
@@ -5243,12 +5295,15 @@ fn trace_line(look: &Look, line: TraceLine) -> gpui::Stateful<gpui::Div> {
         let size = if ilos { ILO_GLYPH } else { TRACE_GLYPH };
         let color = glyph_ink;
         let path = if failed { "icons/x.svg" } else { glyph };
-        svg()
-            .flex_none()
-            .path(path)
-            .size(px(size))
-            .text_color(color)
-            .into_any_element()
+        match favicon {
+            Some(favicon) if !failed => img(favicon).flex_none().size(px(size)).into_any_element(),
+            _ => svg()
+                .flex_none()
+                .path(path)
+                .size(px(size))
+                .text_color(color)
+                .into_any_element(),
+        }
     });
     // Still until the knot's motion lands with the sign's floors: whole at work, quiet once done.
     let knot_drawn = knot.map(|working| {
@@ -5492,6 +5547,9 @@ struct Look {
     a11y: bool,
     /// What the user selected of its words.
     selection: Selection,
+    /// The favicon of each skill's site a tab of the thread is on, by the skill's name: its row's
+    /// icon (#4532).
+    skill_icons: HashMap<&'static str, Arc<Image>>,
     #[cfg(test)]
     rows_drawn: RowsDrawn,
 }
@@ -5732,6 +5790,13 @@ impl Render for TalkView {
                 still,
                 asked_favicon,
                 helper_pages: shell.helper_pages(&self.agent, helpers),
+                skill_icons: (thread_tabs.iter())
+                    .filter_map(|tab| {
+                        let tab = shell.tabs.get(tab)?;
+                        let skill = notes::note_for(&tab.page.url)?;
+                        Some((skill.name, tab.favicon.clone()?))
+                    })
+                    .collect(),
                 thread_pages: (thread_tabs.into_iter())
                     .filter_map(|tab| Some((tab, shell.tabs.get(&tab)?.page.url.clone())))
                     .collect(),
