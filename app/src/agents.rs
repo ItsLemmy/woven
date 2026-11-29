@@ -28,6 +28,7 @@ mod helpers;
 pub mod install;
 pub mod kept;
 mod lines;
+pub mod model;
 pub mod notes;
 pub mod page;
 pub mod picture;
@@ -46,6 +47,7 @@ pub mod skill;
 pub mod task;
 pub mod tier;
 pub mod tools;
+pub mod turns;
 pub mod wall;
 mod your_tabs;
 
@@ -205,6 +207,8 @@ pub enum Step {
     Files { many: bool },
     /// The agent asks for the tab back (ask_for_tab).
     Back,
+    /// A step ilo refused, of the refusal's kind, which the user took over (#4410).
+    Paused(tier::Pause),
 }
 
 /// What an agent is doing, and what the user holds from it, for the bar in its Space.
@@ -220,6 +224,29 @@ pub struct Status {
     /// The tabs the user holds from it, each with what it asked of the user, or empty if the user
     /// took it over.
     pub held: Vec<(u64, SharedString)>,
+}
+
+/// Where a task's Space is made from the user's Space it was asked from, which the real core and a
+/// test's stand-in are both asked alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskSpace {
+    /// In the profile of a Space of the user's (bc_space_create_for_agent, bc_space_set_profile).
+    ProfileOf(u64),
+    /// In the private session of a private window's Space (bc_space_create_for_agent_private), so
+    /// its pages keep none of the profile's history, cookies or cache, and it goes with the
+    /// session: none is made once the window has gone.
+    PrivateSessionOf(u64),
+}
+
+impl TaskSpace {
+    /// From `home`, the Space a thread was asked from, and whether the thread is a private
+    /// window's (`Task::private`), which it stays after that window has gone.
+    pub fn of(home: u64, private: bool) -> TaskSpace {
+        match private {
+            true => TaskSpace::PrivateSessionOf(home),
+            false => TaskSpace::ProfileOf(home),
+        }
+    }
 }
 
 /// What the agents ask of the browser: the core, in main.rs, or what a test makes up. Calls into
@@ -329,9 +356,9 @@ pub trait Browser {
     fn separate(&self, tab: u64, cx: &mut App);
     /// Mutes or unmutes `tab`'s sound (bc_tab_set_muted).
     fn set_muted(&self, tab: u64, muted: bool);
-    /// Makes the hidden Space of the task agent `agent`, named `name`, in the profile of the
-    /// user's Space `like` (bc_space_create_for_agent, bc_space_set_profile).
-    fn make_task_space(&self, agent: &str, name: &str, like: u64, cx: &mut App) -> u64;
+    /// Makes the hidden Space of the task agent `agent`, named `name`, where `from` says, or 0 for
+    /// none, as for a private window's whose session has ended.
+    fn make_task_space(&self, agent: &str, name: &str, from: TaskSpace, cx: &mut App) -> u64;
     /// Deletes a task's Space, with its tabs.
     fn delete_space(&self, space: u64, cx: &mut App);
     /// The Spaces of task agents, as a run before may have left them.
@@ -366,10 +393,11 @@ pub trait Browser {
     /// to `max_bytes` of its body after up to `timeout_ms`. Its answer comes to
     /// `Agents::read_done` with `read`.
     fn read(&self, profile: u64, read: u64, url: &str, max_bytes: usize, timeout_ms: i64);
-    /// Opens a task CLI's sign-in page `url` in a tab of a new private window, of the profile of
-    /// the user's window in front, which keeps nothing of it, and shows it: the tab and the
-    /// window, or None if it couldn't (#4100). The user's alone: no agent opens one.
-    fn open_sign_in(&self, url: &str, cx: &mut App) -> Option<(u64, u64)>;
+    /// Opens a task CLI's sign-in page `url` in a sign-in window of its own titled `title`, over
+    /// the user's window in front and in its profile, so a login the user has carries over and the
+    /// one made is kept as any site's, and shows it: the tab and the window, or None if it
+    /// couldn't (#4497). The user's alone: no agent opens one or sees it in a list of tabs.
+    fn open_sign_in(&self, url: &str, title: &str, cx: &mut App) -> Option<(u64, u64)>;
     /// Closes the sign-in's `tab` in `window`, and the window with it if the tab is all it has.
     fn close_sign_in(&self, tab: u64, window: u64, cx: &mut App);
 }
@@ -406,6 +434,15 @@ pub enum Event {
         image: Option<String>,
         /// The site whose notes the answer carried, by its note's name.
         notes: Option<&'static str>,
+    },
+    /// A call of a thread in ilo's own loop was answered: as `Answered`, then its answer goes
+    /// on to the loop with whether its thread's kept conversation may hold it (turns/run.rs).
+    LoopAnswered {
+        agent: String,
+        id: u64,
+        at: Instant,
+        result: ToolResult,
+        answer: turns::run::Answer,
     },
 }
 
@@ -1138,7 +1175,8 @@ struct Held {
     timer: Option<Task<()>>,
     /// What it was handed over for: `Step::SignIn` where the browser handed it off for its page's
     /// sign-in, which the agent's call that met it waits on (`sign_in_hand_off`), so its answer
-    /// says why. Never `Step::Back`, which `back` says.
+    /// says why; `Step::Paused` where the user took over a step ilo refused, theirs until they hand
+    /// it back or its page moves on. Never `Step::Back`, which `back` says.
     step: Step,
     /// Whether the user took the tab over (`take_over`), never handed it by the agent or held for
     /// a page's passkey.
@@ -1149,6 +1187,7 @@ impl Held {
     /// Where the tab is between the user and its agent (held::Life), from what waits on it.
     fn life(&self) -> held::Life {
         match (&self.reply, &self.back) {
+            (None, _) if matches!(self.step, Step::Paused(_)) => held::Life::Paused,
             (None, _) => held::Life::Held,
             (Some(_), None) => held::Life::HandedOff,
             (Some(_), Some(_)) => held::Life::Asked,
@@ -2234,6 +2273,27 @@ impl Agents {
                     false => _ = self.stepping_from.remove(&stepping_key(&agent, id)),
                 }
                 self.answered(&agent, id, at, error, kind, image, notes, cx)
+            }
+            Event::LoopAnswered {
+                agent,
+                id,
+                at,
+                result,
+                answer,
+            } => {
+                // Decided as the answer comes, as a page held or typed into later can't take back
+                // what the model already read.
+                let withheld = !self.thread_keeps(&agent, cx);
+                let error = result.error.then(|| result.text.clone());
+                let (kind, image) = (result.kind, result.image.clone());
+                let notes = result.notes.map(|note| note.name);
+                // A failed call is kept as a step on the loop's path too (#3823).
+                match error.is_some() {
+                    true => self.note_failed(&agent, id, kind, cx),
+                    false => _ = self.stepping_from.remove(&stepping_key(&agent, id)),
+                }
+                self.answered(&agent, id, at, error, kind, image, notes, cx);
+                answer.give(result, withheld);
             }
         }
     }
@@ -3686,7 +3746,10 @@ impl Agents {
 
     /// The user takes the tab the agent is at work in over: the agent may not act in it until
     /// they hand it back. A press in its page does, as Take Over did (Shell::page_pressed).
+    /// Taken over at a step ilo refused there, an order, a payment, a message, a download or a
+    /// discard, that step is the user's, which its thread's card waits on (#4410).
     pub fn take_over(&mut self, agent: &str, tab: u64, cx: &mut Context<Self>) {
+        let step = (self.refused_step(agent, tab, cx)).map_or(Step::HandOff, Step::Paused);
         let (life, actions) = self.held_step(tab, held::Event::TakeOver);
         if !actions.has(held::Actions::TAKE_BACK) {
             return;
@@ -3705,7 +3768,7 @@ impl Agents {
             back: None,
             reply: None,
             timer: None,
-            step: Step::HandOff,
+            step,
             taken: true,
         };
         self.hold(tab, held);
@@ -3718,7 +3781,9 @@ impl Agents {
     /// in the panel says it's theirs, with Hand Back. A hand-off's, a passkey's or an ask for the
     /// tab back has its own line with its own button.
     pub(crate) fn taken_over(&self, tab: u64) -> bool {
-        (self.held.get(&tab)).is_some_and(|held| held.taken && held.life() == held::Life::Held)
+        (self.held.get(&tab)).is_some_and(|held| {
+            held.taken && matches!(held.life(), held::Life::Held | held::Life::Paused)
+        })
     }
 
     /// The tabs of the agent's Space the user doesn't hold.
@@ -4682,7 +4747,7 @@ impl Agents {
     /// numbered from 1 again each run, so kept under it an answer was listed nowhere and the next
     /// run's task of that number took it (#1913).
     fn answers_of(&self, agent: &str) -> String {
-        match self.task(agent).and_then(|task| task.cli) {
+        match self.task(agent).and_then(|task| task.cli()) {
             Some(cli) => task_answers(cli),
             None => agent.to_string(),
         }
@@ -6032,8 +6097,8 @@ impl Agents {
         match self.browser.agent_space(agent) {
             0 => match self.task(agent) {
                 Some(task) => {
-                    let (named, home) = (task.name.clone(), task.home);
-                    let space = self.browser.make_task_space(agent, &named, home, cx);
+                    let (named, from) = (task.name.clone(), TaskSpace::of(task.home, task.private));
+                    let space = self.browser.make_task_space(agent, &named, from, cx);
                     self.task_space_made(agent, space);
                     space
                 }

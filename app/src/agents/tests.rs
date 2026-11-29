@@ -69,6 +69,8 @@ struct Made {
     /// The sign-in pages opened, each with its tab, and the tabs and windows closed; and whether
     /// none can open.
     sign_in_pages: RefCell<Vec<(String, u64)>>,
+    /// The title each sign-in window was given, in order.
+    sign_in_titles: RefCell<Vec<String>>,
     sign_in_closed: RefCell<Vec<(u64, u64)>>,
     no_sign_in_page: std::cell::Cell<bool>,
     /// The user's Spaces outside the profile the others are in, "Default", each with the name of
@@ -76,6 +78,11 @@ struct Made {
     profiles: RefCell<Vec<(u64, &'static str)>>,
     /// The Spaces that are a private window's own, as a test says.
     private: RefCell<Vec<u64>>,
+    /// Where each task's Space was asked for, in order, as the real adapter is asked.
+    task_from: RefCell<Vec<TaskSpace>>,
+    /// Whether the private windows' session has ended, their windows still closing, as a test
+    /// says: the core then makes a thread none there.
+    session_ended: std::cell::Cell<bool>,
     /// The user's Space in view, where a test moves it from 1.
     user: std::cell::Cell<Option<u64>>,
     /// The tabs whose page was reached by sending a form.
@@ -372,8 +379,22 @@ impl Browser for Made {
         self.muted.borrow_mut().push((tab, muted));
     }
 
-    /// A task's Space is 100 and up, in the order they're made, in the profile of `like`.
-    fn make_task_space(&self, agent: &str, name: &str, like: u64, _: &mut App) -> u64 {
+    /// A task's Space is 100 and up, in the order they're made, where `from` says. As the core's,
+    /// one in a private session only while its window is open and the session runs, and only
+    /// where the header has it (build.rs), as the real adapter asks for one.
+    fn make_task_space(&self, agent: &str, name: &str, from: TaskSpace, _: &mut App) -> u64 {
+        self.task_from.borrow_mut().push(from);
+        let like = match from {
+            TaskSpace::ProfileOf(like) => like,
+            TaskSpace::PrivateSessionOf(like)
+                if cfg!(header_space_private)
+                    && self.private_space(like)
+                    && !self.session_ended.get() =>
+            {
+                like
+            }
+            TaskSpace::PrivateSessionOf(_) => return 0,
+        };
         let space = 100 + self.task_spaces.borrow().len() as u64;
         self.made
             .borrow_mut()
@@ -474,13 +495,14 @@ impl Browser for Made {
 
     /// Each page in a tab of its own, 700 on across the tests, which share which tabs are quiet, in
     /// a window numbered as the tab less 600.
-    fn open_sign_in(&self, url: &str, _: &mut App) -> Option<(u64, u64)> {
+    fn open_sign_in(&self, url: &str, title: &str, _: &mut App) -> Option<(u64, u64)> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(700);
         if self.no_sign_in_page.get() {
             return None;
         }
         let tab = NEXT.fetch_add(1, Ordering::SeqCst);
         self.sign_in_pages.borrow_mut().push((url.into(), tab));
+        self.sign_in_titles.borrow_mut().push(title.into());
         Some((tab, tab - 600))
     }
 
@@ -3797,7 +3819,7 @@ fn only_the_model_menus_click_picks_a_threads_model() {
     made.sort();
     assert_eq!(made.len(), 2, "{made:#?}");
     assert!(
-        made[0].starts_with("agents/task.rs: TaskAction::PickModel(id) =>"),
+        made[0].starts_with("agents/task.rs: TaskAction::PickModel(on, id) =>"),
         "{made:#?}"
     );
     assert!(made[1].starts_with("shell/conversation.rs: "), "{made:#?}");
@@ -4179,6 +4201,264 @@ fn the_live_line_follows_the_cards_word(cx: &mut TestAppContext) {
     let reason = json!({ "tab": 20, "reason": "Sign in to example.com" });
     let _handed = call(&agents, "claude-code", "hand_off", reason, cx);
     assert_eq!(now(cx), (Live::Handed, Word::NeedsYou));
+}
+
+/// What Claude Code's session shows from one state: its card's dot, kind of wait and word, and
+/// whether its conversation's knot waits, which says what the card's dot says (#4410).
+fn shows(
+    agents: &Entity<Agents>,
+    cx: &mut TestAppContext,
+) -> (task::Dot, task::Wait, task::Word, bool) {
+    let key = session_key(agents, "claude-code", cx);
+    let shown = agents.read_with(cx, |agents, cx| {
+        let card = agents.card(agents.task(&key).unwrap(), cx);
+        let live = agents.conversation(&key, cx).unwrap().live;
+        (card.dot, card.wait, card.word, live.waits())
+    });
+    assert_eq!(
+        shown.0 == task::Dot::Waiting,
+        shown.3,
+        "the card and its knot disagree: {shown:?}"
+    );
+    shown
+}
+
+/// The user's Take Over, or Hand Back, of `tab` from Claude Code's session's line.
+fn on_line(agents: &Entity<Agents>, action: task::TaskAction, cx: &mut TestAppContext) {
+    let key = session_key(agents, "claude-code", cx);
+    agents.update(cx, |agents, cx| agents.task_action(&key, action, cx));
+}
+
+/// At work, as a refusal alone leaves the card and its knot (#4096, #4410).
+const AT_WORK: (task::Dot, task::Wait, task::Word, bool) = (
+    task::Dot::Working,
+    task::Wait::Other,
+    task::Word::Working,
+    false,
+);
+
+/// The user's step `pause`, which the card waits on in amber and its knot with it.
+fn users_step(pause: tier::Pause) -> (task::Dot, task::Wait, task::Word, bool) {
+    (
+        task::Dot::Waiting,
+        task::Wait::Step(Step::Paused(pause)),
+        task::Word::NeedsYou,
+        true,
+    )
+}
+
+/// A refused order is the browser's own line and leaves the thread at work, its knot too. Taken
+/// over, it's the user's step: the card waits with its order's kind, as the knot does, until they
+/// hand the page back, which the log keeps, and the thread is at work again (#4410, #4096).
+#[gpui::test]
+fn a_refused_order_taken_over_is_the_users_step_until_handed_back(cx: &mut TestAppContext) {
+    use super::task::{Live, TaskAction};
+    let (agents, browser, _) = connected(cx);
+    let answer = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    page_done(&agents, &browser, answer, shop_tree(), cx);
+    let clicked = call(
+        &agents,
+        "claude-code",
+        "click",
+        json!({ "tab": 20, "ref": "e3" }),
+        cx,
+    );
+    let what = "click “Place order” on example.com";
+    refused(
+        &agents,
+        &browser,
+        clicked,
+        what,
+        Why::Order,
+        "click “Place order”",
+        cx,
+    );
+    let refusal = (
+        task::Dot::Working,
+        task::Wait::Refused(Why::Order, Some(Tier::Full)),
+        task::Word::Working,
+        false,
+    );
+    assert_eq!(
+        shows(&agents, cx),
+        refusal,
+        "a refusal alone changed the card"
+    );
+
+    on_line(&agents, TaskAction::TakeOver(20), cx);
+    // The shop's password field is marked secret too, but it's no card: an order, not paying.
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Order));
+    let key = session_key(&agents, "claude-code", cx);
+    let live = agents.read_with(cx, |agents, cx| agents.conversation(&key, cx).unwrap().live);
+    assert_eq!(
+        live,
+        Live::Paused {
+            tab: 20,
+            site: None
+        }
+    );
+
+    on_line(&agents, TaskAction::HandBack(20), cx);
+    assert_eq!(shows(&agents, cx), AT_WORK, "it stayed amber");
+    assert!(
+        (log(&agents, "claude-code", cx).iter()).any(|entry| entry.0 == "handed back"),
+        "the log doesn't keep the hand back"
+    );
+}
+
+/// A refused order taken over is done once its page moves on to one with no step of the user's
+/// on it, as the browser reads it and never the agent: the page is the thread's again and the
+/// card is at work, which the log says. A page with a step of the user's on it keeps it theirs.
+#[gpui::test]
+fn a_refused_step_taken_over_ends_once_its_page_moves_on(cx: &mut TestAppContext) {
+    use super::task::TaskAction;
+    let (agents, browser, _) = connected(cx);
+    let answer = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    page_done(&agents, &browser, answer, shop_tree(), cx);
+    let clicked = call(
+        &agents,
+        "claude-code",
+        "click",
+        json!({ "tab": 20, "ref": "e3" }),
+        cx,
+    );
+    assert!(clicked.try_recv().expect("refused at once").error);
+    on_line(&agents, TaskAction::TakeOver(20), cx);
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Order));
+
+    let page = |password: bool| held::HeldPage {
+        document: 2,
+        password,
+        ..Default::default()
+    };
+    agents.update(cx, |agents, cx| agents.held_page(20, page(true), cx));
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Order));
+    agents.update(cx, |agents, cx| agents.held_page(20, page(false), cx));
+    assert_eq!(shows(&agents, cx), AT_WORK, "it stayed amber");
+    assert!(!agents.read_with(cx, |agents, _| agents.held.contains_key(&20)));
+    assert!(
+        !browser.held.borrow().contains(&20),
+        "the core still holds it"
+    );
+    assert!(
+        (log(&agents, "claude-code", cx).iter()).any(|entry| entry.0 == tools::MOVED_ON),
+        "the log doesn't say the page moved on"
+    );
+}
+
+/// A checkout whose form holds `button` and a card's number marked as one by its autofill kind
+/// (`cc-number`, which the core reads as a secret) or, unmarked, a field named so.
+fn card_form_tree(button: &str, marked: bool) -> String {
+    let mut number = json!({ "nodeId": "3", "role": { "value": "textbox" },
+        "name": { "value": "Card number" }, "backendDOMNodeId": 61, "autofilled": false });
+    number["secret"] = json!(marked);
+    json!({ "nodes": [
+        { "nodeId": "1", "role": { "value": "RootWebArea" }, "name": { "value": "Checkout" },
+          "childIds": ["2"] },
+        { "nodeId": "2", "role": { "value": "form" }, "name": { "value": "" },
+          "backendDOMNodeId": 60, "childIds": ["3", "4"] },
+        number,
+        { "nodeId": "4", "role": { "value": "button" }, "name": { "value": button },
+          "backendDOMNodeId": 62 },
+    ]})
+    .to_string()
+}
+
+/// An order's step is paying only where its form asks for a card, by its fields' autofill kinds:
+/// never by the page's words, so a "Place order" over card fields is paying and a "Pay now" over a
+/// form with none marked is an order (#4410, #4369).
+#[gpui::test]
+fn a_refused_order_is_paying_only_where_its_form_asks_for_a_card(cx: &mut TestAppContext) {
+    use super::task::TaskAction;
+    let (agents, browser, _) = connected(cx);
+    let cases = [
+        ("Place order", true, tier::Pause::Paying),
+        ("Pay now", false, tier::Pause::Order),
+    ];
+    for (button, marked, pause) in cases {
+        let clicked = click_on(
+            &agents,
+            &browser,
+            card_form_tree(button, marked),
+            button,
+            cx,
+        );
+        let refusal = clicked.try_recv().expect("refused at once");
+        assert!(refusal.error, "{button}: {}", refusal.text);
+        assert_eq!(shows(&agents, cx).0, task::Dot::Working, "{button}");
+        on_line(&agents, TaskAction::TakeOver(20), cx);
+        assert_eq!(shows(&agents, cx), users_step(pause), "{button}");
+        on_line(&agents, TaskAction::HandBack(20), cx);
+        assert_eq!(shows(&agents, cx), AT_WORK, "{button}");
+    }
+}
+
+/// A refused message, download and discard, each taken over, is the user's step of its own kind;
+/// handed back, the thread is at work again. A refusal of another kind taken over isn't a step
+/// of the user's: the card stays at work, and so does the knot, while the page is theirs.
+#[gpui::test]
+fn each_refused_step_taken_over_is_the_users_of_its_kind(cx: &mut TestAppContext) {
+    use super::task::TaskAction;
+    let (agents, browser, _) = connected(cx);
+
+    let sent = click_on(&agents, &browser, post_tree(), "Send", cx);
+    assert!(sent.try_recv().expect("refused at once").error);
+    on_line(&agents, TaskAction::TakeOver(20), cx);
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Message));
+    on_line(&agents, TaskAction::HandBack(20), cx);
+    assert_eq!(shows(&agents, cx), AT_WORK);
+
+    // A download's refusal is of the page that started it, which Take Over takes.
+    let looking = call(
+        &agents,
+        "claude-code",
+        "screenshot",
+        json!({ "tab": 20 }),
+        cx,
+    );
+    give(&agents, Tier::Look, cx);
+    let request = browser.pages.borrow().last().unwrap().1;
+    download_started(&agents, 20, request, 900, cx);
+    assert!(looking.try_recv().expect("refused at once").error);
+    assert_eq!(stops(&agents, cx).last().map(|stop| stop.tab), Some(20));
+    on_line(&agents, TaskAction::TakeOver(20), cx);
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Download));
+    on_line(&agents, TaskAction::HandBack(20), cx);
+    assert_eq!(shows(&agents, cx), AT_WORK);
+
+    // At Look only a click is refused as changing a page: no step of the user's.
+    let answer = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    page_done(&agents, &browser, answer, shop_tree(), cx);
+    let coupon = call(
+        &agents,
+        "claude-code",
+        "click",
+        json!({ "tab": 20, "ref": "e1" }),
+        cx,
+    );
+    assert!(coupon.try_recv().expect("refused at once").error);
+    on_line(&agents, TaskAction::TakeOver(20), cx);
+    assert_eq!(
+        shows(&agents, cx),
+        AT_WORK,
+        "a page change taken over waits"
+    );
+    on_line(&agents, TaskAction::HandBack(20), cx);
+
+    // A tab the agent didn't open, in its Space, whose page asks to stay.
+    for each in (browser.tabs.borrow_mut().iter_mut()).filter(|each| each.0 == 10) {
+        each.1 = 2;
+    }
+    browser.asks.borrow_mut().insert(10);
+    give(&agents, Tier::Work, cx);
+    let discard = json!({ "tab": 10, "discard": true });
+    let closing = call(&agents, "claude-code", "close_tab", discard, cx);
+    page_answers(&agents, &browser, 10, Closed::Asks, cx);
+    assert!(closing.try_recv().expect("refused").error);
+    on_line(&agents, TaskAction::TakeOver(10), cx);
+    assert_eq!(shows(&agents, cx), users_step(tier::Pause::Discard));
+    on_line(&agents, TaskAction::HandBack(10), cx);
+    assert_eq!(shows(&agents, cx), AT_WORK);
 }
 
 /// The tree for tab 20's page with a message in its field and a Send, which sends it.
@@ -6440,7 +6720,7 @@ fn the_descriptions_say_how_to_use_tabs() {
         );
         assert!(tab_said[0].contains("more than one tab"), "{}", tab_said[0]);
         let instructions = match agent {
-            "task-1" => tools::TASK_INSTRUCTIONS,
+            "task-1" => tools::TASK_INSTRUCTIONS.as_str(),
             _ => tools::INSTRUCTIONS,
         };
         assert!(
@@ -7081,7 +7361,7 @@ mod tasks {
         let told = tools::list("task-1").to_string();
         for (what, text) in [
             ("the instructions", tools::INSTRUCTIONS),
-            ("a task's instructions", tools::TASK_INSTRUCTIONS),
+            ("a task's instructions", tools::TASK_INSTRUCTIONS.as_str()),
             ("a task's tools", told.as_str()),
         ] {
             assert!(
@@ -7371,10 +7651,10 @@ mod tasks {
             agents.update(cx, |agents, cx| agents.task_action(&agent, action, cx));
         };
         let run = |cx: &mut TestAppContext| agents.read_with(cx, |agents, _| agents.run_of(&agent));
-        let levels = Cli::Claude.caps();
+        let levels = Cli::Claude.efforts().to_vec();
         assert_eq!(
             effort(cx),
-            Some((levels, None, None)),
+            Some((levels.clone(), None, None)),
             "Claude's levels, none picked, its model unlisted so its default unknown"
         );
         let first = run(cx);
@@ -7383,7 +7663,7 @@ mod tasks {
         assert!(!args[0].contains("--effort"), "the first run: {}", args[0]);
         said(&agents, &agent, Out::Ended(None), cx);
         pick(Some("high"), cx);
-        assert_eq!(effort(cx), Some((levels, None, Some("high"))));
+        assert_eq!(effort(cx), Some((levels.clone(), None, Some("high"))));
         assert_eq!(run(cx), first, "a pick alone ends no run");
         agents.update(cx, |agents, cx| agents.reply(&agent, "Go on", cx));
         let second = run(cx);
@@ -7429,13 +7709,13 @@ mod tasks {
         pick(Some("turbo"), cx);
         assert_eq!(
             effort(cx),
-            Some((levels, None, Some("medium"))),
+            Some((levels.clone(), None, Some("medium"))),
             "a level Claude doesn't list"
         );
         pick(None, cx);
         assert_eq!(
             effort(cx),
-            Some((levels, None, None)),
+            Some((levels.clone(), None, None)),
             "unpicked, it's left to the program"
         );
         agents.update(cx, |agents, cx| agents.end_tasks(true, cx));
@@ -12271,11 +12551,14 @@ mod tasks {
         );
     }
 
-    /// A going thread's model opens its assistant's group alone where its program takes another
-    /// model for the next message, Codex's; Claude's keeps the one it started on, with no menu. A
-    /// pick holds only a model of the list the menu was built from, and is the next run's too.
+    /// A going thread's model opens every ready assistant's group (#4465), the model it runs on
+    /// checked. Codex takes another of its models in the run under way; a pick of another
+    /// assistant's moves the thread there from its next message. A pick holds only a model of the
+    /// list the menu was built from, and is the next run's too.
     #[gpui::test]
-    fn a_going_codex_thread_takes_another_model_and_claudes_keeps_its_own(cx: &mut TestAppContext) {
+    fn a_going_threads_model_offers_each_ready_assistant_and_codex_takes_another_model(
+        cx: &mut TestAppContext,
+    ) {
         use crate::agents::ready::Models;
         let (agents, _) = ready(None, cx);
         agents.update(cx, |agents, _| {
@@ -12311,14 +12594,23 @@ mod tasks {
                 agents.conversation(agent, cx).unwrap().model
             })
         };
+        let groups = |codex_models: &str, claude_checked: bool| {
+            let claude = crate::agents::provider::caps("claude").unwrap().assistant;
+            let checked = if claude_checked { " (checked)" } else { "" };
+            format!(
+                "{} (header), {claude}{checked}, {} (header), {codex_models}",
+                Cli::Claude.account_name(),
+                Cli::Codex.account_name()
+            )
+        };
+        assert!(
+            model(&claude, cx).unwrap().3,
+            "Claude's model opens its menu"
+        );
         assert_eq!(
             menu(&claude, cx),
-            None,
-            "Claude's program can't take another model"
-        );
-        assert!(
-            !model(&claude, cx).unwrap().3,
-            "Claude's model opens nothing"
+            Some(groups("GPT A, GPT B", true)),
+            "every ready assistant, Claude's own checked"
         );
         assert!(model(&codex, cx).unwrap().3, "Codex's model opens its menu");
         assert_eq!(
@@ -12326,31 +12618,44 @@ mod tasks {
             "GPT A",
             "a default says its own model, never Default (Z54b)"
         );
-        assert_eq!(menu(&codex, cx).as_deref(), Some("GPT A (checked), GPT B"));
+        assert_eq!(
+            menu(&codex, cx),
+            Some(groups("GPT A (checked), GPT B", false))
+        );
 
-        let pick = |agent: &str, id: &str, cx: &mut TestAppContext| {
+        let pick = |agent: &str, on: Cli, id: &str, cx: &mut TestAppContext| {
             agents.update(cx, |agents, cx| {
-                agents.task_action(agent, TaskAction::PickModel(id.into()), cx)
+                let on = on.id().into();
+                agents.task_action(agent, TaskAction::PickModel(on, id.into()), cx)
             });
         };
-        pick(&codex, "gpt-b", cx);
+        pick(&codex, Cli::Codex, "gpt-b", cx);
         assert_eq!(model(&codex, cx).unwrap().1, "GPT B");
         assert_eq!(
             model(&codex, cx).unwrap().2,
             "GPT B",
             "the model's own word"
         );
-        assert_eq!(menu(&codex, cx).as_deref(), Some("GPT A, GPT B (checked)"));
+        assert_eq!(
+            menu(&codex, cx),
+            Some(groups("GPT A, GPT B (checked)", false))
+        );
         let next_run = |agent: &str, cli, cx: &mut TestAppContext| {
             agents.read_with(cx, |agents, _| agents.launch_model(agent, cli))
         };
         assert_eq!(next_run(&codex, Cli::Codex, cx).as_deref(), Some("gpt-b"));
-        // A model the list doesn't have changes nothing, nor does a pick on Claude's thread.
-        pick(&codex, "gpt-z", cx);
+        // A model the list doesn't have changes nothing.
+        pick(&codex, Cli::Codex, "gpt-z", cx);
         assert_eq!(model(&codex, cx).unwrap().1, "GPT B");
         let before = model(&claude, cx);
-        pick(&claude, "gpt-b", cx);
+        pick(&claude, Cli::Codex, "gpt-z", cx);
         assert_eq!(model(&claude, cx), before);
+        // One of Codex's on Claude's thread moves it to Codex, from its next message.
+        pick(&claude, Cli::Codex, "gpt-b", cx);
+        let road = agents.read_with(cx, |agents, _| agents.task(&claude).unwrap().road.clone());
+        assert_eq!(road, Some(Cli::Codex.into()));
+        assert_eq!(model(&claude, cx).unwrap().1, "GPT B");
+        assert_eq!(next_run(&claude, Cli::Codex, cx).as_deref(), Some("gpt-b"));
     }
 
     /// Claude has listed its models, as its answer to initialize names them: Opus its default.
@@ -12576,6 +12881,7 @@ mod tasks {
             id: "heron",
             maker: "Heron Labs",
             assistant: "Heron",
+            provider: "Heron Plus",
             mark,
             efforts: &["brisk", "thorough"],
             // Glide 3 by name, and the rest of the Wade family.
@@ -15018,6 +15324,73 @@ mod sessions {
         assert_eq!(tier, Tier::Work);
     }
 
+    /// An outside app's first connection (#4436): with Other apps on, Connect and the app's
+    /// valid token are the user's consent, so nothing asks. It's listed in Settings › Other apps
+    /// at once, at Work on pages, its connection is in the activity log, and Disconnect takes its
+    /// token away.
+    #[gpui::test]
+    fn an_outside_apps_first_connection_asks_nothing_and_disconnect_takes_its_token(
+        cx: &mut TestAppContext,
+    ) {
+        let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+        let agents = agents(&browser, &configs, None, cx);
+        assert!(!agents.read_with(cx, |agents, _| agents.is_connected(Client::ClaudeCode)));
+        agents.update(cx, |agents, cx| agents.connect(Client::ClaudeCode, cx));
+        cx.run_until_parked();
+
+        // Listed at once, at Work on pages, logged, with a token the server takes.
+        let token = agents.read_with(cx, |agents, _| {
+            assert!(
+                agents.is_connected(Client::ClaudeCode),
+                "listed once connected"
+            );
+            assert_eq!(agents.others_start(), Tier::Work);
+            let token = (agents.agents.iter())
+                .find(|agent| agent.client == Client::ClaudeCode)
+                .map(|agent| agent.token.clone())
+                .expect("its token");
+            let tokens = agents.tokens.lock().unwrap();
+            assert_eq!(tokens.get(&token).map(String::as_str), Some("claude-code"));
+            token
+        });
+        let connected = log(&agents, "claude-code", cx);
+        assert_eq!(connected.first().map(|entry| &*entry.0), Some("connected"));
+
+        // Its first hello is taken, live in its row, and its first call goes at once, at Work on
+        // pages, with nothing to answer first.
+        hello(&agents, "claude-code", "claude-code", cx);
+        assert!(agents.read_with(cx, |agents, _| agents.is_live(Client::ClaudeCode)));
+        let pages = browser.pages.borrow().len();
+        let answer = call_as(&agents, 1, "open_tab", json!({ "url": "example.com" }), cx);
+        assert_eq!(
+            browser.pages.borrow().len(),
+            pages + 1,
+            "went to the page, unasked"
+        );
+        let opened = page_done(&agents, &browser, answer, shop_tree(), cx);
+        assert!(opened.text.starts_with("Opened tab"), "{}", opened.text);
+        let tier = agents.read_with(cx, |agents, _| {
+            (agents.tasks.tasks.iter())
+                .find(|task| task.session.is_some() && task.ended.is_none())
+                .expect("its session")
+                .tier
+        });
+        assert_eq!(tier, Tier::Work);
+
+        // Disconnect takes its config entry and token: the server refuses it from then on.
+        agents.update(cx, |agents, cx| agents.disconnect(Client::ClaudeCode, cx));
+        cx.run_until_parked();
+        agents.read_with(cx, |agents, _| {
+            assert!(!agents.is_connected(Client::ClaudeCode));
+            assert!(!agents.tokens.lock().unwrap().contains_key(&token));
+        });
+        assert_eq!(
+            *configs.disconnected.lock().unwrap(),
+            [(Client::ClaudeCode, server_name())]
+        );
+        assert_eq!(log(&agents, "claude-code", cx)[0].0, "disconnected");
+    }
+
     /// A session's card, once it ends, is its receipt (#1080): the orders it placed, done, and not
     /// the pages it worked in, which Open's button counts. An order refused, or let go and failed in
     /// the page, isn't one placed. A session with nothing of the kind says when it ended.
@@ -16385,17 +16758,20 @@ mod installs;
 pub(crate) mod kept;
 #[cfg(unix)]
 mod lines;
+mod looped;
 #[cfg(unix)]
 mod not_our_tools;
 mod notes;
 mod other_apps;
 mod permission_stopped;
+mod private;
 #[cfg(unix)]
 mod searches;
 mod sensitive;
 mod sign_ins;
 #[cfg(unix)]
 mod strands;
+mod switched;
 mod switches;
 mod uploads;
 mod went_to;

@@ -73,6 +73,8 @@ pub enum Happened {
     TabBack { tab: u64 },
     /// The user changed the task's access.
     TierChanged { from: Tier, to: Tier },
+    /// The user moved the thread to another model, by its listed name (#4465).
+    Switched { model: SharedString },
     /// The user revoked the task's folder, `files` (J2).
     Revoked { files: Given },
     /// The user added a folder or files to the going task, which `added` names (G2).
@@ -99,6 +101,7 @@ impl Happened {
         match self {
             Happened::Yours { tab } | Happened::TabBack { tab } => Some(*tab),
             Happened::TierChanged { .. }
+            | Happened::Switched { .. }
             | Happened::YouStopped { .. }
             | Happened::NotOurTools
             | Happened::Revoked { .. }
@@ -140,6 +143,7 @@ impl Agents {
         let settled = matches!(
             made,
             Happened::TierChanged { .. }
+                | Happened::Switched { .. }
                 | Happened::YouStopped { .. }
                 | Happened::NotOurTools
                 | Happened::Revoked { .. }
@@ -285,6 +289,9 @@ impl Agents {
                 Happened::NotGiven { files, why } => match shown(&placed.names, files).folder {
                     Some(folder) => IloKind::StartedWithout { folder, why: *why },
                     None => continue,
+                },
+                Happened::Switched { model } => IloKind::Switched {
+                    model: model.clone(),
                 },
                 Happened::EndedLeft => IloKind::EndedLeft,
                 Happened::YouStopped { pages, client } => IloKind::YouStopped {

@@ -79,7 +79,7 @@ impl Agents {
         let Some(folder) = task.files.folder.take() else {
             return;
         };
-        let (runs, attached) = (task.cli.is_some(), task.files.attached.is_some());
+        let (runs, attached) = (task.cli().is_some(), task.files.attached.is_some());
         let files = Given {
             folder: Some(folder),
             attached: None,

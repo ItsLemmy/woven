@@ -185,7 +185,7 @@ fn the_file_of_ids_holds_each_id_and_its_assistant_and_nothing_else() {
     assert_eq!(after.of("task-1"), None);
     assert_eq!(
         after.removing(|record| record.task.is_none()),
-        [(id.clone(), Cli::Claude)]
+        [(id.clone(), Road::Program(Cli::Claude))]
     );
     // With none left, the file and the folder go.
     after.removed(&id, true);
@@ -242,14 +242,20 @@ fn a_removal_that_failed_removes_nothing_of_ilos_either() {
     let mut kept = Kept::default();
     kept.hold("task-1", Cli::Claude, id.clone(), "Default", STARTED);
     assert!(!kept.had("task-1"));
-    assert_eq!(kept.removing(|_| true), [(id.clone(), Cli::Claude)]);
+    assert_eq!(
+        kept.removing(|_| true),
+        [(id.clone(), Road::Program(Cli::Claude))]
+    );
     assert_eq!(kept.removing(|_| true), [], "removed twice at once");
     // Its task is left with none, having had one, until the task itself goes.
     assert_eq!(kept.of("task-1"), None);
     assert!(kept.had("task-1") && !kept.had("task-2"));
     kept.removed(&id, false);
     assert_eq!((kept.count(), kept.stuck()), (1, 1));
-    assert_eq!(kept.removing(|_| true), [(id.clone(), Cli::Claude)]);
+    assert_eq!(
+        kept.removing(|_| true),
+        [(id.clone(), Road::Program(Cli::Claude))]
+    );
     kept.removed(&id, true);
     assert_eq!((kept.count(), kept.stuck()), (0, 0));
     kept.forget("task-1");
@@ -327,7 +333,10 @@ fn a_task_under_way_has_a_row_that_reads_as_one_that_broke_off() {
     let mut after = Kept::default();
     assert!(after.read(&root));
     let under_way = Past::under_way("Lisbon seats".into(), STARTED);
-    assert_eq!(after.left(), [(id.clone(), Cli::Claude, under_way)]);
+    assert_eq!(
+        after.left(),
+        [(id.clone(), Road::Program(Cli::Claude), under_way)]
+    );
     // It's a row as any other's, so nothing takes it for one to remove.
     assert_eq!(after.removing(|record| record.past.is_none()), []);
 }

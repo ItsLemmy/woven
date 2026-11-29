@@ -65,6 +65,7 @@ fn conversation(lines: Vec<Line>) -> Conversation {
         folder: None,
         files: Vec::new(),
         adds_files: false,
+        images_in: true,
         model: None,
         effort: None,
         queued: Vec::new(),

@@ -161,6 +161,9 @@ pub enum Out {
     /// ended the run there, before anything else of it was handed on, and Gone follows. Why, in
     /// the dev log's words alone.
     Refused(String),
+    /// A thread in ilo's own loop's conversation as its next call would send it, at a turn's end
+    /// and before its `Ended`, for its kept card to hold (kept/transcript.rs).
+    Kept(Vec<super::model::Item>),
     /// What the sweep after a walled run's end found: everything its assistant started was
     /// ended, or not. The run has ended, so this is the last of it and never its task's next.
     Swept(Result<leftovers::Swept, leftovers::SweepFailed>),
@@ -189,6 +192,66 @@ pub struct Event {
     /// alone, so what the one before still had to say isn't taken for it.
     pub run: u32,
     pub out: Out,
+}
+
+/// What a task the user asked runs: a vendor's program, or a thread in ilo's own loop
+/// (turns/run.rs), which answer the same calls.
+pub enum Running {
+    Program(Process),
+    Loop(super::turns::run::Looped),
+}
+
+impl Running {
+    pub fn say(&mut self, text: &str) -> std::io::Result<()> {
+        match self {
+            Running::Program(process) => process.say(text),
+            Running::Loop(looped) => looped.say(text),
+        }
+    }
+
+    /// As `say`, with the images pasted into the message. ilo's own loop takes none, so its
+    /// composer holds none to send (`Conversation::images_in`).
+    pub fn say_with(&mut self, text: &str, pictures: &[Picture]) -> std::io::Result<()> {
+        match self {
+            Running::Program(process) => process.say_with(text, pictures),
+            Running::Loop(looped) => looped.say(text),
+        }
+    }
+
+    pub fn steer(&mut self, text: &str, pictures: &[Picture]) -> std::io::Result<bool> {
+        match self {
+            Running::Program(process) => process.steer(text, pictures),
+            Running::Loop(looped) => looped.steer(text),
+        }
+    }
+
+    pub fn interrupt(&mut self) {
+        match self {
+            Running::Program(process) => process.interrupt(),
+            Running::Loop(looped) => looped.interrupt(),
+        }
+    }
+
+    pub fn run(&self) -> u32 {
+        match self {
+            Running::Program(process) => process.run(),
+            Running::Loop(looped) => looped.run(),
+        }
+    }
+
+    pub fn effort(&self) -> Option<&str> {
+        match self {
+            Running::Program(process) => process.effort(),
+            Running::Loop(looped) => looped.effort(),
+        }
+    }
+
+    /// The model its next turns run on, where its program takes one per turn.
+    pub fn set_model(&mut self, model: &str) {
+        if let Running::Program(process) = self {
+            process.set_model(model);
+        }
+    }
 }
 
 /// A task's running CLI.

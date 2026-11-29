@@ -13,7 +13,7 @@ use super::glyph::{self, Mark, MarkInks, State};
 use super::{Form, SLOT, Shell, clock, drawn_listener};
 use crate::agents::Step;
 use crate::agents::task::{Card, Dot, NEEDS_YOU, Wait};
-use crate::agents::tier::Why;
+use crate::agents::tier::{Pause, Why};
 use crate::palette::Palette;
 use crate::shell::conversation::stage_fill;
 use crate::shell::page_ends::StripStop;
@@ -53,11 +53,16 @@ fn waiting(wait: Wait, site: &str) -> SharedString {
         Wait::Step(Step::Files { many: false }) => at_site("Choose a file", site),
         Wait::Step(Step::Files { many: true }) => at_site("Choose files", site),
         Wait::Step(Step::HandOff) => at_site("Your step", site),
-        // The browser can't tell paying from ordering (page::ORDER), so it says the order.
-        Wait::Refused(Why::Order, _) => "Paused before an order".into(),
-        Wait::Refused(Why::Message, _) => "Paused before sending".into(),
-        Wait::Refused(Why::Download, _) => "Paused before downloading".into(),
-        Wait::Refused(Why::Discard, _) => "Paused before discarding text".into(),
+        // A refused step the user took over, by the refusal's kind: paying only where its form
+        // asks for a card (tier::Pause).
+        Wait::Step(Step::Paused(pause)) => match pause {
+            Pause::Order => "Paused before an order",
+            Pause::Paying => "Paused before paying",
+            Pause::Message => "Paused before sending",
+            Pause::Download => "Paused before downloading",
+            Pause::Discard => "Paused before discarding text",
+        }
+        .into(),
         Wait::Refused(Why::SignInSensitive, _) => at_site("Sensitive site", site),
         Wait::Refused(Why::Fenced | Why::Never, _) => at_site(NEEDS_YOU, site),
         Wait::Refused(_, Some(level)) => format!("Needs {}", level.label()).into(),

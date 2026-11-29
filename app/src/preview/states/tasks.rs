@@ -522,8 +522,9 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         folder: None,
         files: Vec::new(),
         adds_files: false,
+        images_in: true,
         model: Some(model(Cli::Claude, Some("Opus"))),
-        effort: Some((Cli::Claude.caps(), None, None)),
+        effort: Some((Cli::Claude.efforts().to_vec(), None, None)),
         queued: Vec::new(),
     };
     group_talk(&mut talk, &items);

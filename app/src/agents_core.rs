@@ -6,7 +6,9 @@ use std::ffi::CString;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use browser::agents::{self, Agents, Browser, Failure, GlobalAgents, PageAction, TabInfo};
+use browser::agents::{
+    self, Agents, Browser, Failure, GlobalAgents, PageAction, TabInfo, TaskSpace,
+};
 use browser::log;
 use gpui::{App, AppContext};
 
@@ -31,6 +33,28 @@ fn call<T>(core: impl FnOnce() -> T) -> T {
 }
 
 struct Core;
+
+/// An agent's Space in the private session of the private window's Space `like`
+/// (bc_space_create_for_agent_private), or 0 for none, as once that session has ended.
+#[cfg(header_space_private)]
+fn private_space_for(agent: &str, agent_name: &str, like: u64) -> u64 {
+    let (Ok(id), Ok(named)) = (CString::new(agent), CString::new(agent_name)) else {
+        return 0;
+    };
+    let space = unsafe {
+        bc::bc_space_create_for_agent_private(named.as_ptr(), id.as_ptr(), named.as_ptr(), like)
+    };
+    log!("browser: made private space {space} for agent {agent} from {like}");
+    space
+}
+
+/// dev/rework's header can't make a Space off the record yet (build.rs), so a private window's
+/// thread gets none and starts nowhere, never in the profile's Space.
+#[cfg(not(header_space_private))]
+fn private_space_for(agent: &str, _: &str, like: u64) -> u64 {
+    log!("browser: no off-the-record space for agent {agent} from space {like}");
+    0
+}
 
 /// bc_profile_search_url's shape, as browser_core.h declares it on core/profile-search-url
 /// (306b2ada4), in build 14: `size_t (bc_id profile, const char* text, char* url, size_t
@@ -348,7 +372,14 @@ impl Browser for Core {
         unsafe { bc::bc_tab_set_muted(tab, muted) };
     }
 
-    fn make_task_space(&self, agent: &str, agent_name: &str, like: u64, cx: &mut App) -> u64 {
+    fn make_task_space(&self, agent: &str, agent_name: &str, from: TaskSpace, cx: &mut App) -> u64 {
+        let like = match from {
+            // A private window's Space is never a profile's to work in: its pages would keep
+            // the profile's history and cookies.
+            TaskSpace::ProfileOf(like) if self.private_space(like) => return 0,
+            TaskSpace::ProfileOf(like) => like,
+            TaskSpace::PrivateSessionOf(like) => return private_space_for(agent, agent_name, like),
+        };
         let space = self.make_agent_space(agent, agent_name, cx);
         let profile = unsafe { bc::bc_space_profile(like) };
         if space != 0 && profile != 0 && !unsafe { bc::bc_space_set_profile(space, profile) } {
@@ -480,16 +511,57 @@ impl Browser for Core {
         unsafe { bc::bc_profile_read(profile, read, url.as_ptr(), max_bytes, timeout_ms) };
     }
 
-    fn open_sign_in(&self, url: &str, cx: &mut App) -> Option<(u64, u64)> {
-        // The user's window in front, whose profile's private session the page opens in, as
-        // ⇧⌘N's window does.
+    fn open_sign_in(&self, url: &str, title: &str, cx: &mut App) -> Option<(u64, u64)> {
+        // The user's window in front, whose profile the page opens in, so a login the user has
+        // carries over, and which the window opens centred over, on its screen.
         let from = WINDOWS.with_borrow(|windows| windows.iter().find(|w| w.regular()).cloned())?;
         let profile = unsafe { bc::bc_space_profile(bc::bc_window_space(from.id)) };
         if profile == 0 {
             return None;
         }
-        let private = Some(crate::browser_windows::Own::Private(profile));
-        let window = crate::window_opening::open_window(Some(from), private, cx)?;
+        let (mut x, mut y, mut width, mut height) = (0., 0., 0., 0.);
+        let opener = unsafe {
+            crate::platform::host_window_frame(
+                from.ui_view,
+                &mut x,
+                &mut y,
+                &mut width,
+                &mut height,
+            )
+        };
+        use browser::tokens::shell::{SIGN_IN_HEIGHT, SIGN_IN_WIDTH};
+        let size = (f64::from(SIGN_IN_WIDTH), f64::from(SIGN_IN_HEIGHT));
+        let at = opener.then(|| {
+            let opener = browser::window_frames::Frame {
+                x,
+                y,
+                width,
+                height,
+            };
+            let frame = browser::window_frames::over(opener, size, &crate::screens());
+            bc::bc_rect {
+                x: frame.x,
+                y: frame.y,
+                width: frame.width,
+                height: frame.height,
+            }
+        });
+        // With no frame for the window in front, centred on the main screen.
+        let at = at.unwrap_or_else(|| {
+            let (x, y) = crate::platform::centered(size.0, size.1);
+            bc::bc_rect {
+                x,
+                y,
+                width: size.0,
+                height: size.1,
+            }
+        });
+        let own = Some(crate::browser_windows::Own::SignIn(profile));
+        let window = crate::window_opening::open_window_as(Some(from), own, None, Some(at), cx)?;
+        let title = gpui::SharedString::from(title.to_string());
+        crate::browser_windows::update_window_in(window, cx, |shell, cx| {
+            shell.set_sign_in_title(title.clone(), cx)
+        });
         let tab = crate::tabs::open_typed(window, url, "", false);
         if tab == 0 {
             unsafe { bc::bc_window_close(window) };
@@ -497,7 +569,7 @@ impl Browser for Core {
         }
         unsafe { bc::bc_window_select(window, tab) };
         // It names no address: a sign-in's can hold its state.
-        browser::log!("browser: sign-in page {tab} in private window {window}");
+        browser::log!("browser: sign-in page {tab} in sign-in window {window}");
         Some((tab, window))
     }
 
