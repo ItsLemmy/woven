@@ -289,6 +289,15 @@ impl Shell {
                 frame.hover(move |style| style.bg(hover))
             }
         };
+        // A tab the user kept from it, over it, would go back to it: it shows so as a hovered row.
+        let taking = self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.onto_card == Some(n));
+        let frame = match taking {
+            true => frame.bg(self.palette.hovered_row()),
+            false => frame,
+        };
         let drawn = drawn_listener(
             &self.task_list.plates_drawn,
             &self.task_list.rested,

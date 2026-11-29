@@ -99,6 +99,9 @@ pub enum Happened {
     },
     /// ilo ended the task's run, as its assistant started with a tool that isn't ilo's own.
     NotOurTools,
+    /// The user kept the page titled `title` as their own tab (keep.rs). Not a line about a tab
+    /// that stands: it's what happened, and settles nothing.
+    KeptTab { title: SharedString },
 }
 
 impl Happened {
@@ -115,6 +118,7 @@ impl Happened {
             | Happened::NotCopiedHere { .. }
             | Happened::NotCopied { .. }
             | Happened::NotGiven { .. }
+            | Happened::KeptTab { .. }
             | Happened::EndedLeft => None,
         }
     }
@@ -178,6 +182,7 @@ impl Agents {
                 | Happened::NotCopiedHere { .. }
                 | Happened::NotCopied { .. }
                 | Happened::NotGiven { .. }
+                | Happened::KeptTab { .. }
                 | Happened::EndedLeft
         );
         task.placed.push(Placed {
@@ -341,6 +346,9 @@ impl Agents {
                     client: client.clone(),
                 },
                 Happened::NotOurTools => IloKind::NotOurTools,
+                Happened::KeptTab { title } => IloKind::KeptTab {
+                    title: title.clone(),
+                },
             };
             let settled = match &placed.kind {
                 // An outside agent's task the user stopped offers its pages back, ended as it
