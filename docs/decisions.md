@@ -63,7 +63,7 @@ A Space is a tab container (pinned tabs, Today, color). Several Spaces can share
 
 ## 6. UX: Arc's feel, ilo's look
 
-Arc's structure (sidebar, Spaces, pinned and Today tabs, favorites, archive, Peek, Little Arc, split view, Boosts), its behavior, layout and timings, and Dia's command bar and motion are where every surface starts, though the bar opens at once, speed first (#4413): their measured values hold unless a change is better in every way, its PR saying why, for the owner's review. Features beyond Arc and Dia come in only when the owner picks them; `docs/ux-spec.md` lists each.
+Arc's structure (sidebar, Spaces, pinned and Today tabs, favorites, archive, Peek, Little Arc, split view, Boosts), its behavior, layout and timings, and Dia's command bar and motion are where every surface starts: their measured values hold unless a change is better in every way, its PR saying why for each difference, for the owner's review. Features beyond Arc and Dia come in only when the owner picks them; `docs/ux-spec.md` lists each.
 
 The look is ilo's own: colour, window material, corner radii, type, icons, shadows and edges, built from ilo's brand and `docs/ux-principles.md`, not Arc's or Dia's values. A Space's theme stays the user's free choice; ilo owns the look of a Space with no theme, the preset swatches, and everything drawn on top, which must read on any theme. ilo is Arc's successor: an Arc user must find everything where their hands expect it, with the same speed and calm, yet it can't read as one more Arc clone. Familiarity comes from where things are and how they move: the sidebar's layout, row pitch and plates, the state alphas, every timing and spring, and the nav glyphs.
 
