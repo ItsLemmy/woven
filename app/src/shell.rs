@@ -165,6 +165,9 @@ mod sidebar;
 mod sidebar_backups;
 mod sidebar_keys;
 mod sidebar_piece;
+mod sign_in_window;
+#[cfg(test)]
+mod sign_in_window_tests;
 mod space_form;
 mod space_order;
 mod space_transparency;
@@ -5183,6 +5186,7 @@ impl Render for Shell {
                         shell
                             .children(self.cards())
                             .children(self.little_bar(cx))
+                            .children(self.sign_in_bar(cx))
                             .children(
                                 self.little
                                     .is_some()

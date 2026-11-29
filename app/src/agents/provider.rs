@@ -17,6 +17,8 @@ pub struct Caps {
     pub maker: &'static str,
     /// Its maker's name for its assistant, as its rows say it, in text only.
     pub assistant: &'static str,
+    /// The plan the user signs in to, which every line naming a sign-in says as `{provider}`.
+    pub provider: &'static str,
     /// Its maker's mark, before each of its models' names, as its maker publishes it (assets.rs
     /// MAKERS).
     pub mark: MakerMark,
@@ -53,6 +55,7 @@ pub const PROVIDERS: &[Caps] = &[
         id: "claude",
         maker: "Anthropic",
         assistant: "Claude Code",
+        provider: "Claude",
         mark: MakerMark {
             path: "makers/claude-spark.svg",
             size: CLAUDE_MARK,
@@ -83,6 +86,7 @@ pub const PROVIDERS: &[Caps] = &[
         id: "codex",
         maker: "OpenAI",
         assistant: "Codex",
+        provider: "ChatGPT",
         mark: MakerMark {
             path: "makers/openai-blossom.svg",
             size: OPENAI_MARK,

@@ -3166,6 +3166,7 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
         id: "heron",
         maker: "Heron Labs",
         assistant: "Heron",
+        provider: "Heron Plus",
         mark: crate::shell::MakerMark {
             path: "makers/heron.svg",
             size: 12.0,

@@ -1491,6 +1491,9 @@ impl Shell {
         if self.little.is_some() && !little_runs(command) {
             return;
         }
+        if self.is_sign_in() && !super::sign_in_window::sign_in_runs(command) {
+            return;
+        }
         let rows = self.sidebar_rows();
         let position = rows
             .iter()
@@ -2252,6 +2255,9 @@ impl Shell {
             return false;
         }
         if self.little.is_some() && !little_runs(command) {
+            return false;
+        }
+        if self.is_sign_in() && !super::sign_in_window::sign_in_runs(command) {
             return false;
         }
         let page = self.page(self.selected);

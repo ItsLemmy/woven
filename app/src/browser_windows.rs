@@ -45,6 +45,9 @@ pub(crate) enum Own {
     Little { profile: bc::bc_id, home: bc::bc_id },
     /// ⌃⌘N's Blank Window, in `profile`: its tabs aren't kept or shown in other windows.
     Blank(bc::bc_id),
+    /// An assistant's sign-in window, in `profile`, the user's (#4497): the core's Blank Window,
+    /// which no agent gets and bc_windows leaves out, drawn as a pop-up window with one page.
+    SignIn(bc::bc_id),
 }
 
 /// The core's id and the UI's view of the window that the overlays every window shares show over,
