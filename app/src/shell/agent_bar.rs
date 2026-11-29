@@ -91,8 +91,36 @@ impl Shell {
     }
 
     /// A press on the page of the agent's tab `tab`, which a window shows, or on its dialog
-    /// (tab_page_pressed).
-    pub fn page_pressed(&mut self, _tab: u64, _cx: &mut Context<Self>) {}
+    /// (tab_page_pressed). In a page of the task the window watches, the one watched or one beside
+    /// it in its split view, typing follows the press, whether or not the press itself reached the
+    /// page (#4518). The tab stays the thread's: a press is using it, not taking it (#4462).
+    pub fn page_pressed(&mut self, tab: u64, cx: &mut Context<Self>) {
+        // The core keeps a task's split views: what the window shows of the task watched is the
+        // page watched and those beside it.
+        let Some((space, shown)) = self.agent_page() else {
+            return;
+        };
+        if !space.pinned.contains(&tab) && !space.today.contains(&tab) {
+            return;
+        }
+        let space = space.id;
+        if !self.agent_status.iter().any(|each| each.space == space) {
+            return;
+        }
+        // check.sh reads this line.
+        log!("browser: agent page pressed in {tab}");
+        // Not under a dialog of ilo's over it, which keeps the keys it was pressed for. A press on
+        // Chrome's own dialog over the page comes the same way, and that dialog takes the keyboard
+        // back as its page takes it (dialog_keys::PageFocused).
+        if self.page_dialogs.contains_key(&tab) {
+            return;
+        }
+        // The page beside the one watched shows focused first, as a click there focuses it.
+        if tab != shown {
+            self.task_select(tab, cx);
+        }
+        self.browser.focus_page(cx);
+    }
 
     /// The bar of the agent's page the window shows (`agent_page`), if the agent is at work in its
     /// Space or the user holds that page.

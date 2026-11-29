@@ -1245,7 +1245,10 @@ fn a_press_in_the_agents_page_focuses_it(cx: &mut TestAppContext) {
             shell.agent_acted("task-1".into(), 30, cx);
         });
         assert!(
-            !host.take().iter().any(|call| call.starts_with("focus page")),
+            !host
+                .take()
+                .iter()
+                .any(|call| call.starts_with("focus page")),
             "the thread acting in its page gave it the keyboard, sidebar hidden {hidden}"
         );
         shell.update(cx, |shell, cx| shell.page_pressed(20, cx));
