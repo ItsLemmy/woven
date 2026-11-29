@@ -1175,7 +1175,8 @@ if (back) location.replace(back + "?code='"$code"'&state=" + encodeURIComponent(
     fail "claude's failed sign-in's row doesn't say the CLI's plain sentence: $row"
   cp "$out/box-claude" "$versions/2.1.316.new" && mv -f "$versions/2.1.316.new" "$versions/2.1.316" ||
     fail "the stand-in that signs in didn't replace the failing one"
-  click_in_sight "assistant button claude" clickkey "task agent claude sign-in failed"
+  # The button stays where Sign In was, so it logs no new place: Try Again is pressed at its last.
+  click_in_sight "assistant button claude" clickkey
   expect '^browser: task agent claude sign-in started$' "Try Again didn't start claude's sign-in"
   expect_late '^browser: sign-in page [0-9]* in sign-in window [0-9]*$' \
     "claude's sign-in in its box opened no page in a sign-in window"

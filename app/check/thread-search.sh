@@ -53,7 +53,7 @@ while (my $line = <STDIN>) {
   last;
 }
 my ($words) = split /\n/, $first;
-$words =~ s/^Search for //;
+$words =~ s/^.*Search for //;
 (my $slug = $words) =~ tr/ /-/;
 %ENV = (%ENV, %{$server->{env} // {}});
 my $bridge = open2(my $from, my $to, $server->{command}, @{$server->{args} // []});
