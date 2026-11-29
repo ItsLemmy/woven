@@ -118,6 +118,57 @@ TEST(WithheldFieldsTest, AFieldsKindIsItsMarkups) {
   EXPECT_FALSE(KindOf("tel", std::string("off")).password);
 }
 
+// Which secret a field that isn't a password field is for, by its autocomplete alone: a card's
+// by any "cc-" token, a one-time code's, or another; a password field is a password's, with no
+// kind, and a field with no autocomplete is no secret.
+TEST(WithheldFieldsTest, ASecretsKindIsItsAutocompletes) {
+  EXPECT_EQ(KindOf("text", std::string("cc-number")).kind, SecretKind::kCard);
+  EXPECT_EQ(KindOf("tel", std::string("section-pay billing CC-CSC")).kind, SecretKind::kCard);
+  EXPECT_EQ(KindOf("text", std::string("cc-exp-month")).kind, SecretKind::kCard);
+  EXPECT_EQ(KindOf("text", std::string("one-time-code")).kind, SecretKind::kCode);
+  EXPECT_TRUE(KindOf("text", std::string("one-time-code")).secret);
+  EXPECT_EQ(KindOf("text", std::string("current-password")).kind, SecretKind::kOther);
+  // A card's token wins over any other in the same attribute.
+  EXPECT_EQ(SecretKindOf("one-time-code cc-number"), SecretKind::kCard);
+  EXPECT_EQ(SecretKindOf("new-password one-time-code"), SecretKind::kCode);
+
+  const FieldKind password = KindOf("password", std::string("current-password"));
+  EXPECT_TRUE(password.password);
+  EXPECT_EQ(password.kind, SecretKind::kNone);
+  EXPECT_EQ(KindOf("password", std::string("one-time-code")).kind, SecretKind::kNone);
+
+  const FieldKind plain = KindOf("text", std::nullopt);
+  EXPECT_FALSE(plain.secret);
+  EXPECT_EQ(plain.kind, SecretKind::kNone);
+  EXPECT_EQ(KindOf("email", std::string("email")).kind, SecretKind::kNone);
+  EXPECT_EQ(SecretKindOf(""), SecretKind::kNone);
+}
+
+// The app is told a secret's kind by the header's number, and only of a secret with one; never
+// anything of what the field holds.
+TEST(WithheldFieldsTest, TheAppIsToldASecretsKind) {
+  base::DictValue card;
+  TellKinds(card, /*secret=*/true, /*autofilled=*/false, SecretKind::kCard);
+  EXPECT_EQ(card.FindInt("secret_kind"), 1);
+  EXPECT_EQ(card.size(), 3u);
+
+  base::DictValue code;
+  TellKinds(code, /*secret=*/true, /*autofilled=*/true, SecretKind::kCode);
+  EXPECT_EQ(code.FindInt("secret_kind"), 2);
+
+  base::DictValue other;
+  TellKinds(other, /*secret=*/true, /*autofilled=*/false, SecretKind::kOther);
+  EXPECT_EQ(other.FindInt("secret_kind"), 3);
+
+  base::DictValue password;
+  TellKinds(password, /*secret=*/true, /*autofilled=*/false);
+  EXPECT_FALSE(password.FindInt("secret_kind"));
+
+  base::DictValue plain;
+  TellKinds(plain, /*secret=*/false, /*autofilled=*/false, SecretKind::kCard);
+  EXPECT_FALSE(plain.FindInt("secret_kind"));
+}
+
 // The app is told both of a text field as true or false, never by a key's absence, and they
 // leave what the node shows of the field as it was.
 TEST(WithheldFieldsTest, TheAppIsToldYesOrNoOfATextField) {

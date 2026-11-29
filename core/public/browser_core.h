@@ -2260,6 +2260,17 @@ BC_EXPORT size_t bc_agent_page_log(const char* agent,
 // page hears a cancel.
 #define BC_AGENT_PAGE_FILE_FIELD 13
 
+// For the app alone, never an agent: a text field's or a list's node in the tree has
+// "secret_kind", one of these, where the page marks it for a secret by its autocomplete and it
+// isn't a password field. It names the kind, never what the field holds.
+// A card's: any autocomplete token starting "cc-".
+#define BC_SECRET_KIND_CARD 1
+// A one-time code's: "one-time-code".
+#define BC_SECRET_KIND_CODE 2
+// Another: a password's autocomplete on a field that isn't a password field, or a field whose
+// autocomplete couldn't be read.
+#define BC_SECRET_KIND_OTHER 3
+
 // Does |action|, a BC_AGENT_PAGE_ value, in |tab| for the agent with the id |agent|, to |element|,
 // a backendDOMNodeId from the tree, or 0, with |text| as the action says, else null. Then
 // agent_page_done with |request|, from a task of its own. Refused, with an error, if the tab isn't
