@@ -428,6 +428,8 @@ FIXED = {
     ("app/platform/windows/host.cc",
      "browser: %s leaves the keyboard: its window is no longer in front", "name"),
     ("app/platform/windows/host.cc", "browser: %s takes the keyboard back from its window", "name"),
+    # When the hidden menu window came back on screen, a literal at both of its callers.
+    ("app/platform/mac/menu_window.mm", "browser: menu window back on screen %s, taken off", "when"),
     # A class's name, AppKit's or the host's, saying which view has the keys.
     ("app/platform/mac/host.mm", "ClassName(responder)"),
     ("app/platform/mac/host.mm", "ClassName(window)"),

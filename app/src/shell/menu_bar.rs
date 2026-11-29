@@ -198,6 +198,9 @@ impl Shell {
     /// Control by it; the window doesn't draw it.
     pub fn update_title(&mut self, cx: &mut Context<Self>) {
         let title = match self.selected {
+            // A sign-in window's is its own, whatever its page calls itself, which can be its
+            // address.
+            _ if self.is_sign_in() => self.sign_in_title().unwrap_or_default(),
             0 => self
                 .shown_space()
                 .map(|space| space.name.clone())

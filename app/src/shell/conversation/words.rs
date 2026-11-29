@@ -26,6 +26,8 @@ pub fn says(assistant: &str, said: &str) -> String {
 
 /// A task the user stopped, as the last line of its log says it.
 const YOU_STOPPED: &str = "You stopped it";
+/// Before an outside app's name, on its stopped line (TR6).
+const RESUME_FROM: &str = "Resume from";
 
 /// The button under an answer that copies it, as a screen reader names it (Z18).
 pub const COPY_ANSWER: &str = "Copy Answer";
@@ -114,8 +116,13 @@ pub fn live(live: &Live) -> Option<String> {
     match live {
         Live::Working => None,
         Live::Refused | Live::Handed => None,
-        Live::Yours { site: None, .. } => Some(crate::agents::task::DRIVING.into()),
+        Live::Yours { site: None, .. } | Live::Paused { site: None, .. } => {
+            Some(crate::agents::task::DRIVING.into())
+        }
         Live::Yours {
+            site: Some(site), ..
+        }
+        | Live::Paused {
             site: Some(site), ..
         } => Some(format!("You're driving {site}")),
         // The question's own line says it, with its answers.
@@ -155,14 +162,19 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
         IloKind::TierChanged { to, .. } => {
             (format!("· You set this thread to {}", to.label()), None)
         }
+        // AP9 (batch 30): the model's name as its listing gives it, set apart as a name is.
+        IloKind::Switched { model } => ("· You switched to".into(), Some(model.to_string())),
         // The pages it held then, by their count alone (Z17).
-        IloKind::YouStopped { pages } => (
-            match crate::agents::tools::pages_counted(*pages) {
-                Some(pages) => format!("· {YOU_STOPPED} · {pages}"),
-                None => format!("· {YOU_STOPPED}"),
-            },
-            None,
-        ),
+        IloKind::YouStopped { pages, client } => {
+            let mut said = format!("· {YOU_STOPPED}");
+            if let Some(pages) = crate::agents::tools::pages_counted(*pages) {
+                said = format!("{said} · {pages}");
+            }
+            if let Some(client) = client {
+                said = format!("{said} · {RESUME_FROM} {client}");
+            }
+            (said, None)
+        }
         // The helpers' limit (#4102), by the app's own count, each a whole sentence.
         IloKind::Helpers { limit, .. } => (
             match (*limit, crate::tokens::agents::helpers::MOST) {
@@ -318,7 +330,10 @@ pub fn body(kind: &IloKind, at: &str) -> Option<String> {
             SignedInWith::Saved(account) => format!("With your saved login, {account}"),
             SignedInWith::Extension(name) => format!("With {name}"),
         }),
-        IloKind::Yours { .. } | IloKind::TabBack { .. } | IloKind::TierChanged { .. } => None,
+        IloKind::Yours { .. }
+        | IloKind::TabBack { .. }
+        | IloKind::TierChanged { .. }
+        | IloKind::Switched { .. } => None,
         IloKind::YouStopped { .. } => None,
         IloKind::Helpers { .. } | IloKind::NotOurTools => None,
         IloKind::StartedWithout { .. }

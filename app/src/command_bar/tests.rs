@@ -332,11 +332,7 @@ fn agents(listed: &[(&str, Option<&str>)]) -> Option<TaskAgents> {
         .map(|&(id, resets)| TaskAgent {
             id: id.to_string().into(),
             name: id.to_string().into(),
-            glyph: if id == "claude" {
-                "icons/terminal.svg"
-            } else {
-                "icons/square-terminal.svg"
-            },
+            efforts: vec![(String::new(), efforts_of(id).to_vec())],
             model: (id == "claude").then(|| "Haiku".into()),
             model_id: if id == "claude" { "haiku" } else { "" }.into(),
             models: match id {
@@ -3943,8 +3939,8 @@ fn the_effort_menu_checks_the_models_own_default_and_passes_none_for_it(cx: &mut
     let claude = TaskAgent {
         id: "claude".into(),
         name: "claude".into(),
-        glyph: "icons/terminal.svg",
         default_id: Some("opus".into()),
+        efforts: vec![(String::new(), efforts_of("claude").to_vec())],
         models: [
             ("opus", "Opus 5.5"),
             ("legacy", "Opus 4.7"),

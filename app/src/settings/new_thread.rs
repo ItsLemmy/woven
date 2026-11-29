@@ -56,14 +56,14 @@ impl Settings {
             rows.push(setting(look, MODEL, None, vec![model]));
         }
         if let (Some(agent), Some(next)) = (starts_on, next) {
-            let levels = command_bar::efforts_of(&agent.id);
+            let levels = agent.efforts(&next).to_vec();
             if !levels.is_empty() {
                 let effort = last.effort.filter(|level| levels.contains(level));
                 let default = command_bar::effort_default_on(agent, &next);
-                let words = command_bar::effort_words(levels, default, effort);
+                let words = command_bar::effort_words(&levels, default, effort);
                 let agents = agents.clone();
                 let choose = cx.listener(move |settings, _, window, cx| {
-                    settings.choose_effort(&agents, (levels, default), effort, window, cx)
+                    settings.choose_effort(&agents, (&levels, default), effort, window, cx)
                 });
                 let effort = self
                     .popup(Popup::NewThreadEffort, words.into(), POPUP_WIDTH, choose)
@@ -110,7 +110,7 @@ impl Settings {
     fn choose_effort(
         &mut self,
         agents: &Entity<Agents>,
-        (levels, default): (&'static [&'static str], Option<&'static str>),
+        (levels, default): (&[&'static str], Option<&'static str>),
         current: Option<&'static str>,
         window: &Window,
         cx: &mut Context<Self>,

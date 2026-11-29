@@ -207,6 +207,50 @@ fn a_press_brings_the_sidebar_out_after_the_guard(cx: &mut TestAppContext) {
     );
 }
 
+/// The reveal's window, which draws the shell's panel and ends its motion, as the app's does.
+struct Reveal(Entity<Shell>);
+
+impl gpui::Render for Reveal {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        self.0
+            .update(cx, |shell, cx| shell.render_reveal(window, cx))
+    }
+}
+
+/// The sidebar it brought out going, it comes back as that motion ends, though only the reveal's
+/// window draws then (#4499): nothing else moves the browser window to draw.
+#[gpui::test]
+fn it_comes_back_as_the_sidebar_it_brought_out_goes(cx: &mut TestAppContext) {
+    let (shell, host, cx) = window(cx);
+    waiting(&shell, Dot::Waiting, cx);
+    let reveal = shell.clone();
+    let panel = cx.update(|_, cx| {
+        (cx.open_window(Default::default(), |_, cx| cx.new(|_| Reveal(reveal)))).unwrap()
+    });
+    let mut panel = VisualTestContext::from_window(panel.into(), cx);
+    cx.executor().advance_clock(PRESS_GUARD);
+    shell.update(cx, |shell, cx| shell.edge_knot_pressed(cx));
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| shell.set_revealed(false, cx));
+    cx.run_until_parked();
+    host.take();
+    shell.update(cx, |shell, _| {
+        let (from, _) = shell.reveal_motion.expect("the sidebar didn't start going");
+        shell.reveal_motion = Some((from, std::time::Instant::now() - Duration::from_secs(5)));
+    });
+    panel.update(|window, _| window.refresh());
+    panel.run_until_parked();
+    assert_eq!(
+        knot_calls(&host),
+        [format!("edge knot at {TOP} {WIDTH} {HEIGHT}")],
+        "it didn't come back as the sidebar went"
+    );
+}
+
 /// Shown, it keeps to the window's edge: a resize, which on the right moves the edge, shows it
 /// again for the host to put there.
 #[gpui::test]

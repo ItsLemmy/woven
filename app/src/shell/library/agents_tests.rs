@@ -108,14 +108,29 @@ fn agents_lists_the_profiles_past_tasks_for_30_days(cx: &mut TestAppContext) {
     );
 }
 
-/// A row's ✕ deletes it alone, and Clear the rest.
+/// A row's ✕ deletes it alone at once, which ⌘Z brings back, and Clear the rest, which can't come
+/// back, so it asks first (#4409).
 #[gpui::test]
 fn one_deletes_alone_and_clear_takes_them_all(cx: &mut TestAppContext) {
     let (shell, host, cx) = agents(cx);
     shell.update(cx, |shell, cx| shell.delete_past_task("2", cx));
+    assert!(host.confirming.take().is_none(), "a thread's ✕ asked first");
     assert_eq!(listed(&shell, cx), ["clear", "1"]);
     assert_eq!(file(&host), ["1"]);
+    assert_eq!(host.undo_toasts.borrow().as_slice(), ["Thread Deleted"]);
+    shell.update(cx, |shell, cx| shell.undo(cx));
+    assert_eq!(
+        listed(&shell, cx),
+        ["clear", "2", "1"],
+        "⌘Z didn't bring it back"
+    );
+    assert_eq!(file(&host), ["2", "1"]);
+
     shell.update(cx, |shell, cx| shell.clear_agent_history(cx));
+    assert_eq!(file(&host), ["2", "1"], "Clear went before it asked");
+    let (message, _, confirmed) = host.confirming.take().expect("Clear didn't ask");
+    assert_eq!(message, "Remove 2 threads?");
+    cx.update(|_, cx| confirmed(cx));
     assert!(listed(&shell, cx).is_empty());
     assert!(file(&host).is_empty());
 }
@@ -247,6 +262,31 @@ fn a_past_tasks_page_lists_its_steps_and_sites_with_revoke(cx: &mut TestAppConte
     });
     cx.run_until_parked();
     assert_eq!(listed(&shell, cx), ["clear", "2", "1"]);
+}
+
+/// A past task's failed step says so as the trace does (TS2): why in a step's few words, or with
+/// no known reason its verb alone, and a step that worked doesn't (#3823).
+#[gpui::test]
+fn a_past_tasks_failed_step_says_why_as_its_trace_does(cx: &mut TestAppContext) {
+    let (shell, _, cx) = agents(cx);
+    let titles = shell.update(cx, |shell, _| {
+        let past = &mut shell.agent_history[0];
+        let at = past.ended - 10;
+        let failed = |action: &str, why: &str| Step {
+            at,
+            action: action.into(),
+            site: "taberna.example".into(),
+            failed: Some(why.into()),
+            ..Default::default()
+        };
+        let steps = [failed("type", "not found"), failed("read_page", "")];
+        past.steps.extend(steps);
+        (0..3)
+            .map(|step| shell.past_step_title(0, step).unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(titles[1..], ["Couldn't type: not found", "Couldn't read"]);
+    assert!(!titles[0].starts_with("Couldn't"), "{titles:?}");
 }
 
 /// The node with `role` named `label` in what the window last told VoiceOver, if there's one.

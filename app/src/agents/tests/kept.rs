@@ -177,7 +177,7 @@ impl Run {
         })
     }
 
-    fn kept(&self, cx: &mut TestAppContext) -> (usize, usize) {
+    pub(super) fn kept(&self, cx: &mut TestAppContext) -> (usize, usize) {
         self.agents.read_with(cx, |agents, _| agents.kept_tasks())
     }
 
@@ -580,29 +580,6 @@ fn nothing_turns_keeping_off_or_on(cx: &mut TestAppContext) {
     assert_eq!(run.kept(cx), (kept.0 + 1, 0));
 }
 
-/// A private window starts no thread, so nothing of one is kept: no run, no id, no folder and no
-/// card.
-#[cfg(unix)]
-#[gpui::test]
-fn a_private_window_keeps_nothing(cx: &mut TestAppContext) {
-    let run = Run::new("private", cx);
-    run.browser.private.borrow_mut().push(1);
-    let started = (run.agents).update(cx, |agents, cx| {
-        let asked = "Find two seats to Lisbon for Saturday";
-        agents.start_task(Cli::Claude, asked, None, 1, Tier::default(), cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(started, None);
-    assert_eq!(run.kept(cx), (0, 0));
-    assert!(!beside(&run.program, "args.1").exists(), "a run started");
-    assert!(!run.profile.join(kept::FOLDER).exists());
-    assert!(!run.profile.join(kept::cards::FOLDER).exists());
-    for (path, _) in run.files() {
-        let name = path.file_name().unwrap_or_default();
-        assert_eq!(name, "agents.json", "{} was written", path.display());
-    }
-}
-
 /// Remove All leaves no kept file: with every thread finished, each one's conversation is asked
 /// removed, and the ids, their folders and the folder of them all go.
 #[cfg(unix)]
@@ -628,11 +605,11 @@ fn remove_all_leaves_no_kept_file(cx: &mut TestAppContext) {
     }
 }
 
-/// Codex keeps nothing: its task, stopped, says so where its reply
-/// field was, with Start Again, and ilo holds nothing for it.
+/// Codex keeps nothing: its task, stopped, still takes a reply, given its conversation so far
+/// (#4465), with no line in its reply field's place, and ilo holds nothing for it.
 #[cfg(unix)]
 #[gpui::test]
-fn an_ended_codex_task_says_codex_keeps_none(cx: &mut TestAppContext) {
+fn an_ended_codex_task_takes_a_reply_though_codex_keeps_none(cx: &mut TestAppContext) {
     let run = Run::new("codex", cx);
     let agent = run.start(Cli::Codex, cx);
     // Codex isn't installed here, so its task couldn't go on, and keeps its field for the fix.
@@ -642,20 +619,18 @@ fn an_ended_codex_task_says_codex_keeps_none(cx: &mut TestAppContext) {
     (run.agents).update(cx, |agents, _| {
         agents.task_mut(&agent).unwrap().state = State::Stopped
     });
-    assert_eq!(run.ilo_lines(&agent, cx), [IloKind::KeepsNothing]);
+    assert_eq!(run.ilo_lines(&agent, cx), []);
     let talk = run.talk(&agent, cx);
-    let Some(Line::Ilo(last)) = talk.lines.last() else {
-        panic!("ilo's line isn't last");
-    };
-    assert!(ilo::in_field(&last.kind));
-    assert_eq!(ilo::buttons(last), [IloButton::StartAgain]);
+    assert!(
+        !(talk.lines.iter()).any(|line| matches!(line, Line::Ilo(it) if ilo::in_field(&it.kind)))
+    );
     assert_eq!(run.kept(cx), (0, 0));
     assert!(!run.profile.join(kept::FOLDER).exists());
 }
 
 /// A conversation its assistant no longer has: the run that was to go on with it says so and
-/// goes, the task is as it was before the reply, which never reached it, and its conversation
-/// says so where its reply field was. Nothing more is started for it.
+/// goes, and the task is as it was before the reply, which never reached it. It still takes a
+/// reply (#4465): the next run keeps nothing and is given the conversation so far.
 #[cfg(unix)]
 #[gpui::test]
 fn a_conversation_its_assistant_no_longer_has_says_so(cx: &mut TestAppContext) {
@@ -677,8 +652,13 @@ fn a_conversation_its_assistant_no_longer_has_says_so(cx: &mut TestAppContext) {
     assert!(
         !(talk.lines.iter()).any(|line| matches!(line, Line::You(said) if said.contains("Sunday")))
     );
-    assert_eq!(run.ilo_lines(&agent, cx), [IloKind::Gone]);
-    assert!(matches!(talk.lines.last(), Some(Line::Ilo(_))));
+    assert_eq!(run.ilo_lines(&agent, cx), []);
+    (run.agents).update(cx, |agents, cx| {
+        agents.reply(&agent, "And for Saturday?", cx)
+    });
+    let (args, first) = run.ran(3);
+    assert!(!args.iter().any(|arg| arg == id.as_str()), "{args:?}");
+    assert!(first.contains("And for Saturday?"), "{first}");
     // The id stays ilo's to remove, with the task.
     assert_eq!(run.kept(cx), (1, 0));
     (run.agents).update(cx, |agents, cx| agents.drop_task(&agent, cx));
@@ -687,8 +667,8 @@ fn a_conversation_its_assistant_no_longer_has_says_so(cx: &mut TestAppContext) {
 }
 
 /// A reply that reached a task still under way, whose run had gone, starts a run that finds the
-/// conversation gone. Nobody stopped that task: it's Interrupted, why is the line in its reply
-/// field's place, and with Start Again there, it takes no reply.
+/// conversation gone. Nobody stopped that task: it's Interrupted, with why on its card, and it
+/// takes a reply given its conversation so far (#4465), with no line in its field's place.
 #[cfg(unix)]
 #[gpui::test]
 fn a_task_under_way_whose_conversation_went_is_interrupted(cx: &mut TestAppContext) {
@@ -719,12 +699,7 @@ fn a_task_under_way_whose_conversation_went_is_interrupted(cx: &mut TestAppConte
     assert_eq!(card.status.as_ref(), why);
     let talk = run.talk(&agent, cx);
     assert_eq!(talk.about, format!("{PRODUCT} · Interrupted"));
-    assert_eq!(run.ilo_lines(&agent, cx), [IloKind::Gone]);
-    let Some(Line::Ilo(last)) = talk.lines.last() else {
-        panic!("ilo's line isn't last");
-    };
-    assert!(ilo::in_field(&last.kind));
-    assert_eq!(ilo::buttons(last), [IloButton::StartAgain]);
+    assert_eq!(run.ilo_lines(&agent, cx), []);
 }
 
 /// Removing a task removes what its assistant kept of it: the assistant is asked for that task's
@@ -787,9 +762,8 @@ fn a_removal_that_failed_stays_listed_and_remove_all_tries_again(cx: &mut TestAp
         saved.contains(id.as_str()),
         "the id went though nothing was removed"
     );
-    // The finished task has no conversation to go on with while its removal is tried, so it
-    // says so rather than take a reply that would go nowhere.
-    assert_eq!(run.ilo_lines(&agent, cx).last(), Some(&IloKind::Gone));
+    // The finished task takes a reply while its removal is tried, given its conversation so far.
+    assert_eq!(run.ilo_lines(&agent, cx).last(), None);
 
     std::fs::remove_file(&code).unwrap();
     (run.agents).update(cx, |agents, cx| agents.remove_kept_tasks(cx));
@@ -797,8 +771,8 @@ fn a_removal_that_failed_stays_listed_and_remove_all_tries_again(cx: &mut TestAp
     assert_eq!(run.kept(cx), (1, 0));
     assert!(!run.folder(&id).exists());
     assert!(run.folder(&at_work).exists());
-    // Its conversation was kept and is gone, which is what the task says: not that it kept none.
-    assert_eq!(run.ilo_lines(&agent, cx).last(), Some(&IloKind::Gone));
+    // Its conversation was kept and is gone, and it takes a reply all the same.
+    assert_eq!(run.ilo_lines(&agent, cx).last(), None);
 }
 
 /// A launch after a run that kept nothing looks for the file of ids and does no more: no process
@@ -861,7 +835,7 @@ fn the_id_is_in_nothing_an_agent_or_a_client_is_told(cx: &mut TestAppContext) {
             }
         }
     }
-    assert!(!names(tools::TASK_INSTRUCTIONS));
+    assert!(!names(&tools::TASK_INSTRUCTIONS));
 
     // Ended, replied to and ended again: what the user sees, the log and the record have none.
     run.finish(&agent, cx);

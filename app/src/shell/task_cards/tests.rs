@@ -11,7 +11,7 @@ use super::{Card, Chip, Cli, Dot, Form, Offer, PageMark, PageWord, chip};
 use crate::agents::Step;
 use crate::agents::task::Wait;
 use crate::agents::task::{FINDING_KEPT, Message, Who, Word, finding};
-use crate::agents::tier::{Tier, Why};
+use crate::agents::tier::{Pause, Tier, Why};
 use crate::shell::page_ends::{STOPS_DRAWN, StripStop};
 use crate::shell::{Command, Folders, Shell, Slot, recorder::Recorder};
 
@@ -277,7 +277,9 @@ fn a_card_says_the_agents_words_only_as_its_title(cx: &mut TestAppContext) {
 /// A waiting line's second line is picked by its kind of wait, in the product's words, its reason
 /// first so a long host cuts and never the reason, in at most 30 characters before the site. The
 /// page's button and field words, which the card's status and question carry, never reach it, nor
-/// do the agent's, whatever the wait (words table, N1, N1a–N1k).
+/// do the agent's, whatever the wait (words table, N1, N1a–N1k). A step ilo refused waits only
+/// once the user takes it over, as theirs, by the refusal's kind: paying only for a card's form
+/// (#4410).
 #[test]
 fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
     let (order, field, reason) = ("Place order", "Résumé", "Sign in, please");
@@ -299,6 +301,7 @@ fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
         line.to_string()
     };
     let refused = |why: Why, level: Option<Tier>| Wait::Refused(why, level);
+    let users = |pause: Pause| Wait::Step(Step::Paused(pause));
     let cases = [
         (Wait::Asked, "Asked a question"),
         (Wait::Step(Step::SignIn), "Sign in · maat.pt"),
@@ -312,22 +315,11 @@ fn a_waiting_lines_words_are_its_kinds_never_the_pages() {
         ),
         (Wait::Step(Step::HandOff), "Your step · maat.pt"),
         (Wait::Step(Step::Back), "Needs you · maat.pt"),
-        (
-            refused(Why::Order, Some(Tier::Full)),
-            "Paused before an order",
-        ),
-        (
-            refused(Why::Message, Some(Tier::Full)),
-            "Paused before sending",
-        ),
-        (
-            refused(Why::Download, Some(Tier::Work)),
-            "Paused before downloading",
-        ),
-        (
-            refused(Why::Discard, Some(Tier::Full)),
-            "Paused before discarding text",
-        ),
+        (users(Pause::Order), "Paused before an order"),
+        (users(Pause::Paying), "Paused before paying"),
+        (users(Pause::Message), "Paused before sending"),
+        (users(Pause::Download), "Paused before downloading"),
+        (users(Pause::Discard), "Paused before discarding text"),
         (refused(Why::SignIn, Some(Tier::Work)), "Sign in · maat.pt"),
         (
             refused(Why::SignInSensitive, Some(Tier::Full)),
@@ -385,7 +377,7 @@ fn an_outside_apps_line_comes_from_its_connection_alone() {
                 ..session.clone()
             };
             for form in forms {
-                let (theirs, ours) = (look(&task, form, true), look(&session, form, true));
+                let (theirs, ours) = (look(&task, form), look(&session, form));
                 assert!(!theirs.from && ours.from, "{name:?} {form:?}");
                 assert_eq!(
                     Look {
@@ -424,7 +416,7 @@ fn a_cards_look_is_its_tasks_state_alone() {
             ..paged(1, dot, pages)
         };
         assert_eq!(
-            look(&with(Dot::Working, &[30]), Form::Working, false),
+            look(&with(Dot::Working, &[30]), Form::Working),
             Look {
                 mark: Some(Mark::Ring { turns: 0. }),
                 needs: false,
@@ -434,7 +426,7 @@ fn a_cards_look_is_its_tasks_state_alone() {
             "{status}"
         );
         assert_eq!(
-            look(&with(Dot::Waiting, &[30]), Form::Waits, false),
+            look(&with(Dot::Waiting, &[30]), Form::Waits),
             Look {
                 mark: Some(Mark::Pause),
                 needs: true,
@@ -443,23 +435,20 @@ fn a_cards_look_is_its_tasks_state_alone() {
             },
             "{status}"
         );
-        assert!(look(&with(Dot::Waiting, &[]), Form::Waits, false).needs);
+        assert!(look(&with(Dot::Waiting, &[]), Form::Waits).needs);
         let done = with(Dot::Done, &[30]);
         assert_eq!(
-            look(&done, Form::Unseen, true),
+            look(&done, Form::Unseen),
             Look {
-                mark: Some(Mark::Check { unseen: true }),
+                mark: None,
                 needs: false,
                 dot: true,
                 from: false,
             },
             "{status}"
         );
-        assert_eq!(
-            look(&done, Form::Rest, false).mark,
-            Some(Mark::Check { unseen: false })
-        );
-        let ended = look(&with(Dot::Ended, &[30]), Form::Unseen, true);
+        assert_eq!(look(&done, Form::Rest).mark, None);
+        let ended = look(&with(Dot::Ended, &[30]), Form::Unseen);
         assert_eq!((ended.mark, ended.needs, ended.dot), (None, false, true));
     }
     // The form follows the state too: one line, a second under it while it waits, the dot while
@@ -1109,15 +1098,16 @@ fn clear_leaves_the_cards(cx: &mut TestAppContext) {
     });
 }
 
-/// ⌘W in a task's conversation dismisses it, a finished one's included, as ⌘Z brings it back and
-/// ⌘⇧Z dismisses it again, and ⇧⌘T brings back the task dismissed last.
+/// A task's ✕ dismisses it, a finished one's included, as ⌘Z brings it back and ⌘⇧Z dismisses it
+/// again, and ⇧⌘T brings back the task dismissed last.
 #[gpui::test]
 fn a_dismissed_task_comes_back(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![paged(1, Dot::Done, &[1010])]);
     shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
     host.take();
     shell.update(cx, |shell, cx| {
-        assert!(shell.dismiss_talk(cx));
+        shell.dismiss_task("task-1".into(), cx);
+        shell.close_task(cx);
         assert!(shell.undo(cx));
         assert!(shell.redo(cx));
     });
@@ -1324,15 +1314,17 @@ fn one_thing_in_the_sidebar_is_shown_at_a_time(cx: &mut TestAppContext) {
 }
 
 /// A waiting line grows a second line that says so in the product's words for its kind of wait;
-/// never the page's own button words where the browser paused, and nothing on it to press. A screen reader hears it as drawn, a thread's row. Its
-/// click stands on the page it waits on and does nothing else: the task is told nothing and an
-/// agent's page isn't given the keyboard.
+/// never the page's own button words where the browser paused, and nothing on it to press. A
+/// screen reader hears it as drawn, a thread's row. Its click stands on the page it waits on and
+/// does nothing else: the task is told nothing and an agent's page isn't given the keyboard. The
+/// line is the card the Agents make once the user takes over an order ilo refused (#4410).
 #[gpui::test]
 fn a_waiting_lines_click_shows_its_page_and_nothing_else(cx: &mut TestAppContext) {
     use crate::tokens::shell::task_card::{LINE, NEEDS_LINE};
     let paused = Card {
-        status: "Stopped at Place order".into(),
-        wait: Wait::Refused(Why::Order, Some(Tier::Full)),
+        status: crate::agents::task::NEEDS_YOU.into(),
+        wait: Wait::Step(Step::Paused(Pause::Order)),
+        page_steps: vec![(1010, "Clicking “Place order”".into())],
         ..paged(1, Dot::Waiting, &[1010, 1011])
     };
     let (shell, host, cx) = with_task_spaces(cx, vec![paused]);
@@ -1374,6 +1366,66 @@ fn a_waiting_lines_click_shows_its_page_and_nothing_else(cx: &mut TestAppContext
     assert!(asked.contains(&"select 1010".to_string()), "{asked:?}");
     let told = |line: &&String| line.starts_with("task ") || line.starts_with("focus page");
     assert!(!asked.iter().any(|line| told(&line)), "{asked:?}");
+}
+
+/// A refused step isn't a wait (#4096; D8 in #4410): the card the Agents make for it, still at
+/// work with the refusal's kind beside it, draws exactly as the line did before the refusal, with
+/// the same mark, form and height, no second line and no amber. No `Paused before` line reaches
+/// the screen or the screen reader for any kind N1f–N1i names.
+#[gpui::test]
+fn a_refused_step_leaves_its_line_as_it_was(cx: &mut TestAppContext) {
+    use crate::tokens::shell::task_card::LINE;
+    let before = paged(1, Dot::Working, &[1010]);
+    let (shell, _host, cx) = with_task_spaces(cx, vec![before.clone()]);
+    cx.simulate_a11y_activation();
+    still(cx);
+    tick(5.);
+    draw(&shell, cx);
+    let drawn = |shell: &Entity<Shell>, card: &Card, cx: &mut VisualTestContext| {
+        let form = form(shell, "task-1", cx).expect("its line");
+        let height = shell.read_with(cx, |shell, _| {
+            f32::from(
+                shell
+                    .task_plate_drawn("task-1")
+                    .expect("its plate")
+                    .size
+                    .height,
+            )
+        });
+        let tree = cx.a11y_tree().expect("GPUI built a tree");
+        let names: Vec<String> = (tree.nodes.iter())
+            .filter_map(|(_, node)| node.label().map(str::to_owned))
+            .filter(|label| label.starts_with(card.title.as_ref()))
+            .collect();
+        (form, look(card, form), height, names)
+    };
+    let was = drawn(&shell, &before, cx);
+    assert_eq!((was.0, was.2), (Form::Working, LINE), "{was:?}");
+    for why in [Why::Order, Why::Message, Why::Download, Why::Discard] {
+        // As `Agents::card` makes it: the dot stays at work, the kind rides along (#4410).
+        let refused = Card {
+            status: "Stopped at Place order".into(),
+            wait: Wait::Refused(why, Some(Tier::Full)),
+            ..before.clone()
+        };
+        shell.update(cx, |shell, cx| {
+            shell.set_task_cards(vec![refused.clone()], cx)
+        });
+        tick(5.);
+        draw(&shell, cx);
+        let is = drawn(&shell, &refused, cx);
+        assert_eq!(is, was, "a refusal of {why:?} changed the line");
+        assert!(!is.1.needs, "{why:?} grew a second line");
+        assert_eq!(
+            second_line(&refused, is.0, "maat.pt").as_ref(),
+            "",
+            "{why:?}"
+        );
+        for name in &is.3 {
+            assert!(!name.contains("Paused before"), "{why:?}: {name}");
+            assert!(!name.contains("Place order"), "{why:?}: {name}");
+        }
+    }
 }
 
 /// A waiting line whose page is the one the page area shows has no page left to show, so its click
@@ -1680,7 +1732,7 @@ fn a_pages_word_and_outline_are_one_answer(cx: &mut TestAppContext) {
             PageWord::Driving
         ]
         .map(PageWord::label),
-        ["Working", "Done", "Paused", "Stopped", "You're driving"]
+        ["Working", "", "Paused", "Stopped", "You're driving"]
     );
     assert_eq!(PageWord::NeedsYou.label(), Word::NeedsYou.after_name());
 }

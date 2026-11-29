@@ -70,6 +70,8 @@ pub enum Happened {
     TabBack { tab: u64 },
     /// The user changed the task's access.
     TierChanged { from: Tier, to: Tier },
+    /// The user moved the thread to another model, by its listed name (#4465).
+    Switched { model: SharedString },
     /// The user revoked the task's folder, `files` (J2).
     Revoked { files: Given },
     /// ilo couldn't copy the files the user attached, so the task started without them. `files`
@@ -80,8 +82,11 @@ pub enum Happened {
     NotGiven { files: Given, why: NotGiven },
     /// A later sweep ended what a run of the task's had left running (wall/leftovers.rs).
     EndedLeft,
-    /// The user stopped the task, which held `pages` pages then.
-    YouStopped { pages: usize },
+    /// The user stopped the task, which held `pages` pages then; `client` names an outside app's.
+    YouStopped {
+        pages: usize,
+        client: Option<SharedString>,
+    },
     /// ilo ended the task's run, as its assistant started with a tool that isn't ilo's own.
     NotOurTools,
 }
@@ -91,6 +96,7 @@ impl Happened {
         match self {
             Happened::Yours { tab } | Happened::TabBack { tab } => Some(*tab),
             Happened::TierChanged { .. }
+            | Happened::Switched { .. }
             | Happened::YouStopped { .. }
             | Happened::NotOurTools
             | Happened::Revoked { .. }
@@ -131,6 +137,7 @@ impl Agents {
         let settled = matches!(
             made,
             Happened::TierChanged { .. }
+                | Happened::Switched { .. }
                 | Happened::YouStopped { .. }
                 | Happened::NotOurTools
                 | Happened::Revoked { .. }
@@ -266,8 +273,14 @@ impl Agents {
                     Some(folder) => IloKind::StartedWithout { folder, why: *why },
                     None => continue,
                 },
+                Happened::Switched { model } => IloKind::Switched {
+                    model: model.clone(),
+                },
                 Happened::EndedLeft => IloKind::EndedLeft,
-                Happened::YouStopped { pages } => IloKind::YouStopped { pages: *pages },
+                Happened::YouStopped { pages, client } => IloKind::YouStopped {
+                    pages: *pages,
+                    client: client.clone(),
+                },
                 Happened::NotOurTools => IloKind::NotOurTools,
             };
             let settled = match &placed.kind {

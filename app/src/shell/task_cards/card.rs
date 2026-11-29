@@ -13,7 +13,7 @@ use super::glyph::{self, Mark, MarkInks, State};
 use super::{Form, SLOT, Shell, clock, drawn_listener};
 use crate::agents::Step;
 use crate::agents::task::{Card, Dot, NEEDS_YOU, Wait};
-use crate::agents::tier::Why;
+use crate::agents::tier::{Pause, Why};
 use crate::palette::Palette;
 use crate::shell::conversation::stage_fill;
 use crate::shell::page_ends::StripStop;
@@ -53,11 +53,16 @@ fn waiting(wait: Wait, site: &str) -> SharedString {
         Wait::Step(Step::Files { many: false }) => at_site("Choose a file", site),
         Wait::Step(Step::Files { many: true }) => at_site("Choose files", site),
         Wait::Step(Step::HandOff) => at_site("Your step", site),
-        // The browser can't tell paying from ordering (page::ORDER), so it says the order.
-        Wait::Refused(Why::Order, _) => "Paused before an order".into(),
-        Wait::Refused(Why::Message, _) => "Paused before sending".into(),
-        Wait::Refused(Why::Download, _) => "Paused before downloading".into(),
-        Wait::Refused(Why::Discard, _) => "Paused before discarding text".into(),
+        // A refused step the user took over, by the refusal's kind: paying only where its form
+        // asks for a card (tier::Pause).
+        Wait::Step(Step::Paused(pause)) => match pause {
+            Pause::Order => "Paused before an order",
+            Pause::Paying => "Paused before paying",
+            Pause::Message => "Paused before sending",
+            Pause::Download => "Paused before downloading",
+            Pause::Discard => "Paused before discarding text",
+        }
+        .into(),
         Wait::Refused(Why::SignInSensitive, _) => at_site("Sensitive site", site),
         Wait::Refused(Why::Fenced | Why::Never, _) => at_site(NEEDS_YOU, site),
         Wait::Refused(_, Some(level)) => format!("Needs {}", level.label()).into(),
@@ -127,9 +132,9 @@ pub(super) fn outside(card: &Card) -> bool {
 
 /// What `card` in `form` shows of its task's state. An ended task has today's glyph, which isn't a
 /// card's mark.
-pub(super) fn look(card: &Card, form: Form, unseen: bool) -> Look {
+pub(super) fn look(card: &Card, form: Form) -> Look {
     Look {
-        mark: mark(card.dot, unseen),
+        mark: mark(card.dot),
         needs: form == Form::Waits,
         dot: form == Form::Unseen,
         from: outside(card),
@@ -144,13 +149,12 @@ pub(super) enum Framed {
 }
 
 /// The mark of a task in state `dot`, its ring at the top: none for an ended one, which has
-/// today's glyph.
-fn mark(dot: Dot, unseen: bool) -> Option<Mark> {
+/// today's glyph, nor for one at rest, which is just at rest (#4412).
+fn mark(dot: Dot) -> Option<Mark> {
     match dot {
         Dot::Working => Some(Mark::Ring { turns: 0. }),
         Dot::Waiting => Some(Mark::Pause),
-        Dot::Done => Some(Mark::Check { unseen }),
-        Dot::Ended => None,
+        Dot::Done | Dot::Ended => None,
     }
 }
 
@@ -182,8 +186,8 @@ impl Shell {
 
     /// A card's mark for its task's state, in the card's glyph box: an ended task's is today's
     /// glyph at rest.
-    pub(super) fn card_mark(&self, dot: Dot, unseen: bool) -> AnyElement {
-        let mark = match mark(dot, unseen) {
+    pub(super) fn card_mark(&self, dot: Dot) -> AnyElement {
+        let mark = match mark(dot) {
             Some(Mark::Ring { .. }) => Mark::Ring {
                 turns: self.ring_turns(),
             },
@@ -412,11 +416,11 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(GLYPH_GAP))
-            .child(self.card_mark(card.dot, unseen))
+            .child(self.card_mark(card.dot))
             .child(self.card_title(card, weight, ink))
             .children(dot)
             .children(from);
-        let needs = look(card, form, unseen).needs.then(|| {
+        let needs = look(card, form).needs.then(|| {
             let words = second_line(card, form, &self.waiting_site(card));
             div()
                 .h(px(NEEDS_LINE))

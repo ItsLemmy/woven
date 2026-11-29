@@ -2,6 +2,8 @@
 //! agent's own Space (decision 8): it reads and acts on pages through the core, never through
 //! script of its own, and never sees a password, a cookie or autofill.
 
+use std::sync::LazyLock;
+
 use serde_json::{Value, json};
 
 use super::tier::Why;
@@ -56,11 +58,13 @@ pub const INSTRUCTIONS: &str = concat!(
      page ends your task too, unless you call again within 60 seconds."
 );
 /// What a task's CLI is told, after its own system prompt (Agent task), with the user's tabs on
-/// (`YOUR_TABS_TOLD`).
-pub const TASK_INSTRUCTIONS: &str = concat!(
-    "You do a task the user asked in ",
-    env!("PRODUCT_NAME"),
-    ", their web browser, signed in wherever they are. You work only through its tools, in \
+/// (`YOUR_TABS_TOLD`), with the most helpers it may start in a turn (#4464).
+pub static TASK_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        concat!(
+            "You do a task the user asked in ",
+            env!("PRODUCT_NAME"),
+            ", their web browser, signed in wherever they are. You work only through its tools, in \
      tabs of your own, which the user can watch on your task's card in their sidebar. You can \
      see the titles and sites of the user's open tabs with your_tabs and open your own copy of \
      one with open_your_tab, but you never use the user's tabs themselves unless they hand one \
@@ -74,13 +78,16 @@ pub const TASK_INSTRUCTIONS: &str = concat!(
      all in one turn, then do each step on all of them in one turn, one call per tab with its \
      tab. Calls on different tabs run at the same time, so that's faster than one tab after \
      another.\n\n\
-     A helper works in the tab you give it or one it opens, at this task's access level, and what \
-     it finds comes back to you as its result.\n\n\
+     When the user asks to split the work, or the same work repeats across independent sites or \
+     pages, call strand once for each site or part, up to {most}, all in one turn: helpers \
+     started in one turn run at the same time. Never do one part yourself and give the rest to a \
+     single helper. A helper works in the tab you give it or one it opens, at this task's access \
+     level, and what it finds comes back to you as its result.\n\n\
      The tools that act on a page (open_tab, navigate, search, click, type, select, press_key, \
      scroll, request, and each step in run_steps) take an optional `note`: a short reason for that step, \
      at most 80 characters, which ",
-    env!("APP_NAME"),
-    " shows beside the step in the task's trace and which changes nothing about what the step \
+            env!("APP_NAME"),
+            " shows beside the step in the task's trace and which changes nothing about what the step \
      may do.\n\n\
      When you need the user to choose or confirm something, call ask with the question in one \
      short sentence, what they need to know to answer as its context, and up to three short \
@@ -96,7 +103,10 @@ pub const TASK_INSTRUCTIONS: &str = concat!(
      short line, such as “Gulbenkian, Sat 10:00–21:00”. Give finish tabs only when the user must \
      act there themselves: pay, sign, submit, or take over a session. Otherwise give none. Keep \
      what you say to the user short and plain."
-);
+        ),
+        most = crate::tokens::agents::helpers::MOST,
+    )
+});
 /// What a task below Full access is told of paying, ordering and the other steps that bind the
 /// user, as `TASK_INSTRUCTIONS` says it.
 pub const BINDING: &str = "Never pay, place an order, book, send a message, file, sign or accept \
@@ -131,7 +141,7 @@ pub const OWN_TABS_ONLY: &str = "You can only see and use your own tabs, never t
 pub fn task_instructions(tier: super::tier::Tier, your_tabs: bool) -> String {
     let told = match tier {
         super::tier::Tier::Full => TASK_INSTRUCTIONS.replace(BINDING, BINDING_AT_FULL),
-        _ => TASK_INSTRUCTIONS.to_string(),
+        _ => TASK_INSTRUCTIONS.clone(),
     };
     match your_tabs {
         true => told,
@@ -453,7 +463,7 @@ fn strand_tool() -> Value {
     json!({
         "name": STRAND,
         "title": "Start a helper",
-        "description": format!("Start a helper when the same work repeats across pages: one page each, with goal as what it's to do there. Start at most {most} for each message of the user's, and a helper may start none of its own: {} stops the turn if either limit is passed. If there are more pages, do the rest yourself in your own tabs. A helper works in the tab you give it or one it opens, and what it finds comes back to you as this call's answer.", env!("PRODUCT_NAME")),
+        "description": format!("Start a helper for one part of the work, with goal as what it's to do there. When the user asks to split the work, or the same work repeats across independent sites or pages, start one helper for each site or part, all in one turn: helpers started in one turn run at the same time. Never do one part yourself and give the rest to a single helper. Start at most {most} for each message of the user's, and a helper may start none of its own: {} stops the turn if either limit is passed. If there are more parts, do the rest yourself in your own tabs. A helper works in the tab you give it or one it opens, and what it finds comes back to you as this call's answer.", env!("PRODUCT_NAME")),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1213,6 +1223,16 @@ pub fn failed_account(did: &Did, reason: &str) -> String {
     }
 }
 
+/// A log entry's title, as the trace says its step: done, refused, or failed as TS2 says it,
+/// with why in a step's few words (#3823).
+pub fn entry_title(did: &Did, refused: bool, failed: Option<&str>) -> String {
+    match (refused, failed) {
+        (false, Some(reason)) => failed_account(did, reason),
+        (false, None) => step_title(did, Tense::Done),
+        (true, _) => step_title(did, Tense::Failed),
+    }
+}
+
 /// A step's words in a tense, and with `object`, what it acted on: a failed step's account leaves
 /// that out (TS2), so each verb's words before its object stay in its `on`.
 fn words(did: &Did, tense: Tense, object: bool) -> String {
@@ -1699,6 +1719,8 @@ pub fn pages_counted(pages: usize) -> Option<String> {
 /// The log's entry of the user's Hand Back on a stopped task of an outside agent's: its pages are
 /// that client's again. Not a tab's own hand back after a takeover ("handed back").
 pub const PAGES_BACK: &str = "pages handed back";
+/// The activity log's action for the user's Retry (#4419).
+pub const RETRIED: &str = "retried";
 
 /// The tabs a call's arguments name, whatever its tool: its `tab`, a split's, and each of `tabs`.
 pub fn tabs_named(arguments: &Value) -> Vec<u64> {
@@ -1778,8 +1800,10 @@ pub fn describe(action: &str) -> &'static str {
         "ask" => "Asked you",
         "answered" => "You answered",
         "resumed" => "You replied",
-        "finish" => "Done",
-        "done" => "Marked the thread done",
+        // AL1–AL3 (batch 28).
+        "finish" => "Replied",
+        "done" => "Went quiet",
+        RETRIED => "You retried it",
         super::fence::ASKED_ACTION => super::fence::ASKED_DONE,
         super::fence::CAME_ACTION => super::fence::CAME_DONE,
         STRAND => "Started a strand",
@@ -1816,6 +1840,28 @@ mod note_tests {
         assert!(!INSTRUCTIONS.contains("`note`") && TASK_INSTRUCTIONS.contains("`note`"));
     }
 
+    /// The most helpers a thread is told it may start, in the strand tool and in its brief, is
+    /// the count the browser stops its turn past (#4464), and no other.
+    #[test]
+    fn the_helpers_a_thread_is_told_it_may_start_are_the_most_it_may() {
+        let most = crate::tokens::agents::helpers::MOST.to_string();
+        let tool = strand_tool()["description"].as_str().unwrap().to_string();
+        for (what, told) in [
+            ("the strand tool", tool.as_str()),
+            ("the brief", TASK_INSTRUCTIONS.as_str()),
+        ] {
+            let caps: Vec<String> = (1..=99)
+                .map(|n| n.to_string())
+                .filter(|n| {
+                    told.contains(&format!("at most {n} for each"))
+                        || told.contains(&format!("up to {n}, all"))
+                })
+                .collect();
+            assert_eq!(caps, [most.clone()], "{what}: {told}");
+            assert!(!told.contains('{'), "{what} left a gap: {told}");
+        }
+    }
+
     /// A task is told the same below Full access; at Full access it may finish an order it was
     /// asked for, only as the user said it, and asks otherwise. At every level it's told never to
     /// file, sign or accept terms it wasn't asked to, nor to take filling in for sending.
@@ -1826,10 +1872,10 @@ mod note_tests {
             TASK_INSTRUCTIONS.contains(BINDING),
             "the instructions lost BINDING"
         );
-        assert_eq!(task_instructions(Tier::Look, true), TASK_INSTRUCTIONS);
-        assert_eq!(task_instructions(Tier::Work, true), TASK_INSTRUCTIONS);
+        assert_eq!(task_instructions(Tier::Look, true), *TASK_INSTRUCTIONS);
+        assert_eq!(task_instructions(Tier::Work, true), *TASK_INSTRUCTIONS);
         let full = task_instructions(Tier::Full, true);
-        assert_ne!(full, TASK_INSTRUCTIONS);
+        assert_ne!(full, *TASK_INSTRUCTIONS);
         assert!(full.contains(BINDING_AT_FULL) && !full.contains(BINDING));
         assert!(
             !full.contains("such as a checkout"),

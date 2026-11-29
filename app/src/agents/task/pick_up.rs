@@ -141,11 +141,14 @@ impl Agents {
     /// What `agent`'s run that's about to start keeps, and the folder it runs in if it's kept. A
     /// task with a conversation kept goes on with it; a new one keeps what kept.rs decides.
     pub(super) fn keep_for(&self, agent: &str, cli: Cli) -> (Keep, Option<PathBuf>) {
-        let Some(root) = self.kept_root() else {
+        let root = self.kept_root().filter(|_| !self.private_thread(agent));
+        let Some(root) = root else {
             return (Keep::Nothing, None);
         };
         let keep = match self.tasks.kept.of(agent) {
             Some(record) if record.gone => Keep::Nothing,
+            // A thread moved onto `cli` from another road starts a conversation of its own there.
+            Some(record) if record.road != super::Road::Program(cli) => Keep::New(kept::Id::new()),
             Some(record) => Keep::Resume(record.id.clone()),
             None => kept::decide(cli),
         };
@@ -156,17 +159,27 @@ impl Agents {
         (keep, folder)
     }
 
-    /// `agent`'s run started, keeping `keep`: a new conversation's id is held from now.
-    pub(super) fn kept_started(&mut self, agent: &str, cli: Cli, keep: &Keep) {
+    /// Whether `agent`'s thread was asked from a private window, so nothing of it is kept.
+    pub(super) fn private_thread(&self, agent: &str) -> bool {
+        self.task(agent).is_some_and(|task| task.private)
+    }
+
+    /// `agent`'s run started, keeping `keep`: a new conversation's id is held from now. A thread
+    /// moved to another road keeps its record, card and all, under the new road and id.
+    pub(super) fn kept_started(&mut self, agent: &str, road: super::Road, keep: &Keep) {
         let (Keep::New(id), Some(root)) = (keep, self.kept_root()) else {
             return;
         };
+        if let Some(record) = self.tasks.kept.of_mut(agent) {
+            (record.road, record.id) = (road, id.clone());
+            return self.tasks.kept.write(&root);
+        }
         let (home, started) =
             (self.task(agent)).map_or((0, SystemTime::now()), |task| (task.home, task.started));
         let profile = self.browser.space_profile(home);
         // The one write a start makes says all a launch needs if the browser is killed before
         // the task ends: that it was under way, since when and in which profile (#4105).
-        (self.tasks.kept).hold(agent, cli, id.clone(), &profile, seconds(started));
+        (self.tasks.kept).hold(agent, road, id.clone(), &profile, seconds(started));
         self.tasks.kept.write(&root);
     }
 
@@ -204,8 +217,21 @@ impl Agents {
 
     /// Whether `agent`'s next run goes on with a conversation its assistant kept, and so takes
     /// only what's new as its first message.
+    /// A thread in the loop goes on from what it holds or its card, a program only with the
+    /// conversation it kept itself, never one kept on another road before a switch.
     pub(super) fn resumes(&self, agent: &str) -> bool {
-        (self.tasks.kept.of(agent)).is_some_and(|record| !record.gone)
+        let Some(task) = self.task(agent) else {
+            return false;
+        };
+        let record = (self.tasks.kept.of(agent)).filter(|record| !record.gone);
+        match &task.road {
+            Some(super::Road::Loop { .. }) => {
+                let looped =
+                    |record: &kept::Record| matches!(record.road, super::Road::Loop { .. });
+                task.transcript.is_some() || record.is_some_and(looped)
+            }
+            road => record.is_some_and(|record| Some(&record.road) == road.as_ref()),
+        }
     }
 
     /// The user replies to `agent`'s task: if it had ended and its conversation is kept, the reply
@@ -310,9 +336,9 @@ impl Agents {
     /// no longer has it. One that ended in this run with its conversation kept has no
     /// line: its messages are there, over its reply field. An outside agent's session has none.
     pub(super) fn kept_lines(&self, task: &Task, lines: &mut Vec<Line>, kept: usize) {
-        let Some(cli) = task.cli.filter(|_| task.session.is_none()) else {
+        if task.session.is_some() {
             return;
-        };
+        }
         let line = |key, kind| {
             Line::Ilo(IloLine {
                 key,
@@ -331,6 +357,11 @@ impl Agents {
         }
         // All a task a run before left has to show is its title, so where its messages would
         // begin it says where they are, however it ended.
+        // A thread in ilo's own loop always takes a reply, from what its card keeps or its
+        // conversation so far: only having nowhere to work stands in its field's place.
+        let Some(cli) = task.cli() else {
+            return;
+        };
         let held = record.is_some_and(|record| !record.gone) && self.kept_root().is_some();
         if task.from_before() && lines.is_empty() && held {
             return lines.push(line(KEPT_HERE, IloKind::KeptHere));
@@ -348,20 +379,13 @@ impl Agents {
                 lines.insert(at, line(RESUMED - index, kind));
             }
         }
-        // One that couldn't go on keeps its field: at its assistant's limit it waits for Retry,
-        // and failed, for what fixes it, unless what failed is that its conversation is gone,
-        // which no reply mends. Nor does one a run before left whose conversation has gone:
-        // nothing of it is here to go on with, however it ended.
-        // And with no profile folder nothing is kept or looked for, so a task takes a reply as it
-        // did before any was.
-        let gone = record.is_some_and(|record| record.gone);
+        // With no profile folder nothing is kept or looked for, so a task takes a reply as it
+        // did before any was. A thread of this run always takes a reply: one whose program kept nothing, or no longer
+        // has what it kept, is given its conversation so far (#4465). Only one a run before left
+        // with nothing of it here has no reply to take.
+        // One whose kept log is here goes on from that, with the program's new conversation.
         let lost = task.from_before() && !record.is_some_and(|record| !record.gone);
-        let ended = match task.state {
-            State::Done { .. } | State::Stopped => true,
-            State::Failed { .. } => gone,
-            _ => false,
-        };
-        if !(lost || ended) || self.kept_root().is_none() {
+        if !lost || self.kept_root().is_none() || self.kept_log(task).is_some() {
             return;
         }
         match record {
@@ -447,7 +471,12 @@ impl Agents {
     pub(super) fn goes_on(&mut self, agent: &str) -> bool {
         self.place_past(agent);
         let from_before = self.task(agent).is_some_and(Task::from_before);
-        !self.nowhere(agent) && (!from_before || self.resumes(agent))
+        // What its kept log drew is enough to go on from (switched.rs).
+        let drawn = self
+            .task(agent)
+            .and_then(|task| self.kept_log(task))
+            .is_some();
+        !self.nowhere(agent) && (!from_before || self.resumes(agent) || drawn)
     }
 
     /// A task a run before left takes its place among the user's Spaces as it's brought back or
@@ -697,7 +726,12 @@ impl Agents {
         left.truncate(KEPT.saturating_sub(self.tasks.dismissed.len()));
         let mut reading = Vec::new();
         // The Archive lists the last to leave the foot first, so the oldest joins it first.
-        for (id, cli, past) in left.iter().rev() {
+        for (id, road, past) in left.iter().rev() {
+            let name = match road {
+                super::Road::Program(cli) => cli.name().to_string(),
+                super::Road::Loop { account, model } => (self.loop_model(account, model))
+                    .map_or(model.clone(), |listed| listed.name.clone()),
+            };
             self.tasks.next += 1;
             let agent = format!("task-{}", self.tasks.next);
             self.tasks.kept.give(id, &agent);
@@ -705,7 +739,7 @@ impl Agents {
                 reading.push((agent.clone(), card));
             }
             self.tasks.dismissed.push_back(agent.clone());
-            (self.tasks.tasks).push(Task::past(agent, *cli, past));
+            (self.tasks.tasks).push(Task::past(agent, road.clone(), name, past));
         }
         if !left.is_empty() {
             log!("browser: {} tasks of a run before are kept", left.len());
@@ -841,10 +875,13 @@ impl Agents {
         let (Some(root), Some(cards_root)) = (self.kept_root(), self.cards_root()) else {
             return;
         };
+        // A thread in the loop's conversation is its card's, which goes below with it: none of a
+        // program's is left to remove.
         let removing: Vec<_> = (self.tasks.kept.removing(which).into_iter())
-            .map(|(id, cli)| {
-                let found = self.tasks.found.get(&cli).cloned().unwrap_or_default();
-                (id, found.program, found.path)
+            .map(|(id, road)| {
+                let found = road.cli().map(|cli| self.tasks.found.get(&cli).cloned());
+                let found = found.map(Option::unwrap_or_default);
+                (id, found.map(|found| (found.program, found.path)))
             })
             .collect();
         if removing.is_empty() {
@@ -865,7 +902,10 @@ impl Agents {
         let folder = root.clone();
         // A few of the assistant's runs at once, as a launch may leave hundreds (#4446).
         let removed = cx.background_spawn(async move {
-            let removed = kept::remove_each(removing, kept::AT_ONCE, |(id, program, path)| {
+            let removed = kept::remove_each(removing, kept::AT_ONCE, |(id, program)| {
+                let Some((program, path)) = program else {
+                    return true;
+                };
                 (program.as_ref())
                     .is_some_and(|program| kept::remove(program, path.as_deref(), &folder, id))
             });
@@ -945,7 +985,7 @@ impl Task {
     /// ended, in the Archive, with no messages, as its conversation is its assistant's. It has no
     /// Space of the user's and none of its own until it's brought back (`Agents::place_past`),
     /// and the access every task starts at.
-    pub(super) fn past(agent: String, cli: Cli, past: &kept::Past) -> Task {
+    pub(super) fn past(agent: String, road: super::Road, name: String, past: &kept::Past) -> Task {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(past.at);
         let state = match past.end {
             kept::End::Done => State::Done {
@@ -966,11 +1006,12 @@ impl Task {
         };
         Task {
             agent,
-            cli: Some(cli),
-            name: cli.name().into(),
+            road: Some(road),
+            name: name.into(),
             session: None,
             home: 0,
             space: 0,
+            private: false,
             asked: SharedString::default(),
             page: None,
             title,
@@ -1010,6 +1051,8 @@ impl Task {
             copying: false,
             queued: Vec::new(),
             steered: 0,
+            transcript: None,
+            switched: None,
             names: crate::agents::files::Names::default(),
         }
     }

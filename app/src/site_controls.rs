@@ -1818,6 +1818,10 @@ impl SiteControls {
                 middle(row_frame(at.rows, index))
             ));
         }
+        for (index, each) in open.extensions.iter().enumerate() {
+            let frame = extension_frame(at.extensions, index);
+            places.push(format!("extension {} {}", each.id, middle(frame)));
+        }
         if let (Some(foot), Some(reset)) = (at.foot, &site.reset) {
             places.push(format!("line {reset} {}", middle(foot_frame(foot))));
         }

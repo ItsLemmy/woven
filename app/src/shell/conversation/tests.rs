@@ -364,6 +364,9 @@ impl crate::needs_you::Host for NoNeeds {
     fn active(&self) -> bool {
         false
     }
+    fn key_space(&self, _: &gpui::App) -> Option<u64> {
+        None
+    }
     fn notify(&self, _: u64, _: &str, _: &str) {}
 }
 
@@ -494,9 +497,10 @@ fn a_sessions_conversation_has_no_reply_field(cx: &mut TestAppContext) {
 }
 
 /// Esc steps back to the Space's tab and never stops the task, its pictures let go; a second click
-/// shows it again, pictured again, and ⌘W then closes the card, dismissing the task.
+/// shows it again, pictured again, and ⌘W then leaves it as Esc does: the thread keeps working
+/// and its card stays in the list (#4412). ⌘. alone stops it, from the UI and from a page.
 #[gpui::test]
-fn escape_steps_back_and_command_w_dismisses(cx: &mut TestAppContext) {
+fn escape_and_command_w_leave_and_only_command_period_stops(cx: &mut TestAppContext) {
     let (shell, host, cx) = shown(cx);
     shell.update(cx, |shell, cx| {
         shell.set_conversation(Some(conversation(1)), cx)
@@ -523,9 +527,45 @@ fn escape_steps_back_and_command_w_dismisses(cx: &mut TestAppContext) {
         host.take().contains(&"task picture 30".to_string()),
         "pictured again"
     );
-    shell.update(cx, |shell, cx| shell.run(Command::CloseTab, "ui", cx));
-    assert!(host.take().contains(&"task task-1 Dismiss".to_string()));
-    shell.read_with(cx, |shell, _| assert_eq!(shell.talk_agent(), None));
+    for from in ["ui", "page"] {
+        shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
+        shell.update(cx, |shell, cx| {
+            shell.set_conversation(Some(conversation(1)), cx)
+        });
+        host.take();
+        shell.update(cx, |shell, cx| shell.run(Command::CloseTab, from, cx));
+        let lines = host.take();
+        assert!(
+            !lines.iter().any(|line| line.starts_with("task task-1")),
+            "⌘W from the {from} stopped or put away the thread: {lines:?}"
+        );
+        shell.read_with(cx, |shell, _| {
+            assert_eq!(shell.talk_agent(), None, "⌘W from the {from} didn't leave");
+            assert!(
+                shell.task_cards.iter().any(|card| card.agent == "task-1"),
+                "its card left the list"
+            );
+        });
+    }
+    // ⌘. stops it, with the reply field's keyboard and with a page's. Its card's click shows it,
+    // and closes it once shown.
+    for page in [false, true] {
+        shell.update(cx, |shell, cx| {
+            if shell.talk_agent().is_none() {
+                shell.show_task("task-1".into(), cx)
+            }
+        });
+        shell.update(cx, |shell, cx| {
+            shell.set_conversation(Some(conversation(1)), cx)
+        });
+        host.take();
+        let stopped = shell.update(cx, |shell, cx| match page {
+            true => shell.run_agent_page_key("cmd-.", cx),
+            false => shell.run_agent_key("cmd-.", cx),
+        });
+        assert!(stopped, "⌘. with the page focused: {page}");
+        assert!(host.take().contains(&"task task-1 Stop".to_string()));
+    }
 }
 
 /// A task's pages stand in a rail beside its conversation, one view with no switch: a tile's click
@@ -1842,16 +1882,34 @@ fn a_run_ended_over_its_tools_says_ap17() {
 /// nothing to press.
 #[gpui::test]
 fn the_users_stop_says_its_pages_by_their_count_alone(cx: &mut TestAppContext) {
-    let said = |pages| super::words::head(&IloKind::YouStopped { pages }, "Claude");
+    let said = |pages| {
+        let kind = IloKind::YouStopped {
+            pages,
+            client: None,
+        };
+        super::words::head(&kind, "Claude")
+    };
     assert_eq!(said(0), ("· You stopped it".into(), None));
     assert_eq!(said(1), ("· You stopped it · 1 page".into(), None));
     assert_eq!(said(3), ("· You stopped it · 3 pages".into(), None));
+    // An outside app's says where it resumes (TR6, #4419).
+    let kind = IloKind::YouStopped {
+        pages: 2,
+        client: Some("Claude Code".into()),
+    };
+    assert_eq!(
+        super::words::head(&kind, "Claude Code").0,
+        "· You stopped it · 2 pages · Resume from Claude Code"
+    );
 
     let (shell, _host, cx) = shown(cx);
     let talk = Conversation {
         lines: vec![Line::Ilo(IloLine {
             key: 7,
-            kind: IloKind::YouStopped { pages: 3 },
+            kind: IloKind::YouStopped {
+                pages: 3,
+                client: None,
+            },
             settled: true,
         })],
         ..conversation(0)
@@ -1877,7 +1935,10 @@ fn the_stopped_lines_hand_back_takes_no_press_until_it_has_stood(cx: &mut TestAp
     let talk = Conversation {
         lines: vec![Line::Ilo(IloLine {
             key: 7,
-            kind: IloKind::YouStopped { pages: 2 },
+            kind: IloKind::YouStopped {
+                pages: 2,
+                client: None,
+            },
             settled: false,
         })],
         ..conversation(0)
@@ -1931,7 +1992,10 @@ fn the_focus_keys_press_hand_back_only_once_it_has_stood(cx: &mut TestAppContext
     let talk = Conversation {
         lines: vec![Line::Ilo(IloLine {
             key: 7,
-            kind: IloKind::YouStopped { pages: 2 },
+            kind: IloKind::YouStopped {
+                pages: 2,
+                client: None,
+            },
             settled: false,
         })],
         ..conversation(0)
@@ -2112,8 +2176,14 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             from: Tier::Work,
             to: Tier::Full,
         },
-        IloKind::YouStopped { pages: 0 },
-        IloKind::YouStopped { pages: 2 },
+        IloKind::YouStopped {
+            pages: 0,
+            client: None,
+        },
+        IloKind::YouStopped {
+            pages: 2,
+            client: None,
+        },
         IloKind::StartedWithout {
             folder: "Trip".into(),
             why: NotGiven::Gone,
@@ -2155,6 +2225,9 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             limit: HelpersLimit::Kind,
         },
         IloKind::NotOurTools,
+        IloKind::Switched {
+            model: "Opus 5.5".into(),
+        },
         // A kept log's line, as it stored one of the above.
         IloKind::Kept {
             words: super::words::stored(&IloKind::EndedLeft, "Claude").into(),
@@ -2168,6 +2241,7 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             | IloKind::TabBack { .. }
             | IloKind::SignedIn { .. }
             | IloKind::TierChanged { .. }
+            | IloKind::Switched { .. }
             | IloKind::YouStopped { .. }
             | IloKind::StartedWithout { .. }
             | IloKind::EndedLeft
@@ -3096,6 +3170,7 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
         id: "heron",
         maker: "Heron Labs",
         assistant: "Heron",
+        provider: "Heron Plus",
         mark: crate::shell::MakerMark {
             path: "makers/heron.svg",
             size: 12.0,
@@ -3163,12 +3238,16 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
     // Claude on a model whose default isn't known: nothing is checked before a pick, and the
     // checked row after one unpicks it.
     let claude = crate::agents::runner::Cli::Claude.caps();
-    show(Some((claude, None, None)), &shell, cx);
+    show(Some((claude.efforts.to_vec(), None, None)), &shell, cx);
     assert_eq!(said(cx).as_deref(), Some(crate::command_bar::EFFORT_NAME));
     let (menu, told) = open_and_choose(0, cx);
     assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "Max"]);
     assert_eq!(told, ["task task-1 PickEffort(Some(\"low\"))"]);
-    show(Some((claude, None, Some("high"))), &shell, cx);
+    show(
+        Some((claude.efforts.to_vec(), None, Some("high"))),
+        &shell,
+        cx,
+    );
     assert_eq!(said(cx).as_deref(), Some("High"));
     let (menu, told) = open_and_choose(2, cx);
     assert_eq!(menu, ["Low", "Medium", "✓ High", "Extra high", "Max"]);
@@ -3180,9 +3259,13 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
     // Claude on Opus 5.5, whose documented default is medium: checked and named, and picking it
     // again after another clears the level, the program's own running.
     let medium = claude.effort_default("Opus 5.5");
-    show(Some((claude, medium, None)), &shell, cx);
+    show(Some((claude.efforts.to_vec(), medium, None)), &shell, cx);
     assert_eq!(said(cx).as_deref(), Some("Medium"));
-    show(Some((claude, medium, Some("max"))), &shell, cx);
+    show(
+        Some((claude.efforts.to_vec(), medium, Some("max"))),
+        &shell,
+        cx,
+    );
     let (menu, told) = open_and_choose(1, cx);
     assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "✓ Max"]);
     assert_eq!(
@@ -3193,7 +3276,11 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
     // A third provider that says its level: checked and named before a pick, and its row goes
     // on following it.
     show(
-        Some((&HERON, HERON.effort_default("Glide 3"), None)),
+        Some((
+            HERON.efforts.to_vec(),
+            HERON.effort_default("Glide 3"),
+            None,
+        )),
         &shell,
         cx,
     );
@@ -3209,7 +3296,11 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
         ["task task-1 PickEffort(None)"],
         "its own level is no pick"
     );
-    show(Some((&HERON, Some("thorough"), Some("brisk"))), &shell, cx);
+    show(
+        Some((HERON.efforts.to_vec(), Some("thorough"), Some("brisk"))),
+        &shell,
+        cx,
+    );
     assert_eq!(said(cx).as_deref(), Some("Brisk"));
     let (menu, told) = open_and_choose(0, cx);
     assert_eq!(menu, ["✓ Brisk", "Thorough"]);
@@ -3251,6 +3342,100 @@ fn cmd_enter_sends_the_reply_the_other_way(cx: &mut TestAppContext) {
         host.take(),
         [r#"task task-1 ReplyOtherWay("Ryanair")"#.to_string()]
     );
+}
+
+/// A double-click on Send sends once: the Stop it turns into under the pointer takes no press for
+/// a moment, while ⌘. stops at once, and Stop takes a press again once the moment has gone. A
+/// word typed and sent at once isn't held: only a press that sent arms it.
+#[gpui::test]
+fn a_double_click_on_send_doesnt_stop_what_it_sent(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    cx.update(|_, cx| crate::shell::agent_bar::bind(cx));
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(conversation(3)), cx)
+    });
+    cx.run_until_parked();
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    cx.simulate_input("Ryanair");
+    cx.run_until_parked();
+    host.take();
+    view.update(cx, |view, _| view.stop_logged.set(None));
+    let round = view
+        .read_with(cx, |view, _| view.round_drawn.get())
+        .unwrap();
+    cx.simulate_click(round.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(host.take(), [r#"task task-1 Reply("Ryanair")"#.to_string()]);
+    let stop = view.read_with(cx, |view, _| view.stop_logged.get());
+    assert_eq!(
+        stop,
+        Some(round),
+        "Send didn't turn into Stop under the pointer"
+    );
+    cx.simulate_click(round.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(host.take().is_empty(), "the second press stopped it");
+    cx.simulate_keystrokes("cmd-.");
+    assert!(host.take().contains(&"task task-1 Stop".to_string()));
+    cx.executor().advance_clock(super::SENT_GUARD);
+    cx.simulate_click(round.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        host.take(),
+        ["task task-1 Stop".to_string()],
+        "Stop stayed held"
+    );
+}
+
+/// What's typed in a thread's composer waits while another thread shows, and is back as it shows
+/// again, the caret after it. It's kept in memory only, so nothing writes it.
+#[gpui::test]
+fn a_threads_draft_waits_while_another_thread_shows(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    let other = Card {
+        agent: "task-2".into(),
+        title: "Hotel in Porto".into(),
+        ..card()
+    };
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![card(), other.clone()], cx)
+    });
+    let reply = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            shell.talk.as_ref().unwrap().view.read(cx).reply.clone()
+        })
+    };
+    let typed = |cx: &mut VisualTestContext| {
+        let reply = reply(cx);
+        reply.read_with(cx, |reply, _| reply.text().to_string())
+    };
+    let field = reply(cx);
+    cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+    cx.simulate_input("Also Porto");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("under 150");
+    shell.update(cx, |shell, cx| shell.show_task("task-2".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(typed(cx), "", "the other thread's field is its own");
+    shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(typed(cx), "Also Porto\nunder 150");
+    let field = reply(cx);
+    cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+    cx.simulate_input("!");
+    assert_eq!(typed(cx), "Also Porto\nunder 150!", "the caret is after it");
+    // A thread that goes takes its draft with it.
+    shell.update(cx, |shell, cx| shell.show_task("task-2".into(), cx));
+    cx.run_until_parked();
+    let kept = |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.drafts.len());
+    assert_eq!(kept(cx), 1);
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![other.clone()], cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(kept(cx), 0, "a gone thread's draft stayed");
 }
 
 /// ⌘. stops the thread at work from its composer, with words typed in the field too, where ↩
@@ -5751,8 +5936,9 @@ fn sign_drawn(
 }
 
 /// The sign says working while the thread's step or turn is under way, waiting while it waits on
-/// the user in each way it can, and is gone once the thread can't be stopped, read from the
-/// thread's own state alone: an assistant's words that say it waits change nothing.
+/// the user in each way its card does, and is gone once the thread can't be stopped, read from the
+/// thread's own state alone: an assistant's words that say it waits change nothing. A refusal
+/// alone, and a page the user took over with nothing refused there, leave it at work (#4410).
 #[gpui::test]
 fn the_sign_says_working_waiting_or_nothing_from_the_threads_own_state(cx: &mut TestAppContext) {
     use super::Knot::{Waiting, Working};
@@ -5762,14 +5948,19 @@ fn the_sign_says_working_waiting_or_nothing_from_the_threads_own_state(cx: &mut 
         tab: 30,
         site: None,
     };
+    let paused = Live::Paused {
+        tab: 30,
+        site: None,
+    };
     let mut talk = conversation(1);
     talk.lines
         .push(Line::Said("I'm waiting for you to sign in.".into()));
     for (live, stoppable, sign) in [
         (Live::Working, true, Some(Working)),
-        (Live::Refused, true, Some(Waiting)),
+        (Live::Refused, true, Some(Working)),
         (Live::Handed, true, Some(Waiting)),
-        (yours, true, Some(Waiting)),
+        (yours, true, Some(Working)),
+        (paused, true, Some(Waiting)),
         (Live::Asked, true, Some(Waiting)),
         (Live::Working, false, None),
         (Live::Asked, false, None),
@@ -5949,6 +6140,39 @@ fn the_waiting_gap_opens_and_closes_at_the_loops_top_then_rests() {
         assert!(length(gone) < 1e-3, "the knot isn't whole {gone} s in");
     }
     assert_eq!(length(cycle + OPEN), length(OPEN), "it doesn't go again");
+}
+
+/// The knot says what the thread's card says (#4410): a refused step alone leaves it at work, as
+/// does a page the user took over with nothing refused there; a refused step they took over, a
+/// step handed to them and a question wait. An ended thread has none.
+#[test]
+fn the_knot_waits_where_the_card_does() {
+    use super::Knot;
+    let site = || Some("maat.pt".into());
+    let cases = [
+        (Live::Working, Knot::Working),
+        (Live::Refused, Knot::Working),
+        (
+            Live::Yours {
+                tab: 1,
+                site: site(),
+            },
+            Knot::Working,
+        ),
+        (
+            Live::Paused {
+                tab: 1,
+                site: site(),
+            },
+            Knot::Waiting,
+        ),
+        (Live::Handed, Knot::Waiting),
+        (Live::Asked, Knot::Waiting),
+    ];
+    for (live, knot) in cases {
+        assert_eq!(Knot::of(true, &live), Some(knot), "{live:?}");
+        assert_eq!(Knot::of(false, &live), None, "{live:?}");
+    }
 }
 
 /// At a wait with nothing else under way no line of the log moves and the sign is in its waiting

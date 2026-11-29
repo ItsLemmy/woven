@@ -17,6 +17,8 @@ pub struct Caps {
     pub maker: &'static str,
     /// Its maker's name for its assistant, as its rows say it, in text only.
     pub assistant: &'static str,
+    /// The plan the user signs in to, which every line naming a sign-in says as `{provider}`.
+    pub provider: &'static str,
     /// Its maker's mark, before each of its models' names, as its maker publishes it (assets.rs
     /// MAKERS).
     pub mark: MakerMark,
@@ -47,12 +49,34 @@ impl Caps {
     }
 }
 
+/// Who a model menu's group is, as its rows say it: a provider's, or an account's in ilo's own
+/// loop (#4465), named as its account is and with no mark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Group<'a> {
+    pub mark: Option<MakerMark>,
+    /// Who makes its models, which a screen reader says before each of them (Z54).
+    pub maker: &'a str,
+    /// The name its one row has while it lists no model.
+    pub assistant: &'a str,
+}
+
+impl<'a> From<&'a Caps> for Group<'a> {
+    fn from(caps: &'a Caps) -> Self {
+        Group {
+            mark: Some(caps.mark),
+            maker: caps.maker,
+            assistant: caps.assistant,
+        }
+    }
+}
+
 /// The providers ilo has, in Settings' order.
 pub const PROVIDERS: &[Caps] = &[
     Caps {
         id: "claude",
         maker: "Anthropic",
         assistant: "Claude Code",
+        provider: "Claude",
         mark: MakerMark {
             path: "makers/claude-spark.svg",
             size: CLAUDE_MARK,
@@ -83,6 +107,7 @@ pub const PROVIDERS: &[Caps] = &[
         id: "codex",
         maker: "OpenAI",
         assistant: "Codex",
+        provider: "ChatGPT",
         mark: MakerMark {
             path: "makers/openai-blossom.svg",
             size: OPENAI_MARK,

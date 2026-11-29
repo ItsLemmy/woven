@@ -76,9 +76,15 @@ pub enum IloKind {
     },
     /// The user changed the task's access.
     TierChanged { from: Tier, to: Tier },
+    /// The user moved the thread to `model`, by the name its assistant or account lists, from
+    /// its next message (#4465).
+    Switched { model: SharedString },
     /// The user stopped the task, which held `pages` pages then: a count, never a page's title or
-    /// its site.
-    YouStopped { pages: usize },
+    /// its site. An outside app's says where it resumes: from `client`, the app's own name (TR6).
+    YouStopped {
+        pages: usize,
+        client: Option<SharedString>,
+    },
     /// ilo stopped the task over its helpers (#4102), by `limit`: its turn where it started more
     /// than a task may, the task itself where a helper started one of its own or isn't one ilo
     /// allows. `tab` is the page the task stood on, or 0 with none. The count its line says is
@@ -220,7 +226,9 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
         IloKind::Yours { .. } => vec![IloButton::HandBack, IloButton::NotNow],
         // Not Now keeps the tab, as the user's own.
         IloKind::TabBack { .. } => vec![IloButton::HandBack, IloButton::NotNow],
-        IloKind::SignedIn { .. } | IloKind::TierChanged { .. } => Vec::new(),
+        IloKind::SignedIn { .. } | IloKind::TierChanged { .. } | IloKind::Switched { .. } => {
+            Vec::new()
+        }
         // Its one button, on an outside agent's task only, until pressed: the line of a task ilo
         // runs is settled from the start.
         IloKind::YouStopped { .. } => vec![IloButton::PagesBack],
@@ -264,7 +272,7 @@ pub fn tab(kind: &IloKind) -> Option<u64> {
         | IloKind::Yours { tab, .. }
         | IloKind::TabBack { tab }
         | IloKind::SignedIn { tab, .. } => Some(*tab),
-        IloKind::TierChanged { .. } | IloKind::YouStopped { .. } => None,
+        IloKind::TierChanged { .. } | IloKind::Switched { .. } | IloKind::YouStopped { .. } => None,
         IloKind::NotOurTools
         | IloKind::StartedWithout { .. }
         | IloKind::EndedLeft

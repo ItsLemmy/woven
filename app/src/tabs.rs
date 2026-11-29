@@ -242,7 +242,12 @@ pub(crate) unsafe extern "C" fn tab_loaded(_: *mut c_void, tab: bc::bc_id, url: 
     let url = unsafe { CStr::from_ptr(url) }.to_string_lossy();
     // A sign-in's page's addresses can hold its code or a token (#4100).
     match browser::agents::sign_in::quiet(tab) {
-        true => log!("browser: loaded {tab} (a sign-in's page)"),
+        true => {
+            log!("browser: loaded {tab} (a sign-in's page)");
+            // Kept nowhere: not in history, nor, as its window closes on the user or the CLI,
+            // archived or reopened by ⇧⌘T (#4497). Its login is kept as any site's.
+            unsafe { bc::bc_tab_forget_page(tab) };
+        }
         false => log!("browser: loaded {tab} {url}"),
     }
     let owned = url.to_string();

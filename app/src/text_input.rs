@@ -663,6 +663,13 @@ impl TextInput {
         }
     }
 
+    /// Starts with `text` in the field and the caret after it, as it was left.
+    pub fn with_draft(mut self, text: SharedString) -> Self {
+        self.selected_range = text.len()..text.len();
+        self.content = text;
+        self
+    }
+
     /// Starts with `text` in the field, all selected.
     pub fn with_text(mut self, text: SharedString) -> Self {
         self.selected_range = 0..text.len();

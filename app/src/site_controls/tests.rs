@@ -615,6 +615,52 @@ fn the_grid_takes_the_extensions_the_core_reports_once_open(cx: &mut TestAppCont
     panel.ran("extension def 154 337 48 32");
 }
 
+/// Each extension's tile says where it drew, which the Mac checks click by name (#4498): left to
+/// right, then a row down, all under the tiles, and a click there runs that one.
+#[gpui::test]
+fn each_extensions_tile_is_where_its_place_says(cx: &mut TestAppContext) {
+    let ids = ["abc", "def", "ghi", "jkl", "mno"];
+    let five = || {
+        (ids.iter())
+            .map(|id| Extension {
+                id: id.to_string().into(),
+                ..extension()
+            })
+            .collect()
+    };
+    let mut panel = Panel::new(cx, site());
+    panel.cx.cx.update(|cx| set_extensions(TAB, five(), cx));
+    panel.cx.run_until_parked();
+    panel.calls();
+    let share = panel.placed("tile share");
+    let at: Vec<_> = (ids.iter())
+        .map(|id| panel.placed(&format!("extension {id}")))
+        .collect();
+    assert!(
+        at.iter().all(|&(_, y)| y > share.1),
+        "{at:?} under {share:?}"
+    );
+    assert!(
+        at[0].0 < at[1].0 && at[1].0 < at[2].0 && at[2].0 < at[3].0,
+        "{at:?}"
+    );
+    assert!(at[4].0 == at[0].0 && at[4].1 > at[3].1, "{at:?}");
+    for (id, place) in ids.into_iter().zip(at) {
+        panel.click(place);
+        let calls = panel.calls();
+        let prefix = format!("run extension {id} ");
+        assert!(
+            calls.iter().any(|call| call.starts_with(&prefix)),
+            "a click at {place:?} ran {calls:?}, not {id}"
+        );
+        panel.show(under_button(), window());
+        panel.changed(site());
+        panel.cx.cx.update(|cx| set_extensions(TAB, five(), cx));
+        panel.cx.run_until_parked();
+        panel.calls();
+    }
+}
+
 /// Another tab's extensions don't reach the panel.
 #[gpui::test]
 fn the_grid_takes_only_its_tabs_extensions(cx: &mut TestAppContext) {

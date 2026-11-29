@@ -283,17 +283,21 @@ open_in() {
     expect "^browser: window opened $little\$" "the Little ilo window didn't open"
     window=$(($(grep -c '^browser: window opened ' "$log")))
     send window "$window"
-    if [ "$(uname)" = Darwin ]; then
-      # The window is asked for again once the app has the front, so it has the keyboard.
-      await_active "ilo wasn't the active app to type the Little ilo window's address in"
-      send window "$window"
-    fi
+    # The front can go to another app between any two inputs (a system prompt took it between the
+    # window and ⌘L, #4503), and an input made then is dropped. So each waits for ilo first, and the
+    # window is asked for again once it has the front, so it has the keyboard.
+    little_input() {
+      if [ "$(uname)" = Darwin ]; then
+        await_active "ilo wasn't the active app to $1 in the Little ilo window"
+        send window "$window"
+      fi
+    }
+    little_input "open the command bar"
     send key l cmd
     expect '^browser: command bar shown$' "⌘L didn't open the command bar in Little ilo"
-    if [ "$(uname)" = Darwin ] && [ "$active" != 1 ]; then
-      fail "ilo lost the front as the Little ilo window's command bar opened, key $key: $(grep '^browser: app activated ' "$log" | tail -1)"
-    fi
+    little_input "type the address"
     send insert "$2"
+    little_input "press return"
     send key return
     ;;
   esac
@@ -328,22 +332,6 @@ back_from_standin() {
   done
   seen '^browser: app activated com.apple.finder,' 3 "$started" || true
   await_active "ilo didn't become the active app again once the stand-in app had taken the URL and quit, nor from the Dock"
-}
-
-# await_active <what failed>: ilo is the active app, from the Dock (`open`) if need be. Another app
-# can take the front at any moment, such as the system's own question for Local Network Access
-# (#4503): the keys typed then went nowhere, "key none" in the driver's report, so a Little ilo
-# window's command bar took no address and no page opened.
-await_active() {
-  for try in 1 2; do
-    for _ in $(seq 50); do
-      send state
-      [ "$active" = 1 ] && return 0
-      sleep 0.1
-    done
-    [ "$try" = 2 ] || open -a "$app"
-  done
-  fail "$1: $(grep '^browser: app activated ' "$log" | tail -1)"
 }
 
 # by_scheme <context> <case>: the case's page hands back by the scheme, and the run follows it

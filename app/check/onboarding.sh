@@ -17,9 +17,10 @@
 # button; ⌘[ goes back a step, which the dark pass checks at the last; Esc and ⌘W leave the step as
 # it is. Make Default makes ilo the default for a moment only on
 # a Linux CI VM, so the run never changes a desk's. Help › Welcome to ilo plays it again in first
-# run's window, whether the browser's shows a page or not. A launch that brings Spaces back never
-# starts it. Every other run sets BROWSER_ONBOARDING=skip (check.sh); this one sets the appearance
-# instead.
+# run's window, whether the browser's shows a page or not. A launch that brings back the Spaces of
+# a profile marked new as its first run showed starts it only to resume one left under way; one
+# with Spaces and no mark plays the move's card instead (move.sh). Every other run sets
+# BROWSER_ONBOARDING=skip (check.sh); this one sets the appearance instead.
 
 serve
 # The import step reads the fixture's home, set for each launch so the runs after keep their own.
@@ -221,8 +222,8 @@ capture_step light-in
 exec 3>&-
 quit
 
-# A launch that brings the Spaces back, as the light one left them, never starts it, even with
-# the run not skipping it.
+# A launch that brings the Spaces back, as the light one left them, doesn't start it, even with
+# the run not skipping it: the light one marked the profile new and ended its first run.
 log="$out/onboarding-relaunch.log"
 step=0
 BROWSER_DRIVE=1 BROWSER_ONBOARDING=light "$browser" < "$out/drive" \

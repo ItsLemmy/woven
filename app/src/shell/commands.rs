@@ -1074,6 +1074,7 @@ impl Command {
     /// its name, with the number of a Space's, as each of ⌃1–⌃9 has keys of its own.
     pub fn key_name(self) -> String {
         match self {
+            Command::SelectTab(index) => format!("select-tab-{}", index + 1),
             Command::SelectSpace(index) => format!("select-space-{}", index + 1),
             Command::FocusPane(index) => format!("focus-pane-{}", index + 1),
             _ => self.name().to_string(),
@@ -1490,6 +1491,9 @@ impl Shell {
         if self.little.is_some() && !little_runs(command) {
             return;
         }
+        if self.is_sign_in() && !super::sign_in_window::sign_in_runs(command) {
+            return;
+        }
         let rows = self.sidebar_rows();
         let position = rows
             .iter()
@@ -1614,13 +1618,8 @@ impl Shell {
             Command::BackToPinnedUrl if self.agent_bar().is_some() => {
                 return self.agent_bar_primary(cx);
             }
-            Command::BackToPinnedUrl => return self.browser.back_to_pinned_url(self.selected, cx),
-            Command::ResetSpaceTabs => {
-                for tab in self.tabs_to_reset() {
-                    self.browser.back_to_pinned_url(tab, cx);
-                }
-                return;
-            }
+            Command::BackToPinnedUrl => return self.back_to_pinned_url(vec![self.selected], cx),
+            Command::ResetSpaceTabs => return self.back_to_pinned_url(self.tabs_to_reset(), cx),
             Command::ToggleMute => return self.toggle_mute(self.selected, cx),
             Command::MuteAll(muted) => return self.mute_all(muted, cx),
             Command::ToggleFullScreen => return self.browser.toggle_full_screen(cx),
@@ -2256,6 +2255,9 @@ impl Shell {
             return false;
         }
         if self.little.is_some() && !little_runs(command) {
+            return false;
+        }
+        if self.is_sign_in() && !super::sign_in_window::sign_in_runs(command) {
             return false;
         }
         let page = self.page(self.selected);

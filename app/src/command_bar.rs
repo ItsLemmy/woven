@@ -33,7 +33,8 @@ use crate::{
 
 use crate::model_menu::SIGN_IN;
 pub use crate::model_menu::{
-    ModelPick, TaskAgent, TaskAgents, model_choices, model_words, next_model, starts_on,
+    ModelPick, TaskAgent, TaskAgents, account_agents, model_choices, model_words, next_model,
+    starts_on,
 };
 
 mod calculator;
@@ -270,7 +271,7 @@ pub fn level_choices(current: Tier) -> (Vec<Tier>, Vec<MenuEntry>) {
 /// picks None instead, unpicking it. Nothing for a program that takes no effort. The composer and
 /// Settings' `A new thread starts with` both open it.
 pub fn effort_choices(
-    levels: &'static [&'static str],
+    levels: &[&'static str],
     default: Option<&'static str>,
     picked: Option<&'static str>,
 ) -> (Vec<Option<&'static str>>, Vec<MenuEntry>) {
@@ -2485,9 +2486,9 @@ impl CommandBar {
         let id = agent.id.clone();
         // Settings' model unless the user picked one for this assistant, here or last time.
         let picked = ask_model_on(self.ask.as_ref(), &id);
+        // A level picked for another assistant or model isn't this one's.
+        let effort = effort.filter(|level| agent.efforts(&model).contains(level));
         let model = picked.then_some(model);
-        // A level picked for another assistant isn't this one's.
-        let effort = effort.filter(|level| efforts_of(&id).contains(level));
         // check.sh reads this line.
         log!("browser: command bar runs a task on {id}");
         // The host folds the bar into the slot its card fills, so the slot doesn't close first,
@@ -2548,8 +2549,9 @@ impl CommandBar {
         let Some(agent) = self.composer_assistant() else {
             return;
         };
-        let default = effort_default_on(agent, &self.composer_model().unwrap_or_default());
-        let (levels, items) = effort_choices(efforts_of(&agent.id), default, ask.effort);
+        let model = self.composer_model().unwrap_or_default();
+        let default = effort_default_on(agent, &model);
+        let (levels, items) = effort_choices(agent.efforts(&model), default, ask.effort);
         if levels.is_empty() {
             return;
         }
@@ -2579,12 +2581,12 @@ impl CommandBar {
     /// program takes no effort, which leaves the trigger out.
     fn effort_words(&self) -> Option<SharedString> {
         let ask = self.ask.as_ref()?;
-        let agent = self.composer_assistant()?;
-        let levels = efforts_of(&agent.id);
+        let (agent, model) = (self.composer_assistant()?, self.composer_model()?);
+        let levels = agent.efforts(&model);
         if levels.is_empty() {
             return None;
         }
-        let default = effort_default_on(agent, &self.composer_model().unwrap_or_default());
+        let default = effort_default_on(agent, &model);
         Some(effort_words(levels, default, ask.effort).into())
     }
 

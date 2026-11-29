@@ -45,6 +45,7 @@ use crate::agents::task::{
 };
 use crate::agents::tier::Tier;
 use crate::command_bar::choices;
+use crate::model_menu::ModelPick;
 use crate::palette::{Ground, STATE_HOVERED, STATE_PRESSED, Tone};
 use crate::selectable::Selection;
 use crate::text_input::TextInput;
@@ -197,6 +198,10 @@ pub fn send_agents(
     }
 }
 
+/// How long Stop takes no press once a press on Send turned the round button into it, about a
+/// double-click's interval, so a double-click on Send doesn't stop what it sent.
+const SENT_GUARD: Duration = Duration::from_millis(500);
+
 /// The key context of the conversation, whose Return sends the reply ahead of the browser's
 /// keys. Esc, ⌘W and ⌘. are the task area's, wherever the keyboard is.
 const KEY_CONTEXT: &str = "Conversation";
@@ -248,6 +253,8 @@ pub struct TalkView {
     stop_logged: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the composer's round button was drawn last, Stop or Send, for a test.
     round_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// When a press on Send last sent something, on the executor's clock.
+    sent_by_press: Cell<Option<Instant>>,
     /// Its pages changed while one was watched over it, so they're pictured again once it shows.
     stale: bool,
     /// Whether its step under way shimmered as it last drew, which check.sh hears of.
@@ -480,14 +487,23 @@ impl Shell {
             }
             old => {
                 if let Some(old) = old {
+                    // What's typed in it waits for it to show again.
+                    let typed: SharedString =
+                        old.view.read(cx).reply.read(cx).text().to_string().into();
+                    match typed.trim().is_empty() {
+                        true => self.drafts.remove(&old.agent),
+                        false => self.drafts.insert(old.agent.clone(), typed),
+                    };
                     self.talk_let_go(&old.view, cx);
                 }
                 // The reply's placeholder follows the appearance, as the lines do (#1659).
                 let colors = Self::form_colors(cx);
+                let draft = self.drafts.remove(&agent).unwrap_or_default();
                 let reply = cx.new(|cx| {
                     (TextInput::new(words::REPLY, cx).follows(colors))
                         .placeholder_after_caret()
                         .multi_line(crate::tokens::command_bar::COMPOSER_ROWS as usize)
+                        .with_draft(draft)
                 });
                 let shell = cx.weak_entity();
                 let ilo_stops = std::array::from_fn(|_| cx.focus_handle());
@@ -514,6 +530,7 @@ impl Shell {
                     visited: HashSet::new(),
                     stop_logged: Rc::default(),
                     round_drawn: Rc::default(),
+                    sent_by_press: Cell::new(None),
                     stale: false,
                     shimmering: false,
                     scroll: ScrollHandle::new(),
@@ -722,14 +739,13 @@ impl Shell {
         true
     }
 
-    /// ⌘W with a conversation shown: its card closes, dismissing the task, which ⌘Z and ⇧⌘T bring
-    /// back, a finished one's included, which stays in Today until then. Says whether there was one.
-    pub(super) fn dismiss_talk(&mut self, cx: &mut Context<Self>) -> bool {
+    /// ⌘W with a conversation shown: the page area goes back to the Space's tab, and the thread
+    /// goes on as it was. Says whether there was one.
+    pub(super) fn leave_talk(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(agent) = self.talk_agent() else {
             return false;
         };
-        log!("browser: command dismiss-task via conversation");
-        self.dismiss_task(agent, cx);
+        log!("browser: command leave-task {agent} via conversation");
         self.close_task(cx);
         true
     }
@@ -1113,9 +1129,9 @@ impl TalkView {
         shell.read(cx).watched_task_page().map(|(_, tab)| tab)
     }
 
-    /// The model trigger's menu, the bar's own, hanging under it: the thread's assistant's models
-    /// alone, the one it runs on checked. Only the user's pick here changes it, from the next
-    /// message.
+    /// The model trigger's menu, the bar's own, hanging under it: each assistant and account
+    /// ready to take the thread, the model it runs on checked. Only the user's pick here changes
+    /// it, from the next message.
     fn model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(trigger), Some(menu)) = (
             self.model_drawn.get(),
@@ -1135,7 +1151,9 @@ impl TalkView {
         let view = cx.entity().downgrade();
         let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
             let action = (closed.chosen()).and_then(|item| match ids.get(item) {
-                Some(Some(id)) => Some(TaskAction::PickModel(id.clone())),
+                Some(ModelPick::Model(on, id)) => {
+                    Some(TaskAction::PickModel(on.clone(), id.clone()))
+                }
                 _ => None,
             });
             let closed = |view: &mut Self, cx: &mut Context<Self>| {
@@ -1203,15 +1221,16 @@ impl TalkView {
     /// What the effort trigger reads, as ⌘T's does (`command_bar::effort_words`); None where the
     /// thread's program takes no effort, which leaves the trigger out.
     fn effort_said(&self) -> Option<SharedString> {
-        let (caps, default, picked) = self.shown.as_ref()?.effort?;
-        Some(crate::command_bar::effort_words(caps.efforts, default, picked).into())
+        let (levels, default, picked) = self.shown.as_ref()?.effort.as_ref()?;
+        Some(crate::command_bar::effort_words(levels, *default, *picked).into())
     }
 
     /// The effort trigger's menu, ⌘T's own (`command_bar::effort_choices`), hanging under it:
     /// the levels the thread's assistant's program takes, the one picked checked, else its own.
     /// Only the user's pick here changes it, from the next message.
     fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((caps, default, picked)) = self.shown.as_ref().and_then(|shown| shown.effort)
+        let Some((levels, default, picked)) =
+            (self.shown.as_ref()).and_then(|shown| shown.effort.clone())
         else {
             return;
         };
@@ -1222,7 +1241,7 @@ impl TalkView {
             return;
         };
         let menu = menu.0.clone();
-        let (picks, items) = crate::command_bar::effort_choices(caps.efforts, default, picked);
+        let (picks, items) = crate::command_bar::effort_choices(&levels, default, picked);
         let view = cx.entity().downgrade();
         let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
             let action = (closed.chosen())
@@ -1655,7 +1674,7 @@ impl TalkView {
             Live::Working if shown.stoppable && shown.on == Some(on) => {
                 under_way(&shown.lines).map(|step| RowCase::Working(step.title.clone()))
             }
-            Live::Yours { tab, .. } if shown.stoppable && *tab == on => {
+            Live::Yours { tab, .. } | Live::Paused { tab, .. } if shown.stoppable && *tab == on => {
                 words::live(&shown.live).map(|said| RowCase::Yours(said.into()))
             }
             // A page the user took over is theirs on its own row, whatever the line is about.
@@ -2035,7 +2054,7 @@ impl TalkView {
                     palette.text(TITLE),
                 )
             });
-            let word = said.map(|said| {
+            let word = (said.filter(|said| !said.label().is_empty())).map(|said| {
                 div()
                     .flex_none()
                     .flex()
@@ -3483,6 +3502,13 @@ impl TalkView {
         window.focus(&self.reply.focus_handle(cx), cx);
     }
 
+    /// Whether a press on Send sent something a moment ago, so a press on the Stop it turned
+    /// into is a double-click's second, which would stop what the first sent. ⌘. isn't held.
+    fn just_sent_by_press(&self, cx: &gpui::App) -> bool {
+        let now = cx.background_executor().now();
+        (self.sent_by_press.get()).is_some_and(|sent| now.duration_since(sent) < SENT_GUARD)
+    }
+
     /// The composer's row under its field, the bar's own (choices.rs): the plus, disabled where a
     /// reply has nothing to add, the thread's level, which opens its menu (#4094), the folder it
     /// holds (#4101), its model, which opens its assistant's models where its program takes
@@ -3505,12 +3531,19 @@ impl TalkView {
             choices::Round::Stop => (
                 words::STOP.into(),
                 Box::new(cx.listener(|view, _, _, cx| {
-                    view.shell.update(cx, |shell, cx| shell.stop_talk(cx)).ok();
+                    if !view.just_sent_by_press(cx) {
+                        view.shell.update(cx, |shell, cx| shell.stop_talk(cx)).ok();
+                    }
                 })),
             ),
             choices::Round::Go { .. } => (
                 words::REPLY.into(),
-                Box::new(cx.listener(|view, _, window, cx| view.send_reply(window, cx))),
+                Box::new(cx.listener(|view, _, window, cx| {
+                    if !view.reply.read(cx).text().trim().is_empty() {
+                        view.sent_by_press.set(Some(cx.background_executor().now()));
+                    }
+                    view.send_reply(window, cx)
+                })),
             ),
         };
         let stop = (round == choices::Round::Stop).then(|| stop_told(self.stop_logged.clone()));
