@@ -11024,7 +11024,7 @@ mod tasks {
             running: false,
             failed: false,
             opens,
-            under: "".into(),
+            skill: None,
             page: None,
             says: "".into(),
         };

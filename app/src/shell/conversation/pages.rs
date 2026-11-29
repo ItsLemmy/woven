@@ -91,7 +91,7 @@ mod tests {
             running: false,
             failed: false,
             opens: Opens::Nothing,
-            under: "".into(),
+            skill: None,
             page: page.map(|(tab, site, went)| OnPage {
                 tab,
                 site: site.to_string().into(),

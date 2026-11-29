@@ -142,6 +142,8 @@ pub const HOLDS: [&str; 4] = [
     "shortcuts",
     "where things are",
 ];
+/// What a screen reader hears a skill's row in a thread's trace does (SK1s).
+pub const ROW_HINT: &str = "Opens in Settings";
 /// A row's button, closed and open.
 pub const READ: &str = "Read";
 pub const CLOSE: &str = "Close";
@@ -226,9 +228,16 @@ impl Note {
         })
     }
 
-    /// The line under a thread's step whose answer carried it: "Included the GitHub skill".
+    /// Its row before a thread's step whose answer carried it (SK1): "Read the GitHub skill".
     pub fn with(&self) -> String {
-        format!("Included the {} skill", self.name)
+        format!("Read the {} skill", self.name)
+    }
+
+    /// Its row in a thread's trace, and where in its words its name, the link, is.
+    pub fn row(&self) -> (String, std::ops::Range<usize>) {
+        let words = self.with();
+        let at = words.find(self.name).unwrap_or(0);
+        (words, at..at + self.name.len())
     }
 }
 
@@ -269,12 +278,14 @@ mod tests {
         note_for(url).map(|note| note.name)
     }
 
-    /// The line under a step whose answer carried a note names the site's skill, and the
-    /// activity entry's title says it came with one.
+    /// The row before a step whose answer carried a note names the site's skill, its name the
+    /// link (SK1), and the activity entry's title says it came with one.
     #[test]
     fn a_notes_line_under_its_step_names_the_site() {
         let github = note_for("https://github.com/").expect("GitHub's note");
-        assert_eq!(github.with(), "Included the GitHub skill");
+        assert_eq!(github.with(), "Read the GitHub skill");
+        let (words, name) = github.row();
+        assert_eq!(&words[name], "GitHub");
         assert_eq!(logged("Read the page"), "Read the page · with a skill");
     }
 
