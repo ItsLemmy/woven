@@ -50,7 +50,7 @@ impl Bar {
     }
 
     /// The tabs the composer's chips stand for, in their order.
-    fn chips(&mut self) -> Vec<u64> {
+    fn tab_chips(&mut self) -> Vec<u64> {
         (self.window)
             .read_with(&self.cx.cx, |bar, _| {
                 let ask = bar.ask.as_ref();
@@ -98,14 +98,14 @@ fn the_add_menu_lists_the_users_tabs_and_a_click_picks_one(cx: &mut TestAppConte
     assert_eq!(shown, expected);
     assert_eq!(rows[1].spoken.as_deref(), Some("All Tabs, 2 tabs"));
     assert!(bar.click_tab("Eleven"));
-    assert_eq!(bar.chips(), [11]);
+    assert_eq!(bar.tab_chips(), [11]);
     let rows = bar.add_menu().unwrap();
     assert!(
         rows[3].checked && !rows[2].checked && !rows[1].checked,
         "the pick isn't checked"
     );
     assert!(!bar.click_tab("Eleven"));
-    assert!(bar.chips().is_empty());
+    assert!(bar.tab_chips().is_empty());
 }
 
 /// The plus's own click opens that menu: the tabs are asked for from the click's handler, with
@@ -168,7 +168,7 @@ fn the_tabs_are_asked_for_as_the_add_menu_opens_and_then_alone(cx: &mut TestAppC
     assert_eq!(bar.host.hand_asks.get(), 2, "one ask per menu opened");
     bar.type_text("!");
     bar.tabs_now(&[(11, "Eleven")]);
-    assert!(bar.chips().is_empty());
+    assert!(bar.tab_chips().is_empty());
     bar.keys("enter");
     assert_eq!(bar.host.hand_asks.get(), 2);
 }
@@ -183,7 +183,7 @@ fn the_start_is_given_the_chips_tabs_and_the_next_composer_none(cx: &mut TestApp
     bar.keys("enter");
     assert_eq!(bar.calls(), ["task claude pack for the trip tabs [11, 10]"]);
     let mut bar = listing(cx, &[(10, "Ten")]);
-    assert!(bar.chips().is_empty());
+    assert!(bar.tab_chips().is_empty());
     bar.keys("enter");
     assert_eq!(bar.calls(), ["task claude pack for the trip"]);
 }
@@ -195,7 +195,7 @@ fn a_pick_never_sent_hands_nothing_and_typed_text_picks_nothing(cx: &mut TestApp
     let mut bar = listing(cx, &[(10, "Ten")]);
     bar.click_tab("Ten");
     bar.keys("tab tab");
-    assert!(bar.chips().is_empty(), "the picks outlived their composer");
+    assert!(bar.tab_chips().is_empty(), "the picks outlived their composer");
     bar.type_text(" Ten 10 tab:10");
     bar.keys("enter");
     let started: Vec<_> = (bar.calls().into_iter())
@@ -226,17 +226,17 @@ fn backspace_in_the_empty_field_takes_the_last_chip(cx: &mut TestAppContext) {
     bar.click_tab("Ten");
     bar.click_tab("Eleven");
     bar.keys("backspace");
-    assert_eq!(bar.chips(), [10, 11], "⌫ after words took a chip");
+    assert_eq!(bar.tab_chips(), [10, 11], "⌫ after words took a chip");
     bar.empty_the_field();
     bar.compose("に");
     assert!(bar.composing());
     bar.keys("backspace");
-    assert_eq!(bar.chips(), [10, 11], "⌫ in a composition took a chip");
+    assert_eq!(bar.tab_chips(), [10, 11], "⌫ in a composition took a chip");
     bar.empty_the_field();
     bar.keys("backspace");
-    assert_eq!(bar.chips(), [10]);
+    assert_eq!(bar.tab_chips(), [10]);
     bar.keys("backspace");
-    assert!(bar.chips().is_empty());
+    assert!(bar.tab_chips().is_empty());
 }
 
 /// A picked tab that closes, or leaves the pages the composer lists, loses its chip, silently;
@@ -250,7 +250,7 @@ fn a_chip_follows_its_tab_and_goes_with_it(cx: &mut TestAppContext) {
     bar.click_tab("Eleven");
     assert!(bar.host.watch.borrow().is_some(), "a chip nobody keeps");
     bar.tabs_now(&[(11, "Eleven, later")]);
-    assert_eq!(bar.chips(), [11]);
+    assert_eq!(bar.tab_chips(), [11]);
     let title = (bar.window)
         .read_with(&bar.cx.cx, |bar, _| {
             bar.ask.as_ref().unwrap().picks.chips()[0].title.to_string()

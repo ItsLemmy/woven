@@ -7,7 +7,7 @@
 //! foot's other stops, each task's header, its chip and its pages' rows, are the arrows', on from
 //! the list's last row (task_cards.rs), so Tab's round stays as short as it was. An agent's page
 //! the user doesn't hold never gets the keyboard from the ring: its stop is the strip's words,
-//! which name the page as the agent's, and Take Over is its own stop. Where there's no row to ring
+//! which name the page as the agent's. Where there's no row to ring
 //! (Little ilo, a hidden sidebar, full screen, the Library, a page another window or
 //! Peek shows) the app doesn't take the keyboard, and the page wraps.
 
@@ -28,8 +28,6 @@ pub(super) enum StripStop {
     /// The page: the panel's page row's words for an agent's page, the page itself for one the
     /// user holds.
     Page,
-    TakeOver,
-    HandBack,
     /// The way back on a tab the user handed the thread.
     Return,
     Stop,
@@ -42,7 +40,7 @@ const SAME_PRESS: Duration = Duration::from_millis(200);
 
 #[cfg(test)]
 thread_local! {
-    /// Where each stop was last drawn, for the tests: Take Over's arrival moves none of the others.
+    /// Where each stop was last drawn, for the tests.
     pub(super) static STOPS_DRAWN: std::cell::RefCell<std::collections::HashMap<StripStop, gpui::Bounds<gpui::Pixels>>> =
         Default::default();
 }
@@ -169,27 +167,12 @@ impl Shell {
         true
     }
 
-    /// Return on a strip's stop: what a click on it does. The agent's page's stop does nothing,
-    /// as a press there would take the page over.
+    /// Return on a strip's stop: what a click on it does. The agent's page's stop does nothing, as
+    /// the ring never gives an agent's page the keyboard.
     pub(super) fn key_strip_show(&mut self, stop: StripStop, cx: &mut Context<Self>) {
         match stop {
             StripStop::Header(_) => self.key_card_show(stop, cx),
             StripStop::Page => {}
-            StripStop::TakeOver | StripStop::HandBack => {
-                let (Some(agent), Some((_, tab))) =
-                    (self.task_strip_agent(), self.watched_task_page())
-                else {
-                    return;
-                };
-                log!("browser: command take-over-or-hand-back via strip keys");
-                self.leave_strip("strip", cx);
-                // What the page row's button does.
-                let action = match stop {
-                    StripStop::TakeOver => crate::agents::task::TaskAction::TakeOver(tab),
-                    _ => crate::agents::task::TaskAction::HandBack(tab),
-                };
-                self.browser.task(agent, action, cx);
-            }
             StripStop::Return => {
                 let (Some(agent), Some((_, tab))) =
                     (self.task_strip_agent(), self.watched_task_page())
@@ -235,7 +218,7 @@ impl Shell {
         // as a page handed to them is with no words on the row, so the ring goes into it.
         let said = (row.case.as_ref()).and_then(|case| case.said()).is_some();
         let page = (said || self.strip_held()).then_some(StripStop::Page);
-        let button = row.case.as_ref().map(|case| case.button());
+        let button = row.case.as_ref().and_then(|case| case.button());
         let back = row.back.then_some(StripStop::Return);
         let stop = row.stop.then_some(StripStop::Stop);
         // The card while the list draws it, so the ring never sits where it can't be seen.
@@ -258,7 +241,7 @@ impl Shell {
         self.watched_task_page().is_some() && !self.strip_held()
     }
 
-    /// Whether the user holds the page watched, as the strip's Hand Back says.
+    /// Whether the user holds the page watched, handed to them by its agent.
     fn strip_held(&self) -> bool {
         matches!(self.agent_bar(), Some(Bar::Held { .. }))
     }
@@ -371,8 +354,6 @@ fn strip_stop_name(stop: StripStop) -> &'static str {
     match stop {
         StripStop::Header(_) => "header",
         StripStop::Page => "page",
-        StripStop::TakeOver => "take-over",
-        StripStop::HandBack => "hand-back",
         StripStop::Return => "return",
         StripStop::Stop => "stop",
         StripStop::Open => "open",

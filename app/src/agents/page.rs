@@ -426,6 +426,19 @@ impl Outline {
         self.money.contains(&form)
     }
 
+    /// Whether the form of the element on the DOM node `node`, or the page where it names none,
+    /// asks for a card's details: a field the page marks by its autofill kind (`Element::secret`,
+    /// `cc-*` in the core) that isn't a password's, as `money_forms` reads a card (#4369).
+    pub fn asks_for_card(&self, node: i64) -> bool {
+        let card = |each: &&Element| each.secret == Some(true) && !each.password;
+        match self.elements.iter().find(|each| each.node == node) {
+            Some(control) => (self.elements.iter())
+                .filter(|each| each.form == control.form)
+                .any(|each| card(&each)),
+            None => self.elements.iter().any(|each| card(&each)),
+        }
+    }
+
     /// Whether the element on the DOM node `node` is a rich-text editor.
     pub fn is_editor(&self, node: i64) -> bool {
         self.editors.contains(&node)

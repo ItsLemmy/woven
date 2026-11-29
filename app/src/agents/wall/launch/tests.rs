@@ -175,6 +175,7 @@ mod walled {
             tmp: None,
             place: None,
             listener: None,
+            project: None,
         }
     }
 
@@ -761,6 +762,7 @@ mod walled {
             tools: Vec::new(),
             wall: Some(Arc::new(wall)),
             reads: Vec::new(),
+            pictures: Vec::new(),
         }
     }
 

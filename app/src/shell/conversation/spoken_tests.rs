@@ -201,7 +201,7 @@ fn the_focus_key_has_the_reader_on_the_lines_first_button(cx: &mut TestAppContex
     };
     let first = Some((
         Role::Button,
-        Some(words::button(IloButton::TakeOver).to_owned()),
+        Some(words::button(IloButton::ShowPage).to_owned()),
     ));
     assert_ne!(focused(cx), first);
 
@@ -214,7 +214,7 @@ fn the_focus_key_has_the_reader_on_the_lines_first_button(cx: &mut TestAppContex
     drawn(&shell, cx);
     assert_eq!(focused(cx), first);
     cx.simulate_keystrokes("enter");
-    let pressed = |line: &String| line.contains("SetTier") || line.contains("TakeOver");
+    let pressed = |line: &String| line.contains("SetTier");
     assert!(!host.take().iter().any(pressed), "the key pressed a button");
 
     view.update(cx, |view, _| {

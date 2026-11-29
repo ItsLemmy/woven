@@ -1,6 +1,6 @@
 //! The edge knot: with the sidebar hidden, a small tab at the window's edge on the sidebar's side,
 //! only while a thread needs the user, that brings the sidebar out when clicked
-//! (window-and-threads.md › Sidebar hidden). GPUI can't draw over the page's native view, so it's a
+//! (docs/ux-spec.md › Sidebar). GPUI can't draw over the page's native view, so it's a
 //! window of its own, the browser window's child, as the reveal's panel is. It's drawn from the
 //! threads' own state alone and carries nothing more than that one needs the user: no title, no
 //! site, no count, and no tooltip, so a look-alike a page draws learns nothing. Nothing logs

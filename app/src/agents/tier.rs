@@ -240,14 +240,44 @@ pub struct Stop {
     pub after: usize,
     /// How many of the task's steps came before it, which places it among them.
     pub traced: usize,
-    /// Acted on, or passed: a change of tier, Take over, or the task's end.
+    /// Acted on, or passed: a change of tier, its page moving past it, or the task's end.
     pub settled: bool,
+    /// Whether the refused order's form asks for a card's details (`Outline::asks_for_card`),
+    /// which makes a wait on it paying.
+    pub pays: bool,
 }
 
 impl Stop {
     /// Whether it's the same refusal as one of `why` on `tab` at `at` and `tier`.
     pub fn same(&self, tab: u64, at: &str, why: Why, tier: Tier) -> bool {
         !self.settled && self.tab == tab && self.at == at && self.why == why && self.tier == tier
+    }
+}
+
+/// A step ilo refused of a kind the user does on the page, which its thread's line says while
+/// the thread waits on it (N1f–N1i, #4410), by the refusal's own kind and never by the page's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pause {
+    Order,
+    /// An order whose form asks for a card's details.
+    Paying,
+    Message,
+    Download,
+    Discard,
+}
+
+impl Pause {
+    /// The step a wait on `stop` is, or None for a refusal of another kind, which is no step the
+    /// user does on the page.
+    pub fn of(stop: &Stop) -> Option<Self> {
+        match stop.why {
+            Why::Order if stop.pays => Some(Self::Paying),
+            Why::Order => Some(Self::Order),
+            Why::Message => Some(Self::Message),
+            Why::Download => Some(Self::Download),
+            Why::Discard => Some(Self::Discard),
+            _ => None,
+        }
     }
 }
 

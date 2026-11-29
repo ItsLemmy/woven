@@ -2,6 +2,8 @@
 //! agent's own Space (decision 8): it reads and acts on pages through the core, never through
 //! script of its own, and never sees a password, a cookie or autofill.
 
+use std::sync::LazyLock;
+
 use serde_json::{Value, json};
 
 use super::tier::Why;
@@ -44,8 +46,8 @@ pub const INSTRUCTIONS: &str = concat!(
      with the rest. Only the user can change what a task may do. You can never type into a password field: a sign-in, a 2FA prompt or a \
      CAPTCHA is the user's to do, so hand the tab to them with hand_off, and take a snapshot \
      once they hand it back, as its page will have changed. For a file field, call upload: the \
-     user chooses the file in the page and hands the tab back. The user can take a tab over too, \
-     on purpose: it's theirs until they hand it back. Carry on in your other tabs, and only \
+     user chooses the file in the page and hands the tab back. If the user puts a step off, its \
+     tab stays theirs. Carry on in your other tabs, and only \
      when the task can't go on without that one, ask for it with ask_for_tab, saying why. Use \
      run_steps for several actions in a row.\n\n\
      Give every call its tab once you have more than one: one without acts on the tab you used \
@@ -56,11 +58,13 @@ pub const INSTRUCTIONS: &str = concat!(
      page ends your task too, unless you call again within 60 seconds."
 );
 /// What a task's CLI is told, after its own system prompt (Agent task), with the user's tabs on
-/// (`YOUR_TABS_TOLD`).
-pub const TASK_INSTRUCTIONS: &str = concat!(
-    "You do a task the user asked in ",
-    env!("PRODUCT_NAME"),
-    ", their web browser, signed in wherever they are. You work only through its tools, in \
+/// (`YOUR_TABS_TOLD`), with the most helpers it may start in a turn (#4464).
+pub static TASK_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        concat!(
+            "You do a task the user asked in ",
+            env!("PRODUCT_NAME"),
+            ", their web browser, signed in wherever they are. You work only through its tools, in \
      tabs of your own, which the user can watch on your task's card in their sidebar. You can \
      see the titles and sites of the user's open tabs with your_tabs and open your own copy of \
      one with open_your_tab, but you never use the user's tabs themselves unless they hand one \
@@ -74,13 +78,16 @@ pub const TASK_INSTRUCTIONS: &str = concat!(
      all in one turn, then do each step on all of them in one turn, one call per tab with its \
      tab. Calls on different tabs run at the same time, so that's faster than one tab after \
      another.\n\n\
-     A helper works in the tab you give it or one it opens, at this task's access level, and what \
-     it finds comes back to you as its result.\n\n\
+     When the user asks to split the work, or the same work repeats across independent sites or \
+     pages, call strand once for each site or part, up to {most}, all in one turn: helpers \
+     started in one turn run at the same time. Never do one part yourself and give the rest to a \
+     single helper. A helper works in the tab you give it or one it opens, at this task's access \
+     level, and what it finds comes back to you as its result.\n\n\
      The tools that act on a page (open_tab, navigate, search, click, type, select, press_key, \
      scroll, request, and each step in run_steps) take an optional `note`: a short reason for that step, \
      at most 80 characters, which ",
-    env!("APP_NAME"),
-    " shows beside the step in the task's trace and which changes nothing about what the step \
+            env!("APP_NAME"),
+            " shows beside the step in the task's trace and which changes nothing about what the step \
      may do.\n\n\
      When you need the user to choose or confirm something, call ask with the question in one \
      short sentence, what they need to know to answer as its context, and up to three short \
@@ -96,7 +103,10 @@ pub const TASK_INSTRUCTIONS: &str = concat!(
      short line, such as “Gulbenkian, Sat 10:00–21:00”. Give finish tabs only when the user must \
      act there themselves: pay, sign, submit, or take over a session. Otherwise give none. Keep \
      what you say to the user short and plain."
-);
+        ),
+        most = crate::tokens::agents::helpers::MOST,
+    )
+});
 /// What a task below Full access is told of paying, ordering and the other steps that bind the
 /// user, as `TASK_INSTRUCTIONS` says it.
 pub const BINDING: &str = "Never pay, place an order, book, send a message, file, sign or accept \
@@ -131,7 +141,7 @@ pub const OWN_TABS_ONLY: &str = "You can only see and use your own tabs, never t
 pub fn task_instructions(tier: super::tier::Tier, your_tabs: bool) -> String {
     let told = match tier {
         super::tier::Tier::Full => TASK_INSTRUCTIONS.replace(BINDING, BINDING_AT_FULL),
-        _ => TASK_INSTRUCTIONS.to_string(),
+        _ => TASK_INSTRUCTIONS.clone(),
     };
     match your_tabs {
         true => told,
@@ -168,6 +178,9 @@ pub const YOUR_TABS: [&str; 2] = ["your_tabs", "open_your_tab"];
 /// The target of open_tab's step and entry for a copy of one of the user's tabs, which no call
 /// gives, as open_tab's target is its own to set.
 pub const FROM_YOUR_TABS: &str = "your tabs";
+/// The activity log's action for a reply of the user's (TF7): one that took the thread up, and
+/// one that went with tabs picked for it, which counts them as a start's entry does.
+pub const REPLIED: &str = "resumed";
 
 /// The characters an answer holds at most, whatever the tool: an agent uses little of a long one,
 /// which fills its context (#3657). Each tool's own cut comes first, where it can say how to get
@@ -606,7 +619,7 @@ fn strand_tool() -> Value {
     json!({
         "name": STRAND,
         "title": "Start a helper",
-        "description": format!("Start a helper when the same work repeats across pages: one page each, with goal as what it's to do there. Start at most {most} for each message of the user's, and a helper may start none of its own: {} stops the turn if either limit is passed. If there are more pages, do the rest yourself in your own tabs. A helper works in the tab you give it or one it opens, and what it finds comes back to you as this call's answer.", env!("PRODUCT_NAME")),
+        "description": format!("Start a helper for one part of the work, with goal as what it's to do there. When the user asks to split the work, or the same work repeats across independent sites or pages, start one helper for each site or part, all in one turn: helpers started in one turn run at the same time. Never do one part yourself and give the rest to a single helper. Start at most {most} for each message of the user's, and a helper may start none of its own: {} stops the turn if either limit is passed. If there are more parts, do the rest yourself in your own tabs. A helper works in the tab you give it or one it opens, and what it finds comes back to you as this call's answer.", env!("PRODUCT_NAME")),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -765,7 +778,7 @@ fn shared() -> Value {
         {
             "name": "list_tabs",
             "title": "List tabs",
-            "description": "List your tabs, pinned first: each one's id, title and URL, then who pinned it if it's pinned, and the profile it's in when the user has several. * marks the tab you used last. A tab the user holds, after a handoff or a take-over, is listed by its id with \"With the user until they hand it back\" and no title or URL, until they hand it back.",
+            "description": "List your tabs, pinned first: each one's id, title and URL, then who pinned it if it's pinned, and the profile it's in when the user has several. * marks the tab you used last. A tab the user holds, after a handoff, is listed by its id with \"With the user until they hand it back\" and no title or URL, until they hand it back.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -1080,7 +1093,7 @@ fn shared() -> Value {
         {
             "name": "ask_for_tab",
             "title": "Ask for a tab back",
-            "description": "Ask the user to hand back a tab they took over, when your task can't go on without it. They took it on purpose, so say why you need it, and carry on in your other tabs if you can. They're asked in the browser, and this waits for their answer: the tab back, or that they keep it. Don't ask again for a tab they keep.",
+            "description": "Ask the user to hand back a tab they kept after a handoff, when your task can't go on without it. They kept it on purpose, so say why you need it, and carry on in your other tabs if you can. They're asked in the browser, and this waits for their answer: the tab back, or that they keep it. Don't ask again for a tab they keep.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1088,6 +1101,16 @@ fn shared() -> Value {
                     "tab": tab,
                 },
                 "required": ["reason"],
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": super::keep::GIVE_TO_USER,
+            "title": "Keep as My Tab",
+            "description": "Only the user can take a tab out of your tabs and keep it as theirs, from its tile's menu, so this is always refused and moves nothing. Once they have, a call on that tab is refused: open a new tab if you still need the page.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "tab": tab },
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -1263,6 +1286,11 @@ const PROGRAM_SEARCHED: &str = "web_search";
 /// all the browser sees is that the page moved on.
 pub const MOVED_ON: &str = "moved on";
 
+/// A call held while the user's keyboard is in a field of its tab's page (#4462): its step's line
+/// while it waits (FW1), and the activity log's entry once it goes on (FW2).
+pub const TYPING: &str = "Waiting while you type";
+pub const TYPED: &str = "waited while typing";
+
 /// What a step typed shows up to, in characters.
 pub const TYPED_SHOWN: usize = 40;
 
@@ -1412,6 +1440,10 @@ pub const NO_SITE: &str = "a page";
 pub fn refusal_shown<'a>(action: &str, refused: &'a str) -> &'a str {
     match stopped_kind(action) {
         Some(_) => "",
+        // Its title is the refusal already (`words`).
+        None if action == super::keep::GIVE_TO_USER => "",
+        // A keep the core refused: its title says what was tried, and its reason is the log's.
+        None if action == super::keep::KEPT => "",
         None => refused,
     }
 }
@@ -1434,6 +1466,16 @@ pub fn failed_account(did: &Did, reason: &str) -> String {
     }
 }
 
+/// A log entry's title, as the trace says its step: done, refused, or failed as TS2 says it,
+/// with why in a step's few words (#3823).
+pub fn entry_title(did: &Did, refused: bool, failed: Option<&str>) -> String {
+    match (refused, failed) {
+        (false, Some(reason)) => failed_account(did, reason),
+        (false, None) => step_title(did, Tense::Done),
+        (true, _) => step_title(did, Tense::Failed),
+    }
+}
+
 /// A step's words in a tense, and with `object`, what it acted on: a failed step's account leaves
 /// that out (TS2), so each verb's words before its object stay in its `on`.
 fn words(did: &Did, tense: Tense, object: bool) -> String {
@@ -1447,6 +1489,14 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
     }
     if !did.line.is_empty() && tense != Tense::Now {
         return did.line.clone();
+    }
+    // Always refused, so its one sentence is what it came to, whatever the tense (KT4).
+    if did.tool == super::keep::GIVE_TO_USER {
+        return super::keep::ONLY_THE_USER.into();
+    }
+    // A keep the core refused (#4465): what the user tried, by its own menu item's name (KT1).
+    if did.tool == super::keep::KEPT && tense == Tense::Failed {
+        return super::keep::KEEP_AS_MY_TAB.into();
     }
     let site = |none: &str| match did.site.is_empty() {
         true => none.to_string(),
@@ -1695,9 +1745,10 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
         }
         MOVED_ON => return format!("Took {} back when the page moved on", site(NO_SITE)),
         PROGRAM_SEARCHED => return "Searched the web".into(),
-        // The user's Hand Back on a stopped task, with how many pages: never a title or a site.
-        PAGES_BACK if !did.target.is_empty() => {
-            return format!("{} · {}", describe(PAGES_BACK), did.target);
+        // The user's Hand Back on a stopped task, and a reply with tabs picked for it, with how
+        // many pages: never a title or a site.
+        PAGES_BACK | REPLIED if !did.target.is_empty() => {
+            return format!("{} · {}", describe(&did.tool), did.target);
         }
         action => return describe(action).to_string(),
     };
@@ -1775,7 +1826,7 @@ pub fn step_glyph(tool: &str) -> &'static str {
         "pin_tab" | "unpin_tab" => "icons/pin.svg",
         "ask" => "icons/circle-question-mark.svg",
         "upload" | "read_file" => "icons/file.svg",
-        // Three dots, as the log draws a thought (spec-thread-stage.md).
+        // Three dots, as the log draws a thought (docs/ux-spec.md › Spaces › Threads).
         "thought" => "icons/ellipsis.svg",
         SEARCHED | PROGRAM_SEARCHED => "icons/search.svg",
         _ => "icons/globe.svg",
@@ -1817,7 +1868,7 @@ const JUDGED_FIRST: [&str; 6] = [
 ];
 
 /// Whether a step's line is the product's account alone, whatever the assistant sent for it: the
-/// one list (window-and-threads.md, Whose words, limit b, as TS3 has it). That's a step that
+/// one list, so a line can't promise what the account won't. That's a step that
 /// changes something beyond its page (an order or a payment, a message sent, a request that may
 /// change something, a file saved, a sign-in, a bank's site, a tab closed or thrown away, a fenced
 /// site), one a page permission stopped, one that was `refused`, and one that waits on the user
@@ -2065,7 +2116,10 @@ pub fn describe(action: &str) -> &'static str {
         "passkey" => "Handed you a tab for your passkey",
         "ask_for_tab" => "Asked for a tab back",
         "kept" => "You kept the tab",
+        // Always refused, so what it did is that it couldn't (KT4).
+        super::keep::GIVE_TO_USER => super::keep::ONLY_THE_USER,
         MOVED_ON => "Took the tab back when the page moved on",
+        TYPED => "Waited while you typed",
         "run_steps" => "Ran steps",
         "wait" => "Waited for the page",
         "check" => "Looked for text on the page",
@@ -2074,7 +2128,7 @@ pub fn describe(action: &str) -> &'static str {
         "title" => "Named the thread",
         "ask" => "Asked you",
         "answered" => "You answered",
-        "resumed" => "You replied",
+        REPLIED => "You replied",
         // AL1–AL3 (batch 28).
         "finish" => "Replied",
         "done" => "Went quiet",
@@ -2115,6 +2169,28 @@ mod note_tests {
         assert!(!INSTRUCTIONS.contains("`note`") && TASK_INSTRUCTIONS.contains("`note`"));
     }
 
+    /// The most helpers a thread is told it may start, in the strand tool and in its brief, is
+    /// the count the browser stops its turn past (#4464), and no other.
+    #[test]
+    fn the_helpers_a_thread_is_told_it_may_start_are_the_most_it_may() {
+        let most = crate::tokens::agents::helpers::MOST.to_string();
+        let tool = strand_tool()["description"].as_str().unwrap().to_string();
+        for (what, told) in [
+            ("the strand tool", tool.as_str()),
+            ("the brief", TASK_INSTRUCTIONS.as_str()),
+        ] {
+            let caps: Vec<String> = (1..=99)
+                .map(|n| n.to_string())
+                .filter(|n| {
+                    told.contains(&format!("at most {n} for each"))
+                        || told.contains(&format!("up to {n}, all"))
+                })
+                .collect();
+            assert_eq!(caps, [most.clone()], "{what}: {told}");
+            assert!(!told.contains('{'), "{what} left a gap: {told}");
+        }
+    }
+
     /// A task is told the same below Full access; at Full access it may finish an order it was
     /// asked for, only as the user said it, and asks otherwise. At every level it's told never to
     /// file, sign or accept terms it wasn't asked to, nor to take filling in for sending.
@@ -2125,10 +2201,10 @@ mod note_tests {
             TASK_INSTRUCTIONS.contains(BINDING),
             "the instructions lost BINDING"
         );
-        assert_eq!(task_instructions(Tier::Look, true), TASK_INSTRUCTIONS);
-        assert_eq!(task_instructions(Tier::Work, true), TASK_INSTRUCTIONS);
+        assert_eq!(task_instructions(Tier::Look, true), *TASK_INSTRUCTIONS);
+        assert_eq!(task_instructions(Tier::Work, true), *TASK_INSTRUCTIONS);
         let full = task_instructions(Tier::Full, true);
-        assert_ne!(full, TASK_INSTRUCTIONS);
+        assert_ne!(full, *TASK_INSTRUCTIONS);
         assert!(full.contains(BINDING_AT_FULL) && !full.contains(BINDING));
         assert!(
             !full.contains("such as a checkout"),

@@ -298,6 +298,7 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
+        kept: Vec::new(),
     };
     let mut cards: Vec<TaskCard> = (FIRST_TASK..).zip(TASKS).map(card).collect();
     // PREVIEW_SESSION=working, done or open shows an outside agent's card alone: at work after it
@@ -497,6 +498,7 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         title: title.into(),
         about: format!("{PRODUCT} · Working").into(),
         asked: "Find two tickets for Saturday's concert, in the stalls".into(),
+        asked_images: Vec::new(),
         page: None,
         chips: Vec::new(),
         lines: vec![Line::Trace(Trace {
@@ -514,7 +516,6 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         ],
         on: Some(FIRST_TASK + 200),
         handed: Vec::new(),
-        held: Vec::new(),
         stoppable: true,
         live: Default::default(),
         open: None,
@@ -523,8 +524,11 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         tier: Default::default(),
         finished: Vec::new(),
         folder: None,
+        files: Vec::new(),
+        adds_files: false,
+        images_in: true,
         model: Some(model(Cli::Claude, Some("Opus"))),
-        effort: Some((Cli::Claude.caps(), None, None)),
+        effort: Some((Cli::Claude.efforts().to_vec(), None, None)),
         queued: Vec::new(),
     };
     group_talk(&mut talk, &items);
@@ -794,7 +798,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
                 ),
                 done(0, before),
                 Line::Said("Two seats in row 12 are in the basket.".into()),
-                Line::You("Put the tickets in the folder too.".into()),
+                Line::you("Put the tickets in the folder too."),
                 said(
                     102,
                     IloKind::TierChanged {
@@ -834,7 +838,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
             match state.as_str() {
                 "picked-up" => lines.extend([
                     line(100, IloKind::Resumed { tier: Tier::Work }),
-                    Line::You("Are there two together for Sunday too?".into()),
+                    Line::you("Are there two together for Sunday too?"),
                     working(10, "Reading this page"),
                 ]),
                 "gone" => lines.push(line(100, IloKind::Gone)),

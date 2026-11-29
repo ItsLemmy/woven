@@ -92,11 +92,6 @@ impl World {
                 "{event:?} let the tab go from {before:?} without a log entry saying how"
             );
         }
-        if actions.has(Actions::TAKE_BACK) {
-            // bc_tab_take_back: the session ends, and with it what the agent was doing.
-            self.core_held = true;
-            self.acting = false;
-        }
         if actions.has(Actions::HAND_BACK) {
             self.core_held = false;
         }
@@ -145,9 +140,6 @@ impl World {
                 }
             });
         }
-        if self.tab == Place::Agents && !self.unheard {
-            go("the user takes it over", &|w| _ = w.app(Event::TakeOver));
-        }
         if self.may_act() {
             go("the page asks for a passkey", &|w| {
                 w.core_held = true;
@@ -172,7 +164,7 @@ impl World {
             assert_eq!(*w, before, "B's ask changed the tab");
         });
         if self.life != Life::Free {
-            go("the user hands it back", &|w| _ = w.app(Event::HandBack));
+            go("the user replies", &|w| _ = w.app(Event::HandBack));
         }
         // The core reports a page only for a tab it holds.
         if self.core_held && self.tab == Place::Agents {
@@ -305,7 +297,7 @@ impl World {
     }
 
     /// The world once things settle: the app hears, A's action finishes, the timer fires, and
-    /// the user answers and hands back what they hold.
+    /// the user answers and replies, which hands back what they hold.
     fn settled(&self) -> World {
         let mut world = self.clone();
         if world.unheard {
@@ -318,7 +310,7 @@ impl World {
             world = world.after("the handoff's 15 minutes pass");
         }
         if world.life != Life::Free {
-            world = world.after("the user hands it back");
+            world = world.after("the user replies");
         }
         world
     }

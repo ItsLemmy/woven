@@ -3,18 +3,16 @@
 //! here (#4086). The tiers' names are the tier table's (agents/tier.rs).
 
 use crate::agents::kept;
+use crate::agents::task::Folded;
 use crate::agents::task::ilo::{
     HelpersLimit as Limit, IloButton, IloKind, LeftOut, NotGiven, SignedInWith,
 };
-use crate::agents::task::{Folded, Live};
 use crate::agents::tier::{self, Tier, Why};
 use crate::agents::tools::StepKind;
 use crate::product::PRODUCT;
 
 /// The product's name, before each of its lines' words.
 pub const MARK: &str = PRODUCT;
-/// The live line's button, and a Stopped line's first.
-pub const TAKE_OVER: &str = "Take Over";
 pub const STOP: &str = "Stop";
 
 /// The assistant's own words as a screen reader is told them, the first line of its answer: the
@@ -106,32 +104,11 @@ pub fn fold(took: Option<u64>, so_far: u64) -> (String, String) {
     }
 }
 
-/// The live line's button while the user has the task's page.
-pub const HAND_BACK: &str = "Hand Back";
-
-/// Z34: the way back on a tab the user handed the thread, its tooltip, name and menu item. It's
-/// worded to sit beside Take Over and Hand Back and be mistaken for neither.
+/// Z34: the way back on a tab the user handed the thread, its tooltip, name and menu item.
 pub const RETURN_TAB: &str = "Return to Your Tabs";
 
 /// Z35: spoken after a handed tab's own words on its tile in the thread, and never drawn.
 pub const YOUR_TAB: &str = "Your tab";
-
-/// The live line's words in a state other than working, one entry each, or None for no line:
-/// waiting at a refused or a handed step, ilo's line with its own buttons is the last over the
-/// field (the lead, 20:22Z).
-pub fn live(live: &Live) -> Option<String> {
-    match live {
-        Live::Working => None,
-        Live::Refused | Live::Handed => None,
-        Live::Yours { site: None, .. } => Some(crate::agents::task::DRIVING.into()),
-        Live::Yours {
-            site: Some(site), ..
-        } => Some(format!("You're driving {site}")),
-        // The question's own line says it, with its answers.
-        Live::Asked => None,
-    }
-}
-
 /// A line's words after the mark: ilo's own, then the name it takes from a page or a site, if it
 /// has one, which is drawn apart from them.
 pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
@@ -164,6 +141,10 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
         IloKind::TierChanged { to, .. } => {
             (format!("· You set this thread to {}", to.label()), None)
         }
+        // KT2: the page's own title, quoted, then where it went.
+        IloKind::KeptTab { title } => ("· You kept".into(), Some(title.to_string())),
+        // AP9 (batch 30): the model's name as its listing gives it, set apart as a name is.
+        IloKind::Switched { model } => ("· You switched to".into(), Some(model.to_string())),
         // The pages it held then, by their count alone (Z17).
         IloKind::YouStopped { pages, client } => {
             let mut said = format!("· {YOU_STOPPED}");
@@ -204,6 +185,30 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
         IloKind::EndedLeft => (format!("ended what {agent} had left running"), None),
         // The user is the subject, as of a change of level.
         IloKind::Revoked { folder } => ("\u{b7} You revoked".into(), Some(folder.to_string())),
+        // G2, its twin.
+        IloKind::Added {
+            what: LeftOut::Folder(name) | LeftOut::File(name),
+        } => ("\u{b7} You added".into(), Some(name.to_string())),
+        IloKind::Added {
+            what: LeftOut::Files(files),
+        } => (format!("\u{b7} You added {files} files"), None),
+        // RF2, the twin of G2.
+        IloKind::Removed {
+            what: LeftOut::Folder(name) | LeftOut::File(name),
+        } => ("\u{b7} You removed".into(), Some(name.to_string())),
+        IloKind::Removed {
+            what: LeftOut::Files(files),
+        } => (format!("\u{b7} You removed {files} files"), None),
+        // CF1: a copy that failed mid-thread, `tail` ending it after the name.
+        IloKind::NotCopiedHere {
+            what: LeftOut::Folder(name) | LeftOut::File(name),
+        } => ("\u{b7} Couldn\u{2019}t copy".into(), Some(name.to_string())),
+        IloKind::NotCopiedHere {
+            what: LeftOut::Files(files),
+        } => (
+            format!("\u{b7} Couldn\u{2019}t copy {files} files to this thread"),
+            None,
+        ),
         IloKind::FolderGone { folder } => ("revoked".into(), Some(folder.to_string())),
         // X6c: what the copy that failed would have given, by its count.
         IloKind::NotCopied {
@@ -262,10 +267,20 @@ pub fn stored(kind: &IloKind, agent: &str) -> String {
     let unnamed = match kind {
         IloKind::NotCopied {
             left: LeftOut::File(_),
+        }
+        | IloKind::Added {
+            what: LeftOut::File(_),
+        }
+        | IloKind::Removed {
+            what: LeftOut::File(_),
+        }
+        | IloKind::NotCopiedHere {
+            what: LeftOut::File(_),
         } => Some("a file"),
         IloKind::StartedWithout { .. }
         | IloKind::NotCopied { .. }
         | IloKind::Revoked { .. }
+        | IloKind::Added { .. }
         | IloKind::FolderGone { .. } => Some("a folder"),
         _ => None,
     };
@@ -298,6 +313,10 @@ pub fn tail(kind: &IloKind) -> Option<String> {
             ..
         } => Some(format!(": {PRODUCT} keeps it from threads")),
         IloKind::FolderGone { .. } => Some(format!(": {PRODUCT} couldn't find it")),
+        IloKind::KeptTab { .. } => Some(" as your tab".into()),
+        IloKind::NotCopiedHere {
+            what: LeftOut::File(_) | LeftOut::Folder(_),
+        } => Some(" to this thread".into()),
         IloKind::NotCopied {
             left: LeftOut::File(_) | LeftOut::Folder(_),
         } => Some(format!(": {PRODUCT} couldn't copy it")),
@@ -329,12 +348,18 @@ pub fn body(kind: &IloKind, at: &str) -> Option<String> {
             SignedInWith::Saved(account) => format!("With your saved login, {account}"),
             SignedInWith::Extension(name) => format!("With {name}"),
         }),
-        IloKind::Yours { .. } | IloKind::TabBack { .. } | IloKind::TierChanged { .. } => None,
+        IloKind::Yours { .. }
+        | IloKind::TabBack { .. }
+        | IloKind::TierChanged { .. }
+        | IloKind::Switched { .. } => None,
         IloKind::YouStopped { .. } => None,
         IloKind::Helpers { .. } | IloKind::NotOurTools => None,
         IloKind::StartedWithout { .. }
         | IloKind::EndedLeft
         | IloKind::Revoked { .. }
+        | IloKind::Added { .. }
+        | IloKind::Removed { .. }
+        | IloKind::NotCopiedHere { .. }
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => None,
         IloKind::Resumed { .. } => None,
@@ -343,7 +368,7 @@ pub fn body(kind: &IloKind, at: &str) -> Option<String> {
         | IloKind::NotKept
         | IloKind::NoProfile
         | IloKind::NoSpace => None,
-        IloKind::Kept { .. } => None,
+        IloKind::Kept { .. } | IloKind::KeptTab { .. } => None,
     }
 }
 
@@ -355,11 +380,10 @@ pub fn count(count: u32) -> Option<String> {
 /// A button's words.
 pub fn button(button: IloButton) -> &'static str {
     match button {
-        IloButton::TakeOver => TAKE_OVER,
         IloButton::Raise(Tier::Look) => "Look only",
         IloButton::Raise(Tier::Work) => "Give Work on pages",
         IloButton::Raise(Tier::Full) => "Give Full access",
-        IloButton::HandBack | IloButton::PagesBack => "Hand Back",
+        IloButton::PagesBack => "Hand Back",
         IloButton::ShowPage => "Show Page",
         IloButton::NotNow => "Not Now",
         IloButton::StartAgain => "Start Again",

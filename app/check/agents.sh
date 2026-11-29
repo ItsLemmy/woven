@@ -824,6 +824,7 @@ if [ -n "$mac" ]; then
   launch_frame="$profile_dir/launch-frame"
   cat > "$out/box-claude.c" << 'EOF'
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -1059,6 +1060,22 @@ int main(int argc, char **argv) {
   /* The first message, whole. */
   int c;
   while ((c = getchar()) != EOF && c != '\n') {}
+  /* Its conversation, where Claude Code files a kept one: its home's projects, in a folder named
+     for the run's folder, each character but a letter or a digit a dash. */
+  char cwd[1024], name[1024], conversation[3072];
+  if (getcwd(cwd, sizeof cwd)) {
+    size_t n = 0;
+    for (const char *at = cwd; *at && n < sizeof name - 1; at++)
+      name[n++] = isalnum((unsigned char)*at) ? *at : '-';
+    name[n] = 0;
+    snprintf(conversation, sizeof conversation, "%s/projects", CLAUDE_HOME);
+    mkdir(conversation, 0700);
+    snprintf(conversation, sizeof conversation, "%s/projects/%s", CLAUDE_HOME, name);
+    mkdir(conversation, 0700);
+    strncat(conversation, "/check.jsonl", sizeof conversation - strlen(conversation) - 1);
+    FILE *kept = fopen(conversation, "w");
+    if (kept) fputs("{}\n", kept), fclose(kept);
+  }
   char text[64];
   snprintf(text, sizeof text, "%d", (int)getpid());
   put("pid", text);
@@ -1118,7 +1135,8 @@ int main(int argc, char **argv) {
 EOF
   cc -O -o "$versions/2.1.316" "$out/box-claude.c" \
     -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" \
-    -DMARKED="\"$marked_profile\"" -DNEIGHBOURS="\"$neighbours\"" ||
+    -DMARKED="\"$marked_profile\"" -DNEIGHBOURS="\"$neighbours\"" \
+    -DCLAUDE_HOME="\"$marked_profile/Assistants/Claude\"" ||
     fail "cc couldn't build the box's stand-in for claude"
   # A stand-in for codex beside it, as the CLI's installer puts one in ~/.local/bin, that answers the
   # app-server calls: signed in, models of its own, a turn that ends with an answer. Never the real
@@ -1158,7 +1176,8 @@ PYEOF
   mv "$versions/2.1.316" "$out/box-claude"
   cc -O -DFAIL_LOGIN -o "$versions/2.1.316" "$out/box-claude.c" \
     -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" \
-    -DMARKED="\"$marked_profile\"" -DNEIGHBOURS="\"$neighbours\"" ||
+    -DMARKED="\"$marked_profile\"" -DNEIGHBOURS="\"$neighbours\"" \
+    -DCLAUDE_HOME="\"$marked_profile/Assistants/Claude\"" ||
     fail "cc couldn't build the box's failing stand-in for claude"
   ln -s "$versions/2.1.316" "$home/.local/bin/claude"
   printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' '#include <sys/types.h>' \
@@ -1401,6 +1420,34 @@ PY
     expect '^browser: menu window hidden$' "a press at $press left the menu near the screen's edge up" "$opened"
     menu_window_gone "a press at $press closed the thread's model menu near the screen's edge"
   done
+  # The Claude thread's own folder under Claude Code's projects, which its run in the box wrote,
+  # goes with the thread, and nothing else there does (#4437): Remove All in Settings, Threads,
+  # takes the finished thread, and a folder of another program's beside it stays. Its home in the
+  # box is the profile's Assistants/Claude, woven's own.
+  projects="$marked_profile/Assistants/Claude/projects"
+  own=$(ls "$projects" 2>/dev/null | grep -c -- '-Kept-tasks-' || true)
+  [ "$own" = 1 ] || fail "the thread's claude in its box made $own folders of its own under projects"
+  theirs="$projects/-Users-someone-Code-app"
+  mkdir -p "$theirs"
+  echo '{}' > "$theirs/conversation.jsonl"
+  send menu Settings…
+  expect '^browser: settings shown ' "Settings… didn't show Settings for Remove All"
+  settings_drew
+  if ! grep '^browser: settings shown ' "$log" | tail -1 | grep -q ' Threads$'; then
+    send clickkey $(drawn "toolbar Threads")
+    expect '^browser: settings tab Threads$' "a click on Threads didn't show its section"
+  fi
+  settings_drew Threads
+  in_sight "remove kept threads" || fail "Settings drew no Remove All for the kept thread"
+  post clickkey $at
+  expect '^browser: alert shown Remove 1 thread?$' "Remove All didn't ask first"
+  send choose "Remove All"
+  expect_late "^browser: kept tasks: 1 removed, 0 couldn't be\$" "Remove All didn't remove the kept thread"
+  left=$(ls "$projects" | grep -c -- '-Kept-tasks-' || true)
+  [ "$left" = 0 ] || fail "the removed thread left its folder under projects"
+  [ -f "$theirs/conversation.jsonl" ] || fail "Remove All touched a folder under projects no thread made"
+  send key w cmd
+  expect '^browser: settings hidden$' "⌘W didn't hide Settings after Remove All"
   # Sign Out, from its ⋯, asks first, and claude's own sign-out takes the file away.
   send menu Settings…
   expect '^browser: settings shown ' "Settings… didn't show Settings for Sign Out"
@@ -1436,7 +1483,8 @@ PY
   # profile goes.
   cc -O -DHOLD -o "$versions/2.1.316.new" "$out/box-claude.c" \
     -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" \
-    -DMARKED="\"$marked_profile\"" -DNEIGHBOURS="\"$neighbours\"" &&
+    -DMARKED="\"$marked_profile\"" -DNEIGHBOURS="\"$neighbours\"" \
+    -DCLAUDE_HOME="\"$marked_profile/Assistants/Claude\"" &&
     mv -f "$versions/2.1.316.new" "$versions/2.1.316" ||
     fail "the stand-in whose sign-in stays open didn't replace the one that signs in"
   # The button stays where Sign In was, as after the failed sign-in.
@@ -1485,7 +1533,7 @@ PY
     fail "the profile's history kept $rows of the sign-in window's pages, its redirect's hop to the callback among them"
   rm -f "$agents_file"
   rm -rf "$home" "$marked_profile" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
-  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own: a first sign-in its CLI fails shows on its row the CLI's plain sentence and none of the sentence after it that names its folder, and Try Again signs in through its server on localhost, its page in a sign-in window of its own that logs and keeps none of it, its cache cleared as it closes and, after a quit, no file of the profile holding its code or state and no row of its history its redirect's hop to the callback, while the user's own page of the same site stays, its sign-in landing in the profile's Assistants/Claude through Claude Code 2.1.332's own save, a lock folder taken and a new file renamed into place, neither left behind, which Sign Out takes away with no auth logout; and one left open as the user quits goes too, the quit waiting for its cache to clear before the profile goes, and no file or history row holding it after; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's, its profile in a folder named a+b (1) [x] café, whose name it sees while the metadata of its neighbours a+b (1) [x] cafe and aab (1) [x] café is denied"
+  boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own: a first sign-in its CLI fails shows on its row the CLI's plain sentence and none of the sentence after it that names its folder, and Try Again signs in through its server on localhost, its page in a sign-in window of its own that logs and keeps none of it, its cache cleared as it closes and, after a quit, no file of the profile holding its code or state and no row of its history its redirect's hop to the callback, while the user's own page of the same site stays, its sign-in landing in the profile's Assistants/Claude through Claude Code 2.1.332's own save, a lock folder taken and a new file renamed into place, neither left behind, which Sign Out takes away with no auth logout; and one left open as the user quits goes too, the quit waiting for its cache to clear before the profile goes, and no file or history row holding it after; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's, its profile in a folder named a+b (1) [x] café, whose name it sees while the metadata of its neighbours a+b (1) [x] cafe and aab (1) [x] café is denied, and Remove All takes the folder its run wrote under projects and nothing else there"
 fi
 if [ "$driven" = 1 ]; then
   echo "ok: $made, the Space button's menu and ⌃1 to ⌃9, as a task's does, refuses an agent the user's tab, ad blocking, passwords, DevTools, a profile's settings and any action agents lack, with why in the activity log, and comes back as no Space of the user's$session_page$connected$commanded$tasks_found$boxed. The user's tab came from the run's own server."

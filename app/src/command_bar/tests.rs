@@ -269,6 +269,7 @@ impl Host for Recorder {
         effort: Option<&'static str>,
         files: Picked,
         tabs: crate::agents::task::handed::Picked,
+        pictures: Vec<crate::agents::picture::Picture>,
         _: &mut App,
     ) {
         let tabs = match tabs.is_empty() {
@@ -281,6 +282,11 @@ impl Host for Recorder {
         };
         let model = model.map_or(String::new(), |model| format!(" with {model:?}"));
         let effort = effort.map_or(String::new(), |effort| format!(" effort {effort}"));
+        // The tabs picked, by the addresses the thread opens copies of.
+        let pages = match files.pages.is_empty() {
+            true => String::new(),
+            false => format!(" pages {}", files.pages.join(" ")),
+        };
         // The files by name and the folder by its path, as the start is given them.
         let name =
             |path: &std::path::Path| path.file_name().unwrap().to_string_lossy().into_owned();
@@ -299,8 +305,12 @@ impl Host for Recorder {
             Some(folder) => format!(" folder {}", name(folder.root())),
             None => String::new(),
         };
+        let images = match pictures.len() {
+            0 => String::new(),
+            count => format!(" images {count}"),
+        };
         self.record(format!(
-            "task {agent} {asked}{tier}{model}{effort}{files}{tabs}"
+            "task {agent} {asked}{tier}{model}{effort}{files}{pages}{tabs}{images}"
         ));
     }
 
@@ -313,9 +323,10 @@ impl Host for Recorder {
         effort: Option<&'static str>,
         files: Picked,
         tabs: crate::agents::task::handed::Picked,
+        pictures: Vec<crate::agents::picture::Picture>,
         cx: &mut App,
     ) {
-        self.run_task(agent, asked, tier, model, effort, files, tabs, cx);
+        self.run_task(agent, asked, tier, model, effort, files, tabs, pictures, cx);
         self.record("at rest".into());
     }
 
@@ -379,15 +390,11 @@ fn settings_heading(cli: Cli) -> String {
 /// The agents the host offers: each ready, at its limit if it has a reset time. Claude offers
 /// Haiku and Sonnet and runs on Haiku, and Codex offers none and runs on its own default.
 fn agents(listed: &[(&str, Option<&str>)]) -> Option<TaskAgents> {
-    let agents = (listed.iter())
+    let agents: Vec<TaskAgent> = (listed.iter())
         .map(|&(id, resets)| TaskAgent {
             id: id.to_string().into(),
             name: id.to_string().into(),
-            glyph: if id == "claude" {
-                "icons/terminal.svg"
-            } else {
-                "icons/square-terminal.svg"
-            },
+            efforts: vec![(String::new(), efforts_of(id).to_vec())],
             model: (id == "claude").then(|| "Haiku".into()),
             model_id: if id == "claude" { "haiku" } else { "" }.into(),
             models: match id {
@@ -401,10 +408,13 @@ fn agents(listed: &[(&str, Option<&str>)]) -> Option<TaskAgents> {
             ..TaskAgent::default()
         })
         .collect();
+    // The list's own order is the order given.
+    let first = agents.first().map(|agent| agent.id.clone());
     Some(TaskAgents {
         agents,
         known: true,
         signed_out: Vec::new(),
+        first,
     })
 }
 
@@ -3595,11 +3605,7 @@ impl Bar {
         self.window
             .read_with(&self.cx.cx, |bar, _| {
                 let tier = bar.ask.as_ref().map(|ask| ask.tier).unwrap_or_default();
-                let model = match bar.composer_assistant() {
-                    Some(agent) => model_words(agent, &bar.composer_model().unwrap_or_default()),
-                    None => SIGN_IN.to_string(),
-                };
-                (tier.label().to_string(), model)
+                (tier.label().to_string(), bar.model_chip().1)
             })
             .unwrap()
     }
@@ -3645,6 +3651,15 @@ impl Bar {
         &mut self,
         open: fn(&mut CommandBar, &mut Window, &mut Context<CommandBar>),
     ) -> Option<(Vec<String>, Chosen)> {
+        self.menu_after(|bar| {
+            (bar.window)
+                .update(&mut bar.cx.cx, |bar, window, cx| open(bar, window, cx))
+                .unwrap();
+        })
+    }
+
+    /// The menu `act` showed, if one: its rows marked as `shown_menu` has them, and what closes it.
+    fn menu_after(&mut self, act: impl FnOnce(&mut Self)) -> Option<(Vec<String>, Chosen)> {
         let shown: Rc<RefCell<Option<(Vec<MenuEntry>, Chosen)>>> = Rc::default();
         let into = shown.clone();
         self.cx.update(|_, cx| {
@@ -3653,9 +3668,7 @@ impl Bar {
             )))
         });
         self.cx.run_until_parked();
-        (self.window)
-            .update(&mut self.cx.cx, |bar, window, cx| open(bar, window, cx))
-            .unwrap();
+        act(self);
         let (items, chosen) = shown.borrow_mut().take()?;
         let rows = (items.iter())
             .map(|item| {
@@ -3694,21 +3707,22 @@ impl Bar {
             .unwrap()
     }
 
-    /// Picks the add menu's row in the composer, and answers the system's panel with `paths`,
-    /// after checking it offers files and folders together, several at once.
+    /// Picks the add menu's Folder… in the composer where `paths` are folders alone, else its
+    /// File…, the menu's last two rows, and answers the system's panel with `paths`, after
+    /// checking it offers folders one at a time, or files several at once.
     fn add(&mut self, paths: Vec<std::path::PathBuf>) {
         let (rows, chosen) = self.menu_of(PLUS_ID).expect("the plus showed no menu");
-        assert_eq!(
-            rows,
-            [MenuEntry::label(crate::plus::FILE_OR_FOLDER).to_string()]
-        );
-        self.pick(chosen, 0);
+        let last = [crate::plus::FILE, crate::plus::FOLDER].map(|row| MenuEntry::label(row));
+        assert!(rows.ends_with(&last.map(String::from)), "{rows:?}");
+        let folder = paths.iter().all(|path| path.is_dir());
+        self.pick(chosen, rows.len() - 2 + usize::from(folder));
         assert!(self.cx.did_prompt_for_paths(), "no panel opened");
         self.cx.simulate_path_prompt_response(|asked| {
-            assert!(
-                asked.files && asked.directories && asked.multiple,
-                "the panel doesn't offer files and folders, several at once"
-            );
+            let offers = match folder {
+                true => asked.directories && !asked.files && !asked.multiple,
+                false => asked.files && !asked.directories && asked.multiple,
+            };
+            assert!(offers, "the panel offers what its row doesn't say");
             Some(paths)
         });
         self.cx.run_until_parked();
@@ -3995,8 +4009,8 @@ fn the_effort_menu_checks_the_models_own_default_and_passes_none_for_it(cx: &mut
     let claude = TaskAgent {
         id: "claude".into(),
         name: "claude".into(),
-        glyph: "icons/terminal.svg",
         default_id: Some("opus".into()),
+        efforts: vec![(String::new(), efforts_of("claude").to_vec())],
         models: [
             ("opus", "Opus 5.5"),
             ("legacy", "Opus 4.7"),
@@ -4014,6 +4028,7 @@ fn the_effort_menu_checks_the_models_own_default_and_passes_none_for_it(cx: &mut
             agents: vec![claude],
             known: true,
             signed_out: Vec::new(),
+            first: Some("claude".into()),
         })),
         ..Recorder::default()
     };
@@ -4323,15 +4338,21 @@ fn tab_and_the_switch_go_between_search_and_ask_in_the_new_tab_bar(cx: &mut Test
 #[gpui::test]
 fn with_no_assistant_ready_the_new_tab_bar_shows_no_switch(cx: &mut TestAppContext) {
     let mut bar = Bar::with_agents(cx, &[]);
-    bar.host.agents.borrow_mut().as_mut().unwrap().signed_out =
-        vec![("codex".into(), "Codex".into())];
+    if let Some(offered) = bar.host.agents.borrow_mut().as_mut() {
+        offered.signed_out = vec![("codex".into(), "Codex".into())];
+        offered.first = Some("codex".into());
+    }
     bar.cx.cx.update(task_agents_changed);
     bar.cx.run_until_parked();
     assert_eq!(bar.switch(), None);
     assert_eq!(bar.placeholder(), "Search or enter address");
     bar.keys("tab");
     assert_eq!(bar.composer(), (true, String::new()));
-    assert_eq!(bar.choices().1, SIGN_IN, "⇥ didn't offer setting one up");
+    assert_eq!(
+        bar.choices().1,
+        "Sign In to Codex",
+        "⇥ didn't offer setting one up"
+    );
     assert_eq!(bar.switch(), None, "the composer showed the switch");
     assert_eq!(bar.placeholder(), "Ask anything");
 
@@ -4456,7 +4477,9 @@ fn agents_at_their_limit_or_none_ready(cx: &mut TestAppContext) {
     assert_eq!(bar.chip_and_hint(), (None, false, false));
     bar.keys("tab");
     assert_eq!(bar.choices().1, SIGN_IN);
-    bar.keys("enter");
+    // ↩, with none to start on or sign in to, opens the chip's menu, which leads to one.
+    let opened = bar.shown_menu(|bar, window, cx| bar.go(&Go, window, cx));
+    assert!(opened.is_some(), "↩ did nothing");
     assert!(!bar.calls().iter().any(|call| call.starts_with("task")));
     assert!(bar.is_open());
     let (rows, chosen) = bar.choice_menu(true);
@@ -4565,8 +4588,56 @@ fn the_ask_lists_the_agents_as_the_browser_learns(cx: &mut TestAppContext) {
     assert!(bar.calls().contains(&"task codex book a table".to_string()));
 }
 
+/// The composer names the assistant its profile last started a thread on, signed in or not: one
+/// signed out isn't swapped for one that is, its chip says to sign in to it, and ↩ starts its
+/// sign-in, the draft kept and nothing sent. A click on the chip opens its menu, `Sign In to
+/// {name}` first and the others after it, so the composer can always switch. Once it's signed in
+/// nothing sends by itself: the chip is its own and the next ↩ starts on it.
+#[gpui::test]
+fn the_last_started_stays_named_while_signed_out(cx: &mut TestAppContext) {
+    let mut bar = Bar::with_agents(cx, &[("claude", None)]);
+    *bar.host.last.borrow_mut() = Opens {
+        model: Some(("codex".into(), String::new())),
+        ..Opens::default()
+    };
+    if let Some(offered) = bar.host.agents.borrow_mut().as_mut() {
+        offered.signed_out = vec![("codex".into(), "Codex".into())];
+    }
+    bar.cx.cx.update(task_agents_changed);
+    bar.cx.run_until_parked();
+    bar.type_text("pick a seat");
+    bar.keys("tab");
+    assert_eq!(bar.choices().1, "Sign In to Codex");
+    bar.host.calls.borrow_mut().clear();
+    bar.keys("enter");
+    assert_eq!(bar.calls(), ["sign in codex"], "↩ on one signed out");
+    assert_eq!(bar.composer(), (true, "pick a seat".to_string()));
+    let (rows, chosen) = (bar.shown_menu(CommandBar::model_menu)).expect("the chip opened no menu");
+    assert_eq!(rows[1], "~ Sign In to Codex ↗", "{rows:?}");
+    assert_eq!(
+        rows[2],
+        settings_heading(Cli::Claude),
+        "the others after it"
+    );
+    let sign_ins = rows.iter().filter(|row| row.contains("Sign In")).count();
+    assert_eq!(sign_ins, 1, "Codex was offered twice: {rows:?}");
+    assert!(bar.calls().is_empty(), "the click signed in");
+    bar.pick(chosen, 1);
+    assert_eq!(bar.calls(), ["sign in codex"], "its first row");
+    assert_eq!(bar.composer(), (true, "pick a seat".to_string()));
+    *bar.host.agents.borrow_mut() = agents(&[("claude", None), ("codex", None)]);
+    bar.cx.cx.update(task_agents_changed);
+    bar.cx.run_until_parked();
+    assert_eq!(bar.calls(), [] as [&str; 0], "it sent by itself");
+    assert_eq!(bar.choices().1, "Codex");
+    bar.keys("enter");
+    // On the model the profile kept with it, its own default.
+    let calls = bar.calls();
+    assert_eq!(calls, [r#"task codex pick a seat with """#]);
+}
+
 /// ↩ pressed before the browser has learned which agents are ready isn't lost: the thread starts
-/// on the first ready one as soon as the browser learns it, as if ↩ came then.
+/// on the one it names as soon as the browser learns it, as if ↩ came then.
 #[gpui::test]
 fn enter_before_the_agents_are_learned_starts_the_thread_once_they_are(cx: &mut TestAppContext) {
     let mut bar = Bar::with_agents(cx, &[]);
@@ -5877,8 +5948,9 @@ fn what_the_plus_added_goes_with_the_composer(cx: &mut TestAppContext) {
     bar.add(vec![trip.join("seats.pdf"), trip.clone()]);
     bar.keys("tab tab");
     assert!(!bar.drawn(|bar| bar.files_at.get()), "the files stayed");
-    let (_, chosen) = bar.menu_of(PLUS_ID).unwrap();
-    bar.pick(chosen, 0);
+    // The folder again, on Folder…, the menu's last row.
+    let (rows, chosen) = bar.menu_of(PLUS_ID).unwrap();
+    bar.pick(chosen, rows.len() - 1);
     bar.keys("tab");
     bar.cx
         .simulate_path_prompt_response(|_| Some(vec![trip.clone()]));
@@ -5995,4 +6067,234 @@ fn the_bars_model_trigger_says_its_assistant_and_its_model(cx: &mut TestAppConte
     );
 }
 
+/// What a screen reader has of the bar: each named node by its role, and what the live region
+/// says.
+fn bar_read_out(bar: &mut Bar) -> (Vec<(String, String)>, Option<String>) {
+    use gpui::accesskit::Role;
+    bar.cx.run_until_parked();
+    let tree = bar.cx.a11y_tree().expect("GPUI built a tree");
+    let named = (tree.nodes.iter())
+        .filter(|(_, node)| node.role() == Role::Button)
+        .filter_map(|(_, node)| Some((format!("{:?}", node.role()), node.label()?.to_string())))
+        .collect();
+    let told = (tree.nodes.iter())
+        .find(|(_, node)| node.role() == Role::Status)
+        .and_then(|(_, node)| node.value().map(String::from));
+    (named, told)
+}
+
+fn bar_paste(bar: &mut Bar, item: gpui::ClipboardItem) {
+    bar.cx.write_to_clipboard(item);
+    bar.cx.dispatch_action(text_input::Paste);
+    bar.cx.run_until_parked();
+}
+
+/// PC1 and PC2 in ⌘T's composer: a long paste and an image are chips beside the words, each
+/// said and announced, and go with the thread's start, the paste after the words.
+#[gpui::test]
+fn the_composer_holds_a_long_paste_and_an_image_for_the_start(cx: &mut TestAppContext) {
+    let mut bar = composing(cx, false);
+    bar.cx.simulate_a11y_activation();
+    let long = (1..=12)
+        .map(|row| format!("row {row}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    bar_paste(&mut bar, gpui::ClipboardItem::new_string(long.clone()));
+    assert_eq!(
+        bar.input().0,
+        "pack for the trip",
+        "the field keeps its words alone"
+    );
+    let (named, told) = bar_read_out(&mut bar);
+    assert!(
+        named.contains(&("Button".into(), "Pasted text, 12 lines".into())),
+        "{named:?}"
+    );
+    assert!(named.contains(&("Button".into(), "Remove pasted text".into())));
+    assert_eq!(told.as_deref(), Some("Pasted text added, 12 lines"));
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, crate::pastes::tests::png());
+    let image = gpui::ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::Image(image)],
+    };
+    bar_paste(&mut bar, image);
+    let (named, told) = bar_read_out(&mut bar);
+    assert!(
+        named.contains(&("Button".into(), "Remove image".into())),
+        "{named:?}"
+    );
+    assert_eq!(told.as_deref(), Some("Image added"));
+    bar.keys("enter");
+    assert_eq!(
+        bar.calls(),
+        [format!("task claude pack for the trip\n\n{long} images 1")]
+    );
+}
+
+/// PC1e in ⌘T's composer: a refused image makes no chip, and its line is said, until the next
+/// key.
+#[gpui::test]
+fn the_composer_says_why_an_image_was_not_added(cx: &mut TestAppContext) {
+    let mut bar = composing(cx, false);
+    bar.cx.simulate_a11y_activation();
+    let tiff = gpui::Image::from_bytes(gpui::ImageFormat::Tiff, vec![0; 8]);
+    let tiff = gpui::ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::Image(tiff)],
+    };
+    bar_paste(&mut bar, tiff);
+    let (named, told) = bar_read_out(&mut bar);
+    assert!(
+        !named.iter().any(|(_, label)| label.contains("image")),
+        "{named:?}"
+    );
+    assert_eq!(told.as_deref(), Some("TIFF images aren't supported"));
+    let hint = |bar: &mut Bar| {
+        bar.window
+            .read_with(&bar.cx.cx, |bar, _| bar.ask.as_ref().unwrap().pastes.hint())
+            .unwrap()
+    };
+    assert_eq!(
+        hint(&mut bar).as_deref(),
+        Some("TIFF images aren't supported")
+    );
+    bar.type_text("!");
+    assert_eq!(hint(&mut bar), None, "the next key takes it away");
+    bar.keys("enter");
+    assert_eq!(bar.calls(), ["task claude pack for the trip!"]);
+}
+
+/// The composer over the Space's `tabs`, where files can be added.
+fn composing_over(cx: &mut TestAppContext, tabs: Vec<shell::BarTab>) -> Bar {
+    let host = Recorder {
+        agents: RefCell::new(agents(&[("claude", None)])),
+        ..Recorder::default()
+    };
+    host.files.set(true);
+    let mut bar = Bar::open(cx, tabs, host);
+    bar.type_text("pack for the trip");
+    bar.keys("tab");
+    bar.calls();
+    bar
+}
+
+fn trip_tabs() -> Vec<shell::BarTab> {
+    vec![
+        titled(4, "Seats", "https://www.airline.test/seats"),
+        titled(2, "Lisbon stay", "https://hotel.test/lisbon"),
+    ]
+}
+
+impl Bar {
+    /// The composer's chips: each one's title, spoken words and its ✕'s.
+    fn chips(&mut self) -> Vec<(String, String, String)> {
+        (self.window)
+            .read_with(&self.cx.cx, |bar, _| {
+                (bar.ask.as_ref().unwrap().pastes.chips().into_iter())
+                    .map(|chip| (chip.title.into(), chip.spoken.into(), chip.remove.into()))
+                    .collect()
+            })
+            .unwrap()
+    }
+}
+
+/// The plus lists the Space's tabs before File… and Folder…, and a pick of one is a chip in the
+/// composer, by its title and said as a tab (AT2, Z36), which goes once however often it's
+/// picked: the thread starts with its address alone, to open a copy of its own (#4403).
+#[gpui::test]
+fn a_tab_picked_on_the_plus_goes_with_the_thread_by_its_address(cx: &mut TestAppContext) {
+    let mut bar = composing_over(cx, trip_tabs());
+    let (rows, chosen) = bar.menu_of(PLUS_ID).expect("the plus showed no menu");
+    assert_eq!(
+        rows,
+        [
+            "Seats (airline.test)",
+            "Lisbon stay (hotel.test)",
+            "- ",
+            "File\u{2026}",
+            "Folder\u{2026}"
+        ]
+    );
+    bar.pick(chosen, 0);
+    let (_, chosen) = bar.menu_of(PLUS_ID).unwrap();
+    bar.pick(chosen, 0);
+    let seats = (
+        "Seats".to_string(),
+        "Seats, airline.test, tab".to_string(),
+        "Remove Seats".to_string(),
+    );
+    assert_eq!(bar.chips(), [seats]);
+    assert_eq!(bar.composer(), (true, "pack for the trip".to_string()));
+    bar.keys("enter");
+    let calls = bar.calls();
+    assert!(
+        calls
+            .contains(&"task claude pack for the trip pages https://www.airline.test/seats".into()),
+        "{calls:?}"
+    );
+}
+
+/// An @ typed alone in the composer opens the plus's menu on its search (AT1), whose AT4 waits for
+/// a search that finds no tab. A pick takes the @ out and goes as the plus's does; Escape leaves
+/// the @ typed. One inside a word, as an address's, opens nothing.
+#[gpui::test]
+fn an_at_in_the_composer_opens_the_add_menu_on_its_search(cx: &mut TestAppContext) {
+    let mut bar = composing_over(cx, trip_tabs());
+    assert!(
+        bar.menu_after(|bar| bar.type_text(" me@")).is_none(),
+        "an address opened it"
+    );
+    bar.keys("backspace backspace backspace");
+    let (rows, chosen) = (bar.menu_after(|bar| bar.type_text("@"))).expect("the @ opened nothing");
+    assert_eq!(
+        rows,
+        [
+            "? Add to thread",
+            "- No tabs match \u{201c}{query}\u{201d}",
+            "Seats (airline.test)",
+            "Lisbon stay (hotel.test)",
+            "- ",
+            "File\u{2026}",
+            "Folder\u{2026}"
+        ]
+    );
+    assert_eq!(bar.composer().1, "pack for the trip @");
+    bar.pick(chosen, 3);
+    assert_eq!(bar.composer().1, "pack for the trip ");
+    assert_eq!(bar.chips()[0].0, "Lisbon stay");
+    // Dismissed, the @ stays.
+    let (_, chosen) = (bar.menu_after(|bar| bar.type_text("@"))).unwrap();
+    bar.cx
+        .update(|window, cx| chosen(crate::menu::Closed::Otherwise, window, cx));
+    bar.cx.run_until_parked();
+    assert_eq!(bar.composer().1, "pack for the trip @");
+    assert_eq!(bar.chips().len(), 1);
+}
+
+/// A ＠ an input method commits opens the add menu as an @ does, at a word's start alone; while it
+/// composes, nothing opens. A pick takes the ＠ out, as it takes an @.
+#[gpui::test]
+fn a_full_width_at_committed_opens_the_add_menu_as_an_at_does(cx: &mut TestAppContext) {
+    let mut bar = composing_over(cx, trip_tabs());
+    let commit = |bar: &mut Bar| {
+        bar.input_method(|input, window, cx| {
+            input.replace_text_in_range(None, "\u{ff20}", window, cx)
+        })
+    };
+    let inside = bar.menu_after(|bar| {
+        bar.compose("\u{ff20}");
+        commit(bar);
+    });
+    assert!(inside.is_none(), "inside a word, as in an address");
+    assert_eq!(bar.composer().1, "pack for the trip\u{ff20}");
+    bar.keys("backspace");
+    bar.type_text(" ");
+    let composing = bar.menu_after(|bar| bar.compose("\u{ff20}"));
+    assert!(composing.is_none(), "opened while composing");
+    assert!(bar.composing());
+    let (rows, chosen) = bar.menu_after(commit).expect("the ＠ opened nothing");
+    assert_eq!(rows[0], "? Add to thread");
+    assert_eq!(rows[2], "Seats (airline.test)");
+    bar.pick(chosen, 2);
+    assert_eq!(bar.composer().1, "pack for the trip ");
+    assert_eq!(bar.chips()[0].0, "Seats");
+}
 mod picks;

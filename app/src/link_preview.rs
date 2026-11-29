@@ -23,8 +23,9 @@ use gpui::{
 use crate::dismissal::{self, By, Why};
 use crate::elevation::Level;
 use crate::icon_picker::outline;
+use crate::motion::{LARGE, large, large_opacity};
 use crate::palette::{self, Float, Palette, STATE_HOVERED, STATE_PRESSED};
-use crate::shell::{cubic_bezier, keystroke_keys, scaled::scaled};
+use crate::shell::{keystroke_keys, scaled::scaled};
 use crate::tokens::dialog::DIM;
 use crate::tokens::link_preview::{
     BUTTON_GAP, CONTROLS, CONTROLS_GAP, DIM_OPACITY, GLYPH, INSET_MAX, INSET_MIN, INSET_SHARE,
@@ -39,15 +40,11 @@ actions!(link_preview, [Close, Keep]);
 /// The controls' row over the card: their height and the gap under them.
 const OVER_CARD: f32 = CONTROLS + CONTROLS_GAP;
 
-/// The dialog's measured motion, from the link: it grows in over 0.275 s from half its size,
-/// opaque after the first 0.135 s, as the window dims. It shrinks back into the link in 0.2 s,
-/// as fast as an overlay grows in, and grows into the tab's place in 0.275 s. A task's page watched
-/// in the page area zooms out of its thumbnail and back on the same curves (shell/task_area.rs).
-pub(crate) const OPEN: f32 = 0.275;
-const FADE_IN: f32 = 0.135;
+/// A large surface's motion, the dialog's (motion.rs), from the link: it grows in from half its
+/// size, opaque after `LARGE_OPAQUE`, as the window dims, and shrinks back into the link or grows
+/// into the tab's place, each over `LARGE`. A task's page watched in the page area zooms out of its
+/// thumbnail and back the same way (shell/task_area.rs).
 const FROM_SCALE: f32 = 0.5;
-pub(crate) const CLOSE: f32 = 0.2;
-const KEEP: f32 = 0.275;
 /// How long a page under the window is waited for, at most, to be on screen where it was laid out
 /// (page_shown): far past the 26–37 ms it took on Wayland's runner, so it runs out only when the
 /// core can't say, such as for a window with nothing on screen, and the preview goes on as if it
@@ -279,10 +276,10 @@ struct Pose {
 impl Pose {
     /// `seconds` after the window was first on screen.
     fn arriving(seconds: f32) -> Self {
-        let t = (seconds / OPEN).min(1.);
-        let opacity = (seconds / FADE_IN).min(1.);
+        let t = (seconds / LARGE).min(1.);
+        let opacity = large_opacity(seconds);
         Pose {
-            scale: FROM_SCALE + (1. - FROM_SCALE) * cubic_bezier(0., 0., 0.58, 1., t),
+            scale: FROM_SCALE + (1. - FROM_SCALE) * large(seconds),
             kept: 0.,
             page: opacity,
             card: opacity,
@@ -292,8 +289,8 @@ impl Pose {
 
     /// `seconds` after it started leaving back into the link, from `self`.
     fn closing(self, seconds: f32) -> Self {
-        let t = (seconds / CLOSE).min(1.);
-        let shrink = cubic_bezier(0.42, 0., 1., 1., t);
+        let t = (seconds / LARGE).min(1.);
+        let shrink = large(seconds);
         Pose {
             scale: self.scale + (FROM_SCALE - self.scale) * shrink,
             page: self.page * (1. - t),
@@ -305,7 +302,7 @@ impl Pose {
 
     /// `seconds` after it started growing into the tab's place, from `self`.
     fn keeping(self, seconds: f32) -> Self {
-        let t = cubic_bezier(0.42, 0., 0.58, 1., (seconds / KEEP).min(1.));
+        let t = large(seconds);
         Pose {
             scale: self.scale + (1. - self.scale) * t,
             kept: self.kept + (1. - self.kept) * t,
@@ -636,7 +633,7 @@ impl Preview {
         self.leaving.is_some()
             || self
                 .shown
-                .is_none_or(|shown| shown.elapsed().as_secs_f32() < OPEN)
+                .is_none_or(|shown| shown.elapsed().as_secs_f32() < LARGE)
     }
 
     /// The page's corners, which the card's follow outside its rim: the preview's own at rest, and
@@ -980,14 +977,14 @@ impl LinkPreview {
         let left = close.why == Why::WindowLeft;
         let seconds = match left && self.host.page_under() {
             true => 0.,
-            false => CLOSE,
+            false => LARGE,
         };
         self.leave(Leave::Close, words(close), left, seconds, cx)
     }
 
     /// Grows the preview into the tab's place, then keeps its page there as a Today tab.
     fn keep(&mut self, why: &str, cx: &mut Context<Self>) -> bool {
-        self.leave(Leave::Keep, why, false, KEEP, cx)
+        self.leave(Leave::Keep, why, false, LARGE, cx)
     }
 
     /// Leaves `how`, for the log's `why`; `left` once the user has left for another window.
@@ -1259,7 +1256,7 @@ impl Render for LinkPreview {
                 if let Some((at, ..)) = shown.leaving.as_mut() {
                     *at = Instant::now();
                 }
-                shown._leave = Some(finish_after(shown.tab, CLOSE, cx));
+                shown._leave = Some(finish_after(shown.tab, LARGE, cx));
             }
         }
         // Nothing moves while it waits for the core, which draws it again once the page is there.

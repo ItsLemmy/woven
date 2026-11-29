@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
+use super::picture::{Picture, codex_input};
 use super::runner::{Failure, Launch, Out, SERVER, write_line};
 
 const INITIALIZE: u64 = 1;
@@ -80,7 +81,7 @@ struct Inner {
     turn: Option<String>,
     /// A turn was asked for and hasn't started.
     starting: bool,
-    waiting: VecDeque<String>,
+    waiting: VecDeque<Said>,
     next: u64,
     /// When the window that's used up resets, in seconds since 1970, from the last rate limits.
     resets: Option<u64>,
@@ -96,7 +97,7 @@ struct Inner {
     profile: Option<String>,
     /// A message steered into the turn under way that Codex hasn't taken yet, which becomes a
     /// turn of its own if the turn ended first.
-    steering: Option<String>,
+    steering: Option<Said>,
     /// The turn's last message, by its item's id, said once nothing can take its place: a call
     /// after it, or the turn's end. Codex completes a message again under its id to correct it,
     /// and says it again under a new one in a sampling it retries (#4508).
@@ -137,14 +138,22 @@ pub fn profile_name() -> String {
     format!("{PROFILE}{random}")
 }
 
+/// A message of the user's: its words and the images pasted with it.
+type Said = (String, Vec<Picture>);
+
 /// Starts the server: initialize, which `read` follows with the thread and the first turn.
-pub fn begin(stdin: &Mutex<Option<ChildStdin>>, state: &State, first: &str) -> std::io::Result<()> {
+pub fn begin(
+    stdin: &Mutex<Option<ChildStdin>>,
+    state: &State,
+    first: &str,
+    pictures: &[Picture],
+) -> std::io::Result<()> {
     state
         .inner
         .lock()
         .unwrap()
         .waiting
-        .push_back(first.to_string());
+        .push_back((first.to_string(), pictures.to_vec()));
     write_line(
         stdin,
         &json!({
@@ -165,9 +174,16 @@ pub fn set_model(state: &State, model: &str) {
 
 /// Sends the user's message as a turn, or keeps it for when the thread is there or the turn under
 /// way ends.
-pub fn say(stdin: &Mutex<Option<ChildStdin>>, state: &State, text: &str) -> std::io::Result<()> {
+pub fn say(
+    stdin: &Mutex<Option<ChildStdin>>,
+    state: &State,
+    text: &str,
+    pictures: &[Picture],
+) -> std::io::Result<()> {
     let mut inner = state.inner.lock().unwrap();
-    inner.waiting.push_back(text.to_string());
+    inner
+        .waiting
+        .push_back((text.to_string(), pictures.to_vec()));
     next_turn(stdin, &mut inner)
 }
 
@@ -198,18 +214,20 @@ pub fn steer(
     stdin: &Mutex<Option<ChildStdin>>,
     state: &State,
     text: &str,
+    pictures: &[Picture],
 ) -> std::io::Result<bool> {
     let mut inner = state.inner.lock().unwrap();
+    let said = (text.to_string(), pictures.to_vec());
     let (Some(thread), Some(turn)) = (inner.thread.clone(), inner.turn.clone()) else {
-        inner.waiting.push_front(text.to_string());
+        inner.waiting.push_front(said);
         return next_turn(stdin, &mut inner).map(|_| false);
     };
     if inner.model != inner.turn_model {
-        inner.waiting.push_front(text.to_string());
+        inner.waiting.push_front(said);
         return interrupt_turn(stdin, &inner).map(|_| true);
     }
-    inner.steering = Some(text.to_string());
-    let input = json!([{ "type": "text", "text": text }]);
+    inner.steering = Some(said);
+    let input = codex_input(text, pictures);
     write_line(
         stdin,
         &json!({
@@ -229,23 +247,23 @@ fn next_turn(stdin: &Mutex<Option<ChildStdin>>, inner: &mut Inner) -> std::io::R
     let Some(thread) = inner.thread.clone() else {
         return Ok(());
     };
-    let Some(text) = inner.waiting.pop_front() else {
+    let Some((text, pictures)) = inner.waiting.pop_front() else {
         return Ok(());
     };
     inner.starting = true;
     inner.next += 1;
     inner.turn_model = inner.model.clone();
-    let params = turn_params(&thread, &text, inner.model.as_deref());
+    let params = turn_params(&thread, &text, &pictures, inner.model.as_deref());
     write_line(
         stdin,
         &json!({ "id": TURNS + inner.next, "method": "turn/start", "params": params }),
     )
 }
 
-/// A turn's params: the thread, the message, and the model the user picked for it, if they did,
+/// A turn's params: the thread, the message with its images, and the model the user picked for it, if they did,
 /// which holds for the turns after it too.
-fn turn_params(thread: &str, text: &str, model: Option<&str>) -> Value {
-    let mut params = json!({ "threadId": thread, "input": [{ "type": "text", "text": text }] });
+fn turn_params(thread: &str, text: &str, pictures: &[Picture], model: Option<&str>) -> Value {
+    let mut params = json!({ "threadId": thread, "input": codex_input(text, pictures) });
     if let Some(model) = model {
         params["model"] = json!(model);
     }
@@ -681,14 +699,14 @@ mod tests {
             inner.thread = Some("t1".into());
             inner.turn = Some("turn-7".into());
         }
-        let lines = sent(|stdin| assert!(!super::steer(stdin, &state, "Also Porto").unwrap()));
+        let lines = sent(|stdin| assert!(!super::steer(stdin, &state, "Also Porto", &[]).unwrap()));
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0]["method"], "turn/steer");
         assert_eq!(lines[0]["params"]["expectedTurnId"], "turn-7");
         assert_eq!(lines[0]["params"]["input"][0]["text"], "Also Porto");
 
         state.inner.lock().unwrap().turn = None;
-        let lines = sent(|stdin| assert!(!super::steer(stdin, &state, "And Faro").unwrap()));
+        let lines = sent(|stdin| assert!(!super::steer(stdin, &state, "And Faro", &[]).unwrap()));
         assert_eq!(lines[0]["method"], "turn/start");
         assert_eq!(lines[0]["params"]["input"][0]["text"], "And Faro");
     }
@@ -704,7 +722,7 @@ mod tests {
             inner.turn = Some("turn-7".into());
         }
         super::set_model(&state, "gpt-b");
-        let lines = sent(|stdin| assert!(super::steer(stdin, &state, "Also Porto").unwrap()));
+        let lines = sent(|stdin| assert!(super::steer(stdin, &state, "Also Porto", &[]).unwrap()));
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0]["method"], "turn/interrupt");
         // The interrupted turn ends, as `read` takes its end, and the message starts the next on
@@ -719,14 +737,81 @@ mod tests {
         assert_eq!(lines[0]["params"]["input"][0]["text"], "Also Porto");
     }
 
+    /// A tab picked for a reply goes in Codex's input as the message task.rs gives every road, its
+    /// address after the words as a start's pages are (`with_added`): steered into the turn under
+    /// way, and as the next turn.
+    #[test]
+    fn a_tab_picked_for_a_reply_goes_in_its_input() {
+        let parks = ["https://www.atlas.example/parks".to_string()];
+        let given = crate::agents::task::with_added("Also these parks".into(), &parks);
+        assert!(
+            given.ends_with("\nhttps://www.atlas.example/parks"),
+            "{given}"
+        );
+        let state = super::State::default();
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.thread = Some("t1".into());
+            inner.turn = Some("turn-7".into());
+        }
+        let lines = sent(|stdin| assert!(!super::steer(stdin, &state, &given, &[]).unwrap()));
+        assert_eq!(lines[0]["method"], "turn/steer");
+        assert_eq!(lines[0]["params"]["input"][0]["text"], json!(given));
+
+        state.inner.lock().unwrap().turn = None;
+        let lines = sent(|stdin| super::say(stdin, &state, &given, &[]).unwrap());
+        assert_eq!(lines[0]["method"], "turn/start");
+        assert_eq!(lines[0]["params"]["input"][0]["text"], json!(given));
+    }
+
     /// A turn names the model only once the user picked one, and then its id.
     #[test]
     fn a_turn_names_the_model_the_user_picked() {
-        let plain = super::turn_params("t1", "Go on", None);
+        let plain = super::turn_params("t1", "Go on", &[], None);
         assert_eq!(plain.get("model"), None);
-        let picked = super::turn_params("t1", "Go on", Some("gpt-b"));
+        let picked = super::turn_params("t1", "Go on", &[], Some("gpt-b"));
         assert_eq!(picked["model"], "gpt-b");
         assert_eq!(picked["input"][0]["text"], "Go on");
+    }
+
+    fn pasted() -> crate::agents::picture::Picture {
+        crate::agents::picture::Picture {
+            kind: crate::agents::picture::Kind::Png,
+            bytes: std::sync::Arc::from(&b"png"[..]),
+            name: None,
+        }
+    }
+
+    /// An image pasted with a message goes in the turn's input after its words, as a data URL of
+    /// its bytes, and with a steer, and with a steer the turn ended before.
+    #[test]
+    fn a_pasted_image_goes_in_the_input_after_the_words() {
+        let url = "data:image/png;base64,cG5n";
+        let params = super::turn_params("t1", "What is this", &[pasted()], None);
+        assert_eq!(params["input"][0]["text"], "What is this");
+        assert_eq!(params["input"][1], json!({ "type": "image", "url": url }));
+        // A message of an image alone has no empty words.
+        let alone = super::turn_params("t1", "", &[pasted()], None);
+        assert_eq!(alone["input"], json!([{ "type": "image", "url": url }]));
+
+        let state = super::State::default();
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.thread = Some("t1".into());
+            inner.turn = Some("turn-7".into());
+        }
+        let lines =
+            sent(|stdin| assert!(!super::steer(stdin, &state, "And this", &[pasted()]).unwrap()));
+        assert_eq!(lines[0]["params"]["input"][1]["url"], url);
+        // Refused, as the turn ended first: it's the next turn, its image with it.
+        let lines = sent(|stdin| {
+            let refused = json!({ "id": super::STEER, "error": { "message": "no turn" } });
+            let launch = crate::agents::runner::tests::launch(crate::agents::runner::Cli::Codex);
+            state.inner.lock().unwrap().turn = None;
+            super::read(&refused, &state, stdin, &launch);
+        });
+        assert_eq!(lines[0]["method"], "turn/start");
+        assert_eq!(lines[0]["params"]["input"][1]["url"], url);
     }
 
     /// A test's Launch, in a kept task's folder.
@@ -748,6 +833,7 @@ mod tests {
             tools: vec!["open_tab".into()],
             wall: None,
             reads: Vec::new(),
+            pictures: Vec::new(),
         }
     }
 
@@ -770,7 +856,7 @@ mod tests {
 
         let new = super::State::kept(&Keep::New(id.clone()));
         let lines = sent(|stdin| {
-            super::begin(stdin, &new, "Find flights to Porto").unwrap();
+            super::begin(stdin, &new, "Find flights to Porto", &[]).unwrap();
             super::read(&initialized, &new, stdin, &launch);
         });
         assert_eq!(
@@ -783,7 +869,7 @@ mod tests {
         let reply = super::State::kept(&Keep::Resume(id));
         let mut outs = Vec::new();
         let lines = sent(|stdin| {
-            super::begin(stdin, &reply, "And back on Sunday?").unwrap();
+            super::begin(stdin, &reply, "And back on Sunday?", &[]).unwrap();
             outs.extend(super::read(&initialized, &reply, stdin, &launch));
             let listed = json!({ "id": super::LIST, "result": { "data": [{ "id": "thread-1" }] } });
             outs.extend(super::read(&listed, &reply, stdin, &launch));
@@ -822,7 +908,7 @@ mod tests {
         let gone = super::State::kept(&Keep::Resume(Id::new()));
         let mut outs = Vec::new();
         let lines = sent(|stdin| {
-            super::begin(stdin, &gone, "Still there?").unwrap();
+            super::begin(stdin, &gone, "Still there?", &[]).unwrap();
             outs.extend(super::read(&initialized, &gone, stdin, &launch));
             let listed = json!({ "id": super::LIST, "result": { "data": [] } });
             outs.extend(super::read(&listed, &gone, stdin, &launch));

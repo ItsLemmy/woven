@@ -18,7 +18,7 @@ impl Settings {
         let look = &self.look;
         let space = crate::command_bar_host::front_space(cx);
         let last = agents.read(cx).composer_last(space);
-        let offered = crate::command_bar_host::task_agents_of(agents.read(cx));
+        let offered = browser::model_menu::offered(agents.read(cx));
         let access = {
             let (agents, tier) = (agents.clone(), last.tier);
             let choose = cx.listener(move |settings, _, window, cx| {
@@ -34,11 +34,17 @@ impl Settings {
             .into_any_element()
         };
         let mut rows = vec![setting(look, ACCESS, None, vec![access])];
-        let picked =
-            (last.model.as_ref()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
-        if let Some(agent) = command_bar::starts_on(&offered, picked.as_ref()) {
-            let next = command_bar::next_model(picked.as_ref(), agent);
-            let words = command_bar::model_words(agent, &next);
+        let picked = (last.model()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
+        let starts_on = command_bar::starts_on(&offered, picked.as_ref());
+        let next = starts_on.map(|agent| command_bar::next_model(picked.as_ref(), agent));
+        // One named but signed out keeps its row, which says to sign in to it, as the composer's
+        // chip does.
+        let words = match (starts_on, &next) {
+            (Some(agent), Some(next)) => Some(command_bar::model_words(agent, next)),
+            _ => (browser::model_menu::named(&offered, picked.as_ref()))
+                .map(|_| browser::model_menu::sign_in_words(&offered, picked.as_ref()).1),
+        };
+        if let Some(words) = words {
             let choosing = agents.clone();
             let choose = cx.listener(move |settings, _, window, cx| {
                 settings.choose_new_model(&choosing, window, cx)
@@ -48,14 +54,16 @@ impl Settings {
                 .child(self.drawn("new thread model".into()))
                 .into_any_element();
             rows.push(setting(look, MODEL, None, vec![model]));
-            let levels = command_bar::efforts_of(&agent.id);
+        }
+        if let (Some(agent), Some(next)) = (starts_on, next) {
+            let levels = agent.efforts(&next).to_vec();
             if !levels.is_empty() {
                 let effort = last.effort.filter(|level| levels.contains(level));
                 let default = command_bar::effort_default_on(agent, &next);
-                let words = command_bar::effort_words(levels, default, effort);
+                let words = command_bar::effort_words(&levels, default, effort);
                 let agents = agents.clone();
                 let choose = cx.listener(move |settings, _, window, cx| {
-                    settings.choose_effort(&agents, (levels, default), effort, window, cx)
+                    settings.choose_effort(&agents, (&levels, default), effort, window, cx)
                 });
                 let effort = self
                     .popup(Popup::NewThreadEffort, words.into(), POPUP_WIDTH, choose)
@@ -88,7 +96,7 @@ impl Settings {
                 let space = crate::command_bar_host::front_space(cx);
                 agents.update(cx, |agents, cx| {
                     let last = agents.composer_last(space);
-                    agents.remember_composer(space, tier, last.model);
+                    agents.remember_composer(space, tier, last.pick);
                     cx.notify();
                 });
             }
@@ -102,7 +110,7 @@ impl Settings {
     fn choose_effort(
         &mut self,
         agents: &Entity<Agents>,
-        (levels, default): (&'static [&'static str], Option<&'static str>),
+        (levels, default): (&[&'static str], Option<&'static str>),
         current: Option<&'static str>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -132,9 +140,8 @@ impl Settings {
     ) {
         let space = crate::command_bar_host::front_space(cx);
         let last = agents.read(cx).composer_last(space);
-        let offered = crate::command_bar_host::task_agents_of(agents.read(cx));
-        let picked =
-            (last.model.as_ref()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
+        let offered = browser::model_menu::offered(agents.read(cx));
+        let picked = (last.model()).map(|(cli, id)| (SharedString::from(cli.id()), id.clone()));
         let (items, picks) = command_bar::model_choices(&offered, picked.as_ref(), false);
         let (settings, agents) = (cx.weak_entity(), agents.clone());
         let picked = Box::new(move |picked: Option<usize>, cx: &mut App| {

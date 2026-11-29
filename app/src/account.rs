@@ -1108,7 +1108,7 @@ impl Account {
             }),
             false => Some(lines(
                 &self.look,
-                "Sync Spaces, bookmarks and passwords across your devices.",
+                "Spaces, tabs, bookmarks and passwords, encrypted end to end.",
                 detail.map(SharedString::from),
                 Some(control),
             )),

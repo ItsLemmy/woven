@@ -749,6 +749,14 @@ unsafe extern "C" fn agent_close_answered(_: *mut c_void, tab: u64, answer: c_in
     agents_core::update(move |agents, cx| agents.close_answered(tab, closed, cx));
 }
 
+/// Whether the page of an agent's tab has the user's keyboard in a field, said as it changes: the
+/// agent's next call on it waits meanwhile (#4462). The build line's header has it before
+/// dev/rework's does (build.rs).
+#[cfg(header_page_in_field)]
+unsafe extern "C" fn tab_page_in_field(_: *mut c_void, tab: u64, in_field: bool) {
+    agents_core::update(move |agents, cx| agents.page_in_field(tab, in_field, cx));
+}
+
 /// The core's answer to an agent's HTTP request (bc_agent_request).
 unsafe extern "C" fn agent_request_done(
     _: *mut c_void,
@@ -1182,6 +1190,8 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         tab_press_moved: Some(tab_press_moved),
         tab_press_released: Some(tab_press_released),
         tab_page_pressed: Some(tab_page_pressed),
+        #[cfg(header_page_in_field)]
+        tab_page_in_field: Some(tab_page_in_field),
         tab_boost_zapped: Some(tab_boost_zapped),
         tab_boost_zap_ended: Some(tab_boost_zap_ended),
         tab_arrange_state: Some(boosts_host::tab_arrange_state),
@@ -1252,6 +1262,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         file_field_done: Some(agents_core::file_field_done),
         pdf_read_done: Some(agents_core::pdf_read_done),
         held_page: Some(held_page),
+        held_files_chosen: Some(held_files_chosen),
         // The core copies it in bc_main: this one is the launch's, never freed.
         product: CString::new(browser::product::PRODUCT)
             .unwrap_or_default()

@@ -214,7 +214,9 @@ fn a_tab_not_the_agents_or_held_by_the_user_says_nothing_of_its_page(cx: &mut Te
     let theirs = json!({ "tab": 10, "key": "Enter" });
     let answer = call(&agents, "claude-code", "press_key", theirs, cx);
     assert_ne!(answer.try_recv().expect("refused").text, IN_USE_TOLD);
-    agents.update(cx, |agents, cx| agents.take_over("claude-code", 20, cx));
+    // The user holds the tab once the agent hands them a step in it (#4462).
+    let _handed = call(&agents, "claude-code", "hand_off", json!({ "tab": 20, "reason": "Sign in." }), cx);
+    cx.run_until_parked();
     for tool in REFUSED {
         if let Ok(answer) = call(&agents, "claude-code", tool, said(tool), cx).try_recv() {
             assert_ne!(answer.text, IN_USE_TOLD, "{tool}");

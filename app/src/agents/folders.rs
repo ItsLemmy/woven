@@ -210,6 +210,8 @@ impl Agents {
             notes: SharedString::default(),
             strand: SharedString::default(),
             opened_in: None,
+            call: 0,
+            failed: None,
         };
         if self.log.len() >= LOG_LENGTH {
             self.log.remove(0);

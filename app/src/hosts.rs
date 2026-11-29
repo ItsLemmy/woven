@@ -610,17 +610,11 @@ impl folder_preview::Host for FolderPreviewHost {
             return;
         };
         let (left, top, width) = (left.into(), top.into(), folder_preview::WIDTH.into());
-        let (grow, fade) = (folder_preview::IN, folder_preview::OUT);
         // At its height before it shows, so it grows from the middle of its left edge.
         unsafe {
             platform::host_set_overlay_height(FOLDER_PREVIEW, height.into());
             platform::host_set_overlay_growth(FOLDER_PREVIEW, 0., (height / 2.).into());
-            platform::host_set_overlay_motion(
-                FOLDER_PREVIEW,
-                from.into(),
-                grow.as_secs_f64(),
-                fade.as_secs_f64(),
-            );
+            platform::overlay_moves_small(FOLDER_PREVIEW, from.into());
             platform::host_show_overlay(FOLDER_PREVIEW, view, false, left, top, width);
         }
     }

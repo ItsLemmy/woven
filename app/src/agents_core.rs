@@ -6,7 +6,9 @@ use std::ffi::CString;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use browser::agents::{self, Agents, Browser, Failure, GlobalAgents, PageAction, TabInfo};
+use browser::agents::{
+    self, Agents, Browser, Failure, GlobalAgents, PageAction, TabInfo, TaskSpace,
+};
 use browser::log;
 use gpui::{App, AppContext};
 
@@ -31,6 +33,47 @@ fn call<T>(core: impl FnOnce() -> T) -> T {
 }
 
 struct Core;
+
+/// An agent's Space in the private session of the private window's Space `like`
+/// (bc_space_create_for_agent_private), or 0 for none, as once that session has ended.
+#[cfg(header_space_private)]
+fn private_space_for(agent: &str, agent_name: &str, like: u64) -> u64 {
+    let (Ok(id), Ok(named)) = (CString::new(agent), CString::new(agent_name)) else {
+        return 0;
+    };
+    let space = unsafe {
+        bc::bc_space_create_for_agent_private(named.as_ptr(), id.as_ptr(), named.as_ptr(), like)
+    };
+    log!("browser: made private space {space} for agent {agent} from {like}");
+    space
+}
+
+/// dev/rework's header can't make a Space off the record yet (build.rs), so a private window's
+/// thread gets none and starts nowhere, never in the profile's Space.
+#[cfg(not(header_space_private))]
+fn private_space_for(agent: &str, _: &str, like: u64) -> u64 {
+    log!("browser: no off-the-record space for agent {agent} from space {like}");
+    0
+}
+
+/// Pauses what plays in the task agent `agent`'s tabs (bc_agent_pause_media).
+#[cfg(header_agent_pause_media)]
+fn pause_media_of(agent: &str) {
+    let Ok(id) = CString::new(agent) else {
+        return;
+    };
+    // check.sh reads this line.
+    log!("browser: task {agent} pauses its media");
+    unsafe { bc::bc_agent_pause_media(id.as_ptr()) };
+}
+
+/// dev/rework's header can't pause a thread's media yet (build.rs): its tabs are muted, so
+/// bc_tab_media has no session of theirs to pause, and they play on until a build line's core.
+#[cfg(not(header_agent_pause_media))]
+fn pause_media_of(agent: &str) {
+    // check.sh reads this line.
+    log!("browser: no media pause for task {agent}");
+}
 
 /// bc_profile_search_url's shape, as browser_core.h declares it on core/profile-search-url
 /// (306b2ada4), in build 14: `size_t (bc_id profile, const char* text, char* url, size_t
@@ -334,10 +377,6 @@ impl Browser for Core {
         call(|| unsafe { bc::bc_agent_hand_off(agent.as_ptr(), tab) })
     }
 
-    fn take_back(&self, tab: u64, _: &mut App) {
-        unsafe { bc::bc_tab_take_back(tab) };
-    }
-
     fn hand_back(&self, tab: u64) -> bool {
         unsafe { bc::bc_tab_hand_back(tab) }
     }
@@ -436,8 +475,19 @@ impl Browser for Core {
         unsafe { bc::bc_tab_set_muted(tab, muted) };
     }
 
+    fn pause_media(&self, agent: &str) {
+        pause_media_of(agent);
+    }
+
     // In the profile from the start, so no open lands in another while it loads (#4376).
-    fn make_task_space(&self, agent: &str, agent_name: &str, like: u64, cx: &mut App) -> u64 {
+    fn make_task_space(&self, agent: &str, agent_name: &str, from: TaskSpace, cx: &mut App) -> u64 {
+        let like = match from {
+            // A private window's Space is never a profile's to work in: its pages would keep
+            // the profile's history and cookies.
+            TaskSpace::ProfileOf(like) if self.private_space(like) => return 0,
+            TaskSpace::ProfileOf(like) => like,
+            TaskSpace::PrivateSessionOf(like) => return private_space_for(agent, agent_name, like),
+        };
         let profile = unsafe { bc::bc_space_profile(like) };
         self.make_agent_space(agent, agent_name, profile, cx)
     }

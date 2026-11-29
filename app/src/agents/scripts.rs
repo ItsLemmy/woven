@@ -1,5 +1,5 @@
 //! Scripts (#704): AppleScript reads the windows, the user's Spaces and their tabs, and gives the
-//! commands a click gives, once Settings › Agents' "Let scripts control the browser" lets them
+//! commands a click gives, once Settings › Other apps' "Let scripts control the browser" lets them
 //! in, which is off at first. macOS asks the sending app once, but a terminal it said yes for
 //! lets every process under it in, agents too, which the agents' rules keep from the user's tabs,
 //! so off refuses reads too. Each Apple Event is one entry of the activity log, refused or not,
@@ -53,7 +53,7 @@ pub fn detail(entry: &Activity) -> String {
 }
 
 impl Agents {
-    /// Settings › Agents' "Let scripts control the browser".
+    /// Settings › Other apps' "Let scripts control the browser".
     pub fn scripts_on(&self) -> bool {
         self.scripts
     }
@@ -101,6 +101,8 @@ impl Agents {
             tier: SharedString::default(),
             strand: SharedString::default(),
             opened_in: None,
+            call: 0,
+            failed: None,
         };
         let same = event != 0 && self.script_event == event;
         match self.log.iter().rposition(|each| each.agent == AGENT) {

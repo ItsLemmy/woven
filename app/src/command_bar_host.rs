@@ -187,7 +187,9 @@ impl command_bar::Host for Bar {
     fn task_agents(&self, cx: &App) -> Option<command_bar::TaskAgents> {
         let agents = browser::agents::global(cx)?;
         let agents = agents.read(cx);
-        agents.threads().then(|| task_agents_of(agents))
+        agents
+            .threads()
+            .then(|| browser::model_menu::offered(agents))
     }
 
     fn over_private(&self) -> bool {
@@ -255,11 +257,10 @@ impl command_bar::Host for Bar {
         effort: Option<&'static str>,
         files: browser::agents::files::Picked,
         tabs: browser::agents::task::handed::Picked,
+        pictures: Vec<browser::agents::picture::Picture>,
         cx: &mut App,
     ) {
-        let Some(cli) = browser::agents::runner::Cli::from_id(agent) else {
-            return;
-        };
+        let agent = agent.to_string();
         // The bar folds into the slot at the foot that its task's card takes, where the window
         // shows one; elsewhere it hides, and the card fades in.
         let window = front().0;
@@ -296,7 +297,13 @@ impl command_bar::Host for Bar {
             shell.fold_started(folded, cx);
             shell.bar_starting();
         });
-        start_thread(cli, asked, (tier, model, effort, files, tabs), window, cx);
+        start_thread(
+            &agent,
+            asked,
+            (tier, model, effort, files, tabs, pictures),
+            window,
+            cx,
+        );
     }
 
     fn run_task_at_rest(
@@ -308,14 +315,19 @@ impl command_bar::Host for Bar {
         effort: Option<&'static str>,
         files: browser::agents::files::Picked,
         tabs: browser::agents::task::handed::Picked,
+        pictures: Vec<browser::agents::picture::Picture>,
         cx: &mut App,
     ) {
-        let Some(cli) = browser::agents::runner::Cli::from_id(agent) else {
-            return;
-        };
+        let agent = agent.to_string();
         let window = front().0;
         update_window_in(window, cx, |shell, _| shell.bar_starting());
-        start_thread(cli, asked, (tier, model, effort, files, tabs), window, cx);
+        start_thread(
+            &agent,
+            asked,
+            (tier, model, effort, files, tabs, pictures),
+            window,
+            cx,
+        );
     }
 
     fn lists_tabs_to_hand(&self, cx: &App) -> bool {
@@ -359,7 +371,7 @@ impl command_bar::Host for Bar {
         let last = agents.read(cx).composer_last(front_space(cx));
         command_bar::Opens {
             tier: last.tier,
-            model: last.model.map(|(cli, model)| (cli.id().into(), model)),
+            model: (last.model().cloned()).map(|(cli, model)| (cli.id().into(), model)),
             effort: last.effort,
         }
     }
@@ -382,29 +394,6 @@ impl command_bar::Host for Bar {
     }
 }
 
-/// What the composer and Settings' `A new thread starts with` offer: the assistants signed in, the
-/// default first, and those installed but not signed in.
-pub(crate) fn task_agents_of(agents: &browser::agents::Agents) -> command_bar::TaskAgents {
-    let listed = (agents.ask_agents().into_iter()).map(|agent| command_bar::TaskAgent {
-        id: agent.cli.id().into(),
-        name: agent.cli.name().into(),
-        glyph: agent.cli.glyph(),
-        model: agents.task_model_name(agent.cli),
-        model_id: agents.task_model(agent.cli).to_string(),
-        default_id: agents.task_default_id(agent.cli).map(str::to_string),
-        models: agents.task_models(agent.cli),
-        resets: agent.resets,
-    });
-    let signed_out = (agents.signed_out_agents().into_iter())
-        .map(|cli| (cli.id().into(), cli.name().into()))
-        .collect();
-    command_bar::TaskAgents {
-        agents: listed.collect(),
-        known: agents.task_agents_known(),
-        signed_out,
-    }
-}
-
 /// The Space shown in the front window, whose profile the composer remembers what it last started
 /// a thread with in.
 pub(crate) fn front_space(cx: &App) -> u64 {
@@ -412,40 +401,58 @@ pub(crate) fn front_space(cx: &App) -> u64 {
     (space.and_then(|shell| shell.upgrade())).map_or(0, |shell| shell.read(cx).space())
 }
 
-/// Starts the composer's thread, `asked` on `cli` with no page of the user's, from the Space shown
-/// in the front window, at the level on the model with the files its choices hold and the tabs of
-/// the user's its chips stood for, the first two of which the profile remembers as the composer's
-/// last once it starts. Its conversation then takes the place of what `window` shows: ⌘T's slot,
-/// or a resting bar's empty page.
+/// Starts the composer's thread, `asked` on `agent`'s program or account with no page of the
+/// user's, from the Space shown in the front window, at the level on the model with the files its
+/// choices hold and the tabs of the user's its chips stood for, the first two of which the profile
+/// remembers as the composer's last once it starts. Its conversation then takes the place of what
+/// `window` shows: ⌘T's slot, or a resting bar's empty page.
 fn start_thread(
-    cli: browser::agents::runner::Cli,
+    agent: &str,
     asked: &str,
-    (tier, model, effort, files, tabs): (
+    (tier, model, effort, files, tabs, pictures): (
         browser::agents::tier::Tier,
         Option<String>,
         Option<&'static str>,
         browser::agents::files::Picked,
         browser::agents::task::handed::Picked,
+        Vec<browser::agents::picture::Picture>,
     ),
     window: bc::bc_id,
     cx: &mut App,
 ) {
     let home = front_space(cx);
-    let asked = asked.to_string();
+    let (asked, agent) = (asked.to_string(), agent.to_string());
     agents_core::update(move |agents, cx| {
+        // An assistant's program, else a model of one of the user's accounts in ilo's loop.
+        let cli = browser::agents::runner::Cli::from_id(&agent);
+        let road = match cli {
+            Some(cli) => Some(cli.into()),
+            None => agents.loop_road(&agent, model.as_deref()),
+        };
+        let Some(road) = road else {
+            return update_shells_in(cx, |shell, cx| shell.set_ask_slot(false, cx));
+        };
         let start = browser::agents::task::Start {
             tier,
             model: model.clone(),
             effort: effort.map(String::from),
-            pages: Vec::new(),
+            // The tabs picked on the composer's add menu, by their addresses alone.
+            pages: files.pages.clone(),
             // From the system's panel off the composer's plus alone, which the start gives the
             // thread only inside its wall.
-            files: files.clone(),
+            files: browser::agents::files::Picked {
+                pages: Vec::new(),
+                ..files.clone()
+            },
             // The composer's chips at the user's send, and nothing else.
             tabs: tabs.clone(),
+            // Pasted into the composer, which go with the first message.
+            pictures: pictures.clone(),
         };
-        let started = agents.start_task(cli, &asked, None, home, start, cx);
-        if started.is_some() {
+        let started = agents.start_task(road, &asked, None, home, start, cx);
+        // The profile keeps the last program picked; an account's is kept once accounts outlive a
+        // run (#4465's Settings › Models).
+        if let (Some(cli), true) = (cli, started.is_some()) {
             agents.remember_start(home, cli, tier, model, effort);
         }
         // Its conversation takes the page's place as its card comes, which takes the slot; one

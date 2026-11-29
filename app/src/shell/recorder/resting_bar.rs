@@ -113,7 +113,10 @@ impl command_bar::Host for RestingBar {
         let claude = TaskAgent {
             id: "claude".into(),
             name: "Claude".into(),
-            glyph: "icons/terminal.svg",
+            efforts: vec![(
+                String::new(),
+                crate::command_bar::efforts_of("claude").to_vec(),
+            )],
             model: Some("Opus".into()),
             model_id: "opus".into(),
             default_id: Some("sonnet".into()),
@@ -125,6 +128,7 @@ impl command_bar::Host for RestingBar {
         Some(TaskAgents {
             agents: vec![claude],
             known: true,
+            first: Some("claude".into()),
             ..Default::default()
         })
     }
@@ -146,6 +150,7 @@ impl command_bar::Host for RestingBar {
         _: Option<&'static str>,
         _: crate::agents::files::Picked,
         _: crate::agents::task::handed::Picked,
+        _: Vec<crate::agents::picture::Picture>,
         _: &mut App,
     ) {
         self.ask(format!("run task {agent} {text}"));
@@ -159,6 +164,7 @@ impl command_bar::Host for RestingBar {
         effort: Option<&'static str>,
         files: crate::agents::files::Picked,
         tabs: crate::agents::task::handed::Picked,
+        _: Vec<crate::agents::picture::Picture>,
         _: &mut App,
     ) {
         let model = model.map_or(String::new(), |model| format!(" with {model:?}"));

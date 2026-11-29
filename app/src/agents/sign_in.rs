@@ -1423,7 +1423,7 @@ impl Agents {
     /// The Sign in to … on the card of `agent`'s task, which starts its assistant's own sign-in,
     /// as the row's does. The user's alone: only a card's press sends it.
     pub(super) fn sign_in_for_task(&mut self, agent: &str, cx: &mut Context<Self>) {
-        if let Some(cli) = self.task(agent).and_then(|task| task.cli) {
+        if let Some(cli) = self.task(agent).and_then(|task| task.cli()) {
             log!("browser: assistant sign-in from task {agent}");
             self.sign_in(cli, cx);
         }
@@ -1431,7 +1431,7 @@ impl Agents {
 
     /// The Cancel on the card of `agent`'s task while its assistant signs in, as the row's.
     pub(super) fn cancel_sign_in_for_task(&mut self, agent: &str) {
-        if let Some(cli) = self.task(agent).and_then(|task| task.cli) {
+        if let Some(cli) = self.task(agent).and_then(|task| task.cli()) {
             self.cancel_sign_in(cli);
         }
     }

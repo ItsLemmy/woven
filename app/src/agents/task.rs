@@ -21,19 +21,24 @@ use serde_json::Value;
 
 use super::files::{self, Given, Names, Never, Picked, never_grantable};
 use super::helpers::{self, Helpers};
+use super::picture::Picture;
 use super::ready::{Found, Ready};
 use super::runner::{self, Cli, Failure, Launch, Out, Process};
 use super::sign_in::Offer;
 use super::tier::{self, StartedWith, Stop, Tier, Why};
-use super::{Agents, Client, Question, ToolResult, notes, page, site, tools};
+use super::{Agents, Client, Question, TaskSpace, ToolResult, notes, page, site, tools};
+use crate::model_menu::ModelPick;
 use crate::shell::{MakerMark, MenuEntry};
 
+pub(in crate::agents) mod added;
 pub(super) mod boxed;
 pub mod handed;
 pub mod ilo;
 mod log_of;
+mod looped;
 mod pick_up;
 pub(super) mod revoke;
+pub(super) mod switched;
 pub use revoke::FolderInUse;
 
 /// The answers an ask shows as buttons on the card, at most, and how long each may be.
@@ -118,6 +123,11 @@ pub struct Message {
     pub who: Who,
     pub text: SharedString,
     pub at: Instant,
+    /// The chips of the images the user pasted into it, by the words each chip had, then those of
+    /// the tabs they picked for it: in memory alone, never kept with the conversation.
+    pub images: Vec<crate::pastes::Chip>,
+    /// The addresses of the tabs the user picked for it, which went with it (`with_added`).
+    pub pages: Vec<String>,
 }
 
 /// Who said a message, and as what: the conversation folds what the agent says as it works.
@@ -132,13 +142,49 @@ pub enum Who {
 }
 
 impl Message {
+    /// The user's message shows the chips of the images sent with it.
+    fn with_images(self, pictures: &[Picture]) -> Self {
+        Self {
+            images: crate::pastes::image_chips(pictures),
+            ..self
+        }
+    }
+
+    /// The user's message shows the chips of the tabs picked for it, after its images': the
+    /// record that their addresses went with it.
+    fn with_pages(mut self, pages: &[PickedPage]) -> Self {
+        let chips = pages
+            .iter()
+            .map(|page| crate::pastes::page_chip(&page.title, &page.site));
+        self.images.extend(chips);
+        self.pages = pages.iter().map(|page| page.url.clone()).collect();
+        self
+    }
+
+    /// What its assistant was given: its words, and a user's message's pages as a start's are.
+    pub(super) fn given(&self) -> String {
+        with_added(self.text.to_string(), &self.pages)
+    }
+
     fn new(who: Who, text: impl Into<SharedString>) -> Self {
         Self {
             who,
             text: text.into(),
             at: Instant::now(),
+            images: Vec::new(),
+            pages: Vec::new(),
         }
     }
+}
+
+/// A tab the user picked on a reply's add menu: its address alone, which the thread opens a copy
+/// of as it does a start's pages (`Start::pages`), never the tab; and its title and site, which
+/// its chip shows (`crate::pastes::page_chip`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickedPage {
+    pub url: String,
+    pub title: SharedString,
+    pub site: SharedString,
 }
 
 /// What a task's conversation shows, in the page's place (Agent task): compared with the last, so
@@ -154,6 +200,8 @@ pub struct Conversation {
     pub about: SharedString,
     /// What was asked, and the page it was asked on, by its title.
     pub asked: SharedString,
+    /// The chips of the images sent with it, which its line shows.
+    pub asked_images: Vec<crate::pastes::Chip>,
     pub page: Option<AskedOn>,
     pub lines: Vec<Line>,
     /// The chips of the user's messages sent with tabs of theirs, each with which message it is
@@ -166,9 +214,6 @@ pub struct Conversation {
     /// Those of its pages that are tabs the user handed it, in the order handed, which each have
     /// the way back.
     pub handed: Vec<u64>,
-    /// Those of its pages the user took over, with nothing of the agent's waiting on them: each
-    /// theirs on its own row in the panel, whatever the live line is about.
-    pub held: Vec<u64>,
     /// Whether it works or waits on the user, which ⌘. stops.
     pub stoppable: bool,
     /// What the live line over the reply field says of it, read where its card's word is, so the
@@ -186,33 +231,40 @@ pub struct Conversation {
     /// Its answers, by their lines, each with the time it finished in the system's short form,
     /// which stands under it with the button that copies it.
     pub finished: Vec<(usize, SharedString)>,
-    /// The folder a live task holds, by its name as the system's panel showed it, which the chip
+    /// The folder the thread holds, by its name as the system's panel showed it, which the chip
     /// under the reply field shows with its one act, Revoke.
     pub folder: Option<SharedString>,
+    /// The files the thread holds, ilo's copies, by each one's name as the panel showed it, which
+    /// the files' chip under the reply field shows, each a pick in its menu that takes it out.
+    pub files: Vec<SharedString>,
+    /// Whether the reply field's `+` adds a folder or files to it (`Agents::adds_files`).
+    pub adds_files: bool,
+    /// Whether its road takes images pasted into its reply (`Caps::images_in`): ilo's own loop
+    /// takes none.
+    pub images_in: bool,
     /// The model it runs on, as the composer's model trigger reads it, after its maker's mark:
     /// the model's own name, its default's while it runs on that (Z54); then the same as the panel
     /// beside a page draws it; and whether its program takes another for the next message, so the
     /// trigger opens its menu. None for an outside agent's session.
     pub model: Option<(Option<MakerMark>, SharedString, SharedString, bool)>,
-    /// Its assistant's provider, whose efforts its program takes, the level its program runs its
-    /// model at when given none where the provider says, and the level picked, None for its
-    /// program's own, which the composer's effort trigger reads and its menu changes. None for a
-    /// program that takes none, and for an outside agent's session.
+    /// The effort levels its model takes, the one it runs at when given none where its provider
+    /// says, and the level picked, None for its own, which the composer's effort trigger reads and
+    /// its menu changes. None for a model that takes none, and for an outside agent's session.
     pub effort: Option<(
-        &'static super::provider::Caps,
+        Vec<&'static str>,
         Option<&'static str>,
         Option<&'static str>,
     )>,
     /// The messages that wait for its turn to end, oldest first, as the row above its composer
     /// shows them.
-    pub queued: Vec<SharedString>,
+    pub queued: Vec<Queued>,
 }
 
 /// Where a task under way is, as the live line over its reply field says it: working only while
-/// nothing of it waits on the user and the user doesn't have its page.
+/// nothing of it waits on the user.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Live {
-    /// It works: the step under way, else `{assistant} is working`, with Take Over on its page.
+    /// It works: the step under way, else `{assistant} is working`.
     #[default]
     Working,
     /// A step ilo refused waits on the user (its card says Needs you).
@@ -220,30 +272,26 @@ pub enum Live {
     /// The agent handed the user a step on its page, or asks for the page back, and its call
     /// waits (its card says Needs you).
     Handed,
-    /// The user took its page `tab` over, and the agent has no step under way on another: `site`
-    /// names it while the task has more than one page, as ilo's line of a handed page does.
-    Yours {
-        tab: u64,
-        site: Option<SharedString>,
-    },
     /// Its own question waits on the user, which the question's line says with its answers.
     Asked,
 }
 
-/// What the live line says of `tab`, a page of `tabs` the user holds: `site` names it while the
-/// task has more than one page.
-pub fn yours(tab: u64, tabs: &[(u64, SharedString)]) -> Live {
-    let site = (tabs.len() > 1)
-        .then(|| tabs.iter().find(|(each, _)| *each == tab))
-        .flatten()
-        .map(|(_, site)| tier::plain(site).into());
-    Live::Yours { tab, site }
+impl Live {
+    /// Whether the thread waits on the user, as its knot says, exactly where its card does: a step
+    /// handed to them, or its question. A refusal alone doesn't (#4410).
+    pub fn waits(&self) -> bool {
+        match self {
+            Self::Working | Self::Refused => false,
+            Self::Handed | Self::Asked => true,
+        }
+    }
 }
 
 /// A line of a task's conversation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
-    You(SharedString),
+    /// The user's message, and the chips of the images they pasted into it (pastes.rs).
+    You(SharedString, Vec<crate::pastes::Chip>),
     Said(SharedString),
     /// A stretch of work between two messages.
     Trace(Trace),
@@ -258,6 +306,13 @@ pub enum Line {
     },
     /// ilo's own line, which only the app makes (ilo.rs).
     Ilo(ilo::IloLine),
+}
+
+impl Line {
+    /// The user's message `text`, with no images.
+    pub fn you(text: impl Into<SharedString>) -> Self {
+        Line::You(text.into(), Vec::new())
+    }
 }
 
 /// A stretch of the agent's work between two messages: a summary line, "Working · 5 steps" or
@@ -513,6 +568,9 @@ pub struct Traced {
     /// Where the tab it opened opened and why, in the user's words (PR5), while the user has
     /// several profiles (#4376): never in an answer.
     pub opened_in: Option<SharedString>,
+    /// Whether its call waits for the user's keyboard to leave a field of its page (#4462), which
+    /// its line says (FW1) until it runs.
+    pub typing: bool,
 }
 
 impl Traced {
@@ -531,10 +589,40 @@ pub struct AskedOn {
     pub title: SharedString,
 }
 
+/// What a thread the user asked runs on (#4465): a vendor's program the user installed, which
+/// runs its own loop, or a model of one of the user's accounts in ilo's loop (looped.rs). Only the
+/// start of a run picks by it; the rest reads what it runs on through the run's Caps.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Road {
+    Program(Cli),
+    Loop {
+        /// The account's id, as the accounts it's one of name it.
+        account: String,
+        /// The model's id, as the account lists it.
+        model: String,
+    },
+}
+
+impl From<Cli> for Road {
+    fn from(cli: Cli) -> Self {
+        Road::Program(cli)
+    }
+}
+
+impl Road {
+    /// The program it runs, for what only a vendor's program has: its box, sign-in and session.
+    pub fn cli(&self) -> Option<Cli> {
+        match self {
+            Road::Program(cli) => Some(*cli),
+            Road::Loop { .. } => None,
+        }
+    }
+}
+
 pub struct Task {
     pub agent: String,
-    /// The CLI a task the user asked runs on, or None for an outside agent's session.
-    pub cli: Option<Cli>,
+    /// What a task the user asked runs on, or None for an outside agent's session.
+    pub road: Option<Road>,
     /// Who works on it, as its card says: the CLI's name, or the session's client's.
     pub name: SharedString,
     pub session: Option<Session>,
@@ -542,6 +630,9 @@ pub struct Task {
     pub home: u64,
     /// Its own Space, hidden, where its tabs open.
     pub space: u64,
+    /// Asked from a private window: nothing of it is written anywhere, as nothing of the window
+    /// is. Held from its start, so the window's closing doesn't make it a kept one.
+    pub(super) private: bool,
     pub asked: SharedString,
     pub page: Option<AskedOn>,
     /// The name the agent gives it (title), else what was asked, or for a session, its sites or
@@ -582,7 +673,7 @@ pub struct Task {
     /// or it goes for good with the dismissed tasks past the last few.
     pub deleted: bool,
     token: String,
-    process: Option<Process>,
+    process: Option<runner::Running>,
     /// The ask's call, which waits for the user's answer, with the number it takes among the
     /// agent's prompts, which show in the order they came.
     asking: Option<(u64, mpsc::Sender<ToolResult>)>,
@@ -604,6 +695,11 @@ pub struct Task {
     pub(super) placed: Vec<super::lines::Placed>,
     /// What ilo tells its CLI with the user's next turn: a change of tier while it wasn't working.
     pub(super) told: Option<String>,
+    /// ilo's copies of the files it was given, each where `names.files` has its name.
+    pub(super) copies: Vec<PathBuf>,
+    /// The folder or files the user gave it since its run started, which a run reads only from
+    /// its start: its next message starts another.
+    pub(super) reach_changed: bool,
     /// While it's thinking, what ends the turn if its CLI never answers (NO_ANSWER). It goes as
     /// the CLI answers, so nothing waits once the agent is under way.
     pub(super) waiting: Option<gpui::Task<()>>,
@@ -627,12 +723,27 @@ pub struct Task {
     /// The user's messages written while it worked, which wait for its turn to end (Q3's
     /// `Waits its turn`), oldest first: the row above the composer shows them, and a Stop leaves
     /// them there.
-    pub queued: Vec<String>,
+    pub queued: Vec<Queued>,
+    /// The images pasted with the user's message on its way, which go with it (`Pictures`).
+    pub(in crate::agents) pictures: Vec<Picture>,
+    /// The tabs picked for the user's message on its way, which go with it (`Pages`).
+    pub(in crate::agents) pages_picked: Vec<PickedPage>,
+    /// The chips of the images sent with what was asked, which its line shows.
+    pub(super) asked_images: Vec<crate::pastes::Chip>,
     /// The ends of turns that a steer interrupted, still to come, which aren't the task's own.
     pub(super) steered: u32,
+    /// A thread in ilo's own loop's conversation as its last turn ended (`Out::Kept`), which a
+    /// run started again goes on from: in memory alone in a private window.
+    pub(super) transcript: Option<Vec<super::model::Item>>,
+    /// What its run is on, where the user moved the thread to another model, assistant or account
+    /// since (`pick_model`): the next message ends that run and starts one on the new road.
+    pub(super) switched: Option<Road>,
     /// The user's tabs its last your_tabs listed, by their numbers there less one, which
     /// open_your_tab reads (#4403). Kept in memory only, and dropped as it ends.
     pub(super) seen_tabs: Vec<u64>,
+    /// The tabs the user kept from it as their own (keep.rs), which a drag onto its card gives
+    /// back.
+    pub(super) kept_tabs: Vec<u64>,
 }
 
 /// The message an agent is writing as the turn's last, which shows under its trace as it comes,
@@ -697,6 +808,11 @@ impl Task {
         format!("{}-{}", self.agent, seconds(self.started))
     }
 
+    /// The program it runs on, if it runs on one (`Road::cli`).
+    pub fn cli(&self) -> Option<Cli> {
+        self.road.as_ref().and_then(Road::cli)
+    }
+
     /// Whether a turn of a run of ilo's is under way, which a message of the user's would go
     /// into or wait for: not while its copies hold every message for its start.
     pub(super) fn mid_turn(&self) -> bool {
@@ -706,9 +822,25 @@ impl Task {
             && !self.copying
     }
 
-    /// Whether its run holds an effort other than the one picked since it started.
+    /// Whether it holds what the user gave it, which its runs read: a thread ilo runs, between its
+    /// turns too, as its next message's run reads them. An outside app's session holds none.
+    pub(super) fn holds_files(&self) -> bool {
+        self.cli().is_some() && self.session.is_none()
+    }
+
+    /// What its runs read besides their own folder: its folder, and ilo's copies of its files.
+    pub(super) fn reads(&self) -> Vec<PathBuf> {
+        (self.files.folder.iter())
+            .map(|folder| folder.root().to_path_buf())
+            .chain(self.files.attached.clone())
+            .collect()
+    }
+
+    /// Whether its run holds an effort other than the one picked since it started, or reads less
+    /// than the user gave it since: its next message starts another.
     fn effort_outgrown(&self) -> bool {
-        (self.process.as_ref()).is_some_and(|process| process.effort() != self.effort.as_deref())
+        (self.process.as_ref())
+            .is_some_and(|process| process.effort() != self.effort.as_deref() || self.reach_changed)
     }
 
     /// It ended `at`. Its record keeps the log's entries from before then, and none noted after,
@@ -829,6 +961,8 @@ pub struct Card {
     pub retry: bool,
     /// A failure's fix, its assistant's row's own button: Sign in to …, Cancel or Get ….
     pub fix: Option<(Cli, Offer)>,
+    /// The tabs the user kept from it with Keep as My Tab, which a drag onto its card gives back.
+    pub kept: Vec<u64>,
 }
 
 impl Card {
@@ -866,6 +1000,21 @@ pub enum Wait {
     /// A step its access refused, of what kind, and the lowest level that would allow it: None
     /// where no level does (Off limits, Never).
     Refused(tier::Why, Option<Tier>),
+    /// A step its access refused, of a kind the user does on the page, which it handed them
+    /// (N1f–N1i, #4410).
+    Paused(tier::Pause),
+}
+
+/// The refused step `task`'s hand-off `question` waits on: the last refusal on its page the user
+/// hasn't settled, where it's of a kind they do on the page (#4410). A refusal alone waits on
+/// nothing; the thread handing its page over is what makes it the user's step.
+fn paused(task: &Task, question: &super::Question) -> Option<tier::Pause> {
+    if question.back || question.step != super::Step::HandOff {
+        return None;
+    }
+    (task.stops.iter())
+        .rfind(|stop| !stop.settled && stop.tab == question.tab)
+        .and_then(tier::Pause::of)
 }
 
 /// A task's state in one word. Its card, the list of tasks, the Archive's rows and the strip under
@@ -985,6 +1134,11 @@ pub enum TaskAction {
     /// ⌘↩ in its composer: mid-turn the message goes the other way from Q3's setting, into the
     /// turn under way where it would wait, or waiting where it would go in; else as a reply.
     ReplyOtherWay(handed::Reply),
+    /// The images the user's next message carries, pasted into its composer, which go with it.
+    Pictures(Vec<super::picture::Picture>),
+    /// The tabs picked on its composer's add menu for the user's next message, which go with it
+    /// by their addresses alone.
+    Pages(Vec<PickedPage>),
     Retry,
     Stop,
     /// Done's Open <site> or Open 3 pages: every tab it left the user.
@@ -997,17 +1151,16 @@ pub enum TaskAction {
     /// A failed card's Sign in to …, and its Cancel while that runs: the assistant's row's own.
     SignIn,
     CancelSignIn,
-    /// An ilo line's Take over: the tab is the user's.
-    TakeOver(u64),
     /// A Stopped line's step up: only the user's press sets a task's access.
     SetTier(Tier),
     /// The level the user picked in the level's menu, which they opened: nothing moved under the
     /// pointer, so no guard holds it, and on a task that has ended it's the level its next reply
     /// starts at.
     PickTier(Tier),
-    /// The model the user picked in a going thread's model menu, by id, empty for its program's
-    /// own default: it holds from the next message, where the program takes one.
-    PickModel(String),
+    /// The model the user picked in a going thread's model menu, by its assistant's or account's
+    /// id and the model's, empty for its own default: it holds from the next message, which runs
+    /// on it with the conversation so far (#4465).
+    PickModel(SharedString, String),
     /// The effort level the user picked in a thread's effort menu, None for its program's own:
     /// it holds from the next message, as the composer's does for a thread's start.
     PickEffort(Option<String>),
@@ -1016,8 +1169,6 @@ pub enum TaskAction {
     SendQueued(usize),
     /// The queued row's Remove, or its Edit, which puts it back in the composer first.
     RemoveQueued(usize),
-    /// An ilo line's Hand back: the tab goes back to the agent.
-    HandBack(u64),
     /// The stopped line's Hand Back, on an outside agent's task: its pages are its client's
     /// again. Only the user's press does it.
     PagesBack,
@@ -1032,6 +1183,37 @@ pub enum TaskAction {
     /// The ✕ on a reply of theirs that waits for the turn under way to end: it waits no longer,
     /// and its words and picks are theirs again. Only the user's press does it.
     Unhold(handed::Waiting),
+    /// Keep as My Tab in a tile's ⋯ menu: the tab is the user's, in the Space they're in. Only
+    /// the user's press takes a tab out of a thread.
+    KeepAsMyTab(u64),
+    /// A tab the user kept, dragged back onto the thread's card: its again.
+    GiveBack(u64),
+    /// What the user picked on the reply field's `+`, the panel's alone: a folder, which takes
+    /// the place of one the task holds, and files, which ilo copies. Only the user gives a task
+    /// either; no agent tool reaches this.
+    AddFiles(Picked),
+    /// A pick in the files' chip's menu under the reply field, by its place there: ilo's copy goes.
+    RemoveFile(usize),
+}
+
+/// A message that waits for the turn to end, with the images pasted into it and the tabs picked
+/// for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub text: String,
+    pub pictures: Vec<Picture>,
+    pub pages: Vec<PickedPage>,
+}
+
+/// A message of words alone, as one typed with nothing pasted.
+impl From<&str> for Queued {
+    fn from(text: &str) -> Self {
+        Queued {
+            text: text.to_string(),
+            pictures: Vec::new(),
+            pages: Vec::new(),
+        }
+    }
 }
 
 /// What the composer starts a task with beside what was asked: the user's picks on its line, which
@@ -1051,21 +1233,34 @@ pub struct Start {
     pub files: super::files::Picked,
     /// The user's own tabs picked on the `+` menu, handed to the thread as it starts.
     pub tabs: handed::Picked,
+    /// The images pasted into the composer, which go with the first message.
+    pub pictures: Vec<Picture>,
 }
 
-/// What the composer last started a thread with in a profile, which it opens with there next:
-/// its level, never Full access, the model picked on its assistant and its effort. Nothing of
-/// the words. Settings' `A new thread starts with` sets these too.
+/// What the composer opens with in a profile: its level, the assistant and model Settings'
+/// `A new thread starts with` picked and the one last started on, and its effort. Nothing of
+/// the words.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Last {
     pub tier: Tier,
-    /// The assistant, and the model picked on it by id, empty for its own default; None for
-    /// Settings' assistant and model.
-    pub model: Option<(Cli, String)>,
+    /// Settings' pick, by assistant and model id, empty for its own default: the user's alone,
+    /// changed only there, which a start on another never moves.
+    pub pick: Option<(Cli, String)>,
+    /// The assistant and model the composer last started a thread on, which names a new
+    /// thread's only while Settings has no pick.
+    pub started: Option<(Cli, String)>,
     /// The effort level a new thread starts at, one a CLI's `efforts` lists, for an assistant
     /// whose program takes it; None for the program's own. The composer's pick comes here as its
     /// model does, so a relaunch opens it with the last (the owner's 27 Nov call, D13, #4415).
     pub effort: Option<&'static str>,
+}
+
+impl Last {
+    /// The assistant and model a new thread names: Settings' pick, else the last started; None
+    /// for the list's first.
+    pub fn model(&self) -> Option<&(Cli, String)> {
+        self.pick.as_ref().or(self.started.as_ref())
+    }
 }
 
 /// `level` as one of the effort levels a CLI takes, the only ones ever kept or passed.
@@ -1073,6 +1268,28 @@ pub fn known_effort(level: &str) -> Option<&'static str> {
     (Cli::ALL.into_iter())
         .flat_map(|cli| cli.efforts().iter().copied())
         .find(|each| *each == level)
+}
+
+/// `level`, a level a model's Caps list, as the menus hold one: one a program takes, else kept
+/// once for the process's life, as levels are a few words a maker. None past the most kept, so a
+/// listing can't grow it without end.
+pub fn level(level: &str) -> Option<&'static str> {
+    const MOST: usize = 64;
+    static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    if let Some(known) = known_effort(level) {
+        return Some(known);
+    }
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(each) = kept.iter().find(|each| **each == level) {
+        return Some(each);
+    }
+    (kept.len() < MOST).then(|| {
+        let leaked: &'static str = Box::leak(level.into());
+        kept.push(leaked);
+        leaked
+    })
 }
 
 /// The longest address a task gets for a page the user added: a page's over it isn't offered.
@@ -1230,6 +1447,13 @@ pub struct Tasks {
         futures::channel::mpsc::UnboundedSender<runner::Event>,
         gpui::Task<()>,
     )>,
+    /// The user's accounts a thread in ilo's loop runs on (accounts.rs).
+    pub accounts: Vec<super::turns::run::Account>,
+    /// Where the loop's threads hand their tool calls, to be answered as an outside agent's are.
+    pub(super) calls: Option<(
+        futures::channel::mpsc::UnboundedSender<super::Event>,
+        gpui::Task<()>,
+    )>,
     /// Where tasks run: a directory of their own each, under the profile's.
     pub dir: Option<PathBuf>,
     /// The sign-ins under way and what each row says of its last.
@@ -1262,17 +1486,17 @@ impl Agents {
         self.tasks.last.get(&profile).cloned().unwrap_or_default()
     }
 
-    /// Keeps what the user's composer started a thread with in `space`'s profile, for the next
-    /// it opens there: its model and its level, Full access too. The composer's start calls it,
-    /// and Settings' `A new thread starts with`, whose rows are this same memory: a pick there is
-    /// a pick here.
-    pub fn remember_composer(&mut self, space: u64, tier: Tier, model: Option<(Cli, String)>) {
-        let effort = self.composer_last(space).effort;
-        self.keep_composer(space, tier, model, effort);
+    /// Settings' `A new thread starts with`: the level a new thread in `space`'s profile starts
+    /// at and the assistant and model picked there, which the composer opens with until the user
+    /// picks again in Settings.
+    pub fn remember_composer(&mut self, space: u64, tier: Tier, pick: Option<(Cli, String)>) {
+        let last = self.composer_last(space);
+        self.keep_composer(space, Last { tier, pick, ..last });
     }
 
-    /// The composer started a thread on `cli` in `space`: as `remember_composer`, with the effort
-    /// it started at. An assistant whose program takes none leaves the one kept for the others.
+    /// The composer started a thread on `cli` in `space`: its level, and its model as the last
+    /// started, never Settings' pick, with the effort it started at. An assistant whose program
+    /// takes none leaves the one kept for the others.
     pub fn remember_start(
         &mut self,
         space: u64,
@@ -1281,29 +1505,28 @@ impl Agents {
         model: Option<String>,
         effort: Option<&'static str>,
     ) {
+        let last = self.composer_last(space);
         let effort = match cli.efforts().is_empty() {
-            true => self.composer_last(space).effort,
+            true => last.effort,
             false => effort,
         };
-        self.keep_composer(space, tier, model.map(|model| (cli, model)), effort);
+        let started = model.map(|model| (cli, model));
+        self.keep_composer(
+            space,
+            Last {
+                tier,
+                started,
+                effort,
+                ..last
+            },
+        );
     }
 
-    fn keep_composer(
-        &mut self,
-        space: u64,
-        tier: Tier,
-        model: Option<(Cli, String)>,
-        effort: Option<&'static str>,
-    ) {
+    fn keep_composer(&mut self, space: u64, last: Last) {
         let profile = self.browser.space_profile(space);
         if profile.is_empty() {
             return;
         }
-        let last = Last {
-            tier,
-            model,
-            effort,
-        };
         if self.tasks.last.get(&profile) != Some(&last) {
             self.tasks.last.insert(profile, last);
             self.save();
@@ -1342,7 +1565,7 @@ impl Agents {
     #[cfg(test)]
     pub(super) fn run_of(&self, agent: &str) -> u32 {
         let process = self.task(agent).and_then(|task| task.process.as_ref());
-        process.map_or(0, runner::Process::run)
+        process.map_or(0, runner::Running::run)
     }
 
     /// `agent`'s run goes before the app hears it end, as a reply can find it: the next reply
@@ -1460,7 +1683,10 @@ impl Agents {
         // Whether `action` asks more of the agent: a reply to its ask only lets it finish.
         let answers = self.task(agent).is_some_and(|task| task.asking.is_some());
         let asks = match action {
-            TaskAction::Reply(_) | TaskAction::ReplyOtherWay(_) => !answers,
+            TaskAction::Reply(_)
+            | TaskAction::ReplyOtherWay(_)
+            | TaskAction::Pictures(_)
+            | TaskAction::Pages(_) => !answers,
             TaskAction::Retry => true,
             _ => false,
         };
@@ -1478,6 +1704,16 @@ impl Agents {
             TaskAction::Restore => {
                 let named = Some(agent).filter(|agent| !agent.is_empty());
                 return (None, self.restore_task(named, cx));
+            }
+            TaskAction::Pictures(pictures) => {
+                if let Some(task) = self.task_mut(agent) {
+                    task.pictures = pictures;
+                }
+            }
+            TaskAction::Pages(pages) => {
+                if let Some(task) = self.task_mut(agent) {
+                    task.pages_picked = pages;
+                }
             }
             TaskAction::Reply(reply) => self.reply_with(agent, reply, cx),
             TaskAction::ReplyOtherWay(reply) => self.reply_way(agent, reply, true, cx),
@@ -1501,20 +1737,17 @@ impl Agents {
             TaskAction::SetTier(tier) | TaskAction::PickTier(tier) => {
                 self.set_tier(agent, tier, cx)
             }
-            TaskAction::TakeOver(tab) => {
-                if let Some(task) = self.task_mut(agent) {
-                    task.helpers.settle(Some(tab));
-                }
-                self.take_over_stopped(agent, tab, cx)
-            }
-            // A step's line: the tab goes back to the agent, or stays the user's for now.
-            TaskAction::HandBack(tab) => self.hand_back(tab, cx),
+            // A step's line: the tab stays the user's for now.
             TaskAction::PagesBack => self.pages_back(agent, cx),
             TaskAction::NotNow(key) => self.not_now(agent, key, cx),
             TaskAction::RevokeFolder => self.revoke_folder(agent, cx),
             TaskAction::ReturnTab(tab) => _ = self.return_tab(agent, tab, handed::By::User, cx),
             TaskAction::Unhold(which) => self.unhold(agent, which, cx),
-            TaskAction::PickModel(id) => self.pick_model(agent, &id, cx),
+            TaskAction::KeepAsMyTab(tab) => self.keep_as_mine(agent, tab, cx),
+            TaskAction::GiveBack(tab) => self.give_back(agent, tab, cx),
+            TaskAction::AddFiles(picked) => self.add_files(agent, picked, cx),
+            TaskAction::RemoveFile(at) => self.remove_file(agent, at, cx),
+            TaskAction::PickModel(on, id) => self.pick_model(agent, &on, &id, cx),
             TaskAction::PickEffort(level) => self.pick_effort(agent, level.as_deref(), cx),
             TaskAction::SendQueued(at) => self.send_queued(agent, at, cx),
             TaskAction::RemoveQueued(at) => self.remove_queued(agent, at, cx),
@@ -1549,15 +1782,10 @@ impl Agents {
             .flatten();
         // The card's Needs you reads the same question and refusals, so the line can't say
         // working while the card says the task waits on the user.
-        // A page the user took over is theirs on the line unless the agent works on another.
-        let taken = (tabs.iter())
-            .find(|(tab, _)| self.held.contains_key(tab))
-            .filter(|(tab, _)| on.is_none_or(|on| on == *tab));
         let live = match (&task.state, &card.question) {
             (State::Asking { .. }, None) => Live::Asked,
             (_, Some(_)) => Live::Handed,
             _ if task.stops.iter().any(|stop| !stop.settled) => Live::Refused,
-            _ if let Some((tab, _)) = taken => yours(*tab, &tabs),
             _ => Live::Working,
         };
         let working = task.state == State::Working;
@@ -1613,7 +1841,8 @@ impl Agents {
         let mut kept_lines = 0;
         if let Some(log) = self.kept_log(task).filter(|_| kept) {
             let mut drawn = log_of::drawn(log);
-            let asked = matches!(drawn.lines.first(), Some(Line::You(text)) if *text == task.asked);
+            let asked =
+                matches!(drawn.lines.first(), Some(Line::You(text, _)) if *text == task.asked);
             if asked {
                 drawn.lines.remove(0);
             }
@@ -1655,28 +1884,19 @@ impl Agents {
         .join(" · ");
         let mut finished = finished(&task.messages, &lines);
         finished.splice(0..0, kept_finished);
-        let held = (tabs.iter())
-            .map(|(tab, _)| *tab)
-            .filter(|tab| self.taken_over(*tab))
-            .collect();
-        // The model's own name, its version with it (Z54).
-        let word: Option<SharedString> = task.cli.map(|cli| match task.model.is_empty() {
-            true => model_name(cli.caps(), &self.task_listing(cli), "").into(),
-            false => task.model.clone(),
-        });
         Some(Conversation {
             agent: task.agent.clone().into(),
             name: task.name.clone(),
             title: task.shown_title(),
             about: about.into(),
             asked: task.asked.clone(),
+            asked_images: task.asked_images.clone(),
             page: task.page.clone(),
             lines,
             chips: self.message_chips(&task.agent),
             tabs,
             on,
             handed: self.handed_order(agent),
-            held,
             stoppable: matches!(task.state, State::Working | State::Asking { .. }),
             live,
             open: open_label(&self.open_tabs(task, cx)),
@@ -1688,43 +1908,87 @@ impl Agents {
             // The chip under the reply field says the task's own level, the one its refusals read.
             tier: task.tier,
             finished,
-            folder: (task.ended.is_none() && task.files.folder.is_some())
+            folder: (task.holds_files() && task.files.folder.is_some())
                 .then(|| task.names.folder.clone().map(Into::into))
                 .flatten(),
-            model: (task.cli.zip(word.clone())).map(|(cli, word)| {
-                (
-                    Some(cli.caps().mark),
-                    word.clone(),
-                    word,
-                    cli.switches_model(),
-                )
-            }),
-            effort: (task.cli.map(Cli::caps))
-                .filter(|caps| !caps.efforts.is_empty() && task.session.is_none())
-                .map(|caps| {
-                    let default = word.as_deref().and_then(|word| caps.effort_default(word));
+            files: match task.holds_files() && task.files.attached.is_some() {
+                true => task.names.files.iter().cloned().map(Into::into).collect(),
+                false => Vec::new(),
+            },
+            adds_files: self.adds_files(task),
+            images_in: task.cli().is_some_and(|cli| cli.caps().images_in),
+            // The model's own name, its version with it (Z54).
+            model: self.task_model_chip(task),
+            effort: (self.task_efforts(task))
+                .filter(|(levels, _)| !levels.is_empty() && task.session.is_none())
+                .map(|(levels, default)| {
                     let picked = (task.effort.as_deref())
-                        .and_then(|level| caps.efforts.iter().copied().find(|each| *each == level));
-                    (caps, default, picked)
+                        .and_then(|level| levels.iter().copied().find(|each| *each == level));
+                    (levels, default, picked)
                 }),
-            queued: (task.queued.iter())
-                .map(|text| text.clone().into())
-                .collect(),
+            queued: (task.queued.iter()).cloned().collect(),
         })
     }
 
+    /// What a thread's model trigger reads (`TaskCard::model`): on a program, its listing's name
+    /// for the model; in the loop, the name its account lists, with no maker's mark, as no
+    /// account names one yet. Each opens the thread's model menu, to move it to another model,
+    /// assistant or account (#4465).
+    fn task_model_chip(
+        &self,
+        task: &Task,
+    ) -> Option<(Option<MakerMark>, SharedString, SharedString, bool)> {
+        match task.road.as_ref()? {
+            Road::Program(cli) => {
+                let cli = *cli;
+                let word: SharedString = match task.model.is_empty() {
+                    true => model_name(cli.caps(), &self.task_listing(cli), "").into(),
+                    false => task.model.clone(),
+                };
+                Some((Some(cli.caps().mark), word.clone(), word, true))
+            }
+            Road::Loop { .. } => Some((None, task.model.clone(), task.model.clone(), true)),
+        }
+    }
+
+    /// The effort levels the thread's model takes, with the one it runs at when given none where
+    /// that's known: its program's and its provider's, or in the loop its model's Caps, which name
+    /// no default.
+    fn task_efforts(&self, task: &Task) -> Option<(Vec<&'static str>, Option<&'static str>)> {
+        match task.road.as_ref()? {
+            Road::Program(cli) => {
+                let caps = cli.caps();
+                let (_, word, ..) = self.task_model_chip(task)?;
+                Some((caps.efforts.to_vec(), caps.effort_default(&word)))
+            }
+            Road::Loop { account, model } => {
+                let listed = self.loop_model(account, model)?;
+                let levels = listed.caps.efforts.iter().filter_map(|each| level(each));
+                Some((levels.collect(), None))
+            }
+        }
+    }
+
     /// The model's own name where the header can say it: the one the thread was picked with, or
-    /// the assistant's default once it has said which that is. Until then there's none, and the
-    /// header says no model rather than the assistant's name, which is its maker's (AL4).
+    /// the assistant's default once it has said which that is; in the loop, the model the chip
+    /// checks, by its account's name for it. Until then there's none, and the header says no
+    /// model rather than the assistant's name, which is its maker's (AL4).
     fn known_model(&self, task: &Task) -> Option<String> {
         if !task.model.is_empty() {
             return Some(task.model.to_string());
         }
-        let listing = self.task_listing(task.cli?);
-        let id = listing.default_id.as_deref()?;
-        (listing.listed.iter().chain(&listing.more))
-            .find(|(each, _)| each == id)
-            .map(|(_, name)| name.clone())
+        match task.road.as_ref()? {
+            Road::Program(cli) => {
+                let listing = self.task_listing(*cli);
+                let id = listing.default_id.as_deref()?;
+                (listing.listed.iter().chain(&listing.more))
+                    .find(|(each, _)| each == id)
+                    .map(|(_, name)| name.clone())
+            }
+            Road::Loop { account, model } => {
+                (self.loop_model(account, model)).map(|listed| listed.name.to_string())
+            }
+        }
     }
 
     fn task_question(&self, task: &Task) -> Option<Question> {
@@ -1826,8 +2090,14 @@ impl Agents {
         let question = self.task_question(task);
         let asks = self.ask_shown(task);
         let refused = task.stops.iter().rfind(|stop| !stop.settled);
-        // Read from the same facts as the status, in the same order: a step handed over first.
+        // Read from the same facts as the status, in the same order: a step handed over first, as
+        // the refused step it is where it's one (#4410).
         let wait = match (&task.state, &question, refused) {
+            (State::Working | State::Asking { .. }, Some(question), _)
+                if let Some(pause) = paused(task, question) =>
+            {
+                Wait::Paused(pause)
+            }
             (State::Working | State::Asking { .. }, Some(question), _) => Wait::Step(question.step),
             (State::Working, None, Some(stop)) => {
                 Wait::Refused(stop.why, stop.tier.lifting(stop.why))
@@ -1922,7 +2192,7 @@ impl Agents {
             // A failure gets Retry as a limit does (#4419).
             retry: matches!(task.state, State::Limit { .. } | State::Failed { .. })
                 && self.threads(),
-            fix: match (&task.state, task.cli) {
+            fix: match (&task.state, task.cli()) {
                 (
                     State::Failed {
                         assistant: true, ..
@@ -1931,6 +2201,7 @@ impl Agents {
                 ) => self.card_offer(cli).map(|offer| (cli, offer)),
                 _ => None,
             },
+            kept: task.kept_tabs.clone(),
         }
     }
 
@@ -1947,7 +2218,7 @@ impl Agents {
                     .is_some_and(|found| found.ready == Ready::SignedIn)
             })
             .collect();
-        if let Some(default) = self.tasks.default {
+        if let Some(default) = self.default_task_agent() {
             clis.sort_by_key(|cli| *cli != default);
         }
         (clis.into_iter())
@@ -2069,17 +2340,6 @@ impl Agents {
                     agents.looked_after_install(cli, cx);
                 }
                 agents.save();
-                // The first ready is the default until the user picks one.
-                if agents
-                    .tasks
-                    .default
-                    .is_none_or(|cli| agents.found(cli) != Ready::SignedIn)
-                {
-                    let ready = Cli::ALL
-                        .into_iter()
-                        .find(|cli| agents.found(*cli) == Ready::SignedIn);
-                    agents.tasks.default = ready.or(agents.tasks.default);
-                }
                 // A sign-in that ended while it looked may have changed what it found. With the
                 // inside switch off now, only a row the user clicked is looked for.
                 let threads = agents.threads();
@@ -2096,9 +2356,12 @@ impl Agents {
         .detach();
     }
 
-    /// The CLI ⌘T's ask lists first.
+    /// The CLI ⌘T's ask lists first: the one Settings › Agents marks, else the first of
+    /// `Cli::ALL`, of those installed, signed in or not. Only the user's mark moves it, never
+    /// which answered a look first.
     pub fn default_task_agent(&self) -> Option<Cli> {
-        self.tasks.default
+        let listed = |cli: &Cli| matches!(self.found(*cli), Ready::SignedIn | Ready::SignedOut);
+        (self.tasks.default.filter(listed)).or_else(|| Cli::ALL.into_iter().find(listed))
     }
 
     /// What a sort of today's tabs into folders runs (#4252), from what the browser already knows:
@@ -2124,7 +2387,7 @@ impl Agents {
     fn sorter(&self) -> Option<&Found> {
         // Where Claude Code runs in no box and outside none, it doesn't run (boxed.rs).
         let runs = self.runs(Cli::Claude) != super::wall::Runs::Not;
-        if !runs || !self.threads() || self.tasks.default != Some(Cli::Claude) {
+        if !runs || !self.threads() || self.default_task_agent() != Some(Cli::Claude) {
             return None;
         }
         let found = self.tasks.found.get(&Cli::Claude)?;
@@ -2169,43 +2432,119 @@ impl Agents {
         Some(model).filter(|model| !model.is_empty())
     }
 
-    /// A going thread's model menu, where its program takes another model for its next message:
-    /// its assistant's own group alone, from the list Settings' Model row is built from, the
-    /// model it runs on checked. None where it can't change.
-    pub fn thread_model_menu(&self, agent: &str) -> Option<(Vec<ModelRow>, Vec<MenuEntry>)> {
-        let task = self.task(agent)?;
-        let cli = task.cli.filter(|cli| cli.switches_model())?;
-        let chosen = (task.model_id.clone()).unwrap_or_else(|| self.task_model(cli).to_string());
-        Some(model_rows(&chosen, cli.caps(), &self.task_listing(cli), 0))
+    /// A going thread's model menu (#4465): every assistant and account ready to take it, the
+    /// model it runs on checked (`model_menu::thread_choices`). None for an outside agent's
+    /// session, which runs on its own client.
+    pub fn thread_model_menu(&self, agent: &str) -> Option<(Vec<ModelPick>, Vec<MenuEntry>)> {
+        let task = self.task(agent).filter(|task| task.session.is_none())?;
+        let on: (SharedString, String) = match task.road.as_ref()? {
+            Road::Program(cli) => {
+                let chosen = task.model_id.clone();
+                (
+                    cli.id().into(),
+                    chosen.unwrap_or_else(|| self.task_model(*cli).into()),
+                )
+            }
+            Road::Loop { account, model } => (account.clone().into(), model.clone()),
+        };
+        let offered = crate::model_menu::offered(self);
+        let (items, picks) = crate::model_menu::thread_choices(&offered, &on);
+        Some((picks, items))
     }
 
-    /// The user's pick in a going thread's model menu: only a model of the list it was built
-    /// from, on a thread whose program takes it, from its next message.
-    fn pick_model(&mut self, agent: &str, id: &str, cx: &mut Context<Self>) {
-        let Some(cli) =
-            (self.task(agent)).and_then(|task| task.cli.filter(|cli| cli.switches_model()))
-        else {
+    /// The user's pick in a going thread's model menu: a model its assistant or account lists,
+    /// empty for its own default, from its next message. A program that takes another model
+    /// mid-run is told now; any other change ends the run between turns, and the next message
+    /// starts one on the pick, handed the conversation so far (switched.rs).
+    fn pick_model(&mut self, agent: &str, on: &str, id: &str, cx: &mut Context<Self>) {
+        let Some(road) = self.task(agent).and_then(|task| task.road.clone()) else {
             return;
         };
-        let listing = self.task_listing(cli);
-        let (name, run_on) = match id.is_empty() {
-            // Its own default, which a turn names by the model it is, where the program said.
-            true => (String::new(), listing.default_id.clone()),
-            false => {
-                match (listing.listed.iter().chain(&listing.more)).find(|(each, _)| each == id) {
-                    Some((id, name)) => (name.clone(), Some(id.clone())),
-                    None => return,
+        let (to, name, run_on) = match Cli::from_id(on) {
+            Some(cli) => {
+                if !self.ask_agents().iter().any(|agent| agent.cli == cli) {
+                    return;
+                }
+                let listing = self.task_listing(cli);
+                match id.is_empty() {
+                    // Its own default, which a turn names by the model it is, where it said.
+                    true => (
+                        Road::Program(cli),
+                        String::new(),
+                        listing.default_id.clone(),
+                    ),
+                    false => match (listing.listed.iter().chain(&listing.more))
+                        .find(|(each, _)| each == id)
+                    {
+                        Some((id, name)) => (Road::Program(cli), name.clone(), Some(id.clone())),
+                        None => return,
+                    },
                 }
             }
+            None => {
+                let Some(to) = self.loop_road(on, Some(id)) else {
+                    return;
+                };
+                let Road::Loop { account, model } = &to else {
+                    return;
+                };
+                let Some(listed) = self.loop_model(account, model) else {
+                    return;
+                };
+                let name = listed.name.clone();
+                (to, name, None)
+            }
         };
+        let said: SharedString = match name.is_empty() {
+            true => match &to {
+                Road::Program(cli) => model_name(cli.caps(), &self.task_listing(*cli), "").into(),
+                Road::Loop { .. } => name.clone().into(),
+            },
+            false => name.clone().into(),
+        };
+        // The model a program runs on, by id, its default's where none is picked.
+        let program_model = |cli: Cli, id: &str| match id.is_empty() {
+            true => self.task_listing(cli).default_id,
+            false => Some(id.to_string()),
+        };
+        let unchanged = match &to {
+            Road::Program(cli) => {
+                let now = (self.task(agent).and_then(|task| task.model_id.clone()))
+                    .unwrap_or_else(|| self.task_model(*cli).to_string());
+                to == road && program_model(*cli, &now) == program_model(*cli, id)
+            }
+            Road::Loop { .. } => to == road,
+        };
+        if unchanged {
+            return;
+        }
         let Some(task) = self.task_mut(agent) else {
             return;
         };
+        // Only a program that takes another model mid-run keeps its run.
+        let keeps_run = to == road && road.cli().is_some_and(Cli::switches_model);
         task.model_id = Some(id.to_string());
         task.model = name.into();
-        if let (Some(process), Some(run_on)) = (task.process.as_mut(), run_on) {
-            process.set_model(&run_on);
+        if keeps_run {
+            if let (Some(process), Some(run_on)) = (task.process.as_mut(), run_on) {
+                process.set_model(&run_on);
+            }
+        } else {
+            task.switched.get_or_insert(road.clone());
+            task.road = Some(to.clone());
         }
+        // A level the new model doesn't take is dropped, as the effort menu would offer none.
+        let takes = |level: &str| match &to {
+            Road::Program(cli) => cli.efforts().contains(&level),
+            Road::Loop { account, model } => (self.loop_model(account, model))
+                .is_some_and(|listed| listed.caps.efforts.iter().any(|each| each == level)),
+        };
+        let dropped = (self.task(agent).and_then(|task| task.effort.as_deref()))
+            .is_some_and(|level| !takes(level));
+        if dropped && let Some(task) = self.task_mut(agent) {
+            task.effort = None;
+        }
+        self.place_in(agent, super::lines::Happened::Switched { model: said });
         log!("browser: task {agent} model picked");
         cx.notify();
     }
@@ -2230,7 +2569,7 @@ impl Agents {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        let Some(cli) = task.cli else { return };
+        let Some(cli) = task.cli() else { return };
         let level = match level {
             Some(level) => match cli.efforts().iter().find(|each| **each == level) {
                 Some(level) => Some(level.to_string()),
@@ -2294,18 +2633,20 @@ impl Agents {
         cx.notify();
     }
 
-    /// Starts a task: `cli` does what the user `asked`, on `page` if it goes with it, from the
-    /// user's Space `home`, at `tier`: the user's own pick on the composer page's menu, else
-    /// Work on pages. Returns its agent's id, or None if it couldn't start, which its card says.
+    /// Starts a task: what it runs on (`road`) does what the user `asked`, on `page` if it goes
+    /// with it, from the user's Space `home`, at `tier`: the user's own pick on the composer
+    /// page's menu, else Work on pages. Returns its agent's id, or None if it couldn't start,
+    /// which its card says.
     pub fn start_task(
         &mut self,
-        cli: Cli,
+        road: impl Into<Road>,
         asked: &str,
         page: Option<AskedOn>,
         home: u64,
         start: impl Into<Start>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        let road = road.into();
         let Start {
             tier,
             model: picked,
@@ -2313,10 +2654,9 @@ impl Agents {
             pages,
             files: given,
             tabs,
+            pictures,
         } = start.into();
-        // Only a level its CLI's own program offers is passed it.
-        let effort = effort.filter(|level| cli.efforts().contains(&level.as_str()));
-        // Only an http(s) page is added, and only its address: the composer lists no other, and
+        // Only a http(s) page is added, and only its address: the composer lists no other, and
         // nothing else is opened.
         let pages: Vec<String> = (pages.iter())
             .filter_map(|url| added_address(url))
@@ -2327,44 +2667,73 @@ impl Agents {
         if !self.threads() || (asked.is_empty() && !self.any_to_hand(home, &tabs, cx)) {
             return None;
         }
-        // A private window starts no task, whichever way it was asked: agents get no path into
-        // one, and nothing of what's asked there is kept.
-        if self.browser.private_space(home) {
-            log!("browser: no task from a private window");
-            return None;
-        }
+        // A private window's thread keeps nothing of itself on disk (`Task::private`), and its
+        // agent works in a Space of its own, never the window's.
+        let private = self.browser.private_space(home);
+        let (on, name, efforts, model_id, model) = match &road {
+            Road::Program(cli) => {
+                let cli = *cli;
+                // A model the CLI no longer offers falls back to its own default, saying
+                // nothing, as Settings' does.
+                let model_id = picked.map(|id| {
+                    let listed = (self.task_models(cli).into_iter()).find(|(each, _)| *each == id);
+                    listed.map_or(String::new(), |(id, _)| id)
+                });
+                let model = match &model_id {
+                    None => self.task_model_name(cli).unwrap_or_default(),
+                    Some(id) => (self.task_models(cli).into_iter())
+                        .find(|(each, _)| each == id)
+                        .map(|(_, name)| name.into())
+                        .unwrap_or_default(),
+                };
+                let efforts = cli
+                    .efforts()
+                    .iter()
+                    .map(|level| level.to_string())
+                    .collect();
+                (
+                    cli.id().to_string(),
+                    cli.name().into(),
+                    efforts,
+                    model_id,
+                    model,
+                )
+            }
+            Road::Loop { account, model } => {
+                let listed = self.loop_model(account, model)?;
+                let name: SharedString = listed.name.clone().into();
+                let efforts = listed.caps.efforts.clone();
+                (
+                    account.clone(),
+                    name.clone(),
+                    efforts,
+                    Some(model.clone()),
+                    name,
+                )
+            }
+        };
+        // Only a level the model it runs on takes is passed it.
+        let effort = effort.filter(|level| efforts.contains(level));
         self.tasks.next += 1;
         let agent = format!("task-{}", self.tasks.next);
         // check.sh reads this line.
-        log!(
-            "browser: task {agent} on {} asked from space {home}",
-            cli.id()
-        );
-        let space = self.browser.make_task_space(&agent, cli.name(), home, cx);
+        log!("browser: task {agent} on {on} asked from space {home}");
+        let space = (self.browser).make_task_space(&agent, &name, TaskSpace::of(home, private), cx);
+        // With no Space of its own, as for a private window's whose session has ended, there's
+        // nowhere for it to work that keeps nothing.
+        if space == 0 {
+            log!("browser: no space for task {agent}");
+            return None;
+        }
         let title: SharedString = page::clip(asked, 80).into();
-        // A model the CLI no longer offers falls back to its own default, saying nothing, as
-        // Settings' does.
-        let model_id = picked.map(|id| {
-            let listed = self
-                .task_models(cli)
-                .into_iter()
-                .find(|(each, _)| *each == id);
-            listed.map_or(String::new(), |(id, _)| id)
-        });
-        let model = match &model_id {
-            None => self.task_model_name(cli).unwrap_or_default(),
-            Some(id) => (self.task_models(cli).into_iter())
-                .find(|(each, _)| each == id)
-                .map(|(_, name)| name.into())
-                .unwrap_or_default(),
-        };
         let task = Task {
             agent: agent.clone(),
-            cli: Some(cli),
-            name: cli.name().into(),
+            road: Some(road),
+            name,
             session: None,
             home,
             space,
+            private,
             asked: asked.to_string().into(),
             page,
             title,
@@ -2396,15 +2765,23 @@ impl Agents {
             picked_from: None,
             placed: Vec::new(),
             told: None,
+            copies: Vec::new(),
+            asked_images: crate::pastes::image_chips(&pictures),
+            pictures,
+            pages_picked: Vec::new(),
+            reach_changed: false,
             helpers: Helpers::default(),
             files: self.files_at_start(),
             names: self.names_at_start(),
             seen_tabs: Vec::new(),
+            kept_tabs: Vec::new(),
             ran_boxed: Vec::new(),
             copying: false,
             sends: Default::default(),
             queued: Vec::new(),
             steered: 0,
+            transcript: None,
+            switched: None,
         };
         self.tasks.tasks.push(task);
         self.tokens_changed();
@@ -2441,21 +2818,11 @@ impl Agents {
         if !self.files_available() {
             picked = Picked::default();
         }
-        // The folder is checked again by its real path, as it may have moved since the panel
-        // gave it: one that no longer resolves to itself, or that ilo never gives, isn't given,
-        // and its line says so by the name the user saw (X6).
-        let never = Never::here(Some(self.tasks_dir()));
-        let refuses = |folder: &super::wall::Granted| {
-            let root = folder.root();
-            match () {
-                _ if files::resolved(root).as_deref() != Some(root) => Some(ilo::NotGiven::Gone),
-                _ if never_grantable(root, &never) => Some(ilo::NotGiven::Never),
-                _ => None,
-            }
-        };
-        let why = picked.folder.as_ref().and_then(refuses);
+        // Its line says so by the name the user saw (X6).
+        let why = (picked.folder.as_ref()).and_then(|folder| self.not_given(folder));
         let refused = why.and_then(|_| picked.folder.take());
         let names = Names::of(&Picked {
+            pages: Vec::new(),
             folder: refused.clone().or(picked.folder.clone()),
             files: picked.files.clone(),
         });
@@ -2489,7 +2856,7 @@ impl Agents {
         let into = self.attached_dir(agent);
         let files = picked.files;
         let copy = (cx.background_executor())
-            .spawn(async move { files::copy_attached(&files, &into).map(|()| into) });
+            .spawn(async move { files::copy_attached(&files, &into).map(|copies| (into, copies)) });
         let agent = agent.to_string();
         cx.spawn(async move |agents, cx| {
             let copied = copy.await.ok();
@@ -2498,6 +2865,18 @@ impl Agents {
             });
         })
         .detach();
+    }
+
+    /// Why ilo doesn't give `folder` now, if it doesn't: checked again by its real path, as it may
+    /// have moved since the panel gave it, it no longer resolves to itself, or ilo never gives it.
+    pub(super) fn not_given(&self, folder: &super::wall::Granted) -> Option<ilo::NotGiven> {
+        let never = Never::here(Some(self.tasks_dir()));
+        let root = folder.root();
+        match () {
+            _ if files::resolved(root).as_deref() != Some(root) => Some(ilo::NotGiven::Gone),
+            _ if never_grantable(root, &never) => Some(ilo::NotGiven::Never),
+            _ => None,
+        }
     }
 
     /// Where ilo's copies of `agent`'s attached files are, beside its own folder and not in it,
@@ -2513,7 +2892,7 @@ impl Agents {
         agent: &str,
         first: &str,
         with: StartedWith,
-        copied: Option<PathBuf>,
+        copied: Option<(PathBuf, Vec<PathBuf>)>,
         cx: &mut Context<Self>,
     ) {
         let Some(task) = self.task_mut(agent) else {
@@ -2539,9 +2918,10 @@ impl Agents {
         let first = first.as_str();
         let copied_none = copied.is_none();
         match copied {
-            Some(into) => {
+            Some((into, copies)) => {
                 if let Some(task) = self.task_mut(agent) {
                     task.files.attached = Some(into);
+                    task.copies = copies;
                 }
             }
             // Not silently: its line names what the task started without.
@@ -2563,6 +2943,24 @@ impl Agents {
 
     /// The log's row for the start of `agent`'s task at the level it has, with what it starts
     /// with: counts alone, never a name or a path.
+    /// The activity log's entry for a message of the user's that went with `pages` tabs picked
+    /// for it: `You replied` with their count as a start's entry has it, never an address. A reply
+    /// that took the thread up has that entry already, which takes the count.
+    fn log_pages(&mut self, agent: &str, pages: usize) {
+        let count = match pages {
+            0 => return,
+            1 => "1 page".to_string(),
+            pages => format!("{pages} pages"),
+        };
+        let resumed = (self.log.iter_mut().rev())
+            .find(|entry| entry.agent == agent)
+            .filter(|entry| entry.action == tools::REPLIED && entry.target.is_empty());
+        match resumed {
+            Some(entry) => entry.target = count.into(),
+            None => self.note_on(agent, 0, tools::REPLIED, "", &count, ""),
+        }
+    }
+
     pub(super) fn log_start(&mut self, agent: &str, with: StartedWith) {
         let Some(task) = self.task(agent) else {
             return;
@@ -2675,9 +3073,24 @@ impl Agents {
         strand: &str,
         first: &str,
         cx: &mut Context<Self>,
-    ) -> Result<Process, String> {
-        let Some(cli) = self.task(thread).and_then(|task| task.cli) else {
-            return Err(String::new());
+    ) -> Result<runner::Running, String> {
+        let cli = match self.task(thread).and_then(|task| task.road.clone()) {
+            Some(Road::Program(cli)) => cli,
+            Some(Road::Loop { account, model }) => {
+                let effort = self.task(thread).and_then(|task| task.effort.clone());
+                let instructions = tools::STRAND_INSTRUCTIONS.to_string();
+                return (self.start_looped(
+                    strand,
+                    (&account, &model),
+                    instructions,
+                    effort,
+                    (Vec::new(), false),
+                    first,
+                    cx,
+                ))
+                .map(runner::Running::Loop);
+            }
+            None => return Err(String::new()),
         };
         let couldnt = format!("{} couldn't start.", cli.name());
         let found = self.tasks.found.get(&cli).cloned().unwrap_or_default();
@@ -2713,26 +3126,34 @@ impl Agents {
             instructions: tools::STRAND_INSTRUCTIONS.into(),
             tools: tools::handed(strand, cli),
             wall,
-            reads: (task.files.folder.iter())
-                .map(|folder| folder.root().to_path_buf())
-                .chain(task.files.attached.clone())
-                .collect(),
+            reads: task.reads(),
+            pictures: Vec::new(),
         };
         let events = self.task_events(cx);
-        Process::start(&launch, strand, first, events).map_err(|error| {
-            log!(
-                "browser: strand {strand} couldn't start {}: {error}",
-                cli.id()
-            );
-            couldnt
-        })
+        Process::start(&launch, strand, first, events)
+            .map(runner::Running::Program)
+            .map_err(|error| {
+                log!(
+                    "browser: strand {strand} couldn't start {}: {error}",
+                    cli.id()
+                );
+                couldnt
+            })
     }
 
     /// Starts the task's CLI with its first message, in its box where it runs in one (boxed.rs).
     /// Whether it started: a run that couldn't fails the task.
     pub(super) fn launch(&mut self, agent: &str, first: &str, cx: &mut Context<Self>) -> bool {
-        let Some(cli) = self.task(agent).and_then(|task| task.cli) else {
-            return false;
+        // The images due go with this run's first message.
+        let pictures = (self.task_mut(agent))
+            .map(|task| std::mem::take(&mut task.pictures))
+            .unwrap_or_default();
+        let cli = match self.task(agent).and_then(|task| task.road.clone()) {
+            Some(Road::Program(cli)) => cli,
+            Some(Road::Loop { account, model }) => {
+                return self.launch_loop(agent, &account, &model, first, cx);
+            }
+            None => return false,
         };
         let found = self.tasks.found.get(&cli).cloned().unwrap_or_default();
         let Some(program) = found.program.clone() else {
@@ -2746,7 +3167,7 @@ impl Agents {
         }
         let dir = self.tasks_dir();
         // A kept run's folder is its conversation's own, which outlives the run (kept.rs).
-        let (keep, kept_in) = self.keep_for(agent);
+        let (keep, kept_in) = self.keep_for(agent, cli);
         let run_dir = kept_in.unwrap_or_else(|| dir.join(agent));
         let keeps = !matches!(keep, super::kept::Keep::Nothing);
         let Ok(wall) = self.box_for(agent, agent, &run_dir, keeps) else {
@@ -2781,11 +3202,12 @@ impl Agents {
                 .filter(|tool| self.your_tabs() || !tools::YOUR_TABS.contains(&tool.as_str()))
                 .collect(),
             wall,
-            reads: (task.files.folder.iter())
-                .map(|folder| folder.root().to_path_buf())
-                .chain(task.files.attached.clone())
-                .collect(),
+            reads: task.reads(),
+            pictures,
         };
+        // A kept run's own folder under its assistant's `projects`, which its box lets it write,
+        // recorded with the thread once the run starts.
+        let project = (launch.wall.as_ref()).and_then(|wall| wall.project().map(PathBuf::from));
         let events = self.task_events(cx);
         match Process::start_kept(&launch, &keep, agent, first, events) {
             Ok(process) => {
@@ -2793,9 +3215,16 @@ impl Agents {
                     if process.walled() {
                         task.ran_boxed.push((process.run(), process.place()));
                     }
-                    task.process = Some(process);
+                    task.process = Some(runner::Running::Program(process));
+                    task.reach_changed = false;
+                    // Its program holds the conversation from now: what the loop held before a
+                    // switch went in its first message.
+                    task.transcript = None;
                 }
-                self.kept_started(agent, cli, &keep);
+                self.kept_started(agent, cli.into(), &keep);
+                if let Some(project) = project {
+                    self.kept_made(agent, &project);
+                }
                 true
             }
             Err(error) => {
@@ -2857,7 +3286,7 @@ impl Agents {
         // A line of a run before the one under way isn't the task's.
         let under_way = (self.task(&agent))
             .and_then(|task| task.process.as_ref())
-            .map(runner::Process::run);
+            .map(runner::Running::run);
         if under_way.is_some_and(|under_way| under_way != run) {
             return;
         }
@@ -2865,6 +3294,16 @@ impl Agents {
         // this line.
         if out == Out::Walled(Ok(())) {
             return log!("browser: task {agent} is boxed in");
+        }
+        // Its conversation, for its card, which is no answer either (looped.rs).
+        // Only the run under way's: one a switch or a new level ended has nothing more to keep.
+        if let Out::Kept(items) = out {
+            let under_way = (self.task(&agent).and_then(|task| task.process.as_ref()))
+                .is_some_and(|process| process.run() == run);
+            if under_way {
+                self.kept_transcript(&agent, items, cx);
+            }
+            return;
         }
         // Whatever it said, it answered; a strand of it still unheard keeps its watch.
         if let Some(task) = self.task_mut(&agent) {
@@ -2930,9 +3369,10 @@ impl Agents {
                     close: None,
                     notes: None,
                     opened_in: None,
+                    typing: false,
                 });
             }
-            Out::Swept(_) => {}
+            Out::Swept(_) | Out::Kept(_) => {}
             Out::Refused(why) => self.not_our_tools(&agent, &why, cx),
             // The turn ilo interrupted at the helpers' limit ends, however its CLI says so. The
             // first since the user wrote, the task goes on in a new turn that starts with what
@@ -2973,7 +3413,8 @@ impl Agents {
                 };
                 task.writing = None;
                 // A turn that ends without finish ends the task with what it said last.
-                if task.state == State::Working {
+                let rests = task.state == State::Working;
+                if rests {
                     let result = (task.messages.iter().rev())
                         .find(|message| message.who != Who::User)
                         .map_or_else(SharedString::default, |message| message.text.clone());
@@ -2983,6 +3424,9 @@ impl Agents {
                         tabs: Vec::new(),
                     };
                     task.end(SystemTime::now());
+                }
+                if rests {
+                    self.thread_rests(&agent);
                 }
                 // However it ended, and by the name it has now (#4105).
                 self.keep_ended(&agent, cx);
@@ -3037,9 +3481,18 @@ impl Agents {
         cx.notify();
     }
 
+    /// `agent`'s thread rests: it finished, was stopped or failed, or hands back to the user with a
+    /// question. What plays in its tabs pauses, muted as they are, so nothing of its wakes the
+    /// browser while the user has the turn (#4530); the core finds its tabs and leaves the user's.
+    /// It's the browser tidying the thread's tabs, as their mute is, not a step of the thread's,
+    /// so the activity log has no entry for it, and the user's play plays again.
+    fn thread_rests(&self, agent: &str) {
+        self.browser.pause_media(agent);
+    }
+
     /// The task can't go on: its card says why, and what fixes it.
     pub(super) fn fail(&mut self, agent: &str, failure: Failure, cx: &mut Context<Self>) {
-        let Some(cli) = self.task(agent).and_then(|task| task.cli) else {
+        let Some(cli) = self.task(agent).and_then(|task| task.cli()) else {
             return;
         };
         // check.sh reads this line.
@@ -3083,6 +3536,7 @@ impl Agents {
             task.waiting = None;
             task.writing = None;
         }
+        self.thread_rests(agent);
         self.keep_ended(agent, cx);
         self.forget_waiting(agent, None, cx);
         match needs_update {
@@ -3137,17 +3591,47 @@ impl Agents {
     ) {
         let handed::Reply { text, tabs } = reply;
         let text = text.trim();
-        if text.is_empty() && tabs.is_empty() {
+        let (pictures, pages) = (self.task_mut(agent))
+            .map(|task| {
+                let pages = std::mem::take(&mut task.pages_picked);
+                (std::mem::take(&mut task.pictures), pages)
+            })
+            .unwrap_or_default();
+        // Only a web page's address goes, as a start's (`added_address`).
+        let pages: Vec<PickedPage> = (pages.into_iter())
+            .filter_map(|page| {
+                let url = added_address(&page.url)?;
+                Some(PickedPage { url, ..page })
+            })
+            .collect();
+        if text.is_empty() && tabs.is_empty() && pictures.is_empty() && pages.is_empty() {
             return;
         }
         // A chip shows its tab's title as it is at the user's send.
         let titles = self.titles_of(&tabs, cx);
-        // A reply answers the ask waiting, as a button would.
+        // A reply answers the ask waiting, as a button would, in words, and only that: a step
+        // handed to the user behind it waits its turn, and the reply's images and tabs wait for
+        // the next message.
         if self.task(agent).is_some_and(|task| task.asking.is_some()) {
-            return self.answer_ask(agent, text, tabs, titles, cx);
+            if let Some(task) = self.task_mut(agent) {
+                task.pictures = pictures;
+                task.pages_picked = pages;
+            }
+            self.answer_ask(agent, text, tabs, titles, cx);
+            return cx.notify();
         }
-        // One a run before left comes back in its own profile, or not at all (#4105).
+        // Any other reply ends each step the thread handed them, as its page moving past it does
+        // (#4462).
+        for tab in self.held_from(agent) {
+            self.let_go(tab, super::held::Event::HandBack, cx);
+        }
+        // One a run before left comes back in its own profile, or not at all (#4105), its images
+        // and tabs waiting for the next message.
         if !self.goes_on(agent) {
+            if let Some(task) = self.task_mut(agent) {
+                task.pictures = pictures;
+                task.pages_picked = pages;
+            }
             return cx.notify();
         }
         // A thread at work is handed nothing mid-turn: a reply with a tab of the user's waits for
@@ -3165,11 +3649,11 @@ impl Agents {
         // Mid-turn, words alone wait for the turn to end, or go into it (Q3).
         if tabs.is_empty() && self.task(agent).is_some_and(Task::mid_turn) {
             return match self.goes_in_now != other_way {
-                true => self.steer(agent, text, cx),
-                false => self.queue(agent, text, cx),
+                true => self.steer(agent, text, pictures, pages, cx),
+                false => self.queue(agent, text, pictures, pages, cx),
             };
         }
-        self.give_reply(agent, text, tabs, titles, cx);
+        self.give_reply(agent, text, tabs, titles, pictures, pages, cx);
     }
 
     /// `agent`'s turn under way ended: the replies held for it are given, in the order sent, each
@@ -3179,7 +3663,8 @@ impl Agents {
         let held = (self.task_mut(agent)).map_or_else(Vec::new, |task| task.sends.take_held());
         let mut given = false;
         for (reply, titles) in held {
-            given |= self.give_reply(agent, &reply.text, reply.tabs, titles, cx);
+            let (pictures, pages) = (Vec::new(), Vec::new());
+            given |= self.give_reply(agent, &reply.text, reply.tabs, titles, pictures, pages, cx);
         }
         given
     }
@@ -3192,28 +3677,38 @@ impl Agents {
         text: &str,
         tabs: handed::Picked,
         titles: Vec<SharedString>,
+        pictures: Vec<Picture>,
+        pages: Vec<PickedPage>,
         cx: &mut Context<Self>,
     ) -> bool {
         let (chips, told) = self.hand_with_message(agent, tabs, titles, cx);
-        if text.is_empty() && told.is_none() {
+        if text.is_empty() && told.is_none() && pictures.is_empty() && pages.is_empty() {
             return false;
         }
         // A reply to a task that has ended takes it up, if its conversation is kept (#4105).
         self.pick_up(agent, cx);
-        let resumes = self.resumes(agent);
-        // A run holds the effort it started at: one picked since ends it between turns, so this
-        // message starts the next at the new level, going on as a run that went would. A message
-        // that waited for the turn to end goes so too, and one steered in ends the run under way.
-        let other_effort = (self.task(agent))
-            .is_some_and(|task| task.state != State::Working && task.effort_outgrown());
+        self.log_pages(agent, pages.len());
+        // A run holds the effort it started at, and reads what it was given then: another
+        // effort, or files added since, end it between turns, so this message starts the next
+        // with them, going on as a run that went would. A message that waited for the turn to end
+        // goes so too, and one steered in ends the run under way. So does a switch to another
+        // model, assistant or account, whose run then goes on with the conversation so far
+        // (switched.rs).
+        let other_effort = (self.task(agent)).is_some_and(|task| {
+            task.state != State::Working && (task.effort_outgrown() || task.switched.is_some())
+        });
         if other_effort {
             self.end_outgrown_run(agent, cx);
+            self.take_switch(agent);
         }
+        let resumes = self.resumes(agent);
         let Some(task) = self.task_mut(agent) else {
             return false;
         };
-        task.messages
-            .push(Message::new(Who::User, text.to_string()));
+        let message =
+            (Message::new(Who::User, text.to_string()).with_images(&pictures)).with_pages(&pages);
+        let given = message.given();
+        task.messages.push(message);
         let which = pick_up::replies(task);
         task.sends.showed(which, chips);
         task.sends.replied();
@@ -3221,32 +3716,35 @@ impl Agents {
         task.writing = None;
         task.helpers.turned(task.trace.len());
         // A reply tries the assistant again, so ⌘T no longer shows it at its limit (#4419).
-        if let Some(cli) = task.cli {
+        if let Some(cli) = task.cli() {
             self.tasks.limits.remove(&cli);
         }
         let Some(task) = self.task_mut(agent) else {
             return false;
         };
-        let reply = handed::with_told(text.to_string(), told);
+        let reply = handed::with_told(given, told);
         // Its assistant hasn't started: the reply goes with its one start, once the copies end.
         if task.copying {
             task.hold(reply);
+            task.pictures.extend(pictures);
             cx.notify();
             return true;
         }
-        // What ilo had to tell it since its last turn comes first, as ilo's, not the user's.
+        // What ilo had to tell it since its last turn comes first, as ilo's, not the user's; the
+        // tabs picked for it after its words, as a start's (`with_added`), on every road.
         let text = match task.told.take() {
             Some(told) => format!("{told}\n\n{reply}"),
             None => reply.clone(),
         };
         let text = text.as_str();
-        let sent = task.process.as_mut().map(|process| process.say(text));
+        let sent = (task.process.as_mut()).map(|process| process.say_with(text, &pictures));
         if !matches!(sent, Some(Ok(()))) {
             // Gone, or never started: a new run, which goes on with the conversation its assistant
-            // kept, or is given the conversation so far, this reply last and as it's given here.
-            let first = match resumes {
-                true => text.to_string(),
-                false => conversation_to(task, Some(&reply)),
+            // kept, or is given the conversation so far, the images with this message.
+            task.pictures = pictures;
+            let first = match (resumes, self.task(agent)) {
+                (false, Some(task)) => self.first_again(task, text),
+                _ => text.to_string(),
             };
             self.launch(agent, &first, cx);
         }
@@ -3256,11 +3754,22 @@ impl Agents {
     }
 
     /// A message the user wrote while `agent` worked, which waits for its turn to end.
-    fn queue(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
+    fn queue(
+        &mut self,
+        agent: &str,
+        text: &str,
+        pictures: Vec<Picture>,
+        pages: Vec<PickedPage>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        task.queued.push(text.to_string());
+        task.queued.push(Queued {
+            text: text.to_string(),
+            pictures,
+            pages,
+        });
         // A count, never the words.
         log!("browser: task {agent} queued {}", task.queued.len());
         cx.notify();
@@ -3269,23 +3778,35 @@ impl Agents {
     /// The user's message goes into `agent`'s turn under way (runner `steer`), as theirs. After
     /// another effort is picked it ends the run under way instead, which holds the old one, and
     /// starts the next at the new level, as a reply between turns does.
-    fn steer(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
-        if self.task(agent).is_some_and(Task::effort_outgrown) {
+    fn steer(
+        &mut self,
+        agent: &str,
+        text: &str,
+        pictures: Vec<Picture>,
+        pages: Vec<PickedPage>,
+        cx: &mut Context<Self>,
+    ) {
+        let outgrown = |task: &Task| task.effort_outgrown() || task.switched.is_some();
+        if self.task(agent).is_some_and(outgrown) {
             self.end_outgrown_run(agent, cx);
+            self.take_switch(agent);
         }
+        self.log_pages(agent, pages.len());
         let resumes = self.resumes(agent);
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        task.messages
-            .push(Message::new(Who::User, text.to_string()));
+        let message =
+            (Message::new(Who::User, text.to_string()).with_images(&pictures)).with_pages(&pages);
+        let given = message.given();
+        task.messages.push(message);
         task.writing = None;
         task.helpers.turned(task.trace.len());
         let text = match task.told.take() {
-            Some(told) => format!("{told}\n\n{text}"),
-            None => text.to_string(),
+            Some(told) => format!("{told}\n\n{given}"),
+            None => given,
         };
-        let steered = task.process.as_mut().map(|process| process.steer(&text));
+        let steered = (task.process.as_mut()).map(|process| process.steer(&text, &pictures));
         match steered {
             Some(Ok(ends)) => {
                 task.steered += u32::from(ends);
@@ -3294,9 +3815,10 @@ impl Agents {
             // Gone, or ended for its effort: a new run, which goes on with the conversation its
             // assistant kept, or is given the conversation with this in it, as a reply's is.
             _ => {
-                let first = match resumes {
-                    true => text,
-                    false => conversation(task),
+                task.pictures = pictures;
+                let first = match (resumes, self.task(agent)) {
+                    (false, Some(task)) => self.first_again(task, &text),
+                    _ => text,
                 };
                 self.launch(agent, &first, cx);
             }
@@ -3311,10 +3833,18 @@ impl Agents {
         let Some(task) = self.task_mut(agent).filter(|task| at < task.queued.len()) else {
             return;
         };
-        let text = task.queued.remove(at);
+        let Queued {
+            text,
+            pictures,
+            pages,
+        } = task.queued.remove(at);
         match task.mid_turn() {
-            true => self.steer(agent, &text, cx),
-            false => self.reply(agent, &text, cx),
+            true => self.steer(agent, &text, pictures, pages, cx),
+            false => {
+                task.pictures = pictures;
+                task.pages_picked = pages;
+                self.reply(agent, &text, cx)
+            }
         }
     }
 
@@ -3336,7 +3866,13 @@ impl Agents {
         if task.queued.is_empty() || !matches!(task.state, State::Done { .. }) {
             return;
         }
-        let text = task.queued.remove(0);
+        let Queued {
+            text,
+            pictures,
+            pages,
+        } = task.queued.remove(0);
+        task.pictures = pictures;
+        task.pages_picked = pages;
         self.reply(agent, &text, cx);
     }
 
@@ -3413,6 +3949,7 @@ impl Agents {
             process.interrupt();
         }
         self.you_stopped(agent, cx);
+        self.thread_rests(agent);
         self.keep_ended(agent, cx);
         self.stop_agent(agent, cx);
         cx.notify();
@@ -3441,7 +3978,7 @@ impl Agents {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        if let Some(cli) = task.cli {
+        if let Some(cli) = task.cli() {
             self.tasks.limits.remove(&cli);
         }
         // At work again: the file's row for a kept task says so (pick_up.rs).
@@ -3893,6 +4430,7 @@ impl Agents {
             close: None,
             notes: None,
             opened_in: None,
+            typing: false,
         });
         // Its first step: it's under way, and what it wrote before it was said along the way.
         task.waiting = None;
@@ -3973,6 +4511,18 @@ impl Agents {
             }
         }
         cx.notify();
+    }
+
+    /// Marks the step of `agent`'s call `call` as held while the user types in its page, or as
+    /// going on (#4462).
+    pub(super) fn mark_typing(&mut self, agent: &str, call: u64, typing: bool) {
+        let Some(task) = (self.tracer(agent, call)).and_then(|key| self.task_mut(&key)) else {
+            return;
+        };
+        let step = (task.trace.iter_mut()).rfind(|step| step.call == call && step.ended.is_none());
+        if let Some(step) = step {
+            step.typing = typing;
+        }
     }
 
     /// The card whose trace `agent`'s `call` goes in: its task's, or the session it came in.
@@ -4139,6 +4689,13 @@ impl Agents {
         };
         let now = matches!(task.state, State::Working | State::Done { .. });
         self.tell_task(key, text, now, cx);
+    }
+
+    /// What `agent`'s call `call` did at the step it's on, a run's last, as its trace says it.
+    pub(super) fn failed_step(&self, agent: &str, call: u64) -> Option<tools::Did> {
+        let task = self.task(&self.tracer(agent, call)?)?;
+        let step = (task.trace.iter().rev()).find(|step| step.call == call)?;
+        Some(step.did.clone())
     }
 
     /// The session of `agent`'s whose call `call` is under way.
@@ -4389,12 +4946,13 @@ impl Agents {
         let tier = self.starting_tier(&call.agent);
         self.tasks.tasks.push(Task {
             agent: key.clone(),
-            cli: None,
+            road: None,
             title: name.clone(),
             name,
             session: Some(session),
             home,
             space,
+            private: false,
             asked: SharedString::default(),
             page: None,
             model: SharedString::default(),
@@ -4425,15 +4983,23 @@ impl Agents {
             picked_from: None,
             placed: Vec::new(),
             told: None,
+            copies: Vec::new(),
+            pictures: Vec::new(),
+            pages_picked: Vec::new(),
+            asked_images: Vec::new(),
+            reach_changed: false,
             helpers: Helpers::default(),
             files: Given::default(),
             names: Default::default(),
             seen_tabs: Vec::new(),
+            kept_tabs: Vec::new(),
             ran_boxed: Vec::new(),
             copying: false,
             sends: Default::default(),
             queued: Vec::new(),
             steered: 0,
+            transcript: None,
+            switched: None,
         });
         cx.notify();
         Some(key)
@@ -4480,7 +5046,7 @@ impl Agents {
 
     /// Each task that has ended since Library › Agents last kept it, as its receipt shows it, with
     /// its home Space, or a session's own, whose profile keeps it. A later turn of a task ends
-    /// again, and is kept again in its earlier one's place.
+    /// again, and is kept again in its earlier one's place. A private window's is never kept.
     pub fn take_ended(&mut self, cx: &App) -> Vec<(u64, crate::agent_history::Past)> {
         let finished = |task: &Task| {
             matches!(
@@ -4490,6 +5056,7 @@ impl Agents {
         };
         let ended: Vec<String> = (self.tasks.tasks.iter())
             .filter(|task| finished(task) && task.ended.is_some() && task.ended != task.kept)
+            .filter(|task| !task.private)
             .map(|task| task.agent.clone())
             .collect();
         let mut kept = Vec::new();
@@ -4518,7 +5085,7 @@ impl Agents {
             // from when it started to when it ended, a run's steps each its own.
             // A session's, of its own connection's and its client's own, as a Stop's, its client's
             // other connections being cards of their own.
-            let (logged_as, connection, answers) = match (&task.session, task.cli) {
+            let (logged_as, connection, answers) = match (&task.session, task.cli()) {
                 (Some(session), _) => {
                     let agent = session.agent.clone();
                     (agent.clone(), session.connection, agent)
@@ -4549,6 +5116,7 @@ impl Agents {
                     url: entry.url.to_string(),
                     sent: entry.sent.clone(),
                     tier: entry.tier.to_string(),
+                    failed: entry.failed.as_ref().map(ToString::to_string),
                 })
                 .collect();
             let over = steps.len().saturating_sub(crate::agent_history::STEPS);
@@ -5064,6 +5632,7 @@ impl Agents {
                     answers: buttons,
                 };
                 task.asking = Some((number, reply));
+                self.thread_rests(agent);
                 self.note(agent, 0, "ask", "", "");
             }
             "finish" => {
@@ -5104,17 +5673,27 @@ impl Agents {
                 let Some(task) = self.task_mut(agent) else {
                     return;
                 };
-                // The answer written just before finish is its result, which shows once.
-                if (task.messages.last())
-                    .is_some_and(|last| last.who == Who::Agent && last.text.trim() == result)
-                {
-                    task.messages.pop();
-                    let messages = task.messages.len();
-                    for step in &mut task.trace {
-                        step.after = step.after.min(messages);
+                // What it wrote after its last call is the answer, which finish's result only sums
+                // up (#4525): the reply is the answer, the result under it unless it says the
+                // same, so the summary never stands in for it.
+                let answer = replied(&task.messages, &task.trace);
+                let result = page::clip(result, 2000);
+                let result: SharedString = match answer {
+                    Some(at) => {
+                        let said: Vec<Message> = task.messages.drain(at..).collect();
+                        let answer = (said.iter().map(|message| message.text.trim()))
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
+                        for step in &mut task.trace {
+                            step.after = step.after.min(at);
+                        }
+                        match answer.contains(result.trim()) {
+                            true => answer.into(),
+                            false => format!("{answer}\n\n{}", result.trim()).into(),
+                        }
                     }
-                }
-                let result: SharedString = page::clip(result, 2000).into();
+                    None => result.into(),
+                };
                 task.messages
                     .push(Message::new(Who::Result, result.clone()));
                 task.state = State::Done {
@@ -5123,6 +5702,7 @@ impl Agents {
                     tabs,
                 };
                 task.end(SystemTime::now());
+                self.thread_rests(agent);
                 self.keep_ended(agent, cx);
                 self.note(agent, 0, "finish", &site, "");
                 _ = reply.send(ToolResult::text(
@@ -5133,6 +5713,22 @@ impl Agents {
         }
         cx.notify();
     }
+}
+
+/// Where the answer the agent wrote before finishing starts among `messages`: what it said after
+/// the user last wrote and after its last call, in as many messages as it came in. A thought
+/// between isn't a call, so what it said before one is still the answer.
+fn replied(messages: &[Message], trace: &[Traced]) -> Option<usize> {
+    let called = (trace.iter().filter(|step| step.did.tool != "thought"))
+        .map(|step| step.after)
+        .max()
+        .unwrap_or(0);
+    let spoke = (messages
+        .iter()
+        .rposition(|message| message.who != Who::Agent))
+    .map_or(0, |at| at + 1);
+    let at = called.max(spoke);
+    (at < messages.len()).then_some(at)
 }
 
 /// An ask's line on the card: the question alone. An agent that put what the user needs to know
@@ -5184,12 +5780,16 @@ pub fn first_message(asked: &str, page: Option<&AskedOn>) -> String {
 /// under the sentence, as an address may hold a comma or a bracket, which would read as the
 /// sentence's; a parsed address holds no line break (`added_address`).
 pub(super) fn with_added(first: String, pages: &[String]) -> String {
-    match pages {
-        [] => first,
-        pages => format!(
-            "{first}\n\nPages I added, to open in tabs of your own:\n{}",
+    let added = |pages: &[String]| {
+        format!(
+            "Pages I added, to open in tabs of your own:\n{}",
             pages.join("\n")
-        ),
+        )
+    };
+    match (pages, first.is_empty()) {
+        ([], _) => first,
+        (pages, true) => added(pages),
+        (pages, false) => format!("{first}\n\n{}", added(pages)),
     }
 }
 
@@ -5214,7 +5814,7 @@ fn conversation_to(task: &Task, last: Option<&str>) -> String {
                     Some(last) => last.to_string(),
                     None => {
                         let told = task.sends.told_again(reply);
-                        handed::with_told(message.text.to_string(), told)
+                        handed::with_told(message.given(), told)
                     }
                 }
             }
@@ -5461,9 +6061,7 @@ fn last_finished(task: &Task) -> Option<SharedString> {
 
 /// What a card's status leads with when a confirmation or a handoff waits on the user.
 pub const NEEDS_YOU: &str = "Needs you";
-/// A page the user took over, on the bar over it and its row at the sidebar's foot, and one whose
-/// task waits at a refused step, broke off, or went on without it.
-pub const DRIVING: &str = "You're driving";
+/// A page whose task waits at a refused step, broke off, or went on without it.
 pub const PAUSED: &str = "Paused";
 /// A card's status while a refusal of its task's access is unsettled, before what it stopped.
 pub const STOPPED_AT: &str = "Stopped at";
@@ -5614,9 +6212,11 @@ fn waits(step: &Traced) -> bool {
 }
 
 /// Whether a step is waiting on the user now, which isn't work under way: a wait's own step till
-/// it's answered, and any step on a page the user holds, as a load that met a sign-in is.
+/// it's answered, one held while they type in its page, and any step on a page the user holds, as
+/// a load that met a sign-in is.
 fn waiting<T>(step: &Traced, held: &HashMap<u64, T>) -> bool {
-    step.ended.is_none() && (waits(step) || step.did.tab.is_some_and(|tab| held.contains_key(&tab)))
+    step.ended.is_none()
+        && (waits(step) || step.typing || step.did.tab.is_some_and(|tab| held.contains_key(&tab)))
 }
 
 /// Stills each step of `lines` that is `waiting`, by its place in the task's trace: a line of
@@ -5793,7 +6393,7 @@ pub fn fold(
         let end = (message.who != Who::User).then_some(message.at);
         stretch.flush(&mut lines, false, end);
         lines.push(match message.who {
-            Who::User => Line::You(message.text.clone()),
+            Who::User => Line::You(message.text.clone(), message.images.clone()),
             _ => Line::Said(message.text.clone()),
         });
     }
@@ -6242,6 +6842,8 @@ fn trace_step(steps: &[(usize, &Traced)]) -> TraceStep {
             tools::failed_account(&step.did, &description),
             String::new(),
         ),
+        // Held while the user types in its page, it says so and no site (FW1).
+        (_, None, None) if step.typing => (tools::TYPING.to_string(), String::new()),
         _ => (tools::step_title(&step.did, tense(step)), description),
     };
     TraceStep {
@@ -6478,12 +7080,13 @@ pub type ModelRow = Option<String>;
 /// There's no Default row (Z54b): with nothing chosen, the model the assistant defaults to is
 /// checked, and its row picks nothing, so a thread goes on following the assistant's own default.
 /// Then the models it keeps out of its picker, under More Models.
-pub fn model_rows(
+pub fn model_rows<'a>(
     chosen: &str,
-    caps: &super::provider::Caps,
+    group: impl Into<super::provider::Group<'a>>,
     models: &super::ready::Models,
     start: usize,
 ) -> (Vec<ModelRow>, Vec<MenuEntry>) {
+    let caps = group.into();
     let default = models.default_id.as_deref();
     let checked = match chosen.is_empty() {
         true => default,
@@ -6495,7 +7098,7 @@ pub fn model_rows(
             checked: on,
             over: on && parent.is_none(),
             parent,
-            maker_mark: Some(caps.mark),
+            maker_mark: caps.mark,
             spoken: Some(format!("{} {name}", caps.maker).into()),
             ..MenuEntry::named(name.to_string(), true)
         };
@@ -6510,7 +7113,7 @@ pub fn model_rows(
         let entry = MenuEntry {
             checked: chosen.is_empty(),
             over: chosen.is_empty(),
-            maker_mark: Some(caps.mark),
+            maker_mark: caps.mark,
             spoken: Some(format!("{} {}", caps.maker, caps.assistant).into()),
             ..MenuEntry::named(caps.assistant, true)
         };
@@ -6607,7 +7210,7 @@ fn names_a_state(name: &str) -> bool {
     let given = reads(name);
     let levels = Tier::ALL.into_iter().map(Tier::label);
     let states = Word::ALL.into_iter().map(Word::after_name);
-    (levels.chain(states).chain([DRIVING, PAUSED])).any(|own| given == reads(own))
+    (levels.chain(states).chain([PAUSED])).any(|own| given == reads(own))
 }
 
 /// The files of the tasks a run before left, but for the places walled tasks left, which are swept
@@ -6794,6 +7397,8 @@ mod finished_tests {
             who,
             text: text.to_string().into(),
             at: Instant::now(),
+            images: Vec::new(),
+            pages: Vec::new(),
         };
         let messages = [
             message(Who::Agent, "Two shows"),
@@ -6804,7 +7409,7 @@ mod finished_tests {
         let lines = [
             Line::Said("Two shows".into()),
             Line::Said("Two shows".into()),
-            Line::You("And Sunday?".into()),
+            Line::you("And Sunday?"),
             Line::Said("Two shows".into()),
         ];
         let at: Vec<usize> = finished(&messages, &lines)

@@ -230,7 +230,7 @@ fn a_sent_messages_chips_draw_in_the_log(cx: &mut TestAppContext) {
     };
     let mut talk = conversation(1);
     talk.asked = "".into();
-    talk.lines.push(Line::You("".into()));
+    talk.lines.push(Line::You("".into(), Vec::new()));
     talk.chips = vec![
         (0, vec![chip(10, "Ten", true)]),
         (1, vec![chip(11, "Eleven", true), chip(12, "Twelve", false)]),

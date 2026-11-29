@@ -147,7 +147,8 @@ pub(crate) unsafe extern "C" fn tab_text(
 }
 
 /// What the core read of a held tab's page: the hand-off ends once no step of the user's is left on
-/// it. Posted by the core, outside any GPUI update.
+/// it (#4520). Posted by the core, outside any GPUI update.
+#[cfg(header_held_page)]
 pub(crate) unsafe extern "C" fn held_page(
     _: *mut c_void,
     tab: bc::bc_id,
@@ -161,4 +162,11 @@ pub(crate) unsafe extern "C" fn held_page(
         captcha: page.captcha,
     };
     update_app_later(move |cx| browser::agents::held_page(tab, page, cx));
+}
+
+/// The user put files into a file field of a held tab's page through its own Choose File…: an
+/// upload's hand-off ends (#4520). Posted by the core, outside any GPUI update.
+#[cfg(header_held_files)]
+pub(crate) unsafe extern "C" fn held_files_chosen(_: *mut c_void, tab: bc::bc_id) {
+    update_app_later(move |cx| browser::agents::held_files_chosen(tab, cx));
 }

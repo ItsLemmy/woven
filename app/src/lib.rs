@@ -266,6 +266,7 @@ pub mod offer;
 pub mod overlay_life;
 pub mod palette;
 pub mod passwords;
+pub mod pastes;
 pub mod plus;
 pub mod product;
 pub mod recent;

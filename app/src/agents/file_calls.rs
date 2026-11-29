@@ -34,7 +34,7 @@ impl Agents {
     /// runs.
     pub(super) fn has_files(&self, agent: &str) -> bool {
         self.task(agent)
-            .is_some_and(|task| task.cli.is_some() && task.cli != Some(Cli::Codex))
+            .is_some_and(|task| task.cli().is_some() && task.cli() != Some(Cli::Codex))
     }
 
     /// The pages of a PDF read_file read, read by the engine (Browser::pdf_read), then `done` once

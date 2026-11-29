@@ -669,14 +669,6 @@ impl Browser for Engine {
         unsafe { bc::bc_tab_answer_permission(tab, answer as i32) };
     }
 
-    fn take_over(&self, agent: SharedString, tab: u64, _: &mut App) {
-        agents_core::update(move |agents, cx| agents.take_over(&agent, tab, cx));
-    }
-
-    fn hand_back(&self, tab: u64, _: &mut App) {
-        agents_core::update(move |agents, cx| agents.hand_back(tab, cx));
-    }
-
     fn stop_agent(&self, agent: SharedString, _: &mut App) {
         // A task's Stop, from its page's strip too, ends its turn as well as what it's doing.
         agents_core::update(move |agents, cx| match browser::agents::is_task(&agent) {

@@ -61,6 +61,7 @@ pub(super) fn card() -> Card {
         page_steps: Vec::new(),
         retry: false,
         fix: None,
+        kept: Vec::new(),
     }
 }
 
@@ -92,6 +93,7 @@ pub(super) fn conversation(steps: usize) -> Conversation {
         title: "Flight to Lisbon".into(),
         about: format!("{PRODUCT} · Haiku · Working").into(),
         asked: "a flight to Lisbon next Friday".into(),
+        asked_images: Vec::new(),
         page: None,
         chips: Vec::new(),
         lines: vec![Line::Trace(Trace {
@@ -104,7 +106,6 @@ pub(super) fn conversation(steps: usize) -> Conversation {
         tabs: vec![(30, "skyscanner.net".into())],
         on: Some(30),
         handed: Vec::new(),
-        held: Vec::new(),
         stoppable: true,
         live: Default::default(),
         open: None,
@@ -113,6 +114,9 @@ pub(super) fn conversation(steps: usize) -> Conversation {
         tier: Default::default(),
         finished: Vec::new(),
         folder: None,
+        files: Vec::new(),
+        adds_files: false,
+        images_in: true,
         model: None,
         effort: None,
         queued: Vec::new(),
@@ -620,6 +624,71 @@ fn two_pages_stand_in_the_rail_beside_the_conversation(cx: &mut TestAppContext) 
     assert_eq!(shell.read_with(cx, |shell, _| shell.task_shown()), None);
 }
 
+/// A tile's menu, from its ⋯ and from a right click on the tile, has Keep as My Tab (KT1), which
+/// asks the core to keep that page as the user's. The ⋯'s press opens the menu and doesn't show
+/// the page, as the tile's own click would.
+#[gpui::test]
+fn a_tiles_menu_keeps_its_page_as_the_users(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    let mut talk = conversation(1);
+    talk.tabs = vec![
+        (30, "tickets.example".into()),
+        (31, "seatmap.example".into()),
+    ];
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    use crate::tokens::shell::SPACE_MORE;
+    use crate::tokens::shell::task::{RAIL_HEAD, RAIL_HEAD_X};
+    let keep = super::KEEP_AS_MY_TAB;
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    // Each tile's picture, under its head.
+    let pictures = view.read_with(cx, |view, _| view.drawn.borrow().clone());
+    // The ⋯ ends the tile's head, at its inset from the tile's right edge.
+    let picture = pictures[0].1;
+    let more = point(
+        picture.right() - px(RAIL_HEAD_X + SPACE_MORE / 2.),
+        picture.top() - px(RAIL_HEAD / 2.),
+    );
+    host.take();
+    cx.simulate_click(more, Modifiers::none());
+    let items = host.menus.borrow().last().cloned().expect("a menu");
+    assert_eq!(items, [(keep.into(), true)]);
+    cx.update(|_, cx| host.choose(keep, cx));
+    let lines = host.take();
+    assert!(
+        lines.contains(&"task task-1 KeepAsMyTab(30)".to_string()),
+        "{lines:?}"
+    );
+    assert!(!lines.contains(&"select 30".to_string()), "{lines:?}");
+
+    let tile = pictures[1].1.center();
+    cx.simulate_mouse_down(tile, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(tile, gpui::MouseButton::Right, Modifiers::none());
+    cx.update(|_, cx| host.choose(keep, cx));
+    let lines = host.take();
+    assert!(
+        lines.contains(&"task task-1 KeepAsMyTab(31)".to_string()),
+        "{lines:?}"
+    );
+}
+
+/// The thread's line of the keep reads as one quiet sentence after the mark, by the page's title
+/// (KT2).
+#[gpui::test]
+fn a_kept_tabs_line_says_the_user_kept_it(_: &mut TestAppContext) {
+    let head = super::ilo_head(
+        &IloKind::KeptTab {
+            title: "Seats".into(),
+        },
+        "Claude",
+    );
+    assert_eq!(
+        head.said,
+        format!("{PRODUCT} · You kept \u{201c}Seats\u{201d} as your tab")
+    );
+}
+
 /// One view at every width: wide, the tiles stand one under another at the area's right edge, past
 /// the conversation's column; narrow, they fall to one row under the header. Either way the
 /// conversation's lines and its reply field show with them.
@@ -977,7 +1046,6 @@ fn a_tile_turning_to_needs_you_comes_into_sight_once(cx: &mut TestAppContext) {
         space: 3,
         doing: "".into(),
         held: vec![(35, "Sign in".into())],
-        taken: Vec::new(),
     };
     shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
     assert!(
@@ -1057,7 +1125,6 @@ fn a_needs_you_page_opens_once_the_page_left_is_back(cx: &mut TestAppContext) {
         space: 3,
         doing: "".into(),
         held: vec![(31, "Sign in".into())],
-        taken: Vec::new(),
     };
     shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
     draw(cx);
@@ -1155,7 +1222,6 @@ fn needs_you_beside_typing(
         space: 3,
         doing: "".into(),
         held: vec![(31, "Sign in".into())],
-        taken: Vec::new(),
     };
     shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
     for _ in 0..2 {
@@ -1468,7 +1534,7 @@ fn a_sent_reply_thinks_until_the_first_step(cx: &mut TestAppContext) {
     );
     // The Agents' conversation on the reply, before the CLI says anything.
     talk.lines.extend([
-        Line::You("What is my name?".into()),
+        Line::you("What is my name?"),
         Line::Thinking {
             key: 1,
             failed: None,
@@ -2202,6 +2268,27 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
         IloKind::Revoked {
             folder: "Trip".into(),
         },
+        IloKind::Added {
+            what: LeftOut::Folder("Trip".into()),
+        },
+        IloKind::Added {
+            what: LeftOut::File("seats.pdf".into()),
+        },
+        IloKind::Added {
+            what: LeftOut::Files(3),
+        },
+        IloKind::Removed {
+            what: LeftOut::File("seats.pdf".into()),
+        },
+        IloKind::Removed {
+            what: LeftOut::Files(2),
+        },
+        IloKind::NotCopiedHere {
+            what: LeftOut::File("seats.pdf".into()),
+        },
+        IloKind::NotCopiedHere {
+            what: LeftOut::Files(2),
+        },
         IloKind::FolderGone {
             folder: "Trip".into(),
         },
@@ -2230,6 +2317,12 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             limit: HelpersLimit::Kind,
         },
         IloKind::NotOurTools,
+        IloKind::KeptTab {
+            title: "Seats".into(),
+        },
+        IloKind::Switched {
+            model: "Opus 5.5".into(),
+        },
         // A kept log's line, as it stored one of the above.
         IloKind::Kept {
             words: super::words::stored(&IloKind::EndedLeft, "Claude").into(),
@@ -2243,10 +2336,14 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             | IloKind::TabBack { .. }
             | IloKind::SignedIn { .. }
             | IloKind::TierChanged { .. }
+            | IloKind::Switched { .. }
             | IloKind::YouStopped { .. }
             | IloKind::StartedWithout { .. }
             | IloKind::EndedLeft
             | IloKind::Revoked { .. }
+            | IloKind::Added { .. }
+            | IloKind::Removed { .. }
+            | IloKind::NotCopiedHere { .. }
             | IloKind::FolderGone { .. }
             | IloKind::NotCopied { .. }
             | IloKind::Resumed { .. }
@@ -2257,6 +2354,7 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             | IloKind::NoSpace
             | IloKind::Helpers { .. }
             | IloKind::NotOurTools
+            | IloKind::KeptTab { .. }
             | IloKind::Kept { .. } => {}
         }
         let (own, _) = head(kind, "Claude");
@@ -2315,8 +2413,8 @@ fn a_step_up_takes_no_press_until_its_line_has_stood(cx: &mut TestAppContext) {
     let raise = (7, IloButton::Raise(Tier::Full));
     let (at, _) = ilo_button(&view, raise, cx).expect("Give Full access wasn't drawn");
     assert!(
-        ilo_button(&view, (7, IloButton::TakeOver), cx).is_some(),
-        "Take Over wasn't drawn"
+        ilo_button(&view, (7, IloButton::ShowPage), cx).is_some(),
+        "Show Page wasn't drawn"
     );
     host.take();
     cx.simulate_click(at.center(), Modifiers::none());
@@ -2356,10 +2454,7 @@ fn no_key_presses_an_ilo_lines_button(cx: &mut TestAppContext) {
         cx.simulate_keystrokes(keys);
     }
     assert!(
-        !host
-            .take()
-            .iter()
-            .any(|line| line.contains("SetTier") || line.contains("TakeOver")),
+        !host.take().iter().any(|line| line.contains("SetTier")),
         "a key pressed an ilo line's button"
     );
 }
@@ -2382,7 +2477,7 @@ fn the_focus_command_alone_brings_the_keys_to_an_ilo_lines_buttons(cx: &mut Test
     };
     let pressed = |host: &Rc<Recorder>| -> Vec<String> {
         (host.take().into_iter())
-            .filter(|line| line.contains("SetTier") || line.contains("TakeOver"))
+            .filter(|line| line.contains("SetTier"))
             .collect()
     };
     host.take();
@@ -2510,7 +2605,6 @@ fn the_focus_command_never_leaves_a_page_the_user_has(cx: &mut TestAppContext) {
         space: 3,
         doing: "".into(),
         held: vec![(30, "Sign in".into())],
-        taken: Vec::new(),
     };
     shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
     cx.run_until_parked();
@@ -2525,7 +2619,7 @@ fn the_keys_end_as_the_conversation_stops_being_drawn(cx: &mut TestAppContext) {
     let (shell, host, view, cx) = stopped_at_order(cx);
     let pressed = |host: &Rc<Recorder>| -> Vec<String> {
         (host.take().into_iter())
-            .filter(|line| line.contains("SetTier") || line.contains("TakeOver"))
+            .filter(|line| line.contains("SetTier"))
             .collect()
     };
     let stood = |view: &Entity<super::TalkView>, cx: &mut VisualTestContext| {
@@ -2608,10 +2702,7 @@ fn keys_ended_by_a_window_over_the_line_leave_the_windows_keys_heard(cx: &mut Te
     cx.simulate_keystrokes("enter");
     assert_eq!(view.read_with(cx, |view, _| view.ilo_ring(7)), None);
     assert!(
-        !host
-            .take()
-            .iter()
-            .any(|line| line.contains("SetTier") || line.contains("TakeOver")),
+        !host.take().iter().any(|line| line.contains("SetTier")),
         "a key after the window pressed an ilo line's button"
     );
     // The command's own key, through the window's bindings.
@@ -2664,7 +2755,7 @@ fn a_line_arriving_after_the_ring_takes_no_press(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let pressed: Vec<String> = (host.take().into_iter())
-        .filter(|line| line.contains("SetTier") || line.contains("TakeOver"))
+        .filter(|line| line.contains("SetTier"))
         .collect();
     assert_eq!(pressed, Vec::<String>::new(), "the new line was pressed");
     assert!(
@@ -3035,7 +3126,7 @@ fn ilos_wrapped_line_and_its_buttons_start_under_its_mark(cx: &mut TestAppContex
         in_wrapped.x, in_mark.x,
         "the wrapped line doesn't start at the mark's left edge"
     );
-    let (button, _) = ilo_button(&view, (7, IloButton::TakeOver), cx).expect("no Take Over");
+    let (button, _) = ilo_button(&view, (7, IloButton::ShowPage), cx).expect("no Show Page");
     assert_eq!(button.left(), mark.x, "its buttons don't start under ilo");
 }
 
@@ -3180,6 +3271,7 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
         },
         efforts: &["brisk", "thorough"],
         effort_defaults: &[("Glide 3", "thorough")],
+        images_in: true,
     };
     let (shell, host, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
@@ -3239,12 +3331,16 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
     // Claude on a model whose default isn't known: nothing is checked before a pick, and the
     // checked row after one unpicks it.
     let claude = crate::agents::runner::Cli::Claude.caps();
-    show(Some((claude, None, None)), &shell, cx);
+    show(Some((claude.efforts.to_vec(), None, None)), &shell, cx);
     assert_eq!(said(cx).as_deref(), Some(crate::command_bar::EFFORT_NAME));
     let (menu, told) = open_and_choose(0, cx);
     assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "Max"]);
     assert_eq!(told, ["task task-1 PickEffort(Some(\"low\"))"]);
-    show(Some((claude, None, Some("high"))), &shell, cx);
+    show(
+        Some((claude.efforts.to_vec(), None, Some("high"))),
+        &shell,
+        cx,
+    );
     assert_eq!(said(cx).as_deref(), Some("High"));
     let (menu, told) = open_and_choose(2, cx);
     assert_eq!(menu, ["Low", "Medium", "✓ High", "Extra high", "Max"]);
@@ -3256,9 +3352,13 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
     // Claude on Opus 5.5, whose documented default is medium: checked and named, and picking it
     // again after another clears the level, the program's own running.
     let medium = claude.effort_default("Opus 5.5");
-    show(Some((claude, medium, None)), &shell, cx);
+    show(Some((claude.efforts.to_vec(), medium, None)), &shell, cx);
     assert_eq!(said(cx).as_deref(), Some("Medium"));
-    show(Some((claude, medium, Some("max"))), &shell, cx);
+    show(
+        Some((claude.efforts.to_vec(), medium, Some("max"))),
+        &shell,
+        cx,
+    );
     let (menu, told) = open_and_choose(1, cx);
     assert_eq!(menu, ["Low", "Medium", "High", "Extra high", "✓ Max"]);
     assert_eq!(
@@ -3269,7 +3369,11 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
     // A third provider that says its level: checked and named before a pick, and its row goes
     // on following it.
     show(
-        Some((&HERON, HERON.effort_default("Glide 3"), None)),
+        Some((
+            HERON.efforts.to_vec(),
+            HERON.effort_default("Glide 3"),
+            None,
+        )),
         &shell,
         cx,
     );
@@ -3285,7 +3389,11 @@ fn the_threads_effort_is_the_composers_own(cx: &mut TestAppContext) {
         ["task task-1 PickEffort(None)"],
         "its own level is no pick"
     );
-    show(Some((&HERON, Some("thorough"), Some("brisk"))), &shell, cx);
+    show(
+        Some((HERON.efforts.to_vec(), Some("thorough"), Some("brisk"))),
+        &shell,
+        cx,
+    );
     assert_eq!(said(cx).as_deref(), Some("Brisk"));
     let (menu, told) = open_and_choose(0, cx);
     assert_eq!(menu, ["✓ Brisk", "Thorough"]);
@@ -3327,6 +3435,100 @@ fn cmd_enter_sends_the_reply_the_other_way(cx: &mut TestAppContext) {
         host.take(),
         [r#"task task-1 ReplyOtherWay("Ryanair")"#.to_string()]
     );
+}
+
+/// A double-click on Send sends once: the Stop it turns into under the pointer takes no press for
+/// a moment, while ⌘. stops at once, and Stop takes a press again once the moment has gone. A
+/// word typed and sent at once isn't held: only a press that sent arms it.
+#[gpui::test]
+fn a_double_click_on_send_doesnt_stop_what_it_sent(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    cx.update(|_, cx| crate::shell::agent_bar::bind(cx));
+    shell.update(cx, |shell, cx| {
+        shell.set_conversation(Some(conversation(3)), cx)
+    });
+    cx.run_until_parked();
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    cx.simulate_input("Ryanair");
+    cx.run_until_parked();
+    host.take();
+    view.update(cx, |view, _| view.stop_logged.set(None));
+    let round = view
+        .read_with(cx, |view, _| view.round_drawn.get())
+        .unwrap();
+    cx.simulate_click(round.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(host.take(), [r#"task task-1 Reply("Ryanair")"#.to_string()]);
+    let stop = view.read_with(cx, |view, _| view.stop_logged.get());
+    assert_eq!(
+        stop,
+        Some(round),
+        "Send didn't turn into Stop under the pointer"
+    );
+    cx.simulate_click(round.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(host.take().is_empty(), "the second press stopped it");
+    cx.simulate_keystrokes("cmd-.");
+    assert!(host.take().contains(&"task task-1 Stop".to_string()));
+    cx.executor().advance_clock(super::SENT_GUARD);
+    cx.simulate_click(round.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        host.take(),
+        ["task task-1 Stop".to_string()],
+        "Stop stayed held"
+    );
+}
+
+/// What's typed in a thread's composer waits while another thread shows, and is back as it shows
+/// again, the caret after it. It's kept in memory only, so nothing writes it.
+#[gpui::test]
+fn a_threads_draft_waits_while_another_thread_shows(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    let other = Card {
+        agent: "task-2".into(),
+        title: "Hotel in Porto".into(),
+        ..card()
+    };
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![card(), other.clone()], cx)
+    });
+    let reply = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            shell.talk.as_ref().unwrap().view.read(cx).reply.clone()
+        })
+    };
+    let typed = |cx: &mut VisualTestContext| {
+        let reply = reply(cx);
+        reply.read_with(cx, |reply, _| reply.text().to_string())
+    };
+    let field = reply(cx);
+    cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+    cx.simulate_input("Also Porto");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("under 150");
+    shell.update(cx, |shell, cx| shell.show_task("task-2".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(typed(cx), "", "the other thread's field is its own");
+    shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(typed(cx), "Also Porto\nunder 150");
+    let field = reply(cx);
+    cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+    cx.simulate_input("!");
+    assert_eq!(typed(cx), "Also Porto\nunder 150!", "the caret is after it");
+    // A thread that goes takes its draft with it.
+    shell.update(cx, |shell, cx| shell.show_task("task-2".into(), cx));
+    cx.run_until_parked();
+    let kept = |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.drafts.len());
+    assert_eq!(kept(cx), 1);
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![other.clone()], cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(kept(cx), 0, "a gone thread's draft stayed");
 }
 
 /// ⌘. stops the thread at work from its composer, with words typed in the field too, where ↩
@@ -3700,46 +3902,29 @@ fn a_working_line_opens_to_a_line_for_each_helper(cx: &mut TestAppContext) {
 }
 
 /// The stage shows no page, so no page's row stands over its composer: the step under way is the
-/// log's last line, and a tile is the way to a page and its Take Over. Whether the thread works on
-/// a page or the user took it over, the stage draws neither Take Over nor Hand Back there.
+/// log's last line, and a tile is the way to a page.
 #[gpui::test]
 fn the_stage_has_no_page_row_over_its_composer(cx: &mut TestAppContext) {
     let (shell, _host, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
-    let yours = Live::Yours {
-        tab: 30,
-        site: None,
-    };
-    for live in [Live::Working, yours] {
-        let talk = Conversation {
-            live: live.clone(),
-            ..conversation(3)
-        };
-        assert!(super::under_way(&talk.lines).is_some(), "no step under way");
-        assert_eq!(talk.on, Some(30), "the thread isn't on a page");
-        shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
-        view.update(cx, |view, cx| {
-            view.take_over_drawn.borrow_mut().clear();
-            view.hand_back_drawn.set(None);
-            cx.notify();
-        });
-        cx.run_until_parked();
-        let chips = view.read_with(cx, |view, _| view.take_over_drawn.borrow().len());
-        assert_eq!(
-            chips, 0,
-            "Take Over stood over the stage's composer at {live:?}"
-        );
-        let hand_back = view.read_with(cx, |view, _| view.hand_back_drawn.get());
-        assert_eq!(
-            hand_back, None,
-            "Hand Back stood over the stage's composer at {live:?}"
-        );
-    }
+    let talk = conversation(3);
+    assert!(super::under_way(&talk.lines).is_some(), "no step under way");
+    assert_eq!(talk.on, Some(30), "the thread isn't on a page");
+    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+    view.update(cx, |view, cx| {
+        view.row_logged.set(None);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, _| view.row_logged.get()),
+        None,
+        "a page row stood over the stage's composer"
+    );
 }
 
-/// The panel's page row names the step under way only: once that step has ended, as at Hand
-/// Back, or was refused, none is; while the task waits on the user it says nothing, and on a page
-/// the user took over that they're driving.
+/// The panel's page row names the step under way only: once that step has ended, as when its
+/// page moves on, or was refused, none is.
 #[test]
 fn the_page_row_names_only_the_step_under_way() {
     let said = |talk: &Conversation| super::under_way(&talk.lines).map(|step| step.title.clone());
@@ -3747,7 +3932,7 @@ fn the_page_row_names_only_the_step_under_way() {
         said(&conversation(3)).as_deref(),
         Some("Opened skyscanner.net")
     );
-    // The step handed over has ended once the user hands the page back.
+    // The step handed over has ended once its page moves on.
     let mut ended = conversation(3);
     its_trace(&mut ended).items[2] = TraceItem::Step(step(2, "Handed you skyscanner.net", false));
     assert_eq!(said(&ended), None);
@@ -3757,48 +3942,6 @@ fn the_page_row_names_only_the_step_under_way() {
     row.failed = true;
     its_trace(&mut refused).items[2] = TraceItem::Step(row);
     assert_eq!(said(&refused), None);
-    let yours = |site: Option<&str>| Live::Yours {
-        tab: 30,
-        site: site.map(Into::into),
-    };
-    assert_eq!(super::words::live(&Live::Refused), None);
-    assert_eq!(super::words::live(&Live::Handed), None);
-    assert_eq!(
-        super::words::live(&yours(None)).as_deref(),
-        Some("You're driving")
-    );
-    assert_eq!(
-        super::words::live(&yours(Some("maat.pt"))).as_deref(),
-        Some("You're driving maat.pt")
-    );
-}
-
-/// Take Over is drawn once, in the panel's page row, for the task's own step under way on the page
-/// it takes, never on a line: a helper's line under way has none, as its page is another.
-#[gpui::test]
-fn a_helpers_line_has_no_take_over(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shown(cx);
-    shell.update(cx, |shell, cx| {
-        shell.set_conversation(Some(with_helpers(4)), cx);
-    });
-    watch_page(&shell, cx);
-    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
-    view.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
-    let chips = view.read_with(cx, |view, _| view.take_over_drawn.borrow().clone());
-    assert_eq!(chips.len(), 1, "{chips:?}");
-    host.take();
-    cx.simulate_click(chips[0].center(), Modifiers::none());
-    assert_eq!(host.take(), ["task task-1 TakeOver(30)"]);
-
-    // With only helpers under way, no line is the page's.
-    let mut talk = with_helpers(4);
-    its_trace(&mut talk).items.pop();
-    shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
-    view.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
-    let chips = view.read_with(cx, |view, _| view.take_over_drawn.borrow().len());
-    assert_eq!(chips, 0);
 }
 
 /// A helper's line under way shimmers as a step's does, so the view asks for frames while one
@@ -4126,7 +4269,6 @@ fn a_watch_from_any_door_is_a_tile_and_a_handoff_leaves_the_reply_field(cx: &mut
         space: 3,
         doing: "".into(),
         held: vec![(30, "Sign in".into())],
-        taken: Vec::new(),
     };
     shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
     let mut did = draw(cx);
@@ -4280,7 +4422,7 @@ fn folder_chip_with(
 }
 
 /// The folder a live task holds is under its reply field by its name, and its one act, Revoke,
-/// takes it back (#4101). A reply carries no files or folder, so nothing there adds one.
+/// takes it back (#4101).
 #[gpui::test]
 fn the_folder_a_task_holds_is_under_its_reply_field_with_revoke(cx: &mut TestAppContext) {
     let talk = Conversation {
@@ -4791,222 +4933,27 @@ fn the_answers_links_go_only_to_the_threads_pages() {
 }
 
 /// Standing on the page the thread works on, the panel's row over the reply field has the step
-/// under way with Take Over, which takes that page; on a page the user took over it says so with
-/// Hand Back; with the agent on no page of the user's, or nothing under way, there's no row.
+/// under way and no button, as the page stays the thread's (#4462); with the thread on no page of
+/// the user's, or nothing under way, there's no row.
 #[gpui::test]
-fn the_panels_page_row_takes_over_the_page_shown(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shown(cx);
+fn the_panels_page_row_names_the_step_under_way_on_the_page_shown(cx: &mut TestAppContext) {
+    let (shell, _host, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
-    shell.update(cx, |shell, cx| {
-        shell.set_conversation(Some(conversation(3)), cx);
-    });
-    watch_page(&shell, cx);
-    let drawn = |cx: &mut VisualTestContext| {
-        view.update(cx, |view, cx| {
-            view.take_over_drawn.borrow_mut().clear();
-            view.hand_back_drawn.set(None);
-            cx.notify();
-        });
-        cx.run_until_parked();
-        view.read_with(cx, |view, _| {
-            (
-                view.take_over_drawn.borrow().clone(),
-                view.hand_back_drawn.get(),
-            )
-        })
+    let case = |talk: Conversation, cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
+        watch_page(&shell, cx);
+        view.read_with(cx, |view, _| view.page_row_for(30, None).case)
     };
-    let (take_over, hand_back) = drawn(cx);
-    assert_eq!(take_over.len(), 1, "no Take Over in the page's row");
-    assert_eq!(hand_back, None);
-    host.take();
-    cx.simulate_click(take_over[0].center(), Modifiers::none());
-    assert_eq!(host.take(), ["task task-1 TakeOver(30)"]);
-
-    let mut taken = conversation(3);
-    taken.live = Live::Yours {
-        tab: 30,
-        site: None,
-    };
-    shell.update(cx, |shell, cx| shell.set_conversation(Some(taken), cx));
-    let (take_over, hand_back) = drawn(cx);
-    assert!(take_over.is_empty(), "Take Over on a page the user has");
-    let hand_back = hand_back.expect("no Hand Back in the page's row");
-    host.take();
-    cx.simulate_click(hand_back.center(), Modifiers::none());
-    assert_eq!(host.take(), ["task task-1 HandBack(30)"]);
+    let working = case(conversation(3), cx).expect("no row on the page the thread works on");
+    assert!(working.said().is_some(), "the row doesn't name the step");
+    assert_eq!(working.button(), None, "a button in the page's row");
 
     let mut elsewhere = conversation(3);
     elsewhere.on = None;
-    shell.update(cx, |shell, cx| shell.set_conversation(Some(elsewhere), cx));
-    assert_eq!(
-        drawn(cx),
-        (Vec::new(), None),
-        "a row for a page it isn't on"
-    );
+    assert_eq!(case(elsewhere, cx), None, "a row for a page it isn't on");
     let mut done = conversation(3);
     done.stoppable = false;
-    shell.update(cx, |shell, cx| shell.set_conversation(Some(done), cx));
-    assert_eq!(
-        drawn(cx),
-        (Vec::new(), None),
-        "a row with nothing under way"
-    );
-}
-
-/// Where the page row's Take Over and Hand Back were drawn last, after the panel draws again.
-fn row_buttons_drawn(
-    view: &Entity<super::TalkView>,
-    cx: &mut VisualTestContext,
-) -> (
-    Vec<gpui::Bounds<gpui::Pixels>>,
-    Option<gpui::Bounds<gpui::Pixels>>,
-) {
-    view.update(cx, |view, cx| {
-        view.take_over_drawn.borrow_mut().clear();
-        view.hand_back_drawn.set(None);
-        cx.notify();
-    });
-    cx.run_until_parked();
-    view.read_with(cx, |view, _| {
-        (
-            view.take_over_drawn.borrow().clone(),
-            view.hand_back_drawn.get(),
-        )
-    })
-}
-
-/// Standing on page 30, which the user took over, while the thread's line is `live` about another
-/// of its pages (31, the one it's `on` if any): the row is theirs, with the line's words for a
-/// page held, Hand Back is drawn and Take Over isn't, and the press hands that page back by the
-/// strip's own road.
-fn yours_on_a_held_page(live: Live, on: Option<u64>, cx: &mut TestAppContext) {
-    let (shell, host, cx) = shown(cx);
-    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
-    let tabs: Vec<(u64, gpui::SharedString)> =
-        vec![(30, "skyscanner.net".into()), (31, "maat.pt".into())];
-    let split = Conversation {
-        tabs: tabs.clone(),
-        on,
-        held: vec![30],
-        live: live.clone(),
-        ..conversation(3)
-    };
-    shell.update(cx, |shell, cx| shell.set_conversation(Some(split), cx));
-    watch_page(&shell, cx);
-    let row = view.read_with(cx, |view, _| view.page_row_for(30, None));
-    let yours = crate::agents::task::yours(30, &tabs);
-    let said = super::words::live(&yours).expect("words for a page the user has");
-    assert_eq!(
-        row.case,
-        Some(super::RowCase::Yours(said.into())),
-        "{live:?}"
-    );
-    let (take_over, hand_back) = row_buttons_drawn(&view, cx);
-    assert!(
-        take_over.is_empty(),
-        "Take Over on a page the user has: {live:?}"
-    );
-    let hand_back = hand_back.expect("no Hand Back in the page's row");
-    host.take();
-    cx.simulate_click(hand_back.center(), Modifiers::none());
-    assert_eq!(host.take(), ["task task-1 HandBack(30)"], "{live:?}");
-    let stop = shell.read_with(cx, |shell, cx| shell.page_row_shown(30, cx));
-    let stop = stop.case.map(|case| case.button());
-    assert_eq!(stop, Some(crate::shell::page_ends::StripStop::HandBack));
-}
-
-/// A page the user took over is theirs on its row while the thread works on another.
-#[gpui::test]
-fn the_panels_page_row_is_yours_on_a_page_held_while_the_thread_works_on_another(
-    cx: &mut TestAppContext,
-) {
-    yours_on_a_held_page(Live::Working, Some(31), cx);
-}
-
-/// A page the user took over is theirs on its row while another page's hand-off waits.
-#[gpui::test]
-fn the_panels_page_row_is_yours_on_a_page_held_while_another_is_handed(cx: &mut TestAppContext) {
-    yours_on_a_held_page(Live::Handed, Some(31), cx);
-}
-
-/// A page the user took over is theirs on its row while the thread's question waits.
-#[gpui::test]
-fn the_panels_page_row_is_yours_on_a_page_held_while_a_question_waits(cx: &mut TestAppContext) {
-    yours_on_a_held_page(Live::Asked, None, cx);
-}
-
-/// A page the user took over is theirs on its row while a refused step on another waits.
-#[gpui::test]
-fn the_panels_page_row_is_yours_on_a_page_held_while_a_refusal_waits(cx: &mut TestAppContext) {
-    yours_on_a_held_page(Live::Refused, Some(31), cx);
-}
-
-/// Standing on the page an agent handed the user, the hand-off's own line has its Hand Back and
-/// the row draws none: it isn't a page the user took over.
-#[gpui::test]
-fn a_hand_offs_own_page_draws_no_second_hand_back(cx: &mut TestAppContext) {
-    let (shell, _host, cx) = shown(cx);
-    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
-    let handed = Conversation {
-        tabs: vec![(30, "skyscanner.net".into()), (31, "maat.pt".into())],
-        on: Some(30),
-        held: Vec::new(),
-        live: Live::Handed,
-        ..conversation(3)
-    };
-    shell.update(cx, |shell, cx| shell.set_conversation(Some(handed), cx));
-    watch_page(&shell, cx);
-    let row = view.read_with(cx, |view, _| view.page_row_for(30, None));
-    assert!(
-        !matches!(row.case, Some(super::RowCase::Yours(_))),
-        "{:?}",
-        row.case
-    );
-    assert_eq!(row_buttons_drawn(&view, cx).1, None, "a second Hand Back");
-}
-
-/// Standing on a page the user doesn't hold, while they hold another of the thread's, the row
-/// isn't theirs: no Hand Back for the page stood on.
-#[gpui::test]
-fn the_panels_page_row_isnt_yours_on_a_page_not_held(cx: &mut TestAppContext) {
-    let (shell, _host, cx) = shown(cx);
-    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
-    let tabs: Vec<(u64, gpui::SharedString)> = vec![
-        (30, "skyscanner.net".into()),
-        (31, "maat.pt".into()),
-        (32, "ccb.pt".into()),
-    ];
-    let working = Conversation {
-        tabs: tabs.clone(),
-        on: Some(32),
-        held: vec![31],
-        ..conversation(3)
-    };
-    let theirs = Conversation {
-        tabs,
-        on: None,
-        held: vec![31],
-        live: Live::Yours {
-            tab: 31,
-            site: Some("maat.pt".into()),
-        },
-        ..conversation(3)
-    };
-    for talk in [working, theirs] {
-        shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
-        watch_page(&shell, cx);
-        let row = view.read_with(cx, |view, _| view.page_row_for(30, None));
-        assert!(
-            !matches!(row.case, Some(super::RowCase::Yours(_))),
-            "{:?}",
-            row.case
-        );
-        assert_eq!(
-            row_buttons_drawn(&view, cx).1,
-            None,
-            "Hand Back on a page not held"
-        );
-    }
+    assert_eq!(case(done, cx), None, "a row with nothing under way");
 }
 
 /// A thread's `primary`, under the round Stop and the held step's first button, is the same in
@@ -5296,10 +5243,9 @@ fn ring_round(
 
 /// The page row in each of its cases, and an outside app's panel, which has no composer: what the
 /// ring goes round, and that Return on the row's button does what a click on it does. The thread
-/// works on the page shown: its words and Take Over. The user holds it, taken over or handed to
-/// them: the page itself, and Hand Back where the row has it. The thread ended with the page to
-/// move: Open alone, with ilo's line in the field's place too. An outside app's session: its
-/// words, Take Over and Stop, or Hand Back and Stop on a page its user holds. Waiting on the user
+/// works on the page shown: its words alone. The thread handed it to the user: the page itself.
+/// The thread ended with the page to move: Open alone, with ilo's line in the field's place too.
+/// An outside app's session: its words and Stop. Waiting on the user
 /// for a refused step or its question, at work on another page or between steps, the row holds
 /// nothing and the page is the agent's, which the ring never enters.
 #[gpui::test]
@@ -5373,8 +5319,6 @@ struct RowCaseShown {
     ring: Vec<&'static str>,
     /// The row's last button, if it has one.
     button: Option<crate::shell::page_ends::StripStop>,
-    /// What ⌘↩ from the page asks of the core: Take Over or Hand Back, where the case has one.
-    command: Option<&'static str>,
     /// Whether ⌘. from the page stops the work.
     stops: bool,
 }
@@ -5388,7 +5332,6 @@ fn row_cases() -> Vec<RowCaseShown> {
         space: 3,
         doing: "Searching flights".into(),
         held: Vec::new(),
-        taken: Vec::new(),
     };
     let held = |agent: &str, name: &str, why: &str| Status {
         held: vec![(30, why.into())],
@@ -5398,10 +5341,6 @@ fn row_cases() -> Vec<RowCaseShown> {
     let live = |live: Live| Conversation {
         live,
         ..conversation(3)
-    };
-    let yours = Live::Yours {
-        tab: 30,
-        site: None,
     };
     let waits = Card {
         dot: Dot::Waiting,
@@ -5446,10 +5385,6 @@ fn row_cases() -> Vec<RowCaseShown> {
         ..conversation(3)
     };
     let (session, session_talk) = session_panel();
-    let session_held = Conversation {
-        live: yours.clone(),
-        ..session_talk.clone()
-    };
     let case = |name, card: &Card, talk: Conversation, status: Option<Status>| RowCaseShown {
         name,
         card: card.clone(),
@@ -5457,15 +5392,11 @@ fn row_cases() -> Vec<RowCaseShown> {
         status,
         ring: Vec::new(),
         button: None,
-        command: None,
         stops: true,
     };
-    let task_take_over = Some("take over task-1 30");
     vec![
         RowCaseShown {
-            ring: vec!["Page", "TakeOver"],
-            button: Some(StripStop::TakeOver),
-            command: task_take_over,
+            ring: vec!["Page"],
             ..case(
                 "working",
                 &card(),
@@ -5474,19 +5405,7 @@ fn row_cases() -> Vec<RowCaseShown> {
             )
         },
         RowCaseShown {
-            ring: vec!["into the page", "HandBack"],
-            button: Some(StripStop::HandBack),
-            command: Some("hand back 30"),
-            ..case(
-                "yours",
-                &card(),
-                live(yours.clone()),
-                Some(held("task-1", "Claude", "")),
-            )
-        },
-        RowCaseShown {
             ring: vec!["into the page"],
-            command: Some("hand back 30"),
             ..case(
                 "handed",
                 &waits,
@@ -5495,7 +5414,6 @@ fn row_cases() -> Vec<RowCaseShown> {
             )
         },
         RowCaseShown {
-            command: task_take_over,
             ..case(
                 "refused",
                 &waits,
@@ -5504,7 +5422,6 @@ fn row_cases() -> Vec<RowCaseShown> {
             )
         },
         RowCaseShown {
-            command: task_take_over,
             ..case(
                 "asked",
                 &waits,
@@ -5513,7 +5430,6 @@ fn row_cases() -> Vec<RowCaseShown> {
             )
         },
         RowCaseShown {
-            command: task_take_over,
             ..case(
                 "elsewhere",
                 &card(),
@@ -5522,7 +5438,6 @@ fn row_cases() -> Vec<RowCaseShown> {
             )
         },
         RowCaseShown {
-            command: task_take_over,
             ..case(
                 "between steps",
                 &card(),
@@ -5533,9 +5448,8 @@ fn row_cases() -> Vec<RowCaseShown> {
         // A tab the user handed the thread: the way back after the row's button, and alone at the
         // row's right where the row has no case.
         RowCaseShown {
-            ring: vec!["Page", "TakeOver", "Return"],
+            ring: vec!["Page", "Return"],
             button: Some(StripStop::Return),
-            command: task_take_over,
             ..case(
                 "working on a handed tab",
                 &card(),
@@ -5549,7 +5463,6 @@ fn row_cases() -> Vec<RowCaseShown> {
         RowCaseShown {
             ring: vec!["Return"],
             button: Some(StripStop::Return),
-            command: task_take_over,
             ..case(
                 "between steps on a handed tab",
                 &card(),
@@ -5573,25 +5486,13 @@ fn row_cases() -> Vec<RowCaseShown> {
             ..case("gone", &done, gone, None)
         },
         RowCaseShown {
-            ring: vec!["Page", "TakeOver", "Stop"],
+            ring: vec!["Page", "Stop"],
             button: Some(StripStop::Stop),
-            command: Some("take over session-1 30"),
             ..case(
                 "session",
                 &session,
                 session_talk,
                 Some(at_work("session-1", "Claude Code")),
-            )
-        },
-        RowCaseShown {
-            ring: vec!["into the page", "HandBack", "Stop"],
-            button: Some(StripStop::HandBack),
-            command: Some("hand back 30"),
-            ..case(
-                "session held",
-                &session,
-                session_held,
-                Some(held("session-1", "Claude Code", "")),
             )
         },
     ]
@@ -5661,10 +5562,10 @@ fn session_panel() -> (Card, Conversation) {
     (session, talk)
 }
 
-/// With the keyboard in the page, in each of the page row's cases and an outside app's panel: ⌘↩
-/// and ⌘. are the browser's own commands and answer as they do with the keyboard in the UI, Take
-/// Over or Hand Back and Stop, where the case has one; ↩ and Space reach the page and press nothing
-/// of ours, even with the ring last on the row's button.
+/// With the keyboard in the page, in each of the page row's cases and an outside app's panel: ⌘.
+/// is the browser's Stop and answers as it does with the keyboard in the UI, where the case has
+/// it; ⌘↩, ↩ and Space reach the page and press nothing of ours, even with the ring last on the
+/// row's button.
 #[gpui::test]
 fn from_the_page_the_commands_answer_and_return_and_space_press_nothing(cx: &mut TestAppContext) {
     for case in row_cases() {
@@ -5700,14 +5601,9 @@ fn from_the_page_the_commands_answer_and_return_and_space_press_nothing(cx: &mut
                 "{name}: {key} from the page pressed"
             );
         }
+        // ⌘↩ is the page's: typing in a thread's page is using it, not taking it (#4462).
         let (kept, calls) = from_page("cmd-enter", cx);
-        match case.command {
-            Some(command) => assert!(
-                kept && calls.iter().any(|call| call == command),
-                "{name}: ⌘↩ from the page didn't ask {command}: {calls:?}"
-            ),
-            None => assert!(!kept && calls.is_empty(), "{name}: ⌘↩ answered: {calls:?}"),
-        }
+        assert!(!kept && calls.is_empty(), "{name}: ⌘↩ answered: {calls:?}");
         let (kept, calls) = from_page("cmd-.", cx);
         match case.stops {
             false => assert!(!kept && calls.is_empty(), "{name}: ⌘. answered: {calls:?}"),
@@ -5740,14 +5636,6 @@ fn the_page_row_holds_one_case_at_a_time(cx: &mut TestAppContext) {
         "{working:?}"
     );
     assert!(!working.stop);
-    let held = Conversation {
-        live: Live::Yours {
-            tab: 30,
-            site: None,
-        },
-        ..conversation(3)
-    };
-    assert!(matches!(row(held, None, cx).case, Some(RowCase::Yours(_))));
     let elsewhere = Conversation {
         on: Some(31),
         handed: Vec::new(),
@@ -6066,7 +5954,7 @@ fn foot_talk(lines: usize, last: Vec<Line>) -> Conversation {
     talk
 }
 
-/// ilo's line handing tab 30 to the user, with Hand Back and Not Now.
+/// ilo's line handing tab 30 to the user, with Not Now.
 fn handed(key: usize) -> Line {
     Line::Ilo(IloLine {
         key,
@@ -6078,7 +5966,7 @@ fn handed(key: usize) -> Line {
     })
 }
 
-/// ilo's line that it stopped the task at an order on tab 30, with Take Over.
+/// ilo's line that it stopped the task at an order on tab 30, with Show Page.
 fn stopped(key: usize) -> Line {
     Line::Ilo(IloLine {
         key,
@@ -6161,7 +6049,7 @@ fn a_hand_off_keeps_a_conversation_at_its_foot(cx: &mut TestAppContext) {
     });
     redraw(&shell, &view, cx);
     hand_off(&shell, &view, cx);
-    for button in [IloButton::HandBack, IloButton::NotNow] {
+    for button in [IloButton::NotNow] {
         in_view(&view, (900, button), cx).unwrap_or_else(|miss| {
             panic!("beside the handed page, the handed line's button is out of view: {miss}")
         });
@@ -6171,7 +6059,7 @@ fn a_hand_off_keeps_a_conversation_at_its_foot(cx: &mut TestAppContext) {
         shell.set_conversation(Some(foot_talk(60, vec![handed(900), stopped(901)])), cx)
     });
     redraw(&shell, &view, cx);
-    in_view(&view, (901, IloButton::TakeOver), cx).unwrap_or_else(|miss| {
+    in_view(&view, (901, IloButton::ShowPage), cx).unwrap_or_else(|miss| {
         panic!("a line that needs the user, beside the handed page, wasn't followed: {miss}")
     });
 }
@@ -6221,7 +6109,7 @@ fn a_follow_under_way_at_a_hand_off_ends_at_the_foot(cx: &mut TestAppContext) {
     redraw(&shell, &view, cx);
     let (offset, max) = foot_scrolled(&view, cx);
     assert_eq!(offset, -max, "the follow under way ended short of the foot");
-    for button in [IloButton::HandBack, IloButton::NotNow] {
+    for button in [IloButton::NotNow] {
         in_view(&view, (901, button), cx).unwrap_or_else(|miss| {
             panic!("the handed line's button is out of view after the follow: {miss}")
         });
@@ -6288,7 +6176,7 @@ fn back_from_a_handed_page_a_conversation_stays_at_its_foot(cx: &mut TestAppCont
         shell.set_conversation(Some(foot_talk(60, vec![handed(900), stopped(901)])), cx)
     });
     redraw(&shell, &view, cx);
-    in_view(&view, (901, IloButton::TakeOver), cx)
+    in_view(&view, (901, IloButton::ShowPage), cx)
         .unwrap_or_else(|miss| panic!("back wide, a new line wasn't followed: {miss}"));
 }
 
@@ -6595,25 +6483,21 @@ fn sign_drawn(
 }
 
 /// The sign says working while the thread's step or turn is under way, waiting while it waits on
-/// the user in each way it can, and is gone once the thread can't be stopped, read from the
-/// thread's own state alone: an assistant's words that say it waits change nothing.
+/// the user in each way its card does, and is gone once the thread can't be stopped, read from the
+/// thread's own state alone: an assistant's words that say it waits change nothing. A refusal
+/// alone leaves it at work (#4410).
 #[gpui::test]
 fn the_sign_says_working_waiting_or_nothing_from_the_threads_own_state(cx: &mut TestAppContext) {
     use super::Knot::{Waiting, Working};
     let (shell, _, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
-    let yours = Live::Yours {
-        tab: 30,
-        site: None,
-    };
     let mut talk = conversation(1);
     talk.lines
         .push(Line::Said("I'm waiting for you to sign in.".into()));
     for (live, stoppable, sign) in [
         (Live::Working, true, Some(Working)),
-        (Live::Refused, true, Some(Waiting)),
+        (Live::Refused, true, Some(Working)),
         (Live::Handed, true, Some(Waiting)),
-        (yours, true, Some(Waiting)),
         (Live::Asked, true, Some(Waiting)),
         (Live::Working, false, None),
         (Live::Asked, false, None),
@@ -6644,10 +6528,7 @@ fn the_sign_stands_over_the_composers_right_corner_in_the_stage_and_beside_a_pag
     let (shell, _, cx) = shown(cx);
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
     let mut talk = foot_talk(2, vec![handed(1)]);
-    talk.live = Live::Yours {
-        tab: 30,
-        site: None,
-    };
+    talk.live = Live::Handed;
     shell.update(cx, |shell, cx| {
         shell.set_conversation(Some(talk.clone()), cx)
     });
@@ -6793,6 +6674,23 @@ fn the_waiting_gap_opens_and_closes_at_the_loops_top_then_rests() {
         assert!(length(gone) < 1e-3, "the knot isn't whole {gone} s in");
     }
     assert_eq!(length(cycle + OPEN), length(OPEN), "it doesn't go again");
+}
+
+/// The knot says what the thread's card says (#4410): a refused step alone leaves it at work; a
+/// step handed to the user and a question wait. An ended thread has none.
+#[test]
+fn the_knot_waits_where_the_card_does() {
+    use super::Knot;
+    let cases = [
+        (Live::Working, Knot::Working),
+        (Live::Refused, Knot::Working),
+        (Live::Handed, Knot::Waiting),
+        (Live::Asked, Knot::Waiting),
+    ];
+    for (live, knot) in cases {
+        assert_eq!(Knot::of(true, &live), Some(knot), "{live:?}");
+        assert_eq!(Knot::of(false, &live), None, "{live:?}");
+    }
 }
 
 /// At a wait with nothing else under way no line of the log moves and the sign is in its waiting
@@ -6965,7 +6863,7 @@ fn the_users_message_takes_its_share_of_the_column(cx: &mut TestAppContext) {
         trousers that aren't jeans, shoes I can walk in on cobbles, and a knit to go under the coat \
         on a cold evening by the river."
         .into();
-    talk.lines.push(Line::You("Menswear".into()));
+    talk.lines.push(Line::you("Menswear"));
     shell.update(cx, |shell, cx| shell.set_conversation(Some(talk), cx));
     let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
     let drawn = |wide: f32, cx: &mut VisualTestContext| {
@@ -7275,3 +7173,143 @@ fn an_ended_threads_chip_is_under_its_last_line(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(chip(&view, cx), None);
 }
+/// Where the keyboard is in a shown thread, for the browser's keys beside it (#4523): the
+/// composer, or the conversation itself, as after a press in its words.
+fn thread_focused(composer: bool, shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    let focus = view.read_with(cx, |view, cx| match composer {
+        true => view.reply.focus_handle(cx),
+        false => view.selection.focus_handle().clone(),
+    });
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+}
+
+/// ⌘T over a thread opens the command bar as over a web tab, with the keyboard in its composer
+/// or elsewhere in it, and leaves the thread shown: the bar's page opens as a new tab (#4523).
+#[gpui::test]
+fn cmd_t_opens_the_bar_over_a_thread_wherever_its_keyboard_is(cx: &mut TestAppContext) {
+    for composer in [true, false] {
+        let (shell, host, cx) = shown(&mut *cx);
+        thread_focused(composer, &shell, cx);
+        host.take();
+        host.bar_open.set(false);
+        cx.simulate_keystrokes("cmd-t");
+        cx.run_until_parked();
+        assert!(
+            host.bar_open.take(),
+            "⌘T opened no bar (composer {composer})"
+        );
+        let edits = host.bar_edits.borrow().last().cloned().flatten();
+        assert_eq!(
+            edits, None,
+            "the bar edits the thread in place of a new tab"
+        );
+        let agent = shell.read_with(&*cx, |shell, _| shell.talk_agent());
+        assert_eq!(agent.as_deref(), Some("task-1"), "the thread went");
+    }
+}
+
+/// ⌘L, ⌘W and ⇧⌘T reach the browser over a thread too, with the keyboard in its composer or
+/// elsewhere in it (#4523): ⌘L opens the bar for a new tab, as the conversation is no page, ⌘W
+/// leaves the thread (#4412) and ⇧⌘T reopens the tab closed last.
+#[gpui::test]
+fn the_browsers_keys_beside_cmd_t_work_over_a_thread(cx: &mut TestAppContext) {
+    for composer in [true, false] {
+        for key in ["cmd-l", "cmd-w", "shift-cmd-t"] {
+            let (shell, host, cx) = shown(&mut *cx);
+            thread_focused(composer, &shell, cx);
+            host.take();
+            host.bar_open.set(false);
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            let (told, bar) = (host.take(), host.bar_open.take());
+            let agent = shell.read_with(&*cx, |shell, _| shell.talk_agent());
+            let ran = match key {
+                "cmd-l" => bar && host.bar_edits.borrow().last() == Some(&None),
+                "cmd-w" => agent.is_none(),
+                _ => told.contains(&"reopen closed tab".to_string()),
+            };
+            assert!(
+                ran,
+                "{key}, composer {composer}: {told:?}, bar {bar}, thread {agent:?}"
+            );
+        }
+    }
+}
+
+/// An Ask from ⌘T over a thread shows the thread it starts in the old one's place, as over a web
+/// tab, and the old one goes on, its card still listed and nothing stopping it (#4523).
+#[gpui::test]
+fn an_ask_from_cmd_t_over_a_thread_shows_the_thread_it_starts(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    cx.simulate_keystrokes("cmd-t");
+    cx.run_until_parked();
+    assert!(host.bar_open.take(), "⌘T opened no bar");
+    let started = Card {
+        agent: "task-2".into(),
+        space: 4,
+        title: "Hotel in Porto".into(),
+        ..card()
+    };
+    host.space_agents
+        .borrow_mut()
+        .insert(4, started.agent.clone());
+    host.take();
+    // As the host does for the bar's ↩ in Ask, and as the Agents answer: the card, then its Space.
+    shell.update(cx, |shell, cx| {
+        shell.bar_starting();
+        shell.composed_started(Some("task-2".into()));
+        shell.set_task_cards(vec![card(), started.clone()], cx);
+    });
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| {
+        let space = |id, name: &str, agent: &str| {
+            (
+                id,
+                gpui::SharedString::from(name.to_string()),
+                None,
+                0,
+                "".into(),
+                agent.to_string().into(),
+                "".into(),
+            )
+        };
+        shell.set_spaces(
+            vec![
+                space(1, "Space 1", ""),
+                space(3, "Flight to Lisbon", "Claude"),
+                space(4, "Hotel in Porto", "Claude"),
+            ],
+            cx,
+        );
+        shell.set_tabs(4, Vec::new(), vec![40], Vec::new(), Folders::default(), cx);
+    });
+    cx.run_until_parked();
+    let agent = shell.read_with(cx, |shell, _| shell.talk_agent());
+    assert_eq!(
+        agent.as_deref(),
+        Some("task-2"),
+        "the started thread didn't show"
+    );
+    let listed = shell.read_with(cx, |shell, _| {
+        shell
+            .task_cards
+            .iter()
+            .map(|card| card.agent.clone())
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        listed.contains(&"task-1".into()),
+        "the old thread's card went"
+    );
+    let told = host.take();
+    assert!(
+        !told
+            .iter()
+            .any(|call| call == "task task-1 Stop" || call == "stop agent task-1"),
+        "the old thread was stopped: {told:?}"
+    );
+}
+
+mod composer_rows;

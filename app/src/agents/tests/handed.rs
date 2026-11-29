@@ -775,8 +775,8 @@ fn only_a_handed_tab_is_returned(cx: &mut TestAppContext) {
     assert!(is_handed(&run, &other, SEATS.0, cx));
 }
 
-/// A handed tab the user took over and handed back is the thread's still. Returned while they
-/// hold it, the hold ends with it: the call that waited on it hears the tab is the user's, the
+/// A handed tab whose step the thread handed the user, handed back, is the thread's still: the
+/// user holds a thread's tab only when it asks for their help (#4462). Returned while they hold it, the hold ends with it: the call that waited on it hears the tab is the user's, the
 /// return's entry is the one entry, and nothing is handed back to the thread.
 #[gpui::test]
 fn a_tab_the_user_holds_goes_back_with_its_hold(cx: &mut TestAppContext) {
@@ -786,16 +786,16 @@ fn a_tab_the_user_holds_goes_back_with_its_hold(cx: &mut TestAppContext) {
         run.agents
             .read_with(cx, |agents, _| agents.held.contains_key(&tab))
     };
-    (run.agents).update(cx, |agents, cx| agents.take_over(&agent, TRAINS.0, cx));
+    hand_user(&run, &agent, TRAINS.0, cx);
     assert!(held(cx, TRAINS.0));
     run.agents
-        .update(cx, |agents, cx| agents.hand_back(TRAINS.0, cx));
+        .update(cx, |agents, cx| agents.let_go(TRAINS.0, crate::agents::held::Event::HandBack, cx));
     cx.run_until_parked();
     assert!(!held(cx, TRAINS.0) && is_handed(&run, &agent, TRAINS.0, cx));
     assert_eq!(space_of(&run, TRAINS.0), THREADS);
     assert!(run.browser.returned.borrow().is_empty());
 
-    (run.agents).update(cx, |agents, cx| agents.take_over(&agent, TRAINS.0, cx));
+    hand_user(&run, &agent, TRAINS.0, cx);
     let asked = call(
         &run.agents,
         &agent,
@@ -839,7 +839,7 @@ fn a_tab_the_user_holds_goes_back_with_its_hold(cx: &mut TestAppContext) {
 fn a_call_that_waits_on_a_handed_tab_hears_the_stop(cx: &mut TestAppContext) {
     let run = run("handed-stop-held", cx);
     let agent = send(&run, ASKED, USERS, &[TRAINS.0, SEATS.0], cx).expect("started");
-    (run.agents).update(cx, |agents, cx| agents.take_over(&agent, TRAINS.0, cx));
+    hand_user(&run, &agent, TRAINS.0, cx);
     let ask = json!({ "tab": TRAINS.0, "reason": "To book it." });
     let asked = call(&run.agents, &agent, "ask_for_tab", ask, cx);
     let step = json!({ "tab": SEATS.0, "reason": "Sign in." });
@@ -1869,7 +1869,7 @@ fn a_reply_to_a_thread_that_waits_in_a_hand_off_hands_its_tabs(cx: &mut TestAppC
     assert_eq!(run.state(&agent, cx), State::Working);
 
     // Handed back, the thread is at work with no wait on the user: a tab waits for its turn's end.
-    (run.agents).update(cx, |agents, cx| agents.hand_back(own, cx));
+    (run.agents).update(cx, |agents, cx| agents.let_go(own, crate::agents::held::Event::HandBack, cx));
     cx.run_until_parked();
     reply(&run, &agent, "And this", &[SEATS.0], cx);
     assert_eq!(
@@ -2728,4 +2728,13 @@ fn a_handed_tab_is_under_its_threads_level(cx: &mut TestAppContext) {
         handed.expect("its entry").tier.to_string()
     });
     assert_eq!(level, Tier::Look.label());
+}
+
+/// The thread hands the user a step in `tab`, which they then hold: the one way a thread's tab
+/// becomes theirs to hold (#4462). Its call answers at once, as the tab is handed.
+fn hand_user(run: &Run, agent: &str, tab: u64, cx: &mut TestAppContext) {
+    let step = json!({ "tab": tab, "reason": "Sign in." });
+    let handed_off = call(&run.agents, agent, "hand_off", step, cx);
+    cx.run_until_parked();
+    returned_at_once(handed_off, tab);
 }

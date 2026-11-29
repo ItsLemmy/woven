@@ -474,8 +474,8 @@ use crate::tokens::shell::FAVICON_DRAWN;
 use crate::tokens::shell::LOADING_SIZE;
 use crate::tokens::shell::STATUS_DOT;
 use crate::tokens::shell::STATUS_LOADING;
-// A loading dot's breath, out and back, eased in and out (ours, #321).
-const BREATH: Duration = Duration::from_millis(1600);
+// A loading dot's breath, out and back, eased in and out, once a loop (motion.rs).
+const BREATH: Duration = crate::motion::LOOP_PERIOD;
 use crate::tokens::shell::TITLE_GAP;
 /// Where a row's title starts, in from its plate's left.
 const FOLDER_TITLE_X: f32 = FAVICON_X - PLATE_INSET + FAVICON_SIZE + TITLE_GAP;
@@ -579,7 +579,6 @@ const FORM_LEAVE_ROWS: f32 = 0.04;
 const FORM_LEAVE_FIELD: f32 = 0.08;
 const FORM_LEAVE_TITLE: f32 = 0.13;
 const FORM_SINK: f32 = 20.;
-use crate::tokens::shell::REVEAL_BORDER;
 use crate::tokens::shell::REVEAL_RADIUS;
 // The panel draws the window's buttons itself, since AppKit's stay in the browser window, under
 // it: their centres from the panel's corner, as the docked sidebar's are from the window's, their
@@ -1223,6 +1222,9 @@ struct Drag {
     /// left if the pointer is on the row's left half.
     resting: Option<(u64, Task<()>)>,
     onto: Option<(u64, bool)>,
+    /// The thread whose card it's over, by the card's number, which takes it back: only a tab
+    /// the user kept from that thread (Keep as My Tab), whose way back this is.
+    onto_card: Option<u64>,
     /// Let go, until the browser reports the lists it made.
     dropped: bool,
     /// Over the page, where it can join the page shown in a split view.
@@ -1988,6 +1990,9 @@ pub struct Shell {
     /// The task's conversation shown in the page's place, and whether its field takes the keyboard
     /// once drawn (Agent task).
     talk: Option<conversation::Talk>,
+    /// What was typed and pasted in the composer of each thread the window showed before another,
+    /// by its agent, back in its field as it shows again: in memory only, never written anywhere.
+    drafts: HashMap<SharedString, conversation::Draft>,
     focus_talk: bool,
     /// What the agents do and what the user holds from them, for a task's page's strip
     /// (agent_bar.rs).
@@ -2474,6 +2479,7 @@ impl Shell {
             show_started: None,
             kept_cards: Vec::new(),
             talk: None,
+            drafts: HashMap::new(),
             focus_talk: false,
             agent_status: Vec::new(),
             task_spaces: Vec::new(),
@@ -5877,15 +5883,9 @@ impl Shell {
                     .bottom(px(REVEAL_INSET))
                     .w(px(self.width()))
                     .rounded(px(REVEAL_RADIUS))
+                    // It floats over the page, so its edge is the floating level's rim (#4401).
                     .border(px(HAIRLINE))
-                    .border_color(rgba(REVEAL_BORDER))
-                    .shadow(vec![BoxShadow {
-                        color: rgba(crate::tokens::shell::REVEAL_RIM).into(),
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(crate::tokens::shell::REVEAL_RIM_WIDTH),
-                        inset: true,
-                    }])
+                    .border_color(crate::elevation::Level::Popover.rim_in(&self.palette))
                     .bg(self.window_fill())
                     .child(self.window_buttons(px(self.width()), cx))
                     .child(self.sidebar(cx).left_0())

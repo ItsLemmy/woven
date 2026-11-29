@@ -322,7 +322,7 @@ pub(crate) extern "C" fn dock_little() -> c_int {
     })
 }
 
-/// The Dock menu's item `item` was chosen: 0 New Little ilo Window, for the Space the regular
+/// The Dock menu's item `item` was chosen: 0 New Little Window, for the Space the regular
 /// window in front shows, as a link from another app opens one; 1 Show All, the one used last in
 /// front; 2 Hide All; 3 New Window and 4 New Incognito Window, which run File's from the regular
 /// window in front, as ⌘N and ⇧⌘N there would.

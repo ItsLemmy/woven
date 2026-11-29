@@ -27,10 +27,13 @@ mod held;
 pub use held::HeldPage;
 mod helpers;
 pub mod install;
+pub mod keep;
 pub mod kept;
 mod lines;
+pub mod model;
 pub mod notes;
 pub mod page;
+pub mod picture;
 #[cfg(windows)]
 mod pipe;
 pub mod profiles;
@@ -47,6 +50,7 @@ pub mod skill;
 pub mod task;
 pub mod tier;
 pub mod tools;
+pub mod turns;
 pub mod wall;
 mod your_tabs;
 
@@ -221,12 +225,31 @@ pub struct Status {
     pub space: u64,
     /// What it did last, as the log says it, such as "Clicked · example.com".
     pub doing: SharedString,
-    /// The tabs the user holds from it, each with what it asked of the user, or empty if the user
-    /// took it over.
+    /// The tabs the user holds from it, each with what it asked of the user.
     pub held: Vec<(u64, SharedString)>,
-    /// Those of `held` the user took over themselves, by Take Over or a press in the page, as the
-    /// hold's kind says, never its words: a hand-off or an ask is the agent's, whatever its reason.
-    pub taken: Vec<u64>,
+}
+
+/// Where a task's Space is made from the user's Space it was asked from, which the real core and a
+/// test's stand-in are both asked alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskSpace {
+    /// In the profile of a Space of the user's (bc_space_create_for_agent, bc_space_set_profile).
+    ProfileOf(u64),
+    /// In the private session of a private window's Space (bc_space_create_for_agent_private), so
+    /// its pages keep none of the profile's history, cookies or cache, and it goes with the
+    /// session: none is made once the window has gone.
+    PrivateSessionOf(u64),
+}
+
+impl TaskSpace {
+    /// From `home`, the Space a thread was asked from, and whether the thread is a private
+    /// window's (`Task::private`), which it stays after that window has gone.
+    pub fn of(home: u64, private: bool) -> TaskSpace {
+        match private {
+            true => TaskSpace::PrivateSessionOf(home),
+            false => TaskSpace::ProfileOf(home),
+        }
+    }
 }
 
 /// What the agents ask of the browser: the core, in main.rs, or what a test makes up. Calls into
@@ -321,9 +344,6 @@ pub trait Browser {
     /// The agent hands the tab to the user, who holds it from agents until they hand it back
     /// (bc_agent_hand_off). Whether it did.
     fn hand_off(&self, agent: &str, tab: u64) -> bool;
-    /// The user takes the tab over, which ends its agent's session there and holds it
-    /// (bc_tab_take_back).
-    fn take_back(&self, tab: u64, cx: &mut App);
     /// The user hands the tab back to agents. Whether they held it.
     fn hand_back(&self, tab: u64) -> bool;
     /// Closes the agent's `tab` without a dialog (bc_agent_close_tab): a page with a beforeunload
@@ -370,9 +390,12 @@ pub trait Browser {
     fn separate(&self, tab: u64, cx: &mut App);
     /// Mutes or unmutes `tab`'s sound (bc_tab_set_muted).
     fn set_muted(&self, tab: u64, muted: bool);
-    /// Makes the hidden Space of the task agent `agent`, named `name`, in the profile of the
-    /// user's Space `like` (bc_space_create_for_agent).
-    fn make_task_space(&self, agent: &str, name: &str, like: u64, cx: &mut App) -> u64;
+    /// Pauses what plays in the tabs of the task agent `agent`'s Spaces, heard or muted, but those
+    /// the user handed it or holds (bc_agent_pause_media), as its thread rests (#4530).
+    fn pause_media(&self, agent: &str);
+    /// Makes the hidden Space of the task agent `agent`, named `name`, where `from` says, or 0 for
+    /// none, as for a private window's whose session has ended.
+    fn make_task_space(&self, agent: &str, name: &str, from: TaskSpace, cx: &mut App) -> u64;
     /// Deletes a task's Space, with its tabs.
     fn delete_space(&self, space: u64, cx: &mut App);
     /// The Spaces of task agents, as a run before may have left them.
@@ -467,6 +490,15 @@ pub enum Event {
         image: Option<String>,
         /// The site whose notes the answer carried, by its note's name.
         notes: Option<&'static str>,
+    },
+    /// A call of a thread in ilo's own loop was answered: as `Answered`, then its answer goes
+    /// on to the loop with whether its thread's kept conversation may hold it (turns/run.rs).
+    LoopAnswered {
+        agent: String,
+        id: u64,
+        at: Instant,
+        result: ToolResult,
+        answer: turns::run::Answer,
     },
 }
 
@@ -834,6 +866,8 @@ struct WaitText {
 struct Sending {
     agent: String,
     connection: u64,
+    /// The call the requests are of, whose entries they are.
+    call: u64,
     tab: u64,
     /// Whether the user answered the call's question, the one way its changes go.
     answered: bool,
@@ -889,6 +923,11 @@ pub struct Activity {
     pub strand: SharedString,
     /// Where an open's tab opened and why, while the user has several profiles (#4376).
     pub opened_in: Option<profiles::OpenedIn>,
+    /// The call it's of, whose failure it then says, or 0 for none.
+    pub call: u64,
+    /// Why its call failed, in a step's few words (`tools::reason`), empty with no known reason;
+    /// None if it didn't. Never the answer's own text, which may hold what the call was given.
+    pub failed: Option<SharedString>,
 }
 
 static NEXT_ENTRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -896,6 +935,12 @@ static NEXT_ENTRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// A new entry's id: the log's entries are made in more than one place.
 pub fn entry_id() -> u64 {
     NEXT_ENTRY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The key `Agents::stepping_from` holds `agent`'s call `call` by: a strand's is its thread's, as
+/// its entries are.
+fn stepping_key(agent: &str, call: u64) -> (String, u64) {
+    (strand_parent(agent).unwrap_or(agent).to_string(), call)
 }
 
 /// The id the log's next entry will take, so what's noted from now on is told from what was
@@ -912,12 +957,6 @@ pub struct Agent {
     pub client: Client,
     token: String,
     stale: bool,
-}
-
-/// Whether a press of the X server's `button` in an agent's page takes it over: a click of any of
-/// the mouse's buttons, 1 to 3 and the side ones, but never the wheel's 4 to 7, which scroll (#1080).
-pub fn press_takes_over(button: u32) -> bool {
-    !(4..=7).contains(&button)
 }
 
 /// The key a ⌘T task on `cli` keeps its answers for good under, the CLI's for its tasks, apart
@@ -1065,8 +1104,20 @@ pub struct Agents {
     /// The strand whose call is under way, task-N-K, as the entries it logs name it beside its
     /// thread: set while its call runs, and by its act around each entry it logs later.
     strand_calling: Option<String>,
+    /// The call whose entries are logged now, as `strand_calling` is set, or 0 for none.
+    calling: u64,
+    /// For each call under way, by its agent (a strand's thread) and id: its connection, and the
+    /// id the log's next entry had as its step began, a run's each step its own. Its failure is
+    /// that step's (`note_failed`).
+    stepping_from: HashMap<(String, u64), (u64, u64)>,
     /// The tabs the user holds from agents, by tab.
     held: HashMap<u64, Held>,
+    /// The agents' tabs whose page has the user's keyboard in a field, as the core says
+    /// (`page_in_field`): a call on one waits until the field lets it go (#4462).
+    in_field: HashSet<u64>,
+    /// The calls waiting on a tab in `in_field`, in the order they came, each with the strand it's
+    /// of, if any (`strand_calling`).
+    typing: Vec<(Option<String>, Call)>,
     /// The pages whose picture a kept card can't keep for what was put in them (kept/unkept.rs).
     unkept: kept::unkept::Unkept,
     /// The tabs whose page shows its own dialog, such as its alert(), by tab, as the core reports
@@ -1190,7 +1241,7 @@ enum Waiter {
     Thread,
 }
 
-/// A tab the user holds from its agent: handed to them, or taken over.
+/// A tab the user holds from its agent: handed to them, or held for its page's passkey.
 struct Held {
     agent: String,
     /// The connection of the call that asked for it, else the one whose card has the tab
@@ -1198,11 +1249,8 @@ struct Held {
     connection: u64,
     /// The handoff's or ask_for_tab's call, whose session's card says it waits for the user, or 0.
     call: u64,
-    /// What the agent asked the user to do, or empty if they took it over.
+    /// What the agent asked the user to do.
     why: String,
-    /// Whether the user took it over themselves (`take_over`), rather than the agent or its page
-    /// handing it to them: only that hold gives the page the keyboard by itself.
-    taken: bool,
     /// The handoff's question, or the agent's asking for the tab back, for its card.
     question: u64,
     /// Why the agent asks for the tab back (ask_for_tab), while its call waits for the answer.
@@ -1306,8 +1354,12 @@ impl Agents {
             doing: HashMap::new(),
             searching: false,
             strand_calling: None,
+            calling: 0,
+            stepping_from: HashMap::new(),
             pins: HashMap::new(),
             held: HashMap::new(),
+            in_field: HashSet::new(),
+            typing: Vec::new(),
             unkept: Default::default(),
             dialogs: HashMap::new(),
             runs: Vec::new(),
@@ -1408,14 +1460,18 @@ impl Agents {
             let tier = last.get("level").and_then(Value::as_str);
             // A level this build doesn't know starts at the default.
             let tier = tier.and_then(tier::Tier::from_id);
-            let model = (last.get("model").and_then(Value::as_array)).and_then(|model| {
+            let model = |key: &str| {
+                let model = last.get(key).and_then(Value::as_array)?;
                 let cli = runner::Cli::from_id(model.first()?.as_str()?)?;
                 Some((cli, model.get(1)?.as_str()?.to_string()))
-            });
+            };
             let effort = (last.get("effort").and_then(Value::as_str)).and_then(task::known_effort);
+            // `model` is the last started, as a profile kept before Settings' pick had a key of
+            // its own wrote it on every start: an old profile reads as one with no pick.
             let last = task::Last {
                 tier: tier.unwrap_or_default(),
-                model,
+                pick: model("pick"),
+                started: model("model"),
                 effort,
             };
             Some((profile.clone(), last))
@@ -2217,7 +2273,6 @@ impl Agents {
                 reply: None,
                 timer: None,
                 step: Step::HandOff,
-                taken: false,
             };
             self.hold(tab, held);
             self.carry(tab, held::Event::Passkey, life, actions, cx);
@@ -2326,7 +2381,34 @@ impl Agents {
                 kind,
                 image,
                 notes,
-            } => self.answered(&agent, id, at, error, kind, image, notes, cx),
+            } => {
+                match error.is_some() {
+                    true => self.note_failed(&agent, id, kind, cx),
+                    false => _ = self.stepping_from.remove(&stepping_key(&agent, id)),
+                }
+                self.answered(&agent, id, at, error, kind, image, notes, cx)
+            }
+            Event::LoopAnswered {
+                agent,
+                id,
+                at,
+                result,
+                answer,
+            } => {
+                // Decided as the answer comes, as a page held or typed into later can't take back
+                // what the model already read.
+                let withheld = !self.thread_keeps(&agent, cx);
+                let error = result.error.then(|| result.text.clone());
+                let (kind, image) = (result.kind, result.image.clone());
+                let notes = result.notes.map(|note| note.name);
+                // A failed call is kept as a step on the loop's path too (#3823).
+                match error.is_some() {
+                    true => self.note_failed(&agent, id, kind, cx),
+                    false => _ = self.stepping_from.remove(&stepping_key(&agent, id)),
+                }
+                self.answered(&agent, id, at, error, kind, image, notes, cx);
+                answer.give(result, withheld);
+            }
         }
     }
 
@@ -2437,6 +2519,9 @@ impl Agents {
             call.tool = "open_tab".into();
             call.arguments = json!({ "url": url });
         }
+        let from = (call.connection, next_entry_id());
+        self.stepping_from
+            .insert(stepping_key(&call.agent, call.id), from);
         self.trace_call(&call, says, cx);
         if copy {
             self.mark_copy(&call.agent, call.id);
@@ -2444,9 +2529,175 @@ impl Agents {
         // check.sh reads this line.
         log!("browser: agent {} calls {}", call.agent, call.tool);
         self.live.insert(call.agent.clone());
-        if let Some(call) = self.fence_call(call, cx) {
-            self.dispatch(call, cx);
+        self.as_call(call.id, |agents| {
+            if let Some(call) = agents.wait_while_typing(call, cx) {
+                agents.go_on(call, cx);
+            }
+        })
+    }
+
+    /// Runs `then` with the entries it logs as `call`'s, as `as_strand` names a strand's.
+    fn as_call<T>(&mut self, call: u64, then: impl FnOnce(&mut Self) -> T) -> T {
+        let was = std::mem::replace(&mut self.calling, call);
+        let done = then(self);
+        self.calling = was;
+        done
+    }
+
+    /// `agent`'s call `call` was answered: if it failed, the step it failed at says so in the log,
+    /// in a step's few words, so its task's 30-day record keeps it as the trace shows it (#3823).
+    /// Its entry says it, or with none, as for a call refused for its arguments before it acted,
+    /// an entry of its own does. A stopped step isn't a failure, and a refused one says why.
+    fn note_failed(&mut self, agent: &str, call: u64, kind: Option<tools::Kind>, cx: &App) {
+        let thread = strand_parent(agent).unwrap_or(agent).to_string();
+        let Some((connection, from)) = self.stepping_from.remove(&stepping_key(agent, call)) else {
+            return;
+        };
+        if kind == Some(tools::Kind::Stopped) {
+            return;
         }
+        let reason: SharedString = tools::reason(kind).into();
+        let of_call = |each: &Activity| each.agent == thread && each.call == call;
+        let run = (self.log.iter()).rposition(|each| of_call(each) && each.action == "run_steps");
+        let entries: Vec<&mut Activity> = match run {
+            Some(run) => self.log[run].steps.iter_mut().collect(),
+            None => self.log.iter_mut().collect(),
+        };
+        let mut entries: Vec<&mut Activity> = (entries.into_iter())
+            .filter(|each| of_call(each) && each.id >= from)
+            .collect();
+        if entries.iter().any(|each| !each.refused.is_empty()) {
+            return;
+        }
+        if let Some(last) = entries.last_mut() {
+            last.failed = Some(reason);
+            return;
+        }
+        // An entry of its own, from what its step says it did, with a site only of a page that's
+        // the agent's: one it opened or went to, or one in its Space.
+        // A question to the user or a thought is no step, failed or not.
+        let Some(did) = (self.failed_step(agent, call))
+            .filter(|did| !matches!(did.tool.as_str(), "ask" | "thought"))
+        else {
+            return;
+        };
+        let site = match did.tab {
+            _ if did.site == "page" => String::new(),
+            None => did.site,
+            Some(tab) if self.owns(&thread, tab, cx) => did.site,
+            Some(_) => String::new(),
+        };
+        let action = match did.tool.as_str() {
+            "select" => "select_option".to_string(),
+            "back" | "forward" => "navigate".to_string(),
+            tool => tool.to_string(),
+        };
+        let tab = did.tab.unwrap_or(0);
+        let entry = Activity {
+            at: SystemTime::now(),
+            agent: thread.clone().into(),
+            connection,
+            action: action.into(),
+            site: site.into(),
+            target: SharedString::default(),
+            refused: SharedString::default(),
+            steps: Vec::new(),
+            by: SharedString::default(),
+            id: entry_id(),
+            url: SharedString::default(),
+            sent: Vec::new(),
+            said: SharedString::default(),
+            tier: self.entry_tier(&thread, connection, tab).label().into(),
+            notes: SharedString::default(),
+            strand: (strand_parent(agent).map(|_| agent.to_string()))
+                .unwrap_or_default()
+                .into(),
+            call,
+            failed: Some(reason),
+            opened_in: None,
+        };
+        match run {
+            Some(run) => self.log[run].steps.push(entry),
+            None => {
+                if self.log.len() >= LOG_LENGTH {
+                    self.log.remove(0);
+                }
+                self.log.push(entry)
+            }
+        }
+    }
+
+    /// `call`, past the wait for the user's typing: past the fence, it runs, its entries logged as
+    /// its own (`as_call`) when a held call goes on later too.
+    fn go_on(&mut self, call: Call, cx: &mut Context<Self>) {
+        self.as_call(call.id, |agents| {
+            if let Some(call) = agents.fence_call(call, cx) {
+                agents.dispatch(call, cx);
+            }
+        })
+    }
+
+    /// The tabs `call` acts on: those it names, else the one its connection used last.
+    fn tabs_of(&self, call: &Call) -> Vec<u64> {
+        let named = tools::tabs_named(&call.arguments);
+        if !named.is_empty() || tools::NO_TAB_OF_ITS_OWN.contains(&call.tool.as_str()) {
+            return named;
+        }
+        let last = self.current.get(&(call.agent.clone(), call.connection));
+        last.copied().into_iter().collect()
+    }
+
+    /// Holds `call` while a tab it acts on has the user's keyboard in a field, so the agent never
+    /// types or clicks under them: its step says so (FW1), and nothing tells the agent (#4462).
+    /// Every other call goes on.
+    fn wait_while_typing(&mut self, call: Call, cx: &mut Context<Self>) -> Option<Call> {
+        let typed_in = |tab: &u64| self.in_field.contains(tab);
+        if self.in_field.is_empty() || !self.tabs_of(&call).iter().any(typed_in) {
+            return Some(call);
+        }
+        // check.sh reads this line.
+        log!(
+            "browser: agent {} call {} waits while the user types",
+            call.agent,
+            call.tool
+        );
+        self.mark_typing(&call.agent, call.id, true);
+        self.typing.push((self.strand_calling.clone(), call));
+        cx.notify();
+        None
+    }
+
+    /// Whether `tab`'s page has the user's keyboard in a field now, as the core says it as it
+    /// changes (tab_page_in_field), for an agent's tab alone. Once it doesn't, each call that
+    /// waited on it alone goes on, in the order they came, with its entry in the log (FW2).
+    pub fn page_in_field(&mut self, tab: u64, in_field: bool, cx: &mut Context<Self>) {
+        if in_field {
+            self.in_field.insert(tab);
+            return;
+        }
+        if !self.in_field.remove(&tab) {
+            return;
+        }
+        let waiting = std::mem::take(&mut self.typing);
+        let (go, wait): (Vec<_>, Vec<_>) = (waiting.into_iter()).partition(|(_, call)| {
+            !self
+                .tabs_of(call)
+                .iter()
+                .any(|tab| self.in_field.contains(tab))
+        });
+        self.typing = wait;
+        for (strand, call) in go {
+            self.mark_typing(&call.agent, call.id, false);
+            let site = site(&self.browser.tab(tab, cx).url);
+            let strand = strand.unwrap_or_default();
+            self.as_strand(&strand, |agents| {
+                agents.as_call(call.id, |agents| {
+                    agents.note_page(&call.agent, (call.connection, tab), tools::TYPED, &site, "");
+                    agents.go_on(call, cx)
+                })
+            });
+        }
+        cx.notify();
     }
 
     /// Whether `call` is one of a task of an outside client's that the user stopped, and with
@@ -2806,7 +3057,6 @@ impl Agents {
                     reply: Some(wait),
                     timer: None,
                     step: Step::HandOff,
-                    taken: false,
                 };
                 self.hold(tab, held);
                 self.carry(tab, held::Event::HandOff, life, actions, cx);
@@ -2931,6 +3181,7 @@ impl Agents {
                 let split = self.browser.split(tab, cx);
                 _ = reply.send(ToolResult::text(tools::split_list(tab, &split)));
             }
+            keep::GIVE_TO_USER => self.refuse_give(&agent, connection, &arguments, &reply),
             "ask_for_tab" => {
                 let Some(tab) = self.tab_for(&agent, connection, &arguments, &reply, cx) else {
                     return;
@@ -3166,6 +3417,10 @@ impl Agents {
             .to_string();
         let (reply, answer) = mpsc::channel();
         run.step = answer;
+        // A run's failure is its step's, whose entries are those from here.
+        let from = (run.connection, next_entry_id());
+        self.stepping_from
+            .insert(stepping_key(&run.agent, run.call), from);
         self.trace_step(
             &run.agent,
             run.connection,
@@ -3181,22 +3436,25 @@ impl Agents {
         if self.stopped_in_use((&by.0, by.1, by.2), &tool, run.tab, &reply, cx) {
             return self.runs.push(run);
         }
+        let call = run.call;
         if tool == "wait" || tool == "check" {
-            return self.wait(run, &step, reply, cx);
+            return self.as_call(call, |agents| agents.wait(run, &step, reply, cx));
         }
         self.stepping = Some((run.agent.clone(), run.connection));
         let show = run.show_now();
-        self.page_tool(
-            &run.agent.clone(),
-            run.connection,
-            run.call,
-            &tool,
-            run.tab,
-            &step,
-            show,
-            reply,
-            cx,
-        );
+        self.as_call(call, |agents| {
+            agents.page_tool(
+                &run.agent.clone(),
+                run.connection,
+                run.call,
+                &tool,
+                run.tab,
+                &step,
+                show,
+                reply,
+                cx,
+            )
+        });
         self.stepping = None;
         self.runs.push(run);
     }
@@ -3641,7 +3899,6 @@ impl Agents {
             reply: Some(Waiter::Call(reply)),
             timer: None,
             step: Step::SignIn,
-            taken: false,
         };
         self.hold(tab, held);
         self.carry(tab, held::Event::HandOff, life, actions, cx);
@@ -3722,71 +3979,39 @@ impl Agents {
             || self.came_to_at(tab, url).is_some())
     }
 
-    /// The user takes the tab the agent is at work in over: the agent may not act in it until
-    /// they hand it back. A press in its page does, as Take Over did (Shell::page_pressed).
-    pub fn take_over(&mut self, agent: &str, tab: u64, cx: &mut Context<Self>) {
-        let (life, actions) = self.held_step(tab, held::Event::TakeOver);
-        if !actions.has(held::Actions::TAKE_BACK) {
-            return;
-        }
-        // check.sh reads this line.
-        log!("browser: agent {agent} taken over in {tab}");
-        let question = self.next_request;
-        self.next_request += 1;
-        let why = String::new();
-        let held = Held {
-            agent: agent.into(),
-            connection: self.holder(agent, tab),
-            call: 0,
-            why,
-            question,
-            back: None,
-            reply: None,
-            timer: None,
-            step: Step::HandOff,
-            taken: true,
-        };
-        self.hold(tab, held);
-        // The core ends the agent's session there, which logs it.
-        self.carry(tab, held::Event::TakeOver, life, actions, cx);
-        cx.notify();
-    }
-
-    /// Whether the user took `tab` over and nothing of its agent's waits on it: a page whose row
-    /// in the panel says it's theirs, with Hand Back. A hand-off's, a passkey's or an ask for the
-    /// tab back has its own line with its own button.
-    pub(crate) fn taken_over(&self, tab: u64) -> bool {
-        (self.held.get(&tab)).is_some_and(|held| held.taken && held.life() == held::Life::Held)
-    }
-
-    /// The tabs of the agent's Space the user doesn't hold.
-    pub fn tabs_to_take(&self, agent: &str, cx: &App) -> Vec<u64> {
-        let spaces = self.browser.agent_spaces(agent).into_iter();
-        let tabs = spaces.flat_map(|space| self.browser.space_tab_ids(space, cx));
-        tabs.filter(|tab| !self.held.contains_key(tab)).collect()
-    }
-
-    /// The user takes each tab of the agent's Space they don't hold over, from its Space's menu.
-    pub fn take_back_all(&mut self, agent: &str, cx: &mut Context<Self>) {
-        for tab in self.tabs_to_take(agent, cx) {
-            self.take_over(agent, tab, cx);
-        }
-    }
-
-    /// The user hands the tab back to its agent, whose handoff, if it waits, carries on.
-    pub fn hand_back(&mut self, tab: u64, cx: &mut Context<Self>) {
-        self.let_go(tab, held::Event::HandBack, cx);
-        cx.notify();
-    }
-
     /// The core read the held `tab`'s page as it or a frame of it loaded (bc_held_page), which it
     /// does for a page committed after the hold. A hand-off ends by itself once the page has none
     /// of the user's steps on it, so the next step of a sign-in keeps it the user's. The agent
     /// hears what a Hand Back tells it and nothing of the page; the log (HB1) and its trace (HB2)
     /// say the page moved on.
+    /// A step ilo refused there is passed with it, so its thread's line and card no longer stand
+    /// on it (#4410).
     pub fn held_page(&mut self, tab: u64, page: HeldPage, cx: &mut Context<Self>) {
-        if !page.users_step() {
-            self.let_go(tab, held::Event::MovedOn, cx);
+        if page.users_step() {
+            return;
+        }
+        let handed = (self.held.get(&tab)).is_some_and(|held| held.life() == held::Life::HandedOff);
+        self.let_go(tab, held::Event::MovedOn, cx);
+        if handed {
+            let stops = (self.tasks.tasks.iter_mut()).flat_map(|task| task.stops.iter_mut());
+            for stop in stops.filter(|stop| stop.tab == tab) {
+                stop.settled = true;
+            }
+            cx.notify();
+        }
+    }
+
+    /// The user put files into a file field of held `tab`'s page through the page's own Choose
+    /// File… (bc_host's held_files_chosen, #4520). An upload handed to them is done, and ends as
+    /// their reply would end it: the agent hears what Hand Back tells it and never which files,
+    /// and the log says the tab was handed back. Any other step stays theirs, as does a tab whose
+    /// upload no call waits on any more.
+    pub fn held_files_chosen(&mut self, tab: u64, cx: &mut Context<Self>) {
+        let upload = self.held.get(&tab).is_some_and(|hold| {
+            matches!(hold.step, Step::Files { .. }) && hold.life() == held::Life::HandedOff
+        });
+        if upload {
+            self.let_go(tab, held::Event::HandBack, cx);
         }
     }
 
@@ -3957,9 +4182,6 @@ impl Agents {
                 held.timer = Some(timer);
             }
         }
-        if actions.has(A::TAKE_BACK) {
-            self.browser.take_back(tab, cx);
-        }
         if actions.has(A::HAND_BACK) {
             self.browser.hand_back(tab);
         }
@@ -4002,6 +4224,9 @@ impl Agents {
         for (_, act) in self.describing.extract_if(|_, act| act.agent == agent) {
             _ = act.reply.send(stopped());
         }
+        for (_, call) in self.typing.extract_if(.., |(_, call)| call.agent == agent) {
+            _ = call.reply.send(stopped());
+        }
         for tab in self.held_from(agent) {
             self.let_go(tab, held::Event::Stop { holder: true }, cx);
         }
@@ -4035,8 +4260,8 @@ impl Agents {
         held.map(|(&tab, _)| tab).collect()
     }
 
-    /// What each agent did last, and the tabs the user holds from it, for the bar in its Space and
-    /// for a press in its pages (Shell::page_pressed). An agent whose session has ended has none:
+    /// What each agent did last, and the tabs the user holds from it, for the bar in its Space. An
+    /// agent whose session has ended has none:
     /// its tabs are the user's, with nothing to hand back to (#3503).
     pub fn status(&self) -> Vec<Status> {
         let mut agents: Vec<&str> = (self.doing.keys().map(String::as_str))
@@ -4052,18 +4277,12 @@ impl Agents {
                     .map(|(&tab, held)| (tab, held.why.clone().into()))
                     .collect();
                 held.sort();
-                let mut taken: Vec<u64> = (self.held.iter())
-                    .filter(|(_, held)| held.agent == agent && held.taken)
-                    .map(|(&tab, _)| tab)
-                    .collect();
-                taken.sort();
                 Status {
                     agent: agent.to_string().into(),
                     name: self.agent_name(agent),
                     space: self.browser.agent_space(agent),
                     doing: self.doing.get(agent).cloned().unwrap_or_default(),
                     held,
-                    taken,
                 }
             })
             .collect()
@@ -4597,7 +4816,6 @@ impl Agents {
             reply: Some(Waiter::Call(reply)),
             timer: None,
             step: Step::Files { many },
-            taken: false,
         };
         self.hold(tab, held);
         self.carry(tab, held::Event::HandOff, life, actions, cx);
@@ -4746,7 +4964,7 @@ impl Agents {
     /// numbered from 1 again each run, so kept under it an answer was listed nowhere and the next
     /// run's task of that number took it (#1913).
     fn answers_of(&self, agent: &str) -> String {
-        match self.task(agent).and_then(|task| task.cli) {
+        match self.task(agent).and_then(|task| task.cli()) {
             Some(cli) => task_answers(cli),
             None => agent.to_string(),
         }
@@ -4815,6 +5033,8 @@ impl Agents {
             .retain(|_, sending| !theirs(&sending.agent, sending.connection));
         self.runs.retain(|run| !theirs(&run.agent, run.connection));
         self.forget_opens(theirs);
+        self.typing
+            .retain(|(_, call)| !theirs(&call.agent, call.connection));
         let held = (self.held.iter())
             .filter(|(_, held)| theirs(&held.agent, held.connection))
             .map(|(&tab, _)| tab)
@@ -4827,8 +5047,10 @@ impl Agents {
 
     /// Answers the action with why it's refused, which the log has.
     fn refuse(&mut self, act: Act, site: &str, refused: Refused, cx: &mut Context<Self>) {
-        let strand = act.strand.clone();
-        self.as_strand(&strand, |agents| agents.refuse_as(act, site, refused, cx))
+        let (strand, call) = (act.strand.clone(), act.call);
+        self.as_strand(&strand, |agents| {
+            agents.as_call(call, |agents| agents.refuse_as(act, site, refused, cx))
+        })
     }
 
     fn refuse_as(&mut self, act: Act, site: &str, refused: Refused, cx: &mut Context<Self>) {
@@ -4865,8 +5087,10 @@ impl Agents {
 
     /// Does the action: the core checks it and logs it, and answers with the page.
     fn run(&mut self, act: Act, cx: &mut Context<Self>) {
-        let strand = act.strand.clone();
-        self.as_strand(&strand, |agents| agents.run_as(act, cx))
+        let (strand, call) = (act.strand.clone(), act.call);
+        self.as_strand(&strand, |agents| {
+            agents.as_call(call, |agents| agents.run_as(act, cx))
+        })
     }
 
     fn run_as(&mut self, mut act: Act, cx: &mut Context<Self>) {
@@ -5171,6 +5395,7 @@ impl Agents {
         let sending = Sending {
             agent: act.agent,
             connection: act.connection,
+            call: act.call,
             tab: act.tab,
             answered,
             sent: None,
@@ -5201,7 +5426,9 @@ impl Agents {
         let refused = checked.as_ref().err().map_or(String::new(), |refused| {
             self.log_words(tab, &refused.why, cx)
         });
-        self.note_request(&agent, (connection, tab), &site, &next, &refused);
+        self.as_call(sending.call, |agents| {
+            agents.note_request(&agent, (connection, tab), &site, &next, &refused)
+        });
         cx.notify();
         if let Err(refused) = checked {
             sending
@@ -5539,8 +5766,11 @@ impl Agents {
                 let strand = (agents.log.iter())
                     .find(|each| each.id == entry)
                     .map_or_else(String::new, |each| each.strand.to_string());
+                let call = acting.call;
                 let looks = agents.as_strand(&strand, |agents| {
-                    agents.may_look_again(&agent, connection, tab, action, &reply, cx)
+                    agents.as_call(call, |agents| {
+                        agents.may_look_again(&agent, connection, tab, action, &reply, cx)
+                    })
                 });
                 if !looks {
                     agents.acting.remove(&request);
@@ -6261,8 +6491,8 @@ impl Agents {
         match self.browser.agent_space(agent) {
             0 => match self.task(agent) {
                 Some(task) => {
-                    let (named, home) = (task.name.clone(), task.home);
-                    let space = self.browser.make_task_space(agent, &named, home, cx);
+                    let (named, from) = (task.name.clone(), TaskSpace::of(task.home, task.private));
+                    let space = self.browser.make_task_space(agent, &named, from, cx);
                     self.task_space_made(agent, space);
                     space
                 }
@@ -6434,6 +6664,8 @@ impl Agents {
             notes: SharedString::default(),
             strand: strand.into(),
             opened_in: None,
+            call: self.calling,
+            failed: None,
         };
         self.logged = entry.id;
         if self.stepping == Some((agent.into(), connection)) {
@@ -6541,11 +6773,15 @@ impl Agents {
             .collect();
         let last: serde_json::Map<String, Value> = (self.tasks.last.iter())
             .map(|(profile, last)| {
-                let model = (last.model.as_ref()).map(|(cli, id)| json!([cli.id(), id]));
-                (
-                    profile.clone(),
-                    json!({ "level": last.tier.id(), "model": model, "effort": last.effort }),
-                )
+                let model = |model: &Option<(runner::Cli, String)>| {
+                    (model.as_ref()).map(|(cli, id)| json!([cli.id(), id]))
+                };
+                let (pick, started) = (model(&last.pick), model(&last.started));
+                let level = last.tier.id();
+                let effort = last.effort;
+                let last =
+                    json!({ "level": level, "pick": pick, "model": started, "effort": effort });
+                (profile.clone(), last)
             })
             .collect();
         let tasks = json!({
@@ -6740,6 +6976,13 @@ pub fn page_dialog(tab: u64, kind: Option<DialogKind>, message: &str, cx: &mut A
 pub fn held_page(tab: u64, page: HeldPage, cx: &mut App) {
     if let Some(agents) = global(cx) {
         agents.update(cx, |agents, cx| agents.held_page(tab, page, cx));
+    }
+}
+
+/// The user chose files through a held tab's own page (bc_host's held_files_chosen).
+pub fn held_files_chosen(tab: u64, cx: &mut App) {
+    if let Some(agents) = global(cx) {
+        agents.update(cx, |agents, cx| agents.held_files_chosen(tab, cx));
     }
 }
 
@@ -7053,12 +7296,16 @@ enum Gone {
     Removed(u64),
     /// The user returned it, a tab of theirs they had handed to the thread, to their own tabs.
     Returned,
+    /// The user kept it as their own tab, with Keep as My Tab (keep.rs).
+    Kept,
 }
 
 impl Gone {
     /// What a call on `tab` answers, in place of NOT_ITS_SPACE.
     fn why(self, tab: u64) -> String {
         let went = match self {
+            // Whole: the page may still be open in the user's tab, so it's opened anew, not again.
+            Gone::Kept => return keep::KEPT_THEIRS.into(),
             Gone::Closed => format!("Tab {tab} was closed, by the user or by its own page."),
             Gone::Moved => {
                 format!("The user moved tab {tab} to one of their own Spaces: it's theirs now.")

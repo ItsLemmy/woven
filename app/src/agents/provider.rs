@@ -32,6 +32,9 @@ pub struct Caps {
     /// runs, and a stale row here can mislabel but never changes what runs. A model with none
     /// reads `Effort`.
     pub effort_defaults: &'static [(&'static str, &'static str)],
+    /// Whether its program takes images with a message, which a composer's paste holds for it:
+    /// where it doesn't, a pasted image is said not taken, never dropped (pastes.rs).
+    pub images_in: bool,
 }
 
 impl Caps {
@@ -46,6 +49,27 @@ impl Caps {
             })
             .map(|&(_, level)| level)
             .filter(|level| self.efforts.contains(level))
+    }
+}
+
+/// Who a model menu's group is, as its rows say it: a provider's, or an account's in ilo's own
+/// loop (#4465), named as its account is and with no mark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Group<'a> {
+    pub mark: Option<MakerMark>,
+    /// Who makes its models, which a screen reader says before each of them (Z54).
+    pub maker: &'a str,
+    /// The name its one row has while it lists no model.
+    pub assistant: &'a str,
+}
+
+impl<'a> From<&'a Caps> for Group<'a> {
+    fn from(caps: &'a Caps) -> Self {
+        Group {
+            mark: Some(caps.mark),
+            maker: caps.maker,
+            assistant: caps.assistant,
+        }
     }
 }
 
@@ -81,6 +105,8 @@ pub const PROVIDERS: &[Caps] = &[
             ("Opus 4.6", "high"),
             ("Sonnet 4.6", "high"),
         ],
+        // Claude Code's stream-json takes image blocks; Codex's app-server image items.
+        images_in: true,
     },
     Caps {
         id: "codex",
@@ -96,6 +122,7 @@ pub const PROVIDERS: &[Caps] = &[
         // Codex's help names no effort option.
         efforts: &[],
         effort_defaults: &[],
+        images_in: true,
     },
 ];
 

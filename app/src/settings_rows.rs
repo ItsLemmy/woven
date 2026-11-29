@@ -9,7 +9,7 @@ use gpui::{
     accesskit::{HasPopup, Role, Toggled},
     canvas, div,
     prelude::*,
-    px, rgb, rgba, svg,
+    px, rgb, svg,
 };
 
 use crate::agents::request::Sent;
@@ -363,7 +363,7 @@ pub struct Look {
 }
 
 impl Look {
-    /// Settings' own, on its card, as drawn (spec-settings.md › Shared controls): the paper over
+    /// Settings' own, on its card, as drawn (docs/ux-spec.md › Settings): the paper over
     /// the overlay's fill in dark, the ink over the dialog's in light, as the window's other text
     /// is. Its groups are filled plates of the ink in both looks, [group]'s, with a hairline between
     /// rows and no outline (#4402). Its controls are neutral: a switch that's on is the text colour with the other look's
@@ -418,15 +418,17 @@ impl Look {
             hovered: mix(ON_HOVERED),
             pressed: mix(ON_PRESSED),
             switch_off: mix(ON_SWITCH_OFF),
-            knob: rgba(GROUND_KNOB),
+            // Off, the knob is the text's ink, as the one look's switch has it (#4401).
+            knob: ink,
             on: accent,
-            knob_on: rgba(GROUND_KNOB),
+            // GROUND_KNOB is a colour, 0xRRGGBB: read as rgba it was cyan.
+            knob_on: rgb(GROUND_KNOB),
             glyph_plate: mix(GLYPH_PLATE_FILL),
             glyph: mix(GLYPH_ON),
             heading: ink,
             edge: Some(line),
             primary: accent,
-            on_primary: rgba(GROUND_KNOB),
+            on_primary: rgb(GROUND_KNOB),
             primary_hovered: darker(accent, ACCENT_HOVERED),
             primary_pressed: darker(accent, ACCENT_PRESSED),
         }

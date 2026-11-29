@@ -54,10 +54,11 @@ impl std::fmt::Debug for FolderInUse {
 }
 
 impl Agents {
-    /// Every folder a live task holds, the newest task first. An ended task holds none.
+    /// Every folder a thread holds, the newest thread first: between its turns too, as its next
+    /// message's run reads it.
     pub fn folders_in_use(&self) -> Vec<FolderInUse> {
         (self.tasks.tasks.iter().rev())
-            .filter(|task| task.ended.is_none())
+            .filter(|task| task.holds_files())
             .filter(|task| task.files.folder.is_some())
             .filter_map(|task| {
                 Some(FolderInUse {
@@ -72,13 +73,13 @@ impl Agents {
     /// The user's Revoke on `agent`'s folder: it goes at once, with no dialog, and the
     /// conversation says so (J2). The way back is a new task with the folder picked again.
     pub fn revoke_folder(&mut self, agent: &str, cx: &mut Context<Self>) {
-        let Some(task) = self.task_mut(agent).filter(|task| task.ended.is_none()) else {
+        let Some(task) = self.task_mut(agent).filter(|task| task.holds_files()) else {
             return;
         };
         let Some(folder) = task.files.folder.take() else {
             return;
         };
-        let (runs, attached) = (task.cli.is_some(), task.files.attached.is_some());
+        let (runs, attached) = (task.cli().is_some(), task.files.attached.is_some());
         let files = Given {
             folder: Some(folder),
             attached: None,

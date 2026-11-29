@@ -13,13 +13,13 @@ use super::glyph::{self, Mark, MarkInks, State};
 use super::{Form, SLOT, Shell, clock, drawn_listener};
 use crate::agents::Step;
 use crate::agents::task::{Card, Dot, NEEDS_YOU, Wait};
-use crate::agents::tier::Why;
+use crate::agents::tier::{Pause, Why};
+use crate::motion::LOOP;
 use crate::palette::Palette;
 use crate::shell::conversation::stage_fill;
 use crate::shell::page_ends::StripStop;
 use crate::shell::{PLATE_INSET, Slot, TILE, TITLE, dashed_plate};
 use crate::tokens::shell::task::SLOT_DASH;
-use crate::tokens::shell::task_card::motion::TURN;
 use crate::tokens::shell::task_card::{
     DOT, FROM_INK, FROM_MARK, GLYPH, GLYPH_GAP, LINE_X, NEEDS_LINE, ON_PRIMARY, ON_PRIMARY_LIGHT,
     RADIUS, TEXT_2, TEXT_2_LIGHT, TITLE_LINE,
@@ -53,11 +53,16 @@ fn waiting(wait: Wait, site: &str) -> SharedString {
         Wait::Step(Step::Files { many: false }) => at_site("Choose a file", site),
         Wait::Step(Step::Files { many: true }) => at_site("Choose files", site),
         Wait::Step(Step::HandOff) => at_site("Your step", site),
-        // The browser can't tell paying from ordering (page::ORDER), so it says the order.
-        Wait::Refused(Why::Order, _) => "Paused before an order".into(),
-        Wait::Refused(Why::Message, _) => "Paused before sending".into(),
-        Wait::Refused(Why::Download, _) => "Paused before downloading".into(),
-        Wait::Refused(Why::Discard, _) => "Paused before discarding text".into(),
+        // A refused step the thread handed the user, by the refusal's kind: paying only where its
+        // form asks for a card (tier::Pause).
+        Wait::Paused(pause) => match pause {
+            Pause::Order => "Paused before an order",
+            Pause::Paying => "Paused before paying",
+            Pause::Message => "Paused before sending",
+            Pause::Download => "Paused before downloading",
+            Pause::Discard => "Paused before discarding text",
+        }
+        .into(),
         Wait::Refused(Why::SignInSensitive, _) => at_site("Sensitive site", site),
         Wait::Refused(Why::Fenced | Why::Never, _) => at_site(NEEDS_YOU, site),
         Wait::Refused(_, Some(level)) => format!("Needs {}", level.label()).into(),
@@ -174,7 +179,7 @@ impl Shell {
             true => 0.,
             false => {
                 let gone = clock().saturating_duration_since(self.task_list.epoch);
-                (gone.as_secs_f32() / TURN).fract()
+                (gone.as_secs_f32() / LOOP).fract()
             }
         }
     }
@@ -283,6 +288,15 @@ impl Shell {
                 let hover = self.palette.hovered_row();
                 frame.hover(move |style| style.bg(hover))
             }
+        };
+        // A tab the user kept from it, over it, would go back to it: it shows so as a hovered row.
+        let taking = self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.onto_card == Some(n));
+        let frame = match taking {
+            true => frame.bg(self.palette.hovered_row()),
+            false => frame,
         };
         let drawn = drawn_listener(
             &self.task_list.plates_drawn,

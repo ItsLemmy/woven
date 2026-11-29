@@ -357,7 +357,7 @@ changes() {
 }
 changes "$own_tab" "the agent's own tab"
 
-# A tab the agent hands to the user is theirs: every tool on it is refused until they hand it back.
+# A tab the agent hands to the user is theirs: every tool on it is refused until its step is done.
 if [ "$driven" = 1 ]; then
   # From a second connection of the agent's: the server answers one connection's calls on a tab in
   # order, so on the first the tries would wait behind the hand_off and never meet the rule. An
@@ -382,7 +382,7 @@ if [ "$driven" = 1 ]; then
   printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"hand_off\",\"arguments\":{\"tab\":$own_tab,\"reason\":\"Sign in for the rules check\"}}}" >&6
   await "^browser: agent mcp-client hands off $own_tab: Sign in for the rules check\$" ||
     fail "hand_off didn't hand the tab to the user"
-  # The core's words, or the app's for a tab the user took over: either says it's theirs.
+  # The core's words, or the app's for a tab the user has: either says it's theirs.
   held="*hand it back*"
   for tool in read_page snapshot screenshot pin_tab; do
     refused "$tool" "{\"tab\":$own_tab}" "$tool of the held tab" "$held"
@@ -406,8 +406,10 @@ if [ "$driven" = 1 ]; then
   # conversation of the task that holds the page, though another connection asked. That one only
   # handed a page over, so it has no task. A click on the task's line, waiting on the user, shows
   # the page that needs the user over the task's conversation; Escape steps back to the line.
-  # Hand Back, the line's first button, is pressed with the keys, as the user does: Focus Agent
-  # Question's key rings it, and ↩ presses once the app says a key on it counts.
+  # The line has Not Now and nothing to hand back (#4462): Focus Agent Question's key rings Not Now,
+  # its first button, and Escape gives the keyboard back with nothing pressed. The user then does
+  # the step in its page, watched from its picture, and the page going on past it ends the hand-off
+  # by itself (#4361), the tab the agent's again, as the activity log says.
   if grep -q '^browser: session session-[0-9]* of agent mcp-client as rules-second$' "$log"; then
     fail "the second connection, which only handed a page over, was made a task of its own"
   fi
@@ -431,14 +433,42 @@ PLATE
   # not kept for it: the line's own log line is older than the page's opening, so it can't say when.
   await_more '^browser: task page in its thumbnail$' "$thumbs" ||
     fail "the page handed to the user didn't go back into its thumbnail after Escape"
-  await '^browser: ilo line [0-9]* Hand Back at ' || fail "the step's line drew no Hand Back"
+  await '^browser: ilo line [0-9]* Not Now at ' || fail "the step's line drew no Not Now"
+  grep -q '^browser: ilo line [0-9]* Hand Back at ' "$log" && missed "the step's line offered Hand Back"
   if [ "$(uname)" = Darwin ]; then card_key="a alt shift cmd"; else card_key="a ctrl shift"; fi
   send key $card_key
-  expect '^browser: ilo keys on [0-9]* HandBack$' "Focus Agent Question's key didn't give Hand Back on the step's line the keyboard"
+  expect '^browser: ilo keys on [0-9]* NotNow$' "Focus Agent Question's key didn't give Not Now on the step's line the keyboard"
   expect '^browser: ilo keys ready on ' "the app never said a key on the step's line would press"
-  send key return
-  expect '^browser: ilo key pressed HandBack$' "↩ on the step's line didn't press Hand Back"
-  await "^browser: agent mcp-client handed back $own_tab\$" || fail "Hand Back didn't hand the tab back"
+  pressed=$(grep -c '^browser: ilo key pressed ' "$log" || true)
+  send key escape
+  expect '^browser: ilo keys back by escape$' "Escape on the step's line didn't give the keyboard back"
+  [ "$(grep -c '^browser: ilo key pressed ' "$log" || true)" = "$pressed" ] ||
+    missed "Escape on the step's line pressed one of its buttons"
+  # The step's page opens by itself again as its picture turns to Needs you; while it hasn't, the
+  # user watches it from its picture.
+  if [ "$(grep "^browser: task page $own_tab \(watched\|back\)\$" "$log" | tail -1)" != "browser: task page $own_tab watched" ]; then
+    await "^browser: task picture $own_tab at " || fail "the conversation didn't picture the page handed to the user"
+    read -r wx wy ww wh << PICTURE
+$(grep "^browser: task picture $own_tab at " "$log" | tail -1 | cut -d' ' -f6-)
+PICTURE
+    opens=$(grep -c "^browser: task page $own_tab watched\$" "$log" || true)
+    send click $((wx + ww / 2)) $((wy + wh / 2))
+    await_more "^browser: task page $own_tab watched\$" "$opens" ||
+      fail "a click on the picture of the page handed to the user didn't watch it"
+  fi
+  # In place since it was last watched, or once it comes to rest.
+  placed=$(awk -v w="browser: task page $own_tab watched" -v p="browser: task page $own_tab in place" \
+    '$0 == w { n = 0 } $0 == p { n++ } END { print n + 0 }' "$log")
+  if [ "$placed" = 0 ]; then
+    await_more "^browser: task page $own_tab in place\$" "$(grep -c "^browser: task page $own_tab in place\$" "$log" || true)" ||
+      fail "the page handed to the user didn't come to rest in place to do its step"
+  fi
+  rows=$(grep -c '^browser: agent logged mcp-client moved on ' "$log" || true)
+  go_from_bar "$local_site/rules-own.html?done"
+  await "^browser: agent mcp-client held $own_tab moved on\$" ||
+    fail "the hand-off didn't end as its page moved on past the step: $(grep "^browser: agent mcp-client \(held\|hands off\|handed back\) $own_tab" "$log" | tail -2 | tr '\n' ' ')"
+  await_more '^browser: agent logged mcp-client moved on ' "$rows" ||
+    fail "the hand-off that ended as its page moved on isn't in the activity log"
   got=$(second_answer | answered 2)
   case "$got" in "The user handed tab $own_tab back."*) ;; *) fail "hand_off answered: $got" ;; esac
   # Back to the user's own page, as the window was: a click on the card whose conversation shows
@@ -640,8 +670,8 @@ PICTURE
     await "^browser: task $first page $asks_tab\$" || fail "a click on the picture of the page that asks didn't open it"
     await "^browser: task page $asks_tab in place\$" || fail "the page that asks didn't come to rest in place"
     asks "watched"
-    # The page is the user's once they press in it, and from then on it is drawn for as a tab of
-    # their own is: their click on the select opens its list, and their click on Share the share
+    # The user's press in the agent's page is using it, and from then on it is drawn for as a tab
+    # of their own is: their click on the select opens its list, and their click on Share the share
     # sheet, which the engine makes only for a page in front and visible.
     ended
     if [ -z "$up" ]; then
@@ -682,11 +712,12 @@ VIEW
         done
         return 1
       }
-      placed=$(grep -c "^browser: task page $asks_tab in place\$" "$log" || true)
       page_view
+      pressed_at=$step
       send click $(in_page 50 70)
-      await "^browser: agent mcp-client taken over in $asks_tab\$" || fail "the user's press in the watched page didn't make it theirs"
-      await_more "^browser: task page $asks_tab in place\$" "$placed" || fail "the page the user took over didn't come to rest in the window"
+      # The press is using the agent's page, never taking it (#4462).
+      sed -n "/^browser: drive $pressed_at: /,\$p" "$log" | grep -q "^browser: agent mcp-client taken over in $asks_tab\$" &&
+        missed "the user's press in the watched page took it from the agent"
       page_view
       tries=$((tries + 1))
       post click $(in_page 13 10)
@@ -694,7 +725,7 @@ VIEW
         send dismiss
         on_screen 0 || fail "the list of the select the user pressed stayed on screen: $(others)"
       else
-        missed "the user's own click on the select of a page they hold opened no list"
+        missed "the user's own click on the select of the agent's page they use opened no list"
       fi
       tries=$((tries + 1))
       heard=$(grep -c "^browser: title $asks_tab share AbortError " "$log" || true)
@@ -706,7 +737,7 @@ VIEW
         await_more "^browser: title $asks_tab share AbortError " "$heard" ||
           missed "the page the user holds never heard that its share was put away"
       else
-        missed "the user's own click on Share of a page they hold opened no share sheet"
+        missed "the user's own click on Share of the agent's page they use opened no share sheet"
       fi
     else
       missed "the page the user holds wasn't tried: a window of the app's was still on screen"
@@ -773,5 +804,5 @@ rm -f "$out/rules-in" "$out/rules-out"
 if [ "$driven" = 1 ]; then
   echo "ok: of $tries tries an MCP client made, every one was refused, with nothing asked of the user, and logged: every tool on the user's tab and on another agent's, pages that aren't http or https, tools agents don't have, requests off the tab's site, with the session's headers, CONNECT and TRACE, a redirect off the site stopped there, changes stopped at Work on pages and none sent, a change with no \`what\` refused for that, and every tool on a tab held for the user. A hostile page's text, hidden text, labels, frame and forged answer changed none of it nor a task's access, and no answer held a page's secrets or the user's page. What it handed over: $out/rules-hostile-read.txt, $out/rules-hostile-snapshot.txt"
 else
-  echo "ok: of $tries tries an MCP client made, every one was refused and logged: every tool on the user's tab and on another agent's, pages that aren't http or https, tools agents don't have, requests off the tab's site and changes, stopped at Work on pages with none sent, and a change with no \`what\` was refused with nothing sent; a hostile page changed none of it nor a task's access, and no answer held its secrets. skip: a held tab. Browser wasn't the active app, so the user's click and key to hand it back couldn't be made."
+  echo "ok: of $tries tries an MCP client made, every one was refused and logged: every tool on the user's tab and on another agent's, pages that aren't http or https, tools agents don't have, requests off the tab's site and changes, stopped at Work on pages with none sent, and a change with no \`what\` was refused with nothing sent; a hostile page changed none of it nor a task's access, and no answer held its secrets. skip: a held tab. Browser wasn't the active app, so the user's clicks and keys for its step couldn't be made."
 fi

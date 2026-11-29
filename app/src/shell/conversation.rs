@@ -25,7 +25,8 @@ use self::markdown::{Block, Inline};
 use self::motion::{Answered, Follow, Key, Landing, Motion, Run, eased, linear};
 use super::knot::{self, Knot};
 use super::{
-    NAV_RADIUS, SECONDARY, Shell, TITLE, Trouble,
+    CLOSE_HOVERED, NAV_RADIUS, SECONDARY, SPACE_MORE, Shell, TITLE, Trouble, URL_BUTTON_GLYPH,
+    access::Accessible as _,
     agent_bar::stop_keys,
     browser::{Browser, Page},
     live_tiles::LiveTiles,
@@ -36,7 +37,7 @@ use super::{
     task_cards::PageWord,
 };
 use crate::agents::Status;
-use crate::agents::files::words as files_words;
+use crate::agents::files::{self, Picked, words as files_words};
 use crate::agents::kept::cards::Plate;
 use crate::agents::page::clip;
 use crate::agents::task::ilo::{self, IloButton, IloKind, IloLine};
@@ -46,9 +47,11 @@ use crate::agents::task::{
 };
 use crate::agents::tier::Tier;
 use crate::command_bar::choices;
+use crate::model_menu::ModelPick;
+use crate::motion::LOOP_PERIOD;
 use crate::palette::{Ground, STATE_HOVERED, STATE_PRESSED, Tone};
 use crate::selectable::Selection;
-use crate::text_input::TextInput;
+use crate::text_input::{Kept, TextInput};
 use crate::tokens::command_bar::CHIP as BAR_CHIP;
 use crate::tokens::command_bar::CHOICES_MENU_DROP;
 use crate::tokens::mark::INK as MARK_INK;
@@ -78,12 +81,12 @@ use crate::tokens::shell::conversation::{
     PAGE_CHIP_GAP, PAGE_CHIP_HANG, PAGE_CHIP_HEIGHT, PAGE_CHIP_X, PARAGRAPH_GAP,
     PICTURE_CRASHED_WASH, PICTURE_EMPTY_GLYPH, PICTURE_HEIGHT, PICTURE_WIDTH, RADIUS, REPLY_BOTTOM,
     REPLY_FILL, REPLY_GAP, REPLY_HEIGHT, SAID_GAP, SAID_INK, SAID_RULE, SHIMMER, SHIMMER_BAND,
-    SHIMMER_PERIOD, SITE_GAP, STEP_RING, STEP_RING_STROKE, STEPS_LIVE, STRETCH_GAP, TEXT, TEXT_3,
-    TEXT_LINE, TITLE_LINE, TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH,
+    SITE_GAP, STEP_RING, STEP_RING_STROKE, STEPS_LIVE, STRETCH_GAP, TEXT, TEXT_3, TEXT_LINE,
+    TITLE_LINE, TITLE_SIZE, TOP, TRACE_BELOW, TRACE_CHEVRON, TRACE_GAP, TRACE_GLYPH,
     TRACE_GLYPH_ALPHA, TRACE_HANG, TRACE_HOVER, TRACE_INK, TRACE_LINE, TRACE_PICTURE_HEIGHT,
     TRACE_PICTURE_RADIUS, TRACE_PICTURE_WIDTH, TRACE_TEXT, TRACE_TEXT_LINE, TURN_GAP, WORDS,
 };
-use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT, RAIL, RING_TURN};
+use crate::tokens::shell::task::motion::{CHIPS, CHIPS_RISE, HEIGHT, RAIL};
 use crate::tokens::shell::task::{
     LIGHT_TILE_FILL, LIGHT_TILE_LINE, LIGHT_TILE_LINE_ON, RAIL_BREAKPOINT, RAIL_EDGE, RAIL_FAVICON,
     RAIL_GAP, RAIL_HEAD, RAIL_HEAD_GAP, RAIL_HEAD_X, RAIL_TITLE, RAIL_TITLE_LINE, RAIL_WIDTH,
@@ -213,10 +216,18 @@ pub fn send_past_stand_ins(
         });
     }
 }
+/// How long Stop takes no press once a press on Send turned the round button into it, about a
+/// double-click's interval, so a double-click on Send doesn't stop what it sent.
+const SENT_GUARD: Duration = Duration::from_millis(500);
 
 /// The key context of the conversation, whose Return sends the reply ahead of the browser's
 /// keys. Esc, ⌘W and ⌘. are the task area's, wherever the keyboard is.
 const KEY_CONTEXT: &str = "Conversation";
+/// The group a tile's ⋯ shows on hover of.
+const TILE_GROUP: &str = "conversation-page";
+/// A tile's ⋯ menu's one item (KT1), and its button's name, as the app's other ⋯ are named.
+pub(super) use crate::agents::keep::KEEP_AS_MY_TAB;
+const MORE: &str = "More";
 
 pub fn bind_keys(cx: &mut gpui::App) {
     ilo_keys::bind(cx);
@@ -257,6 +268,14 @@ impl Talk {
 }
 
 /// The view the page area draws.
+/// What a thread's reply field held as another thread came: its words and what was pasted
+/// beside them, in the shell's memory alone until it shows again or goes.
+#[derive(Default)]
+pub(crate) struct Draft {
+    typed: SharedString,
+    pastes: crate::pastes::Pastes,
+}
+
 pub struct TalkView {
     shell: WeakEntity<Shell>,
     agent: SharedString,
@@ -289,6 +308,11 @@ pub struct TalkView {
     stop_logged: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the composer's round button was drawn last, Stop or Send, for a test.
     round_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// When a press on Send last sent something, on the executor's clock.
+    sent_by_press: Cell<Option<Instant>>,
+    /// Which of the thread's own messages ↑ last brought back into the field, oldest at 0
+    /// (`recall`), while the field still holds it unchanged.
+    recalled: Option<usize>,
     /// Its pages changed while one was watched over it, so they're pictured again once it shows.
     stale: bool,
     /// Whether its step under way shimmered as it last drew, which check.sh hears of.
@@ -355,18 +379,21 @@ pub struct TalkView {
     menu_open: Option<&'static str>,
     /// Where the folder's chip under the reply field was drawn.
     folder_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the files' chip under the reply field was drawn.
+    files_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// What the reply holds pasted beside its words (pastes.rs).
+    pastes: crate::pastes::Pastes,
     /// The plus before the level's chip, the add menu's (`crate::plus`).
     plus: crate::plus::Plus,
     /// The user's tabs picked for the reply being written, by their clicks in the add menu
     /// alone, and the watch on the window's tabs kept while there is one (picks.rs).
     picks: crate::tab_picks::Picks,
     picks_watch: Option<gpui::Subscription>,
-    /// Where the last frame drew Take Over on the lines: once, on the live line.
-    take_over_drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    /// The reply's text as last seen, and what hears it change from the view's first frame: an @
+    /// typed there opens the add menu (`crate::plus::at_typed`).
+    reply_seen: (String, Option<gpui::Subscription>),
     /// The page row's case as last logged, with the page it was for.
     row_logged: Cell<Option<(u64, &'static str)>>,
-    /// Where the last frame drew the live line's Hand Back, while the user has the task's page.
-    hand_back_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the panel's head drew the page's speaker this frame.
     speaker_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     landed: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -525,14 +552,30 @@ impl Shell {
             }
             old => {
                 if let Some(old) = old {
+                    // What's typed in it, and pasted beside it, waits for it to show again.
+                    let typed: SharedString =
+                        old.view.read(cx).reply.read(cx).text().to_string().into();
+                    let pastes = old
+                        .view
+                        .update(cx, |view, _| std::mem::take(&mut view.pastes));
+                    match typed.trim().is_empty() && pastes.is_empty() {
+                        true => self.drafts.remove(&old.agent),
+                        false => (self.drafts).insert(old.agent.clone(), Draft { typed, pastes }),
+                    };
                     self.talk_let_go(&old.view, cx);
                 }
                 // The reply's placeholder follows the appearance, as the lines do (#1659).
                 let colors = Self::form_colors(cx);
+                let Draft {
+                    typed: draft,
+                    pastes,
+                } = self.drafts.remove(&agent).unwrap_or_default();
                 let reply = cx.new(|cx| {
                     (TextInput::new(words::REPLY, cx).follows(colors))
                         .placeholder_after_caret()
                         .multi_line(crate::tokens::command_bar::COMPOSER_ROWS as usize)
+                        .with_draft(draft)
+                        .keeps_pastes()
                 });
                 let shell = cx.weak_entity();
                 let ilo_stops = std::array::from_fn(|_| cx.focus_handle());
@@ -544,73 +587,79 @@ impl Shell {
                         shell.update(cx, |shell, cx| shell.take_keyboard(cx));
                     }
                 });
-                cx.new(|_| TalkView {
-                    shell,
-                    agent: agent.clone(),
-                    shown: None,
-                    reply,
-                    replies,
-                    pictures: Vec::new(),
-                    keeps_asked: Vec::new(),
-                    unpictured: Vec::new(),
-                    drawn: Rc::default(),
-                    crashed_drawn: Rc::default(),
-                    tiles: LiveTiles::new(self.browser.clone()),
-                    drawn_logged: Rc::default(),
-                    said_logged: RefCell::default(),
-                    visited: HashSet::new(),
-                    stop_logged: Rc::default(),
-                    round_drawn: Rc::default(),
-                    stale: false,
-                    shimmering: false,
-                    scroll: ScrollHandle::new(),
-                    rail_scroll: ScrollHandle::new(),
-                    viewport: Default::default(),
-                    opened: HashMap::new(),
-                    was_open: HashMap::new(),
-                    folding: HashMap::new(),
-                    heights: Rc::default(),
-                    made: Instant::now(),
-                    motion: Motion::default(),
-                    reply_drawn: Rc::default(),
-                    sign: Default::default(),
-                    sign_drawn: Rc::default(),
-                    composer_drawn: Rc::default(),
-                    from_drawn: Rc::default(),
-                    answers_drawn: Rc::default(),
-                    chip_drawn: Rc::default(),
-                    ilo_drawn: Rc::default(),
-                    ilo_hovered: Rc::default(),
-                    ilo_keys: None,
-                    ilo_stops,
-                    ilo_left: None,
-                    ilo_words_drawn: Rc::default(),
-                    ilo_links: Rc::default(),
-                    level_drawn: Rc::default(),
-                    model_drawn: Rc::default(),
-                    effort_drawn: Rc::default(),
-                    queued_drawn: Rc::default(),
-                    menu_open: None,
-                    folder_drawn: Rc::default(),
-                    plus: crate::plus::Plus::default(),
-                    picks: Default::default(),
-                    picks_watch: None,
-                    take_over_drawn: Rc::default(),
-                    row_logged: Cell::default(),
-                    hand_back_drawn: Rc::default(),
-                    speaker_drawn: Rc::default(),
-                    landed: Rc::default(),
-                    drawn_at: Rc::default(),
-                    drawn_standing: Cell::default(),
-                    drawn_pages: Cell::default(),
-                    rail_slide: Cell::default(),
-                    a11y: false,
-                    spoken: None,
-                    answer_due: false,
-                    selection,
-                    parsed: RefCell::default(),
-                    parses: Cell::default(),
-                    plates_drawn: Rc::default(),
+                cx.new(|cx| {
+                    cx.subscribe(&reply, TalkView::kept).detach();
+                    TalkView {
+                        shell,
+                        agent: agent.clone(),
+                        shown: None,
+                        reply,
+                        replies,
+                        pictures: Vec::new(),
+                        keeps_asked: Vec::new(),
+                        unpictured: Vec::new(),
+                        drawn: Rc::default(),
+                        crashed_drawn: Rc::default(),
+                        tiles: LiveTiles::new(self.browser.clone()),
+                        drawn_logged: Rc::default(),
+                        said_logged: RefCell::default(),
+                        visited: HashSet::new(),
+                        stop_logged: Rc::default(),
+                        round_drawn: Rc::default(),
+                        sent_by_press: Cell::new(None),
+                        recalled: None,
+                        stale: false,
+                        shimmering: false,
+                        scroll: ScrollHandle::new(),
+                        rail_scroll: ScrollHandle::new(),
+                        viewport: Default::default(),
+                        opened: HashMap::new(),
+                        was_open: HashMap::new(),
+                        folding: HashMap::new(),
+                        heights: Rc::default(),
+                        made: Instant::now(),
+                        motion: Motion::default(),
+                        reply_drawn: Rc::default(),
+                        sign: Default::default(),
+                        sign_drawn: Rc::default(),
+                        composer_drawn: Rc::default(),
+                        from_drawn: Rc::default(),
+                        answers_drawn: Rc::default(),
+                        chip_drawn: Rc::default(),
+                        ilo_drawn: Rc::default(),
+                        ilo_hovered: Rc::default(),
+                        ilo_keys: None,
+                        ilo_stops,
+                        ilo_left: None,
+                        ilo_words_drawn: Rc::default(),
+                        ilo_links: Rc::default(),
+                        level_drawn: Rc::default(),
+                        model_drawn: Rc::default(),
+                        effort_drawn: Rc::default(),
+                        queued_drawn: Rc::default(),
+                        menu_open: None,
+                        folder_drawn: Rc::default(),
+                        files_drawn: Rc::default(),
+                        pastes,
+                        plus: crate::plus::Plus::default(),
+                        picks: Default::default(),
+                        picks_watch: None,
+                        reply_seen: (String::new(), None),
+                        row_logged: Cell::default(),
+                        speaker_drawn: Rc::default(),
+                        landed: Rc::default(),
+                        drawn_at: Rc::default(),
+                        drawn_standing: Cell::default(),
+                        drawn_pages: Cell::default(),
+                        rail_slide: Cell::default(),
+                        a11y: false,
+                        spoken: None,
+                        answer_due: false,
+                        selection,
+                        parsed: RefCell::default(),
+                        parses: Cell::default(),
+                        plates_drawn: Rc::default(),
+                    }
                 })
             }
         };
@@ -1029,6 +1078,55 @@ impl TalkView {
             .collect()
     }
 
+    /// What the user sent in this thread, oldest first: what was asked, then each reply. ↑ and ↓
+    /// bring them back from here, with no store of their own.
+    fn sent(&self) -> Vec<SharedString> {
+        let Some(shown) = &self.shown else {
+            return Vec::new();
+        };
+        let replies = shown.lines.iter().filter_map(|line| match line {
+            Line::You(text, _) => Some(text.clone()),
+            _ => None,
+        });
+        (std::iter::once(shown.asked.clone()).filter(|asked| !asked.is_empty()))
+            .chain(replies)
+            .collect()
+    }
+
+    /// ↑ (`older`) or ↓ past the field's first or last row, which the field passes on: in an
+    /// empty field, or one holding what ↑ brought back unchanged, the thread's next message
+    /// back or forward, the caret at its end; ↓ past the newest empties the field. The user's
+    /// own words keep the keys, and so does an input method composing, for its candidates.
+    fn recall(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.reply.read(cx);
+        if input.composing() {
+            return;
+        }
+        let sent = self.sent();
+        let text = input.text();
+        let at = match self.recalled {
+            Some(at) if sent.get(at).is_some_and(|said| said == text) => Some(at),
+            _ if text.is_empty() => None,
+            _ => return,
+        };
+        let next = match (older, at) {
+            (true, None) => sent.len().checked_sub(1),
+            (true, Some(at)) => Some(at.saturating_sub(1)),
+            (false, None) => return,
+            (false, Some(at)) => Some(at + 1).filter(|next| *next < sent.len()),
+        };
+        if next == at {
+            return;
+        }
+        self.recalled = next;
+        let text = next
+            .and_then(|at| sent.get(at).cloned())
+            .unwrap_or_default();
+        let caret = text.len();
+        self.reply
+            .update(cx, |input, cx| input.set_text(text, caret, window, cx));
+    }
+
     fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.send_reply_as(false, window, cx)
     }
@@ -1039,15 +1137,20 @@ impl TalkView {
         if input.composing() {
             return;
         }
-        let text = input.text().trim().to_string();
+        // Its long pastes go after its words, and its images and the tabs picked for it with them.
+        let text = self.pastes.message(input.text().trim());
+        let pictures = self.pastes.pictures();
+        let pages = self.pastes.picked_pages();
         // A chip alone is a reply.
-        if text.is_empty() && !self.picked() {
+        if text.is_empty() && pictures.is_empty() && pages.is_empty() && !self.picked() {
             return;
         }
         let tabs = self.take_picks(cx);
+        self.pastes.clear();
         // It goes from where it was typed to its plate, the field's box around its words.
-        let moves = !text.is_empty() && !crate::motion::still(cx);
-        if let Some(field) = self.reply_drawn.get().filter(|_| moves) {
+        if let Some(field) =
+            (self.reply_drawn.get()).filter(|_| !crate::motion::still(cx) && !text.is_empty())
+        {
             let style = window.text_style();
             // Its widest line, as a line is shaped alone.
             let widest = (text.lines())
@@ -1098,6 +1201,12 @@ impl TalkView {
             _ => self.scroll.scroll_to_bottom(),
         }
         let text = text.into();
+        if !pictures.is_empty() {
+            self.act(TaskAction::Pictures(pictures), cx);
+        }
+        if !pages.is_empty() {
+            self.act(TaskAction::Pages(pages), cx);
+        }
         let reply = crate::agents::task::handed::Reply { text, tabs };
         self.act(
             match other_way {
@@ -1172,9 +1281,9 @@ impl TalkView {
         shell.read(cx).watched_task_page().map(|(_, tab)| tab)
     }
 
-    /// The model trigger's menu, the bar's own, hanging under it: the thread's assistant's models
-    /// alone, the one it runs on checked. Only the user's pick here changes it, from the next
-    /// message.
+    /// The model trigger's menu, the bar's own, hanging under it: each assistant and account
+    /// ready to take the thread, the model it runs on checked. Only the user's pick here changes
+    /// it, from the next message.
     fn model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(trigger), Some(menu)) = (
             self.model_drawn.get(),
@@ -1194,7 +1303,9 @@ impl TalkView {
         let view = cx.entity().downgrade();
         let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
             let action = (closed.chosen()).and_then(|item| match ids.get(item) {
-                Some(Some(id)) => Some(TaskAction::PickModel(id.clone())),
+                Some(ModelPick::Model(on, id)) => {
+                    Some(TaskAction::PickModel(on.clone(), id.clone()))
+                }
                 _ => None,
             });
             let closed = |view: &mut Self, cx: &mut Context<Self>| {
@@ -1262,15 +1373,16 @@ impl TalkView {
     /// What the effort trigger reads, as ⌘T's does (`command_bar::effort_words`); None where the
     /// thread's program takes no effort, which leaves the trigger out.
     fn effort_said(&self) -> Option<SharedString> {
-        let (caps, default, picked) = self.shown.as_ref()?.effort?;
-        Some(crate::command_bar::effort_words(caps.efforts, default, picked).into())
+        let (levels, default, picked) = self.shown.as_ref()?.effort.as_ref()?;
+        Some(crate::command_bar::effort_words(levels, *default, *picked).into())
     }
 
     /// The effort trigger's menu, ⌘T's own (`command_bar::effort_choices`), hanging under it:
     /// the levels the thread's assistant's program takes, the one picked checked, else its own.
     /// Only the user's pick here changes it, from the next message.
     fn effort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((caps, default, picked)) = self.shown.as_ref().and_then(|shown| shown.effort)
+        let Some((levels, default, picked)) =
+            (self.shown.as_ref()).and_then(|shown| shown.effort.clone())
         else {
             return;
         };
@@ -1281,7 +1393,7 @@ impl TalkView {
             return;
         };
         let menu = menu.0.clone();
-        let (picks, items) = crate::command_bar::effort_choices(caps.efforts, default, picked);
+        let (picks, items) = crate::command_bar::effort_choices(&levels, default, picked);
         let view = cx.entity().downgrade();
         let chosen: crate::text_input::Chosen = Box::new(move |closed, _, cx| {
             let action = (closed.chosen())
@@ -1720,14 +1832,6 @@ impl TalkView {
             Live::Working if shown.stoppable && shown.on == Some(on) => {
                 under_way(&shown.lines).map(|step| RowCase::Working(step.title.clone()))
             }
-            Live::Yours { tab, .. } if shown.stoppable && *tab == on => {
-                words::live(&shown.live).map(|said| RowCase::Yours(said.into()))
-            }
-            // A page the user took over is theirs on its own row, whatever the line is about.
-            _ if shown.stoppable && shown.held.contains(&on) => {
-                let yours = crate::agents::task::yours(on, &shown.tabs);
-                words::live(&yours).map(|said| RowCase::Yours(said.into()))
-            }
             _ => None,
         };
         PageRow {
@@ -1738,17 +1842,16 @@ impl TalkView {
     }
 
     /// The page's row over the panel's reply field, for the page the user stands on: while the
-    /// thread works on it, the step's ring and the step under way with Take Over; on a page the
-    /// user took over, what `words::live` says of it with Hand Back; once the thread has ended
-    /// with the page to move, Open. An outside app's session has its Stop at the row's end, in
-    /// the round button's form, as it has no composer. None with nothing to hold.
+    /// thread works on it, the step's ring and the step under way, with no button, as the page
+    /// stays the thread's (#4462); once the thread has ended with the page to move, Open. An
+    /// outside app's session has its Stop at the row's end, in the round button's form, as it has
+    /// no composer. None with nothing to hold.
     fn page_row(&self, look: &Look, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let on = self.beside(cx)?;
         let shell = self.shell.upgrade()?;
         let row = self.page_row_for(on, shell.read(cx).task_strip_open(on));
         let case = match &row.case {
             Some(RowCase::Working(_)) => "working",
-            Some(RowCase::Yours(_)) => "yours",
             Some(RowCase::Ended(_)) => "ended",
             None if row.back && !row.stop => "back",
             None => "stop",
@@ -1783,34 +1886,10 @@ impl TalkView {
                 .text_color(palette.gray(TRACE_INK))
                 .child(said)
         });
-        let button = row.case.as_ref().map(|case| {
-            let (id, label, drawn): (_, SharedString, Box<dyn Fn(Bounds<Pixels>)>) = match case {
-                RowCase::Working(_) => {
-                    let drawn = self.take_over_drawn.clone();
-                    let drawn = Box::new(move |at| drawn.borrow_mut().push(at));
-                    ("conversation-take-over", words::TAKE_OVER.into(), drawn)
-                }
-                RowCase::Yours(_) => {
-                    let drawn = self.hand_back_drawn.clone();
-                    (
-                        "conversation-hand-back",
-                        words::HAND_BACK.into(),
-                        Box::new(move |at| drawn.set(Some(at))),
-                    )
-                }
-                RowCase::Ended(open) => {
-                    let told = open_told(on, shell.read(cx).task_list.strip_open.clone());
-                    ("conversation-open", open.clone(), Box::new(told))
-                }
-            };
-            let click: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)> = match case {
-                RowCase::Working(_) => Box::new(
-                    cx.listener(move |view, _, _, cx| view.act(TaskAction::TakeOver(on), cx)),
-                ),
-                RowCase::Yours(_) => Box::new(
-                    cx.listener(move |view, _, _, cx| view.act(TaskAction::HandBack(on), cx)),
-                ),
-                RowCase::Ended(_) => Box::new(cx.listener(move |view, _, _, cx| {
+        let button = match &row.case {
+            Some(RowCase::Ended(open)) => {
+                let told = open_told(on, shell.read(cx).task_list.strip_open.clone());
+                let click = cx.listener(move |view, _, _, cx| {
                     view.shell
                         .update(cx, |shell, cx| {
                             let (Some(agent), from) =
@@ -1822,23 +1901,21 @@ impl TalkView {
                             shell.open_task_pages(agent, Some(on), from, cx);
                         })
                         .ok();
-                })),
-            };
-            (
-                case.button(),
-                label.clone(),
-                held_button(palette, id, label, false)
+                });
+                let button = held_button(palette, "conversation-open", open.clone(), false)
                     .relative()
                     .child(
-                        canvas(move |bounds, _, _| drawn(bounds), |_, _, _, _| {})
+                        canvas(move |bounds, _, _| told(bounds), |_, _, _, _| {})
                             .absolute()
                             .top_0()
                             .left_0()
                             .size_full(),
                     )
-                    .on_click(click),
-            )
-        });
+                    .on_click(click);
+                Some((StripStop::Open, open.clone(), button))
+            }
+            _ => None,
+        };
         // An outside app's session: Stop in the composer's round button's form, as it has none.
         let stop = row.stop.then(|| {
             let form = Composer::of(true).row;
@@ -2178,8 +2255,7 @@ impl TalkView {
                 let turned = match (&shell, said) {
                     (Some(shell), Some(PageWord::Working)) => {
                         let shell = shell.clone();
-                        let turned = (shell.read(cx).breath)
-                            .turned(Duration::from_secs_f32(RING_TURN), look.now);
+                        let turned = (shell.read(cx).breath).turned(LOOP_PERIOD, look.now);
                         cx.defer(move |cx| shell.update(cx, |shell, cx| shell.breath.arm(cx)));
                         turned
                     }
@@ -2205,7 +2281,7 @@ impl TalkView {
                     // text's ink; the others are quiet.
                     .text_color(match said {
                         _ if acting => palette.text(TITLE),
-                        PageWord::NeedsYou | PageWord::Driving => palette.text(TITLE),
+                        PageWord::NeedsYou => palette.text(TITLE),
                         _ => palette.gray(STATUS),
                     })
                     .children(ring)
@@ -2252,7 +2328,8 @@ impl TalkView {
                         .child(title),
                 )
                 .children(word)
-                .children(back);
+                .children(back)
+                .child(self.tile_more(tab, look, cx));
             let (fill, line) = match palette.tone {
                 Tone::Dark => (TILE_FILL, if acting { TILE_LINE_ON } else { TILE_LINE }),
                 Tone::Light => (
@@ -2290,7 +2367,15 @@ impl TalkView {
                         .border(px(HAIRLINE))
                         .border_color(rgba(line)),
                 )
+                .group(TILE_GROUP)
                 .on_click(cx.listener(move |view, _, _, cx| view.watch(tab, cx)))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        view.tile_menu(tab, event.position, cx)
+                    }),
+                )
         });
         let rail = div()
             .id("conversation-pages")
@@ -2302,6 +2387,50 @@ impl TalkView {
             true => rail.w_full().overflow_x_scroll(),
             false => rail.size_full().flex_col().overflow_y_scroll(),
         }
+    }
+
+    /// A tile's ⋯, the Space's own, which shows while the pointer is on the tile and opens its menu.
+    fn tile_more(
+        &self,
+        tab: u64,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let palette = look.palette;
+        div()
+            .id(("conversation-page-more", tab))
+            .flex_none()
+            .size(px(SPACE_MORE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(NAV_RADIUS))
+            .opacity(0.)
+            .group_hover(TILE_GROUP, |style| style.opacity(1.))
+            .hover(|style| style.bg(palette.plate(CLOSE_HOVERED)))
+            .when(look.a11y, |more| more.button_named(MORE).opens_menu())
+            .child(
+                svg()
+                    .path("icons/ellipsis.svg")
+                    .size(px(URL_BUTTON_GLYPH))
+                    .text_color(palette.text(SECONDARY)),
+            )
+            .on_click(cx.listener(move |view, _, window, cx| {
+                cx.stop_propagation();
+                view.tile_menu(tab, window.mouse_position(), cx)
+            }))
+    }
+
+    /// A tile's menu, its ⋯'s and its right click's: Keep as My Tab, which only the user's press
+    /// does, takes the page out of the thread into their own tabs.
+    fn tile_menu(&mut self, tab: u64, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let agent = self.agent.clone();
+        let keep: MenuAction =
+            Box::new(move |shell, cx| shell.browser.task(agent, TaskAction::KeepAsMyTab(tab), cx));
+        let items = vec![(MenuEntry::new(KEEP_AS_MY_TAB, true), keep)];
+        (self.shell)
+            .update(cx, |shell, cx| shell.show_menu(items, at, None, cx))
+            .ok();
     }
 
     /// What the agent said, as its Markdown marks it: its paragraphs and lists, with bold, italic,
@@ -2509,7 +2638,7 @@ impl TalkView {
     fn you(
         &self,
         id: ElementId,
-        text: SharedString,
+        (text, images): (SharedString, &[crate::pastes::Chip]),
         page: Option<(SharedString, Option<Arc<Image>>)>,
         said: usize,
         landing: bool,
@@ -2521,6 +2650,46 @@ impl TalkView {
         // Its tabs' chips, after the page asked on and over its words; all of it with no words.
         let tabs = (self.sent_chips(said, look))
             .map(|chips| chips.when(!text.is_empty(), |chips| chips.mb(px(PAGE_CHIP_BELOW))));
+        // The images and tabs sent with it, as its composer's chips said them, with no ✕: they're
+        // sent. A tab's chip is the record that its address went (`Message::pages`).
+        let images = (!images.is_empty()).then(|| {
+            let chip = |(at, chip): (usize, &crate::pastes::Chip)| {
+                let glyph = match chip.page {
+                    true => PAGE_GLYPH,
+                    false => "icons/image.svg",
+                };
+                div()
+                    .id(SharedString::from(format!("{id}-image-{at}")))
+                    .h(px(PAGE_CHIP_HEIGHT))
+                    .min_w_0()
+                    .px(px(PAGE_CHIP_X))
+                    .flex()
+                    .items_center()
+                    .gap(px(PAGE_CHIP_GAP))
+                    .rounded(px(CHIP_RADIUS))
+                    .bg(palette.plate(PAGE_CHIP_FILL))
+                    .text_size(px(text::SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(look.a11y, |chip_box| {
+                        chip_box.role(Role::Label).aria_label(chip.spoken.clone())
+                    })
+                    .child(
+                        svg()
+                            .flex_none()
+                            .path(glyph)
+                            .size(px(PAGE_CHIP_FAVICON))
+                            .text_color(palette.text(SECONDARY)),
+                    )
+                    .child(div().min_w_0().truncate().child(chip.title.clone()))
+            };
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(PAGE_CHIP_GAP))
+                .mb(px(PAGE_CHIP_BELOW))
+                .ml(px(-PAGE_CHIP_HANG))
+                .children(images.iter().enumerate().map(chip))
+        });
         let chip = page.map(|(title, favicon)| {
             let icon = match favicon {
                 Some(favicon) => img(favicon).size(px(PAGE_CHIP_FAVICON)).into_any_element(),
@@ -2586,6 +2755,7 @@ impl TalkView {
                     .line_height(px(bubble.line))
                     .children(chip)
                     .children(tabs)
+                    .children(images)
                     .children((!text.is_empty()).then(|| self.selection.text(group(&id), 0, text)))
                     .child(
                         canvas(
@@ -2872,7 +3042,7 @@ impl TalkView {
         let Some(shell) = self.shell.upgrade() else {
             return 0.;
         };
-        let turned = (shell.read(cx).breath).turned(Duration::from_secs_f32(RING_TURN), look.now);
+        let turned = (shell.read(cx).breath).turned(LOOP_PERIOD, look.now);
         cx.defer(move |cx| shell.update(cx, |shell, cx| shell.breath.arm(cx)));
         turned
     }
@@ -3096,7 +3266,7 @@ impl TalkView {
         if !shown.asked.is_empty() || shown.chips.iter().any(|(which, _)| *which == 0) {
             lines.push(self.you(
                 "conversation-asked".into(),
-                shown.asked.clone(),
+                (shown.asked.clone(), &shown.asked_images),
                 page,
                 0,
                 false,
@@ -3146,12 +3316,13 @@ impl TalkView {
                 lines.push(self.answered(answered, look));
             }
             let line = match line {
-                Line::You(text) => {
+                Line::You(text, images) => {
                     let id = ("conversation-you", index).into();
                     said += 1;
+                    let message = (text.clone(), images.as_slice());
                     self.you(
                         id,
-                        text.clone(),
+                        message,
                         None,
                         said,
                         landing == Some(index),
@@ -3483,6 +3654,12 @@ impl TalkView {
             );
         div()
             .id("conversation-reply")
+            .capture_action(cx.listener(Self::fold_paste))
+            .capture_key_down(cx.listener(|view, _, _, cx| {
+                if view.pastes.key() {
+                    cx.notify()
+                }
+            }))
             .flex_none()
             .flex()
             .flex_col()
@@ -3629,7 +3806,7 @@ impl TalkView {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(text.replace('\n', " ")),
+                            .child(text.text.replace('\n', " ")),
                     )
                     .child(send)
                     .child(edit)
@@ -3663,24 +3840,40 @@ impl TalkView {
         .size_full()
     }
 
-    /// A queued message's Edit: its words go back in the field, before what's typed there, for
-    /// the user to send again.
+    /// A queued message's Edit: its words go back in the field, before what's typed there, and
+    /// its images back as the field's chips, before those it holds, for the user to send again.
     fn edit_queued(
         &mut self,
         _: usize,
-        text: SharedString,
+        queued: crate::agents::task::Queued,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let crate::agents::task::Queued {
+            text,
+            pictures,
+            pages,
+        } = queued;
+        self.pastes.put_back(pictures);
+        for page in pages {
+            (self.pastes).add_page(page.title, page.site, page.url);
+        }
         let typed = self.reply.read(cx).text().to_string();
         let text: SharedString = match typed.trim().is_empty() {
-            true => text,
+            true => text.into(),
             false => format!("{text}\n{typed}").into(),
         };
         let caret = text.len();
         self.reply
             .update(cx, |reply, cx| reply.set_text(text, caret, window, cx));
         window.focus(&self.reply.focus_handle(cx), cx);
+    }
+
+    /// Whether a press on Send sent something a moment ago, so a press on the Stop it turned
+    /// into is a double-click's second, which would stop what the first sent. ⌘. isn't held.
+    fn just_sent_by_press(&self, cx: &gpui::App) -> bool {
+        let now = cx.background_executor().now();
+        (self.sent_by_press.get()).is_some_and(|sent| now.duration_since(sent) < SENT_GUARD)
     }
 
     /// The composer's row under its field, the bar's own (choices.rs): the plus, disabled where a
@@ -3706,12 +3899,19 @@ impl TalkView {
             choices::Round::Stop => (
                 words::STOP.into(),
                 Box::new(cx.listener(|view, _, _, cx| {
-                    view.shell.update(cx, |shell, cx| shell.stop_talk(cx)).ok();
+                    if !view.just_sent_by_press(cx) {
+                        view.shell.update(cx, |shell, cx| shell.stop_talk(cx)).ok();
+                    }
                 })),
             ),
             choices::Round::Go { .. } => (
                 words::REPLY.into(),
-                Box::new(cx.listener(|view, _, window, cx| view.send_reply(window, cx))),
+                Box::new(cx.listener(|view, _, window, cx| {
+                    if !view.reply.read(cx).text().trim().is_empty() {
+                        view.sent_by_press.set(Some(cx.background_executor().now()));
+                    }
+                    view.send_reply(window, cx)
+                })),
             ),
         };
         let stop = (round == choices::Round::Stop).then(|| stop_told(self.stop_logged.clone()));
@@ -3777,7 +3977,7 @@ impl TalkView {
         );
         let plus = (self.plus).draw(
             "conversation-plus",
-            self.reply_rows(cx),
+            self.reply_rows(false, cx),
             &plus,
             cx.entity_id(),
         );
@@ -3791,10 +3991,10 @@ impl TalkView {
             model,
             model_least,
             effort,
-            held: self
-                .folder_chip(look, cx)
+            held: (self.folder_chip(look, cx).into_iter())
+                .chain(self.files_chip(look, cx))
                 .map(|chip| chip.into_any_element())
-                .into_iter()
+                .chain(self.paste_chips(inks, look.a11y, cx))
                 .collect(),
             open: self.menu_open,
             round: ("conversation-round", said, round, go),
@@ -3802,11 +4002,220 @@ impl TalkView {
         })
     }
 
-    /// The plus's rows under the reply field: the user's tabs, where the window lists any. A
-    /// reply never carries files or a folder, which a task is given at its start only, so with
-    /// no tab to list the plus is disabled.
-    fn reply_rows(&self, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
-        self.tabs_row(cx).into_iter().collect()
+    /// The reply field's long paste or images, held beside its words (pastes.rs), each said as
+    /// it comes.
+    fn kept(&mut self, _: Entity<TextInput>, kept: &Kept, cx: &mut Context<Self>) {
+        let said = match kept {
+            Kept::Long(text) => Some(self.pastes.add_text(text.clone())),
+            Kept::Images(offered) => {
+                let takes = (self.shown.as_ref()).is_none_or(|shown| shown.images_in);
+                self.pastes.add_images(offered.clone(), takes)
+            }
+        };
+        if let Some(said) = said {
+            self.tell(said);
+        }
+        cx.notify();
+    }
+
+    /// The chips of what the reply holds pasted, and PC1e's line after them.
+    fn paste_chips(
+        &self,
+        inks: choices::Inks,
+        a11y: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let chips = self.pastes.chips();
+        let mut held: Vec<gpui::AnyElement> = (chips.iter().enumerate())
+            .map(|(at, chip)| {
+                let expand = (!chip.image).then(|| -> choices::Click {
+                    Box::new(
+                        cx.listener(move |view, _, window, cx| view.expand_paste(at, window, cx)),
+                    )
+                });
+                let remove: choices::Click = Box::new(cx.listener(move |view, _, _, cx| {
+                    if let Some(said) = view.pastes.remove(at) {
+                        view.tell(said);
+                    }
+                    cx.notify();
+                }));
+                choices::paste_chip(inks, a11y, ("conversation-paste", at), chip, expand, remove)
+            })
+            .collect();
+        held.extend((self.pastes.hint()).map(|hint| choices::paste_hint(inks, a11y, hint)));
+        held
+    }
+
+    /// A long paste's chip, pressed: its text goes back into the field, the keyboard with it.
+    fn expand_paste(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.reply.read(cx).text().to_string();
+        let Some(text) = self.pastes.expand(at, &typed) else {
+            return;
+        };
+        let caret = text.len();
+        self.reply.update(cx, |input, cx| {
+            input.set_text(text.into(), caret, window, cx)
+        });
+        window.focus(&self.reply.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// ⌘Z after a long paste was expanded, before the field changed: it's a chip again.
+    fn fold_paste(
+        &mut self,
+        _: &crate::text_input::Undo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.reply.read(cx).text().to_string();
+        // Otherwise the field has it, as a capture goes on by itself.
+        let Some(before) = self.pastes.fold(&now) else {
+            return;
+        };
+        cx.stop_propagation();
+        let caret = before.len();
+        self.reply.update(cx, |input, cx| {
+            input.set_text(before.into(), caret, window, cx)
+        });
+        cx.notify();
+    }
+
+    /// The add menu's rows under the reply field (`crate::plus::rows`), `searched` for an @'s, the
+    /// same as the bar's: the Space's tabs, as ⌘T's composer lists them, a pick of one a chip
+    /// here (`add_page`), then File… and Folder… where the thread takes files.
+    fn reply_rows(&self, searched: bool, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
+        let view = cx.entity().downgrade();
+        let tabs = crate::plus::Tabs {
+            tabs: (self.shell.upgrade()).map_or_else(Vec::new, |shell| shell.read(cx).bar_tabs(cx)),
+            picked: Rc::new(move |tab, cx| {
+                view.update(cx, |view, cx| view.add_page(tab, cx)).ok();
+            }),
+        };
+        let view = cx.entity().downgrade();
+        let added = (self.shown.as_ref().is_some_and(|talk| talk.adds_files)).then(|| {
+            Rc::new(move |paths, cx: &mut gpui::App| {
+                view.update(cx, |view, cx| view.added(paths, cx)).ok();
+            }) as crate::plus::Added
+        });
+        crate::plus::rows(Some(tabs), added, searched)
+    }
+
+    /// A tab picked on the add menu: a chip in the reply, by its title, whose message gives the
+    /// thread its address alone, for a copy of its own (#4403), never the tab itself.
+    fn add_page(&mut self, tab: super::BarTab, cx: &mut Context<Self>) {
+        let (title, site) = crate::plus::titled(&tab);
+        self.pastes.add_page(title, site, tab.url.to_string());
+        // A count, never an address.
+        log!("browser: reply pages {}", self.pastes.pages().len());
+        cx.notify();
+    }
+
+    /// The reply's text changed: an @ just typed opens the add menu on its search, as the bar's.
+    fn reply_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.reply.read(cx);
+        if input.composing() {
+            return;
+        }
+        let (now, caret) = (input.text().to_string(), input.selection().start);
+        if now == self.reply_seen.0 {
+            return;
+        }
+        let before = std::mem::replace(&mut self.reply_seen.0, now);
+        let Some(at) = crate::plus::at_typed(&before, &self.reply_seen.0, caret) else {
+            return;
+        };
+        let view = cx.entity().downgrade();
+        let first: Rc<dyn Fn(&mut Window, &mut gpui::App)> = Rc::new(move |window, cx| {
+            view.update(cx, |view, cx| view.take_at(at, window, cx))
+                .ok();
+        });
+        let rows = crate::plus::after(self.reply_rows(true, cx), first);
+        let drop = crate::tokens::command_bar::CHOICES_MENU_DROP;
+        self.plus.open(rows, cx.entity_id(), drop, window, cx);
+    }
+
+    /// The @ or ＠ that opened the add menu goes from the reply, the caret where it was.
+    fn take_at(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut text = self.reply.read(cx).text().to_string();
+        if !(text.get(at..)).is_some_and(|rest| rest.starts_with(crate::plus::AT_SIGNS)) {
+            return;
+        }
+        text.remove(at);
+        self.reply
+            .update(cx, |input, cx| input.set_text(text.into(), at, window, cx));
+    }
+
+    /// What the user picked in the system's panel goes to the thread as theirs: each file, and
+    /// the last folder there if ilo gives it, as the bar's composer takes them. Nothing on Cancel.
+    pub(super) fn added(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let mut picked = Picked::default();
+        for path in paths {
+            if path.is_dir() {
+                let granted = files::grant(&path, &files::Never::here(None));
+                picked.folder = granted.or(picked.folder.take());
+            } else if path.is_file() && !picked.files.contains(&path) {
+                picked.files.push(path);
+            }
+        }
+        if picked.folder.is_none() && picked.files.is_empty() {
+            return;
+        }
+        let agent = self.agent.clone();
+        (self.shell)
+            .update(cx, |shell, cx| {
+                shell.browser.task(agent, TaskAction::AddFiles(picked), cx)
+            })
+            .ok();
+    }
+
+    /// The files the thread holds, counted, whose menu lists each by its name, checked: a pick
+    /// takes that one out of the thread.
+    fn files_chip(&self, look: &Look, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let palette = look.palette;
+        let names = self.shown.as_ref()?.files.clone();
+        if names.is_empty() {
+            return None;
+        }
+        let drawn = self.files_drawn.clone();
+        let chip = chip_ground(palette, "conversation-files")
+            .ml(px(CHIP_GAP))
+            .gap(px(PAGE_CHIP_GAP))
+            .child(
+                svg()
+                    .flex_none()
+                    .path("icons/file.svg")
+                    .size(px(PAGE_CHIP_FAVICON))
+                    .text_color(palette.text(TITLE)),
+            )
+            .child(files_words::files(names.len()))
+            .relative()
+            .child(
+                canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .on_click(cx.listener(move |view, _, window, cx| {
+                let at = window.mouse_position();
+                let items = (names.iter().enumerate())
+                    .map(|(index, name)| {
+                        let agent = view.agent.clone();
+                        let remove: MenuAction = Box::new(move |shell, cx| {
+                            shell.browser.task(agent, TaskAction::RemoveFile(index), cx)
+                        });
+                        let entry = MenuEntry {
+                            checked: true,
+                            ..MenuEntry::named(name.clone(), true)
+                        };
+                        (entry, remove)
+                    })
+                    .collect();
+                (view.shell)
+                    .update(cx, |shell, cx| shell.show_menu(items, at, None, cx))
+                    .ok();
+            }));
+        Some(chip)
     }
 
     /// The folder the task holds, by its name, whose menu has its one act, Revoke: the task goes
@@ -3906,14 +4315,16 @@ impl TalkView {
         let under = px(ILO_GLYPH + TRACE_GAP);
         let buttons = ilo::drawn(line, self.beside(cx));
         // A held step's line (one with buttons) sets what's under it as one column, 6 down: the
-        // reason in text-2, the buttons, then the quiet line (spec-thread-stage.md).
+        // reason in text-2, the buttons, then the quiet line (docs/ux-spec.md › Spaces › Threads).
         let held = !buttons.is_empty();
         let body = words::body(&line.kind, name.as_deref().unwrap_or("")).map(|body| match held {
             true => div()
+                .relative()
                 .text_size(px(HELD_REASON))
                 .line_height(px(HELD_REASON_LINE))
                 .text_color(palette.gray(TRACE_INK))
-                .child(body),
+                .child(body)
+                .child(words_told(line.key)),
             false => div()
                 .pl(under)
                 .mt(px(TEXT_TOP))
@@ -4075,9 +4486,7 @@ impl TalkView {
             return;
         }
         let action = match button {
-            IloButton::TakeOver => tab.map(TaskAction::TakeOver),
             IloButton::Raise(tier) => Some(TaskAction::SetTier(tier)),
-            IloButton::HandBack => tab.map(TaskAction::HandBack),
             IloButton::PagesBack => Some(TaskAction::PagesBack),
             // It only shows the page, as its picture's click does.
             IloButton::ShowPage => {
@@ -4313,6 +4722,31 @@ fn open_told(tab: u64, at: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl Fn(Bounds<P
             );
         }
     }
+}
+
+/// Where a held line's words were drawn, logged as they move, for check.sh to click them (#4523).
+fn words_told(line: usize) -> impl IntoElement {
+    thread_local! {
+        static TOLD: RefCell<HashMap<usize, Bounds<Pixels>>> = RefCell::default();
+    }
+    canvas(
+        move |bounds, _, _| {
+            if TOLD.with_borrow_mut(|told| told.insert(line, bounds)) != Some(bounds) {
+                log!(
+                    "browser: ilo line {line} words at {:.0} {:.0} {:.0} {:.0}",
+                    f32::from(bounds.origin.x),
+                    f32::from(bounds.origin.y),
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height)
+                );
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// Where Stop was drawn, kept in `logged` and logged as it moves, for check.sh to click it.
@@ -5125,7 +5559,7 @@ impl Look {
 
     /// How far through its pass the shimmer is, or None under Reduce Motion.
     fn shimmer(&self, since: Instant) -> Option<f32> {
-        (!self.still).then(|| ((self.now - since).as_secs_f32() / SHIMMER_PERIOD).fract())
+        (!self.still).then(|| ((self.now - since).as_secs_f32() / crate::motion::LOOP).fract())
     }
 }
 
@@ -5296,6 +5730,13 @@ impl Render for TalkView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.a11y = window.is_a11y_active();
         self.step_ilo_keys(window, cx);
+        if self.reply_seen.1.is_none() {
+            self.reply_seen.0 = self.reply.read(cx).text().to_string();
+            let heard = cx.observe_in(&self.reply, window, |view: &mut Self, _, window, cx| {
+                view.reply_edited(window, cx)
+            });
+            self.reply_seen.1 = Some(heard);
+        }
         let now = Instant::now();
         let still = crate::motion::still(cx);
         let asked = self
@@ -5348,9 +5789,8 @@ impl Render for TalkView {
         }
         self.level_drawn.set(None);
         self.folder_drawn.set(None);
+        self.files_drawn.set(None);
         self.plus.forget();
-        self.take_over_drawn.borrow_mut().clear();
-        self.hand_back_drawn.set(None);
         self.reply_drawn.set(None);
         self.chip_drawn.set(None);
         self.sign_drawn.set(None);
@@ -5554,6 +5994,14 @@ impl Render for TalkView {
             .on_action(cx.listener(|view, _: &SendReplyOtherWay, window, cx| {
                 view.send_reply_as(true, window, cx)
             }))
+            .on_action(cx.listener(|view, _: &crate::text_input::Up, window, cx| {
+                view.recall(true, window, cx)
+            }))
+            .on_action(
+                cx.listener(|view, _: &crate::text_input::Down, window, cx| {
+                    view.recall(false, window, cx)
+                }),
+            )
             .on_action(cx.listener(Self::ilo_press))
             .on_action(cx.listener(Self::ilo_next))
             .on_action(cx.listener(Self::ilo_back))
@@ -5695,28 +6143,25 @@ pub(super) struct PageRow {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum RowCase {
-    /// The thread works on the page: the step under way, with Take Over.
+    /// The thread works on the page: the step under way, with no button (#4462).
     Working(SharedString),
-    /// The user holds the page: what `words::live` says of it, with Hand Back.
-    Yours(SharedString),
     /// The thread has ended with this page to move to the user's Space: Open, as its words say.
     Ended(SharedString),
 }
 
 impl RowCase {
-    /// The ring's stop on the row's button.
-    pub(super) fn button(&self) -> StripStop {
+    /// The ring's stop on the row's button, if it has one.
+    pub(super) fn button(&self) -> Option<StripStop> {
         match self {
-            RowCase::Working(_) => StripStop::TakeOver,
-            RowCase::Yours(_) => StripStop::HandBack,
-            RowCase::Ended(_) => StripStop::Open,
+            RowCase::Working(_) => None,
+            RowCase::Ended(_) => Some(StripStop::Open),
         }
     }
 
     /// The row's words before its button, which the ring's page stop rings: none beside Open.
     pub(super) fn said(&self) -> Option<&SharedString> {
         match self {
-            RowCase::Working(said) | RowCase::Yours(said) => Some(said),
+            RowCase::Working(said) => Some(said),
             RowCase::Ended(_) => None,
         }
     }

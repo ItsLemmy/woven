@@ -1,25 +1,34 @@
 //! The plus and its add menu: one form for each field a thread is asked from, the bar's composer
 //! and the reply field under a thread. The field gives the rows; with none the plus stays in its
 //! place, disabled, taking no press and showing nothing (the lead's call, 24 Nov). Each row is a
-//! `MenuEntry` and what its pick does.
+//! `MenuEntry` and what its pick does. An @ typed in the field opens the same menu, searched: one
+//! menu, two triggers (the lead, 29 Nov).
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, EntityId, Hsla, PathPromptOptions, Pixels, Role, Window, canvas, div, point,
-    prelude::*, px, svg,
+    App, Bounds, EntityId, Hsla, PathPromptOptions, Pixels, Role, SharedString, Window, canvas,
+    div, point, prelude::*, px, svg,
 };
 
 use crate::menu::{Closed, EntriesMenu};
-use crate::shell::MenuEntry;
+use crate::shell::{BarTab, MenuEntry};
 
 /// FP1: the plus, spoken, its menu's own name.
 pub const NAME: &str = "Add";
-/// Z11.
-pub const FILE_OR_FOLDER: &str = "File or Folder";
-const FILE_OR_FOLDER_ICON: &str = "icons/file.svg";
+/// AT1: the @ menu's spoken name, which its search field shows until something is typed.
+pub const ADD_TO_THREAD: &str = "Add to thread";
+/// AT3.
+pub const FILE: &str = "File\u{2026}";
+pub const FOLDER: &str = "Folder\u{2026}";
+/// AT4, with what's typed for `{query}`.
+pub const NO_TAB_MATCHES: &str = "No tabs match \u{201c}{query}\u{201d}";
+/// AT5.
+pub const NO_OPEN_TABS: &str = "No open tabs";
+const FILE_ICON: &str = "icons/file.svg";
+const FOLDER_ICON: &str = "icons/folder.svg";
 
 /// The rows of a row's second menu, listed as the add menu opens.
 type Under = Box<dyn FnOnce(&mut App) -> Vec<Row>>;
@@ -63,15 +72,87 @@ impl Row {
     }
 }
 
-/// Z11's row: the system's panel, for files and folders, several at once. Once it closes,
+/// What a pick of a file or folder row gives its field: the paths the system's panel gave.
+pub type Added = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
+
+/// The Space's tabs a field hands a thread, each as AT2 shows it, and what a pick of one does.
+pub struct Tabs {
+    pub tabs: Vec<BarTab>,
+    pub picked: Rc<dyn Fn(BarTab, &mut App)>,
+}
+
+/// The add menu's rows, the same for the plus and an @ (`searched`): the Space's web pages where
+/// the field hands a thread a tab (AT2), or AT5 with none, then File… and Folder… where files
+/// can be added (AT3). An @'s menu opens on its search field (AT1), whose words narrow the tabs
+/// by title and site, AT4 saying so when none is left; File… and Folder… stay whatever is typed.
+pub fn rows(tabs: Option<Tabs>, added: Option<Added>, searched: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if searched {
+        rows.push(Row::new(MenuEntry::search(ADD_TO_THREAD), |_, _| {}));
+    }
+    if let Some(Tabs { tabs, picked }) = tabs {
+        // Only a web page goes to a thread, and only by its address (`Start::pages`).
+        let pages: Vec<BarTab> = (tabs.into_iter())
+            .filter(|tab| tab.url.starts_with("https://") || tab.url.starts_with("http://"))
+            .collect();
+        if pages.is_empty() {
+            rows.push(Row::new(
+                MenuEntry::new(NO_OPEN_TABS, false).kept(),
+                |_, _| {},
+            ));
+        } else if searched {
+            rows.push(Row::new(MenuEntry::unmatched(NO_TAB_MATCHES), |_, _| {}));
+        }
+        for tab in pages {
+            let picked = picked.clone();
+            let entry = tab_entry(&tab);
+            rows.push(Row::new(entry, move |_, cx| picked(tab, cx)));
+        }
+        if added.is_some() {
+            rows.push(Row::new(MenuEntry::line(), |_, _| {}));
+        }
+    }
+    if let Some(added) = added {
+        rows.push(panel_row(FILE, FILE_ICON, false, added.clone()));
+        rows.push(panel_row(FOLDER, FOLDER_ICON, true, added));
+    }
+    // A field with nothing to add has no menu, searched or not.
+    if !rows.iter().any(|row| row.entry.enabled) {
+        rows.clear();
+    }
+    rows
+}
+
+/// A tab's title and site as its row and its chip show them: its site for a tab with no title.
+pub fn titled(tab: &BarTab) -> (SharedString, SharedString) {
+    let site: SharedString = crate::link_preview::site_of(&tab.url).to_string().into();
+    match tab.title.trim().is_empty() {
+        true => (site.clone(), site),
+        false => (tab.title.clone(), site),
+    }
+}
+
+/// AT2: a tab's row, its title with its site dimmed after it, said as a tab.
+fn tab_entry(tab: &BarTab) -> MenuEntry {
+    let (title, site) = titled(tab);
+    MenuEntry {
+        page: true,
+        favicon: tab.favicon.clone(),
+        detail: Some(site.clone()),
+        spoken: Some(format!("{title}, {site}, tab").into()),
+        ..MenuEntry::named(title, true)
+    }
+}
+
+/// AT3's row: the system's panel, for files, several at once, or for a folder. Once it closes,
 /// `added` gets what the user picked there, none on Cancel.
-pub fn file_or_folder(added: impl FnOnce(Vec<PathBuf>, &mut App) + 'static) -> Row {
-    let entry = MenuEntry::new(FILE_OR_FOLDER, true).icon(FILE_OR_FOLDER_ICON);
+fn panel_row(title: &'static str, icon: &'static str, folder: bool, added: Added) -> Row {
+    let entry = MenuEntry::new(title, true).icon(icon).kept();
     Row::new(entry, move |_, cx| {
         let asked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: true,
-            multiple: true,
+            files: !folder,
+            directories: folder,
+            multiple: !folder,
             // The system's own word on its button: the table gives no other.
             prompt: None,
         });
@@ -84,6 +165,43 @@ pub fn file_or_folder(added: impl FnOnce(Vec<PathBuf>, &mut App) + 'static) -> R
         })
         .detach();
     })
+}
+
+/// What opens the add menu typed alone: @, and the full-width ＠ an input method commits.
+pub const AT_SIGNS: [char; 2] = ['@', '\u{ff20}'];
+
+/// Where an @ or ＠ was just typed in a field that read `before` and reads `now`, its caret at
+/// `caret`, by its byte: one character added before the caret, at the start or after a space or
+/// line, so an address such as name@example.com opens nothing. The field calls this only once an
+/// input method has committed, so a ＠ still composing opens nothing.
+pub fn at_typed(before: &str, now: &str, caret: usize) -> Option<usize> {
+    let sign = now.get(..caret)?.chars().next_back()?;
+    let at = caret - sign.len_utf8();
+    let typed = AT_SIGNS.contains(&sign) && now.len() == before.len() + sign.len_utf8();
+    let added = typed && before.get(..at) == now.get(..at) && before.get(at..) == now.get(caret..);
+    let alone = now[..at]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace);
+    (added && alone).then_some(at)
+}
+
+/// `rows`, each of whose picks first does `first`: an @'s menu takes the @ out of its field
+/// before the pick goes on, and a dismissal leaves it as typed.
+pub fn after(rows: Vec<Row>, first: Rc<dyn Fn(&mut Window, &mut App)>) -> Vec<Row> {
+    (rows.into_iter())
+        .map(|mut row| {
+            // A row with no pick, such as one that opens a menu over it, is left as it is.
+            if let Some(picked) = row.picked.take() {
+                let first = first.clone();
+                row.picked = Some(Box::new(move |window, cx| {
+                    first(window, cx);
+                    picked(window, cx)
+                }));
+            }
+            row
+        })
+        .collect()
 }
 
 /// How a field draws its plus: a square `side` wide at `radius`, its glyph `glyph` wide in `ink`,

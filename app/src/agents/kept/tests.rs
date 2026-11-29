@@ -76,6 +76,7 @@ fn launch() -> Launch {
         tools: vec!["open_tab".into(), "finish".into()],
         wall: None,
         reads: Vec::new(),
+        pictures: Vec::new(),
     }
 }
 
@@ -182,7 +183,7 @@ fn the_file_of_ids_holds_each_id_and_its_assistant_and_nothing_else() {
     assert_eq!(after.of("task-1"), None);
     assert_eq!(
         after.removing(|record| record.task.is_none()),
-        [(id.clone(), Cli::Claude)]
+        [(id.clone(), Road::Program(Cli::Claude))]
     );
     // With none left, the file and the folder go.
     after.removed(&id, true);
@@ -305,14 +306,20 @@ fn a_removal_that_failed_removes_nothing_of_ilos_either() {
     let mut kept = Kept::default();
     kept.hold("task-1", Cli::Claude, id.clone(), "Default", STARTED);
     assert!(!kept.had("task-1"));
-    assert_eq!(kept.removing(|_| true), [(id.clone(), Cli::Claude)]);
+    assert_eq!(
+        kept.removing(|_| true),
+        [(id.clone(), Road::Program(Cli::Claude))]
+    );
     assert_eq!(kept.removing(|_| true), [], "removed twice at once");
     // Its task is left with none, having had one, until the task itself goes.
     assert_eq!(kept.of("task-1"), None);
     assert!(kept.had("task-1") && !kept.had("task-2"));
     kept.removed(&id, false);
     assert_eq!((kept.count(), kept.stuck()), (1, 1));
-    assert_eq!(kept.removing(|_| true), [(id.clone(), Cli::Claude)]);
+    assert_eq!(
+        kept.removing(|_| true),
+        [(id.clone(), Road::Program(Cli::Claude))]
+    );
     kept.removed(&id, true);
     assert_eq!((kept.count(), kept.stuck()), (0, 0));
     kept.forget("task-1");
@@ -390,7 +397,10 @@ fn a_task_under_way_has_a_row_that_reads_as_one_that_broke_off() {
     let mut after = Kept::default();
     assert!(after.read(&root));
     let under_way = Past::under_way("Lisbon seats".into(), STARTED);
-    assert_eq!(after.left(), [(id.clone(), Cli::Claude, under_way)]);
+    assert_eq!(
+        after.left(),
+        [(id.clone(), Road::Program(Cli::Claude), under_way)]
+    );
     // It's a row as any other's, so nothing takes it for one to remove.
     assert_eq!(after.removing(|record| record.past.is_none()), []);
 }
@@ -613,4 +623,70 @@ fn many_removals_each_ask_the_assistant() {
         assert!(!folder(&root, id).exists());
         assert!(PathBuf::from(format!("{}.purged", folder(&root, id).display())).exists());
     }
+}
+
+/// The folders a thread recorded under `projects` are in the file of ids, each row's, so a launch
+/// after removes them: and a file someone changed names no folder that isn't shaped as a kept
+/// run's own, under a folder named `projects`, by its whole path.
+#[test]
+fn the_file_keeps_each_threads_projects_folders_and_no_other() {
+    let dir = profile("projects-file");
+    let root = dir.join(FOLDER);
+    let claude = dir.join(".claude");
+    let projects = claude.join("projects");
+    let own = |id: &Id| projects.join(format!("-p-Kept-tasks-{}", id.as_str()));
+    let mut kept = Kept::default();
+    let id = Id::new();
+    kept.hold("task-1", Cli::Claude, id.clone(), "Default", STARTED);
+    kept.made("task-1", &own(&id));
+    kept.made("task-1", &own(&id));
+    // Never one of another shape, which no box names.
+    kept.made("task-1", &projects.join("-Users-someone-Code-app"));
+    assert_eq!(kept.projects_of(&id), [own(&id)]);
+    kept.write(&root);
+
+    let mut after = Kept::default();
+    assert!(after.read(&root));
+    assert_eq!(after.projects_of(&id), [own(&id)]);
+
+    let other = Id::new();
+    let shaped = format!("-p-Kept-tasks-{}", other.as_str());
+    let path = |path: PathBuf| path.to_str().unwrap().to_string();
+    let sep = std::path::MAIN_SEPARATOR;
+    let changed = json!([{ "id": other.as_str(), "cli": "claude", "projects": [
+        path(projects.join("-Users-someone-Code-app")),
+        path(claude.join("elsewhere").join(&shaped)),
+        path(Path::new("relative/projects").join(&shaped)),
+        // As text: a join resolves `..` in a Windows `\\?\` path.
+        format!("{}{sep}..{sep}projects{sep}{shaped}", path(projects.clone())),
+        path(projects.join(&shaped)),
+    ]}]);
+    std::fs::write(root.join(INDEX), changed.to_string()).unwrap();
+    let mut after = Kept::default();
+    assert!(after.read(&root));
+    assert_eq!(after.projects_of(&other), [projects.join(&shaped)]);
+}
+
+/// Removing what a boxed thread kept removes the folders it recorded and its own, without asking
+/// the assistant, and leaves the rest of `projects` as it was.
+#[cfg(unix)]
+#[test]
+fn removing_a_boxed_threads_folders_asks_the_assistant_nothing() {
+    let dir = profile("projects-remove");
+    let root = dir.join(FOLDER);
+    let projects = dir.join("home/projects");
+    let id = Id::new();
+    let own = projects.join(project_name(&folder(&root, &id)).unwrap());
+    let theirs = projects.join("-Users-someone-Code-app");
+    for each in [&own, &theirs] {
+        std::fs::create_dir_all(each.join("memory")).unwrap();
+        std::fs::write(each.join("conversation.jsonl"), "{}\n").unwrap();
+    }
+    std::fs::create_dir_all(folder(&root, &id)).unwrap();
+    assert!(remove_projects(std::slice::from_ref(&own), &root, &id));
+    assert!(own.symlink_metadata().is_err());
+    assert!(!folder(&root, &id).exists());
+    assert!(theirs.join("conversation.jsonl").exists());
+    // Gone already is as good as removed.
+    assert!(remove_projects(&[own], &root, &id));
 }

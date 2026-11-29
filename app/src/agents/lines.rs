@@ -53,6 +53,9 @@ fn left_out(names: &Names, files: &Given) -> impl Iterator<Item = LeftOut> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
     pub kind: Happened,
+    /// The names of what the user gave the task as it was placed, which its words take: a folder
+    /// or files added later never rename what an earlier line says.
+    names: Names,
     /// How many of the task's messages and steps came before it, which places it among them.
     after: usize,
     traced: usize,
@@ -70,8 +73,17 @@ pub enum Happened {
     TabBack { tab: u64 },
     /// The user changed the task's access.
     TierChanged { from: Tier, to: Tier },
+    /// The user moved the thread to another model, by its listed name (#4465).
+    Switched { model: SharedString },
     /// The user revoked the task's folder, `files` (J2).
     Revoked { files: Given },
+    /// The user added a folder or files to the going task, which `added` names (G2).
+    Added { added: Names },
+    /// The user took the files named `files` out of the going task (RF2): those taken out with
+    /// no message between are one line.
+    Removed { files: Vec<String> },
+    /// ilo couldn't copy the files named `files` the user added to the going task (CF1).
+    NotCopiedHere { files: Vec<String> },
     /// ilo couldn't copy the files the user attached, so the task started without them. `files`
     /// is where the copies were to be.
     NotCopied { files: Given },
@@ -87,6 +99,9 @@ pub enum Happened {
     },
     /// ilo ended the task's run, as its assistant started with a tool that isn't ilo's own.
     NotOurTools,
+    /// The user kept the page titled `title` as their own tab (keep.rs). Not a line about a tab
+    /// that stands: it's what happened, and settles nothing.
+    KeptTab { title: SharedString },
 }
 
 impl Happened {
@@ -94,11 +109,16 @@ impl Happened {
         match self {
             Happened::Yours { tab } | Happened::TabBack { tab } => Some(*tab),
             Happened::TierChanged { .. }
+            | Happened::Switched { .. }
             | Happened::YouStopped { .. }
             | Happened::NotOurTools
             | Happened::Revoked { .. }
+            | Happened::Added { .. }
+            | Happened::Removed { .. }
+            | Happened::NotCopiedHere { .. }
             | Happened::NotCopied { .. }
             | Happened::NotGiven { .. }
+            | Happened::KeptTab { .. }
             | Happened::EndedLeft => None,
         }
     }
@@ -118,6 +138,25 @@ impl Agents {
         }
     }
 
+    /// The user took the file named `file` out of the task `key` (RF2): it joins the line of
+    /// those taken out just before, with no message or step between, else is a line of its own.
+    pub(super) fn place_removed(&mut self, key: &str, file: String) {
+        let Some(task) = self.task_mut(key) else {
+            return;
+        };
+        let (after, traced) = (task.messages.len(), task.trace.len());
+        let last = (task.placed.last_mut())
+            .filter(|placed| placed.after == after && placed.traced == traced);
+        if let Some(Placed {
+            kind: Happened::Removed { files },
+            ..
+        }) = last
+        {
+            return files.push(file);
+        }
+        self.place_in(key, Happened::Removed { files: vec![file] });
+    }
+
     /// Puts `made` in the task `key`'s conversation, at the end of the turn under way.
     pub(super) fn place_in(&mut self, key: &str, made: Happened) {
         let Some(task) = self.task_mut(key) else {
@@ -134,15 +173,21 @@ impl Agents {
         let settled = matches!(
             made,
             Happened::TierChanged { .. }
+                | Happened::Switched { .. }
                 | Happened::YouStopped { .. }
                 | Happened::NotOurTools
                 | Happened::Revoked { .. }
+                | Happened::Added { .. }
+                | Happened::Removed { .. }
+                | Happened::NotCopiedHere { .. }
                 | Happened::NotCopied { .. }
                 | Happened::NotGiven { .. }
+                | Happened::KeptTab { .. }
                 | Happened::EndedLeft
         );
         task.placed.push(Placed {
             kind: made,
+            names: task.names.clone(),
             after,
             traced,
             appeared: Instant::now(),
@@ -257,17 +302,43 @@ impl Agents {
                     to: *to,
                 },
                 // None where a line would have no name to say.
-                Happened::Revoked { files } => match shown(&task.names, files).folder {
+                Happened::Revoked { files } => match shown(&placed.names, files).folder {
                     Some(folder) => IloKind::Revoked { folder },
                     None => continue,
                 },
-                Happened::NotCopied { files } => match left_out(&task.names, files).next() {
+                // What was added, by the names it was added with: the folder, else the files.
+                Happened::Added { added } => IloKind::Added {
+                    what: match (&added.folder, added.files.as_slice()) {
+                        (Some(folder), _) => LeftOut::Folder(folder.clone().into()),
+                        (None, []) => continue,
+                        (None, [file]) => LeftOut::File(file.clone().into()),
+                        (None, files) => LeftOut::Files(files.len()),
+                    },
+                },
+                Happened::Removed { files } => IloKind::Removed {
+                    what: match files.as_slice() {
+                        [] => continue,
+                        [file] => LeftOut::File(file.clone().into()),
+                        files => LeftOut::Files(files.len()),
+                    },
+                },
+                Happened::NotCopiedHere { files } => IloKind::NotCopiedHere {
+                    what: match files.as_slice() {
+                        [] => continue,
+                        [file] => LeftOut::File(file.clone().into()),
+                        files => LeftOut::Files(files.len()),
+                    },
+                },
+                Happened::NotCopied { files } => match left_out(&placed.names, files).next() {
                     Some(left) => IloKind::NotCopied { left },
                     None => continue,
                 },
-                Happened::NotGiven { files, why } => match shown(&task.names, files).folder {
+                Happened::NotGiven { files, why } => match shown(&placed.names, files).folder {
                     Some(folder) => IloKind::StartedWithout { folder, why: *why },
                     None => continue,
+                },
+                Happened::Switched { model } => IloKind::Switched {
+                    model: model.clone(),
                 },
                 Happened::EndedLeft => IloKind::EndedLeft,
                 Happened::YouStopped { pages, client } => IloKind::YouStopped {
@@ -275,6 +346,9 @@ impl Agents {
                     client: client.clone(),
                 },
                 Happened::NotOurTools => IloKind::NotOurTools,
+                Happened::KeptTab { title } => IloKind::KeptTab {
+                    title: title.clone(),
+                },
             };
             let settled = match &placed.kind {
                 // An outside agent's task the user stopped offers its pages back, ended as it

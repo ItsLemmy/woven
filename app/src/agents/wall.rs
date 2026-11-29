@@ -258,6 +258,9 @@ pub struct Wall {
     place: Option<std::sync::Arc<leftovers::Place>>,
     /// The one way out of its network, alive while the box is held.
     listener: Option<listener::Listener>,
+    /// A kept run's own folder under its home's `projects`, resolved, which its rules let it
+    /// write: the thread records it, and it goes with the thread (kept.rs).
+    project: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Wall {
@@ -282,6 +285,11 @@ impl Wall {
         self.listener.as_ref().map(listener::Listener::port)
     }
 
+    /// The folder under its home's `projects` a kept run in it may write, if it's kept.
+    pub fn project(&self) -> Option<&Path> {
+        self.project.as_deref()
+    }
+
     /// A box as put_up answers one, for a test of what starts inside it: no launcher, so the
     /// test's stand-in starts as any program.
     #[cfg(test)]
@@ -293,6 +301,16 @@ impl Wall {
             tmp,
             place: None,
             listener: None,
+            project: None,
+        }
+    }
+
+    /// As `for_test`, for a kept run whose rules let it write `project`.
+    #[cfg(test)]
+    pub(crate) fn for_test_keeping(project: PathBuf) -> Wall {
+        Wall {
+            project: Some(project),
+            ..Wall::for_test(None)
         }
     }
 
@@ -508,6 +526,7 @@ fn build(task: &WallFor) -> Result<Wall, WallRefused> {
     match walled {
         Ok((mut wall, listener)) => {
             wall.listener = Some(listener);
+            wall.project = project;
             Ok(wall.in_place(std::sync::Arc::new(place)))
         }
         Err(refused) => {

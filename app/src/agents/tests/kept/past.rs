@@ -534,7 +534,7 @@ fn a_kept_threads_log_comes_back_only_when_it_is_shown(cx: &mut TestAppContext) 
                 _ => false,
             });
             let asked_twice = (talk.lines.iter())
-                .any(|line| matches!(line, Line::You(text) if *text == talk.asked));
+                .any(|line| matches!(line, Line::You(text, _) if *text == talk.asked));
             (answer.map(at), pressed, asked_twice)
         })
     };
@@ -1053,38 +1053,6 @@ fn the_next_launch_removes_what_a_task_deleted_from_the_archive_kept(cx: &mut Te
     assert!(!next.profile.join(kept::FOLDER).exists());
 }
 
-/// A private window starts no task, whichever way it was asked: every way ends in the one start,
-/// which is given the Space the window shows. Nothing is made for it, no assistant runs and
-/// nothing of it is kept, where the same words from a Space of the user's start one.
-#[gpui::test]
-fn a_private_window_starts_no_task_and_keeps_nothing(cx: &mut TestAppContext) {
-    let run = Run::new("private", cx);
-    run.browser.private.borrow_mut().push(9);
-    let asked = "Find two seats to Lisbon for Saturday";
-    let from_private = (run.agents).update(cx, |agents, cx| {
-        agents.start_task(Cli::Claude, asked, None, 9, Tier::default(), cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(from_private, None);
-    assert!((run.agents).read_with(cx, |agents, _| agents.tasks.tasks.is_empty()));
-    assert!(run.browser.made.borrow().is_empty());
-    assert!(!started(&run, 1));
-    assert!(!index(&run).exists());
-    assert_eq!(run.kept(cx), (0, 0));
-    // No card, so no line, picture or log of it either.
-    assert!(
-        !run.profile
-            .join(crate::agents::kept::cards::FOLDER)
-            .exists()
-    );
-
-    let agent = start_in(&run, 1, cx);
-    run.ran(1);
-    assert_eq!(run.browser.made.borrow().len(), 1);
-    assert_eq!(rows(&run).len(), 1);
-    assert_eq!(run.state(&agent, cx), State::Working);
-}
-
 /// The Archive holds ten, so the ten that ended last come back and what the run before kept of
 /// the others goes, each asked of its assistant.
 #[gpui::test]
@@ -1154,7 +1122,8 @@ fn delete_remove_and_remove_all_take_a_row_out_at_once(cx: &mut TestAppContext) 
     let folder = run.folder(&porto.1);
     assert_eq!(run.purged(cx), ["purge", folder.to_str().unwrap(), "--yes"]);
     assert_eq!(row(&run, &porto.1), Value::Null);
-    assert_eq!(run.ilo_lines(&porto.0, cx).last(), Some(&IloKind::Gone));
+    // A thread of this run takes a reply with its conversation removed (#4465).
+    assert_eq!(run.ilo_lines(&porto.0, cx).last(), None);
     assert_eq!(rows(&run).len(), 2);
 
     quit(&run, cx);
@@ -1393,7 +1362,7 @@ fn a_profiles_deletion_removes_its_kept_tasks(cx: &mut TestAppContext) {
     }
     assert_eq!(rows(&next), [row(&next, &staying)]);
     assert_eq!(listed(&next, cx).len(), 1);
-    assert_eq!(next.ilo_lines(&new, cx).last(), Some(&IloKind::Gone));
+    assert_eq!(next.ilo_lines(&new, cx).last(), None);
 }
 
 /// With the inside switch off at launch, the tasks a run before left are listed as ever and have
@@ -1454,6 +1423,30 @@ fn kept_and_back(name: &str, cx: &mut TestAppContext) -> (Run, Run, String, Path
     (run, next, past, log)
 }
 
+/// A thread a run before left whose program no longer has its conversation, with its kept log
+/// here, still takes a reply (#4465): no line stands in its field's place, and its next run, a
+/// conversation of its own, is handed what the log drew and then the reply.
+#[gpui::test]
+fn a_past_thread_whose_conversation_went_goes_on_from_its_kept_log(cx: &mut TestAppContext) {
+    let (_run, next, past, _) = kept_and_back("gone-from-log", cx);
+    (next.agents).update(cx, |agents, cx| agents.task_shown(&past, cx));
+    cx.run_until_parked();
+    restore(&next, &past, cx);
+    reply(&next, &past, "And for Sunday?", cx);
+    let (args, _) = next.ran(2);
+    let id = after(&args, "--resume").expect("it resumed").to_string();
+    let said = format!("No conversation found with session ID: {id}");
+    next.said(&past, Out::Gone(said), cx);
+    let lines = next.ilo_lines(&past, cx);
+    assert!(!lines.iter().any(ilo::in_field), "{lines:?}");
+
+    reply(&next, &past, "Hello?", cx);
+    let (args, first) = next.ran(3);
+    assert_eq!(after(&args, "--resume"), None, "{args:?}");
+    assert!(first.contains("Two seats at 9:05, car 4."), "{first}");
+    assert!(first.ends_with("Me: Hello?"), "{first}");
+}
+
 /// What the thread's card holds as its log, once the cards' queue is done.
 fn stored(next: &Run, past: &str, cx: &mut TestAppContext) -> Vec<kept::log::Record> {
     cx.run_until_parked();
@@ -1479,7 +1472,7 @@ fn drawn_at(next: &Run, past: &str, texts: &[&str], cx: &mut TestAppContext) -> 
     (texts.iter())
         .map(|text| {
             (talk.lines.iter()).position(|line| match line {
-                Line::Said(said) | Line::You(said) => said.contains(text),
+                Line::Said(said) | Line::You(said, _) => said.contains(text),
                 _ => false,
             })
         })
@@ -1636,7 +1629,7 @@ fn a_kept_log_too_full_or_not_yet_read_at_a_done_is_left_as_it_was(cx: &mut Test
     cx.run_until_parked();
     let talk = again.talk(&shown, cx);
     let drawn = (talk.lines.iter())
-        .filter(|line| matches!(line, Line::You(text) if *text == words))
+        .filter(|line| matches!(line, Line::You(text, _) if *text == words))
         .count();
     assert_eq!(
         drawn,

@@ -29,7 +29,7 @@ pub const MARK: &str = "MARK";
 /// writes but its sign-in.
 pub const PROJECTS: &str = "PROJECTS";
 pub const PROJECT: &str = "PROJECT";
-pub(super) const PROJECTS_NAME: &str = "projects";
+pub(crate) const PROJECTS_NAME: &str = "projects";
 /// Where Codex files its kept threads in its home.
 pub(super) const SESSIONS_NAME: &str = "sessions";
 /// The task's own of ilo's: its folder, its MCP config and the instructions beside it (ilo_reads).
