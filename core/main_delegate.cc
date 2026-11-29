@@ -396,6 +396,11 @@ class ExtraParts : public ChromeBrowserMainExtraParts,
             ShutdownName(browser_shutdown::GetShutdownType()));
     // Before the app's own hold goes, so the quit waits for the system's engine's stores.
     system_engine::WriteStoresAtQuit();
+    // And for a sign-in window's pages to leave history and the cache (bc_tab_keep_nothing), while
+    // their profile is still there: its tab closes only after this.
+    for (Tab* tab : Tab::All()) {
+      tab->ForgetKept();
+    }
     keep_alive_.reset();
     // The session keeps each regular window's frame and state while Chrome still has its native
     // window: it closes them all as this returns (OnAppExiting's CloseAllWidgets), and a quit no
