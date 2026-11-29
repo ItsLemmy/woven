@@ -16508,8 +16508,8 @@ mod looped;
 #[cfg(unix)]
 mod not_our_tools;
 mod notes;
-mod paused;
 mod other_apps;
+mod paused;
 mod permission_stopped;
 mod private;
 #[cfg(unix)]
