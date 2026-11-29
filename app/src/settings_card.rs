@@ -379,7 +379,7 @@ impl Card {
         .absolute()
         .inset_0();
         // The page's own plane, 8 in from the window's top, right and bottom, its inner line drawn
-        // over its edge (spec-settings.md › The window).
+        // over its edge (docs/ux-spec.md › Settings).
         div()
             .flex_1()
             .min_w_0()

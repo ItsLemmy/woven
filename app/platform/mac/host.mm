@@ -2912,7 +2912,7 @@ static NSMenu* DockMenu(id delegate, SEL selector, NSApplication* app) {
   }
   switch (little) {
     case 1:
-      add(@"Hide All Little ilo Windows", 2);
+      add(@"Hide All Little Windows", 2);
       break;
     case 2:
       add(@"Show All Little ilo Windows", 1);

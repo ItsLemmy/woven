@@ -342,7 +342,7 @@ fi
 
 # The Dock's menu, the Mac's alone: ilo's New Window and New Incognito Window, File's, in place of
 # the engine's, which opened Chrome's windows, then New Little ilo Window, which opens one for the
-# Space shown, and while one is open Hide All Little ilo Windows hides it, which Show All Little
+# Space shown, and while one is open Hide All Little Windows hides it, which Show All Little
 # ilo Windows brings back in front.
 if [ "$(uname)" = Darwin ]; then
   dock_menu() { grep '^browser: dock menu ' "$log" | tail -1 | cut -d' ' -f4-; }
@@ -368,17 +368,17 @@ if [ "$(uname)" = Darwin ]; then
     fail "the Dock menu kept the engine's New Window beside ilo's: \"$(dock_menu)\""
   dock_window "New Window" new-window "window"
   dock_window "New Incognito Window" new-private-window "private window"
-  case "$(dock_menu)" in *"All Little ilo Windows"*) fail "the Dock menu offers Show or Hide All with none open" ;; esac
+  case "$(dock_menu)" in *"All Little "*) fail "the Dock menu offers Show or Hide All with none open" ;; esac
   send dock New Little ilo Window
   expect '^browser: dock opened little window [0-9]*$' "the Dock's New Little ilo Window didn't open one"
   little=$(opened)
   expect "^browser: little window opened $little profile [0-9]* home $home\$" \
     "the Dock's Little ilo window isn't for Space $home"
   send dock
-  expect '^browser: dock menu .*New Little ilo Window, Hide All Little ilo Windows' \
+  expect '^browser: dock menu .*New Little ilo Window, Hide All Little Windows' \
     "the Dock menu doesn't offer Hide All with one open: \"$(dock_menu)\""
-  send dock Hide All Little ilo Windows
-  expect "^browser: dock hid little windows $little\$" "Hide All Little ilo Windows didn't hide it"
+  send dock Hide All Little Windows
+  expect "^browser: dock hid little windows $little\$" "Hide All Little Windows didn't hide it"
   send dock
   expect '^browser: dock menu .*New Little ilo Window, Show All Little ilo Windows' \
     "the Dock menu doesn't offer Show All with all hidden: \"$(dock_menu)\""
@@ -410,7 +410,7 @@ if [ "$(uname)" = Darwin ]; then
   expect '^browser: window entered full screen$' "the main window didn't go full screen"
   desktop_shows 1 "$little_window" ||
     fail "the full-screen desktop didn't show the main window alone:$shown"
-  send dock Hide All Little ilo Windows
+  send dock Hide All Little Windows
   expect "^browser: dock hid little windows $little\$" "Hide All didn't hide it over full screen"
   send dock Show All Little ilo Windows
   expect "^browser: dock showed little windows $little\$" "Show All didn't show it over full screen"

@@ -1,5 +1,5 @@
 //! The knot: the product's mark at its small form as the sign of a thread at work or waiting on
-//! the user (spec-thread-stage.md, "A wait on the user: the mark moves, the work doesn't"), one
+//! the user (docs/ux-spec.md › Spaces › Threads), one
 //! element wherever a thread's state is drawn with it. Which of its two motions it moves in is read
 //! from the thread's own state as the app holds it, never from what an assistant says, and it
 //! moves only where it can be seen to, on the frames something already asks for.

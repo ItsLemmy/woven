@@ -1,4 +1,4 @@
-//! A new profile's first launch (spec-first-run.md, first-run-v9): one card over the desktop, in a
+//! A new profile's first launch (docs/ux-spec.md › Onboarding): one card over the desktop, in a
 //! window of its own (window.rs) that is the only one on screen until it ends, with up to seven
 //! steps, each shown only when it has something to ask. Only a launch with nothing to bring back
 //! starts it, and Help › Welcome plays it again, so a normal launch never draws or loads any of it.

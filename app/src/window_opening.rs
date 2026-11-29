@@ -449,7 +449,7 @@ pub(crate) fn open_window_as(
             .is_ok();
     #[cfg(not(target_os = "macos"))]
     let drawn = false;
-    // First run is the only window on screen until it ends (spec-first-run.md), so a launch that
+    // First run is the only window on screen until it ends (docs/ux-spec.md › Onboarding), so a launch that
     // starts it keeps the browser window off screen till then; the timer below finishes opening.
     let held = first && window.read(cx).is_ok_and(|shell| shell.first_run_open());
     match (&from, saved) {

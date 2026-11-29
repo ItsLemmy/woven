@@ -1,4 +1,4 @@
-//! The edge knot (window-and-threads.md › Sidebar hidden): with the sidebar hidden, a tab at the
+//! The edge knot (docs/ux-spec.md › Sidebar): with the sidebar hidden, a tab at the
 //! window's edge shows only while a thread of any Space needs the user, and a press on it brings
 //! the sidebar out and does nothing more.
 

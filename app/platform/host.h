@@ -162,7 +162,7 @@ bool host_window_shown(void* ui_view);
 
 // Puts ilo's items in the Dock icon's menu, the engine's, in place of its New Window and New
 // Incognito Window: those two, as File's run them (|chosen| 3 and 4), then Little ilo's, as Arc's:
-// New Little ilo Window, then, while one is open, Hide All Little ilo Windows, or Show All Little
+// New Little ilo Window, then, while one is open, Hide All Little Windows, or Show All Little
 // ilo Windows once they're all hidden. |little| is asked as the menu opens: 0 with no Little ilo
 // window open, 1 with one on screen, 2 with all hidden, and -1 with Little ilo off in Settings,
 // which leaves out all of Little ilo's items. |chosen| gets the item picked: 0 New, 1
