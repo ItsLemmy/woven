@@ -3352,6 +3352,12 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
     "The user handed tab $opened_tab back."*) ;;
     *) fail "hand_off answered: $handed" ;;
   esac
+  # Taken over by the click before ⌘S, the agent's first tab ended its session with it, and handed
+  # back it starts one only as the agent acts there again, which the end of its session reads.
+  at_work=$(grep -c "^browser: agent mcp-client at work in $agent_tab\$" "$log" || true)
+  call read_page "{\"tab\":$agent_tab}" > /dev/null
+  await_more "^browser: agent mcp-client at work in $agent_tab\$" "$at_work" ||
+    fail "the agent reading its first tab after the hand-off didn't set it at work there"
   watch "$agent_tab"
 
   # A sign-in the browser asks for, which no agent may answer, hands the agent's tab to the user as
