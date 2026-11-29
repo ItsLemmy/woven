@@ -1008,19 +1008,30 @@ pub struct Start {
     pub files: super::files::Picked,
 }
 
-/// What the composer last started a thread with in a profile, which it opens with there next:
-/// its level, never Full access, the model picked on its assistant and its effort. Nothing of
-/// the words. Settings' `A new thread starts with` sets these too.
+/// What the composer opens with in a profile: its level, the assistant and model Settings'
+/// `A new thread starts with` picked and the one last started on, and its effort. Nothing of
+/// the words.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Last {
     pub tier: Tier,
-    /// The assistant, and the model picked on it by id, empty for its own default; None for
-    /// Settings' assistant and model.
-    pub model: Option<(Cli, String)>,
+    /// Settings' pick, by assistant and model id, empty for its own default: the user's alone,
+    /// changed only there, which a start on another never moves.
+    pub pick: Option<(Cli, String)>,
+    /// The assistant and model the composer last started a thread on, which names a new
+    /// thread's only while Settings has no pick.
+    pub started: Option<(Cli, String)>,
     /// The effort level a new thread starts at, one a CLI's `efforts` lists, for an assistant
     /// whose program takes it; None for the program's own. The composer's pick comes here as its
     /// model does, so a relaunch opens it with the last (the owner's 27 Nov call, D13, #4415).
     pub effort: Option<&'static str>,
+}
+
+impl Last {
+    /// The assistant and model a new thread names: Settings' pick, else the last started; None
+    /// for the list's first.
+    pub fn model(&self) -> Option<&(Cli, String)> {
+        self.pick.as_ref().or(self.started.as_ref())
+    }
 }
 
 /// `level` as one of the effort levels a CLI takes, the only ones ever kept or passed.
@@ -1215,17 +1226,17 @@ impl Agents {
         self.tasks.last.get(&profile).cloned().unwrap_or_default()
     }
 
-    /// Keeps what the user's composer started a thread with in `space`'s profile, for the next
-    /// it opens there: its model and its level, Full access too. The composer's start calls it,
-    /// and Settings' `A new thread starts with`, whose rows are this same memory: a pick there is
-    /// a pick here.
-    pub fn remember_composer(&mut self, space: u64, tier: Tier, model: Option<(Cli, String)>) {
-        let effort = self.composer_last(space).effort;
-        self.keep_composer(space, tier, model, effort);
+    /// Settings' `A new thread starts with`: the level a new thread in `space`'s profile starts
+    /// at and the assistant and model picked there, which the composer opens with until the user
+    /// picks again in Settings.
+    pub fn remember_composer(&mut self, space: u64, tier: Tier, pick: Option<(Cli, String)>) {
+        let last = self.composer_last(space);
+        self.keep_composer(space, Last { tier, pick, ..last });
     }
 
-    /// The composer started a thread on `cli` in `space`: as `remember_composer`, with the effort
-    /// it started at. An assistant whose program takes none leaves the one kept for the others.
+    /// The composer started a thread on `cli` in `space`: its level, and its model as the last
+    /// started, never Settings' pick, with the effort it started at. An assistant whose program
+    /// takes none leaves the one kept for the others.
     pub fn remember_start(
         &mut self,
         space: u64,
@@ -1234,29 +1245,28 @@ impl Agents {
         model: Option<String>,
         effort: Option<&'static str>,
     ) {
+        let last = self.composer_last(space);
         let effort = match cli.efforts().is_empty() {
-            true => self.composer_last(space).effort,
+            true => last.effort,
             false => effort,
         };
-        self.keep_composer(space, tier, model.map(|model| (cli, model)), effort);
+        let started = model.map(|model| (cli, model));
+        self.keep_composer(
+            space,
+            Last {
+                tier,
+                started,
+                effort,
+                ..last
+            },
+        );
     }
 
-    fn keep_composer(
-        &mut self,
-        space: u64,
-        tier: Tier,
-        model: Option<(Cli, String)>,
-        effort: Option<&'static str>,
-    ) {
+    fn keep_composer(&mut self, space: u64, last: Last) {
         let profile = self.browser.space_profile(space);
         if profile.is_empty() {
             return;
         }
-        let last = Last {
-            tier,
-            model,
-            effort,
-        };
         if self.tasks.last.get(&profile) != Some(&last) {
             self.tasks.last.insert(profile, last);
             self.save();
@@ -1881,7 +1891,7 @@ impl Agents {
                     .is_some_and(|found| found.ready == Ready::SignedIn)
             })
             .collect();
-        if let Some(default) = self.tasks.default {
+        if let Some(default) = self.default_task_agent() {
             clis.sort_by_key(|cli| *cli != default);
         }
         (clis.into_iter())
@@ -2003,17 +2013,6 @@ impl Agents {
                     agents.looked_after_install(cli, cx);
                 }
                 agents.save();
-                // The first ready is the default until the user picks one.
-                if agents
-                    .tasks
-                    .default
-                    .is_none_or(|cli| agents.found(cli) != Ready::SignedIn)
-                {
-                    let ready = Cli::ALL
-                        .into_iter()
-                        .find(|cli| agents.found(*cli) == Ready::SignedIn);
-                    agents.tasks.default = ready.or(agents.tasks.default);
-                }
                 // A sign-in that ended while it looked may have changed what it found. With the
                 // inside switch off now, only a row the user clicked is looked for.
                 let threads = agents.threads();
@@ -2030,9 +2029,12 @@ impl Agents {
         .detach();
     }
 
-    /// The CLI ⌘T's ask lists first.
+    /// The CLI ⌘T's ask lists first: the one Settings › Agents marks, else the first of
+    /// `Cli::ALL`, of those installed, signed in or not. Only the user's mark moves it, never
+    /// which answered a look first.
     pub fn default_task_agent(&self) -> Option<Cli> {
-        self.tasks.default
+        let listed = |cli: &Cli| matches!(self.found(*cli), Ready::SignedIn | Ready::SignedOut);
+        (self.tasks.default.filter(listed)).or_else(|| Cli::ALL.into_iter().find(listed))
     }
 
     /// What a sort of today's tabs into folders runs (#4252), from what the browser already knows:
@@ -2058,7 +2060,7 @@ impl Agents {
     fn sorter(&self) -> Option<&Found> {
         // Where Claude Code runs in no box and outside none, it doesn't run (boxed.rs).
         let runs = self.runs(Cli::Claude) != super::wall::Runs::Not;
-        if !runs || !self.threads() || self.tasks.default != Some(Cli::Claude) {
+        if !runs || !self.threads() || self.default_task_agent() != Some(Cli::Claude) {
             return None;
         }
         let found = self.tasks.found.get(&Cli::Claude)?;

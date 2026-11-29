@@ -187,7 +187,9 @@ impl command_bar::Host for Bar {
     fn task_agents(&self, cx: &App) -> Option<command_bar::TaskAgents> {
         let agents = browser::agents::global(cx)?;
         let agents = agents.read(cx);
-        agents.threads().then(|| task_agents_of(agents))
+        agents
+            .threads()
+            .then(|| browser::model_menu::offered(agents))
     }
 
     fn over_private(&self) -> bool {
@@ -331,7 +333,7 @@ impl command_bar::Host for Bar {
         let last = agents.read(cx).composer_last(front_space(cx));
         command_bar::Opens {
             tier: last.tier,
-            model: last.model.map(|(cli, model)| (cli.id().into(), model)),
+            model: (last.model().cloned()).map(|(cli, model)| (cli.id().into(), model)),
             effort: last.effort,
         }
     }
@@ -351,29 +353,6 @@ impl command_bar::Host for Bar {
             }
             None => tooltip::dismiss(cx),
         }
-    }
-}
-
-/// What the composer and Settings' `A new thread starts with` offer: the assistants signed in, the
-/// default first, and those installed but not signed in.
-pub(crate) fn task_agents_of(agents: &browser::agents::Agents) -> command_bar::TaskAgents {
-    let listed = (agents.ask_agents().into_iter()).map(|agent| command_bar::TaskAgent {
-        id: agent.cli.id().into(),
-        name: agent.cli.name().into(),
-        glyph: agent.cli.glyph(),
-        model: agents.task_model_name(agent.cli),
-        model_id: agents.task_model(agent.cli).to_string(),
-        default_id: agents.task_default_id(agent.cli).map(str::to_string),
-        models: agents.task_models(agent.cli),
-        resets: agent.resets,
-    });
-    let signed_out = (agents.signed_out_agents().into_iter())
-        .map(|cli| (cli.id().into(), cli.name().into()))
-        .collect();
-    command_bar::TaskAgents {
-        agents: listed.collect(),
-        known: agents.task_agents_known(),
-        signed_out,
     }
 }
 

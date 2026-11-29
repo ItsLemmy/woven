@@ -125,6 +125,7 @@ impl command_bar::Host for RestingBar {
         Some(TaskAgents {
             agents: vec![claude],
             known: true,
+            first: Some("claude".into()),
             ..Default::default()
         })
     }

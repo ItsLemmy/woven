@@ -35,6 +35,9 @@ pub struct TaskAgents {
     /// The assistants installed but not signed in, by id and name, which the composer's model
     /// menu offers to sign in.
     pub signed_out: Vec<(SharedString, SharedString)>,
+    /// The assistant first in the list's own order, signed in or not, by id: Settings › Agents'
+    /// mark, else the first installed. None until the browser has learned one.
+    pub first: Option<SharedString>,
 }
 
 /// The mark before the model trigger's words: the maker's of `agent`'s models, as the menu's rows
@@ -69,16 +72,81 @@ pub fn model_words(agent: &TaskAgent, id: &str) -> String {
     }
 }
 
-/// The assistant a thread starts on: the one `picked` names, while it isn't at its limit, else the
-/// first ready.
+/// The assistant the composer names, by id, signed in or not: the one `picked` names (Settings'
+/// `A new thread starts with`, which is what the user last started a thread with, or a pick on
+/// the menu) while it's installed or not learned yet, else the first in the list's own order.
+/// Never the first to answer a look, so one that answers later never takes the chip.
+pub fn named(agents: &TaskAgents, picked: Option<&(SharedString, String)>) -> Option<SharedString> {
+    let listed = |id: &SharedString| {
+        !agents.known
+            || agents.agents.iter().any(|agent| agent.id == *id)
+            || agents.signed_out.iter().any(|(each, _)| each == id)
+    };
+    (picked.map(|(id, _)| id).filter(|id| listed(id)))
+        .or(agents.first.as_ref())
+        .cloned()
+}
+
+/// The assistant a thread starts on: the one the composer names (`named`), else, while that one
+/// is at its limit, the first that isn't. None while it isn't signed in: no thread starts on it.
 pub fn starts_on<'a>(
     agents: &'a TaskAgents,
     picked: Option<&(SharedString, String)>,
 ) -> Option<&'a TaskAgent> {
-    let picked = picked.map(|(id, _)| id);
-    let mut ready = agents.agents.iter().filter(|agent| agent.resets.is_none());
-    let first = ready.clone().next();
-    ready.find(|agent| Some(&agent.id) == picked).or(first)
+    let named = named(agents, picked)?;
+    let agent = agents.agents.iter().find(|agent| agent.id == named)?;
+    match agent.resets {
+        None => Some(agent),
+        Some(_) => agents.agents.iter().find(|agent| agent.resets.is_none()),
+    }
+}
+
+/// What the model chip says while no thread can start on the one the composer names: Sign In to
+/// it where it's installed but signed out, with its maker's mark, else Sign In alone.
+pub fn sign_in_words(
+    agents: &TaskAgents,
+    picked: Option<&(SharedString, String)>,
+) -> (Option<MakerMark>, String) {
+    let signed_out = named(agents, picked)
+        .filter(|id| agents.signed_out.iter().any(|(each, _)| each == id))
+        .and_then(|id| crate::agents::runner::Cli::from_id(&id));
+    match signed_out {
+        Some(cli) => (
+            crate::agents::provider::caps(cli.id()).map(|caps| caps.mark),
+            crate::agents::sign_in::Offer::SignIn
+                .label(cli)
+                .unwrap_or_else(|| SIGN_IN.to_string()),
+        ),
+        None => (None, SIGN_IN.to_string()),
+    }
+}
+
+/// What the composer and Settings' `A new thread starts with` offer, from what `agents` last
+/// learned: the assistants signed in, Settings › Agents' mark first, those installed but not
+/// signed in, and the one first in the list's own order.
+pub fn offered(agents: &crate::agents::Agents) -> TaskAgents {
+    let listed = (agents.ask_agents().into_iter()).map(|agent| TaskAgent {
+        id: agent.cli.id().into(),
+        name: agent.cli.name().into(),
+        glyph: agent.cli.glyph(),
+        model: agents.task_model_name(agent.cli),
+        model_id: agents.task_model(agent.cli).to_string(),
+        default_id: agents.task_default_id(agent.cli).map(str::to_string),
+        models: agents.task_models(agent.cli),
+        resets: agent.resets,
+    });
+    let signed_out = (agents.signed_out_agents().into_iter())
+        .map(|cli| (cli.id().into(), cli.name().into()))
+        .collect();
+    TaskAgents {
+        agents: listed.collect(),
+        known: agents.task_agents_known(),
+        signed_out,
+        first: (agents.threads())
+            .then(|| agents.default_task_agent())
+            .flatten()
+            .map(|cli| cli.id().into()),
+    }
 }
 
 /// The model menu, as its items and what each picks: each assistant by its own name, then the

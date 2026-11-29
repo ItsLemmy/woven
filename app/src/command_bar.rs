@@ -362,7 +362,7 @@ struct Ask {
     /// or the user's pick on its level menu. Only these set it.
     tier: Tier,
     /// The assistant and model picked on the model menu, by the assistant's id and the model's,
-    /// empty for its own default; None for the first ready assistant on Settings' model.
+    /// empty for its own default; None for the first in the list's own order on Settings' model.
     model: Option<(SharedString, String)>,
     /// The effort level picked on the effort menu, one of its assistant's `Cli::efforts`, or
     /// Settings' until then; None for the program's own, which ilo then passes nothing for. A
@@ -2386,11 +2386,26 @@ impl CommandBar {
         log!("browser: command bar agents: {}", names.join(", "));
     }
 
-    /// The assistant the composer starts its thread on: the one picked on its model menu while
-    /// it's signed in and not at its limit, else the first that is.
+    /// The assistant the composer starts its thread on (`starts_on`): the one picked on its model
+    /// menu or last started, else the list's first, never whichever answered a look first; one at its
+    /// limit gives way, and one signed out starts nothing.
     fn composer_assistant(&self) -> Option<&TaskAgent> {
         let picked = self.ask.as_ref().and_then(|ask| ask.model.as_ref());
         starts_on(self.task_agents.as_ref()?, picked)
+    }
+
+    /// What the composer's model chip says, after its maker's mark: the assistant and the model
+    /// its thread starts on, else Sign In to the one it names where that's signed out (`named`),
+    /// else Sign In.
+    fn model_chip(&self) -> (Option<crate::shell::MakerMark>, String) {
+        if let Some(agent) = self.composer_assistant() {
+            let model = self.composer_model().unwrap_or_default();
+            return (crate::model_menu::mark(agent), model_words(agent, &model));
+        }
+        let picked = self.ask.as_ref().and_then(|ask| ask.model.as_ref());
+        (self.task_agents.as_ref()).map_or((None, SIGN_IN.to_string()), |agents| {
+            crate::model_menu::sign_in_words(agents, picked)
+        })
     }
 
     /// Puts what the field says with nothing typed: `Ask anything` in the composer, E1 in search.
@@ -2458,6 +2473,12 @@ impl CommandBar {
         if asked.is_empty() {
             return;
         }
+        // ↩ on one signed out starts its sign-in, the draft kept: after it the user sends, as
+        // nothing sends by itself.
+        if let Some(agent) = self.signs_in() {
+            log!("browser: command bar signs in to {agent}");
+            return self.host.sign_in(&agent, cx);
+        }
         let (Some(agent), Some(model)) = (self.composer_assistant(), self.composer_model()) else {
             return self.hold_ask(by, window, cx);
         };
@@ -2491,11 +2512,12 @@ impl CommandBar {
 
     /// ↩ with no agent to start on, while the browser hasn't learned which are ready, as on the
     /// first ask of a run: it runs once the browser has, unless the ask goes first. Nothing wakes
-    /// for it meanwhile: the look the ask started ends it.
+    /// for it meanwhile: the look the ask started ends it. Once it has, with none to start on or
+    /// sign in to, ↩ opens the chip's menu, which leads to one: no ↩ does nothing.
     fn hold_ask(&mut self, by: By, window: &mut Window, cx: &mut Context<Self>) {
         let unknown = (self.task_agents.as_ref()).is_some_and(|agents| !agents.known);
         let Some(ask) = self.ask.as_mut().filter(|_| unknown) else {
-            return;
+            return self.model_menu(window, cx);
         };
         let (held, learned) = futures::channel::oneshot::channel();
         ask.held = Some(held);
@@ -2697,6 +2719,27 @@ impl CommandBar {
         ask.tier = tier;
         log!("browser: composer level {}", tier.label());
         cx.notify();
+    }
+
+    /// A click on the model chip: its menu, or, while it says Sign In to the assistant the
+    /// composer names, that one's sign-in.
+    fn model_chip_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.signs_in() {
+            Some(agent) => self.host.sign_in(&agent, cx),
+            None => self.model_menu(window, cx),
+        }
+    }
+
+    /// The assistant the composer names while it's installed but signed out, which ↩ and its
+    /// chip sign in to, as the chip says (`model_chip`).
+    fn signs_in(&self) -> Option<SharedString> {
+        if self.composer_assistant().is_some() {
+            return None;
+        }
+        let agents = self.task_agents.as_ref()?;
+        let picked = self.ask.as_ref().and_then(|ask| ask.model.as_ref());
+        crate::model_menu::named(agents, picked)
+            .filter(|id| agents.signed_out.iter().any(|(each, _)| each == id))
     }
 
     /// The model trigger's menu, under it: `model_choices`, Settings › Agents last.
@@ -4041,13 +4084,7 @@ impl CommandBar {
                 gives_way: true,
             });
         }
-        let (mark, said) = match self.composer_assistant() {
-            Some(agent) => {
-                let model = self.composer_model().unwrap_or_default();
-                (crate::model_menu::mark(agent), model_words(agent, &model))
-            }
-            None => (None, SIGN_IN.to_string()),
-        };
+        let (mark, said) = self.model_chip();
         let ready = !self.input.read(cx).text().trim().is_empty();
         let level = choices::Trigger {
             id: LEVEL,
@@ -4060,7 +4097,7 @@ impl CommandBar {
             id: MODEL,
             at: self.model_at.clone(),
             click: Some(Box::new(
-                cx.listener(|bar, _, window, cx| bar.model_menu(window, cx)),
+                cx.listener(|bar, _, window, cx| bar.model_chip_clicked(window, cx)),
             )),
         };
         let effort = self.effort_words().map(|said| {

@@ -12929,8 +12929,9 @@ mod tasks {
         // Settings' effort outlasts a composer's start, which never sets it.
         let looked = Last {
             tier: Tier::Look,
-            model: haiku.clone(),
+            pick: haiku.clone(),
             effort: Some("high"),
+            started: None,
         };
         let full = Last {
             tier: Tier::Full,
@@ -16375,6 +16376,7 @@ fn a_threads_hand_off_returns_at_once_and_an_outside_clients_waits() {
 
 #[cfg(unix)]
 mod boxed;
+mod composer_default;
 mod fenced;
 mod folders;
 mod holds;
