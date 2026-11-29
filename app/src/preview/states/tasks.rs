@@ -496,6 +496,7 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         title: title.into(),
         about: format!("{PRODUCT} · Working").into(),
         asked: "Find two tickets for Saturday's concert, in the stalls".into(),
+        asked_images: Vec::new(),
         page: None,
         lines: vec![Line::Trace(Trace {
             key: 0,
@@ -794,7 +795,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
                 ),
                 done(0, before),
                 Line::Said("Two seats in row 12 are in the basket.".into()),
-                Line::You("Put the tickets in the folder too.".into()),
+                Line::you("Put the tickets in the folder too."),
                 said(
                     102,
                     IloKind::TierChanged {
@@ -834,7 +835,7 @@ pub(crate) fn bench_task(talk: &mut Conversation, items: Vec<TraceItem>) {
             match state.as_str() {
                 "picked-up" => lines.extend([
                     line(100, IloKind::Resumed { tier: Tier::Work }),
-                    Line::You("Are there two together for Sunday too?".into()),
+                    Line::you("Are there two together for Sunday too?"),
                     working(10, "Reading this page"),
                 ]),
                 "gone" => lines.push(line(100, IloKind::Gone)),

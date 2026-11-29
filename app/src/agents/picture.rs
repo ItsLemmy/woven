@@ -31,6 +31,8 @@ impl Kind {
 pub struct Picture {
     pub kind: Kind,
     pub bytes: Arc<[u8]>,
+    /// Its file's name where it came as a copied file, which its chip says; never sent.
+    pub name: Option<String>,
 }
 
 /// Its kind and size, never its bytes, as an action that carries it may reach a log.
@@ -94,6 +96,7 @@ mod tests {
         let png = Picture {
             kind: Kind::Png,
             bytes: Arc::from(&b"png"[..]),
+            name: None,
         };
         assert_eq!(claude_content("Hi", &[]), json!("Hi"));
         let image = json!({

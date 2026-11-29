@@ -39,6 +39,25 @@ pub fn added_told(paths: &[PathBuf], edits: bool) -> String {
     paths.iter().map(told).collect::<Vec<_>>().join(" ")
 }
 
+/// RF1: the activity log's words for files the user removed, with no name and no path.
+pub fn removed_logged(files: usize) -> String {
+    match files {
+        1 => "You removed a file".into(),
+        files => format!("You removed {files} files"),
+    }
+}
+
+/// RF3: what the assistant is told of each path it can no longer read.
+pub fn removed_told(paths: &[PathBuf]) -> String {
+    let told = |path: &PathBuf| {
+        format!(
+            "The user removed \"{}\" from this thread. You can no longer read it.",
+            path.display()
+        )
+    };
+    paths.iter().map(told).collect::<Vec<_>>().join(" ")
+}
+
 impl Agents {
     /// Whether the reply field's `+` adds files to `task`: one that holds files, on a system that
     /// gives a task files.
@@ -127,8 +146,13 @@ impl Agents {
         cx: &mut Context<Self>,
     ) {
         let Some(copies) = copies else {
-            // A count, never a name.
-            return log!("browser: task {agent} couldn't copy {} files", names.len());
+            // A count, never a name, in the log; the conversation says which (CF1).
+            log!("browser: task {agent} couldn't copy {} files", names.len());
+            if self.task(agent).is_some_and(|task| task.holds_files()) {
+                self.place_in(agent, Happened::NotCopiedHere { files: names });
+                cx.notify();
+            }
+            return;
         };
         let into = self.attached_dir(agent);
         let Some(task) = self.task_mut(agent).filter(|task| task.holds_files()) else {
@@ -176,7 +200,7 @@ impl Agents {
             return;
         }
         let copy = task.copies.remove(at);
-        task.names.files.remove(at);
+        let name = task.names.files.remove(at);
         _ = std::fs::remove_file(&copy);
         if task.copies.is_empty()
             && let Some(into) = task.files.attached.take()
@@ -184,11 +208,19 @@ impl Agents {
             _ = std::fs::remove_dir_all(into);
         }
         task.reach_changed = true;
+        // Its next message tells the assistant, by the path it read (RF3).
+        let told = removed_told(&[copy]);
+        task.told = Some(match task.told.take() {
+            Some(before) => format!("{before}\n\n{told}"),
+            None => told,
+        });
         // A count, never a name.
         log!(
             "browser: task {agent} file removed, {} left",
             task.copies.len()
         );
+        self.place_removed(agent, name);
+        self.note_on(agent, 0, ACCESS_ACTION, "", &removed_logged(1), "");
         cx.notify();
     }
 }

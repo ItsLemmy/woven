@@ -211,6 +211,23 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
         IloKind::Added {
             what: LeftOut::Files(files),
         } => (format!("\u{b7} You added {files} files"), None),
+        // RF2, the twin of G2.
+        IloKind::Removed {
+            what: LeftOut::Folder(name) | LeftOut::File(name),
+        } => ("\u{b7} You removed".into(), Some(name.to_string())),
+        IloKind::Removed {
+            what: LeftOut::Files(files),
+        } => (format!("\u{b7} You removed {files} files"), None),
+        // CF1: a copy that failed mid-thread, `tail` ending it after the name.
+        IloKind::NotCopiedHere {
+            what: LeftOut::Folder(name) | LeftOut::File(name),
+        } => ("\u{b7} Couldn\u{2019}t copy".into(), Some(name.to_string())),
+        IloKind::NotCopiedHere {
+            what: LeftOut::Files(files),
+        } => (
+            format!("\u{b7} Couldn\u{2019}t copy {files} files to this thread"),
+            None,
+        ),
         IloKind::FolderGone { folder } => ("revoked".into(), Some(folder.to_string())),
         // X6c: what the copy that failed would have given, by its count.
         IloKind::NotCopied {
@@ -273,6 +290,12 @@ pub fn stored(kind: &IloKind, agent: &str) -> String {
         }
         | IloKind::Added {
             what: LeftOut::File(_),
+        }
+        | IloKind::Removed {
+            what: LeftOut::File(_),
+        }
+        | IloKind::NotCopiedHere {
+            what: LeftOut::File(_),
         } => Some("a file"),
         IloKind::StartedWithout { .. }
         | IloKind::NotCopied { .. }
@@ -310,6 +333,9 @@ pub fn tail(kind: &IloKind) -> Option<String> {
             ..
         } => Some(format!(": {PRODUCT} keeps it from threads")),
         IloKind::FolderGone { .. } => Some(format!(": {PRODUCT} couldn't find it")),
+        IloKind::NotCopiedHere {
+            what: LeftOut::File(_) | LeftOut::Folder(_),
+        } => Some(" to this thread".into()),
         IloKind::NotCopied {
             left: LeftOut::File(_) | LeftOut::Folder(_),
         } => Some(format!(": {PRODUCT} couldn't copy it")),
@@ -351,6 +377,8 @@ pub fn body(kind: &IloKind, at: &str) -> Option<String> {
         | IloKind::EndedLeft
         | IloKind::Revoked { .. }
         | IloKind::Added { .. }
+        | IloKind::Removed { .. }
+        | IloKind::NotCopiedHere { .. }
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => None,
         IloKind::Resumed { .. } => None,

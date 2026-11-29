@@ -79,6 +79,11 @@ pub enum Happened {
     Revoked { files: Given },
     /// The user added a folder or files to the going task, which `added` names (G2).
     Added { added: Names },
+    /// The user took the files named `files` out of the going task (RF2): those taken out with
+    /// no message between are one line.
+    Removed { files: Vec<String> },
+    /// ilo couldn't copy the files named `files` the user added to the going task (CF1).
+    NotCopiedHere { files: Vec<String> },
     /// ilo couldn't copy the files the user attached, so the task started without them. `files`
     /// is where the copies were to be.
     NotCopied { files: Given },
@@ -106,6 +111,8 @@ impl Happened {
             | Happened::NotOurTools
             | Happened::Revoked { .. }
             | Happened::Added { .. }
+            | Happened::Removed { .. }
+            | Happened::NotCopiedHere { .. }
             | Happened::NotCopied { .. }
             | Happened::NotGiven { .. }
             | Happened::EndedLeft => None,
@@ -125,6 +132,25 @@ impl Agents {
         if let Some(key) = key {
             self.place_in(&key, made);
         }
+    }
+
+    /// The user took the file named `file` out of the task `key` (RF2): it joins the line of
+    /// those taken out just before, with no message or step between, else is a line of its own.
+    pub(super) fn place_removed(&mut self, key: &str, file: String) {
+        let Some(task) = self.task_mut(key) else {
+            return;
+        };
+        let (after, traced) = (task.messages.len(), task.trace.len());
+        let last = (task.placed.last_mut())
+            .filter(|placed| placed.after == after && placed.traced == traced);
+        if let Some(Placed {
+            kind: Happened::Removed { files },
+            ..
+        }) = last
+        {
+            return files.push(file);
+        }
+        self.place_in(key, Happened::Removed { files: vec![file] });
     }
 
     /// Puts `made` in the task `key`'s conversation, at the end of the turn under way.
@@ -148,6 +174,8 @@ impl Agents {
                 | Happened::NotOurTools
                 | Happened::Revoked { .. }
                 | Happened::Added { .. }
+                | Happened::Removed { .. }
+                | Happened::NotCopiedHere { .. }
                 | Happened::NotCopied { .. }
                 | Happened::NotGiven { .. }
                 | Happened::EndedLeft
@@ -280,6 +308,20 @@ impl Agents {
                         (None, []) => continue,
                         (None, [file]) => LeftOut::File(file.clone().into()),
                         (None, files) => LeftOut::Files(files.len()),
+                    },
+                },
+                Happened::Removed { files } => IloKind::Removed {
+                    what: match files.as_slice() {
+                        [] => continue,
+                        [file] => LeftOut::File(file.clone().into()),
+                        files => LeftOut::Files(files.len()),
+                    },
+                },
+                Happened::NotCopiedHere { files } => IloKind::NotCopiedHere {
+                    what: match files.as_slice() {
+                        [] => continue,
+                        [file] => LeftOut::File(file.clone().into()),
+                        files => LeftOut::Files(files.len()),
                     },
                 },
                 Happened::NotCopied { files } => match left_out(&placed.names, files).next() {

@@ -101,6 +101,11 @@ pub enum IloKind {
     Revoked { folder: SharedString },
     /// The user added a folder or files to the going task (G2).
     Added { what: LeftOut },
+    /// The user took files out of the going task by its files' chip (RF2).
+    Removed { what: LeftOut },
+    /// ilo couldn't copy the files the user added to the going task, so it has none of them
+    /// (CF1).
+    NotCopiedHere { what: LeftOut },
     /// The task's folder was moved, renamed, deleted or its disk ejected, so ilo ended its grant;
     /// it goes on without it (J6).
     FolderGone { folder: SharedString },
@@ -240,6 +245,8 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
         | IloKind::EndedLeft
         | IloKind::Revoked { .. }
         | IloKind::Added { .. }
+        | IloKind::Removed { .. }
+        | IloKind::NotCopiedHere { .. }
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => Vec::new(),
         IloKind::Resumed { .. } | IloKind::KeptHere | IloKind::Kept { .. } => Vec::new(),
@@ -281,6 +288,8 @@ pub fn tab(kind: &IloKind) -> Option<u64> {
         | IloKind::EndedLeft
         | IloKind::Revoked { .. }
         | IloKind::Added { .. }
+        | IloKind::Removed { .. }
+        | IloKind::NotCopiedHere { .. }
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => None,
         IloKind::Resumed { .. } | IloKind::KeptHere | IloKind::Kept { .. } => None,

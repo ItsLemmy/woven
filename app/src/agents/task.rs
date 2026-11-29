@@ -114,6 +114,9 @@ pub struct Message {
     pub who: Who,
     pub text: SharedString,
     pub at: Instant,
+    /// The chips of the images the user pasted into it, by the words each chip had: in memory
+    /// alone, never kept with the conversation.
+    pub images: Vec<crate::pastes::Chip>,
 }
 
 /// Who said a message, and as what: the conversation folds what the agent says as it works.
@@ -128,11 +131,20 @@ pub enum Who {
 }
 
 impl Message {
+    /// The user's message shows the chips of the images sent with it.
+    fn with_images(self, pictures: &[Picture]) -> Self {
+        Self {
+            images: crate::pastes::image_chips(pictures),
+            ..self
+        }
+    }
+
     fn new(who: Who, text: impl Into<SharedString>) -> Self {
         Self {
             who,
             text: text.into(),
             at: Instant::now(),
+            images: Vec::new(),
         }
     }
 }
@@ -150,6 +162,8 @@ pub struct Conversation {
     pub about: SharedString,
     /// What was asked, and the page it was asked on, by its title.
     pub asked: SharedString,
+    /// The chips of the images sent with it, which its line shows.
+    pub asked_images: Vec<crate::pastes::Chip>,
     pub page: Option<AskedOn>,
     pub lines: Vec<Line>,
     /// Its pages, for their pictures, each by its tab and site.
@@ -202,7 +216,7 @@ pub struct Conversation {
     )>,
     /// The messages that wait for its turn to end, oldest first, as the row above its composer
     /// shows them.
-    pub queued: Vec<SharedString>,
+    pub queued: Vec<Queued>,
 }
 
 /// Where a task under way is, as the live line over its reply field says it: working only while
@@ -258,7 +272,8 @@ pub fn yours(tab: u64, tabs: &[(u64, SharedString)]) -> Live {
 /// A line of a task's conversation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
-    You(SharedString),
+    /// The user's message, and the chips of the images they pasted into it (pastes.rs).
+    You(SharedString, Vec<crate::pastes::Chip>),
     Said(SharedString),
     /// A stretch of work between two messages.
     Trace(Trace),
@@ -273,6 +288,13 @@ pub enum Line {
     },
     /// ilo's own line, which only the app makes (ilo.rs).
     Ilo(ilo::IloLine),
+}
+
+impl Line {
+    /// The user's message `text`, with no images.
+    pub fn you(text: impl Into<SharedString>) -> Self {
+        Line::You(text.into(), Vec::new())
+    }
 }
 
 /// A stretch of the agent's work between two messages: a summary line, "Working · 5 steps" or
@@ -678,6 +700,8 @@ pub struct Task {
     pub queued: Vec<Queued>,
     /// The images pasted with the user's message on its way, which go with it (`Pictures`).
     pub(in crate::agents) pictures: Vec<Picture>,
+    /// The chips of the images sent with what was asked, which its line shows.
+    pub(super) asked_images: Vec<crate::pastes::Chip>,
     /// The ends of turns that a steer interrupted, still to come, which aren't the task's own.
     pub(super) steered: u32,
     /// A thread in ilo's own loop's conversation as its last turn ended (`Out::Kept`), which a
@@ -1102,6 +1126,16 @@ pub enum TaskAction {
 pub struct Queued {
     pub text: String,
     pub pictures: Vec<Picture>,
+}
+
+/// A message of words alone, as one typed with nothing pasted.
+impl From<&str> for Queued {
+    fn from(text: &str) -> Self {
+        Queued {
+            text: text.to_string(),
+            pictures: Vec::new(),
+        }
+    }
 }
 
 /// What the composer starts a task with beside what was asked: the user's picks on its line, which
@@ -1721,7 +1755,8 @@ impl Agents {
         let mut kept_lines = 0;
         if let Some(log) = self.kept_log(task).filter(|_| kept) {
             let mut drawn = log_of::drawn(log);
-            let asked = matches!(drawn.lines.first(), Some(Line::You(text)) if *text == task.asked);
+            let asked =
+                matches!(drawn.lines.first(), Some(Line::You(text, _)) if *text == task.asked);
             if asked {
                 drawn.lines.remove(0);
             }
@@ -1773,6 +1808,7 @@ impl Agents {
             title: task.title.clone(),
             about: about.into(),
             asked: task.asked.clone(),
+            asked_images: task.asked_images.clone(),
             page: task.page.clone(),
             lines,
             tabs,
@@ -1807,9 +1843,7 @@ impl Agents {
                         .and_then(|level| levels.iter().copied().find(|each| *each == level));
                     (levels, default, picked)
                 }),
-            queued: (task.queued.iter())
-                .map(|queued| queued.text.clone().into())
-                .collect(),
+            queued: (task.queued.iter()).cloned().collect(),
         })
     }
 
@@ -2662,6 +2696,7 @@ impl Agents {
             placed: Vec::new(),
             told: None,
             copies: Vec::new(),
+            asked_images: crate::pastes::image_chips(&pictures),
             pictures,
             reach_changed: false,
             helpers: Helpers::default(),
@@ -3450,7 +3485,7 @@ impl Agents {
             return;
         };
         task.messages
-            .push(Message::new(Who::User, text.to_string()));
+            .push(Message::new(Who::User, text.to_string()).with_images(&pictures));
         task.state = State::Working;
         task.writing = None;
         task.helpers.turned(task.trace.len());
@@ -3516,7 +3551,7 @@ impl Agents {
             return;
         };
         task.messages
-            .push(Message::new(Who::User, text.to_string()));
+            .push(Message::new(Who::User, text.to_string()).with_images(&pictures));
         task.writing = None;
         task.helpers.turned(task.trace.len());
         let text = match task.told.take() {
@@ -4617,6 +4652,7 @@ impl Agents {
             told: None,
             copies: Vec::new(),
             pictures: Vec::new(),
+            asked_images: Vec::new(),
             reach_changed: false,
             helpers: Helpers::default(),
             files: Given::default(),
@@ -5956,7 +5992,7 @@ pub fn fold(
         let end = (message.who != Who::User).then_some(message.at);
         stretch.flush(&mut lines, false, end);
         lines.push(match message.who {
-            Who::User => Line::You(message.text.clone()),
+            Who::User => Line::You(message.text.clone(), message.images.clone()),
             _ => Line::Said(message.text.clone()),
         });
     }
@@ -6957,6 +6993,7 @@ mod finished_tests {
             who,
             text: text.to_string().into(),
             at: Instant::now(),
+            images: Vec::new(),
         };
         let messages = [
             message(Who::Agent, "Two shows"),
@@ -6967,7 +7004,7 @@ mod finished_tests {
         let lines = [
             Line::Said("Two shows".into()),
             Line::Said("Two shows".into()),
-            Line::You("And Sunday?".into()),
+            Line::you("And Sunday?"),
             Line::Said("Two shows".into()),
         ];
         let at: Vec<usize> = finished(&messages, &lines)

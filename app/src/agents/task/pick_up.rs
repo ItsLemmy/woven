@@ -371,7 +371,7 @@ impl Agents {
         // after the `kept` lines its kept log draws, whose messages a reply never counted.
         for (index, (said, tier)) in resumed.iter().enumerate().rev() {
             let at = (lines.iter().enumerate().skip(kept))
-                .filter(|(_, line)| matches!(line, Line::You(_)))
+                .filter(|(_, line)| matches!(line, Line::You(..)))
                 .nth(*said)
                 .map(|(at, _)| at);
             if let Some(at) = at {
@@ -1046,6 +1046,7 @@ impl Task {
             told: None,
             copies: Vec::new(),
             pictures: Vec::new(),
+            asked_images: Vec::new(),
             reach_changed: false,
             helpers: Helpers::default(),
             files: crate::agents::files::Given::default(),

@@ -34,10 +34,8 @@ pub fn is_long(text: &str) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paste {
     Text(String),
-    Image {
-        picture: Picture,
-        name: Option<String>,
-    },
+    /// By its file's name where it has one (`Picture::name`).
+    Image(Picture),
 }
 
 /// An image the clipboard offers: its bytes, its kind or the plain name of one no road takes
@@ -210,13 +208,11 @@ impl Pastes {
             let Ok(kind) = each.kind.clone() else {
                 continue;
             };
-            self.items.push(Paste::Image {
-                picture: Picture {
-                    kind,
-                    bytes: Arc::from(each.bytes.as_slice()),
-                },
+            self.items.push(Paste::Image(Picture {
+                kind,
+                bytes: Arc::from(each.bytes.as_slice()),
                 name: each.name.clone(),
-            });
+            }));
             added += 1;
         }
         self.hint = match (past_most, why.len()) {
@@ -234,7 +230,7 @@ impl Pastes {
 
     fn images(&self) -> usize {
         (self.items.iter())
-            .filter(|item| matches!(item, Paste::Image { .. }))
+            .filter(|item| matches!(item, Paste::Image(_)))
             .count()
     }
 
@@ -286,7 +282,7 @@ impl Pastes {
         }
         parts.extend(self.items.iter().filter_map(|item| match item {
             Paste::Text(text) => Some(text.as_str()),
-            Paste::Image { .. } => None,
+            Paste::Image(_) => None,
         }));
         parts.join("\n\n")
     }
@@ -295,10 +291,19 @@ impl Pastes {
     pub fn pictures(&self) -> Vec<Picture> {
         (self.items.iter())
             .filter_map(|item| match item {
-                Paste::Image { picture, .. } => Some(picture.clone()),
+                Paste::Image(picture) => Some(picture.clone()),
                 Paste::Text(_) => None,
             })
             .collect()
+    }
+
+    /// A queued message's images, back in the composer by Edit, before what it holds: as many as
+    /// it has room for.
+    pub fn put_back(&mut self, pictures: Vec<Picture>) {
+        self.unfolded = None;
+        let room = MOST_IMAGES.saturating_sub(self.images());
+        let back = pictures.into_iter().take(room).map(Paste::Image);
+        self.items.splice(0..0, back);
     }
 
     /// Sent, or the composer let go: nothing's held.
@@ -316,7 +321,7 @@ impl Pastes {
     pub fn chip(&self, at: usize) -> Chip {
         let same = |item: &Paste| match (&self.items[at], item) {
             (Paste::Text(_), Paste::Text(_)) => true,
-            (Paste::Image { name: None, .. }, Paste::Image { name: None, .. }) => true,
+            (Paste::Image(one), Paste::Image(other)) => one.name.is_none() && other.name.is_none(),
             _ => false,
         };
         let of = self.items.iter().filter(|item| same(item)).count();
@@ -336,16 +341,16 @@ impl Pastes {
                     image: false,
                 }
             }
-            Paste::Image {
+            Paste::Image(Picture {
                 name: Some(name), ..
-            } => Chip {
+            }) => Chip {
                 title: name.clone().into(),
                 spoken: format!("Image, {name}").into(),
                 remove: format!("Remove {name}").into(),
                 help: None,
                 image: true,
             },
-            Paste::Image { name: None, .. } => Chip {
+            Paste::Image(Picture { name: None, .. }) => Chip {
                 title: format!("Image{number}").into(),
                 spoken: format!("Image{number}").into(),
                 remove: format!("Remove image{number}").into(),
@@ -354,6 +359,13 @@ impl Pastes {
             },
         }
     }
+}
+
+/// The chips of a message's images, as its composer had them (`Pastes::chip`): a sent message's.
+pub fn image_chips(pictures: &[Picture]) -> Vec<Chip> {
+    let mut pastes = Pastes::default();
+    pastes.put_back(pictures.to_vec());
+    pastes.chips()
 }
 
 /// A paste's length as its chip shows and says it: its lines, or one long line's characters.

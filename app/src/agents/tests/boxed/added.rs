@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use super::*;
 use crate::agents::files::{self, Never, Picked, Row};
 use crate::agents::task::TaskAction;
-use crate::agents::task::added::{added_logged, added_told};
+use crate::agents::task::added::{added_logged, added_told, removed_logged, removed_told};
 use crate::agents::task::revoke::REVOKED_LOGGED;
 
 /// What the user says next, once the add is in.
@@ -294,13 +294,125 @@ fn a_file_removed_from_the_thread_goes_with_its_copy(cx: &mut TestAppContext) {
     assert!(shown_files(&run, &agent, cx).is_empty());
     assert!(reads(&run, &agent, cx).is_empty());
     assert!(!into.exists(), "the copies' folder stayed");
-    // Nothing left to remove, and an add's lines are all the conversation says.
+    // Nothing left to remove, and the add's line and each removal's are all the conversation
+    // says (RF2), each removal logged with no name (RF1).
     remove(0, cx);
     assert_eq!(
         lines(&run, &agent, cx),
-        [IloKind::Added {
-            what: LeftOut::Files(2)
-        }]
+        [
+            IloKind::Added {
+                what: LeftOut::Files(2)
+            },
+            IloKind::Removed {
+                what: LeftOut::File("notes.txt".into())
+            },
+            IloKind::Removed {
+                what: LeftOut::File("plan.md".into())
+            },
+        ]
+    );
+    let started = tier::started_logged(Tier::Work, Default::default());
+    let logs = [
+        started.as_str(),
+        "You added 2 files",
+        "You removed a file",
+        "You removed a file",
+    ];
+    assert_eq!(logged(&run, &agent, cx), logs);
+    // RF3: the assistant is told with the next message, by the path it could read.
+    assert_eq!(
+        told(&run, &agent, cx),
+        Some(removed_told(&[into.join("plan.md")]))
+    );
+}
+
+/// Two files removed with no message between are one line, counted (RF2), and the assistant is
+/// told of each (RF3); the log has each removal (RF1).
+#[gpui::test]
+fn files_removed_together_are_one_line_and_each_is_told(cx: &mut TestAppContext) {
+    let (run, agent) = going("remove-files", Given::default(), Tier::Work, cx);
+    let notes = picked_file(&run, "a", "notes.txt", "Seat 41A");
+    let plan = picked_file(&run, "b", "plan.md", "Lisbon");
+    let picked = Picked {
+        files: vec![notes, plan],
+        folder: None,
+    };
+    add(&run, &agent, picked, cx);
+    (run.agents).update(cx, |agents, cx| agents.reply(&agent, NEXT, cx));
+    run.ran(2);
+    run.finish(&agent, cx);
+    let into = (run.agents).read_with(cx, |agents, _| agents.attached_dir(&agent));
+    for _ in 0..2 {
+        (run.agents).update(cx, |agents, cx| {
+            agents.task_action(&agent, TaskAction::RemoveFile(0), cx)
+        });
+    }
+    assert_eq!(
+        lines(&run, &agent, cx),
+        [
+            IloKind::Added {
+                what: LeftOut::Files(2)
+            },
+            IloKind::Removed {
+                what: LeftOut::Files(2)
+            },
+        ]
+    );
+    let told_now = format!(
+        "{}\n\n{}",
+        removed_told(&[into.join("notes.txt")]),
+        removed_told(&[into.join("plan.md")])
+    );
+    assert_eq!(told(&run, &agent, cx), Some(told_now));
+    let removed = logged(&run, &agent, cx);
+    assert_eq!(removed[removed.len() - 2..], ["You removed a file"; 2]);
+}
+
+/// CF1: a copy that fails mid-thread adds nothing, and the conversation says so by the file's
+/// name, or by the count of several, not only the dev log; nothing is told or logged as added.
+#[gpui::test]
+fn a_copy_that_fails_mid_thread_is_said_in_the_conversation(cx: &mut TestAppContext) {
+    let (run, agent) = going("copy-fails", Given::default(), Tier::Work, cx);
+    let gone = |name: &str| {
+        let file = picked_file(&run, name, name, "gone");
+        std::fs::remove_file(&file).unwrap();
+        file
+    };
+    let picked = Picked {
+        files: vec![gone("notes.txt")],
+        folder: None,
+    };
+    add(&run, &agent, picked, cx);
+    let picked = Picked {
+        files: vec![gone("a.txt"), gone("b.txt")],
+        folder: None,
+    };
+    add(&run, &agent, picked, cx);
+    assert_eq!(
+        lines(&run, &agent, cx),
+        [
+            IloKind::NotCopiedHere {
+                what: LeftOut::File("notes.txt".into())
+            },
+            IloKind::NotCopiedHere {
+                what: LeftOut::Files(2)
+            },
+        ]
+    );
+    assert!(shown_files(&run, &agent, cx).is_empty());
+    assert_eq!(told(&run, &agent, cx), None);
+    let started = tier::started_logged(Tier::Work, Default::default());
+    assert_eq!(logged(&run, &agent, cx), [started.as_str()]);
+}
+
+/// RF1 and RF3: a removal is logged with no name, and told by each path.
+#[test]
+fn a_removal_is_logged_with_no_name_and_told_by_its_path() {
+    assert_eq!(removed_logged(1), "You removed a file");
+    assert_eq!(removed_logged(3), "You removed 3 files");
+    assert_eq!(
+        removed_told(&[PathBuf::from("/t/notes.txt")]),
+        "The user removed \"/t/notes.txt\" from this thread. You can no longer read it."
     );
 }
 
@@ -347,6 +459,7 @@ fn images_pasted_with_a_reply_go_with_it(cx: &mut TestAppContext) {
     let picture = Picture {
         kind: Kind::Png,
         bytes: std::sync::Arc::from(&b"png"[..]),
+        name: None,
     };
     let image = serde_json::json!({
         "type": "image",
@@ -361,6 +474,16 @@ fn images_pasted_with_a_reply_go_with_it(cx: &mut TestAppContext) {
     let content = &lines[1]["message"]["content"];
     assert_eq!(content[0]["text"], NEXT);
     assert_eq!(content[1], image);
+    // The message shows its image's chip in the conversation, by the words its composer's had.
+    let you = (run.talk(&agent, cx).lines.into_iter())
+        .filter_map(|line| match line {
+            Line::You(text, images) if text == NEXT => Some(images),
+            _ => None,
+        })
+        .next_back()
+        .expect("the message's line");
+    let titles: Vec<String> = you.iter().map(|chip| chip.title.to_string()).collect();
+    assert_eq!(titles, ["Image"]);
     assert!(!ran(&run, 2), "it went to the run under way");
     // The next has none of them.
     run.finish(&agent, cx);

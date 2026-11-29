@@ -30,9 +30,9 @@ fn typed(reply: &Entity<TextInput>, cx: &mut VisualTestContext) -> String {
 #[gpui::test]
 fn up_and_down_bring_back_the_threads_own_messages(cx: &mut TestAppContext) {
     let lines = vec![
-        Line::You("Only direct".into()),
+        Line::you("Only direct"),
         Line::Said("Two direct flights.".into()),
-        Line::You("The earlier one\nwith a bag".into()),
+        Line::you("The earlier one\nwith a bag"),
     ];
     let (reply, _, cx) = reply_on(lines, cx);
     let keys = |key: &str, cx: &mut VisualTestContext| {
@@ -323,5 +323,169 @@ fn a_pasted_image_goes_with_the_reply(cx: &mut TestAppContext) {
             format!("task task-1 Pictures([Png of {} bytes])", png.len()),
             "task task-1 Reply(\"What is this\")".to_string(),
         ]
+    );
+}
+
+/// An image named `name`, or none, as the composer holds one.
+fn picture(name: Option<&str>) -> crate::agents::picture::Picture {
+    crate::agents::picture::Picture {
+        kind: crate::agents::picture::Kind::Png,
+        bytes: crate::pastes::tests::png().into(),
+        name: name.map(String::from),
+    }
+}
+
+/// The chips the reply field holds now, by their titles.
+fn held(view: &Entity<super::super::TalkView>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, _| {
+        (view.pastes.chips().into_iter())
+            .map(|chip| chip.title.to_string())
+            .collect()
+    })
+}
+
+/// A sent message shows its images' chips in its bubble, as its composer had them: numbered
+/// when several, a copied file by its name, each said as the composer's was (PC1s).
+#[gpui::test]
+fn a_sent_message_shows_its_image_chips(cx: &mut TestAppContext) {
+    let pictures = [picture(None), picture(None), picture(Some("plan.png"))];
+    let chips = crate::pastes::image_chips(&pictures);
+    let (_, _, cx) = reply_on(vec![Line::You("What are these".into(), chips)], cx);
+    cx.simulate_a11y_activation();
+    let (named, _) = read_out(cx);
+    for spoken in ["Image 1", "Image 2", "Image, plan.png"] {
+        assert!(
+            named.contains(&("Label".into(), spoken.into(), None)),
+            "{spoken}: {named:?}"
+        );
+    }
+    // Sent, they're the message's, with no ✕ of a composer's.
+    assert!(
+        !named
+            .iter()
+            .any(|(_, label, _)| label.starts_with("Remove"))
+    );
+}
+
+/// Edit on a queued message puts its words back in the field and its images back as the
+/// field's chips, named as they were.
+#[gpui::test]
+fn edit_on_a_queued_message_brings_its_chips_back(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shown(cx);
+    let view = shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone());
+    shell.update(cx, |shell, cx| {
+        let talk = Conversation {
+            queued: vec![crate::agents::task::Queued {
+                text: "Also these".into(),
+                pictures: vec![picture(None), picture(Some("plan.png"))],
+            }],
+            ..conversation(1)
+        };
+        shell.set_conversation(Some(talk), cx);
+    });
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let edit = view
+        .read_with(cx, |view, _| {
+            view.queued_drawn.borrow().get(&("edit", 0)).copied()
+        })
+        .expect("the queued row's Edit");
+    host.take();
+    cx.simulate_click(edit.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(host.take(), ["task task-1 RemoveQueued(0)"]);
+    let reply = view.read_with(cx, |view, _| view.reply.clone());
+    assert_eq!(typed(&reply, cx), "Also these");
+    assert_eq!(held(&view, cx), ["Image", "plan.png"]);
+    // Sent again, they go with it.
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let sent = host.take();
+    assert!(
+        sent[0].starts_with("task task-1 Pictures([Png of"),
+        "{sent:?}"
+    );
+    assert_eq!(sent[1], "task task-1 Reply(\"Also these\")");
+}
+
+/// A thread's draft keeps what's pasted beside its words while another thread shows: a long
+/// paste and an image come back as chips with the words, in the shell's memory alone.
+#[gpui::test]
+fn a_threads_draft_keeps_its_pastes(cx: &mut TestAppContext) {
+    let (shell, _, cx) = shown(cx);
+    let other = Card {
+        agent: "task-2".into(),
+        title: "Hotel in Porto".into(),
+        ..card()
+    };
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![card(), other.clone()], cx)
+    });
+    let view = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| shell.talk.as_ref().unwrap().view.clone())
+    };
+    let first = view(cx);
+    let reply = first.read_with(cx, |view, _| view.reply.clone());
+    cx.update(|window, cx| window.focus(&reply.focus_handle(cx), cx));
+    cx.simulate_input("Sum these");
+    paste(&long_paste(), cx);
+    let png = crate::pastes::tests::png();
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+    cx.write_to_clipboard(gpui::ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::Image(image)],
+    });
+    cx.dispatch_action(crate::text_input::Paste);
+    cx.run_until_parked();
+    let chips = held(&first, cx);
+    assert_eq!(chips, ["Pasted text \u{b7} 12 lines", "Image"]);
+    shell.update(cx, |shell, cx| shell.show_task("task-2".into(), cx));
+    cx.run_until_parked();
+    assert!(
+        held(&view(cx), cx).is_empty(),
+        "the other's field is its own"
+    );
+    shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
+    cx.run_until_parked();
+    let back = view(cx);
+    let reply = back.read_with(cx, |view, _| view.reply.clone());
+    assert_eq!(typed(&reply, cx), "Sum these");
+    assert_eq!(held(&back, cx), chips);
+    // Chips alone are a draft too.
+    back.update(cx, |view, _| view.pastes.remove(0));
+    let reply_again = reply.clone();
+    cx.update(|window, cx| reply_again.update(cx, |input, cx| input.reset("".into(), window, cx)));
+    shell.update(cx, |shell, cx| shell.show_task("task-2".into(), cx));
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(held(&view(cx), cx), ["Image"]);
+}
+
+/// RF2 and CF1 as drawn: the user's removal and a failed mid-thread copy, each by the file's
+/// name or by the count of several, after the product's mark.
+#[test]
+fn a_removal_and_a_failed_copy_are_quiet_lines_by_name_or_count() {
+    let said = |kind| super::super::ilo_head(&kind, "Claude").said;
+    let file = || LeftOut::File("notes.txt".into());
+    assert_eq!(
+        said(IloKind::Removed { what: file() }),
+        format!("{PRODUCT} \u{b7} You removed \u{201c}notes.txt\u{201d}")
+    );
+    assert_eq!(
+        said(IloKind::Removed {
+            what: LeftOut::Files(2)
+        }),
+        format!("{PRODUCT} \u{b7} You removed 2 files")
+    );
+    assert_eq!(
+        said(IloKind::NotCopiedHere { what: file() }),
+        format!("{PRODUCT} \u{b7} Couldn\u{2019}t copy \u{201c}notes.txt\u{201d} to this thread")
+    );
+    assert_eq!(
+        said(IloKind::NotCopiedHere {
+            what: LeftOut::Files(3)
+        }),
+        format!("{PRODUCT} \u{b7} Couldn\u{2019}t copy 3 files to this thread")
     );
 }

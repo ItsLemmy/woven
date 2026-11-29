@@ -1946,9 +1946,9 @@ pub struct Shell {
     /// The task's conversation shown in the page's place, and whether its field takes the keyboard
     /// once drawn (Agent task).
     talk: Option<conversation::Talk>,
-    /// What was typed in the composer of each thread the window showed before another, by its
-    /// agent, back in its field as it shows again: in memory only, never written anywhere.
-    drafts: HashMap<SharedString, SharedString>,
+    /// What was typed and pasted in the composer of each thread the window showed before another,
+    /// by its agent, back in its field as it shows again: in memory only, never written anywhere.
+    drafts: HashMap<SharedString, conversation::Draft>,
     focus_talk: bool,
     /// What the agents do and what the user holds from them, for a task's page's strip
     /// (agent_bar.rs).

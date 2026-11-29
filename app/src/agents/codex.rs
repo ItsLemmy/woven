@@ -675,6 +675,7 @@ mod tests {
         crate::agents::picture::Picture {
             kind: crate::agents::picture::Kind::Png,
             bytes: std::sync::Arc::from(&b"png"[..]),
+            name: None,
         }
     }
 

@@ -226,6 +226,14 @@ pub(super) struct Talk {
 }
 
 /// The view the page area draws.
+/// What a thread's reply field held as another thread came: its words and what was pasted
+/// beside them, in the shell's memory alone until it shows again or goes.
+#[derive(Default)]
+pub(crate) struct Draft {
+    typed: SharedString,
+    pastes: crate::pastes::Pastes,
+}
+
 pub struct TalkView {
     shell: WeakEntity<Shell>,
     agent: SharedString,
@@ -494,18 +502,24 @@ impl Shell {
             }
             old => {
                 if let Some(old) = old {
-                    // What's typed in it waits for it to show again.
+                    // What's typed in it, and pasted beside it, waits for it to show again.
                     let typed: SharedString =
                         old.view.read(cx).reply.read(cx).text().to_string().into();
-                    match typed.trim().is_empty() {
+                    let pastes = old
+                        .view
+                        .update(cx, |view, _| std::mem::take(&mut view.pastes));
+                    match typed.trim().is_empty() && pastes.is_empty() {
                         true => self.drafts.remove(&old.agent),
-                        false => self.drafts.insert(old.agent.clone(), typed),
+                        false => (self.drafts).insert(old.agent.clone(), Draft { typed, pastes }),
                     };
                     self.talk_let_go(&old.view, cx);
                 }
                 // The reply's placeholder follows the appearance, as the lines do (#1659).
                 let colors = Self::form_colors(cx);
-                let draft = self.drafts.remove(&agent).unwrap_or_default();
+                let Draft {
+                    typed: draft,
+                    pastes,
+                } = self.drafts.remove(&agent).unwrap_or_default();
                 let reply = cx.new(|cx| {
                     (TextInput::new(words::REPLY, cx).follows(colors))
                         .placeholder_after_caret()
@@ -574,7 +588,7 @@ impl Shell {
                         menu_open: None,
                         folder_drawn: Rc::default(),
                         files_drawn: Rc::default(),
-                        pastes: crate::pastes::Pastes::default(),
+                        pastes,
                         plus: crate::plus::Plus::default(),
                         take_over_drawn: Rc::default(),
                         row_logged: Cell::default(),
@@ -1011,7 +1025,7 @@ impl TalkView {
             return Vec::new();
         };
         let replies = shown.lines.iter().filter_map(|line| match line {
-            Line::You(text) => Some(text.clone()),
+            Line::You(text, _) => Some(text.clone()),
             _ => None,
         });
         (std::iter::once(shown.asked.clone()).filter(|asked| !asked.is_empty()))
@@ -2418,7 +2432,7 @@ impl TalkView {
     fn you(
         &self,
         id: ElementId,
-        text: SharedString,
+        (text, images): (SharedString, &[crate::pastes::Chip]),
         page: Option<(SharedString, Option<Arc<Image>>)>,
         landing: bool,
         turn: bool,
@@ -2426,6 +2440,41 @@ impl TalkView {
     ) -> gpui::AnyElement {
         let palette = look.palette;
         let bubble = Bubble::of(look.standing);
+        // The images sent with it, as its composer's chips said them, with no ✕: they're sent.
+        let images = (!images.is_empty()).then(|| {
+            let chip = |(at, chip): (usize, &crate::pastes::Chip)| {
+                div()
+                    .id(SharedString::from(format!("{id}-image-{at}")))
+                    .h(px(PAGE_CHIP_HEIGHT))
+                    .min_w_0()
+                    .px(px(PAGE_CHIP_X))
+                    .flex()
+                    .items_center()
+                    .gap(px(PAGE_CHIP_GAP))
+                    .rounded(px(CHIP_RADIUS))
+                    .bg(palette.plate(PAGE_CHIP_FILL))
+                    .text_size(px(text::SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(look.a11y, |chip_box| {
+                        chip_box.role(Role::Label).aria_label(chip.spoken.clone())
+                    })
+                    .child(
+                        svg()
+                            .flex_none()
+                            .path("icons/image.svg")
+                            .size(px(PAGE_CHIP_FAVICON))
+                            .text_color(palette.text(SECONDARY)),
+                    )
+                    .child(div().min_w_0().truncate().child(chip.title.clone()))
+            };
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(PAGE_CHIP_GAP))
+                .mb(px(PAGE_CHIP_BELOW))
+                .ml(px(-PAGE_CHIP_HANG))
+                .children(images.iter().enumerate().map(chip))
+        });
         let chip = page.map(|(title, favicon)| {
             let icon = match favicon {
                 Some(favicon) => img(favicon).size(px(PAGE_CHIP_FAVICON)).into_any_element(),
@@ -2490,6 +2539,7 @@ impl TalkView {
                     .text_size(px(bubble.text))
                     .line_height(px(bubble.line))
                     .children(chip)
+                    .children(images)
                     .child(self.selection.text(group(&id), 0, text))
                     .child(
                         canvas(
@@ -2999,7 +3049,7 @@ impl TalkView {
         if !shown.asked.is_empty() {
             lines.push(self.you(
                 "conversation-asked".into(),
-                shown.asked.clone(),
+                (shown.asked.clone(), &shown.asked_images),
                 page,
                 false,
                 false,
@@ -3046,9 +3096,10 @@ impl TalkView {
                 lines.push(self.answered(answered, look));
             }
             let line = match line {
-                Line::You(text) => {
+                Line::You(text, images) => {
                     let id = ("conversation-you", index).into();
-                    self.you(id, text.clone(), None, landing == Some(index), true, look)
+                    let said = (text.clone(), images.as_slice());
+                    self.you(id, said, None, landing == Some(index), true, look)
                 }
                 Line::Said(text) => div()
                     .id(("conversation-said", index))
@@ -3525,7 +3576,7 @@ impl TalkView {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(text.replace('\n', " ")),
+                            .child(text.text.replace('\n', " ")),
                     )
                     .child(send)
                     .child(edit)
@@ -3559,18 +3610,20 @@ impl TalkView {
         .size_full()
     }
 
-    /// A queued message's Edit: its words go back in the field, before what's typed there, for
-    /// the user to send again.
+    /// A queued message's Edit: its words go back in the field, before what's typed there, and
+    /// its images back as the field's chips, before those it holds, for the user to send again.
     fn edit_queued(
         &mut self,
         _: usize,
-        text: SharedString,
+        queued: crate::agents::task::Queued,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let crate::agents::task::Queued { text, pictures } = queued;
+        self.pastes.put_back(pictures);
         let typed = self.reply.read(cx).text().to_string();
         let text: SharedString = match typed.trim().is_empty() {
-            true => text,
+            true => text.into(),
             false => format!("{text}\n{typed}").into(),
         };
         let caret = text.len();
