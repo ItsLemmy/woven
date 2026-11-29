@@ -6219,3 +6219,47 @@ fn an_at_in_the_composer_opens_the_add_menu_on_its_search(cx: &mut TestAppContex
     assert_eq!(bar.composer().1, "pack for the trip @");
     assert_eq!(bar.chips().len(), 1);
 }
+
+/// ⌘T's bar is as tall as its composer's field from the frame the field takes a row or gives one
+/// back, not from the event after it (#4539).
+#[gpui::test]
+fn the_bar_follows_its_fields_rows_in_the_same_frame(cx: &mut TestAppContext) {
+    let mut bar = Bar::with_agents(cx, &[("claude", None)]);
+    bar.type_text("flights to Lisbon");
+    bar.keys("tab");
+    let one_line = bar.asked_height();
+    bar.keys("shift-enter");
+    assert!(
+        bar.asked_height() > one_line,
+        "the bar waited for another event to grow"
+    );
+    bar.keys("backspace");
+    assert_eq!(
+        bar.asked_height(),
+        one_line,
+        "the bar waited for another event to shrink"
+    );
+}
+
+/// A thread sent from the composer at rest leaves the bar as search's, empty and saying E1, not
+/// the composer's `Ask anything` (#4539).
+#[gpui::test]
+fn a_thread_sent_at_rest_leaves_the_bar_saying_e1(cx: &mut TestAppContext) {
+    let mut rest = Resting::with_claude(cx);
+    rest.type_text("book a table");
+    rest.keys("tab");
+    rest.host.calls.take();
+    rest.keys("enter");
+    assert_eq!(
+        rest.host.calls.take(),
+        ["task claude book a table", "at rest"]
+    );
+    assert_eq!(rest.composer(), (false, String::new()));
+    let placeholder = (rest.window)
+        .read_with(&rest.cx, |rest, cx| {
+            let bar = rest.bar.read(cx);
+            bar.input.read(cx).placeholder().to_string()
+        })
+        .unwrap();
+    assert_eq!(placeholder, "Search or enter address");
+}

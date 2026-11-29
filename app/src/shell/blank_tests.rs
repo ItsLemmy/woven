@@ -24,16 +24,27 @@ fn blank(cx: &mut TestAppContext) -> (Entity<Shell>, Rc<Recorder>) {
             "".into(),
             "".into(),
         );
+        // An Agent Space without a theme, and a user Space with one: Move to follows the agent,
+        // not the theme.
         let agent = (
             3,
             "Agent".into(),
             None,
             1,
             "".into(),
-            "".into(),
             "claude".into(),
+            "".into(),
         );
-        shell.set_spaces(vec![work, other, agent], cx);
+        let themed = (
+            4,
+            "Themed".into(),
+            None,
+            1,
+            "".into(),
+            "".into(),
+            "x=0.2 y=0.3".into(),
+        );
+        shell.set_spaces(vec![work, other, agent, themed], cx);
         shell.set_tabs(
             9,
             Vec::new(),
@@ -138,4 +149,21 @@ fn a_blank_window_takes_the_spaces_from_the_window_it_came_from(cx: &mut TestApp
     });
     let shown = crate::menu::described(&host.entries.borrow());
     assert!(shown.contains("Move to › Work"), "{shown}");
+}
+
+/// A themed user Space is a Move to target and an Agent Space isn't: the filter reads the agent
+/// a Space belongs to, not its theme (#4539).
+#[gpui::test]
+fn a_blank_windows_move_to_is_the_users_spaces_themed_or_not(cx: &mut TestAppContext) {
+    let (shell, host) = blank(cx);
+    shell.read_with(cx, |shell, _| {
+        let targets: Vec<u64> = shell.blank_targets.iter().map(|(id, ..)| *id).collect();
+        assert_eq!(targets, [1, 2, 4]);
+    });
+    shell.update(cx, |shell, cx| {
+        shell.tab_menu(90, point(px(100.), px(200.)), cx)
+    });
+    let shown = crate::menu::described(&host.entries.borrow());
+    assert!(shown.contains("Move to › Themed"), "{shown}");
+    assert!(!shown.contains("Agent"), "{shown}");
 }

@@ -2525,7 +2525,9 @@ impl CommandBar {
                 .host
                 .run_task(&id, &asked, tier, model, effort, files, pictures, cx);
         }
-        // At rest the bar stays, empty for the next, as the thread's view takes the page's place.
+        // At rest the bar stays, empty for the next, as the thread's view takes the page's place,
+        // and says what search's field says: the composer is gone.
+        self.show_placeholder(cx);
         self.asked.clear();
         self.input
             .update(cx, |input, cx| input.set_text("".into(), 0, window, cx));
