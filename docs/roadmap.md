@@ -34,7 +34,7 @@ Agents (decision 8): the built-in local MCP server, agent sessions (#1080), thei
 
 **Partly met** (37 of 51 rows). Built:
 
-- Peek, link rules, Little ilo, themes and passkeys;
+- Peek, link rules, Little Window, themes and passkeys;
 - the agents' parts (#1481, #1750, #1858).
 
 Open: sync (#589, #1235, #2098) and Widevine (#649).
