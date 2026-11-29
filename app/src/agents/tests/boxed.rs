@@ -352,11 +352,13 @@ fn a_folders_name_is_in_ilos_line_and_nowhere_else(cx: &mut TestAppContext) {
         ("named-not-given", |run, _, cx| {
             (run.agents).update(cx, |agents, _| agents.tasks.files_available = true);
             let start = Start {
+                pictures: Vec::new(),
                 tier: Tier::default(),
                 model: None,
                 effort: None,
                 pages: Vec::new(),
                 files: Picked {
+                    pages: Vec::new(),
                     files: Vec::new(),
                     folder: Some(Granted::named_for_test(NAME)),
                 },
@@ -517,11 +519,13 @@ fn files_ilo_couldnt_copy_are_said_and_the_start_counts_them(cx: &mut TestAppCon
     (run.agents).update(cx, |agents, _| agents.tasks.files_available = true);
     let missing = std::env::temp_dir().join("ilo-test-no-such-dir/seats.pdf");
     let start = Start {
+        pictures: Vec::new(),
         tier: Tier::default(),
         model: None,
         effort: None,
         pages: Vec::new(),
         files: Picked {
+            pages: Vec::new(),
             files: vec![missing],
             folder: None,
         },
@@ -585,11 +589,13 @@ fn a_folder_ilo_doesnt_give_starts_the_task_without_it_and_says_why(cx: &mut Tes
             agents.tasks.wall = Some(boxes.maker());
         });
         let start = Start {
+            pictures: Vec::new(),
             tier: Tier::default(),
             model: None,
             effort: None,
             pages: Vec::new(),
             files: Picked {
+                pages: Vec::new(),
                 files: Vec::new(),
                 folder: Some(folder(&run, cx)),
             },
@@ -712,3 +718,8 @@ fn a_later_launch_that_ends_what_a_kept_task_left_says_so_on_it(cx: &mut TestApp
     });
     assert!(left.is_empty(), "{left:?}");
 }
+
+/// Each needs a folder the never list gives, which the system's temporary folder isn't on the Mac
+/// or Windows.
+#[cfg(not(any(windows, target_os = "macos")))]
+mod added;

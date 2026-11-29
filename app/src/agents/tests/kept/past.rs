@@ -527,7 +527,7 @@ fn a_kept_threads_log_comes_back_only_when_it_is_shown(cx: &mut TestAppContext) 
                 _ => false,
             });
             let asked_twice = (talk.lines.iter())
-                .any(|line| matches!(line, Line::You(text) if *text == talk.asked));
+                .any(|line| matches!(line, Line::You(text, _) if *text == talk.asked));
             (answer.map(at), pressed, asked_twice)
         })
     };
@@ -1465,7 +1465,7 @@ fn drawn_at(next: &Run, past: &str, texts: &[&str], cx: &mut TestAppContext) -> 
     (texts.iter())
         .map(|text| {
             (talk.lines.iter()).position(|line| match line {
-                Line::Said(said) | Line::You(said) => said.contains(text),
+                Line::Said(said) | Line::You(said, _) => said.contains(text),
                 _ => false,
             })
         })
@@ -1622,7 +1622,7 @@ fn a_kept_log_too_full_or_not_yet_read_at_a_done_is_left_as_it_was(cx: &mut Test
     cx.run_until_parked();
     let talk = again.talk(&shown, cx);
     let drawn = (talk.lines.iter())
-        .filter(|line| matches!(line, Line::You(text) if *text == words))
+        .filter(|line| matches!(line, Line::You(text, _) if *text == words))
         .count();
     assert_eq!(
         drawn,

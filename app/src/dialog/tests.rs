@@ -93,7 +93,7 @@ impl Asking {
     fn calls(&mut self) -> Vec<String> {
         self.cx
             .executor()
-            .advance_clock(Duration::from_secs_f32(MOVE));
+            .advance_clock(Duration::from_secs_f32(LARGE));
         self.cx.run_until_parked();
         self.host.0.take()
     }
@@ -1148,7 +1148,7 @@ fn a_windows_own_dialog_covers_it_until_it_has_gone(cx: &mut TestAppContext) {
     };
     let click = |x: f32, y: f32, cx: &mut VisualTestContext| {
         cx.simulate_click(point(px(x), px(y)), Modifiers::none());
-        cx.executor().advance_clock(Duration::from_secs_f32(MOVE));
+        cx.executor().advance_clock(Duration::from_secs_f32(LARGE));
         cx.run_until_parked();
     };
     ask(cx);
@@ -1159,7 +1159,7 @@ fn a_windows_own_dialog_covers_it_until_it_has_gone(cx: &mut TestAppContext) {
     assert_eq!(host.0.take(), ["under"]);
     ask(cx);
     cx.simulate_keystrokes("enter");
-    cx.executor().advance_clock(Duration::from_secs_f32(MOVE));
+    cx.executor().advance_clock(Duration::from_secs_f32(LARGE));
     cx.run_until_parked();
     assert_eq!(host.0.take(), ["show", "hide", "delete"]);
 
@@ -1177,9 +1177,32 @@ fn a_windows_own_dialog_covers_it_until_it_has_gone(cx: &mut TestAppContext) {
         )
     });
     cx.simulate_keystrokes("escape");
-    cx.executor().advance_clock(Duration::from_secs_f32(MOVE));
+    cx.executor().advance_clock(Duration::from_secs_f32(LARGE));
     cx.run_until_parked();
     assert_eq!(host.0.take(), ["hide"]);
+}
+
+/// The dialog is a large surface (motion.rs): it comes down into place over `LARGE`, opaque after
+/// `LARGE_OPAQUE`, and leaves back up the way it came, over the same time on the same curve.
+#[test]
+fn the_dialog_moves_as_a_large_surface() {
+    let rest = Pose::arriving(LARGE);
+    assert_eq!((rest.raised, rest.opacity, rest.dim), (0., 1., 1.));
+    assert!(
+        Pose::arriving(LARGE * 0.9).raised > 0.,
+        "in place before its time"
+    );
+    let opaque = crate::motion::LARGE_OPAQUE;
+    assert!(Pose::arriving(opaque * 0.9).opacity < 1.);
+    assert_eq!(Pose::arriving(opaque).opacity, 1.);
+    for t in [0.03, 0.1, 0.1375, 0.2, 0.25] {
+        let (leaving, arriving) = (rest.leaving(t).raised, Pose::arriving(LARGE - t).raised);
+        assert!(
+            (leaving - arriving).abs() < 0.05,
+            "{t} s in, leaving at {leaving} where arriving is at {arriving}"
+        );
+    }
+    assert_eq!(rest.leaving(LARGE).raised, DROP);
 }
 
 /// Under Reduce Motion the dialog doesn't drop into place: it fades in where it rests (#1380).
@@ -1221,7 +1244,7 @@ fn the_checkbox_label_wraps_inside_the_card(cx: &mut TestAppContext) {
     dialog
         .cx
         .executor()
-        .advance_clock(Duration::from_secs_f32(MOVE));
+        .advance_clock(Duration::from_secs_f32(LARGE));
     dialog.cx.run_until_parked();
     let drawn = dialog.cx.cx.update(|cx| {
         let window = cx.global::<DialogWindow>().0;
@@ -1400,7 +1423,7 @@ fn a_windows_own_dialog_gives_the_keyboard_back_before_its_answer(cx: &mut TestA
         cx.run_until_parked();
     };
     let leave = |cx: &mut VisualTestContext| {
-        cx.executor().advance_clock(Duration::from_secs_f32(MOVE));
+        cx.executor().advance_clock(Duration::from_secs_f32(LARGE));
         cx.run_until_parked();
     };
     cx.update(|window, cx| {

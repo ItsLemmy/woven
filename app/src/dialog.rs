@@ -30,9 +30,9 @@ use gpui::{
 
 use crate::{
     dismissal::{By, Close, FocusReturn, Returned, Why},
+    motion::{LARGE, large, large_opacity},
     palette::{self, Float, STATE_PRESSED, ink_states},
     settling::Settling,
-    shell::cubic_bezier,
     text_input::{Colors, TextInput},
 };
 
@@ -87,10 +87,6 @@ use crate::tokens::dialog::{
     FIELD_TEXT, FIELDS_TOP,
 };
 use crate::tokens::text;
-/// Arc's motion: over 0.275 s the window dims and the card comes down 32 pt into place,
-/// ease-in-out, opaque after the first 0.135 s. It leaves the way it came, fading all the way.
-pub(crate) const MOVE: f32 = 0.275;
-const FADE_IN: f32 = 0.135;
 /// Linux gives the browser window the keyboard back as the dialog starts leaving, and the Mac and
 /// Windows once it has hidden: a page's question is answered then.
 const PAGE_ANSWERED_AS_IT_LEAVES: bool = cfg!(target_os = "linux");
@@ -98,6 +94,9 @@ const PAGE_ANSWERED_AS_IT_LEAVES: bool = cfg!(target_os = "linux");
 /// for its hide all the same, so a click on the page as it leaves isn't lost to it (#3681). Linux's
 /// lets go of both as it holds the keys (overlays::dialog_leaving).
 const LETS_GO_AS_IT_LEAVES: bool = cfg!(target_os = "macos");
+/// Arc's motion, a large surface's (motion.rs): over `LARGE` the window dims and the card comes
+/// down this far into place, opaque after `LARGE_OPAQUE`. It leaves the way it came, fading all
+/// the way.
 const DROP: f32 = 32.;
 
 /// What a dialog asks.
@@ -215,27 +214,23 @@ struct Pose {
 impl Pose {
     /// `seconds` after the dialog was asked for.
     fn arriving(seconds: f32) -> Self {
-        let t = (seconds / MOVE).min(1.);
+        let t = (seconds / LARGE).min(1.);
         Pose {
             dim: t,
-            opacity: (seconds / FADE_IN).min(1.),
-            raised: DROP * (1. - ease_in_out(t)),
+            opacity: large_opacity(seconds),
+            raised: DROP * (1. - large(seconds)),
         }
     }
 
     /// `seconds` after the user answered, from where the motion was then.
     fn leaving(self, seconds: f32) -> Self {
-        let t = (seconds / MOVE).min(1.);
+        let t = (seconds / LARGE).min(1.);
         Pose {
             dim: self.dim * (1. - t),
             opacity: self.opacity * (1. - t),
-            raised: self.raised + (DROP - self.raised) * ease_in_out(t),
+            raised: self.raised + (DROP - self.raised) * large(seconds),
         }
     }
-}
-
-pub(crate) fn ease_in_out(t: f32) -> f32 {
-    cubic_bezier(0.42, 0., 0.58, 1., t)
 }
 
 /// Who asked a question.
@@ -1171,7 +1166,7 @@ impl Dialog {
         };
         asked._leave = Some(cx.spawn(async move |dialog, cx| {
             cx.background_executor()
-                .timer(Duration::from_secs_f32(MOVE))
+                .timer(Duration::from_secs_f32(LARGE))
                 .await;
             let hidden = dialog.update(cx, |dialog, cx| {
                 dialog.asked = None;
@@ -1327,7 +1322,7 @@ impl Render for Dialog {
             }
         }
         let pose = asked.drawn(cx);
-        let moving = asked.answered_at.is_some() || asked.arrived_for() < MOVE;
+        let moving = asked.answered_at.is_some() || asked.arrived_for() < LARGE;
         if moving {
             window.request_animation_frame();
         } else if !asked.settled {

@@ -1219,6 +1219,67 @@ fn command_return_in_a_threads_page_is_the_pages(cx: &mut TestAppContext) {
     assert!(host.take().is_empty());
 }
 
+/// A press in a thread's page watched gives it the keyboard, with the sidebar shown or hidden,
+/// and takes nothing over (#4518, #4462): typing follows the press, whether or not the press
+/// itself reached the page. One in the page beside it in its split view selects that page first,
+/// as a click there focuses it. The thread acting there asks for no keyboard, and a press in
+/// another thread's tab, or with no thread at work, does nothing.
+#[gpui::test]
+fn a_press_in_the_agents_page_focuses_it(cx: &mut TestAppContext) {
+    for hidden in [false, true] {
+        let (shell, host, cx) = shell_with_task(cx);
+        watching(&shell, &host, cx);
+        if hidden {
+            shell.update(cx, |shell, cx| shell.run(Command::ToggleSidebar, "key", cx));
+            assert!(shell.read_with(cx, |shell, _| shell.sidebar_hidden));
+        }
+        shell.update(cx, |shell, cx| {
+            let status = Status {
+                agent: "task-1".into(),
+                name: "Claude".into(),
+                space: 3,
+                doing: "Typed · flights.example".into(),
+                held: Vec::new(),
+            };
+            shell.set_agent_status(vec![status], cx);
+            shell.agent_acted("task-1".into(), 30, cx);
+        });
+        assert!(
+            !host
+                .take()
+                .iter()
+                .any(|call| call.starts_with("focus page")),
+            "the thread acting in its page gave it the keyboard, sidebar hidden {hidden}"
+        );
+        shell.update(cx, |shell, cx| shell.page_pressed(20, cx));
+        assert!(
+            host.take().is_empty(),
+            "a press in another thread's tab did something, sidebar hidden {hidden}"
+        );
+        shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
+        assert_eq!(host.take(), ["focus page"], "sidebar hidden {hidden}");
+        shell.update(cx, |shell, cx| shell.page_pressed(31, cx));
+        assert_eq!(
+            host.take(),
+            ["select 31", "focus page"],
+            "sidebar hidden {hidden}"
+        );
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.agent_page().map(|(_, tab)| tab)),
+            Some(31),
+            "the area doesn't show the page pressed as the split's focused one"
+        );
+
+        shell.update(cx, |shell, cx| shell.set_agent_status(Vec::new(), cx));
+        host.take();
+        shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
+        assert!(
+            host.take().is_empty(),
+            "a press with no thread at work did something, sidebar hidden {hidden}"
+        );
+    }
+}
+
 /// An agent at work in a tab it then closes is at work nowhere: the page watched, its Space's other
 /// tab, shows no bar for it, until it acts in a tab again.
 #[gpui::test]
@@ -1658,7 +1719,8 @@ fn a_key_closing_the_library_never_gives_an_agents_page_the_keyboard(cx: &mut Te
 }
 
 /// A press on the card of the agent's page watched whose renderer died, its Reload for one, loads
-/// the page again (#3433), and the tab stays the thread's, as with a press in its page (#4462).
+/// the page again (#3433), and the tab stays the thread's, as with a press in its page (#4462):
+/// the press gives the page the keyboard, as one in a page with a renderer does (#4518).
 #[gpui::test]
 fn a_press_on_the_crash_card_of_the_agents_page_reloads_it(cx: &mut TestAppContext) {
     let (shell, host, cx) = shell_with_task(cx);
@@ -1701,7 +1763,7 @@ fn a_press_on_the_crash_card_of_the_agents_page_reloads_it(cx: &mut TestAppConte
         "{reload:?} is in the page's place {place:?}"
     );
     cx.simulate_click(reload.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["reload 30"]);
+    assert_eq!(host.take(), ["focus page", "reload 30"]);
 }
 
 /// An agent's tab never takes the user's keyboard with its page's alert (#3461): split in its own
