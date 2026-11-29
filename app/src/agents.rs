@@ -3805,9 +3805,20 @@ impl Agents {
     /// of the user's steps on it, so the next step of a sign-in keeps it the user's. The agent
     /// hears what a Hand Back tells it and nothing of the page; the log (HB1) and its trace (HB2)
     /// say the page moved on.
+    /// A step ilo refused there is passed with it, so its thread's line and card no longer stand
+    /// on it (#4410).
     pub fn held_page(&mut self, tab: u64, page: HeldPage, cx: &mut Context<Self>) {
-        if !page.users_step() {
-            self.let_go(tab, held::Event::MovedOn, cx);
+        if page.users_step() {
+            return;
+        }
+        let handed = (self.held.get(&tab)).is_some_and(|held| held.life() == held::Life::HandedOff);
+        self.let_go(tab, held::Event::MovedOn, cx);
+        if handed {
+            let stops = (self.tasks.tasks.iter_mut()).flat_map(|task| task.stops.iter_mut());
+            for stop in stops.filter(|stop| stop.tab == tab) {
+                stop.settled = true;
+            }
+            cx.notify();
         }
     }
 

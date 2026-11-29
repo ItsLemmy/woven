@@ -876,6 +876,18 @@ pub enum Wait {
     Paused(tier::Pause),
 }
 
+/// The refused step `task`'s hand-off `question` waits on: the last refusal on its page the user
+/// hasn't settled, where it's of a kind they do on the page (#4410). A refusal alone waits on
+/// nothing; the thread handing its page over is what makes it the user's step.
+fn paused(task: &Task, question: &super::Question) -> Option<tier::Pause> {
+    if question.back || question.step != super::Step::HandOff {
+        return None;
+    }
+    (task.stops.iter())
+        .rfind(|stop| !stop.settled && stop.tab == question.tab)
+        .and_then(tier::Pause::of)
+}
+
 /// A task's state in one word. Its card, the list of tasks, the Archive's rows and the strip under
 /// its page all name it from here, so no two of them say it differently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1849,8 +1861,14 @@ impl Agents {
         let question = self.task_question(task);
         let asks = self.ask_shown(task);
         let refused = task.stops.iter().rfind(|stop| !stop.settled);
-        // Read from the same facts as the status, in the same order: a step handed over first.
+        // Read from the same facts as the status, in the same order: a step handed over first, as
+        // the refused step it is where it's one (#4410).
         let wait = match (&task.state, &question, refused) {
+            (State::Working | State::Asking { .. }, Some(question), _)
+                if let Some(pause) = paused(task, question) =>
+            {
+                Wait::Paused(pause)
+            }
             (State::Working | State::Asking { .. }, Some(question), _) => Wait::Step(question.step),
             (State::Working, None, Some(stop)) => {
                 Wait::Refused(stop.why, stop.tier.lifting(stop.why))
