@@ -10,8 +10,6 @@ pub enum Keys {
     Of(Command),
     /// Keys no command holds, which can't be changed: a binding's keystroke.
     Fixed(&'static str),
-    /// A run of them, from the first keystroke to the last.
-    Span(&'static str, &'static str),
     /// The click that opens a link, a tab or + New Tab in a split view, which no command holds.
     SplitClick,
     FavoritesNumbered,
@@ -19,17 +17,12 @@ pub enum Keys {
 }
 
 impl Keys {
-    /// A row's keys that can't be changed, as a menu shows them, Ctrl+1 – Ctrl+8 off the Mac.
+    /// A row's keys that can't be changed, as a menu shows them.
     pub fn fixed(&self) -> Option<String> {
         match *self {
             Keys::Of(_) | Keys::FavoritesNumbered | Keys::LastTabNinth => None,
             Keys::Fixed(keys) => Some(keystroke_label(keys)),
             Keys::SplitClick => Some(split_click().into()),
-            Keys::Span(first, last) => Some(format!(
-                "{} – {}",
-                keystroke_label(first),
-                keystroke_label(last)
-            )),
         }
     }
 }
@@ -76,7 +69,16 @@ pub const SHORTCUTS: &[(&str, &[(&str, Keys)])] = &[
             of(Command::NextTab),
             of(Command::PreviousTab),
             of(Command::RecentTab),
-            ("Tabs 1 to 8", Keys::Span("cmd-1", "cmd-8")),
+            // Each its own row, as the Spaces', so ⌘1–⌘9 can go to them (#4491); the command
+            // bar's name for them.
+            ("Go to Sidebar Item 1", Keys::Of(Command::SelectTab(0))),
+            ("Go to Sidebar Item 2", Keys::Of(Command::SelectTab(1))),
+            ("Go to Sidebar Item 3", Keys::Of(Command::SelectTab(2))),
+            ("Go to Sidebar Item 4", Keys::Of(Command::SelectTab(3))),
+            ("Go to Sidebar Item 5", Keys::Of(Command::SelectTab(4))),
+            ("Go to Sidebar Item 6", Keys::Of(Command::SelectTab(5))),
+            ("Go to Sidebar Item 7", Keys::Of(Command::SelectTab(6))),
+            ("Go to Sidebar Item 8", Keys::Of(Command::SelectTab(7))),
             ("Include Favorites in ⌘1–⌘8", Keys::FavoritesNumbered),
             of(Command::SelectLastTab),
             ("Last Tab Goes to the Ninth Tab", Keys::LastTabNinth),

@@ -78,7 +78,7 @@ struct Made {
     /// The sign-in pages opened, each with its tab, and the tabs and windows closed; and whether
     /// none can open.
     sign_in_pages: RefCell<Vec<(String, u64)>>,
-    /// The title each sign-in page's tab was given.
+    /// The title each sign-in window was given, in order.
     sign_in_titles: RefCell<Vec<String>>,
     sign_in_closed: RefCell<Vec<(u64, u64)>>,
     no_sign_in_page: std::cell::Cell<bool>,
@@ -2627,7 +2627,7 @@ fn the_switch_and_the_agents_come_back(cx: &mut TestAppContext) {
 
 /// A connection saved before the server took the product's name is void: its token reaches
 /// nothing and its row asks to connect again. Connect Again takes the old name out of the
-/// client's config before it writes the new, and the command's Add Again takes its own away.
+/// client's config before it writes the new, and the command's Install Again takes its own away.
 #[gpui::test]
 fn a_connection_from_before_the_products_name_connects_again(cx: &mut TestAppContext) {
     let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));

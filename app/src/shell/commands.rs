@@ -1074,6 +1074,7 @@ impl Command {
     /// its name, with the number of a Space's, as each of ⌃1–⌃9 has keys of its own.
     pub fn key_name(self) -> String {
         match self {
+            Command::SelectTab(index) => format!("select-tab-{}", index + 1),
             Command::SelectSpace(index) => format!("select-space-{}", index + 1),
             Command::FocusPane(index) => format!("focus-pane-{}", index + 1),
             _ => self.name().to_string(),
@@ -1488,6 +1489,9 @@ impl Shell {
             return self.open_in_space(space, cx);
         }
         if self.little.is_some() && !little_runs(command) {
+            return;
+        }
+        if self.is_sign_in() && !super::sign_in_window::sign_in_runs(command) {
             return;
         }
         let rows = self.sidebar_rows();
@@ -2251,6 +2255,9 @@ impl Shell {
             return false;
         }
         if self.little.is_some() && !little_runs(command) {
+            return false;
+        }
+        if self.is_sign_in() && !super::sign_in_window::sign_in_runs(command) {
             return false;
         }
         let page = self.page(self.selected);

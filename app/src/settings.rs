@@ -5117,12 +5117,11 @@ impl Settings {
                 .on_click(move |_, _, _| crate::boosts_host::show_file(&path));
             controls.push(show.into_any_element());
         }
-        controls.push(match state {
-            agents::cli::State::Off => action("Add", "add-command"),
-            // Added before the command took the product's name (CN2).
-            agents::cli::State::Stale => action("Add Again", "add-command"),
-            _ => action("Remove", "remove-command"),
-        });
+        let id = match state {
+            agents::cli::State::Off | agents::cli::State::Stale => "add-command",
+            _ => "remove-command",
+        };
+        controls.push(action(agents::cli::button(state), id));
         let export = (failure.is_none())
             .then_some(detail.export.clone())
             .flatten()
@@ -6272,7 +6271,6 @@ fn command_name(command: Command) -> &'static str {
     });
     named
         .chain(match command {
-            Command::SelectTab(_) => Some("Tabs 1 to 8"),
             Command::RecentTabBack => Some("Last Used Tab"),
             Command::Undo => Some("Undo"),
             Command::Redo => Some("Redo"),

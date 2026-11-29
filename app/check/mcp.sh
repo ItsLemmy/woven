@@ -998,23 +998,37 @@ hand_back_pressed() {
 # and content_w to the window's width, or fails saying what the layout had.
 knot_w=$(token shell.edge-knot width)
 knot_h=$(token shell.edge-knot height)
-edge_side() {
+# edge_found <left|right> reads the layout once, as edge_side does, and returns 1 if no child shows.
+edge_found() {
   send layout
   laid=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep '^browser: layout')
   content_w=$(printf '%s\n' "$laid" | sed -n 's/^browser: layout content \([0-9]*\)x.*/\1/p' | head -1)
-  set -- "$1" "$2" $(printf '%s\n' "$laid" |
+  set -- "$1" $(printf '%s\n' "$laid" |
     sed -n 's/^browser: layout child \([0-9-]*\),\([0-9-]*\) \([0-9]*\)x\([0-9]*\)$/\1 \2 \3 \4/p' |
     awk -v side="$1" -v width="$content_w" -v tall="$knot_h" '
       (side == "left" ? $1 == 0 : $1 + $3 == width) && $4 >= tall && $4 <= 3 * tall {
         print; exit
       }')
-  [ $# = 6 ] ||
-    fail "$2, the window has no child window flush with its $1 edge for the tab there: $(printf '%s\n' "$laid" | tr '\n' ';')"
+  [ $# = 5 ] || return 1
   case $1 in
     left) knot_x=$((knot_w / 2)) ;;
     right) knot_x=$((content_w - knot_w / 2)) ;;
   esac
-  knot_y=$(($4 + $6 / 2))
+  knot_y=$(($3 + $5 / 2))
+}
+edge_side() {
+  edge_found "$1" ||
+    fail "$2, the window has no child window flush with its $1 edge for the tab there: $(printf '%s\n' "$laid" | tr '\n' ';')"
+}
+# edge_back <left|right> <what>: as edge_side, once the tab is back. It comes back as the sidebar
+# brought out ends its way in, frames after "reveal hidden", and nothing logs that it shows, so
+# the layout is read again until it lists the tab, for as long as a wait waits.
+edge_back() {
+  local until=$((SECONDS + 20))
+  until edge_found "$1"; do
+    [ "$SECONDS" -lt "$until" ] ||
+      fail "$2, the window had no child window flush with its $1 edge for the tab there after 20 s: $(printf '%s\n' "$laid" | tr '\n' ';')"
+  done
 }
 # edge_gone <what>: the layout lists no child window of the tab's size flush with either edge.
 edge_gone() {
@@ -3693,12 +3707,20 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   expect '^browser: settings hidden$' "⌘W didn't hide Settings"
   edge_side left "with the edge's switch off"
   ../tools/window-screenshot.sh "$pid" "$out/edge-knot-edge-off.png" all || fail "no window to capture"
+  # The pointer comes to the tab before it clicks, as the user's does: the tab's window lets the
+  # mouse through but where a move put the pointer on the tab, and the driver's click moves nothing.
+  send move $knot_x $knot_y
+  moved_at=$step
+  # With the switch off the pointer at the edge brings nothing out: only the click does.
+  send state
+  none_since '^browser: reveal shown$' "$moved_at" ||
+    fail "the pointer on the tab brought the sidebar out with the edge's switch off"
   send click $knot_x $knot_y
   expect '^browser: reveal shown$' "a click on the tab with the edge's switch off didn't bring the sidebar out"
   ../tools/window-screenshot.sh "$pid" "$out/edge-knot-pressed.png" all || fail "no window to capture"
   send move $((content_w / 2)) 300
   expect '^browser: reveal hidden$' "the pointer leaving the sidebar the tab brought out didn't send it away"
-  edge_side left "after the sidebar the tab brought out went"
+  edge_back left "after the sidebar the tab brought out went"
   # With the sidebar on the right the tab is at the window's right edge.
   send menu Settings…
   expect '^browser: settings shown Tabs & Spaces$' "Settings… didn't show Tabs & Spaces again"

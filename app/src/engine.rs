@@ -2274,7 +2274,7 @@ impl Browser for Engine {
     }
 
     fn start_agents(&self, cx: &mut App) {
-        agents_core::start(cx);
+        agents_core::start_now(cx);
     }
 
     fn daily_count(&self, _: &App) -> Option<bool> {

@@ -38,9 +38,14 @@ pub fn place(saved: Frame, screens: &[Frame]) -> Option<Frame> {
     if screens.is_empty() {
         return Some(saved);
     }
-    let screen = screens
+    Some(inside(saved, screen_of(saved, screens)?))
+}
+
+/// The screen `frame` overlaps most, else the main one.
+fn screen_of<'a>(frame: Frame, screens: &'a [Frame]) -> Option<&'a Frame> {
+    screens
         .iter()
-        .map(|screen| (screen, saved.overlap(screen)))
+        .map(|screen| (screen, frame.overlap(screen)))
         .filter(|&(_, overlap)| overlap > 0.)
         // The first of equals, so the main screen wins a tie.
         .fold(None, |best: Option<(&Frame, f64)>, each| match best {
@@ -48,15 +53,41 @@ pub fn place(saved: Frame, screens: &[Frame]) -> Option<Frame> {
             _ => Some(each),
         })
         .map(|(screen, _)| screen)
-        .or(screens.first())?;
-    let width = saved.width.min(screen.width);
-    let height = saved.height.min(screen.height);
-    Some(Frame {
-        x: saved.x.clamp(screen.x, screen.x + screen.width - width),
-        y: saved.y.clamp(screen.y, screen.y + screen.height - height),
+        .or(screens.first())
+}
+
+/// `frame` made no bigger than `screen` and moved inside it.
+fn inside(frame: Frame, screen: &Frame) -> Frame {
+    let width = frame.width.min(screen.width);
+    let height = frame.height.min(screen.height);
+    Frame {
+        x: frame.x.clamp(screen.x, screen.x + screen.width - width),
+        y: frame.y.clamp(screen.y, screen.y + screen.height - height),
         width,
         height,
-    })
+    }
+}
+
+/// Where an assistant's sign-in window of `size` opens over `opener`, the window the user started
+/// it from (#4497): centred over it, on whole points, and kept on the opener's own screen, the one
+/// it overlaps most, even where the centred frame would reach onto another. Centred and unkept with
+/// no screens, as under Wayland, whose compositor places a window.
+pub fn over(opener: Frame, size: (f64, f64), screens: &[Frame]) -> Frame {
+    let (width, height) = size;
+    let (x, y) = whole_point((
+        opener.x + (opener.width - width) / 2.,
+        opener.y + (opener.height - height) / 2.,
+    ));
+    let centred = Frame {
+        x,
+        y,
+        width,
+        height,
+    };
+    if screens.is_empty() {
+        return centred;
+    }
+    screen_of(opener, screens).map_or(centred, |screen| inside(centred, screen))
 }
 
 /// `point`, a window's origin, at the whole point nearest it. The core makes a frame the whole
@@ -200,6 +231,36 @@ mod tests {
         width: 2560.,
         height: 1415.,
     };
+
+    /// An assistant's sign-in window opens centred over the window the user started from, and on
+    /// that window's screen: pushed in from the edge it would cross, never onto the screen beside,
+    /// and no bigger than its screen (#4497).
+    #[test]
+    fn a_sign_in_window_opens_centred_over_its_window_on_its_screen() {
+        let screens = [LAPTOP, DISPLAY];
+        let size = (520., 790.);
+        // Over a window in the middle of the display: centred on it, on whole points.
+        let opener = frame(2000., 200., 1281., 1000.);
+        assert_eq!(over(opener, size, &screens), frame(2381., 305., 520., 790.));
+        // A window whose right edge is the laptop's: centred, it'd reach onto the display, so it
+        // stays on the laptop, its right edge the laptop's.
+        let opener = frame(1312., 100., 200., 300.);
+        assert_eq!(over(opener, size, &screens), frame(992., 25., 520., 790.));
+        // On the display, a window low on it: the sign-in's bottom is the display's.
+        let opener = frame(1600., 1200., 900., 200.);
+        let placed = over(opener, size, &screens);
+        assert_eq!(placed.y + placed.height, DISPLAY.y + DISPLAY.height);
+        assert_eq!(placed.x, 1790.);
+        // A screen shorter than the window: as tall as the screen.
+        let short = frame(0., 25., 1280., 695.);
+        let placed = over(frame(0., 25., 1280., 695.), size, &[short]);
+        assert_eq!(placed, frame(380., 25., 520., 695.));
+        // No screens, as under Wayland: centred, unkept.
+        assert_eq!(
+            over(frame(0., 0., 1000., 600.), size, &[]),
+            frame(240., -95., 520., 790.)
+        );
+    }
 
     #[test]
     fn a_frame_on_its_screen_stays_where_it_was() {

@@ -400,10 +400,12 @@ fn leave_agent_space(window: bc::bc_id) {
 /// brought them back. A page given in BROWSER_URL, an update's notes, and the links from other apps
 /// that launched the browser, open on top either way, in this window, the one in front, the links
 /// where Settings › Links sends them. With nothing to bring back and nothing to open, it's a new
-/// profile's first run: `shell` plays the onboarding, then shows the welcome on the empty card. This
-/// is its only way in at launch, so a launch that brings Spaces back reads only `restored` and
-/// whether a first run left under way by ⌘Q waits to resume (onboarding/resume.rs). check.sh sets BROWSER_ONBOARDING to "skip" for every run but the onboarding
-/// run's, which sets "light" or "dark".
+/// profile's first run: `shell` plays the onboarding, then shows the welcome on the empty card. On
+/// a profile ilo last opened, which the update brought over, it plays the move's card instead, over
+/// the user's own tabs (#4510). These are its only ways in at launch, so a launch that brings Spaces
+/// back reads only `restored` and the profile's first-run files (onboarding/resume.rs). check.sh
+/// sets BROWSER_ONBOARDING to "skip" for every run but the onboarding run's, which sets "light" or
+/// "dark".
 fn restore_spaces(window: bc::bc_id, shell: WindowHandle<Shell>, cx: &mut App) -> bool {
     let start = Instant::now();
     let restored = unsafe { bc::bc_window_restore(window) };
@@ -422,25 +424,35 @@ fn restore_spaces(window: bc::bc_id, shell: WindowHandle<Shell>, cx: &mut App) -
     let links = LAUNCH_LINKS.take().unwrap_or_default();
     let notes = UPDATE_NOTES.take().or_else(first_launch_notes);
     let notes = browser::updates::notes_to_open(notes, std::path::Path::new(&profile_dir()));
-    match std::env::var("BROWSER_URL") {
-        Ok(url) => open_tab(window, &url),
+    // Read whatever the launch opens, so a new profile is marked as one now (onboarding/resume.rs).
+    let due = browser::shell::first_run_due(&profile_dir(), restored);
+    let onboarding = std::env::var("BROWSER_ONBOARDING").ok();
+    let url = std::env::var("BROWSER_URL").ok();
+    // The move's card says what the update brought, so it takes the place of the update's notes
+    // (#4510); where it doesn't play this launch, they open as ever.
+    let moving = due == Some(browser::shell::FirstRunFlow::Moved)
+        && url.is_none()
+        && links.is_empty()
+        && onboarding.as_deref() != Some("skip");
+    let notes = notes.filter(|_| !moving);
+    match (url, due) {
+        (Some(url), _) => open_tab(window, &url),
         // A first run left under way by ⌘Q plays again at its step, though its Space came back.
-        Err(_)
-            if links.is_empty()
-                && notes.is_none()
-                && (!restored || browser::shell::first_run_waiting(&profile_dir())) =>
-        {
-            let onboarding = std::env::var("BROWSER_ONBOARDING").ok();
+        (None, Some(flow)) if links.is_empty() && notes.is_none() => {
+            let new = flow == browser::shell::FirstRunFlow::New;
             shell
                 .update(cx, |shell, _, cx| {
-                    shell.set_welcome(cx);
+                    // The move lands on the user's own tabs, never the empty card.
+                    if new {
+                        shell.set_welcome(cx);
+                    }
                     if onboarding.as_deref() != Some("skip") {
-                        shell.start_onboarding(onboarding.as_deref(), cx);
+                        shell.start_first_run(flow, onboarding.as_deref(), cx);
                     }
                 })
                 .ok();
         }
-        Err(_) => {}
+        _ => {}
     }
     // An update's notes are ilo's own page, What's New, so they open here as the command's does,
     // whatever Settings › Links says of links from other apps (#1484), and the links over them.

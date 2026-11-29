@@ -426,9 +426,10 @@ pub trait Browser {
     /// to `max_bytes` of its body after up to `timeout_ms`. Its answer comes to
     /// `Agents::read_done` with `read`.
     fn read(&self, profile: u64, read: u64, url: &str, max_bytes: usize, timeout_ms: i64);
-    /// Opens a task CLI's sign-in page `url` in a tab of a new private window, of the profile of
-    /// the user's window in front, which keeps nothing of it, and shows it: the tab and the
-    /// window, or None if it couldn't (#4100). The user's alone: no agent opens one.
+    /// Opens a task CLI's sign-in page `url` in a sign-in window of its own titled `title`, over
+    /// the user's window in front and in its profile, so a login the user has carries over and the
+    /// one made is kept as any site's, and shows it: the tab and the window, or None if it
+    /// couldn't (#4497). The user's alone: no agent opens one or sees it in a list of tabs.
     fn open_sign_in(&self, url: &str, title: &str, cx: &mut App) -> Option<(u64, u64)>;
     /// Closes the sign-in's `tab` in `window`, and the window with it if the tab is all it has.
     fn close_sign_in(&self, tab: u64, window: u64, cx: &mut App);
@@ -905,7 +906,7 @@ pub fn next_entry_id() -> u64 {
 
 /// An agent the user connected. One connected before the server took the product's name, whose
 /// stored entry has no name or another, is stale: its token is void, and its row says Connect
-/// Again, or for the command Add Again.
+/// Again, or for the command Install Again.
 #[derive(Clone, Debug)]
 pub struct Agent {
     pub client: Client,

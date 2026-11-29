@@ -52,7 +52,7 @@ pub(crate) fn open_browser_window(
         (Some(Own::Little { profile, .. }), _) => unsafe {
             bc::bc_window_open_little(bounds, ui_view, profile)
         },
-        (Some(Own::Blank(profile)), _) => unsafe {
+        (Some(Own::Blank(profile) | Own::SignIn(profile)), _) => unsafe {
             bc::bc_window_open_blank(bounds, ui_view, profile)
         },
         (None, Some(index)) => unsafe { bc::bc_window_open_saved(index, bounds, ui_view) },
@@ -325,6 +325,9 @@ pub(crate) fn open_window_as(
                 (from, Some((space, Own::Blank(profile)))) => {
                     Shell::blank_window(engine, space, profile, from.as_ref(), cx)
                 }
+                (_, Some((space, Own::SignIn(profile)))) => {
+                    Shell::sign_in_window(engine, space, profile, cx)
+                }
                 (from, Some((space, Own::Little { profile, home }))) => {
                     Shell::little_window(engine, space, home, profile, from.as_ref(), cx)
                 }
@@ -362,7 +365,7 @@ pub(crate) fn open_window_as(
                     handle: Window::window_handle(window),
                     children: Vec::new(),
                     private: matches!(own, Some(Own::Private(_))),
-                    blank: matches!(own, Some(Own::Blank(_))),
+                    blank: matches!(own, Some(Own::Blank(_) | Own::SignIn(_))),
                     little: match own {
                         Some(Own::Little { home, .. }) => Some(home),
                         _ => None,
@@ -652,6 +655,7 @@ pub(crate) fn finish_opening(
             log!("browser: little window opened {id} profile {profile} home {home}")
         }
         Some(Own::Blank(profile)) => log!("browser: blank window opened {id} profile {profile}"),
+        Some(Own::SignIn(profile)) => log!("browser: sign-in window opened {id} profile {profile}"),
         None => {}
     }
     if own.is_some() {
