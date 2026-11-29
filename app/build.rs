@@ -37,6 +37,14 @@ fn main() {
     if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("held_files_chosen")) {
         println!("cargo:rustc-cfg=header_held_files");
     }
+    // A private window's thread's Space (#4465) is in the build line's header before dev/rework's,
+    // so the adapter asks for it only where its header has it, and dev/rework starts no such thread.
+    println!("cargo::rustc-check-cfg=cfg(header_space_private)");
+    if std::fs::read_to_string(&header)
+        .is_ok_and(|text| text.contains("bc_space_create_for_agent_private"))
+    {
+        println!("cargo:rustc-cfg=header_space_private");
+    }
     native(&root, &header, &os);
     if os == "macos" {
         wall_launcher(&root);
