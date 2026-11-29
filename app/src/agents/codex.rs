@@ -866,6 +866,18 @@ mod tests {
         assert_eq!(lines[2]["params"]["ephemeral"], false, "Codex keeps it");
         assert_eq!(lines[2]["params"]["cwd"], "/tmp/Kept tasks/made-up");
 
+        // A run that keeps nothing, as a private window's thread, leaves Codex nothing to keep.
+        let unkept = super::State::kept(&Keep::Nothing);
+        let lines = sent(|stdin| {
+            super::begin(stdin, &unkept, "Find flights to Porto", &[]).unwrap();
+            super::read(&initialized, &unkept, stdin, &launch);
+        });
+        assert_eq!(lines[2]["method"], "thread/start");
+        assert_eq!(
+            lines[2]["params"]["ephemeral"], true,
+            "Codex keeps none of it"
+        );
+
         let reply = super::State::kept(&Keep::Resume(id));
         let mut outs = Vec::new();
         let lines = sent(|stdin| {
