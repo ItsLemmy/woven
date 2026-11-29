@@ -6,6 +6,7 @@
 
 #include "base/auto_reset.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "components/sessions/core/tab_restore_types.h"
 
 namespace browser_core {
