@@ -43,8 +43,9 @@ pub const INSTRUCTIONS: &str = concat!(
     " stops a step, don't retry or work around it: say what you were about to do and carry on \
      with the rest. Only the user can change what a task may do. You can never type into a password field: a sign-in, a 2FA prompt or a \
      CAPTCHA is the user's to do, so hand the tab to them with hand_off, and take a snapshot \
-     once they hand it back, as its page will have changed. For a file field, call upload: the \
-     user chooses the file in the page and hands the tab back. If the user puts a step off, its \
+     once the page moves past that step (the user signs in, or replies), as its page will have \
+     changed. For a file field, call upload: the user chooses the file in the page, and the tab \
+     is yours again once they have. If the user puts a step off, its \
      tab stays theirs. Carry on in your other tabs, and only \
      when the task can't go on without that one, ask for it with ask_for_tab, saying why. Use \
      run_steps for several actions in a row.\n\n\
@@ -87,7 +88,8 @@ pub const TASK_INSTRUCTIONS: &str = concat!(
      answers when there are a few to pick from. It waits for their answer.\n\n\
      Never ask for a password, a one-time code or a card number in the conversation. A sign-in, \
      a 2FA prompt or a CAPTCHA is the user's to do: hand them the tab with hand_off. For a file \
-     field, call upload: the user chooses the file in the page and hands the tab back.\n\n\
+     field, call upload: the user chooses the file in the page, and the tab is yours again once \
+     they have.\n\n\
      Never pay, place an order, book, send a message, file, sign or accept terms unless the user \
      asked you to: being asked to fill something in isn't being asked to send it. When the work \
      ends on a page only the user may finish, such as a checkout, or at a step you weren't asked \
@@ -114,7 +116,7 @@ pub const BINDING_AT_FULL: &str = "Never pay, place an order, book, send a messa
      they gave. When it doesn't, don't place it: call ask with the difference.";
 
 /// hand_off as a thread of the browser's own has it: it returns at once (#4363).
-const TASK_HAND_OFF: &str = "Hand a tab to the user for a step only they may do: a sign-in, 2FA, a CAPTCHA, or a choice that's theirs. They're asked in the browser, and this returns at once: you're told when they hand the tab back. Until then the tab is theirs, and calls on it are refused. Its page will have changed when it's back: take a snapshot before you act in it.";
+const TASK_HAND_OFF: &str = "Hand a tab to the user for a step only they may do: a sign-in, 2FA, a CAPTCHA, or a choice that's theirs. They're asked in the browser, and this returns at once: you're told when the page moves past that step (the user signs in, or replies). Until then the tab is theirs, and calls on it are refused. Its page will have changed when it's back: take a snapshot before you act in it.";
 
 /// What a thread is told of the user's tabs while it may see them (YT9, #4403), the sentence of
 /// `TASK_INSTRUCTIONS` after it's told it works in tabs of its own.
@@ -604,7 +606,7 @@ fn shared() -> Value {
         {
             "name": "list_tabs",
             "title": "List tabs",
-            "description": "List your tabs, pinned first: each one's id, title and URL, then who pinned it if it's pinned. * marks the tab you used last. A tab the user holds, after a handoff, is listed by its id with \"With the user until they hand it back\" and no title or URL, until they hand it back.",
+            "description": "List your tabs, pinned first: each one's id, title and URL, then who pinned it if it's pinned. * marks the tab you used last. A tab the user holds, after a handoff, is listed by its id with \"With the user until the page moves past that step (the user signs in, or replies)\" and no title or URL, until then.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -880,7 +882,7 @@ fn shared() -> Value {
         {
             "name": "upload",
             "title": "Upload a file",
-            "description": "Hand the tab to the user to choose a file for a file field: an input of type file, which the outline shows as a button, often named Choose File or Browse. The user chooses it in the page and hands the tab back. You never get its name or path, only what the page then shows of it, so take a snapshot once it's back. This waits for the user. Use it rather than clicking the field: a click opens nothing in your tab.",
+            "description": "Hand the tab to the user to choose a file for a file field: an input of type file, which the outline shows as a button, often named Choose File or Browse. The user chooses it in the page, and the tab is yours again once they have. You never get its name or path, only what the page then shows of it, so take a snapshot once it's back. This waits for the user. Use it rather than clicking the field: a click opens nothing in your tab.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -894,7 +896,7 @@ fn shared() -> Value {
         {
             "name": "hand_off",
             "title": "Hand off to the user",
-            "description": "Hand a tab to the user for a step only they may do: a sign-in, 2FA, a CAPTCHA, or a choice that's theirs. They're asked in the browser, and this waits until they hand the tab back. Meanwhile the tab is theirs, and calls on it are refused. Its page will have changed when it's back: take a snapshot before you act in it.",
+            "description": "Hand a tab to the user for a step only they may do: a sign-in, 2FA, a CAPTCHA, or a choice that's theirs. They're asked in the browser, and this waits until the page moves past that step (the user signs in, or replies). Meanwhile the tab is theirs, and calls on it are refused. Its page will have changed when it's back: take a snapshot before you act in it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -908,7 +910,7 @@ fn shared() -> Value {
         {
             "name": "ask_for_tab",
             "title": "Ask for a tab back",
-            "description": "Ask the user to hand back a tab they kept after a handoff, when your task can't go on without it. They kept it on purpose, so say why you need it, and carry on in your other tabs if you can. They're asked in the browser, and this waits for their answer: the tab back, or that they keep it. Don't ask again for a tab they keep.",
+            "description": "Ask the user for a tab back that they kept as theirs, after they put off a step in it or took it from you, when your task can't go on without it. They kept it on purpose, so say why you need it, and carry on in your other tabs if you can. They're asked in the browser, and this waits for their answer: the tab back, or that they keep it. Don't ask again for a tab they keep.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

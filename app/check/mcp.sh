@@ -54,7 +54,7 @@
 # and dark on the Mac. Its download at Work on pages, where each
 # task starts, answers with the file, which the answer names. Its upload hands the field's step to
 # the user by the field's name, in a subdomain's frame, an object's or another site's, ilo opening
-# no dialog, and Not Now on ilo's line leaves it the user's. Before any
+# no dialog, and Not Now on ilo's line takes it into the user's own tabs. Before any
 # of that, upload is refused for a folder's field, a button, a sandboxed frame's field
 # and a field in a document whose root element frames none, and a field hidden behind its label is
 # outlined as the label's text with no ref (#3656). It sends requests to its tab's site, carrying a session it
@@ -994,7 +994,7 @@ still_its() {
   listed=$(call list_tabs '{}' | grep "^. $1  ")
   case "$listed" in
     "") fail "$2, list_tabs didn't list tab $1" ;;
-    *"With the user until they hand it back"*) fail "$2 took tab $1 from the agent: $listed" ;;
+    *"With the user until the page moves past that step"*) fail "$2 took tab $1 from the agent: $listed" ;;
   esac
 }
 # The user does the step a hand-off of tab $1 asked of them, going on to $2 from the address bar,
@@ -3943,7 +3943,7 @@ $(grep 'browser: agent .*download' "$log" | tail -3)"
   # that the tab came back, never what went in. The step says which field by its name, whichever
   # frame it's in: a frame of a subdomain of the tab's site, an object showing a page of it and
   # another site's frame. The step's page opens by itself, its line has Not Now and nothing to hand
-  # back (#4462), and Not Now leaves the step, the tab staying the user's.
+  # back (#4462), and Not Now leaves the step, the tab going into the user's own tabs (#4520).
   printf '%s' '<input type=file aria-label="Frame file">' > "$out/site/upload-frame.html"
   printf '%s' '<input type=file aria-label="Object file">' > "$out/site/upload-object.html"
   printf '%s' '<input type=file aria-label="Cross file">' > "$out/site/upload-cross.html"
@@ -3987,8 +3987,8 @@ for (const each of document.querySelectorAll('iframe, object'))
   dialogs=$(grep -c 'browser: file field [0-9]* dialog over window ' "$log" || true)
   for each in "Frame file|a subdomain's frame" "Object file|an object" "Cross file|another site's frame"; do
     name=${each%%|*} what=${each##*|}
-    # Each field in a tab of its own: Not Now leaves a step's tab the user's, which the agent
-    # can't upload to again.
+    # Each field in a tab of its own: Not Now takes a step's tab into the user's tabs, where the
+    # agent can't upload to it again.
     upload_page "a.localhost:$port/upload-frames.html"
     frames_upload_tab=$upload_tab
     await_log "^browser: title $frames_upload_tab upload frames\$" "the upload page's frames didn't load"
@@ -4003,6 +4003,16 @@ for (const each of document.querySelectorAll('iframe, object'))
       fail "the upload handed to the user for the field in $what isn't in the activity log"
     if [ "$what" = "a subdomain's frame" ]; then
       ../tools/window-screenshot.sh "$pid" "$out/agent-upload.png" || fail "no window to capture"
+      # While the step waits, list_tabs lists the tab with neither its title nor its address
+      # (#3694), as the agent reads nothing of it.
+      listed=$(call list_tabs '{}' | grep "^. $frames_upload_tab  " || true)
+      case "$listed" in
+        *"With the user until the page moves past that step"*) ;;
+        *) fail "list_tabs didn't list the tab handed to the user as theirs: $listed" ;;
+      esac
+      case "$listed" in
+        *"upload frames"* | *"upload-frames"*) fail "list_tabs gave the title or address of the tab handed to the user: $listed" ;;
+      esac
     fi
     ilo_press "Not Now"
     # The step's line had Not Now, and nothing to hand back (#4462).
@@ -4014,22 +4024,17 @@ for (const each of document.querySelectorAll('iframe, object'))
       "error: The user won't do the step on tab $frames_upload_tab now. It stays theirs; "*) ;;
       *) fail "Not Now on the upload's step for the field in $what answered: $left" ;;
     esac
-    # The tab is the user's still: the agent reads nothing of it.
+    # Not Now took the tab into the user's own tabs (#4520): the agent reads nothing of it.
+    await_log "^browser: task .* keeps $frames_upload_tab as the user's in space [0-9]*\$" \
+      "Not Now on the upload's step for the field in $what didn't take its tab into the user's tabs"
     held=$(call snapshot "{\"tab\":$frames_upload_tab}")
     case "$held" in "error: "*) ;; *) fail "after Not Now, the agent read the tab left with the user: $held" ;; esac
   done
   [ "$(grep -c 'browser: file field [0-9]* dialog over window ' "$log" || true)" = "$dialogs" ] ||
     fail "an upload handed to the user opened a file dialog of ilo's"
-  # list_tabs lists a tab the user has from the agent with neither its title nor its address
-  # (#3694), as the agent reads nothing of it.
-  listed=$(call list_tabs '{}' | grep "^. $frames_upload_tab  ")
-  case "$listed" in
-    *"With the user until they hand it back"*) ;;
-    *) fail "list_tabs didn't list the tab left with the user as theirs: $listed" ;;
-  esac
-  case "$listed" in
-    *"upload frames"* | *"upload-frames"*) fail "list_tabs gave the title or address of the tab left with the user: $listed" ;;
-  esac
+  # Out of the agent's Space, the tab the user kept isn't among its tabs.
+  listed=$(call list_tabs '{}' | grep "^. $frames_upload_tab  " || true)
+  [ -z "$listed" ] || fail "list_tabs listed the tab the user kept: $listed"
   # ask_for_tab asks for it back on ilo's line, and Not Now there keeps it the user's.
   request ask_for_tab "{\"tab\":$frames_upload_tab,\"reason\":\"To finish the upload\"}" >&4
   await_log "^browser: agent mcp-client asks for $frames_upload_tab back: To finish the upload\$" \
@@ -4042,7 +4047,8 @@ for (const each of document.querySelectorAll('iframe, object'))
   held=$(call snapshot "{\"tab\":$frames_upload_tab}")
   case "$held" in "error: "*) ;; *) fail "the agent read the tab the user keeps: $held" ;; esac
   # The way back (#4520): the agent asks for the tab it was refused again, and the user's Allow on
-  # ilo's line gives it back, in the activity log as given. The agent reads it once more.
+  # ilo's line gives it back into the agent's Space, in the activity log as given. The agent reads
+  # and lists it once more.
   request ask_for_tab "{\"tab\":$frames_upload_tab,\"reason\":\"To finish the upload\"}" >&4
   await_log "^browser: agent mcp-client asks for $frames_upload_tab back: To finish the upload\$" \
     "ask_for_tab again for the tab the user keeps didn't ask on ilo's line"
@@ -4059,6 +4065,8 @@ for (const each of document.querySelectorAll('iframe, object'))
     fail "Allow on the ask for the tab the user kept answered: $back"
   held=$(call snapshot "{\"tab\":$frames_upload_tab}")
   case "$held" in "error: "*) fail "the agent couldn't read the tab given back: $held" ;; esac
+  listed=$(call list_tabs '{}' | grep "^. $frames_upload_tab  " || true)
+  case "$listed" in *"upload frames"*) ;; *) fail "list_tabs didn't list the tab given back: $listed" ;; esac
   closed=$(call close_tab "{\"tab\":$frames_upload_tab}")
   case "$closed" in "Closed tab $frames_upload_tab."*) ;; *) fail "closing the tab given back answered: $closed" ;; esac
   watch "$opened_tab"
@@ -4509,7 +4517,7 @@ request done '{}' >&4
 handed=$(next_answer) || fail "the browser didn't answer the handoff once its 3 s wait ended"
 handed=$(printf '%s\n' "$handed" | answered hand_off)
 case "$handed" in
-  "error: The user hasn't handed tab $waits_tab back in 15 minutes."*) ;;
+  "error: Tab $waits_tab's page hasn't moved past the user's step in 15 minutes"*) ;;
   *) fail "the handoff not handed back answered: $handed" ;;
 esac
 # Then done ends the agent's task: its card is done, the activity log says so, and its next done has
@@ -4767,7 +4775,7 @@ if [ "$driven" = 1 ]; then
     "in a subdomain's frame," \
     "an object and another site's frame," \
     "ilo opening no dialog," \
-    "Not Now leaving the tab theirs," \
+    "Not Now taking the tab into the user's own tabs," \
     "and is refused unasked for a folder's field," \
     "a button," \
     "a sandboxed frame's field and a document whose root frames none," \

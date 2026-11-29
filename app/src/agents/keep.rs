@@ -39,12 +39,22 @@ impl Agents {
         let Some(task) = self.task(key) else {
             return;
         };
-        if !self.pages(task, cx).contains(&tab) {
-            return;
+        if self.pages(task, cx).contains(&tab) {
+            self.keep(key, tab, true, cx);
         }
+    }
+
+    /// Takes `tab`, the task `key`'s, into the user's tabs as Keep as My Tab does: the user's
+    /// Not Now on a step or an ask leaves them a tab they could otherwise not find (#4520).
+    /// `note` is whether the log has no entry of the keep yet. Where the core refuses the move,
+    /// as out of a private thread's Space, the tab stays the task's. Whether it moved.
+    pub(super) fn keep(&mut self, key: &str, tab: u64, note: bool, cx: &mut Context<Self>) -> bool {
+        let Some(task) = self.task(key) else {
+            return false;
+        };
         let home = self.browser.user_space(task.space);
         let Some((agent, connection)) = self.acting_as(key) else {
-            return;
+            return false;
         };
         let page = self.browser.tab(tab, cx);
         let title = match page.title.is_empty() {
@@ -52,12 +62,21 @@ impl Agents {
             false => page.title.to_string(),
         };
         // Before it moves, so the move doesn't read as one to any Space of the user's.
+        let before = self.gone.insert(tab, (agent.clone(), Gone::Kept));
+        self.browser.move_tab(tab, home, cx);
+        if self.browser.space_of(tab, cx) != home {
+            match before {
+                Some(before) => _ = self.gone.insert(tab, before),
+                None => _ = self.gone.remove(&tab),
+            }
+            log!("browser: task {key} keeps {tab} as the user's, refused: it didn't move");
+            return false;
+        }
         self.went(tab, &agent, Gone::Kept);
         if let Some(task) = self.task_mut(key) {
             task.kept_tabs.retain(|each| *each != tab);
             task.kept_tabs.push(tab);
         }
-        self.browser.move_tab(tab, home, cx);
         self.browser.set_muted(tab, false);
         self.place_in(
             key,
@@ -65,9 +84,12 @@ impl Agents {
                 title: title.into(),
             },
         );
-        self.note_on(&agent, connection, KEPT, &site(&page.url), "", "");
+        if note {
+            self.note_on(&agent, connection, KEPT, &site(&page.url), "", "");
+        }
         log!("browser: task {key} keeps {tab} as the user's in space {home}");
         cx.notify();
+        true
     }
 
     /// The task, by its key, whose tab `tab` the user kept from `agent`, which acts in it.

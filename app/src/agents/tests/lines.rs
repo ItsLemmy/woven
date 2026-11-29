@@ -239,7 +239,8 @@ fn not_now_keeps_the_tab_and_answers_the_wait(cx: &mut TestAppContext) {
 }
 
 /// An agent asking for a tab the user kept after its hand-off is ilo's line, with Not Now; Not Now
-/// keeps the tab as Keep did, and the user's reply gives it back (#4462).
+/// keeps the tab as Keep did, and the user's reply gives it back (#4462). Not Now on the hand-off
+/// took the tab into the user's tabs, which KT2's line says (#4520).
 #[gpui::test]
 fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
     let (run, agent) = started("tab-back", 1, cx);
@@ -250,9 +251,10 @@ fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
     let handed = lines(&run, &agent, cx)[0].key;
     act(&run, &agent, TaskAction::NotNow(handed), cx);
     let asked = call(&run.agents, &agent, "ask_for_tab", ask(), cx);
-    let [_, line] = &lines(&run, &agent, cx)[..] else {
+    let [_, kept, line] = &lines(&run, &agent, cx)[..] else {
         panic!("{:?}", lines(&run, &agent, cx));
     };
+    assert!(matches!(kept.kind, IloKind::KeptTab { .. }), "{kept:?}");
     assert_eq!(line.kind, IloKind::TabBack { tab });
     assert_eq!(ilo::buttons(line), [IloButton::Allow, IloButton::NotNow]);
     act(&run, &agent, TaskAction::NotNow(line.key), cx);
@@ -262,7 +264,7 @@ fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
 
     let asked = call(&run.agents, &agent, "ask_for_tab", ask(), cx);
     let shown = lines(&run, &agent, cx);
-    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert_eq!(shown.len(), 4, "{shown:?}");
     (run.agents).update(cx, |agents, cx| agents.reply(&agent, "Take it.", cx));
     assert!(!asked.recv().unwrap().error);
     assert!(!run.browser.held.borrow().contains(&tab));

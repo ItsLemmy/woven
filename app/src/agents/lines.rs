@@ -216,6 +216,15 @@ impl Agents {
         if let Some(placed) = (self.task_mut(agent)).and_then(|task| task.placed.get_mut(at)) {
             placed.settled = true;
         }
+        // A tab that stays the user's goes into their tabs, as Keep as My Tab takes it, so they
+        // can find it (#4520). One they kept so is there already. The core keeps holding it until
+        // it's given back (bc_tab_give_to_agent ends the hold), as bc_tab_hand_back would take the
+        // focus from its page.
+        let stays = (self.held.get(&tab))
+            .is_some_and(|held| held.life() == held::Life::Held && held.kept.is_none());
+        if stays && self.keep(agent, tab, event != held::Event::Keep, cx) {
+            self.held.remove(&tab);
+        }
         cx.notify();
     }
 

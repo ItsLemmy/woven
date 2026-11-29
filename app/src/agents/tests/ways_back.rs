@@ -67,14 +67,118 @@ fn given(agents: &Entity<Agents>, cx: &mut TestAppContext) -> usize {
         .count()
 }
 
-/// A tab the user kept with Not Now on the app's hand-off: the app's ask_for_tab on it again puts
-/// up its line with Allow first, and Allow gives the tab back, answers the ask and logs it as
-/// given. The app's calls on the tab go on.
+/// The app's hand_off of `tab`, whose call waits on the user.
+fn hand_off(
+    agents: &Entity<Agents>,
+    tab: u64,
+    cx: &mut TestAppContext,
+) -> mpsc::Receiver<ToolResult> {
+    let reason = json!({ "tab": tab, "reason": "Sign in, please." });
+    let handed = call(agents, "claude-code", "hand_off", reason, cx);
+    cx.run_until_parked();
+    handed
+}
+
+/// The line of the step on `tab` the app handed the user, standing in its conversation.
+fn step_line(agents: &Entity<Agents>, key: &str, tab: u64, cx: &mut TestAppContext) -> IloLine {
+    let talk = agents.read_with(cx, |agents, cx| agents.conversation(key, cx));
+    (talk.expect("its conversation").lines.into_iter())
+        .find_map(|line| match line {
+            Line::Ilo(line)
+                if matches!(line.kind, IloKind::Yours { tab: at, .. } if at == tab)
+                    && !line.settled =>
+            {
+                Some(line)
+            }
+            _ => None,
+        })
+        .expect("no line hands the user the step")
+}
+
+/// How many quiet lines say the user kept a tab as theirs (KT2).
+fn kept_lines(agents: &Entity<Agents>, key: &str, cx: &mut TestAppContext) -> usize {
+    let talk = agents.read_with(cx, |agents, cx| agents.conversation(key, cx));
+    (talk.expect("its conversation").lines.iter())
+        .filter(
+            |line| matches!(line, Line::Ilo(line) if matches!(line.kind, IloKind::KeptTab { .. })),
+        )
+        .count()
+}
+
+fn kept_on_card(agents: &Entity<Agents>, cx: &mut TestAppContext) -> Vec<u64> {
+    agents.read_with(cx, |agents, cx| agents.shown_cards(cx)[0].kept.clone())
+}
+
+/// Not Now on the app's hand-off keeps the tab as the user's, as Keep as My Tab does: it moves
+/// into the user's Space in view, the conversation says so in KT2's quiet line, the log has the
+/// keep, and the app's calls on it are refused. A drag onto the app's card gives it back, out of
+/// the core's hold too.
+#[gpui::test]
+fn not_now_on_a_hand_off_moves_the_tab_into_the_users_space(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let key = session(&agents, cx);
+    let space = browser.agent_space("claude-code");
+    let handed = hand_off(&agents, 20, cx);
+    let line = step_line(&agents, &key, 20, cx);
+    act(&agents, &key, TaskAction::NotNow(line.key), cx);
+    let answer = handed
+        .try_recv()
+        .expect("Not Now didn't answer the hand-off");
+    assert!(answer.error, "{answer:?}");
+    assert_eq!(space_of(&browser, 20), 1, "it stayed in the app's Space");
+    assert_eq!(kept_lines(&agents, &key, cx), 1);
+    assert_eq!(kept_on_card(&agents, cx), [20]);
+    let kept = (log(&agents, "claude-code", cx).iter())
+        .filter(|entry| entry.0 == "kept")
+        .count();
+    assert_eq!(kept, 1, "{:?}", log(&agents, "claude-code", cx));
+    assert!(refused(&agents, "read_page", 20, cx));
+
+    act(&agents, &key, TaskAction::GiveBack(20), cx);
+    assert_eq!(space_of(&browser, 20), space);
+    assert!(browser.held.borrow().is_empty(), "the core still holds it");
+    assert!(kept_on_card(&agents, cx).is_empty());
+    assert_eq!(given(&agents, cx), 1);
+    assert!(!refused(&agents, "read_page", 20, cx));
+
+    // Not Now on a hand-off again, and the app's ask with the user's Allow gives it back too.
+    let _handed = hand_off(&agents, 20, cx);
+    let line = step_line(&agents, &key, 20, cx);
+    act(&agents, &key, TaskAction::NotNow(line.key), cx);
+    assert_eq!(space_of(&browser, 20), 1);
+    let asked = ask_back(&agents, 20, cx);
+    let line = asked_line(&agents, &key, 20, cx);
+    act(&agents, &key, TaskAction::Allow(line.key), cx);
+    assert!(!asked.try_recv().expect("Allow didn't answer").error);
+    assert_eq!(space_of(&browser, 20), space);
+    assert!(browser.held.borrow().is_empty(), "the core still holds it");
+    assert_eq!(given(&agents, cx), 2);
+    assert!(!refused(&agents, "read_page", 20, cx));
+}
+
+/// Not Now on the app's ask for a tab it handed the user keeps it as theirs too, moved into the
+/// user's Space with KT2's line, and once: the ask's own entry is the keep. The app's ask_for_tab
+/// on it again puts up its line with Allow first, and Allow gives the tab back into the app's
+/// Space, answers the ask and logs it as given. The app's calls on the tab go on.
 #[gpui::test]
 fn allow_on_the_ask_again_gives_a_kept_tab_back(cx: &mut TestAppContext) {
     let (agents, browser, _) = connected(cx);
     let key = session(&agents, cx);
+    let space = browser.agent_space("claude-code");
     put_off(&agents, "claude-code", 20, cx);
+    let asked = ask_back(&agents, 20, cx);
+    let line = asked_line(&agents, &key, 20, cx);
+    act(&agents, &key, TaskAction::NotNow(line.key), cx);
+    let kept = asked.try_recv().expect("Not Now didn't answer the ask");
+    assert!(kept.error, "{kept:?}");
+    assert_eq!(space_of(&browser, 20), 1, "it stayed in the app's Space");
+    assert_eq!(kept_lines(&agents, &key, cx), 1);
+    let keeps = (log(&agents, "claude-code", cx).iter())
+        .filter(|entry| entry.0 == "kept")
+        .count();
+    assert_eq!(keeps, 1, "{:?}", log(&agents, "claude-code", cx));
+    assert!(refused(&agents, "read_page", 20, cx));
+
     let asked = ask_back(&agents, 20, cx);
     let line = asked_line(&agents, &key, 20, cx);
     assert_eq!(ilo::buttons(&line), [IloButton::Allow, IloButton::NotNow]);
@@ -84,6 +188,7 @@ fn allow_on_the_ask_again_gives_a_kept_tab_back(cx: &mut TestAppContext) {
         !back.error && back.text.starts_with("The user handed tab 20 back."),
         "{back:?}"
     );
+    assert_eq!(space_of(&browser, 20), space);
     assert!(browser.held.borrow().is_empty(), "the core still holds it");
     assert_eq!(
         given(&agents, cx),
@@ -92,6 +197,50 @@ fn allow_on_the_ask_again_gives_a_kept_tab_back(cx: &mut TestAppContext) {
         log(&agents, "claude-code", cx)
     );
     assert!(!refused(&agents, "read_page", 20, cx));
+}
+
+/// Where the core refuses the move, as it does out of a private thread's Space, Not Now leaves
+/// the tab the app's, in its Space and held from it as before, with no KT2 line and nothing on
+/// the card, and the refusal is in the log.
+#[gpui::test]
+fn a_refused_move_leaves_the_tab_with_the_app(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let key = session(&agents, cx);
+    let space = browser.agent_space("claude-code");
+    browser.off_the_record.borrow_mut().push(space);
+    let _handed = hand_off(&agents, 20, cx);
+    let line = step_line(&agents, &key, 20, cx);
+    crate::heard::listen();
+    act(&agents, &key, TaskAction::NotNow(line.key), cx);
+    let lines = crate::heard::take();
+    assert_eq!(space_of(&browser, 20), space);
+    let life = agents.read_with(cx, |agents, _| agents.held.get(&20).map(Held::life));
+    assert_eq!(life, Some(held::Life::Held), "the user no longer holds it");
+    assert_eq!(kept_lines(&agents, &key, cx), 0);
+    assert!(kept_on_card(&agents, cx).is_empty());
+    assert!(
+        (lines.iter()).any(|line| line.contains("keeps 20") && line.contains("refused")),
+        "{lines:?}"
+    );
+    assert!(
+        !log(&agents, "claude-code", cx)
+            .iter()
+            .any(|entry| entry.0 == "kept")
+    );
+}
+
+/// A page asking for the user's passkey says whose and that the assistant, by its display name,
+/// continues once they're in (HO4).
+#[gpui::test]
+fn a_passkey_step_says_ho4(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    passkey(&agents, &browser, "claude-code", 20, cx);
+    let status = agents.read_with(cx, |agents, _| agents.status());
+    let why = &status[0].held[0].1;
+    assert_eq!(
+        why.as_ref(),
+        "example.com asks for your passkey. Claude Code continues once you're in."
+    );
 }
 
 /// A tab the user kept with Keep as My Tab: the app's ask_for_tab on it is its line too, where

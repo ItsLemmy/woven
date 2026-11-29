@@ -2106,7 +2106,12 @@ impl Agents {
             log!("browser: agent {agent} hands off {tab}: passkey");
             let question = self.next_request;
             self.next_request += 1;
-            let why = PASSKEY.to_string();
+            // What the user reads in its bar (HO4), by the assistant's display name as HO1.
+            let host = site(&self.browser.tab(tab, cx).url);
+            let why = format!(
+                "{host} asks for your passkey. {} continues once you're in.",
+                self.agent_name(agent)
+            );
             let held = Held {
                 agent: agent.into(),
                 connection: self.holder(agent, tab),
@@ -6520,8 +6525,9 @@ fn answer_of(tab: u64, event: held::Event) -> ToolResult {
         held::Event::Timer => ToolResult::failed(
             tools::Kind::Yours,
             format!(
-                "The user hasn't handed tab {tab} back in 15 minutes. It stays theirs; ask \
-                 them where you started the task before you go on there."
+                "Tab {tab}'s page hasn't moved past the user's step in 15 minutes: they haven't \
+                 signed in, or replied. It stays theirs; ask them where you started the task \
+                 before you go on there."
             ),
         ),
         held::Event::Closed => {
@@ -6716,7 +6722,8 @@ fn finish(sending: Sending, error: bool, kind: Option<tools::Kind>) {
         text = format!(
             "Tab {tab}'s page asks for a password, as a sign-in page does, so its site may have \
              answered as to someone signed out. Signing in is the user's to do: hand them the tab \
-             with hand_off, and send the requests again once they hand it back.\n\n{text}"
+             with hand_off, and send the requests again once the page moves past that step (the \
+             user signs in, or replies).\n\n{text}"
         );
     }
     match left.len() {
@@ -6826,7 +6833,8 @@ const NOT_WEB_PAGE: &str =
 /// list_tabs' title for a tab of the agent's own off the web, in place of its title and address.
 const OFF_THE_WEB: &str = "A page that isn't http or https";
 /// list_tabs' words for a tab the user holds, in place of its page's title and address (#3694).
-const WITH_THE_USER: &str = "With the user until they hand it back";
+const WITH_THE_USER: &str =
+    "With the user until the page moves past that step (the user signs in, or replies)";
 /// The core's refusal of a tab not in the agent's Space (bc_agent_may_act).
 const NOT_ITS_SPACE: &str = "The tab isn't in the agent's own Space.";
 
@@ -6891,8 +6899,6 @@ const PASSWORDS: &str = "Password fields are off limits to agents: signing in is
     Hand them the tab with hand_off.";
 /// What a choice adds when its field doesn't show the option after.
 const UNSHOWN: &str = "It doesn't show it as chosen, so the page may have changed it back.";
-/// What the user reads in the bar of a tab whose page asked for their passkey.
-const PASSKEY: &str = "The page asks for your passkey. Sign in, then hand the tab back.";
 
 /// What a handoff for a sign-in the browser asks for tells the user, by `from`, the first line of
 /// its dialog's message: the address the request it challenged went to, as Chrome shows it, or a

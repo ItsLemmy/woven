@@ -78,6 +78,8 @@ struct Made {
     profiles: RefCell<Vec<(u64, &'static str)>>,
     /// The Spaces that are a private window's own, as a test says.
     private: RefCell<Vec<u64>>,
+    /// The agents' Spaces that are off the record, a private thread's, which no tab leaves.
+    off_the_record: RefCell<Vec<u64>>,
     /// The user's Space in view, where a test moves it from 1.
     user: std::cell::Cell<Option<u64>>,
     /// The tabs whose page was reached by sending a form.
@@ -398,9 +400,11 @@ impl Browser for Made {
     }
 
     /// As the core's: to the top of the Space's Today, which is first in `tabs`.
+    /// As the core's: nothing leaves an off-the-record Space.
     fn move_tab(&self, tab: u64, space: u64, _: &mut App) {
         let mut tabs = self.tabs.borrow_mut();
-        if let Some(at) = tabs.iter().position(|each| each.0 == tab) {
+        let private = |each: &(u64, u64, _, _)| self.off_the_record.borrow().contains(&each.1);
+        if let Some(at) = tabs.iter().position(|each| each.0 == tab && !private(each)) {
             let mut moved = tabs.remove(at);
             moved.1 = space;
             tabs.insert(0, moved);
@@ -423,6 +427,8 @@ impl Browser for Made {
                 let mut given = tabs.remove(at);
                 given.1 = space;
                 tabs.push(given);
+                // A hold on it from an earlier agent ends.
+                self.held.borrow_mut().remove(&tab);
                 true
             }
             _ => false,
@@ -1649,7 +1655,7 @@ fn a_tab_the_user_holds_is_listed_without_its_page(cx: &mut TestAppContext) {
         .find(|line| line[2..].starts_with("21  "))
         .unwrap();
     assert!(
-        line.contains("With the user until they hand it back"),
+        line.contains("With the user until the page moves past that step"),
         "{held}"
     );
     assert!(
@@ -4283,7 +4289,7 @@ fn a_handoff_not_handed_back_answers_after_15_minutes(cx: &mut TestAppContext) {
     assert!(
         answer
             .text
-            .starts_with("The user hasn't handed tab 20 back in 15 minutes.")
+            .starts_with("Tab 20's page hasn't moved past the user's step in 15 minutes")
     );
     assert_eq!(shown(&agents, cx), None);
     assert!(browser.held.borrow().contains(&20), "the tab left the user");
@@ -5099,7 +5105,8 @@ fn a_pages_passkey_hands_its_tab_to_the_user(cx: &mut TestAppContext) {
         agents.session_ended("claude-code", 20, "passkey", cx)
     });
     let status = agents.read_with(cx, |agents, _| agents.status());
-    assert_eq!(status[0].held, vec![(20, SharedString::from(PASSKEY))]);
+    let why = "example.com asks for your passkey. Claude Code continues once you're in.";
+    assert_eq!(status[0].held, vec![(20, SharedString::from(why))]);
     assert_eq!(shown(&agents, cx), None);
     let entry = log(&agents, "claude-code", cx).remove(0);
     assert_eq!(entry.0, "passkey");
@@ -5333,7 +5340,7 @@ fn a_sign_in_handoff_answers_after_15_minutes(cx: &mut TestAppContext) {
     assert!(answer.error);
     assert!(
         answer.text.starts_with(&format!(
-            "{SIGNED_IN} The user hasn't handed tab 20 back in 15 minutes."
+            "{SIGNED_IN} Tab 20's page hasn't moved past the user's step in 15 minutes"
         )),
         "{}",
         answer.text
@@ -6702,7 +6709,8 @@ mod requests {
             text.starts_with(
                 "Tab 20's page asks for a password, as a sign-in page does, so its site may have \
                  answered as to someone signed out. Signing in is the user's to do: hand them the \
-                 tab with hand_off, and send the requests again once they hand it back.\n\n\
+                 tab with hand_off, and send the requests again once the page moves past that \
+                 step (the user signs in, or replies).\n\n\
                  GET /api/me → 401"
             ),
             "{text}"
@@ -14514,7 +14522,7 @@ mod sessions {
         cx.executor().advance_clock(Duration::from_secs(1));
         let answer = handing.recv().unwrap();
         assert!(answer.error);
-        let waited = "The user hasn't handed tab 20 back in 15 minutes.";
+        let waited = "Tab 20's page hasn't moved past the user's step in 15 minutes";
         assert!(answer.text.starts_with(waited), "{}", answer.text);
     }
 
