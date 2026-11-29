@@ -323,13 +323,20 @@ pub(super) fn knot(size: f32, fraction: f32, ink: Rgba) -> gpui::Svg {
 /// The card's sheet and rim at `plate`: x, y, width, height and corners.
 pub(super) fn plate(plate: super::exit::Plate, fill: Rgba, rim: Rgba) -> gpui::Div {
     let (x, y, w, h, radius) = plate;
+    // The rim is drawn over the sheet, so what's placed in the plate has its whole bounds.
     at(x, y)
         .w(px(w))
         .h(px(h))
         .rounded(px(radius))
         .bg(fill)
-        .border_1()
-        .border_color(rim)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(radius))
+                .border_1()
+                .border_color(rim),
+        )
 }
 
 #[cfg(test)]
@@ -364,29 +371,28 @@ pub(super) fn foot_span(step: Step) -> (f32, f32) {
 pub(super) fn column(step: Step) -> f32 {
     let [_, column] = t::COLUMN;
     match step {
-        Step::Assistant => column,
+        Step::Assistant | Step::Moved => column,
         Step::Space => t::SPACE_FOOT,
         _ => t::CENTRED_COLUMN,
     }
 }
 
 /// The foot along `span`: `back` at its start, the progress knot `progress` of the way centred in
-/// it, and `trail` (Skip, the main button) at its end.
+/// it, with `placed` over it, and `trail` (Skip, the main button) at its end.
 pub(super) fn foot(
     (start, end): (f32, f32),
     back: Option<AnyElement>,
     progress: Option<f32>,
+    placed: Option<AnyElement>,
     trail: Vec<AnyElement>,
     inks: Inks,
 ) -> gpui::Div {
     let [top, height] = t::FOOT;
     let knot = progress.map(|fraction| {
         let size = t::PROGRESS;
-        at((end - start - size) / 2., (height - size) / 2.).child(knot(
-            size,
-            fraction,
-            inks.text(1.),
-        ))
+        at((end - start - size) / 2., (height - size) / 2.)
+            .child(knot(size, fraction, inks.text(1.)))
+            .children(placed)
     });
     at(start, top)
         .w(px(end - start))

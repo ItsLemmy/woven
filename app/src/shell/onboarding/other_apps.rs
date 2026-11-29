@@ -215,7 +215,6 @@ pub(super) struct Way {
 
 /// The command's card: installed in a folder the shell looks in, or not, or its Install failed.
 pub(super) fn command(agents: &Agents) -> Way {
-    let command = cli::LINK;
     let progress = match (
         agents.is_connected(Client::Command),
         agents.is_pending(Client::Command),
@@ -234,10 +233,7 @@ pub(super) fn command(agents: &Agents) -> Way {
         windows.as_deref(),
     );
     let line = Switch::Command.words().1;
-    let plate: (SharedString, SharedString) = (
-        format!("using the {command} skill").into(),
-        format!("$ {command} open islandferries.example").into(),
-    );
+    let plate = command_plate();
     match (on, detail.export) {
         // Added where the shell doesn't look: the build's own sentence and line (cli::detail).
         (true, Some(export)) if agents.is_connected(Client::Command) => {
@@ -269,12 +265,55 @@ pub(super) fn command(agents: &Agents) -> Way {
             line,
             plate,
             small: match cfg!(unix) && flatpak.is_none() {
-                true => format!("A skill tells {found} when to use it.").into(),
+                true => skill_line(&found),
                 false => SharedString::default(),
             },
             copies: None,
         },
     }
+}
+
+/// The command's plate: the skill it's used through, and a line that runs it.
+fn command_plate() -> (SharedString, SharedString) {
+    let command = cli::LINK;
+    (
+        format!("using the {command} skill").into(),
+        format!("$ {command} open islandferries.example").into(),
+    )
+}
+
+/// The command's small line where a skill is written: the programs it tells.
+fn skill_line(found: &str) -> SharedString {
+    format!("A skill tells {found} when to use it.").into()
+}
+
+/// MCP's plate: the tools it lists, and a call.
+fn mcp_plate() -> (SharedString, SharedString) {
+    (
+        format!("tools  {} · open_tab · read_page …", cli::LINK).into(),
+        "read_page { tab: 2 }".into(),
+    )
+}
+
+/// Both ways as a computer with `found` and nothing added has them, for the preview, which has
+/// no Agents for them to come from.
+pub(super) fn untouched(found: &[Client]) -> [Way; 2] {
+    let way = |switch: Switch, plate, small| Way {
+        on: false,
+        progress: Progress::Off,
+        line: switch.words().1,
+        plate,
+        small,
+        copies: None,
+    };
+    [
+        way(Switch::Command, command_plate(), skill_line(&named(found))),
+        way(
+            Switch::Mcp,
+            mcp_plate(),
+            format!("Connects {}.", named(found)).into(),
+        ),
+    ]
 }
 
 /// The command's small line once its Install failed.
@@ -313,10 +352,7 @@ pub(super) fn mcp(agents: &Agents) -> Way {
         on,
         progress,
         line: Switch::Mcp.words().1,
-        plate: (
-            format!("tools  {} · open_tab · read_page …", cli::LINK).into(),
-            "read_page { tab: 2 }".into(),
-        ),
+        plate: mcp_plate(),
         small: small.into(),
         copies: None,
     }
@@ -346,10 +382,16 @@ impl Shell {
     /// The ways as this frame finds them, with the picture following them: what the card's
     /// controls draw. check.sh hears each button's words as they change.
     pub(super) fn ways_now(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<[Way; 2]> {
-        let agents = crate::agents::global(cx)?;
-        let ways = {
-            let agents = agents.read(cx);
-            [command(agents), mcp(agents)]
+        let ways = match crate::agents::global(cx) {
+            Some(agents) => {
+                let agents = agents.read(cx);
+                [command(agents), mcp(agents)]
+            }
+            // The preview opened the step with no Agents (onboarding_to).
+            None if self.onboarding.as_ref()?.shown_apps => {
+                untouched(&[Client::ClaudeCode, Client::Codex])
+            }
+            None => return None,
         };
         let still = crate::motion::still(cx);
         let visible = window.is_visible();
