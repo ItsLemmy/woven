@@ -6595,3 +6595,5 @@ fn a_helpers_row_lists_its_newest_steps_and_folds_once_it_ends(cx: &mut TestAppC
         .collect();
     assert!(places.is_sorted() && row(&lines) < places[0], "{lines:?}");
 }
+
+mod composer_rows;

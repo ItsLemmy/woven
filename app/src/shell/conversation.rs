@@ -254,6 +254,9 @@ pub struct TalkView {
     round_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// When a press on Send last sent something, on the executor's clock.
     sent_by_press: Cell<Option<Instant>>,
+    /// Which of the thread's own messages ↑ last brought back into the field, oldest at 0
+    /// (`recall`), while the field still holds it unchanged.
+    recalled: Option<usize>,
     /// Its pages changed while one was watched over it, so they're pictured again once it shows.
     stale: bool,
     /// Whether its step under way shimmered as it last drew, which check.sh hears of.
@@ -530,6 +533,7 @@ impl Shell {
                     stop_logged: Rc::default(),
                     round_drawn: Rc::default(),
                     sent_by_press: Cell::new(None),
+                    recalled: None,
                     stale: false,
                     shimmering: false,
                     scroll: ScrollHandle::new(),
@@ -987,6 +991,55 @@ impl TalkView {
             .into_iter()
             .filter_map(|(_, _, picture)| Some(picture?.image()))
             .collect()
+    }
+
+    /// What the user sent in this thread, oldest first: what was asked, then each reply. ↑ and ↓
+    /// bring them back from here, with no store of their own.
+    fn sent(&self) -> Vec<SharedString> {
+        let Some(shown) = &self.shown else {
+            return Vec::new();
+        };
+        let replies = shown.lines.iter().filter_map(|line| match line {
+            Line::You(text) => Some(text.clone()),
+            _ => None,
+        });
+        (std::iter::once(shown.asked.clone()).filter(|asked| !asked.is_empty()))
+            .chain(replies)
+            .collect()
+    }
+
+    /// ↑ (`older`) or ↓ past the field's first or last row, which the field passes on: in an
+    /// empty field, or one holding what ↑ brought back unchanged, the thread's next message
+    /// back or forward, the caret at its end; ↓ past the newest empties the field. The user's
+    /// own words keep the keys, and so does an input method composing, for its candidates.
+    fn recall(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.reply.read(cx);
+        if input.composing() {
+            return;
+        }
+        let sent = self.sent();
+        let text = input.text();
+        let at = match self.recalled {
+            Some(at) if sent.get(at).is_some_and(|said| said == text) => Some(at),
+            _ if text.is_empty() => None,
+            _ => return,
+        };
+        let next = match (older, at) {
+            (true, None) => sent.len().checked_sub(1),
+            (true, Some(at)) => Some(at.saturating_sub(1)),
+            (false, None) => return,
+            (false, Some(at)) => Some(at + 1).filter(|next| *next < sent.len()),
+        };
+        if next == at {
+            return;
+        }
+        self.recalled = next;
+        let text = next
+            .and_then(|at| sent.get(at).cloned())
+            .unwrap_or_default();
+        let caret = text.len();
+        self.reply
+            .update(cx, |input, cx| input.set_text(text, caret, window, cx));
     }
 
     fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5292,6 +5345,14 @@ impl Render for TalkView {
             .on_action(cx.listener(|view, _: &SendReplyOtherWay, window, cx| {
                 view.send_reply_as(true, window, cx)
             }))
+            .on_action(cx.listener(|view, _: &crate::text_input::Up, window, cx| {
+                view.recall(true, window, cx)
+            }))
+            .on_action(
+                cx.listener(|view, _: &crate::text_input::Down, window, cx| {
+                    view.recall(false, window, cx)
+                }),
+            )
             .on_action(cx.listener(Self::ilo_press))
             .on_action(cx.listener(Self::ilo_next))
             .on_action(cx.listener(Self::ilo_back))
