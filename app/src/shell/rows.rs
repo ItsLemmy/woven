@@ -2236,7 +2236,7 @@ impl Breath {
 
 /// A dot's strength `phase` of the way through its breath: from BREATH_LOW up to full half way
 /// and back, eased in and out.
-fn breath_strength(phase: f32) -> f32 {
+pub(super) fn breath_strength(phase: f32) -> f32 {
     BREATH_LOW + (1. - BREATH_LOW) * (1. - (std::f32::consts::TAU * phase).cos()) / 2.
 }
 

@@ -283,9 +283,9 @@ pub struct TalkView {
     reply_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The sign over the composer, and since when it has said what it says.
     sign: knot::Timed,
-    /// The sign and the gap in its cord as it was drawn last, and where, and where the composer
+    /// The sign and how strongly it was inked as it was drawn last, and where, and where the composer
     /// was, for a test.
-    sign_drawn: Rc<Cell<Option<(Knot, Option<(f32, f32)>, Bounds<Pixels>)>>>,
+    sign_drawn: Rc<Cell<Option<(Knot, Option<f32>, Bounds<Pixels>)>>>,
     composer_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where an outside app's line was drawn last in the panel's head, for a test.
     from_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -1449,7 +1449,7 @@ impl TalkView {
 
     /// The task's title and, under it, what it runs on and where it is, or how many pages it
     /// works on. An outside agent's session has Stop ⌘. at its right.
-    fn header(&self, look: &Look, gap: Option<(f32, f32)>, cx: &mut Context<Self>) -> gpui::Div {
+    fn header(&self, look: &Look, strength: Option<f32>, cx: &mut Context<Self>) -> gpui::Div {
         let shown = self.shown.as_ref();
         let palette = look.palette;
         let title = shown.map(|shown| shown.title.clone()).unwrap_or_default();
@@ -1496,7 +1496,7 @@ impl TalkView {
             .flex()
             .items_start()
             .gap(px(GLYPH_GAP))
-            .children(self.title_knot(look, TITLE_LINE, gap))
+            .children(self.title_knot(look, TITLE_LINE, strength))
             .child(words);
         div()
             .flex_none()
@@ -1511,12 +1511,7 @@ impl TalkView {
     /// The head of the panel beside a page, in the stage's header's place: the thread's title, then
     /// its pages as buttons, the one shown on a plate and those the user hasn't stood on quiet. A
     /// click stands on that page.
-    fn panel_head(
-        &self,
-        look: &Look,
-        gap: Option<(f32, f32)>,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    fn panel_head(&self, look: &Look, strength: Option<f32>, cx: &mut Context<Self>) -> gpui::Div {
         let palette = look.palette;
         let shown = self.shown.as_ref();
         let title = shown.map(|shown| shown.title.clone()).unwrap_or_default();
@@ -1606,7 +1601,7 @@ impl TalkView {
                     .gap(px(GLYPH_GAP))
                     .children(
                         (self.replies)
-                            .then(|| self.title_knot(look, panel::TITLE_LINE, gap))
+                            .then(|| self.title_knot(look, panel::TITLE_LINE, strength))
                             .flatten(),
                     )
                     .child(
@@ -3250,13 +3245,13 @@ impl TalkView {
     }
 
     /// The thread's mark in front of its title, on the title's `line`, where a tab's favicon is
-    /// in front of its title: the knot, with `gap` out of its cord while it moves. An outside
+    /// in front of its title: the knot, at `strength` of its ink while it breathes. An outside
     /// app's session has it only while it works or waits on the user, as its mark is its own.
     fn title_knot(
         &self,
         look: &Look,
         line: f32,
-        gap: Option<(f32, f32)>,
+        strength: Option<f32>,
     ) -> Option<gpui::AnyElement> {
         let sign = (self.shown.as_ref()).and_then(|shown| Knot::of(shown.stoppable, &shown.live));
         (sign.is_some() || self.replies).then_some(())?;
@@ -3272,10 +3267,12 @@ impl TalkView {
                     div()
                         .relative()
                         .children(noted(|| "knot header".into()))
-                        .child(knot::listed(&look.palette, ink, gap))
+                        .child(knot::listed(&look.palette, ink, strength))
                         .child(
                             canvas(
-                                move |bounds, _, _| drawn.set(sign.map(|sign| (sign, gap, bounds))),
+                                move |bounds, _, _| {
+                                    drawn.set(sign.map(|sign| (sign, strength, bounds)))
+                                },
                                 |_, _, _, _| {},
                             )
                             .absolute()
@@ -5184,10 +5181,10 @@ impl Render for TalkView {
         let sign = (self.shown.as_ref()).and_then(|shown| Knot::of(shown.stoppable, &shown.live));
         // The knot is in the head wherever the head draws it (`title_knot`).
         let headed = self.replies || !look.standing;
-        let gap = (self.sign).gap(sign, now, headed && knot::moves(window, cx));
+        let strength = (self.sign).strength(sign, now, headed && knot::moves(window, cx));
         if !self.folding.is_empty() || busy {
             window.request_animation_frame();
-        } else if (shimmers || gap.is_some())
+        } else if (shimmers || strength.is_some())
             && let Some(shell) = self.shell.upgrade()
         {
             shell.read(cx).breath.keep();
@@ -5268,8 +5265,8 @@ impl Render for TalkView {
         // Beside a page, the reply field and its row are in from the panel's sides.
         let foot = |part: gpui::Div| part.when(standing, |part| part.px(px(panel::FOOT)));
         let head = match standing {
-            true => self.panel_head(&look, gap, cx),
-            false => on_column(self.header(&look, gap, cx).into_any_element()),
+            true => self.panel_head(&look, strength, cx),
+            false => on_column(self.header(&look, strength, cx).into_any_element()),
         };
         let column = div()
             .flex_1()

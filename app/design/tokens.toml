@@ -3664,22 +3664,6 @@ bubble-x = 12.0
 bubble-text = 13.0
 bubble-line = 18.0
 
-[shell.conversation.sign]
-# A thread's mark, the knot (LOOK-3, 29 Nov): the product's mark at the brand's small form, where a
-# tab's favicon is, at the favicon's drawn size in its line's text colour, wherever a thread is
-# listed: its sidebar line, its title in the stage's header and the panel's head (`glyph-gap` of
-# [shell.task-card] before the title), the Library and the bar's recents. While the thread works, a
-# gap `working-gap` of the cord's length travels round it, a lap in `lap` at an even pace; while it
-# waits on the user, at the top of the upper right loop a gap opens to `waiting-gap` over `open`,
-# holds `hold`, closes over `open`, and the knot rests `rest` before the next. In seconds. Neither
-# working nor waiting, or with motion reduced, it stands whole and still and asks for no frame.
-working-gap = 0.16
-lap = 1.5
-waiting-gap = 0.14
-open = 0.35
-hold = 0.14
-rest = 1.0
-
 [shell.conversation.motion]
 # Ours, in seconds on the task's ease ([shell.task.motion], whose roll, chips and crossfade it
 # shares): only what changes while the conversation shows moves. What the user sent goes from the

@@ -33,8 +33,9 @@ use crate::tokens::text;
 thread_local! {
     pub(in crate::shell) static LINES: std::cell::RefCell<Vec<(SharedString, Form)>> =
         const { std::cell::RefCell::new(Vec::new()) };
-    // Each thread's knot it drew, by its task, and the gap in its cord, none while it stood still.
-    pub(in crate::shell) static KNOTS: std::cell::RefCell<Vec<(SharedString, Option<(f32, f32)>)>> =
+    // Each thread's knot it drew, by its task, and how strongly it was inked as it breathed, none
+    // while it stood still.
+    pub(in crate::shell) static KNOTS: std::cell::RefCell<Vec<(SharedString, Option<f32>)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -439,14 +440,14 @@ impl Shell {
         let mark = match outside(card) {
             true => self.card_mark(card.dot),
             false => {
-                let gap = (self.task_list.knots.borrow_mut())
+                let strength = (self.task_list.knots.borrow_mut())
                     .entry(card.agent.clone())
                     .or_default()
-                    .gap(says(form), clock(), !self.task_list.still);
+                    .strength(says(form), clock(), !self.task_list.still);
                 #[cfg(test)]
-                KNOTS.with_borrow_mut(|knots| knots.push((card.agent.clone(), gap)));
+                KNOTS.with_borrow_mut(|knots| knots.push((card.agent.clone(), strength)));
                 (div().flex_none())
-                    .child(crate::shell::knot::listed(&self.palette, ink, gap))
+                    .child(crate::shell::knot::listed(&self.palette, ink, strength))
                     .children(noted(move || format!("knot task-{n}")))
                     .into_any_element()
             }

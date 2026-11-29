@@ -1258,7 +1258,7 @@ fn an_idle_list_draws_nothing(cx: &mut TestAppContext) {
         assert!(!shell.breath.pending(), "a timer is out");
     });
     let knots = super::KNOTS.take();
-    assert!(!knots.is_empty() && knots.iter().all(|(_, gap)| gap.is_none()));
+    assert!(!knots.is_empty() && knots.iter().all(|(_, strength)| strength.is_none()));
     shell.update(cx, |shell, cx| {
         shell.set_task_cards(
             cards(&[(1, Dot::Done), (2, Dot::Ended), (3, Dot::Working)]),
@@ -1333,30 +1333,29 @@ fn a_threads_knot_and_title_stand_where_a_tabs_favicon_and_title_do(cx: &mut Tes
     }
 }
 
-/// A thread's knot moves while it works, a gap travelling its cord, and while it waits on the
-/// user, a gap opening and closing at its crown, and stands whole and still once it's done or
-/// stopped, and under Reduce Motion, where the amber dot after the title alone says it needs
-/// the user.
+/// A thread's knot breathes while it works and while it waits on the user, and stands still at
+/// full strength once it's done or stopped, and under Reduce Motion, where the amber dot after
+/// the title alone says it needs the user.
 #[gpui::test]
 fn a_threads_knot_moves_only_while_it_works_or_waits(cx: &mut TestAppContext) {
-    use crate::tokens::shell::conversation::sign::{LAP, OPEN, WAITING_GAP};
+    let breath = crate::motion::LOOP_PERIOD.as_secs_f32();
     let (shell, _, cx) = shell_with(cx, cards(&[(1, Dot::Working)]));
     cx.update(|_, cx| cx.set_reduce_motion(false));
     let drawn = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
         super::KNOTS.take();
         draw(shell, cx);
         let knots = super::KNOTS.take();
-        let (_, gap) = (knots.iter().rev())
+        let (_, strength) = (knots.iter().rev())
             .find(|(agent, _)| agent.as_ref() == "task-1")
             .expect("no knot drawn");
-        *gap
+        *strength
     };
-    let (at, _) = drawn(&shell, cx).expect("the knot stands still at work");
-    tick(LAP / 4.);
-    let (later, _) = drawn(&shell, cx).expect("the knot stands still at work");
+    let full = drawn(&shell, cx).expect("the knot stands still at work");
+    tick(breath / 2.);
+    let low = drawn(&shell, cx).expect("the knot stands still at work");
     assert!(
-        (later - at - 0.25).abs() < 1e-3,
-        "the gap doesn't travel: {at} to {later}"
+        full - low > 0.5,
+        "the knot doesn't breathe: {full} to {low}"
     );
     assert_eq!(
         crate::shell::noted::drawn("dot task-1"),
@@ -1367,12 +1366,12 @@ fn a_threads_knot_moves_only_while_it_works_or_waits(cx: &mut TestAppContext) {
     shell.update(cx, |shell, cx| {
         shell.set_task_cards(cards(&[(1, Dot::Waiting)]), cx)
     });
-    drawn(&shell, cx).expect("the knot stands still while it waits");
-    tick(OPEN);
-    let (_, length) = drawn(&shell, cx).expect("the knot stands still while it waits");
+    let full = drawn(&shell, cx).expect("the knot stands still while it waits");
+    tick(breath / 2.);
+    let low = drawn(&shell, cx).expect("the knot stands still while it waits");
     assert!(
-        (length - WAITING_GAP).abs() < 1e-3,
-        "the gap doesn't open: {length}"
+        full - low > 0.5,
+        "the knot doesn't breathe: {full} to {low}"
     );
     assert!(
         crate::shell::noted::drawn("dot task-1").is_some(),
@@ -1399,6 +1398,39 @@ fn a_threads_knot_moves_only_while_it_works_or_waits(cx: &mut TestAppContext) {
         assert!(
             !shell.read_with(cx, |shell, _| shell.cards_live()),
             "{dot:?}"
+        );
+    }
+}
+
+/// At 16 points an outline that changes reads as another glyph each frame, so every frame of a
+/// thread's knot at work or waiting draws the knot at rest, as the recents draw it, and only how
+/// strongly it's inked moves.
+#[gpui::test]
+fn every_frame_of_a_moving_knot_has_its_resting_outline(cx: &mut TestAppContext) {
+    use crate::shell::knot::DRAWN;
+    let rest = crate::product::mark_path(crate::tokens::shell::FAVICON_DRAWN);
+    let (shell, _, cx) = shell_with(cx, cards(&[(1, Dot::Working)]));
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    for dot in [Dot::Working, Dot::Waiting] {
+        shell.update(cx, |shell, cx| shell.set_task_cards(cards(&[(1, dot)]), cx));
+        let mut strengths = Vec::new();
+        // Three seconds of frames, 30 ms apart, as the breath's clock draws them.
+        for frame in 0..100 {
+            DRAWN.take();
+            draw(&shell, cx);
+            let drawn = DRAWN.take();
+            assert!(!drawn.is_empty(), "{dot:?}: no knot in frame {frame}");
+            for (path, strength) in drawn {
+                assert_eq!(path, rest, "{dot:?}: frame {frame} changes the outline");
+                strengths.push(strength);
+            }
+            tick(0.03);
+        }
+        let (low, high) =
+            (strengths.iter()).fold((1f32, 0f32), |(low, high), s| (low.min(*s), high.max(*s)));
+        assert!(
+            high - low > 0.5,
+            "{dot:?}: the knot doesn't breathe: {low} to {high}"
         );
     }
 }
