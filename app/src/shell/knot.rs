@@ -19,8 +19,7 @@ pub(crate) enum Knot {
     /// A step, or the turn, is under way.
     Working,
     /// The thread waits on the user, exactly where its card does (`Live::waits`): a step handed
-    /// to them, a step ilo refused that they took over, or its own question. A refusal alone, or a
-    /// page they took over with nothing refused there, leaves it at work (#4410).
+    /// to them, or its own question. A refusal alone leaves it at work (#4410).
     Waiting,
 }
 

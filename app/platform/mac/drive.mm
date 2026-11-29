@@ -135,6 +135,12 @@
 //   savecancel                            ends the save panel the app began as its Cancel does,
 //                                         once it has, logging "browser: save panel cancelled",
 //                                         or "browser: no save panel" if none begins within 5 s
+//   openpanel <path>                      picks <path> in the next open panel the app begins,
+//                                         as a page's own Choose File… begins one, through the
+//                                         panel's completion handler, keeping it off screen,
+//                                         logging "browser: open panel armed", then "browser: open
+//                                         panel answered" once it has. With none armed, an open
+//                                         panel is the user's to answer as before
 //   front                                 logs which of the app's windows other apps take for
 //                                         the one in front, as "browser: front <first>, main
 //                                         <window>, key <window>, ax focused <window>, ax main
@@ -1228,7 +1234,7 @@ IMP g_begin_sheet;
 IMP g_panel_url;
 
 void BeginPanel(NSSavePanel* self, SEL selector, void (^done)(NSModalResponse)) {
-  // An open panel, such as the import's, is the user's to answer as before.
+  // An open panel, such as the import's, is the user's to answer as before, or openpanel's.
   if ([self isKindOfClass:NSOpenPanel.class]) {
     ((void (*)(id, SEL, void (^)(NSModalResponse)))g_begin_panel)(self, selector, done);
     return;
@@ -1256,6 +1262,82 @@ NSURL* PanelURL(NSSavePanel* self, SEL selector) {
     return g_save_panel_url;
   }
   return ((NSURL * (*)(id, SEL)) g_panel_url)(self, selector);
+}
+
+// The file the driver picks in the next open panel the app begins (openpanel), and the panel it
+// answered with it, whose URLs are that file's while the panel's handler runs. An open panel runs
+// out of process as a save panel does, so the driver keeps it off screen and ends it the way the
+// panel itself does, through the handler. Its methods are hooked on its own class, which may
+// inherit them from a save panel's, so each keeps what it had.
+NSString* g_open_panel_path;
+NSOpenPanel* g_open_panel;
+NSURL* g_open_panel_url;
+IMP g_open_panel_class;
+IMP g_open_begin_panel;
+IMP g_open_begin_sheet;
+IMP g_open_urls;
+
+// Answers |panel| with the armed file once its begin has returned, as the user's pick would.
+void AnswerOpenPanel(NSOpenPanel* panel, void (^done)(NSModalResponse)) {
+  NSURL* url = [NSURL fileURLWithPath:g_open_panel_path isDirectory:NO];
+  g_open_panel_path = nil;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    g_open_panel = panel;
+    g_open_panel_url = url;
+    fprintf(stderr, "browser: open panel answered\n");
+    // The app's handler reads the panel's URLs as it runs.
+    done(NSModalResponseOK);
+    g_open_panel = nil;
+    g_open_panel_url = nil;
+  });
+}
+
+void OpenBeginPanel(NSOpenPanel* self, SEL selector, void (^done)(NSModalResponse)) {
+  if (!g_open_panel_path) {
+    ((void (*)(id, SEL, void (^)(NSModalResponse)))g_open_begin_panel)(self, selector, done);
+    return;
+  }
+  AnswerOpenPanel(self, done);
+}
+
+// Chrome begins a page's open panel as a sheet on the browser window.
+void OpenBeginSheet(NSOpenPanel* self, SEL selector, NSWindow* parent,
+                    void (^done)(NSModalResponse)) {
+  if (!g_open_panel_path) {
+    ((void (*)(id, SEL, NSWindow*, void (^)(NSModalResponse)))g_open_begin_sheet)(
+        self, selector, parent, done);
+    return;
+  }
+  AnswerOpenPanel(self, done);
+}
+
+NSArray<NSURL*>* OpenPanelURLs(NSOpenPanel* self, SEL selector) {
+  if (self == g_open_panel && g_open_panel_url) {
+    return @[ g_open_panel_url ];
+  }
+  return ((NSArray<NSURL*>* (*)(id, SEL))g_open_urls)(self, selector);
+}
+
+// Puts |imp| in |kind|'s own method for |selector|, whether it had one or inherited it, keeping
+// what it had in |before|. Once a class: each panel of it after the first finds it hooked.
+void HookOwn(Class kind, SEL selector, IMP imp, IMP* before) {
+  Method method = class_getInstanceMethod(kind, selector);
+  IMP had = method_getImplementation(method);
+  if (had == imp) {
+    return;
+  }
+  *before = had;
+  class_replaceMethod(kind, selector, imp, method_getTypeEncoding(method));
+}
+
+NSOpenPanel* OpenPanel(id self, SEL selector) {
+  NSOpenPanel* panel = ((NSOpenPanel * (*)(id, SEL)) g_open_panel_class)(self, selector);
+  Class kind = object_getClass(panel);
+  HookOwn(kind, @selector(beginWithCompletionHandler:), (IMP)OpenBeginPanel, &g_open_begin_panel);
+  HookOwn(kind, @selector(beginSheetModalForWindow:completionHandler:), (IMP)OpenBeginSheet,
+          &g_open_begin_sheet);
+  HookOwn(kind, @selector(URLs), (IMP)OpenPanelURLs, &g_open_urls);
+  return panel;
 }
 
 // The panel's class may be one AppKit picks for it, so it's hooked as the app makes its first.
@@ -1588,7 +1670,7 @@ bool Run(const std::string& line, void (^done)(void)) {
       "dragto",      "release",      "rightpress",    "rightdragto",    "rightrelease",
       "move",        "scroll",       "scrollkey",     "swipe",          "pageswipe",
       "wheel",       "keydown",      "keyup",         "type",           "ime",
-      "insert",      "choose",       "dismiss",       "savepanel"};
+      "insert",      "choose",       "dismiss",       "savepanel",      "openpanel"};
   const bool click = action == "click" || action == "clickkey";
   for (const char* input : kInput) {
     g_walk_ctrl = g_walk_ctrl && (click || action != input);
@@ -2413,6 +2495,12 @@ bool Run(const std::string& line, void (^done)(void)) {
     AnswerSavePanel(nil, 50, done);
     return true;
   }
+  if (action == "openpanel") {
+    g_open_panel_path = @(line.substr(std::min(line.size(), action.size() + 1)).c_str());
+    fprintf(stderr, "browser: open panel armed\n");
+    done();
+    return true;
+  }
   if (action == "pasteboard") {
     fprintf(stderr, "browser: pasteboard types %s\n",
             [g_pasteboard.types componentsJoinedByString:@" "].UTF8String ?: "");
@@ -2801,6 +2889,8 @@ void drive_start(void) {
       (IMP)PasteboardWithName);
   g_save_panel_class = method_setImplementation(
       class_getClassMethod(NSSavePanel.class, @selector(savePanel)), (IMP)SavePanel);
+  g_open_panel_class = method_setImplementation(
+      class_getClassMethod(NSOpenPanel.class, @selector(openPanel)), (IMP)OpenPanel);
   // A window leaving full screen tells AppKit it has before the desktop's Space slides back, and
   // until it has, the window server still orders the window over the others and drops clicks.
   [NSWorkspace.sharedWorkspace.notificationCenter

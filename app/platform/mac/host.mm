@@ -298,12 +298,14 @@ struct Browser {
 
   // A Little ilo window's, and whether it grows in as it first comes on screen
   // (host_set_window_little). Its opening, held small until its UI draws and then growing, the
-  // transform it grows from, and the opacity and shadow its window gets back after.
+  // transform it grows from, whether it fades in at its frame instead, under Reduce Motion, and
+  // the opacity and shadow its window gets back after.
   bool little = false;
   bool grows = false;
   enum class Opening { kNone, kHeld, kGrowing };
   Opening opening = Opening::kNone;
   CATransform3D opening_small = CATransform3DIdentity;
+  bool opening_fades = false;
   BOOL opening_opaque = YES;
   BOOL opening_shadow = YES;
 
@@ -377,6 +379,7 @@ constexpr double kOverlayShrunk = 0.05;
 constexpr double kOverlayShrink = 0.11;
 // Little ilo grows in as Little Arc does, from a small rectangle to its frame in 6 to 7 frames,
 // easing out, never faded (Arc 1.168 at 60 fps, from an outside reverse-engineering, #1407).
+// Under Reduce Motion it fades in at its frame over the same time instead.
 constexpr double kLittleGrow = 0.12;
 constexpr NSSize kLittleGrowFrom = {40, 28};
 // It's held small until its UI draws on screen, which takes a few frames; should that never come,
@@ -429,11 +432,13 @@ struct Overlay {
   // From host_set_overlay_shrink: whether it shrinks back there as it hides.
   bool shrinks = false;
   // From host_set_overlay_motion: the size it grows from, over how long, how long its fade in
-  // takes, and how long it fades out as it hides, or 0 for a popover's shrink.
+  // takes, and how long it fades out as it hides, or 0 for a popover's shrink, and the curve all
+  // of that runs on, or nil for a popover's.
   double grow_from = kOverlayShrunk;
   double grow_time = kOverlayGrow;
   double grow_fade = kOverlayGrowFade;
   double fade_out = 0;
+  CAMediaTimingFunction* curve = nil;
   // From the driver's makekey: its window is made key at its next hide, as its fade out starts.
   bool key_at_hide = false;
   // Shown over a browser window under first run's card, or held behind it, and waiting there
@@ -1558,6 +1563,15 @@ bool SystemIsLight() {
 // starts, and the sidebar's picture in it, which the browser window takes over.
 NSWindow* g_launch_window;
 NSView* g_launch_picture;
+// From a launch LaunchServices made until the app is first active (#4519). LaunchServices starts
+// the app from the Dock, Finder or `open` as launchd's child, and activates it unless the launch
+// asked it not to (`open -g`, NSWorkspaceOpenConfiguration's activates), so the app leaves that to
+// it, and the activations Chromium asks for as it shows its windows wait. Its activation reaches
+// NSApp in the run loop's first turn, after the launch window shows and before the browser window
+// does, so the browser window goes behind the app the user is in if it hasn't come. A shell starts
+// the app as its own child, as check.sh's driven runs do, and only the app's own activation brings
+// it forward.
+bool g_awaiting_activation;
 
 // The picture of a |width| by |height| window's sidebar, named for the size, as a window opens at
 // another size than the one it quit at.
@@ -1597,6 +1611,92 @@ void CaptureLaunchWindow() {
 }
 
 }  // namespace
+
+static void Replace(Class kind, SEL selector, IMP replacement, IMP* original);
+
+// NSApplication's own, which an activation not held goes on to.
+static IMP g_activate_ignoring_other_apps;
+static IMP g_activate;
+
+// An activation the app asks for before the system's waits for it, and the windows ordered in
+// with it go back behind the app the user is in: Chromium shows a browser window as it makes it,
+// and again as it adds a tab, ordering it to the front and activating the app.
+static bool HeldActivation() {
+  if (!g_awaiting_activation) {
+    return false;
+  }
+  NSWindow* in_front = nil;
+  for (NSWindow* window in NSApp.orderedWindows) {
+    if (window.parentWindow || window.level != NSNormalWindowLevel) {
+      continue;
+    }
+    if (in_front) {
+      [window orderWindow:NSWindowBelow relativeTo:in_front.windowNumber];
+    } else {
+      [window orderBack:nil];
+    }
+    in_front = window;
+  }
+  // So a check can tell a held activation from one that never came.
+  if (Checked()) {
+    fprintf(stderr, "browser: activation held for the system's\n");
+  }
+  return true;
+}
+
+static void ActivateIgnoringOtherApps(NSApplication* self, SEL selector, BOOL ignoring) {
+  if (!HeldActivation()) {
+    ((void (*)(id, SEL, BOOL))g_activate_ignoring_other_apps)(self, selector, ignoring);
+  }
+}
+
+static void Activate(NSApplication* self, SEL selector) {
+  if (!HeldActivation()) {
+    ((void (*)(id, SEL))g_activate)(self, selector);
+  }
+}
+
+// NSRunningApplication's, the other way to ask for the app's own activation.
+static IMP g_activate_with_options;
+
+static BOOL ActivateWithOptions(NSRunningApplication* self,
+                                SEL selector,
+                                NSApplicationActivationOptions options) {
+  if ([self isEqual:NSRunningApplication.currentApplication] && HeldActivation()) {
+    return NO;
+  }
+  return ((BOOL(*)(id, SEL, NSApplicationActivationOptions))g_activate_with_options)(
+      self, selector, options);
+}
+
+// Holds the app's own activations until the system first activates it: for the launch, or later
+// as the user comes to it from the Dock, a click on its window or its notification's banner.
+static void HoldActivationsUntilActive() {
+  g_awaiting_activation = true;
+  Replace(NSApp.class, @selector(activateIgnoringOtherApps:), (IMP)ActivateIgnoringOtherApps,
+          &g_activate_ignoring_other_apps);
+  // macOS 14's, which Chromium may ask for in place of the other.
+  if ([NSApp respondsToSelector:@selector(activate)]) {
+    Replace(NSApp.class, @selector(activate), (IMP)Activate, &g_activate);
+  }
+  Replace(NSRunningApplication.class, @selector(activateWithOptions:), (IMP)ActivateWithOptions,
+          &g_activate_with_options);
+  static id watching;
+  watching = [NSNotificationCenter.defaultCenter
+      addObserverForName:NSApplicationDidBecomeActiveNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification*) {
+                g_awaiting_activation = false;
+                // check.sh reads this line.
+                if (Checked()) {
+                  fprintf(stderr, "browser: activated by the system at %.1f ms\n",
+                          host_since_launch());
+                }
+                [NSNotificationCenter.defaultCenter removeObserver:watching];
+                watching = nil;
+              }];
+}
 
 // Never maximized, which is Windows' alone: a zoomed window's frame is the one it has.
 void host_show_launch_window(const char* profile_dir, double x, double y, double width,
@@ -1670,8 +1770,17 @@ void host_show_launch_window(const char* profile_dir, double x, double y, double
     // check.sh reads this line.
     fprintf(stderr, "browser: launch picture shown\n");
   }
+  // In front, whether or not the system's activation comes: it isn't known until the run loop
+  // turns, and a launch it activates shows its picture at once.
   [window makeKeyAndOrderFront:nil];
-  [NSApp activateIgnoringOtherApps:YES];
+  const bool by_system = getppid() == 1;
+  if (by_system) {
+    HoldActivationsUntilActive();
+  } else {
+    [NSApp activateIgnoringOtherApps:YES];
+  }
+  // check.sh reads this line.
+  fprintf(stderr, "browser: launched by %s\n", by_system ? "the system" : "its parent");
   // On screen now, as Chromium's startup holds the main thread for a while before its run loop.
   [CATransaction flush];
   g_launch_window = window;
@@ -1838,6 +1947,10 @@ void host_set_window_little(void* ui_view, bool grows) {
   }
 }
 
+// From host_set_overlays_still: Reduce Motion, under which an overlay's growth is a fade alone, and
+// Little ilo's too.
+static bool g_overlays_still = false;
+
 // Whether the user's last press in the app was a key's rather than a click's. A key from a page
 // reaches the app only once the page has passed on it, after other events, so the event at hand
 // can't say.
@@ -1894,13 +2007,18 @@ static void HoldLittleWindow(Browser* browser, NSWindow* window) {
   const double dy = NSMinY(small) - scale_y * NSMinY(rest) - layer.position.y * (1 - scale_y);
   browser->opening_small =
       CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0), scale_x, scale_y, 1);
+  browser->opening_fades = g_overlays_still;
   browser->opening_opaque = window.opaque;
   browser->opening_shadow = window.hasShadow;
   browser->opening = Browser::Opening::kHeld;
   window.opaque = NO;
   window.hasShadow = NO;
-  CABasicAnimation* hold = [CABasicAnimation animationWithKeyPath:@"transform"];
-  hold.fromValue = [NSValue valueWithCATransform3D:browser->opening_small];
+  // Under Reduce Motion it's held unseen at its frame, to fade in there.
+  CABasicAnimation* hold = [CABasicAnimation
+      animationWithKeyPath:browser->opening_fades ? @"opacity" : @"transform"];
+  hold.fromValue = browser->opening_fades
+                       ? @0
+                       : [NSValue valueWithCATransform3D:browser->opening_small];
   hold.toValue = hold.fromValue;
   hold.duration = kLittleHold;
   void* ui_view = (__bridge void*)browser->ui_view;
@@ -1920,9 +2038,11 @@ void host_grow_little_window(void* ui_view) {
     return;
   }
   browser->opening = Browser::Opening::kGrowing;
-  CABasicAnimation* grow = [CABasicAnimation animationWithKeyPath:@"transform"];
-  grow.fromValue = [NSValue valueWithCATransform3D:browser->opening_small];
-  grow.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  const bool fades = browser->opening_fades;
+  CABasicAnimation* grow =
+      [CABasicAnimation animationWithKeyPath:fades ? @"opacity" : @"transform"];
+  grow.fromValue = fades ? @0 : [NSValue valueWithCATransform3D:browser->opening_small];
+  grow.toValue = fades ? @1 : [NSValue valueWithCATransform3D:CATransform3DIdentity];
   grow.duration = kLittleGrow;
   grow.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
   [CATransaction begin];
@@ -2380,10 +2500,20 @@ static void ShowWindow(void* ui_view, NSWindow* above, bool unseen) {
       browser->grows = false;
       HoldLittleWindow(browser, window);
     }
-    [window makeKeyAndOrderFront:nil];
+    // A launch the system hasn't activated by now asked it not to, and its window goes behind the
+    // app the user is in, without the keyboard, until the user comes to the app.
+    if (g_awaiting_activation) {
+      [window orderBack:nil];
+      // check.sh reads this line.
+      if (g_launch_window) {
+        fprintf(stderr, "browser: launched behind\n");
+      }
+    } else {
+      [window makeKeyAndOrderFront:nil];
+      [NSApp activateIgnoringOtherApps:YES];
+    }
     [g_launch_window orderOut:nil];
     g_launch_window = nil;
-    [NSApp activateIgnoringOtherApps:YES];
     RevealUnseenOverlays(window);
   }
 
@@ -3319,9 +3449,6 @@ void host_set_overlay_radius(int index, double radius) {
   [overlay->shadow setFrame:NSZeroRect display:NO];
 }
 
-// From host_set_overlays_still: Reduce Motion, under which an overlay's growth is a fade alone.
-static bool g_overlays_still = false;
-
 void host_set_overlays_still(bool still) {
   g_overlays_still = still;
 }
@@ -3372,7 +3499,8 @@ static void GrowOverlay(Overlay& overlay) {
     grow.fromValue = [NSValue valueWithCATransform3D:ShrunkOverlay(overlay, view, inset)];
     grow.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
     grow.duration = overlay.grow_time;
-    grow.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.15:0.75:0.35:1];
+    grow.timingFunction =
+        overlay.curve ?: [CAMediaTimingFunction functionWithControlPoints:0.15:0.75:0.35:1];
     [view.layer addAnimation:grow forKey:@"grow"];
   };
   grow(container, 0);
@@ -3381,11 +3509,16 @@ static void GrowOverlay(Overlay& overlay) {
   fade.fromValue = @0;
   fade.toValue = @1;
   fade.duration = overlay.grow_fade;
+  fade.timingFunction = overlay.curve;
   [layer addAnimation:fade forKey:@"fade"];
   overlay.shadow.alphaValue = 0;
+  CAMediaTimingFunction* curve = overlay.curve;
   [NSAnimationContext
       runAnimationGroup:^(NSAnimationContext* context) {
         context.duration = overlay.grow_time;
+        if (curve) {
+          context.timingFunction = curve;
+        }
         overlay.shadow.animator.alphaValue = 1;
       }
       completionHandler:nil];
@@ -3414,7 +3547,7 @@ static void ShrinkOverlay(Overlay& overlay, NSWindow* parent) {
     TakeOffShadow(*shrinking);
   }];
   CAMediaTimingFunction* timing =
-      [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+      overlay.curve ?: [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
   const double seconds = overlay.fade_out > 0 ? overlay.fade_out : kOverlayShrink;
   CABasicAnimation* shrink = [CABasicAnimation animationWithKeyPath:@"sublayerTransform"];
   shrink.toValue =
@@ -3441,6 +3574,7 @@ static void ShrinkOverlay(Overlay& overlay, NSWindow* parent) {
   [NSAnimationContext
       runAnimationGroup:^(NSAnimationContext* context) {
         context.duration = seconds;
+        context.timingFunction = timing;
         overlay.shadow.animator.alphaValue = 0;
       }
       completionHandler:nil];
@@ -3452,12 +3586,20 @@ void host_set_overlay_shrink(int index) {
   }
 }
 
-void host_set_overlay_motion(int index, double from, double seconds, double out) {
+void host_set_overlay_motion(int index,
+                             double from,
+                             double seconds,
+                             double out,
+                             double x1,
+                             double y1,
+                             double x2,
+                             double y2) {
   if (Overlay* overlay = OverlayAt(index)) {
     overlay->grow_from = from;
     overlay->grow_time = seconds;
     overlay->grow_fade = seconds;
     overlay->fade_out = out;
+    overlay->curve = [CAMediaTimingFunction functionWithControlPoints:x1:y1:x2:y2];
   }
 }
 

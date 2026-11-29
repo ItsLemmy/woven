@@ -300,10 +300,6 @@ impl Browser for Core {
         call(|| unsafe { bc::bc_agent_hand_off(agent.as_ptr(), tab) })
     }
 
-    fn take_back(&self, tab: u64, _: &mut App) {
-        unsafe { bc::bc_tab_take_back(tab) };
-    }
-
     fn hand_back(&self, tab: u64) -> bool {
         unsafe { bc::bc_tab_hand_back(tab) }
     }

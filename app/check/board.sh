@@ -26,7 +26,7 @@
 # its file in the system's file manager from its note's button, last of the steps; after it, that
 # the page the bar's ↩ loaded over a Board had the keyboard is judged.
 # An agent gets nothing of a Board, wherever the user opens one: one New Board made, one opened from
-# Library › Boards, and one whose address the user typed into the agent's own tab, taken over. Its
+# Library › Boards, and one whose address the user typed into the agent's own tab, watched. Its
 # list_tabs leaves each out, read_page, snapshot, screenshot and click on it are refused as on a tab
 # not its own, each refusal in the activity log, and nothing logged names the Board.
 
@@ -323,8 +323,8 @@ expect "^browser: loaded [0-9]* chrome://board/$attic_id\$" "Library › Boards 
 attic_tab=$(grep "^browser: loaded [0-9]* chrome://board/$attic_id\$" "$log" | tail -1 | cut -d' ' -f3)
 gets_nothing "$attic_tab" "opened from Library › Boards"
 
-# The user takes the agent's tab over from its page, watched in the conversation, and types a
-# Board's address into it: the tab, in the agent's Space and handed back, still gives the agent
+# The user watches the agent's tab in the conversation and types a Board's address into it, which
+# takes nothing from the agent (#4462): the tab, in the agent's Space and still its own, gives it
 # nothing. The Board is one with no tab, open or archived, so the bar loads it rather than going to
 # a tab of it.
 cellar=$(printf 'c%.0s' $(seq 32))
@@ -333,7 +333,7 @@ printf '%s' cellar > "$boards/$cellar/name"
 printf '%s' '{"version": 1, "camera": {"x": 0, "y": 0, "zoom": 1}, "cards": []}' > "$boards/$cellar/board.json"
 session=$(sed -n 's/^browser: session \(session-[0-9]*\) of agent mcp-client as check$/\1/p' "$log" | tail -1)
 [ -n "$session" ] || fail "the agent's open_tab started no card: $(grep '^browser: session ' "$log" | tail -1)"
-# The bar's Take Over is for the tab the agent is at work in, which it is once it reads it.
+# The conversation pictures the tab the agent is at work in, which it is once it reads it.
 own=$(call read_page "{\"tab\":$agent_tab}")
 case "$own" in "Tab $agent_tab: "*) ;; *) fail "reading the agent's own tab answered: $own" ;; esac
 await "^browser: agent mcp-client at work in $agent_tab\$" || fail "the agent's read of its own tab didn't put it at work there"
@@ -351,14 +351,10 @@ $(grep "^browser: task picture $agent_tab at " "$log" | tail -1 | cut -d' ' -f6-
 PICTURE
   send click $((wx + ww / 2)) $((wy + wh / 2))
   expect "^browser: task page $agent_tab in place\$" "a click on the agent's tab's picture didn't watch it"
-  send key return cmd
-  expect "^browser: agent mcp-client taken over in $agent_tab\$" "⌘↩ on the agent's page, watched, didn't take it over"
   go_from_bar "chrome://board/$cellar"
   expect "^browser: loaded $agent_tab chrome://board/$cellar\$" \
     "a Board's address typed in the agent's tab didn't load there: $(grep '^browser: loaded ' "$log" | tail -1)"
   ../tools/window-screenshot.sh "$pid" "$out/board-agent-tab.png" || fail "no window to capture"
-  send key return cmd
-  expect "^browser: agent mcp-client handed back $agent_tab\$" "⌘↩ didn't hand the agent's tab back"
   gets_nothing "$agent_tab" "typed into the agent's own tab"
 else
   echo "skip: board: a Board typed into the agent's own tab. Watching it takes clicks, and Browser wasn't the active app."

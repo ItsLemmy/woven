@@ -221,10 +221,10 @@ pub struct Stop {
     pub after: usize,
     /// How many of the task's steps came before it, which places it among them.
     pub traced: usize,
-    /// Acted on, or passed: a change of tier, Take over, or the task's end.
+    /// Acted on, or passed: a change of tier, its page moving past it, or the task's end.
     pub settled: bool,
     /// Whether the refused order's form asks for a card's details (`Outline::asks_for_card`),
-    /// which makes the user's step, once they take it over, paying.
+    /// which makes a wait on it paying.
     pub pays: bool,
 }
 
@@ -235,8 +235,8 @@ impl Stop {
     }
 }
 
-/// A step ilo refused that is the user's once they take its page over (#4410), by the refusal's
-/// own kind and never by the page's words: what the thread's line says while it waits on them.
+/// A step ilo refused of a kind the user does on the page, which its thread's line says while
+/// the thread waits on it (N1f–N1i, #4410), by the refusal's own kind and never by the page's words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pause {
     Order,
@@ -248,8 +248,8 @@ pub enum Pause {
 }
 
 impl Pause {
-    /// The user's step a take over of `stop`'s page makes, or None for a refusal of another kind,
-    /// which leaves the thread at work.
+    /// The step a wait on `stop` is, or None for a refusal of another kind, which is no step the
+    /// user does on the page.
     pub fn of(stop: &Stop) -> Option<Self> {
         match stop.why {
             Why::Order if stop.pays => Some(Self::Paying),
