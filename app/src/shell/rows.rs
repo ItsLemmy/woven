@@ -677,8 +677,45 @@ impl Shell {
             (false, true) => "Unload Tab",
             (false, false) => "Close Tab",
         };
+        self.row_end_button(("close", row), name, glyph, &palette)
+            .when(split, |button| {
+                button
+                    .on_mouse_move(cx.listener(|shell, event: &MouseMoveEvent, _, cx| {
+                        shell.alt_on_close(event.modifiers.alt, cx)
+                    }))
+                    .on_hover(cx.listener(move |shell, hovered: &bool, window, cx| {
+                        // Off it, only its own: the pointer may be on another's already.
+                        if *hovered || shell.on_split_close.is_some_and(|(on, _)| on == row) {
+                            shell.on_split_close = hovered.then(|| (row, window.modifiers().alt));
+                            cx.notify();
+                        }
+                    }))
+            })
+            // A pinned tab closed unloads, which the core does for the same call.
+            .on_click(cx.listener(move |shell, event: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                if split && event.modifiers().alt {
+                    log!("browser: command separate-split via sidebar");
+                    shell.on_split_close = None;
+                    return shell.separate_all(row, cx);
+                }
+                log!("browser: command close-tab via sidebar");
+                shell.close_row(row, cx);
+            }))
+    }
+
+    /// The button at a line's end under the pointer, `glyph` in its pressable square at the
+    /// plate's end: a tab row's ✕ or − and a thread's ✕ are this one form. Its press isn't the
+    /// line's, which would show the tab or thread before it went.
+    pub(super) fn row_end_button(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        name: &'static str,
+        glyph: SharedString,
+        palette: &crate::palette::Palette,
+    ) -> gpui::Stateful<gpui::Div> {
         div()
-            .id(("close", row))
+            .id(id)
             .when(self.a11y, |button| button.button_named(name))
             .flex_none()
             .ml(px(4.))
@@ -697,32 +734,7 @@ impl Shell {
                     .size(px(CLOSE_GLYPH))
                     .text_color(palette.text(SECONDARY)),
             )
-            .when(split, |button| {
-                button
-                    .on_mouse_move(cx.listener(|shell, event: &MouseMoveEvent, _, cx| {
-                        shell.alt_on_close(event.modifiers.alt, cx)
-                    }))
-                    .on_hover(cx.listener(move |shell, hovered: &bool, window, cx| {
-                        // Off it, only its own: the pointer may be on another's already.
-                        if *hovered || shell.on_split_close.is_some_and(|(on, _)| on == row) {
-                            shell.on_split_close = hovered.then(|| (row, window.modifiers().alt));
-                            cx.notify();
-                        }
-                    }))
-            })
-            // Not the row's press, which would show the tab before closing it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            // A pinned tab closed unloads, which the core does for the same call.
-            .on_click(cx.listener(move |shell, event: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                if split && event.modifiers().alt {
-                    log!("browser: command separate-split via sidebar");
-                    shell.on_split_close = None;
-                    return shell.separate_all(row, cx);
-                }
-                log!("browser: command close-tab via sidebar");
-                shell.close_row(row, cx);
-            }))
     }
 
     /// ⌥ is held, or not: a split row's ✕ or − under the pointer shows separate while it is.

@@ -563,3 +563,32 @@ fn a_page_off_limits_keeps_its_site_alone_in_the_log(cx: &mut TestAppContext) {
 }
 
 mod typed;
+
+/// A working thread archived is stopped first, with nothing asked, and ⌘Z's Restore brings it
+/// back stopped, in its place among the threads (#4535).
+#[gpui::test]
+fn an_archived_working_thread_comes_back_stopped_in_its_place(cx: &mut TestAppContext) {
+    let run = Run::new("card-archived-working", cx);
+    let (_, _) = at_work(&run, 1, cx);
+    let (agent, _) = at_work(&run, 2, cx);
+    let (_, _) = at_work(&run, 3, cx);
+    let order = |cx: &mut TestAppContext| -> Vec<String> {
+        (run.agents).read_with(cx, |agents, cx| {
+            (agents.shown_cards(cx).into_iter())
+                .map(|card| card.agent.to_string())
+                .collect()
+        })
+    };
+    let before = order(cx);
+    assert_eq!(run.state(&agent, cx), State::Working);
+    (run.agents).update(cx, |agents, cx| {
+        _ = agents.task_action(&agent, TaskAction::Dismiss, cx)
+    });
+    assert_eq!(run.state(&agent, cx), State::Stopped);
+    assert!(!order(cx).contains(&agent));
+    (run.agents).update(cx, |agents, cx| {
+        _ = agents.task_action(&agent, TaskAction::Restore, cx)
+    });
+    assert_eq!(run.state(&agent, cx), State::Stopped);
+    assert_eq!(order(cx), before, "not back in its place");
+}

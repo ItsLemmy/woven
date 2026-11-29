@@ -20,6 +20,7 @@ use crate::shell::knot::Knot;
 use crate::shell::noted::noted;
 use crate::shell::page_ends::StripStop;
 use crate::shell::{PLATE_INSET, Slot, TILE, TITLE, dashed_plate};
+use crate::tokens::shell::CLOSE_RIGHT;
 use crate::tokens::shell::task::SLOT_DASH;
 use crate::tokens::shell::task_card::{
     DOT, FROM_INK, FROM_MARK, GLYPH, GLYPH_GAP, LINE_X, NEEDS_LINE, ON_PRIMARY, ON_PRIMARY_LIGHT,
@@ -82,6 +83,9 @@ pub(super) const UNREAD: &str = "Unread";
 
 /// What a thread's row is called after its name and state, as a tab's is called a tab (N3).
 pub(super) const THREAD: &str = "Thread";
+
+/// What a thread's ✕ and its menu's item do, as a tab's Archive Tab.
+pub(super) const ARCHIVE_THREAD: &str = "Archive Thread";
 
 /// What a card says to the screen reader after its title, as drawn (N3): at work the state's
 /// word, which its mark draws; waiting its second line; finished and not seen, the dot's word
@@ -273,8 +277,11 @@ impl Shell {
         let coming = self.task_list.coming.get(&card.agent);
         let rest = self.slide(Slot::Task(n)) == 0. && coming.is_none_or(|ease| !ease.moving(now));
         let opacity = coming.map_or(1., |ease| ease.at(now));
-        let body = self.card_line(card, placed.form, framed == Framed::Own);
         let agent = card.agent.clone();
+        // Under the pointer its ✕ shows at the line's end, as a tab row's does.
+        let hovered = self.task_list.hovered == Some(n) && !self.page_keyed;
+        let close = hovered.then(|| self.thread_close(n, agent.clone(), cx));
+        let body = self.card_line_with(card, placed.form, framed == Framed::Own, close);
         // An outside app's name after the title, then what the card says of its state, as drawn.
         let mut name = card.title.to_string();
         if outside(card) {
@@ -335,21 +342,78 @@ impl Shell {
             .child(drawn)
             .child(body)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when_some(tip, |frame, tip| {
-                frame.on_hover(cx.listener(move |shell, hovered: &bool, _, cx| {
-                    let drawn = shell.task_list.plates_drawn.borrow().get(&n).copied();
-                    let tip = drawn.filter(|_| *hovered).map(|frame| {
-                        let anchor = crate::tooltip::Anchor::under(frame, shell.viewport);
-                        (crate::tooltip::Tip::named(tip.clone()), anchor)
-                    });
-                    shell.hover_tip(tip, cx);
-                }))
-            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let agent = agent.clone();
+                    move |shell, event: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        shell.thread_menu(agent.clone(), event.position, cx)
+                    }
+                }),
+            )
+            .on_hover(cx.listener(move |shell, hovered: &bool, _, cx| {
+                shell.hover_thread(n, *hovered, cx);
+                let Some(tip) = &tip else { return };
+                let drawn = shell.task_list.plates_drawn.borrow().get(&n).copied();
+                let tip = drawn.filter(|_| *hovered).map(|frame| {
+                    let anchor = crate::tooltip::Anchor::under(frame, shell.viewport);
+                    (crate::tooltip::Tip::named(tip.clone()), anchor)
+                });
+                shell.hover_tip(tip, cx);
+            }))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 log!("browser: command show-task via task card");
                 shell.show_line(agent.clone(), cx)
             }));
         block.child(frame).into_any_element()
+    }
+
+    /// The pointer came onto card `n`'s line or left it: its ✕ comes and goes with it, at once,
+    /// as a tab row's does.
+    fn hover_thread(&mut self, n: u64, hovered: bool, cx: &mut Context<Self>) {
+        let list = &mut self.task_list;
+        match hovered {
+            true => list.hovered = Some(n),
+            false if list.hovered == Some(n) => list.hovered = None,
+            false => return,
+        }
+        cx.notify();
+    }
+
+    /// A thread's ✕, a tab row's in its place and form, which archives it.
+    fn thread_close(
+        &self,
+        n: u64,
+        agent: SharedString,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let glyph = crate::shell::assets::bars_path(45.);
+        self.row_end_button(("close-thread", n), ARCHIVE_THREAD, glyph, &self.palette)
+            // The line keeps `line-x` at its end; the button keeps a tab row's `close-right`.
+            .mr(px(CLOSE_RIGHT - LINE_X))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                log!("browser: command archive-thread via sidebar");
+                shell.dismiss_task(agent.clone(), cx)
+            }))
+    }
+
+    /// The menu a right-click on a thread's line shows: Archive Thread, as a tab's has Archive
+    /// Tab.
+    pub(in crate::shell) fn thread_menu(
+        &mut self,
+        agent: SharedString,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.end_hovers(cx);
+        let action: crate::shell::menus::MenuAction = Box::new(move |shell, cx| {
+            log!("browser: command archive-thread via thread menu");
+            shell.dismiss_task(agent.clone(), cx)
+        });
+        let items = vec![(crate::shell::MenuEntry::new(ARCHIVE_THREAD, true), action)];
+        self.show_menu(items, position, None, cx);
     }
 
     /// How `card` is framed: in its stage's colour while its thread is the one shown and the
@@ -422,6 +486,17 @@ impl Shell {
     /// title, in the text's ink, nothing in it to press. First run's Other apps step draws its
     /// sample with it too, so the sample can't drift from the sidebar's line.
     pub(in crate::shell) fn card_line(&self, card: &Card, form: Form, shown: bool) -> AnyElement {
+        self.card_line_with(card, form, shown, None)
+    }
+
+    /// `card_line`, with `close` at the title's end in place of its dot.
+    fn card_line_with(
+        &self,
+        card: &Card,
+        form: Form,
+        shown: bool,
+        close: Option<gpui::Stateful<gpui::Div>>,
+    ) -> AnyElement {
         #[cfg(test)]
         LINES.with_borrow_mut(|lines| lines.push((card.title.clone(), form)));
         let weight = match shown {
@@ -440,7 +515,9 @@ impl Shell {
             Form::Unseen => Some(Hsla::from(self.palette.ink)),
             Form::Waits if !outside(card) => Some(Hsla::from(self.palette.needs_you)),
             _ => None,
-        };
+        }
+        // The row's ✕ takes the dot's place while it shows, as on a tab's row.
+        .filter(|_| close.is_none());
         let n = super::number(&card.agent);
         let dot = dot.map(|ink| {
             (div().flex_none().size(px(DOT)).rounded_full().bg(ink))
@@ -474,7 +551,8 @@ impl Shell {
             .child(mark)
             .child(self.card_title(card, weight, ink))
             .children(dot)
-            .children(from);
+            .children(from)
+            .children(close);
         let needs = look(card, form).needs.then(|| {
             let words = second_line(card, form, &self.waiting_site(card));
             div()
