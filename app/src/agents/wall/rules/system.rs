@@ -156,7 +156,8 @@ pub const SYSTEM: &[Allow] = &[
         "subpath",
         &["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/libexec"],
     ),
-    // A terminal's basics.
+    // A terminal's basics. A terminal's own pty is base.sb's, by its extension, so a walled
+    // program opens no other terminal's.
     allow("file-read*", "regex", &["^/dev/fd/(0|1|2)$"]),
     allow("file-write*", "regex", &["^/dev/fd/(1|2)$"]),
     allow(
@@ -174,9 +175,6 @@ pub const SYSTEM: &[Allow] = &[
         "regex",
         &["^/dev/.*$", "^/dev/tty[^/]*$", "^/dev/pty[^/]*$"],
     ),
-    allow("file-read* file-write*", "regex", &["^/dev/ttys[0-9]+$"]),
-    allow("file-read* file-write*", "literal", &["/dev/ptmx"]),
-    allow("file-ioctl", "regex", &["^/dev/ttys[0-9]+$"]),
 ];
 
 /// What a program's start asks of the system that isn't a path, as upstream has it.

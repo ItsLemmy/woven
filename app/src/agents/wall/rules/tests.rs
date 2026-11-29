@@ -880,6 +880,101 @@ fn a_program_named_alone_starts_inside_the_whole_text() {
     );
 }
 
+/// A terminal's ttys are the base's alone: its pty extension decides which a walled program
+/// opens, so nothing after it names a tty or the pty master, which as a later rule would win and
+/// open the user's other terminals.
+#[test]
+fn no_tty_is_allowed_after_the_bases_pty_extension() {
+    for shape in shapes() {
+        let text = text(&shape);
+        for line in ours(&text).lines() {
+            for named in ["/dev/ttys", "/dev/ptmx", "/dev/pty"] {
+                let opens = line.starts_with("(allow")
+                    && !line.starts_with("(allow file-read-metadata")
+                    && line.contains(named);
+                assert!(!opens, "{shape:?} {line}");
+            }
+        }
+    }
+}
+
+/// A walled shell can't open a terminal it wasn't given: a pty made outside, as another
+/// terminal's is, is refused for reading and writing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_walled_shell_opens_no_terminal_of_anothers() {
+    use std::process::Stdio;
+    let (mut master, mut slave) = (0, 0);
+    let mut name = [0 as libc::c_char; 128];
+    // SAFETY: openpty writes the two descriptors and the slave's name into what's passed.
+    let made = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            name.as_mut_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(made, 0);
+    // SAFETY: openpty wrote a terminated name.
+    let tty = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }
+        .to_string_lossy()
+        .into_owned();
+    assert!(tty.starts_with("/dev/ttys"), "{tty}");
+    let folder = Folder::new("tty");
+    let made = |name: &str| {
+        let path = folder.0.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let (task, tmp, home) = (
+        made("Tasks/task"),
+        made("Tasks/.tmp/0123456789abcdef"),
+        made("home"),
+    );
+    let place = Places::make(&folder.0.join("places")).unwrap();
+    let config = folder.0.join("Tasks/task.json");
+    let paths = Paths {
+        task_dir: &task,
+        config: &config,
+        tmp: &tmp,
+        socket: &folder.0.join("Agents.sock"),
+        program: Program::Folder(Path::new("/bin")),
+        bridge: Path::new("/bin/sh"),
+        cli_home: &home,
+        claude_config: None,
+        project: None,
+        developer: None,
+    };
+    let rules = rules_for(&paths, place.mark()).unwrap();
+    let wall = super::super::Wall::inside(&rules, &[]).unwrap();
+    let mut command = wall.command(Path::new("/bin/sh"));
+    let script = "(echo typed > \"$0\") 2>/dev/null && echo wrote || echo refused; \
+                  (: < \"$0\") 2>/dev/null && echo read || echo refused";
+    command
+        .args(["-c", script, &tty])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let (mut child, rising) = wall.start(&mut command).unwrap();
+    drop(child.stdin.take());
+    let risen = rising.expect("a walled start").risen();
+    let output = child.wait_with_output().unwrap();
+    // SAFETY: both are ours, from openpty, and closed once.
+    unsafe {
+        libc::close(slave);
+        libc::close(master);
+    }
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(risen, Ok(()), "{err}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "refused\nrefused\n",
+        "{err}"
+    );
+}
+
 /// An app's Developer folder is taken in its one form alone: directly in the system's Applications
 /// folder, one app, its name not hidden, nothing above or beside it, nothing walking up.
 #[test]
