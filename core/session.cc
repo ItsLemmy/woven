@@ -1470,7 +1470,7 @@ class Saver : public base::ImportantFileWriter::BackgroundDataSerializer {
     }
     // The profile the browser started in loaded before the settings were read.
     ApplyAdBlocking();
-    ApplyAutoPictureInPicture(/*changed=*/false);
+    ApplyAutoPictureInPicture();
     ApplyWebRtc();
     ApplyAppearance();
     ArchiveDefaultRead();
