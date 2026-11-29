@@ -964,9 +964,17 @@ fn put_off(agents: &Entity<Agents>, agent: &str, tab: u64, cx: &mut TestAppConte
 }
 
 /// The page of `agent`'s `tab` asks for the user's passkey: the core holds the tab for them.
-fn passkey(agents: &Entity<Agents>, browser: &Made, agent: &str, tab: u64, cx: &mut TestAppContext) {
+fn passkey(
+    agents: &Entity<Agents>,
+    browser: &Made,
+    agent: &str,
+    tab: u64,
+    cx: &mut TestAppContext,
+) {
     browser.held.borrow_mut().insert(tab);
-    agents.update(cx, |agents, cx| agents.session_ended(agent, tab, "passkey", cx));
+    agents.update(cx, |agents, cx| {
+        agents.session_ended(agent, tab, "passkey", cx)
+    });
 }
 
 /// The switch is off at first, and the server runs only while it's on: on, its socket or pipe is
@@ -1608,7 +1616,9 @@ fn a_tab_the_user_holds_is_listed_without_its_page(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(order, [20, 21, 22, 25]);
 
-    agents.update(cx, |agents, cx| agents.let_go(21, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(21, held::Event::HandBack, cx)
+    });
     assert!(list(cx).contains("21  Wiki  https://en.wikipedia.org/wiki/Rust"));
 }
 
@@ -4221,7 +4231,9 @@ fn a_handoff_not_handed_back_answers_after_15_minutes(cx: &mut TestAppContext) {
     assert_eq!(status[0].held, [(20, "Sign in to example.com".into())]);
     assert_eq!(log(&agents, "claude-code", cx)[0].0, "not handed back");
 
-    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(20, held::Event::HandBack, cx)
+    });
     assert!(browser.held.borrow().is_empty());
     assert_eq!(log(&agents, "claude-code", cx)[0].0, "handed back");
 }
@@ -4250,7 +4262,9 @@ fn two_tabs_handed_off_at_once_come_back_in_either_order(cx: &mut TestAppContext
         "a second tab's hand-off waited for the first's"
     );
 
-    agents.update(cx, |agents, cx| agents.let_go(21, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(21, held::Event::HandBack, cx)
+    });
     cx.run_until_parked();
     assert!(
         !second.recv().unwrap().error,
@@ -4265,7 +4279,9 @@ fn two_tabs_handed_off_at_once_come_back_in_either_order(cx: &mut TestAppContext
         "tab 20 left the user with tab 21"
     );
 
-    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(20, held::Event::HandBack, cx)
+    });
     cx.run_until_parked();
     assert!(
         !first.recv().unwrap().error,
@@ -4830,7 +4846,9 @@ fn a_wait_reads_nothing_once_the_tab_is_the_users(cx: &mut TestAppContext) {
         (entry.action.as_ref(), entry.refused.as_ref()),
         ("navigate", HELD)
     );
-    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(20, held::Event::HandBack, cx)
+    });
 
     let wait = json!({ "action": "wait", "text": "Thanks", "seconds": 2 });
     let run = call(
@@ -4875,7 +4893,9 @@ fn a_handoff_waits_for_the_user_to_hand_the_tab_back(cx: &mut TestAppContext) {
         "the handoff answered before the tab came back"
     );
 
-    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(20, held::Event::HandBack, cx)
+    });
     let back = handed.recv().unwrap();
     assert!(back.text.starts_with("The user handed tab 20 back."));
     assert_eq!(shown(&agents, cx), None);
@@ -4996,7 +5016,9 @@ fn a_tab_the_user_kept_stays_theirs_until_they_hand_it_back(cx: &mut TestAppCont
 
     let back = call(&agents, "claude-code", "ask_for_tab", reason, cx);
     assert!(shown(&agents, cx).is_some(), "asking again didn't ask");
-    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(20, held::Event::HandBack, cx)
+    });
     assert!(
         back.recv()
             .unwrap()
@@ -5026,7 +5048,9 @@ fn a_pages_passkey_hands_its_tab_to_the_user(cx: &mut TestAppContext) {
         "Handed you a tab for your passkey"
     );
 
-    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(20, held::Event::HandBack, cx)
+    });
     let status = agents.read_with(cx, |agents, _| agents.status());
     assert!(status.iter().all(|status| status.held.is_empty()));
     assert_eq!(log(&agents, "claude-code", cx)[0].0, "handed back");
@@ -5057,7 +5081,9 @@ fn an_agent_closes_only_its_own_tabs(cx: &mut TestAppContext) {
         cx,
     );
     assert_eq!(held.recv().unwrap().text, HELD);
-    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(20, held::Event::HandBack, cx)
+    });
 
     let closed = call(
         &agents,
@@ -5178,7 +5204,9 @@ fn a_sign_in_the_browser_asks_for_hands_the_tab_to_the_user(cx: &mut TestAppCont
         ToolResult::failed(tools::Kind::Yours, HELD)
     );
 
-    agents.update(cx, |agents, cx| agents.let_go(30, held::Event::HandBack, cx));
+    agents.update(cx, |agents, cx| {
+        agents.let_go(30, held::Event::HandBack, cx)
+    });
     let back = opened.recv().unwrap();
     assert!(!back.error);
     assert!(
@@ -9033,7 +9061,8 @@ mod tasks {
                 loads
             }
             "ask_for_tab" => {
-                put_off(agents, agent, 30, cx);
+                // The user holds page 30 for its passkey, if not already, as a tab can't be taken.
+                passkey(agents, browser, agent, 30, cx);
                 let reason = json!({ "reason": "To go on", "tab": 30 });
                 begun(agents, agent, "ask_for_tab", reason, cx)
             }
@@ -9094,6 +9123,10 @@ mod tasks {
                 let looks = |cx: &mut TestAppContext| {
                     begun(&agents, &agent, "snapshot", json!({ "tab": other }), cx)
                 };
+                // The page asked back is the user's before either step: its hold is no wait.
+                if wait == "ask_for_tab" {
+                    passkey(&agents, &browser, &agent, 30, cx);
+                }
                 let before = step_first.then(|| looks(cx));
                 let _waits = waits_on_user(&agents, &browser, &agent, &agent, wait, cx);
                 let _after = before.is_none().then(|| looks(cx));
@@ -9139,6 +9172,10 @@ mod tasks {
                     let page = json!({ "tab": other });
                     begun(&agents, "claude-code", "snapshot", page, cx)
                 };
+                // The page asked back is the user's before either step: its hold is no wait.
+                if wait == "ask_for_tab" {
+                    passkey(&agents, &browser, "claude-code", 30, cx);
+                }
                 let before = (step_first == Some(true)).then(|| looks(cx));
                 let _waits = waits_on_user(&agents, &browser, "claude-code", &key, wait, cx);
                 let _after = (step_first == Some(false)).then(|| looks(cx));
@@ -10107,6 +10144,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            typing: false,
         };
         let lines = fold(
             &[],
@@ -10160,6 +10198,7 @@ mod tasks {
                 picture: None,
                 close: None,
                 notes: None,
+                typing: false,
             };
             let lines = fold(
                 &[],
@@ -10434,6 +10473,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            typing: false,
         };
         let mut messages = vec![message(Who::User, "Museum hours", 0)];
         let mut trace = vec![step("open_tab", 1, 1, Some(3))];
@@ -10523,6 +10563,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            typing: false,
         };
         let took = |trace: &[Traced]| {
             let messages = [
@@ -10589,6 +10630,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            typing: false,
         }];
         let fold_with = |stopped: &[usize]| {
             fold(
@@ -10678,6 +10720,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            typing: false,
         }];
         let mut messages = vec![
             message(Who::User, "Museum hours", 0),
@@ -10735,6 +10778,7 @@ mod tasks {
             picture: None,
             close: None,
             notes: None,
+            typing: false,
         };
         let messages = [Message {
             who: Who::User,
@@ -14007,7 +14051,9 @@ mod sessions {
         assert_eq!((lines[0].1, lines[0].2), (20, false));
         assert!(matches!(handing.try_recv(), Err(mpsc::TryRecvError::Empty)));
 
-        agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+        agents.update(cx, |agents, cx| {
+            agents.let_go(20, held::Event::HandBack, cx)
+        });
         let answer = handing.recv().unwrap();
         assert!(!answer.error);
         assert_eq!(
@@ -14094,7 +14140,9 @@ mod sessions {
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!((lines[0].1, lines[0].2), (20, false));
 
-        agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+        agents.update(cx, |agents, cx| {
+            agents.let_go(20, held::Event::HandBack, cx)
+        });
         let answer = asking.recv().unwrap();
         assert!(!answer.error, "{answer:?}");
         assert!(
@@ -14242,7 +14290,9 @@ mod sessions {
         assert!(agents.read_with(cx, |agents, _| agents.is_live(Client::ClaudeCode)));
         assert!(browser.disconnected.borrow().is_empty());
 
-        agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+        agents.update(cx, |agents, cx| {
+            agents.let_go(20, held::Event::HandBack, cx)
+        });
         assert_eq!(
             handing.recv().unwrap().text,
             "The user handed tab 20 back. Take a snapshot to see where it is now."
@@ -15866,7 +15916,9 @@ mod sessions {
         let reason = json!({ "tab": 20, "reason": "Sign in to example.com" });
         let handed = call_as(&agents, 5, "hand_off", reason, cx);
         said("the handoff", cx);
-        agents.update(cx, |agents, cx| agents.let_go(20, held::Event::HandBack, cx));
+        agents.update(cx, |agents, cx| {
+            agents.let_go(20, held::Event::HandBack, cx)
+        });
         assert!(!handed.recv().unwrap().error);
         answered(&agents, 5, cx);
 
@@ -16133,6 +16185,7 @@ mod sign_ins;
 #[cfg(unix)]
 mod strands;
 mod switches;
+mod typing;
 mod uploads;
 mod went_to;
 #[cfg(unix)]

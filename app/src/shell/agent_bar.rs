@@ -130,13 +130,3 @@ impl Shell {
 pub(super) fn stop_keys() -> String {
     keystroke_label(STOP_KEY)
 }
-
-/// What the bar says, its title and the line under it, and the tab it's about.
-pub(super) fn bar_words(bar: &Bar) -> (String, String, u64) {
-    match bar {
-        Bar::Working {
-            name, doing, tab, ..
-        } => (format!("{name} is at work"), doing.to_string(), *tab),
-        Bar::Held { name, why, tab } => (format!("{name} needs you"), why.to_string(), *tab),
-    }
-}

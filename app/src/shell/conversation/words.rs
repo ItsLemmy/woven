@@ -3,10 +3,10 @@
 //! here (#4086). The tiers' names are the tier table's (agents/tier.rs).
 
 use crate::agents::kept;
+use crate::agents::task::Folded;
 use crate::agents::task::ilo::{
     HelpersLimit as Limit, IloButton, IloKind, LeftOut, NotGiven, SignedInWith,
 };
-use crate::agents::task::{Folded, Live};
 use crate::agents::tier::{self, Tier, Why};
 use crate::agents::tools::StepKind;
 use crate::product::PRODUCT;

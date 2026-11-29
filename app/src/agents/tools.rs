@@ -1073,6 +1073,11 @@ const PROGRAM_SEARCHED: &str = "web_search";
 /// all the browser sees is that the page moved on.
 pub const MOVED_ON: &str = "moved on";
 
+/// A call held while the user's keyboard is in a field of its tab's page (#4462): its step's line
+/// while it waits (FW1), and the activity log's entry once it goes on (FW2).
+pub const TYPING: &str = "Waiting while you type";
+pub const TYPED: &str = "waited while typing";
+
 /// What a step typed shows up to, in characters.
 pub const TYPED_SHOWN: usize = 40;
 
@@ -1771,6 +1776,7 @@ pub fn describe(action: &str) -> &'static str {
         "ask_for_tab" => "Asked for a tab back",
         "kept" => "You kept the tab",
         MOVED_ON => "Took the tab back when the page moved on",
+        TYPED => "Waited while you typed",
         "run_steps" => "Ran steps",
         "wait" => "Waited for the page",
         "check" => "Looked for text on the page",

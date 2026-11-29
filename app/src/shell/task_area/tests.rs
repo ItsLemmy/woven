@@ -1224,7 +1224,7 @@ fn command_return_in_a_threads_page_is_the_pages(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_agent_is_at_work_in_no_tab_once_it_closes_the_one_it_was_in(cx: &mut TestAppContext) {
     use crate::shell::agent_bar::Bar;
-    let (shell, host, cx) = shell_with_task(cx);
+    let (shell, _host, cx) = shell_with_task(cx);
     still(cx);
     let view = conversation(cx);
     shell.update(cx, |shell, cx| shell.open_task(3, view, cx));
