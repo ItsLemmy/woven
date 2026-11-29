@@ -369,9 +369,9 @@ impl Agents {
         // begin it says where they are, however it ended.
         // A thread in ilo's own loop always takes a reply, from what its card keeps or its
         // conversation so far: only having nowhere to work stands in its field's place.
-        let Some(cli) = task.cli() else {
+        if task.cli().is_none() {
             return;
-        };
+        }
         let held = record.is_some_and(|record| !record.gone) && self.kept_root().is_some();
         if task.from_before() && lines.is_empty() && held {
             return lines.push(line(KEPT_HERE, IloKind::KeptHere));
