@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::agents::HeldPage;
+use crate::agents::task::ilo::{self, IloButton};
 use crate::agents::tier::Pause;
 
 /// What Claude Code's session shows: its card's dot, kind of wait and word, and whether its
@@ -145,22 +146,176 @@ fn a_hand_off_of_another_page_is_the_plain_step(cx: &mut TestAppContext) {
     );
 }
 
-/// A checkout whose form holds `button` and a card's number marked as one by its autofill kind
-/// (`cc-number`, which the core reads as a secret) or, unmarked, a field named so.
-fn card_form_tree(button: &str, marked: bool) -> String {
-    let mut number = json!({ "nodeId": "3", "role": { "value": "textbox" },
-        "name": { "value": "Card number" }, "backendDOMNodeId": 61, "autofilled": false });
-    number["secret"] = json!(marked);
-    json!({ "nodes": [
-        { "nodeId": "1", "role": { "value": "RootWebArea" }, "name": { "value": "Checkout" },
-          "childIds": ["2"] },
-        { "nodeId": "2", "role": { "value": "form" }, "name": { "value": "" },
-          "backendDOMNodeId": 60, "childIds": ["3", "4"] },
-        number,
-        { "nodeId": "4", "role": { "value": "button" }, "name": { "value": button },
-          "backendDOMNodeId": 62 },
-    ]})
-    .to_string()
+/// A field as the core outlines it, by the secret its autocomplete marks it for.
+#[derive(Clone, Copy, Debug)]
+enum Field {
+    /// A card's (`cc-number`): `BC_SECRET_KIND_CARD`.
+    Card,
+    /// A one-time code's (`one-time-code`): `BC_SECRET_KIND_CODE`.
+    Code,
+    /// A secret of no kind named, as a core outlines it that can't say which.
+    Secret,
+    /// A field named a card's number that the page doesn't mark.
+    Unmarked,
+}
+
+/// A form holding a field for each of `fields`, then `button`, as the core outlines it: a field's
+/// kind only, never what it holds.
+fn form_tree(button: &str, fields: &[Field]) -> String {
+    let field = |(each, node): (&Field, i64)| {
+        let name = match each {
+            Field::Code => "Code we texted you",
+            _ => "Card number",
+        };
+        let mut field = json!({ "nodeId": format!("f{node}"), "role": { "value": "textbox" },
+            "name": { "value": name }, "backendDOMNodeId": node, "autofilled": false,
+            "secret": !matches!(each, Field::Unmarked) });
+        match each {
+            Field::Card => field["secret_kind"] = json!(1),
+            Field::Code => field["secret_kind"] = json!(2),
+            Field::Secret | Field::Unmarked => {}
+        }
+        field
+    };
+    let mut ids: Vec<String> = (61..61 + fields.len() as i64)
+        .map(|node| format!("f{node}"))
+        .collect();
+    ids.push("b".into());
+    let mut nodes = vec![
+        json!({ "nodeId": "1", "role": { "value": "RootWebArea" }, "name": { "value": "Checkout" },
+          "childIds": ["2"] }),
+        json!({ "nodeId": "2", "role": { "value": "form" }, "name": { "value": "" },
+          "backendDOMNodeId": 60, "childIds": ids }),
+    ];
+    nodes.extend(fields.iter().zip(61..).map(field));
+    nodes.push(json!({ "nodeId": "b", "role": { "value": "button" },
+        "name": { "value": button }, "backendDOMNodeId": 90 }));
+    json!({ "nodes": nodes }).to_string()
+}
+
+/// Every button the ilo lines of Claude Code's conversation offer.
+fn offered(agents: &Entity<Agents>, cx: &mut TestAppContext) -> Vec<IloButton> {
+    let key = session_key(agents, "claude-code", cx);
+    agents.read_with(cx, |agents, cx| {
+        let lines = agents.conversation(&key, cx).unwrap().lines;
+        (lines.iter())
+            .filter_map(|line| match line {
+                task::Line::Ilo(line) => Some(ilo::buttons(line)),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    })
+}
+
+/// A wait on a refused order is paying only where its form has a card's field, a `cc-*` kind: a
+/// form asking only for a one-time code, a secret too, is an order, and one asking for both is
+/// paying. Where the core names no kind, any secret stands for a card's (N1f, #4410).
+#[gpui::test]
+fn a_wait_on_a_refused_order_is_paying_only_over_a_cards_field(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let cases: [(&[Field], Pause); 4] = [
+        (&[Field::Card], Pause::Paying),
+        (&[Field::Code], Pause::Order),
+        (&[Field::Code, Field::Card], Pause::Paying),
+        (&[Field::Secret], Pause::Paying),
+    ];
+    for (fields, pause) in cases {
+        let tree = form_tree("Place order", fields);
+        let clicked = click_on(&agents, &browser, tree, "Place order", cx);
+        let refusal = clicked.try_recv().expect("refused at once");
+        assert!(refusal.error, "{fields:?}: {}", refusal.text);
+        assert_eq!(shows(&agents, cx).0, task::Dot::Working, "{fields:?}");
+        hands_off(&agents, 20, cx);
+        assert_eq!(shows(&agents, cx), waits_on(pause), "{fields:?}");
+        page_read(&agents, 20, false, cx);
+        assert_eq!(shows(&agents, cx), AT_WORK, "{fields:?}");
+    }
+}
+
+/// A hand-off at a page asking for a one-time code, or a password, with nothing refused on it, is
+/// the plain step: a secret's field alone is no paying.
+#[gpui::test]
+fn a_hand_off_at_a_code_or_a_password_is_the_plain_step(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let plain = (
+        task::Dot::Waiting,
+        task::Wait::Step(Step::HandOff),
+        task::Word::NeedsYou,
+        true,
+    );
+    for tree in [form_tree("Verify", &[Field::Code]), shop_tree()] {
+        let answer = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+        page_done(&agents, &browser, answer, tree, cx);
+        hands_off(&agents, 20, cx);
+        assert_eq!(shows(&agents, cx), plain);
+        page_read(&agents, 20, false, cx);
+        assert_eq!(shows(&agents, cx), AT_WORK);
+    }
+}
+
+/// The user's reply to a ⌘T thread ends its wait on a refused step, as the page moving past it
+/// does: the card is at work again, its knot too, and the tab is the thread's (#4462).
+#[gpui::test]
+fn a_reply_ends_a_wait_on_a_refused_step(cx: &mut TestAppContext) {
+    let run = super::kept::Run::new("paying", cx);
+    let agent = run.start(crate::agents::runner::Cli::Claude, cx);
+    // The thread's Space, the first the browser makes, holds its checkout.
+    let tab = 41;
+    let mut tabs = run.browser.tabs.borrow_mut();
+    tabs.retain(|(_, space, ..)| *space != 100);
+    tabs.push((tab, 100, "Checkout", "https://shop.example/checkout"));
+    drop(tabs);
+    let shown = |cx: &mut TestAppContext| {
+        run.agents.read_with(cx, |agents, cx| {
+            let card = agents.card(agents.task(&agent).unwrap(), cx);
+            let live = agents.conversation(&agent, cx).unwrap().live;
+            (card.dot, card.wait, card.word, live.waits())
+        })
+    };
+
+    let answer = call(&run.agents, &agent, "snapshot", json!({ "tab": tab }), cx);
+    let tree = form_tree("Place order", &[Field::Card]);
+    let outline = page_done(&run.agents, &run.browser, answer, tree, cx).text;
+    let named = "button \"Place order\" [";
+    let at = outline.find(named).expect("no Place order") + named.len();
+    let reference = &outline[at..at + outline[at..].find(']').unwrap()];
+    let click = json!({ "tab": tab, "ref": reference });
+    let clicked = call(&run.agents, &agent, "click", click, cx);
+    assert!(clicked.try_recv().expect("refused at once").error);
+    let reason = json!({ "tab": tab, "reason": "Pay, please." });
+    let _handed = call(&run.agents, &agent, "hand_off", reason, cx);
+    assert_eq!(shown(cx), waits_on(Pause::Paying));
+
+    (run.agents).update(cx, |agents, cx| agents.reply(&agent, "Paid.", cx));
+    cx.run_until_parked();
+    let after = shown(cx);
+    assert_eq!(after.0, task::Dot::Working, "it stayed amber: {after:?}");
+    assert!(!after.3, "the knot still waits");
+    assert!(
+        !run.browser.held.borrow().contains(&tab),
+        "the tab stayed the user's"
+    );
+}
+
+/// Waiting on a refused step, the thread's lines offer its page, never the page taken from the
+/// thread or handed back to it: a thread's tabs stay its tabs (#4462).
+#[gpui::test]
+fn a_wait_on_a_refused_step_offers_no_take_over_or_hand_back(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let tree = form_tree("Place order", &[Field::Card]);
+    let clicked = click_on(&agents, &browser, tree, "Place order", cx);
+    assert!(clicked.try_recv().expect("refused at once").error);
+    hands_off(&agents, 20, cx);
+    assert_eq!(shows(&agents, cx), waits_on(Pause::Paying));
+    let buttons = offered(&agents, cx);
+    assert!(buttons.contains(&IloButton::ShowPage), "{buttons:?}");
+    let words: Vec<_> = (buttons.iter())
+        .map(|each| crate::shell::conversation::words::button(*each))
+        .collect();
+    for gone in ["Take Over", "Hand Back"] {
+        assert!(!words.contains(&gone), "{gone} is offered: {words:?}");
+    }
 }
 
 /// A wait on a refused order is paying only where its form asks for a card, by its fields'
@@ -172,11 +327,11 @@ fn a_wait_on_a_refused_order_is_paying_only_where_its_form_asks_for_a_card(
 ) {
     let (agents, browser, _) = connected(cx);
     let cases = [
-        ("Place order", true, Pause::Paying),
-        ("Pay now", false, Pause::Order),
+        ("Place order", Field::Card, Pause::Paying),
+        ("Pay now", Field::Unmarked, Pause::Order),
     ];
-    for (button, marked, pause) in cases {
-        let tree = card_form_tree(button, marked);
+    for (button, field, pause) in cases {
+        let tree = form_tree(button, &[field]);
         let clicked = click_on(&agents, &browser, tree, button, cx);
         let refusal = clicked.try_recv().expect("refused at once");
         assert!(refusal.error, "{button}: {}", refusal.text);
