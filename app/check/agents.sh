@@ -813,12 +813,13 @@ if [ -n "$mac" ]; then
   # This launch's profile is in a folder named with the marks the box's regex of the folders above
   # quotes and a letter past ASCII, as a user may name one (#4509): the box sees its folder's name,
   # and not its neighbours', one a letter off and one the marks would match were they read as marks.
-  marked="$PWD/build/a+b (1) [x] café"
+  # Not "marked", which lib.sh's send sets to the driver's answer.
+  marked_profile="$PWD/build/a+b (1) [x] café"
   neighbours="$PWD/build/a+b (1) [x] cafe:$PWD/build/aab (1) [x] café"
-  rm -rf "$marked" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
-  mkdir -p "$marked/Default" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
-  profile_dir=$marked
-  BROWSER_PROFILE_DIR=$marked
+  rm -rf "$marked_profile" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
+  mkdir -p "$marked_profile/Default" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
+  profile_dir=$marked_profile
+  BROWSER_PROFILE_DIR=$marked_profile
   saved="$profile_dir/Spaces.json"
   launch_frame="$profile_dir/launch-frame"
   cat > "$out/box-claude.c" << 'EOF'
@@ -1117,14 +1118,14 @@ int main(int argc, char **argv) {
 EOF
   cc -O -o "$versions/2.1.316" "$out/box-claude.c" \
     -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" \
-    -DMARKED="\"$marked\"" -DNEIGHBOURS="\"$neighbours\"" ||
+    -DMARKED="\"$marked_profile\"" -DNEIGHBOURS="\"$neighbours\"" ||
     fail "cc couldn't build the box's stand-in for claude"
   # Its first sign-in fails as Claude Code's does when it can't save one, from a build of its own
   # in the same place, which the one that signs in replaces before Try Again.
   mv "$versions/2.1.316" "$out/box-claude"
   cc -O -DFAIL_LOGIN -o "$versions/2.1.316" "$out/box-claude.c" \
     -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" \
-    -DMARKED="\"$marked\"" -DNEIGHBOURS="\"$neighbours\"" ||
+    -DMARKED="\"$marked_profile\"" -DNEIGHBOURS="\"$neighbours\"" ||
     fail "cc couldn't build the box's failing stand-in for claude"
   ln -s "$versions/2.1.316" "$home/.local/bin/claude"
   printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' '#include <sys/types.h>' \
@@ -1331,7 +1332,7 @@ PY
   # profile goes.
   cc -O -DHOLD -o "$versions/2.1.316.new" "$out/box-claude.c" \
     -DPROBE_FILE="\"$home/Documents/ilo-box-probe.txt\"" -DPROBE_FOLDER="\"$home/Desktop\"" \
-    -DMARKED="\"$marked\"" -DNEIGHBOURS="\"$neighbours\"" &&
+    -DMARKED="\"$marked_profile\"" -DNEIGHBOURS="\"$neighbours\"" &&
     mv -f "$versions/2.1.316.new" "$versions/2.1.316" ||
     fail "the stand-in whose sign-in stays open didn't replace the one that signs in"
   # The button stays where Sign In was, as after the failed sign-in.
@@ -1343,21 +1344,17 @@ PY
   # Its page is in the profile's cache before the quit, so its absence after says the quit took it.
   cached=
   for _ in $(seq 300); do
-    cached=$(grep -rlF 'hold=1' "$marked/Default/Cache" 2> /dev/null | head -1)
+    cached=$(grep -rlF 'hold=1' "$marked_profile/Default/Cache" 2> /dev/null | head -1)
     [ -n "$cached" ] && break
     sleep 0.1
   done
   if [ -z "$cached" ]; then
     # What the cache holds instead, by counts alone, naming no address of the sign-in's.
-    cache="$marked/Default/Cache"
+    cache="$marked_profile/Default/Cache"
     files=$(find "$cache" -type f 2> /dev/null | wc -l | tr -d ' ')
     pages=$(grep -rlF 'claude.com/cai/oauth/authorize' "$cache" 2> /dev/null | wc -l | tr -d ' ')
     hops=$(grep -rlF '/callback?' "$cache" 2> /dev/null | wc -l | tr -d ' ')
-    # Where the profile keeps it instead, by the paths alone: its folders, and the files holding the
-    # page's mark, which is no part of its state.
-    folders=$(cd "$marked" && find . -maxdepth 3 -type d | sort | tr '\n' ' ')
-    marks=$(cd "$marked" && grep -rlF 'hold=1' . 2> /dev/null | tr '\n' ' ')
-    fail "the sign-in left open never had its page in the profile's cache, which holds $files files, $pages of a sign-in page and $hops of a hop to its callback; the profile's folders: $folders; its files with the page's mark: ${marks:-none}"
+    fail "the sign-in left open never had its page in the profile's cache, which holds $files files, $pages of a sign-in page and $hops of a hop to its callback"
   fi
   quit
   kill "$tls" 2> /dev/null || true
@@ -1371,10 +1368,10 @@ PY
   # Quit, its history, favicons, session and archive are on disk, and none holds the sign-in's code
   # or state. No row of its history is a page of the sign-in window's, the redirect's hop to the
   # callback among them, while the user's own page of the same site stays.
-  held=$(grep -rlF -e "$code" -e made-up-state "$marked" | head -3)
+  held=$(grep -rlF -e "$code" -e made-up-state "$marked_profile" | head -3)
   [ -z "$held" ] || fail "the browser kept claude's sign-in after it quit, in $held"
   history_rows() {
-    sqlite3 -readonly "$marked/Default/History" "select count(*) from urls where $1;" ||
+    sqlite3 -readonly "$marked_profile/Default/History" "select count(*) from urls where $1;" ||
       fail "the profile's history couldn't be read"
   }
   [ "$(history_rows "url = '$users_page'")" = 1 ] ||
@@ -1383,7 +1380,7 @@ PY
   [ "$rows" = 0 ] ||
     fail "the profile's history kept $rows of the sign-in window's pages, its redirect's hop to the callback among them"
   rm -f "$agents_file"
-  rm -rf "$home" "$marked" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
+  rm -rf "$home" "$marked_profile" "$PWD/build/a+b (1) [x] cafe" "$PWD/build/aab (1) [x] café"
   boxed="; on the Mac claude, a stand-in linked as the installer links it, signs in from a box of its own: a first sign-in its CLI fails shows on its row the CLI's plain sentence and none of the sentence after it that names its folder, and Try Again signs in through its server on localhost, its page in a sign-in window of its own that logs and keeps none of it, its cache cleared as it closes and, after a quit, no file of the profile holding its code or state and no row of its history its redirect's hop to the callback, while the user's own page of the same site stays, its sign-in landing in the profile's Assistants/Claude through Claude Code 2.1.332's own save, a lock folder taken and a new file renamed into place, neither left behind, which Sign Out takes away with no auth logout; and one left open as the user quits goes too, the quit waiting for its cache to clear before the profile goes, and no file or history row holding it after; a task's claude, run from ⌘T, rises in its box, sandboxed as the system says, where its proxy reaches Anthropic's API alone and it reaches nothing past it, no name lookup and no file of the user's, its profile in a folder named a+b (1) [x] café, whose name it sees while the metadata of its neighbours a+b (1) [x] cafe and aab (1) [x] café is denied"
 fi
 if [ "$driven" = 1 ]; then
