@@ -6634,3 +6634,4 @@ fn an_ask_from_cmd_t_over_a_thread_shows_the_thread_it_starts(cx: &mut TestAppCo
 }
 
 mod composer_rows;
+mod trace_rows;
