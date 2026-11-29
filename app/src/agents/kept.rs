@@ -17,10 +17,15 @@
 //!
 //! A kept task runs in a folder of its own, `Kept tasks/<id>` under the profile's, which the
 //! assistant files the conversation by. Nothing is ever put in it: it outlives the task's run only
-//! so the conversation can be found again, and removed. Removing is the assistant's own
-//! `purge <folder> --yes`, which takes out what its run in that folder left: the conversation, the
-//! folder's lines in the assistant's prompt history and its entry in the assistant's config. ilo
-//! itself reads and writes nothing of the assistant's.
+//! so the conversation can be found again, and removed.
+//!
+//! A boxed run writes nothing of its assistant's home but its own folder under `projects`, which
+//! its box names (wall.rs): the thread records that folder as the run starts, and when the thread
+//! goes ilo removes the folders it recorded, and nothing it would find by looking in `projects`
+//! (#4437). The file of ids names those folders, its only paths. Nothing keeps a run outside a
+//! box, as on Windows, to its folder, so the assistant's own `purge <folder> --yes` removes what
+//! it left: the conversation, the folder's lines in its prompt history and its entry in its
+//! config. ilo reads and writes nothing else of the assistant's.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -306,6 +311,9 @@ pub struct Record {
     /// The names of the places its runs left something running in, each until a later launch's
     /// sweep of it comes clean: a place's name alone, never its mark, a process or a path.
     pub left: Vec<String>,
+    /// The folders under its assistant's `projects` its boxed runs wrote, each recorded as the
+    /// run started, which go with it: none for a thread whose runs had no box.
+    projects: Vec<PathBuf>,
     /// Its removal is under way.
     removing: bool,
     /// Its removal failed: it's still there, for the user to try again.
@@ -375,6 +383,7 @@ impl Kept {
             gone: false,
             resumed: Vec::new(),
             left: Vec::new(),
+            projects: Vec::new(),
             removing: false,
             stuck: false,
         });
@@ -437,6 +446,26 @@ impl Kept {
                 (record.id.clone(), record.road.clone())
             })
             .collect()
+    }
+
+    /// `task`'s run started in a box that lets it write `project`, its own folder under its
+    /// assistant's `projects`: the folder goes with the task from now. One not shaped as a kept
+    /// run's is never recorded.
+    pub fn made(&mut self, task: &str, project: &Path) {
+        let Some(record) = self.of_mut(task).filter(|_| is_project(project)) else {
+            return;
+        };
+        if !record.projects.iter().any(|each| each == project) {
+            record.projects.push(project.to_path_buf());
+        }
+    }
+
+    /// The folders under the assistant's `projects` recorded for the conversation under `id`.
+    pub fn projects_of(&self, id: &Id) -> Vec<PathBuf> {
+        (self.records.iter())
+            .find(|record| record.id == *id)
+            .map(|record| record.projects.clone())
+            .unwrap_or_default()
     }
 
     /// The card of the conversation under `id`, while the browser holds it.
@@ -508,6 +537,15 @@ impl Kept {
             // A row with no card of its own gets a new id, which names no card there is.
             let card = text("card").and_then(CardId::parse).unwrap_or_default();
             self.hold_for(None, road, id, card, profile.unwrap_or_default(), None);
+            // Only folders shaped as a kept run's own, so a file someone changed names no other.
+            if let Some(record) = self.records.last_mut() {
+                record.projects = (each.get("projects").and_then(Value::as_array).into_iter())
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(PathBuf::from)
+                    .filter(|path| is_project(path))
+                    .collect();
+            }
             let end =
                 text("state").and_then(|end| End::ALL.into_iter().find(|each| each.id() == end));
             let at = each.get("ended").and_then(Value::as_u64);
@@ -550,6 +588,13 @@ impl Kept {
                         json!({ "id": record.id.as_str(), "account": account, "model": model })
                     }
                 };
+                // On every row, one held only to be removed too: its folders go with it.
+                let projects: Vec<_> = (record.projects.iter())
+                    .filter_map(|path| path.to_str())
+                    .collect();
+                if !projects.is_empty() {
+                    row["projects"] = json!(projects);
+                }
                 let listed = record.task.is_some() && !record.gone && !record.removing;
                 if let Some(past) = record.past.as_ref().filter(|_| listed) {
                     row["title"] = json!(past.title);
@@ -588,11 +633,65 @@ fn own_folder(root: &Path, id: &Id) -> Option<PathBuf> {
     (folder.parent() == Some(root.as_path()) && folder.is_dir()).then_some(folder)
 }
 
-/// Removes the conversation kept under `id` in `root`: the assistant `program` removes what its
-/// run in the task's folder left, then the folder goes. True once it's gone, or was already;
-/// false if it may still be there, when nothing of ilo's is removed either, so it can be tried
-/// again. Only a folder ilo made is ever named to the assistant, checked right before it's asked.
-/// It waits on the assistant, so it's never run on the UI's thread.
+/// Whether `path` has the shape of a kept run's own folder under its assistant's `projects`: whole,
+/// in a folder named `projects`, and named as `project_name` names a folder in `FOLDER` by an id.
+/// The one check on a folder ilo removes of the assistant's, which only a record names to it.
+pub fn is_project(path: &Path) -> bool {
+    let (Some(projects), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
+    else {
+        return false;
+    };
+    let kept = project_name(Path::new(FOLDER)).unwrap_or_default();
+    let named = (name.len().checked_sub(36)).is_some_and(|at| {
+        name.is_char_boundary(at)
+            && Id::parse(&name[at..]).is_some()
+            && name[..at].ends_with(&format!("-{kept}-"))
+    });
+    path.is_absolute()
+        && named
+        && projects
+            .file_name()
+            .is_some_and(|each| each == super::wall::rules::PROJECTS_NAME)
+        && !path.components().any(|each| {
+            matches!(
+                each,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        })
+}
+
+/// Removes what boxed runs kept under `id` in `root`: each of `projects` the thread recorded, then
+/// the task's own folder. A box let those runs write nothing else of the assistant's, so nothing
+/// is left for `remove`'s purge, which isn't run. A folder that's a link is never followed. True
+/// once all are gone, or were already; false if one may still be there, to try again.
+pub fn remove_projects(projects: &[PathBuf], root: &Path, id: &Id) -> bool {
+    let mut gone = true;
+    for project in projects.iter().filter(|project| is_project(project)) {
+        let removed = match std::fs::symlink_metadata(project) {
+            Ok(found) if found.is_dir() => std::fs::remove_dir_all(project).is_ok(),
+            // A link or a file in its place is the box's refusal at work: never followed.
+            Ok(_) => std::fs::remove_file(project).is_ok(),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        };
+        gone &= removed;
+    }
+    if !gone {
+        return false;
+    }
+    let Some(folder) = own_folder(root, id) else {
+        return false;
+    };
+    std::fs::remove_dir_all(&folder).is_ok() || !folder.exists()
+}
+
+/// Removes the conversation kept under `id` in `root`, for a thread whose runs had no box: the
+/// assistant `program` removes what its run in the task's folder left, then the folder goes. Still
+/// needed: nothing keeps a run outside a box (Claude Code on Windows, a record from before #4437)
+/// to its folder, so it may have written its prompt history and its config too, which no folder
+/// ilo recorded holds. True once it's gone, or was already; false if it may still be there, when
+/// nothing of ilo's is removed either, so it can be tried again. Only a folder ilo made is ever
+/// named to the assistant, checked right before it's asked. It waits on the assistant, so it's
+/// never run on the UI's thread.
 pub fn remove(program: &Path, path: Option<&str>, root: &Path, id: &Id) -> bool {
     let Some(folder) = own_folder(root, id) else {
         return false;

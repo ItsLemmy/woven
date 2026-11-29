@@ -29,7 +29,7 @@ pub const MARK: &str = "MARK";
 /// writes but its sign-in.
 pub const PROJECTS: &str = "PROJECTS";
 pub const PROJECT: &str = "PROJECT";
-pub(super) const PROJECTS_NAME: &str = "projects";
+pub(crate) const PROJECTS_NAME: &str = "projects";
 /// The task's own of ilo's: its folder, its MCP config and the instructions beside it (ilo_reads).
 pub const TASK_DIR: &str = "TASK_DIR";
 pub const CONFIG: &str = "CONFIG";
