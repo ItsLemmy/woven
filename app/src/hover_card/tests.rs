@@ -393,11 +393,6 @@ fn it_grows_from_0_92_as_it_fades_in_as_a_small_surface() {
         half.opacity > 0.5 && half.opacity < 1.,
         "it eases out: {half:?}"
     );
-    let nearly = Pose::arriving(SMALL * 0.95);
-    assert!(
-        nearly.opacity < 0.999,
-        "it was in before its time: {nearly:?}"
-    );
     let faded_in = Pose::arriving(SMALL);
     assert!((faded_in.opacity - 1.).abs() < 0.001, "{faded_in:?}");
     assert!(
@@ -417,10 +412,6 @@ fn it_springs_back_toward_0_92_as_it_fades_out_as_a_small_surface() {
         opacity: 1.,
     };
     assert!(near(rest.going(0.), 1., 1.));
-    assert!(
-        rest.going(SMALL * 0.9).opacity > 0.001,
-        "it went before its time"
-    );
     let gone = rest.going(SMALL);
     assert!(gone.opacity.abs() < 0.001, "{gone:?}");
     // The 0.2 s spring has reached 0.92 and swung a little past it by then.
@@ -711,4 +702,34 @@ fn a_picture_taken_before_the_cards_window_is_made_is_the_windows(cx: &mut TestA
         [1, 3],
         "the window lost a picture taken early, or kept one forgotten"
     );
+}
+
+/// Its fade is a small surface's (motion.rs): in and out in 110 ms on ease-out cubic, both ways,
+/// going from however far in it was.
+#[test]
+fn it_fades_in_and_out_on_ease_out_cubic_over_110_ms() {
+    use crate::motion::tests::ease_out_cubic;
+    let rest = Pose {
+        scale: 1.,
+        opacity: 1.,
+    };
+    for step in 0..=12 {
+        let t = step as f32 * 0.01;
+        let way = ease_out_cubic(t / 0.11);
+        let (arriving, going) = (Pose::arriving(t).opacity, rest.going(t).opacity);
+        assert!(
+            (arriving - way).abs() < 0.01,
+            "{t} s in, {arriving}, not {way}"
+        );
+        assert!(
+            (going - (1. - way)).abs() < 0.01,
+            "{t} s out, {going}, not {}",
+            1. - way
+        );
+    }
+    let half_in = Pose {
+        scale: 0.96,
+        opacity: 0.5,
+    };
+    assert!((half_in.going(0.055).opacity - 0.5 * (1. - ease_out_cubic(0.5))).abs() < 0.005);
 }

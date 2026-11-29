@@ -405,3 +405,49 @@ fn another_app(
         vec![how.into_any_element()],
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, Render, TestAppContext, Window};
+
+    use super::*;
+    use crate::agents::runner::Cli;
+
+    /// A row looking for its assistant, its ring turning at its end.
+    struct Looking;
+
+    impl Render for Looking {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            assistant_name_alone(
+                &Look::settings(true),
+                Cli::Claude,
+                true,
+                false,
+                Rc::new(|_, _| {}),
+            )
+        }
+    }
+
+    /// The ring turns while a sign-in is under way, asking for frame after frame, and under Reduce
+    /// Motion (motion.rs) it stands still and asks for none.
+    #[gpui::test]
+    fn under_reduce_motion_the_sign_in_ring_does_not_turn(cx: &mut TestAppContext) {
+        let frames_asked = |cx: &mut TestAppContext, still| {
+            cx.update(|cx| cx.set_reduce_motion(still));
+            let window = cx.add_window(|_, _| Looking);
+            cx.run_until_parked();
+            window
+                .update(cx, |_, window, cx| window.simulate_next_frame(cx))
+                .unwrap()
+        };
+        assert!(
+            frames_asked(cx, false) > 0,
+            "the ring stands still with motion"
+        );
+        assert_eq!(
+            frames_asked(cx, true),
+            0,
+            "the ring turns under Reduce Motion"
+        );
+    }
+}

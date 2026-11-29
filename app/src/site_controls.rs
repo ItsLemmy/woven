@@ -28,10 +28,10 @@ use std::f32::consts::FRAC_PI_2;
 use crate::{
     dismissal::{self, By, Why},
     icon_picker,
-    motion::SMALL,
+    motion::{self, SMALL},
     palette::{self, Float, Palette},
     passwords::{self, Login},
-    shell::{Command, DeviceKind, MenuEntry, cubic_bezier, scaled::scaled},
+    shell::{Command, DeviceKind, MenuEntry, scaled::scaled},
     tokens::shell::{KEYED, KEYED_RING},
     tooltip,
 };
@@ -552,12 +552,12 @@ struct Open {
 
 /// How far it has opened, from 0 to 1, `seconds` after it showed.
 fn opened(seconds: f32) -> f32 {
-    cubic_bezier(0., 0., 0.58, 1., (seconds / SMALL).min(1.))
+    motion::small(seconds)
 }
 
 /// How far it is still open `seconds` after it started closing `from` that far open.
 fn closed(from: f32, seconds: f32) -> f32 {
-    from * (1. - cubic_bezier(0.42, 0., 1., 1., (seconds / SMALL).min(1.)))
+    from * (1. - motion::small(seconds))
 }
 
 impl Open {

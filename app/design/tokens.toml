@@ -980,9 +980,11 @@ claude-mark-ink = 0xd977_57ff
 # The motion family (owner, #4413), in seconds: the design file has no motion, so
 # tools/design-sync.md leaves this table out, and motion.rs reads it for every surface below.
 # A small floating surface (a picker, a popover, a hover card, the Site Controls, a folder's
-# preview) comes in and goes out over `small`. Under Reduce Motion it fades over the same, at its
-# size.
+# preview) comes in and goes out over `small` on `small-ease`, ease-out cubic both ways, its fade
+# with it: one curve for them all, where each had its own. Under Reduce Motion it fades over the
+# same, at its size.
 small = 0.11
+small-ease = [0.33, 1.0, 0.68, 1.0]
 # A large one (the dialog, Peek) moves over `large` on `large-ease`, and is opaque after its first
 # `large-opaque`: the delete dialog's, ease-in-out (Arc 1.170 rec at 2×; ux-principles, Under the
 # fingers). Under Reduce Motion it fades over the same, in its place. The Library's push stays the

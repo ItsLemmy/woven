@@ -30,7 +30,7 @@ use crate::palette::{
     Float, Palette, STATE_HOVERED, STATE_PRESSED, STATE_SELECTED, STATE_SELECTED_HOVERED,
 };
 use crate::recent::{List, Recent, Row as RecentRow};
-use crate::shell::{PagePicture, cubic_bezier, scaled::scaled, spring};
+use crate::shell::{PagePicture, scaled::scaled, spring};
 use crate::tokens::folder_preview as rows;
 use crate::tokens::hover_card::motion;
 use crate::tokens::hover_card::{
@@ -68,7 +68,8 @@ const TEXT: f32 = TEXT_TOP + TITLE_LINE + BUTTON + BUTTON_INSET;
 
 /// Dia's motion (docs/ux-spec.md › Motion › Hover card in, out): the card grows from 0.92 of its
 /// size on a spring of 0.25 s and ζ 0.75 as it fades in, and springs back to 0.92 on 0.2 s and
-/// ζ 0.6 as it fades out, each fade over a small surface's `SMALL` (motion.rs) on the same curve.
+/// ζ 0.6 as it fades out. The springs move its size alone; each fade is a small surface's, over
+/// `SMALL` on its curve (motion.rs).
 /// Its window hides as the fade out ends, since nothing of it shows after.
 const FROM: f32 = 0.92;
 const IN_RESPONSE: f32 = 0.25;
@@ -105,13 +106,7 @@ impl Pose {
 
 /// How far a fade is `seconds` in, from 0 to 1.
 fn fade(seconds: f32) -> f32 {
-    cubic_bezier(
-        0.25,
-        0.46,
-        0.45,
-        0.94,
-        (seconds / FADE.as_secs_f32()).min(1.),
-    )
+    crate::motion::small(seconds)
 }
 
 /// The card is going: when it started, where its motion was then, and the timer that hides its
