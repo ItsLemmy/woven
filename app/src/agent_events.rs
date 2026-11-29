@@ -158,6 +158,13 @@ pub(crate) unsafe extern "C" fn held_page(
     update_app_later(move |cx| browser::agents::held_page(tab, page, cx));
 }
 
+/// The user put files into a file field of a held tab's page through its own Choose File…: an
+/// upload's hand-off ends (#4520). Posted by the core, outside any GPUI update.
+#[cfg(header_held_files)]
+pub(crate) unsafe extern "C" fn held_files_chosen(_: *mut c_void, tab: bc::bc_id) {
+    update_app_later(move |cx| browser::agents::held_files_chosen(tab, cx));
+}
+
 /// What came of a Choose File… for a page's file field, which ilo never asks for: an upload is the
 /// user's step in the page itself, and its field is dropped as it's described.
 pub(crate) unsafe extern "C" fn file_field_done(_: *mut c_void, _: bc::bc_id, _: c_int, _: c_int) {}

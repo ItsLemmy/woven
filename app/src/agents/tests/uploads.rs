@@ -4,7 +4,7 @@
 use super::*;
 
 /// A page whose one element is a file field, e1.
-fn form_tree() -> String {
+pub(super) fn form_tree() -> String {
     json!({ "nodes": [
         { "nodeId": "1", "role": { "value": "RootWebArea" }, "name": { "value": "Apply" },
           "childIds": ["2"] },
@@ -169,6 +169,68 @@ fn hand_back_answers_the_upload_naming_no_file(cx: &mut TestAppContext) {
         "{logged:?}"
     );
     assert_eq!(tools::describe("upload"), "Added a file to a page");
+}
+
+/// The user chose files for held `tab`'s page through its own Choose File…, given to the app's
+/// Agents as the host's held_files_chosen callback gives it (agent_events.rs).
+pub(super) fn files_chosen(agents: &Entity<Agents>, tab: u64, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(GlobalAgents(agents.clone()));
+        crate::agents::held_files_chosen(tab, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// A file the user chooses through the page's own Choose File… ends an outside app's upload
+/// (#4520): its call hears what Hand Back tells it, naming no file, the tab is the agent's again
+/// and the log says it was handed back.
+#[gpui::test]
+fn a_file_chosen_in_the_page_ends_the_upload(cx: &mut TestAppContext) {
+    let (agents, browser, answer) = resume(cx);
+    files_chosen(&agents, 20, cx);
+    let back = answer
+        .try_recv()
+        .expect("the upload still waits on a chosen file");
+    assert_eq!(
+        back,
+        ToolResult::text("The user handed tab 20 back. Take a snapshot to see where it is now.")
+    );
+    assert!(
+        !browser.held.borrow().contains(&20),
+        "the core still holds it"
+    );
+    assert_eq!(log(&agents, "claude-code", cx)[0].0, "handed back");
+}
+
+/// Files chosen where no upload waits end nothing: in a tab nobody holds, in one handed off for a
+/// step that isn't a file, and in an upload's tab the user kept once the 15 minutes passed.
+#[gpui::test]
+fn a_file_chosen_where_no_upload_waits_does_nothing(cx: &mut TestAppContext) {
+    let (agents, browser) = at_the_form(cx);
+    let entries = log(&agents, "claude-code", cx).len();
+    files_chosen(&agents, 20, cx);
+    assert!(browser.held.borrow().is_empty());
+    assert_eq!(log(&agents, "claude-code", cx).len(), entries);
+
+    let reason = json!({ "tab": 20, "reason": "Sign in to example.com" });
+    let handed = call(&agents, "claude-code", "hand_off", reason, cx);
+    files_chosen(&agents, 20, cx);
+    assert!(handed.try_recv().is_err(), "a file ended the sign-in");
+    assert!(
+        browser.held.borrow().contains(&20),
+        "a file ended the sign-in"
+    );
+
+    let (agents, browser, answer) = resume(cx);
+    cx.executor().advance_clock(HANDOFF_WAIT);
+    assert_eq!(answer.recv().unwrap().kind, Some(tools::Kind::Yours));
+    let entries = log(&agents, "claude-code", cx).len();
+    files_chosen(&agents, 20, cx);
+    assert!(
+        browser.held.borrow().contains(&20),
+        "the kept tab went back"
+    );
+    assert_eq!(log(&agents, "claude-code", cx).len(), entries);
 }
 
 /// A step left 15 minutes answers as a handoff's does, the tab still the user's.

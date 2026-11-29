@@ -1250,6 +1250,8 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         file_field_done: Some(file_field_done),
         #[cfg(header_held_page)]
         held_page: Some(held_page),
+        #[cfg(header_held_files)]
+        held_files_chosen: Some(held_files_chosen),
         ..Default::default()
     };
     (args, host)

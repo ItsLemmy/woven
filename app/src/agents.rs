@@ -3756,6 +3756,20 @@ impl Agents {
         }
     }
 
+    /// The user put files into a file field of held `tab`'s page through the page's own Choose
+    /// File… (bc_host's held_files_chosen, #4520). An upload handed to them is done, and ends as
+    /// their reply would end it: the agent hears what Hand Back tells it and never which files,
+    /// and the log says the tab was handed back. Any other step stays theirs, as does a tab whose
+    /// upload no call waits on any more.
+    pub fn held_files_chosen(&mut self, tab: u64, cx: &mut Context<Self>) {
+        let upload = self.held.get(&tab).is_some_and(|hold| {
+            matches!(hold.step, Step::Files { .. }) && hold.life() == held::Life::HandedOff
+        });
+        if upload {
+            self.let_go(tab, held::Event::HandBack, cx);
+        }
+    }
+
     /// Keeps why `agent`'s page `tab` left its Space, in place of any reason before, as the
     /// agent's own acts know why. Past GONE_KEPT, the lowest tab id, the oldest, goes.
     fn went(&mut self, tab: u64, agent: &str, gone: Gone) {
@@ -6495,6 +6509,13 @@ pub fn page_dialog(tab: u64, kind: Option<DialogKind>, message: &str, cx: &mut A
 pub fn held_page(tab: u64, page: HeldPage, cx: &mut App) {
     if let Some(agents) = global(cx) {
         agents.update(cx, |agents, cx| agents.held_page(tab, page, cx));
+    }
+}
+
+/// The user chose files through a held tab's own page (bc_host's held_files_chosen).
+pub fn held_files_chosen(tab: u64, cx: &mut App) {
+    if let Some(agents) = global(cx) {
+        agents.update(cx, |agents, cx| agents.held_files_chosen(tab, cx));
     }
 }
 

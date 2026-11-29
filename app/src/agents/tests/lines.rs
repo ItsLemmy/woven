@@ -272,6 +272,44 @@ fn a_threads_hand_off_ends_as_the_user_signs_in(cx: &mut TestAppContext) {
     assert!(moved_on(&run, cx), "the log doesn't say the tab came back");
 }
 
+/// A thread's upload ends as the user chooses its file through the page's own Choose File…
+/// (#4520): its call, which waits on the user as an outside app's does, hears what Hand Back tells
+/// it, the tab is the thread's again and the log says it was handed back.
+#[gpui::test]
+fn a_threads_upload_ends_as_the_user_chooses_a_file(cx: &mut TestAppContext) {
+    let (run, agent) = started("uploads", 1, cx);
+    let tab = PAGES[0].0;
+    let answer = call(&run.agents, &agent, "snapshot", json!({ "tab": tab }), cx);
+    let tree = super::uploads::form_tree();
+    assert!(!page_done(&run.agents, &run.browser, answer, tree, cx).error);
+    let upload = json!({ "tab": tab, "ref": "e1" });
+    let upload = call(&run.agents, &agent, "upload", upload, cx);
+    let request = run.browser.pages.borrow().last().unwrap().1;
+    let field = json!({ "field": 7.0, "label": "Résumé", "site": "tickets.example" });
+    (run.agents).update(cx, |agents, cx| {
+        agents.page_done(request, field.to_string(), None, cx)
+    });
+    assert!(upload.try_recv().is_err(), "it answered before the user");
+    assert!(
+        run.browser.held.borrow().contains(&tab),
+        "the tab isn't the user's"
+    );
+
+    super::uploads::files_chosen(&run.agents, tab, cx);
+    let back = upload
+        .try_recv()
+        .expect("the upload still waits on a chosen file");
+    assert_eq!(back.text, handed_back(tab));
+    assert!(
+        !run.browser.held.borrow().contains(&tab),
+        "the core still holds it"
+    );
+    let logged = (run.agents).read_with(cx, |agents, _| {
+        (agents.activity(&agent)).any(|entry| entry.action == "handed back")
+    });
+    assert!(logged, "the log doesn't say the tab came back");
+}
+
 /// Not Now leaves the tab the user's and tells the thread they won't do the step now; its line
 /// settles.
 #[gpui::test]

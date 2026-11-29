@@ -32,6 +32,11 @@ fn main() {
     if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("bc_held_page")) {
         println!("cargo:rustc-cfg=header_held_page");
     }
+    // And the file chosen in a held page's (#4520), which ends an upload's hand-off.
+    println!("cargo::rustc-check-cfg=cfg(header_held_files)");
+    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("held_files_chosen")) {
+        println!("cargo:rustc-cfg=header_held_files");
+    }
     native(&root, &header, &os);
     if os == "macos" {
         wall_launcher(&root);
