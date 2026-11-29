@@ -28,6 +28,7 @@ mod helpers;
 pub mod install;
 pub mod kept;
 mod lines;
+pub mod model;
 pub mod notes;
 pub mod page;
 #[cfg(windows)]
@@ -45,6 +46,7 @@ pub mod skill;
 pub mod task;
 pub mod tier;
 pub mod tools;
+pub mod turns;
 pub mod wall;
 mod your_tabs;
 
@@ -220,6 +222,29 @@ pub struct Status {
     pub held: Vec<(u64, SharedString)>,
 }
 
+/// Where a task's Space is made from the user's Space it was asked from, which the real core and a
+/// test's stand-in are both asked alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskSpace {
+    /// In the profile of a Space of the user's (bc_space_create_for_agent, bc_space_set_profile).
+    ProfileOf(u64),
+    /// In the private session of a private window's Space (bc_space_create_for_agent_private), so
+    /// its pages keep none of the profile's history, cookies or cache, and it goes with the
+    /// session: none is made once the window has gone.
+    PrivateSessionOf(u64),
+}
+
+impl TaskSpace {
+    /// From `home`, the Space a thread was asked from, and whether the thread is a private
+    /// window's (`Task::private`), which it stays after that window has gone.
+    pub fn of(home: u64, private: bool) -> TaskSpace {
+        match private {
+            true => TaskSpace::PrivateSessionOf(home),
+            false => TaskSpace::ProfileOf(home),
+        }
+    }
+}
+
 /// What the agents ask of the browser: the core, in main.rs, or what a test makes up. Calls into
 /// the core take the app, as one may tell the windows something before it returns.
 pub trait Browser {
@@ -324,9 +349,9 @@ pub trait Browser {
     fn separate(&self, tab: u64, cx: &mut App);
     /// Mutes or unmutes `tab`'s sound (bc_tab_set_muted).
     fn set_muted(&self, tab: u64, muted: bool);
-    /// Makes the hidden Space of the task agent `agent`, named `name`, in the profile of the
-    /// user's Space `like` (bc_space_create_for_agent, bc_space_set_profile).
-    fn make_task_space(&self, agent: &str, name: &str, like: u64, cx: &mut App) -> u64;
+    /// Makes the hidden Space of the task agent `agent`, named `name`, where `from` says, or 0 for
+    /// none, as for a private window's whose session has ended.
+    fn make_task_space(&self, agent: &str, name: &str, from: TaskSpace, cx: &mut App) -> u64;
     /// Deletes a task's Space, with its tabs.
     fn delete_space(&self, space: u64, cx: &mut App);
     /// The Spaces of task agents, as a run before may have left them.
@@ -402,6 +427,15 @@ pub enum Event {
         image: Option<String>,
         /// The site whose notes the answer carried, by its note's name.
         notes: Option<&'static str>,
+    },
+    /// A call of a thread in ilo's own loop was answered: as `Answered`, then its answer goes
+    /// on to the loop with whether its thread's kept conversation may hold it (turns/run.rs).
+    LoopAnswered {
+        agent: String,
+        id: u64,
+        at: Instant,
+        result: ToolResult,
+        answer: turns::run::Answer,
     },
 }
 
@@ -2225,6 +2259,27 @@ impl Agents {
                 }
                 self.answered(&agent, id, at, error, kind, image, notes, cx)
             }
+            Event::LoopAnswered {
+                agent,
+                id,
+                at,
+                result,
+                answer,
+            } => {
+                // Decided as the answer comes, as a page held or typed into later can't take back
+                // what the model already read.
+                let withheld = !self.thread_keeps(&agent, cx);
+                let error = result.error.then(|| result.text.clone());
+                let (kind, image) = (result.kind, result.image.clone());
+                let notes = result.notes.map(|note| note.name);
+                // A failed call is kept as a step on the loop's path too (#3823).
+                match error.is_some() {
+                    true => self.note_failed(&agent, id, kind, cx),
+                    false => _ = self.stepping_from.remove(&stepping_key(&agent, id)),
+                }
+                self.answered(&agent, id, at, error, kind, image, notes, cx);
+                answer.give(result, withheld);
+            }
         }
     }
 
@@ -3750,9 +3805,20 @@ impl Agents {
     /// of the user's steps on it, so the next step of a sign-in keeps it the user's. The agent
     /// hears what a Hand Back tells it and nothing of the page; the log (HB1) and its trace (HB2)
     /// say the page moved on.
+    /// A step ilo refused there is passed with it, so its thread's line and card no longer stand
+    /// on it (#4410).
     pub fn held_page(&mut self, tab: u64, page: HeldPage, cx: &mut Context<Self>) {
-        if !page.users_step() {
-            self.let_go(tab, held::Event::MovedOn, cx);
+        if page.users_step() {
+            return;
+        }
+        let handed = (self.held.get(&tab)).is_some_and(|held| held.life() == held::Life::HandedOff);
+        self.let_go(tab, held::Event::MovedOn, cx);
+        if handed {
+            let stops = (self.tasks.tasks.iter_mut()).flat_map(|task| task.stops.iter_mut());
+            for stop in stops.filter(|stop| stop.tab == tab) {
+                stop.settled = true;
+            }
+            cx.notify();
         }
     }
 
@@ -4682,7 +4748,7 @@ impl Agents {
     /// numbered from 1 again each run, so kept under it an answer was listed nowhere and the next
     /// run's task of that number took it (#1913).
     fn answers_of(&self, agent: &str) -> String {
-        match self.task(agent).and_then(|task| task.cli) {
+        match self.task(agent).and_then(|task| task.cli()) {
             Some(cli) => task_answers(cli),
             None => agent.to_string(),
         }
@@ -6034,8 +6100,8 @@ impl Agents {
         match self.browser.agent_space(agent) {
             0 => match self.task(agent) {
                 Some(task) => {
-                    let (named, home) = (task.name.clone(), task.home);
-                    let space = self.browser.make_task_space(agent, &named, home, cx);
+                    let (named, from) = (task.name.clone(), TaskSpace::of(task.home, task.private));
+                    let space = self.browser.make_task_space(agent, &named, from, cx);
                     self.task_space_made(agent, space);
                     space
                 }

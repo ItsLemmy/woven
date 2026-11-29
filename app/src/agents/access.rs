@@ -108,12 +108,18 @@ impl Agents {
             .map(|step| lowered(&tools::step_title(&step.did, tools::Tense::Now)))
             .unwrap_or_default();
         let key = self.judged_task(&act).map(|task| task.agent.clone());
+        // A refused order whose form asks for a card is paying, by its fields' autofill kinds.
+        let pays = why == Why::Order
+            && (self.outlines.get(&act.tab))
+                .is_some_and(|outline| outline.asks_for_card(act.element));
+        // A download's page is the one that started it, which Show Page shows.
+        let tab = act.page();
         if let Some(task) = key.as_deref().and_then(|key| self.task_mut(key)) {
             let (after, traced) = (task.messages.len(), task.trace.len());
-            match (task.stops.iter_mut()).find(|stop| stop.same(act.tab, &at, why, tier)) {
+            match (task.stops.iter_mut()).find(|stop| stop.same(tab, &at, why, tier)) {
                 Some(stop) => stop.count += 1,
                 None => task.stops.push(Stop {
-                    tab: act.tab,
+                    tab,
                     at: at.clone(),
                     site: tier::plain(&site),
                     doing,
@@ -124,6 +130,7 @@ impl Agents {
                     after,
                     traced,
                     settled: false,
+                    pays,
                 }),
             }
         }
@@ -176,7 +183,7 @@ impl Agents {
             Some(session) => (session.agent.clone(), session.connection),
             None => (task.agent.clone(), 0),
         };
-        let runs = task.cli.is_some();
+        let runs = task.cli().is_some();
         let made = super::lines::Happened::TierChanged { from, to: tier };
         self.place_in(key, made);
         // check.sh reads this line.
