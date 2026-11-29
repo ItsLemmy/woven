@@ -35,7 +35,7 @@ use super::{
     task_cards::PageWord,
 };
 use crate::agents::Status;
-use crate::agents::files::words as files_words;
+use crate::agents::files::{self, Picked, words as files_words};
 use crate::agents::kept::cards::Plate;
 use crate::agents::page::clip;
 use crate::agents::task::ilo::{self, IloButton, IloKind, IloLine};
@@ -323,6 +323,8 @@ pub struct TalkView {
     menu_open: Option<&'static str>,
     /// Where the folder's chip under the reply field was drawn.
     folder_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the files' chip under the reply field was drawn.
+    files_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The plus before the level's chip, the add menu's (`crate::plus`).
     plus: crate::plus::Plus,
     /// Where the last frame drew Take Over on the lines: once, on the live line.
@@ -565,6 +567,7 @@ impl Shell {
                     queued_drawn: Rc::default(),
                     menu_open: None,
                     folder_drawn: Rc::default(),
+                    files_drawn: Rc::default(),
                     plus: crate::plus::Plus::default(),
                     take_over_drawn: Rc::default(),
                     row_logged: Cell::default(),
@@ -3658,7 +3661,7 @@ impl TalkView {
         );
         let plus = (self.plus).draw(
             "conversation-plus",
-            self.reply_rows(),
+            self.reply_rows(cx),
             &plus,
             cx.entity_id(),
         );
@@ -3672,10 +3675,9 @@ impl TalkView {
             model,
             model_least,
             effort,
-            held: self
-                .folder_chip(look, cx)
+            held: (self.folder_chip(look, cx).into_iter())
+                .chain(self.files_chip(look, cx))
                 .map(|chip| chip.into_any_element())
-                .into_iter()
                 .collect(),
             open: self.menu_open,
             round: ("conversation-round", said, round, go),
@@ -3683,10 +3685,89 @@ impl TalkView {
         })
     }
 
-    /// The plus's rows under the reply field: none, as a reply never carries files or a folder,
-    /// which a task is given at its start only, so the plus is disabled.
-    fn reply_rows(&self) -> Vec<crate::plus::Row> {
-        Vec::new()
+    /// The plus's rows under the reply field: File or Folder, as the bar's, where the thread takes
+    /// files; with none the plus is disabled.
+    fn reply_rows(&self, cx: &mut Context<Self>) -> Vec<crate::plus::Row> {
+        if !self.shown.as_ref().is_some_and(|talk| talk.adds_files) {
+            return Vec::new();
+        }
+        let view = cx.entity().downgrade();
+        vec![crate::plus::file_or_folder(move |paths, cx| {
+            view.update(cx, |view, cx| view.added(paths, cx)).ok();
+        })]
+    }
+
+    /// What the user picked in the system's panel goes to the thread as theirs: each file, and
+    /// the last folder there if ilo gives it, as the bar's composer takes them. Nothing on Cancel.
+    pub(super) fn added(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let mut picked = Picked::default();
+        for path in paths {
+            if path.is_dir() {
+                let granted = files::grant(&path, &files::Never::here(None));
+                picked.folder = granted.or(picked.folder.take());
+            } else if path.is_file() && !picked.files.contains(&path) {
+                picked.files.push(path);
+            }
+        }
+        if picked.folder.is_none() && picked.files.is_empty() {
+            return;
+        }
+        let agent = self.agent.clone();
+        (self.shell)
+            .update(cx, |shell, cx| {
+                shell.browser.task(agent, TaskAction::AddFiles(picked), cx)
+            })
+            .ok();
+    }
+
+    /// The files the thread holds, counted, whose menu lists each by its name, checked: a pick
+    /// takes that one out of the thread.
+    fn files_chip(&self, look: &Look, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let palette = look.palette;
+        let names = self.shown.as_ref()?.files.clone();
+        if names.is_empty() {
+            return None;
+        }
+        let drawn = self.files_drawn.clone();
+        let chip = chip_ground(palette, "conversation-files")
+            .ml(px(CHIP_GAP))
+            .gap(px(PAGE_CHIP_GAP))
+            .child(
+                svg()
+                    .flex_none()
+                    .path("icons/file.svg")
+                    .size(px(PAGE_CHIP_FAVICON))
+                    .text_color(palette.text(TITLE)),
+            )
+            .child(files_words::files(names.len()))
+            .relative()
+            .child(
+                canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .on_click(cx.listener(move |view, _, window, cx| {
+                let at = window.mouse_position();
+                let items = (names.iter().enumerate())
+                    .map(|(index, name)| {
+                        let agent = view.agent.clone();
+                        let remove: MenuAction = Box::new(move |shell, cx| {
+                            shell.browser.task(agent, TaskAction::RemoveFile(index), cx)
+                        });
+                        let entry = MenuEntry {
+                            checked: true,
+                            ..MenuEntry::named(name.clone(), true)
+                        };
+                        (entry, remove)
+                    })
+                    .collect();
+                (view.shell)
+                    .update(cx, |shell, cx| shell.show_menu(items, at, None, cx))
+                    .ok();
+            }));
+        Some(chip)
     }
 
     /// The folder the task holds, by its name, whose menu has its one act, Revoke: the task goes
@@ -5171,6 +5252,7 @@ impl Render for TalkView {
         }
         self.level_drawn.set(None);
         self.folder_drawn.set(None);
+        self.files_drawn.set(None);
         self.plus.forget();
         self.take_over_drawn.borrow_mut().clear();
         self.hand_back_drawn.set(None);

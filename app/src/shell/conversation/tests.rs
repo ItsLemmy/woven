@@ -110,6 +110,8 @@ pub(super) fn conversation(steps: usize) -> Conversation {
         tier: Default::default(),
         finished: Vec::new(),
         folder: None,
+        files: Vec::new(),
+        adds_files: false,
         model: None,
         effort: None,
         queued: Vec::new(),
@@ -2196,6 +2198,15 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
         IloKind::Revoked {
             folder: "Trip".into(),
         },
+        IloKind::Added {
+            what: LeftOut::Folder("Trip".into()),
+        },
+        IloKind::Added {
+            what: LeftOut::File("seats.pdf".into()),
+        },
+        IloKind::Added {
+            what: LeftOut::Files(3),
+        },
         IloKind::FolderGone {
             folder: "Trip".into(),
         },
@@ -2242,6 +2253,7 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             | IloKind::StartedWithout { .. }
             | IloKind::EndedLeft
             | IloKind::Revoked { .. }
+            | IloKind::Added { .. }
             | IloKind::FolderGone { .. }
             | IloKind::NotCopied { .. }
             | IloKind::Resumed { .. }
@@ -3949,7 +3961,7 @@ fn folder_chip_with(
 }
 
 /// The folder a live task holds is under its reply field by its name, and its one act, Revoke,
-/// takes it back (#4101). A reply carries no files or folder, so nothing there adds one.
+/// takes it back (#4101).
 #[gpui::test]
 fn the_folder_a_task_holds_is_under_its_reply_field_with_revoke(cx: &mut TestAppContext) {
     let talk = Conversation {

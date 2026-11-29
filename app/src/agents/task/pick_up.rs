@@ -1003,6 +1003,8 @@ impl Task {
             picked_from: None,
             placed: Vec::new(),
             told: None,
+            copies: Vec::new(),
+            reach_changed: false,
             helpers: Helpers::default(),
             files: crate::agents::files::Given::default(),
             seen_tabs: Vec::new(),

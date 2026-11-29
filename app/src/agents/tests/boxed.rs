@@ -712,3 +712,8 @@ fn a_later_launch_that_ends_what_a_kept_task_left_says_so_on_it(cx: &mut TestApp
     });
     assert!(left.is_empty(), "{left:?}");
 }
+
+/// Each needs a folder the never list gives, which the system's temporary folder isn't on the Mac
+/// or Windows.
+#[cfg(not(any(windows, target_os = "macos")))]
+mod added;

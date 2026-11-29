@@ -28,6 +28,7 @@ use super::tier::{self, StartedWith, Stop, Tier, Why};
 use super::{Agents, Client, Question, ToolResult, notes, page, site, tools};
 use crate::shell::{MakerMark, MenuEntry};
 
+pub(in crate::agents) mod added;
 pub(super) mod boxed;
 pub mod ilo;
 mod log_of;
@@ -171,9 +172,14 @@ pub struct Conversation {
     /// Its answers, by their lines, each with the time it finished in the system's short form,
     /// which stands under it with the button that copies it.
     pub finished: Vec<(usize, SharedString)>,
-    /// The folder a live task holds, by its name as the system's panel showed it, which the chip
+    /// The folder the thread holds, by its name as the system's panel showed it, which the chip
     /// under the reply field shows with its one act, Revoke.
     pub folder: Option<SharedString>,
+    /// The files the thread holds, ilo's copies, by each one's name as the panel showed it, which
+    /// the files' chip under the reply field shows, each a pick in its menu that takes it out.
+    pub files: Vec<SharedString>,
+    /// Whether the reply field's `+` adds a folder or files to it (`Agents::adds_files`).
+    pub adds_files: bool,
     /// The model it runs on, as the composer's model trigger reads it, after its maker's mark:
     /// the model's own name, its default's while it runs on that (Z54); then the same as the panel
     /// beside a page draws it; and whether its program takes another for the next message, so the
@@ -586,6 +592,11 @@ pub struct Task {
     pub(super) placed: Vec<super::lines::Placed>,
     /// What ilo tells its CLI with the user's next turn: a change of tier while it wasn't working.
     pub(super) told: Option<String>,
+    /// ilo's copies of the files it was given, each where `names.files` has its name.
+    pub(super) copies: Vec<PathBuf>,
+    /// The folder or files the user gave it since its run started, which a run reads only from
+    /// its start: its next message starts another.
+    pub(super) reach_changed: bool,
     /// While it's thinking, what ends the turn if its CLI never answers (NO_ANSWER). It goes as
     /// the CLI answers, so nothing waits once the agent is under way.
     pub(super) waiting: Option<gpui::Task<()>>,
@@ -673,9 +684,25 @@ impl Task {
             && !self.copying
     }
 
-    /// Whether its run holds an effort other than the one picked since it started.
+    /// Whether it holds what the user gave it, which its runs read: a thread ilo runs, between its
+    /// turns too, as its next message's run reads them. An outside app's session holds none.
+    pub(super) fn holds_files(&self) -> bool {
+        self.cli.is_some() && self.session.is_none()
+    }
+
+    /// What its runs read besides their own folder: its folder, and ilo's copies of its files.
+    pub(super) fn reads(&self) -> Vec<PathBuf> {
+        (self.files.folder.iter())
+            .map(|folder| folder.root().to_path_buf())
+            .chain(self.files.attached.clone())
+            .collect()
+    }
+
+    /// Whether its run holds an effort other than the one picked since it started, or reads less
+    /// than the user gave it since: its next message starts another.
     fn effort_outgrown(&self) -> bool {
-        (self.process.as_ref()).is_some_and(|process| process.effort() != self.effort.as_deref())
+        (self.process.as_ref())
+            .is_some_and(|process| process.effort() != self.effort.as_deref() || self.reach_changed)
     }
 
     /// It ended `at`. Its record keeps the log's entries from before then, and none noted after,
@@ -989,6 +1016,12 @@ pub enum TaskAction {
     /// Revoke on the folder's chip under the reply field: only the user's press takes a folder
     /// back, as on Settings › Agents › Folders in use.
     RevokeFolder,
+    /// What the user picked on the reply field's `+`, the panel's alone: a folder, which takes
+    /// the place of one the task holds, and files, which ilo copies. Only the user gives a task
+    /// either; no agent tool reaches this.
+    AddFiles(Picked),
+    /// A pick in the files' chip's menu under the reply field, by its place there: ilo's copy goes.
+    RemoveFile(usize),
 }
 
 /// What the composer starts a task with beside what was asked: the user's picks on its line, which
@@ -1461,6 +1494,8 @@ impl Agents {
             TaskAction::PagesBack => self.pages_back(agent, cx),
             TaskAction::NotNow(key) => self.not_now(agent, key, cx),
             TaskAction::RevokeFolder => self.revoke_folder(agent, cx),
+            TaskAction::AddFiles(picked) => self.add_files(agent, picked, cx),
+            TaskAction::RemoveFile(at) => self.remove_file(agent, at, cx),
             TaskAction::PickModel(id) => self.pick_model(agent, &id, cx),
             TaskAction::PickEffort(level) => self.pick_effort(agent, level.as_deref(), cx),
             TaskAction::SendQueued(at) => self.send_queued(agent, at, cx),
@@ -1633,9 +1668,14 @@ impl Agents {
             // The chip under the reply field says the task's own level, the one its refusals read.
             tier: task.tier,
             finished,
-            folder: (task.ended.is_none() && task.files.folder.is_some())
+            folder: (task.holds_files() && task.files.folder.is_some())
                 .then(|| task.names.folder.clone().map(Into::into))
                 .flatten(),
+            files: match task.holds_files() && task.files.attached.is_some() {
+                true => task.names.files.iter().cloned().map(Into::into).collect(),
+                false => Vec::new(),
+            },
+            adds_files: self.adds_files(task),
             model: (task.cli.zip(word.clone())).map(|(cli, word)| {
                 (
                     Some(cli.caps().mark),
@@ -2329,6 +2369,8 @@ impl Agents {
             picked_from: None,
             placed: Vec::new(),
             told: None,
+            copies: Vec::new(),
+            reach_changed: false,
             helpers: Helpers::default(),
             files: self.files_at_start(),
             names: self.names_at_start(),
@@ -2361,19 +2403,8 @@ impl Agents {
         if !self.files_available() {
             picked = Picked::default();
         }
-        // The folder is checked again by its real path, as it may have moved since the panel
-        // gave it: one that no longer resolves to itself, or that ilo never gives, isn't given,
-        // and its line says so by the name the user saw (X6).
-        let never = Never::here(Some(self.tasks_dir()));
-        let refuses = |folder: &super::wall::Granted| {
-            let root = folder.root();
-            match () {
-                _ if files::resolved(root).as_deref() != Some(root) => Some(ilo::NotGiven::Gone),
-                _ if never_grantable(root, &never) => Some(ilo::NotGiven::Never),
-                _ => None,
-            }
-        };
-        let why = picked.folder.as_ref().and_then(refuses);
+        // Its line says so by the name the user saw (X6).
+        let why = (picked.folder.as_ref()).and_then(|folder| self.not_given(folder));
         let refused = why.and_then(|_| picked.folder.take());
         let names = Names::of(&Picked {
             folder: refused.clone().or(picked.folder.clone()),
@@ -2409,7 +2440,7 @@ impl Agents {
         let into = self.attached_dir(agent);
         let files = picked.files;
         let copy = (cx.background_executor())
-            .spawn(async move { files::copy_attached(&files, &into).map(|()| into) });
+            .spawn(async move { files::copy_attached(&files, &into).map(|copies| (into, copies)) });
         let agent = agent.to_string();
         cx.spawn(async move |agents, cx| {
             let copied = copy.await.ok();
@@ -2418,6 +2449,18 @@ impl Agents {
             });
         })
         .detach();
+    }
+
+    /// Why ilo doesn't give `folder` now, if it doesn't: checked again by its real path, as it may
+    /// have moved since the panel gave it, it no longer resolves to itself, or ilo never gives it.
+    pub(super) fn not_given(&self, folder: &super::wall::Granted) -> Option<ilo::NotGiven> {
+        let never = Never::here(Some(self.tasks_dir()));
+        let root = folder.root();
+        match () {
+            _ if files::resolved(root).as_deref() != Some(root) => Some(ilo::NotGiven::Gone),
+            _ if never_grantable(root, &never) => Some(ilo::NotGiven::Never),
+            _ => None,
+        }
     }
 
     /// Where ilo's copies of `agent`'s attached files are, beside its own folder and not in it,
@@ -2433,7 +2476,7 @@ impl Agents {
         agent: &str,
         first: &str,
         with: StartedWith,
-        copied: Option<PathBuf>,
+        copied: Option<(PathBuf, Vec<PathBuf>)>,
         cx: &mut Context<Self>,
     ) {
         let Some(task) = self.task_mut(agent) else {
@@ -2459,9 +2502,10 @@ impl Agents {
         let first = first.as_str();
         let copied_none = copied.is_none();
         match copied {
-            Some(into) => {
+            Some((into, copies)) => {
                 if let Some(task) = self.task_mut(agent) {
                     task.files.attached = Some(into);
+                    task.copies = copies;
                 }
             }
             // Not silently: its line names what the task started without.
@@ -2633,10 +2677,7 @@ impl Agents {
             instructions: tools::STRAND_INSTRUCTIONS.into(),
             tools: tools::names(strand),
             wall,
-            reads: (task.files.folder.iter())
-                .map(|folder| folder.root().to_path_buf())
-                .chain(task.files.attached.clone())
-                .collect(),
+            reads: task.reads(),
         };
         let events = self.task_events(cx);
         Process::start(&launch, strand, first, events).map_err(|error| {
@@ -2701,10 +2742,7 @@ impl Agents {
                 .filter(|tool| self.your_tabs() || !tools::YOUR_TABS.contains(&tool.as_str()))
                 .collect(),
             wall,
-            reads: (task.files.folder.iter())
-                .map(|folder| folder.root().to_path_buf())
-                .chain(task.files.attached.clone())
-                .collect(),
+            reads: task.reads(),
         };
         let events = self.task_events(cx);
         match Process::start_kept(&launch, &keep, agent, first, events) {
@@ -2714,6 +2752,7 @@ impl Agents {
                         task.ran_boxed.push((process.run(), process.place()));
                     }
                     task.process = Some(process);
+                    task.reach_changed = false;
                 }
                 self.kept_started(agent, cli, &keep);
                 true
@@ -3052,8 +3091,8 @@ impl Agents {
         // A reply to a task that has ended takes it up, if its conversation is kept (#4105).
         self.pick_up(agent, cx);
         let resumes = self.resumes(agent);
-        // A run holds the effort it started at: one picked since ends it between turns, so this
-        // message starts the next at the new level, going on as a run that went would. A message
+        // A run holds the effort it started at, and reads what it was given then: another effort,
+        // or files added since, end it between turns, so this message starts the next with them, going on as a run that went would. A message
         // that waited for the turn to end goes so too, and one steered in ends the run under way.
         let other_effort = (self.task(agent))
             .is_some_and(|task| task.state != State::Working && task.effort_outgrown());
@@ -4203,6 +4242,8 @@ impl Agents {
             picked_from: None,
             placed: Vec::new(),
             told: None,
+            copies: Vec::new(),
+            reach_changed: false,
             helpers: Helpers::default(),
             files: Given::default(),
             names: Default::default(),

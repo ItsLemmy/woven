@@ -281,6 +281,7 @@ fn logged(kind: &IloKind) -> bool {
         | IloKind::StartedWithout { .. }
         | IloKind::EndedLeft { .. }
         | IloKind::Revoked { .. }
+        | IloKind::Added { .. }
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. }
         | IloKind::Resumed { .. }

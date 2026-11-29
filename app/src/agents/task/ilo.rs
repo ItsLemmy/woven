@@ -96,6 +96,8 @@ pub enum IloKind {
     EndedLeft,
     /// The user revoked the task's folder; it goes on without it (J2).
     Revoked { folder: SharedString },
+    /// The user added a folder or files to the going task (G2).
+    Added { what: LeftOut },
     /// The task's folder was moved, renamed, deleted or its disk ejected, so ilo ended its grant;
     /// it goes on without it (J6).
     FolderGone { folder: SharedString },
@@ -134,8 +136,8 @@ pub enum NotGiven {
     Never,
 }
 
-/// What a task went on without, or couldn't be started again without, by the name the app shows
-/// for it.
+/// What a task went on without, couldn't be started again without, or was given as it went, by
+/// the name the app shows for it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LeftOut {
     /// The folder the user gave.
@@ -232,6 +234,7 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
         | IloKind::StartedWithout { .. }
         | IloKind::EndedLeft
         | IloKind::Revoked { .. }
+        | IloKind::Added { .. }
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => Vec::new(),
         IloKind::Resumed { .. } | IloKind::KeptHere | IloKind::Kept { .. } => Vec::new(),
@@ -272,6 +275,7 @@ pub fn tab(kind: &IloKind) -> Option<u64> {
         | IloKind::StartedWithout { .. }
         | IloKind::EndedLeft
         | IloKind::Revoked { .. }
+        | IloKind::Added { .. }
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => None,
         IloKind::Resumed { .. } | IloKind::KeptHere | IloKind::Kept { .. } => None,

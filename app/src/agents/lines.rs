@@ -53,6 +53,9 @@ fn left_out(names: &Names, files: &Given) -> impl Iterator<Item = LeftOut> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
     pub kind: Happened,
+    /// The names of what the user gave the task as it was placed, which its words take: a folder
+    /// or files added later never rename what an earlier line says.
+    names: Names,
     /// How many of the task's messages and steps came before it, which places it among them.
     after: usize,
     traced: usize,
@@ -72,6 +75,8 @@ pub enum Happened {
     TierChanged { from: Tier, to: Tier },
     /// The user revoked the task's folder, `files` (J2).
     Revoked { files: Given },
+    /// The user added a folder or files to the going task, which `added` names (G2).
+    Added { added: Names },
     /// ilo couldn't copy the files the user attached, so the task started without them. `files`
     /// is where the copies were to be.
     NotCopied { files: Given },
@@ -97,6 +102,7 @@ impl Happened {
             | Happened::YouStopped { .. }
             | Happened::NotOurTools
             | Happened::Revoked { .. }
+            | Happened::Added { .. }
             | Happened::NotCopied { .. }
             | Happened::NotGiven { .. }
             | Happened::EndedLeft => None,
@@ -137,12 +143,14 @@ impl Agents {
                 | Happened::YouStopped { .. }
                 | Happened::NotOurTools
                 | Happened::Revoked { .. }
+                | Happened::Added { .. }
                 | Happened::NotCopied { .. }
                 | Happened::NotGiven { .. }
                 | Happened::EndedLeft
         );
         task.placed.push(Placed {
             kind: made,
+            names: task.names.clone(),
             after,
             traced,
             appeared: Instant::now(),
@@ -257,15 +265,24 @@ impl Agents {
                     to: *to,
                 },
                 // None where a line would have no name to say.
-                Happened::Revoked { files } => match shown(&task.names, files).folder {
+                Happened::Revoked { files } => match shown(&placed.names, files).folder {
                     Some(folder) => IloKind::Revoked { folder },
                     None => continue,
                 },
-                Happened::NotCopied { files } => match left_out(&task.names, files).next() {
+                // What was added, by the names it was added with: the folder, else the files.
+                Happened::Added { added } => IloKind::Added {
+                    what: match (&added.folder, added.files.as_slice()) {
+                        (Some(folder), _) => LeftOut::Folder(folder.clone().into()),
+                        (None, []) => continue,
+                        (None, [file]) => LeftOut::File(file.clone().into()),
+                        (None, files) => LeftOut::Files(files.len()),
+                    },
+                },
+                Happened::NotCopied { files } => match left_out(&placed.names, files).next() {
                     Some(left) => IloKind::NotCopied { left },
                     None => continue,
                 },
-                Happened::NotGiven { files, why } => match shown(&task.names, files).folder {
+                Happened::NotGiven { files, why } => match shown(&placed.names, files).folder {
                     Some(folder) => IloKind::StartedWithout { folder, why: *why },
                     None => continue,
                 },

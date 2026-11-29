@@ -63,6 +63,8 @@ fn conversation(lines: Vec<Line>) -> Conversation {
         tier: Default::default(),
         finished: Vec::new(),
         folder: None,
+        files: Vec::new(),
+        adds_files: false,
         model: None,
         effort: None,
         queued: Vec::new(),

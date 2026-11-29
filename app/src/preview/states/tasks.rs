@@ -520,6 +520,8 @@ pub(crate) fn task_conversation(agent: SharedString) -> Conversation {
         tier: Default::default(),
         finished: Vec::new(),
         folder: None,
+        files: Vec::new(),
+        adds_files: false,
         model: Some(model(Cli::Claude, Some("Opus"))),
         effort: Some((Cli::Claude.caps(), None, None)),
         queued: Vec::new(),

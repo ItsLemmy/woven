@@ -197,6 +197,13 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
         IloKind::EndedLeft => (format!("ended what {agent} had left running"), None),
         // The user is the subject, as of a change of level.
         IloKind::Revoked { folder } => ("\u{b7} You revoked".into(), Some(folder.to_string())),
+        // G2, its twin.
+        IloKind::Added {
+            what: LeftOut::Folder(name) | LeftOut::File(name),
+        } => ("\u{b7} You added".into(), Some(name.to_string())),
+        IloKind::Added {
+            what: LeftOut::Files(files),
+        } => (format!("\u{b7} You added {files} files"), None),
         IloKind::FolderGone { folder } => ("revoked".into(), Some(folder.to_string())),
         // X6c: what the copy that failed would have given, by its count.
         IloKind::NotCopied {
@@ -256,10 +263,14 @@ pub fn stored(kind: &IloKind, agent: &str) -> String {
     let unnamed = match kind {
         IloKind::NotCopied {
             left: LeftOut::File(_),
+        }
+        | IloKind::Added {
+            what: LeftOut::File(_),
         } => Some("a file"),
         IloKind::StartedWithout { .. }
         | IloKind::NotCopied { .. }
         | IloKind::Revoked { .. }
+        | IloKind::Added { .. }
         | IloKind::FolderGone { .. } => Some("a folder"),
         _ => None,
     };
@@ -329,6 +340,7 @@ pub fn body(kind: &IloKind, at: &str) -> Option<String> {
         IloKind::StartedWithout { .. }
         | IloKind::EndedLeft
         | IloKind::Revoked { .. }
+        | IloKind::Added { .. }
         | IloKind::FolderGone { .. }
         | IloKind::NotCopied { .. } => None,
         IloKind::Resumed { .. } => None,
