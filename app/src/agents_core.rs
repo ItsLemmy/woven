@@ -6,7 +6,9 @@ use std::ffi::CString;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use browser::agents::{self, Agents, Browser, Failure, GlobalAgents, PageAction, TabInfo};
+use browser::agents::{
+    self, Agents, Browser, Failure, GlobalAgents, PageAction, TabInfo, TaskSpace,
+};
 use browser::log;
 use gpui::{App, AppContext};
 
@@ -31,6 +33,28 @@ fn call<T>(core: impl FnOnce() -> T) -> T {
 }
 
 struct Core;
+
+/// An agent's Space in the private session of the private window's Space `like`
+/// (bc_space_create_for_agent_private), or 0 for none, as once that session has ended.
+#[cfg(header_space_private)]
+fn private_space_for(agent: &str, agent_name: &str, like: u64) -> u64 {
+    let (Ok(id), Ok(named)) = (CString::new(agent), CString::new(agent_name)) else {
+        return 0;
+    };
+    let space = unsafe {
+        bc::bc_space_create_for_agent_private(named.as_ptr(), id.as_ptr(), named.as_ptr(), like)
+    };
+    log!("browser: made private space {space} for agent {agent} from {like}");
+    space
+}
+
+/// dev/rework's header can't make a Space off the record yet (build.rs), so a private window's
+/// thread gets none and starts nowhere, never in the profile's Space.
+#[cfg(not(header_space_private))]
+fn private_space_for(agent: &str, _: &str, like: u64) -> u64 {
+    log!("browser: no off-the-record space for agent {agent} from space {like}");
+    0
+}
 
 /// bc_profile_search_url's shape, as browser_core.h declares it on core/profile-search-url
 /// (306b2ada4), in build 14: `size_t (bc_id profile, const char* text, char* url, size_t
@@ -348,13 +372,14 @@ impl Browser for Core {
         unsafe { bc::bc_tab_set_muted(tab, muted) };
     }
 
-    fn make_task_space(&self, agent: &str, agent_name: &str, like: u64, cx: &mut App) -> u64 {
-        // The core makes an agent's Space only in a profile on disk, whose history and cookies a
-        // private window's thread mustn't touch, so it gets none until one can be off the record.
-        if self.private_space(like) {
-            browser::log!("browser: no off-the-record space for a task from space {like}");
-            return 0;
-        }
+    fn make_task_space(&self, agent: &str, agent_name: &str, from: TaskSpace, cx: &mut App) -> u64 {
+        let like = match from {
+            // A private window's Space is never a profile's to work in: its pages would keep
+            // the profile's history and cookies.
+            TaskSpace::ProfileOf(like) if self.private_space(like) => return 0,
+            TaskSpace::ProfileOf(like) => like,
+            TaskSpace::PrivateSessionOf(like) => return private_space_for(agent, agent_name, like),
+        };
         let space = self.make_agent_space(agent, agent_name, cx);
         let profile = unsafe { bc::bc_space_profile(like) };
         if space != 0 && profile != 0 && !unsafe { bc::bc_space_set_profile(space, profile) } {

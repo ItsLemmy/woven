@@ -25,7 +25,7 @@ use super::ready::{Found, Ready};
 use super::runner::{self, Cli, Failure, Launch, Out, Process};
 use super::sign_in::Offer;
 use super::tier::{self, StartedWith, Stop, Tier, Why};
-use super::{Agents, Client, Question, ToolResult, notes, page, site, tools};
+use super::{Agents, Client, Question, TaskSpace, ToolResult, notes, page, site, tools};
 use crate::model_menu::ModelPick;
 use crate::shell::{MakerMark, MenuEntry};
 
@@ -2546,9 +2546,9 @@ impl Agents {
         let agent = format!("task-{}", self.tasks.next);
         // check.sh reads this line.
         log!("browser: task {agent} on {on} asked from space {home}");
-        let space = self.browser.make_task_space(&agent, &name, home, cx);
-        // With no Space of its own, as for a private window's where the core can't make one off
-        // the record, there's nowhere for it to work that keeps nothing.
+        let space = (self.browser).make_task_space(&agent, &name, TaskSpace::of(home, private), cx);
+        // With no Space of its own, as for a private window's whose session has ended, there's
+        // nowhere for it to work that keeps nothing.
         if space == 0 {
             log!("browser: no space for task {agent}");
             return None;
