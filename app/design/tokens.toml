@@ -2053,12 +2053,13 @@ tile = 0.07
 keyed = 0.45
 # The shown one takes a soft tint of its icon's main colour (#4398, Proposed), the colour the open
 # tab's light is: `tile-tint` of it over the pane at most, less where over the window's darkest or
-# lightest backdrop that would leave the icon under `tile-tint-contrast` against it (WCAG 1.4.11's
-# 3:1 for graphics) or the tile darker than one not shown, and none under `tile-tint-least`, where
-# the tint would barely show and the plain pane stays.
+# lightest backdrop that would leave the tile darker than one not shown, and none under
+# `tile-tint-least`, where the tint would barely show and the plain pane stays. The icon isn't held
+# to 3:1 against it, as row text is: a tile has no text, and a favicon carries its own contrast
+# (YouTube's white play mark, Gmail's envelope). So red lights a dark tile at the full tint and a
+# light one faintly pink.
 tile-tint = 0.32
 tile-tint-least = 0.06
-tile-tint-contrast = 3.0
 # A tab in Developer Mode (docs/ux-spec.md › Developer Mode; ours, as Arc's isn't recorded and its
 # yellow and black aren't ilo's). The one shown has a dashed outline, a work in progress, in the
 # ink, so it reads on every theme, over its row's fill, which stays the one every shown tab has (a

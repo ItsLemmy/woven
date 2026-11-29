@@ -26,7 +26,7 @@ use super::{
     title,
 };
 use crate::palette::{Palette, composite, luminance};
-use crate::tokens::shell::{TILE_TINT, TILE_TINT_CONTRAST, TILE_TINT_LEAST};
+use crate::tokens::shell::{TILE_TINT, TILE_TINT_LEAST};
 
 /// The most favorites a Space shows, as Arc's 12 a profile. Past it a tab doesn't become one,
 /// and a list longer already, from before or an import, is kept. A split view counts as one.
@@ -829,8 +829,10 @@ pub(super) fn tile_fill(palette: &Palette, developer: bool, hover: f32) -> Hsla 
 
 /// How much of its icon's main `colour`, 0…1, the shown favorite lays over its pane (#4398), on
 /// each of the window's `backdrops`, the darkest and the lightest its glass has: soft, never the
-/// raw colour, at least TILE_TINT_CONTRAST from it, and never darker than a tile not shown, so the
-/// shown one is lifted, never sunk. None where no tint keeps all that, and the plain pane stays.
+/// raw colour, and never darker than a tile not shown, so the shown one is lifted, never sunk.
+/// The icon isn't held to 3:1 from it: a tile has no text, and a favicon carries its own contrast,
+/// as YouTube's white play mark does. None where under TILE_TINT_LEAST is all that keeps the tile
+/// lifted, and the plain pane stays.
 pub(super) fn favorite_tint(
     [r, g, b]: [f32; 3],
     palette: &Palette,
@@ -845,13 +847,7 @@ pub(super) fn favorite_tint(
         let floor = luminance(composite(backdrop, idle));
         (composite(backdrop, shown), floor)
     });
-    crate::palette::tint(
-        &grounds,
-        colour,
-        TILE_TINT,
-        TILE_TINT_LEAST,
-        TILE_TINT_CONTRAST,
-    )
+    crate::palette::tint(&grounds, colour, TILE_TINT, TILE_TINT_LEAST)
 }
 
 /// A favicon's square, its icon in the middle.
