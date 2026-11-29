@@ -145,20 +145,27 @@ impl Shell {
     /// `space`'s window `inset` from the plane's top left and cut off by its other edges: its ground
     /// and grain alone, as a window behind another shows.
     pub(super) fn piece_ground(&self, space: u64, inset: f32) -> gpui::Div {
+        self.piece_ground_in(space, [inset, inset, 0.], false)
+    }
+
+    /// `piece_ground` at `[left, top, right]` from the plane's edges; a `strip` has its own round
+    /// corners at both top ends, as a card stacked behind another has, and none at the bottom.
+    fn piece_ground_in(&self, space: u64, [left, top, right]: [f32; 3], strip: bool) -> gpui::Div {
         let palette = self.palette_of(space);
         let [_, window_radius, _] = t::SPACE_PIECE;
         let layer = || {
-            div()
-                .absolute()
-                .inset_0()
-                .rounded_tl(px(window_radius))
-                .rounded_br(px(t::PLANE_RADIUS))
+            let layer = div().absolute().inset_0().rounded_tl(px(window_radius));
+            if strip {
+                layer.rounded_tr(px(window_radius))
+            } else {
+                layer.rounded_br(px(t::PLANE_RADIUS))
+            }
         };
         div()
             .absolute()
-            .left(px(inset))
-            .top(px(inset))
-            .right_0()
+            .left(px(left))
+            .top(px(top))
+            .right(px(right))
             .bottom_0()
             .children(
                 self.glass_ground(&palette)
@@ -172,20 +179,20 @@ impl Shell {
             }))
     }
 
-    /// `space` as a sheet behind another Space's window, `inset` from the plane's top left: its
-    /// ground in one tone of its colour, as its swatch has it, so it reads as that Space.
-    pub(super) fn piece_sheet(&self, space: u64, inset: f32) -> gpui::Div {
+    /// `space` as a sheet behind another Space's window, at `frame` from the plane's left, top and
+    /// right: its ground in one tone of its colour, as its swatch has it, so it reads as that Space.
+    pub(super) fn piece_sheet(&self, space: u64, frame: [f32; 3]) -> gpui::Div {
         let [_, window_radius, _] = t::SPACE_PIECE;
         let tone = gpui::Rgba {
             a: t::MOVED_SHEET,
             ..rgb(self.space_swatch(space).from)
         };
-        self.piece_ground(space, inset).child(
+        self.piece_ground_in(space, frame, true).child(
             div()
                 .absolute()
                 .inset_0()
                 .rounded_tl(px(window_radius))
-                .rounded_br(px(t::PLANE_RADIUS))
+                .rounded_tr(px(window_radius))
                 .bg(tone),
         )
     }

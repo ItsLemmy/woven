@@ -2691,9 +2691,12 @@ space-icons = [0x3f6fd8, 0xd0533b, 0x3a8f5b, 0x2a7fb0, 0xb7762a, 0x7a4bd6]
 # its own ground, the user's sidebar drawn by the sidebar's parts as it lays them, a window
 # `space-piece`'s first in: their first Space with pinned tabs, the favourites over it, its pinned
 # rows with their folders, and Today's, at most `moved-rows`' first, second and third of each.
-# Each further Space stands behind it `moved-sheets`' second further up and left, at most its
-# first in all, a sheet of one tone: the Space's colour as its swatch has it, at `moved-sheet`.
-moved-sheets = [3.0, 8.0]
+# A second Space stands behind it, the next one's, as a sheet of one tone: the Space's colour as its
+# swatch has it, at `moved-sheet`. `moved-sheets`' first is how many Spaces the picture shows in
+# all, its second how far the sheet is in from the front window's left and right edges, its third
+# how far it stands above the front window's top. Only a strip of it shows along the top, with its
+# own corners at both ends, like a card stacked behind; the chips carry the count.
+moved-sheets = [2.0, 8.0, 8.0]
 moved-sheet = 0.55
 moved-rows = [9.0, 4.0, 4.0]
 # The Spaces, back to front, then the favourites, the pinned rows and Today's, arrive one after

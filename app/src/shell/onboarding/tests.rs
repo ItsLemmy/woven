@@ -4247,7 +4247,7 @@ fn the_moves_chips_count_every_space_and_its_picture_the_front_one(cx: &mut Test
         "every Space of the user's, not the agent's"
     );
     let spaces: Vec<u64> = drawn.spaces.iter().map(|(space, _)| *space).collect();
-    assert_eq!(spaces, [3, 1, 2], "the front Space before the others");
+    assert_eq!(spaces, [1, 2], "the next Space behind the front one");
     assert_eq!(drawn.pinned, 3, "the front Space's pinned tabs only");
     assert_eq!(drawn.folders, ["Docs"], "the folder they're in");
     let favorites = shell.read_with(cx, |shell, _| shell.favorites.len());
@@ -4258,6 +4258,34 @@ fn the_moves_chips_count_every_space_and_its_picture_the_front_one(cx: &mut Test
         ["Mail", "Hacker News", "Calendar"],
         "in the sidebar's order"
     );
+}
+
+/// With three or more Spaces one sheet stands behind the front window, in the next Space's colour,
+/// 8 pt in on each side and 8 pt above its top, so none of it shows to its left; with one Space
+/// there is none.
+#[gpui::test]
+fn the_moves_back_sheet_is_a_strip_above_the_front_window(cx: &mut TestAppContext) {
+    let (shell, cx, _host) = first_window(cx);
+    moved(&shell, cx);
+    assert!(picture_at(&shell, cx, 0.).sheets.is_empty(), "one Space");
+    shell.update(cx, |shell, _| shell.onboarding = None);
+    rich(&shell, cx);
+    moved(&shell, cx);
+    let drawn = picture_at(&shell, cx, 0.);
+    let [inset, _, _] = t::SPACE_PIECE;
+    let [_, side, rise] = t::MOVED_SHEETS;
+    assert_eq!([side, rise], [8., 8.]);
+    // The front window is Space 2, `inset` from the left and top and out to the plane's right.
+    let [left, top, right] = match drawn.sheets[..] {
+        [(1, frame)] => frame,
+        ref other => panic!("exactly one sheet, the next Space's: {other:?}"),
+    };
+    assert_eq!(left, inset + 8., "8 pt in at the left");
+    assert_eq!(right, 8., "8 pt in at the right");
+    assert_eq!(top, inset - 8., "8 pt above the front's top");
+    assert!(left > inset, "nothing of it shows left of the front");
+    let colour = |space| shell.read_with(cx, |shell, _| shell.space_swatch(space).from);
+    assert_ne!(colour(1), colour(2), "its own colour, not the front's");
 }
 
 /// The picture plays once: its parts arrive and the knot ties, and from then on it holds,
@@ -4389,7 +4417,7 @@ fn the_moves_chips_come_up_as_their_parts_arrive(cx: &mut TestAppContext) {
             .iter()
             .map(|(space, _)| *space)
             .collect::<Vec<_>>(),
-        [3, 1, 2]
+        [1, 2]
     );
     let mut checked = 0;
     for step in 0..24 {

@@ -175,6 +175,8 @@ impl Picture {
 pub(super) struct Drawn {
     /// Each Space's window, back to front, and how far it has arrived.
     pub spaces: Vec<(u64, f32)>,
+    /// Each sheet behind the front window and its left, top and distance from the plane's right.
+    pub sheets: Vec<(u64, [f32; 3])>,
     /// The favourites' tiles and how far each has arrived.
     pub tiles: Vec<(u64, f32)>,
     /// The pinned folders' names.
@@ -236,7 +238,7 @@ impl Shell {
     /// first, and the others behind it, as many as there's room for; in it the favourites, the
     /// pinned rows as the sidebar lists them, folders and all, and Today's.
     pub(super) fn moved_picture_parts(&self) -> Option<Picture> {
-        let [sheets, _] = t::MOVED_SHEETS;
+        let [sheets, _, _] = t::MOVED_SHEETS;
         let [favorites, pinned, today] = t::MOVED_ROWS;
         let front = (self
             .own_spaces()
@@ -376,7 +378,6 @@ impl Shell {
     /// tied `knot` of the way, in the page's middle.
     fn moved_layer(&self, picture: &Picture, arrived: &[f32], knot: f32) -> gpui::Div {
         let [_, _, rise] = t::MOVED_ARRIVE;
-        let [_, step] = t::MOVED_SHEETS;
         let [inset, _, _] = t::SPACE_PIECE;
         let arrived = |part: Part| {
             (picture.parts.iter().position(|&each| each == part)).map_or(1., |at| arrived[at])
@@ -513,15 +514,16 @@ impl Shell {
             .top(px(inset + risen(shown)))
             .opacity(shown)
             .child(knot);
-        // The Spaces behind, farthest first, each a step further up and left.
-        let sheets: Vec<gpui::Div> = (picture.behind.iter().enumerate().rev())
-            .map(|(at, &space)| {
+        // The Space behind: a strip of its colour above the front window, in from its sides.
+        let sheets: Vec<gpui::Div> = (picture.behind.iter().rev())
+            .map(|&space| {
                 let shown = arrived(Part::Space(space));
-                drawn(|drawn| drawn.spaces.push((space, shown)));
-                let inset = inset - (at + 1) as f32 * step;
-                (self.piece_sheet(space, inset))
-                    .top(px(inset + risen(shown)))
-                    .opacity(shown)
+                drawn(|drawn| {
+                    drawn.spaces.push((space, shown));
+                    drawn.sheets.push((space, sheet_frame(inset)));
+                });
+                let [left, top, right] = sheet_frame(inset);
+                (self.piece_sheet(space, [left, top + risen(shown), right])).opacity(shown)
             })
             .collect();
         drawn(|drawn| drawn.spaces.push((front.id, shown)));
@@ -548,6 +550,14 @@ impl Shell {
         }
         cx.notify();
     }
+}
+
+/// The sheet behind the front window, which is `inset` from the plane's left and top and runs to
+/// its right: the sheet's left, top and distance from the plane's right edge, the front's, in by
+/// the sheet's inset on each side and up by its rise.
+fn sheet_frame(inset: f32) -> [f32; 3] {
+    let [_, side, rise] = t::MOVED_SHEETS;
+    [inset + side, inset - rise, side]
 }
 
 /// A Space's pinned tabs, not its folders.
