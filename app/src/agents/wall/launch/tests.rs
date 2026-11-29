@@ -173,6 +173,7 @@ mod walled {
             launcher: Some(Launcher { program, handoff }),
             program: None,
             tmp: None,
+            project: None,
             place: None,
             listener: None,
         }
