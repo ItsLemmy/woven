@@ -100,19 +100,31 @@ pub(super) fn steps(cli: Cli, folder: &Path) -> Option<Vec<Step>> {
 
 /// Starts `cli`'s install, which tells `ended` how it ended.
 pub fn start(cli: Cli, ended: UnboundedSender<Ended>) -> std::io::Result<Box<dyn Session>> {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let number = NEXT.fetch_add(1, Ordering::SeqCst);
-    let folder = std::env::temp_dir().join(format!(
-        "ilo-install-{}-{}-{number}",
-        cli.id(),
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&folder)?;
+    let folder = folder_in(&std::env::temp_dir(), cli)?;
     let Some(steps) = steps(cli, &folder) else {
         _ = std::fs::remove_dir_all(&folder);
         return Err(std::io::ErrorKind::Unsupported.into());
     };
     Ok(Box::new(Install::run(steps, Some(folder), ended)))
+}
+
+/// A folder for `cli`'s installer in `parent`, the temp folder others can write in too: made new
+/// by this call, never one there already, nor where a link there leads, and the user's alone,
+/// since its file is run as theirs.
+fn folder_in(parent: &Path, cli: Cli) -> std::io::Result<PathBuf> {
+    let mut made = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
+    let name = |number: usize| format!("ilo-install-{}-{}-{number}", cli.id(), std::process::id());
+    for number in 0..1000 {
+        let folder = parent.join(name(number));
+        match made.create(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(taken) if taken.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
 /// An install under way: its steps in turn, on a thread of their own, each waited for.

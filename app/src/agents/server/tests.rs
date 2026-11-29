@@ -476,6 +476,8 @@ fn the_server_answers_what_needs_no_browser() {
 fn a_tool_call_is_the_ui_threads_to_answer() {
     let (server, _, mut handed) = server();
     let mut client = Client::connect(&server);
+    client.initialize();
+    assert!(matches!(next(&mut handed), Some(Event::Hello { .. })));
     let calling = thread::spawn(move || {
         client.ask(json!({
             "jsonrpc": "2.0", "id": 7, "method": "tools/call",
@@ -507,6 +509,8 @@ fn a_tool_call_is_the_ui_threads_to_answer() {
 fn a_dropped_call_is_an_error() {
     let (server, _, mut handed) = server();
     let mut client = Client::connect(&server);
+    client.initialize();
+    assert!(matches!(next(&mut handed), Some(Event::Hello { .. })));
     let calling = thread::spawn(move || {
         let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "list_tabs" } });
         client.ask(call)
@@ -583,6 +587,68 @@ fn a_client_closing_while_a_call_waits_ends_its_session() {
     drop(waiting);
     assert_eq!(client.read().unwrap()["result"]["isError"], true);
     assert_eq!(client.read(), None, "the server kept the connection open");
+}
+
+/// A call before initialize is refused there and never reaches the UI, which then has no session
+/// of the connection's to free as it closes (#4536).
+#[test]
+fn a_call_before_initialize_is_refused() {
+    let (server, _, mut handed) = server();
+    let mut client = Client::connect(&server);
+    // Bounded, so a call that waits on the UI fails here rather than hanging the run.
+    (client.reader.get_ref().set_read_timeout(Some(BOUND))).unwrap();
+    let answer = client.ask(json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": { "name": "open_tab", "arguments": { "url": "example.org" } },
+    }));
+    assert_eq!(answer["id"], 3);
+    assert!(answer.get("error").is_some(), "{answer}");
+    assert!(no_call(&mut handed), "the call reached the UI");
+    // Once initialized, its calls go.
+    client.initialize();
+    assert!(matches!(next(&mut handed), Some(Event::Hello { .. })));
+    client.send(json!({
+        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": { "name": "list_tabs" },
+    }));
+    assert!(
+        next_call(&mut handed).is_some(),
+        "an initialized call didn't go"
+    );
+}
+
+/// A connection's messages waiting their turn are capped: a client that sends more than the cap
+/// while its calls wait, a line of up to 4 MiB each, is closed, and its session ends (#4536).
+#[test]
+fn a_connection_that_floods_its_queue_closes() {
+    let (server, _, mut handed) = server();
+    let (mut writer, _answers) = session(&server, &mut handed);
+    send_call(&mut writer, 1, "snapshot", json!({ "tab": 20 }));
+    let held = next_call(&mut handed).expect("the first call");
+    // Each waits behind the first, on its tab.
+    for id in 2..(2 + MAX_WAITING as u64 + 1) {
+        if writeln!(
+            writer,
+            "{}",
+            json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                    "params": { "name": "snapshot", "arguments": { "tab": 20 } } })
+        )
+        .is_err()
+        {
+            break;
+        }
+    }
+    let until = Instant::now() + BOUND;
+    let closed = loop {
+        match handed.try_recv() {
+            Ok(Event::Closed { .. }) => break true,
+            Ok(_) => {}
+            Err(_) if Instant::now() > until => break false,
+            Err(_) => thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    };
+    drop(held);
+    assert!(closed, "a flooded connection stayed open");
 }
 
 /// Once the user disconnects the agent, its connection answers no more: the server closes it,

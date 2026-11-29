@@ -113,6 +113,8 @@ impl Shell {
             return self.give_resting_keys(window, cx);
         }
         let bar = self.browser.command_bar_in_place(window, cx);
+        let private = self.private;
+        bar.update(cx, |bar, cx| bar.rests_in_private(private, cx));
         self.resting = Some(Resting {
             bar,
             painted: false,
@@ -205,8 +207,12 @@ impl Shell {
     /// What the browser knows of the assistants changed, as once it has looked for them: the
     /// page's bar learns them again.
     pub(in crate::shell) fn assistants_learned(&mut self, cx: &mut Context<Self>) {
+        let private = self.private;
         if let Some(resting) = &self.resting {
-            resting.bar.update(cx, |bar, cx| bar.agents_changed(cx));
+            resting.bar.update(cx, |bar, cx| {
+                bar.rests_in_private(private, cx);
+                bar.agents_changed(cx);
+            });
         }
     }
 

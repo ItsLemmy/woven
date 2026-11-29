@@ -130,6 +130,27 @@ fn a_failed_sign_in_says_codexs_words_unless_they_might_hold_what_it_carries() {
     assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Failed(None))));
 }
 
+/// A page that isn't https is never offered to open: the sign-in ends, failed (#4536).
+#[test]
+fn a_sign_in_page_that_isnt_https_ends_it() {
+    for page in [
+        "http://auth.example.test/oauth/authorize?state=made-up",
+        "javascript:alert(1)",
+        "file:///etc/hosts",
+        "chrome://settings/",
+        "not a page",
+    ] {
+        let start =
+            move |_: &Value| json!({ "type": "chatgpt", "loginId": "login-1", "authUrl": page });
+        let (_codex, _, mut heard) = stand_in("0.150.1", start, vec![]);
+        assert_eq!(
+            next(&mut heard),
+            Some(Heard::Ended(Ended::Failed(None))),
+            "{page}"
+        );
+    }
+}
+
 #[test]
 fn a_refused_start_ends_the_sign_in() {
     let refuse = |_: &Value| Value::Null;

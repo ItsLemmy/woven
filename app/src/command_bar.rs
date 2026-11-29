@@ -869,6 +869,9 @@ pub struct CommandBar {
     when_drawn: Option<Box<dyn FnOnce(&mut App)>>,
     /// The agents ⇥ asks, as last learned, read as the bar opens and as they change.
     task_agents: Option<TaskAgents>,
+    /// Whether the window a bar at rest is in is private, as its own window says
+    /// (`rests_in_private`); None for ⌘T's, over the window in front, which its host says.
+    rests_private: Option<bool>,
     /// While ⇥ makes what's typed a task (Agent task).
     ask: Option<Ask>,
     /// The composer's plus, the add menu's (`crate::plus`).
@@ -1136,6 +1139,7 @@ fn new_bar(
             opened_drew: false,
             when_drawn: None,
             task_agents: None,
+            rests_private: None,
             ask: None,
             plus: crate::plus::Plus::default(),
             files_at: Rc::default(),
@@ -2327,9 +2331,14 @@ impl CommandBar {
     /// The agents ⇥ asks, as the browser last learned, or None, as while tasks are off, over a
     /// private window, so nothing of tasks shows there.
     fn learned_agents(&self, cx: &App) -> Option<TaskAgents> {
-        (!self.host.over_private())
+        (!self.private())
             .then(|| self.host.task_agents(cx))
             .flatten()
+    }
+
+    /// Whether the bar is over a private window: its own, at rest, or the one in front.
+    fn private(&self) -> bool {
+        (self.rests_private).unwrap_or_else(|| self.host.over_private())
     }
 
     /// Whether ⇥ opens the composer with what's typed, if anything is: tasks are on, and the bar
@@ -4635,6 +4644,16 @@ impl CommandBar {
     /// Space, and the level and model picked go with the composer.
     pub fn space_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_ask(window, cx);
+    }
+
+    /// The bar rests in a window that's private, or isn't: it follows that window, not whichever
+    /// is in front (#4536), and reads the agents again only where that changes what it read.
+    pub fn rests_in_private(&mut self, private: bool, cx: &mut Context<Self>) {
+        let was = self.private();
+        self.rests_private = Some(private);
+        if was != private {
+            self.agents_changed(cx);
+        }
     }
 
     /// What the browser knows of the agents changed, as after it learned which are ready: a

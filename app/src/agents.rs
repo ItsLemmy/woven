@@ -2186,6 +2186,14 @@ impl Agents {
         // start page is no web page either, as the core's page tools find.
         let refused = self.off_limits(&agent, id, cx);
         let came = self.came_to(id, cx).map(|site| fence::withheld(id, &site));
+        // Nor a sensitive site it came to meanwhile, below Full access.
+        if text.is_some() && refused.is_none() && came.is_none() {
+            let mut act = act_of(&agent, connection, 0, id, reply.clone());
+            act.action = "read_page";
+            if self.read_or_stop(act, cx).is_none() {
+                return self.advance(cx);
+            }
+        }
         let tab = self.browser.tab(id, cx);
         let refused = refused.or_else(|| (!is_web(&tab.url)).then_some(NOT_WEB_PAGE));
         // The page's start alone, as a read from further on goes on with one the agent has.
@@ -2745,6 +2753,11 @@ impl Agents {
                         }
                     },
                 };
+                let mut reading = act_of(&agent, connection, id, tab, reply.clone());
+                reading.action = "read_page";
+                if self.read_or_stop(reading, cx).is_none() {
+                    return;
+                }
                 let before = next_entry_id();
                 if !self.act(&agent, connection, tab, "read_page", &reply, cx) {
                     return;
@@ -3206,9 +3219,17 @@ impl Agents {
                     fenced: Fenced::No,
                     reply,
                 };
-                // Reads go; changes go as the task's access allows.
+                // Reads go, but on a sensitive site, whose cookies each carries, as its page would
+                // be read; changes go as the task's access allows.
                 match (act.what.is_empty(), fenced) {
-                    (true, _) => self.run(act, cx),
+                    (true, _) => {
+                        let mut act = act;
+                        act.what = fence::requests(act.requests.len(), &host);
+                        if let Some(mut act) = self.read_or_stop(act, cx) {
+                            act.what.clear();
+                            self.run(act, cx);
+                        }
+                    }
                     (false, true) => self.check(act, host, Some(FENCED), cx),
                     (false, false) => self.check(act, host, Some(CHANGES_ASK), cx),
                 }
@@ -4408,6 +4429,13 @@ impl Agents {
         if sends && risk != Some(page::ORDER) && self.fence_of(&host).is_some() {
             risk = Some(FENCED);
         }
+        // Looking at a sensitive site's page is using it, as opening it is (sensitive.rs).
+        if matches!(act.action, "snapshot" | "screenshot" | "scroll") {
+            let Some(looked) = self.read_or_stop(act, cx) else {
+                return;
+            };
+            act = looked;
+        }
         self.check(act, host, risk, cx);
     }
 
@@ -5348,6 +5376,15 @@ impl Agents {
                 false => format!("{note} {withheld}"),
             };
             _ = reply.send(ToolResult::text(text));
+            return self.advance(cx);
+        }
+        // Nor of a sensitive site's page it came to below Full access, as reading it is refused.
+        let mut look = act_of(&agent, connection, call, tab, reply.clone());
+        look.action = "snapshot";
+        if self.read_or_stop(look, cx).is_none() {
+            if let Some(did) = did {
+                self.counted(&agent, call, did);
+            }
             return self.advance(cx);
         }
         if let Some(failure) = error {
@@ -6852,11 +6889,12 @@ const UNSAVED: &str = "Its page may have unsaved changes, which closing it loses
 const FENCED: &str = "fenced";
 /// The tools whose call on a tab that came to a fenced site asks first: each reads or acts on its
 /// page. Leaving it, closing it, handing it to the user and arranging tabs don't.
-const FENCE_ASKS: [&str; 10] = [
+const FENCE_ASKS: [&str; 11] = [
     "read_page",
     "snapshot",
     "screenshot",
     "click",
+    "upload",
     "type",
     "select",
     "press_key",

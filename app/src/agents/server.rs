@@ -485,6 +485,12 @@ impl Read for Incoming {
 /// Messages a connection answers at once, at most: a turn's calls across ten tabs, with room.
 const MAX_AT_ONCE: usize = 16;
 
+/// Messages a connection has waiting their turn, at most, and their bytes: past either, the
+/// client sends faster than any turn calls, and the connection closes, so no client holds the
+/// browser's memory with lines it has yet to answer.
+const MAX_WAITING: usize = 64;
+const MAX_WAITING_BYTES: usize = 4 * MAX_LINE;
+
 /// What a message waits for before it's answered. Calls on one tab keep their order, and those on
 /// different tabs go at once, so a page that's slow to load holds only its own tab's calls. A
 /// turn's tabs open at once. What asks the user asks one at a time.
@@ -572,6 +578,11 @@ impl<'a> Answering<'a> {
         scope: &'scope thread::Scope<'scope, 'env>,
     ) -> bool {
         let mut queue = self.queue.lock().unwrap();
+        let bytes: usize = queue.waiting.iter().map(|waiting| waiting.line.len()).sum();
+        if queue.waiting.len() >= MAX_WAITING || bytes + line.len() > MAX_WAITING_BYTES {
+            log!("browser: agent {} sent more than it waits for", self.agent);
+            return false;
+        }
         queue.waiting.push_back(Waiting {
             lanes: lanes(&line),
             line,
@@ -731,6 +742,11 @@ fn message(shared: &Shared, number: u64, agent: &str, line: &str) -> Option<Valu
             let your_tabs = shared.switches.your_tabs.load(Ordering::SeqCst);
             json!({ "tools": tools::listed(agent, your_tabs) })
         }
+        // A session begins with initialize, which the UI hears first, so that it frees what
+        // the session holds as the connection closes.
+        "tools/call" if !initialized(shared, number) => {
+            return Some(error(id, -32002, "Send initialize first."));
+        }
         "tools/call" => {
             let name = params
                 .get("name")
@@ -742,6 +758,13 @@ fn message(shared: &Shared, number: u64, agent: &str, line: &str) -> Option<Valu
         _ => return Some(error(id, -32601, "There's no such method.")),
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+fn initialized(shared: &Shared, number: u64) -> bool {
+    let connections = shared.connections.lock().unwrap();
+    connections
+        .get(&number)
+        .is_some_and(|connection| connection.initialized)
 }
 
 fn initialize(shared: &Shared, number: u64, agent: &str, params: &Value) -> Value {

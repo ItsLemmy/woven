@@ -1371,9 +1371,13 @@ fn closing_the_last_tab_returns_to_the_field_in_search(cx: &mut TestAppContext) 
 fn a_private_windows_bar_composes_no_thread(cx: &mut TestAppContext) {
     for private in [true, false] {
         let (shell, cx, host) = window_with_no_tab(cx);
-        // The window learns it's private as it's made, which the bar then reads.
+        // The window learns it's private as it's made, which the bar then reads: its own, and
+        // the one in front, as it is.
         host.private_bar.set(private);
-        shell.update(cx, |shell, cx| shell.assistants_learned(cx));
+        shell.update(cx, |shell, cx| {
+            shell.private = private;
+            shell.assistants_learned(cx);
+        });
         cx.simulate_click(middle(&shell, cx), Modifiers::none());
         cx.simulate_input("book a table");
         cx.simulate_keystrokes("tab");
@@ -1386,4 +1390,60 @@ fn a_private_windows_bar_composes_no_thread(cx: &mut TestAppContext) {
         let ran = rested(&host).iter().any(|c| c.starts_with("run task"));
         assert_eq!(ran, !private, "↩ started a thread, private: {private}");
     }
+}
+
+/// Each window's bar at rest follows its own window, private or not, whichever window is in
+/// front: a regular window behind a private one still offers threads, and a private one behind a
+/// regular one never does (#4536). The front window's state is the hosts' one cell, as the
+/// browser's is.
+#[gpui::test]
+fn each_bar_at_rest_follows_its_own_windows_private_state(cx: &mut TestAppContext) {
+    let front_private = Rc::new(std::cell::Cell::new(false));
+    let window = |private: bool, cx: &mut TestAppContext| {
+        let mut host = Recorder::default();
+        host.private_bar = front_private.clone();
+        let browser: Rc<Recorder> = Rc::new(host);
+        let shell = cx.add_window(|_, cx| Shell::new(browser, cx));
+        let entity = shell.root(cx).unwrap();
+        shell
+            .update(cx, |shell, _, cx| {
+                shell.private = private;
+                shell.set_spaces(
+                    vec![(1, "Space".into(), None, 0, "".into(), "".into(), "".into())],
+                    cx,
+                );
+                shell.set_space(1, cx);
+                shell.set_tabs(
+                    1,
+                    Vec::new(),
+                    vec![1, 2],
+                    Vec::new(),
+                    Folders::default(),
+                    cx,
+                );
+            })
+            .unwrap();
+        gpui::VisualTestContext::from_window(*shell, cx).run_until_parked();
+        entity
+    };
+    let (regular, private) = (window(false, cx), window(true, cx));
+    let offered = |shell: &Entity<Shell>, cx: &mut TestAppContext| {
+        shell.update(cx, |shell, cx| shell.assistants_learned(cx));
+        cx.update(|cx| {
+            let resting = shell.read(cx).resting.as_ref().expect("a bar at rest");
+            resting.bar.read(cx).composer_agent().map(String::from)
+        })
+    };
+    front_private.set(true);
+    assert_eq!(
+        offered(&regular, cx).as_deref(),
+        Some("claude"),
+        "a regular window behind a private one took its state"
+    );
+    front_private.set(false);
+    assert_eq!(
+        offered(&private, cx),
+        None,
+        "a private window behind a regular one offered threads"
+    );
 }

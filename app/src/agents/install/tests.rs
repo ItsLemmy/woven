@@ -182,6 +182,39 @@ mod stand_ins {
         assert!(gone, "the installer's own download outlived Cancel");
     }
 
+    /// The installer's folder is made new, for the user alone: a folder or a link already at its
+    /// name in the shared temp folder, as another user could leave one, is never used (#4536).
+    #[test]
+    fn the_installers_folder_is_made_new_for_the_user_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let parent = folder();
+        let name = |number: usize| {
+            parent.join(format!(
+                "ilo-install-{}-{}-{number}",
+                Cli::Claude.id(),
+                std::process::id()
+            ))
+        };
+        let (left, elsewhere) = (name(0), folder());
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::write(left.join("install.sh"), "left").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, name(1)).unwrap();
+        let made = folder_in(&parent, Cli::Claude).unwrap();
+        assert_eq!(made, name(2));
+        let mode = std::fs::symlink_metadata(&made)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700, "{mode:o}");
+        assert_eq!(
+            std::fs::read_to_string(left.join("install.sh")).unwrap(),
+            "left"
+        );
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+        let again = folder_in(&parent, Cli::Claude).unwrap();
+        assert_eq!(again, name(3), "two installs shared a folder");
+    }
+
     /// The installer's folder goes once the install ends, its file with it.
     #[test]
     fn the_installers_folder_goes_as_the_install_ends() {

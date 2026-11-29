@@ -133,7 +133,24 @@ static QUIET: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
 /// Whether `tab` shows a sign-in's page: what it loads isn't logged, as a sign-in's addresses can
 /// hold its code or a token.
 pub fn quiet(tab: u64) -> bool {
-    (QUIET.lock().unwrap().as_ref()).is_some_and(|tabs| tabs.contains(&tab))
+    OPENING.get() || (QUIET.lock().unwrap().as_ref()).is_some_and(|tabs| tabs.contains(&tab))
+}
+
+thread_local! {
+    /// Whether a sign-in's page is opening on this thread, before its tab is known: every tab is
+    /// quiet meanwhile, so what the core reports of it as it opens names none of its address.
+    static OPENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Opens a sign-in's page with `open`, quiet from before its tab is known (`OPENING`) and after.
+fn open_quietly(open: impl FnOnce() -> Option<(u64, u64)>) -> Option<(u64, u64)> {
+    OPENING.set(true);
+    let page = open();
+    if let Some((tab, _)) = page {
+        set_quiet(tab, true);
+    }
+    OPENING.set(false);
+    page
 }
 
 /// What a log line says of `text`, an address, a title or a link from `tab`'s page: nothing of it
@@ -425,6 +442,10 @@ enum Line {
     Other,
 }
 
+fn https(page: &str) -> bool {
+    url::Url::parse(page).is_ok_and(|url| url.scheme() == "https" && url.host().is_some())
+}
+
 fn read_line(line: &str) -> Line {
     let Ok(message) = serde_json::from_str::<Value>(line) else {
         return Line::Other;
@@ -437,7 +458,8 @@ fn read_line(line: &str) -> Line {
             text(message.pointer("/result/loginId")),
             text(message.pointer("/result/authUrl")),
         ) {
-            (Some(login), Some(page)) => Line::Started { login, page },
+            // Only a web page of its own, which the sign-in window shows as any.
+            (Some(login), Some(page)) if https(&page) => Line::Started { login, page },
             _ => Line::Refused(text(message.pointer("/error/message")).and_then(|m| said(&m))),
         },
         (None, Some("account/login/completed")) => Line::Completed {
@@ -865,17 +887,19 @@ impl Agents {
     fn sign_in_heard(&mut self, cli: Cli, heard: Heard, cx: &mut Context<Self>) {
         match heard {
             Heard::Page(url) => {
+                let running = self.tasks.sign_ins.running.get(&cli);
+                if !running.is_some_and(|running| running.page.is_none()) {
+                    return;
+                }
+                let browser = &self.browser;
+                let page = open_quietly(|| browser.open_sign_in(&url, &sign_in_title(cli), cx));
                 let Some(running) = self.tasks.sign_ins.running.get_mut(&cli) else {
                     return;
                 };
-                if running.page.is_some() {
-                    return;
-                }
-                running.page = self.browser.open_sign_in(&url, &sign_in_title(cli), cx);
-                match running.page {
-                    Some((tab, _)) => set_quiet(tab, true),
-                    // With nowhere to finish it, it ends.
-                    None => running.session.cancel(),
+                running.page = page;
+                // With nowhere to finish it, it ends.
+                if page.is_none() {
+                    running.session.cancel();
                 }
             }
             Heard::Ended(end) => {
