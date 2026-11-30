@@ -89,6 +89,9 @@ abi fits 's#(\ntypedef struct bc_api \{)#\ntypedef struct bc_added {\n  int coun
   "a struct added"
 abi fits 's#(\ntypedef struct bc_api \{)#\ntypedef void (*bc_added)(bc_id tab);\n$1#' \
   "a function type added"
+abi fits 's#(\ntypedef struct bc_api \{)#\nstruct bc_added;\n$1#' "a struct declared ahead"
+abi fits 's#typedef struct bc_rect \{#typedef struct bc_rect{#' "a struct's brace put against its name"
+abi fits 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_SPACE = 3,\n#' "an enumerator appended"
 abi refused 's#(typedef struct bc_host \{\n)#$1  int added;\n#' "a field put first in bc_host"
 abi refused 's#(\n  void \(\*launching\)\(void\* context\);\n)#$1  void (*added)(void* context);\n#' \
   "a callback put in the middle of bc_host"
@@ -108,6 +111,16 @@ abi refused 's#BC_EXPORT void bc_quit\(void\);#BC_EXPORT void bc_quit(int now);#
 abi refused 's#\nBC_EXPORT void bc_restart\(void\);\n#\n#' "an export removed"
 abi refused 's#(\n)(\} bc_rect;)#$1  double depth;\n$2#' "a field appended to another struct"
 abi refused 's#(\#define BC_MODIFIER_SHIFT )1#${1}3#' "a constant's value changed"
+abi refused 's#(\n\#define BC_MODIFIER_META 8\n)#$1\#define BC_MODIFIER_SHIFT 99\n#' "a constant defined again"
+abi refused 's#(\n\#define BC_MODIFIER_META 8\n)#$1\#define bc_quit bc_quit_v2\n#' "a macro over an export's name"
+abi refused 's#(\ntypedef struct bc_api \{)#\nstruct bc_added {\n  int count;\n} bc_added_export(void);\n$1#' \
+  "a new export declared after a struct"
+abi refused 's#typedef (enum bc_agent_failure \{)#$1#' "an enum's typedef dropped"
+abi refused 's#(\n)(\} bc_api;)#$1  uint32_t flags;\n$2#' "a field that isn't a function appended to bc_api"
+abi refused 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_HUGE = 4294967296,\n#' \
+  "an enumerator appended past INT_MAX"
+abi refused 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_BACK = -1,\n#' \
+  "a negative enumerator appended to an enum without one"
 abi refused 's#\nBC_EXPORT void bc_quit\(void\);\n#\n\#ifdef _WIN32\nBC_EXPORT void bc_quit(void);\n\#endif\n#' \
   "an export moved under #ifdef"
 abi refused 's#(\#include <stdint.h>\n)#$1\#include <stdio.h>\n#' "an include added"
@@ -115,4 +128,4 @@ abi refused 's#\n(typedef )#\n/* unclosed\n$1#' "a block comment left unclosed"
 
 [ "$failed" = 0 ] || exit 1
 echo "ok: core-same.sh keeps the engine for comment edits and refuses it for changed declarations;" \
-  "--abi keeps it for appends to bc_host and bc_api and new constants and types."
+  "--abi keeps it for appends to bc_host, bc_api and enums and new constants and types."

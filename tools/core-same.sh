@@ -19,14 +19,17 @@ strip() {
 abi() {
   local status=0 texts
   texts=$(mktemp -d) || return 2
+  trap 'rm -rf "$texts"; exit 2' INT TERM
   printf '%s\n' "$1" > "$texts/old" && printf '%s\n' "$2" > "$texts/new" || {
     rm -rf "$texts"
+    trap - INT TERM
     return 2
   }
   perl -e '
     use strict;
     use warnings;
     my ($file, $old_path, $new_path) = @ARGV;
+    my $literal = qr/"(?:\\.|[^"\\\n])*"|\x27(?:\\.|[^\x27\\\n])*\x27/;
     sub slurp {
       my ($path) = @_;
       open my $in, "<", $path or die "$path: $!";
@@ -35,9 +38,9 @@ abi() {
     }
     sub tidy {
       my ($text) = @_;
-      $text =~ s/\s+/ /g;
-      $text =~ s/([(\[]) /$1/g;
-      $text =~ s/ ([)\],;])/$1/g;
+      $text =~ s{($literal)|\s*([{}])\s*}{defined $1 ? $1 : " $2 "}ge;
+      $text =~ s{($literal)|\s+}{defined $1 ? $1 : " "}ge;
+      $text =~ s{($literal)|([(\[]) | ([)\],;])}{defined $1 ? $1 : defined $2 ? $2 : $3}ge;
       $text =~ s/^ | $//g;
       return $text;
     }
@@ -45,14 +48,14 @@ abi() {
       my ($body, $separator) = @_;
       my @members;
       my ($member, $depth) = ("", 0);
-      for my $char (split //, $body) {
-        $depth++ if $char eq "{";
-        $depth-- if $char eq "}";
-        if ($char eq $separator && $depth == 0) {
+      for my $token ($body =~ /$literal|./gs) {
+        $depth++ if $token eq "{";
+        $depth-- if $token eq "}";
+        if ($token eq $separator && $depth == 0) {
           push @members, tidy($member);
           $member = "";
         } else {
-          $member .= $char;
+          $member .= $token;
         }
       }
       push @members, tidy($member);
@@ -61,11 +64,14 @@ abi() {
     sub item {
       my ($context, $text) = @_;
       $text = tidy($text);
-      if ($text =~ /^(?:typedef )?(struct|union|enum) (\w+) \{(.*)\}(.*);$/s) {
-        return {key => "$context|$1 $2", text => $text, kind => "aggregate", name => $2, tag => $1,
-                members => members($3, $1 eq "enum" ? "," : ";"), tail => $4};
+      if ($text =~ /^(typedef )?(struct|union|enum) (\w+) \{(.*)\}(.*);$/s) {
+        my ($typedef, $tag, $name, $body, $tail) = ($1 // "", $2, $3, $4, $5);
+        return {key => "$context|$tag $name", text => $text, name => $name, tag => $tag,
+                kind => $typedef || $tail !~ /\S/ ? "aggregate" : "export", head => "$typedef$tag",
+                members => members($body, $tag eq "enum" ? "," : ";"), tail => $tail};
       }
-      return {key => "$context|$text", text => $text, kind => $text =~ /^typedef\b/ ? "type" : "export"};
+      my $kind = $text =~ /^(?:typedef\b|(?:struct|union|enum) \w+;$)/ ? "type" : "export";
+      return {key => "$context|$text", text => $text, kind => $kind};
     }
     sub items {
       my ($source) = @_;
@@ -82,26 +88,26 @@ abi() {
           } elsif ($directive eq "endif") {
             pop @context;
           } elsif ($directive eq "define" && $rest =~ /^(\w+)/) {
-            push @items, {key => "$context|#define $1", text => $line, kind => "define"};
+            push @items, {key => "$context|#define $1", text => $line, kind => "define", name => $1};
           } else {
             push @items, {key => "$context|$line", text => $line, kind => "directive"};
           }
           next;
         }
-        for my $char (split //, "$line\n") {
-          if ($char eq "}" && $depth == 0) {
+        for my $token ("$line\n" =~ /$literal|./gs) {
+          if ($token eq "}" && $depth == 0 && $buffer !~ /\S/) {
             $buffer = "";
             next;
           }
-          $buffer .= $char;
-          if ($char eq "{") {
+          $buffer .= $token;
+          if ($token eq "{") {
             $depth++;
             if ($depth == 1 && tidy($buffer) eq "extern \"C\" {") {
               ($buffer, $depth) = ("", 0);
             }
-          } elsif ($char eq "}") {
-            $depth--;
-          } elsif ($char eq ";" && $depth == 0) {
+          } elsif ($token eq "}") {
+            $depth-- if $depth > 0;
+          } elsif ($token eq ";" && $depth == 0) {
             push @items, item(join(" ", @context), $buffer);
             $buffer = "";
           }
@@ -110,32 +116,66 @@ abi() {
       push @items, item(join(" ", @context), $buffer) if $buffer =~ /\S/;
       return @items;
     }
+    sub number {
+      my ($given) = @_;
+      return undef unless defined $given && $given =~ /^(-?) ?(0[xX][0-9a-fA-F]+|\d+)[uUlL]*$/;
+      my $value = $2 =~ /^0./ ? oct($2) : $2;
+      return $1 ? -$value : $value;
+    }
+    sub enumerators {
+      my ($before, $after) = @_;
+      my ($value, $negative, @why) = (-1, 0);
+      for my $at (0 .. $#$after) {
+        my ($name, $given) = $after->[$at] =~ /^(\w+)(?: ?= ?(.*))?$/;
+        $value = !defined $name ? undef : defined $given ? number($given) : defined $value ? $value + 1 : undef;
+        if ($at < @$before) {
+          $negative ||= defined $value && $value < 0;
+          next;
+        }
+        next if defined $value && $value <= 2147483647 && $value >= ($negative ? -2147483648 : 0);
+        push @why, "an enumerator that could change its enum\x27s size or sign: $after->[$at]";
+      }
+      return @why;
+    }
+    my $old_source = slurp($old_path);
+    (my $bare = $old_source) =~ s/$literal/ /g;
+    my %named = map { $_ => 1 } $bare =~ /\b[A-Za-z_]\w*/g;
     my %grows = map { $_ => 1 } qw(bc_host bc_api);
     my %new;
     push @{$new{$_->{key}}}, $_ for items(slurp($new_path));
     my @why;
-    for my $old (items(slurp($old_path))) {
+    for my $old (items($old_source)) {
       my $now = $new{$old->{key}} && shift @{$new{$old->{key}}};
       if (!$now) {
         push @why, "gone or changed: $old->{text}";
         next;
       }
       next if $now->{text} eq $old->{text};
-      if ($old->{kind} eq "aggregate" && $now->{tail} eq $old->{tail} &&
-          ($grows{$old->{name}} || $old->{tag} eq "enum")) {
+      if ($old->{kind} eq "aggregate" && $now->{kind} eq "aggregate" && $now->{head} eq $old->{head} &&
+          $now->{tail} eq $old->{tail} && ($grows{$old->{name}} || $old->{tag} eq "enum")) {
         my @before = @{$old->{members}};
         my @after = @{$now->{members}};
-        next if @after >= @before && join("\0", @before) eq join("\0", @after[0 .. $#before]);
-        push @why, "$old->{tag} $old->{name} changed other than at its end";
+        if (@after < @before || join("\0", @before) ne join("\0", @after[0 .. $#before])) {
+          push @why, "$old->{tag} $old->{name} changed other than at its end";
+          next;
+        }
+        if ($old->{name} eq "bc_api") {
+          push @why, "an entry of bc_api that isn\x27t a function pointer: $_"
+            for grep { !/^[\w\s*]+\(\* ?\w+\)\(.*\)$/ } @after[@before .. $#after];
+        }
+        push @why, enumerators(\@before, \@after) if $old->{tag} eq "enum";
         next;
       }
       push @why, "changed: $old->{text}";
     }
     for my $left (map { @$_ } values %new) {
-      next if $left->{kind} ne "export" && $left->{kind} ne "directive";
-      push @why, $left->{kind} eq "export"
-        ? "a new export an older engine lacks, which belongs in bc_api: $left->{text}"
-        : "a new directive: $left->{text}";
+      if ($left->{kind} eq "define") {
+        push @why, "a macro over a name the header already has: $left->{text}" if $named{$left->{name}};
+      } elsif ($left->{kind} eq "export") {
+        push @why, "a new export an older engine lacks, which belongs in bc_api: $left->{text}";
+      } elsif ($left->{kind} eq "directive") {
+        push @why, "a new directive: $left->{text}";
+      }
     }
     exit 0 unless @why;
     for my $why ((sort @why)[0 .. ($#why < 4 ? $#why : 4)]) {
@@ -145,6 +185,7 @@ abi() {
     exit 1;
   ' "$3" "$texts/old" "$texts/new" || status=$?
   rm -rf "$texts"
+  trap - INT TERM
   [ "$status" -le 1 ] || status=2
   return "$status"
 }
