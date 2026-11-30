@@ -21,6 +21,8 @@ mod tests;
 thread_local! {
     pub(super) static DRAWN: std::cell::Cell<(u32, Option<(Broom, f32)>)> =
         const { std::cell::Cell::new((0, None)) };
+    pub(super) static CLEAR_DRAWN: std::cell::Cell<Option<f32>> =
+        const { std::cell::Cell::new(None) };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

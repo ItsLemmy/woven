@@ -18,7 +18,7 @@ use image::{
 
 const THUMBNAIL: u32 = 96;
 
-const ICON: u32 = 52;
+const ICON: u32 = 64;
 
 const THUMBNAILER_TIME: Duration = Duration::from_secs(10);
 

@@ -1285,6 +1285,8 @@ pub struct Shell {
     card_wait: Option<Task<()>>,
     drawn_copied: &'static str,
     clear_hovered: bool,
+    clear_on: bool,
+    clear_fade: Option<(Instant, f32)>,
     broom_hovered: bool,
     swaps: Swaps,
     speakers_drawn: crate::settings_rows::Drawn,
@@ -1666,6 +1668,8 @@ impl Shell {
             card_wait: None,
             drawn_copied: "shows link",
             clear_hovered: false,
+            clear_on: false,
+            clear_fade: None,
             broom_hovered: false,
             swaps: Swaps::default(),
             speakers_drawn: Rc::default(),
@@ -3947,6 +3951,7 @@ impl Render for Shell {
             self.step_scroll_edge(window, cx);
         }
         self.step_tools(window);
+        self.step_clear(window, cx);
         self.step_pinned_turn(window);
         self.step_split_folds(window, cx);
         self.step_empty(window, cx);
@@ -4491,7 +4496,7 @@ impl Shell {
             })
             .child(
                 row_box().child(plate(plus, new_tab).when(!today.is_empty(), |plate| {
-                    let clear = clear_label(&self.palette, self.palette.tertiary());
+                    let clear = clear_label(&self.palette, self.palette.tertiary()).opacity(0.);
                     plate.child(today_line(
                         &self.palette,
                         self.hairline(),
@@ -4681,6 +4686,7 @@ impl Shell {
         self.step_form_going(cx);
         self.step_scroll_edge(window, cx);
         self.step_tools(window);
+        self.step_clear(window, cx);
         self.step_pinned_turn(window);
         self.step_split_folds(window, cx);
         self.step_task_list(window, cx);

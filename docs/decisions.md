@@ -19,7 +19,7 @@ A tab can show its page in the system's engine (WebKit on the Mac): a short buil
 
 Revisit when Chromium can play these sites on the Mac (a Widevine CDM we ship, or the platform's), when they refuse Chromium PlayReady on Windows (WebView2 then), or when two engines cost more than the sites are worth.
 
-The iPhone app, `mobile/ios`, is native Swift on WebKit (`WKWebView`), the only engine iOS gives an app outside the EU and Japan. It syncs with the desktop through the ilo account.
+The iPhone app, `mobile/ios`, is native Swift on WebKit (`WKWebView`), the only engine iOS gives an app outside the EU and Japan. It syncs with the desktop through the woven account.
 
 ## 2. Base: ungoogled-chromium, with Helium and Ardia as patch sources
 
@@ -61,18 +61,18 @@ Revisit if an engine or GPUI change breaks run-loop sharing or input across the 
 
 A Space is a tab container (pinned tabs, Today, color). Several Spaces can share one profile, which holds cookies, history, logins and extensions: Arc's model. Ardia merges the two, costing memory and repeated sign-ins.
 
-## 6. UX: Arc's feel, ilo's look
+## 6. UX: Arc's feel, woven's look
 
 Arc's structure (sidebar, Spaces, pinned and Today tabs, favorites, archive, Peek, Little Arc, split view, Boosts), its behavior, layout and timings, and Dia's command bar and its motion are where every surface starts, though the command bar itself opens instantly: their measured values hold unless a change is better in every way, its PR saying why for each difference, for the owner's review. Features beyond Arc and Dia come in only when the owner picks them; `docs/ux-spec.md` lists each.
 
-The look is ilo's own: colour, window material, corner radii, type, icons, shadows and edges, built from ilo's brand and `docs/ux-principles.md`, not Arc's or Dia's values. A Space's theme stays the user's free choice; ilo owns the look of a Space with no theme, the preset swatches, and everything drawn on top, which must read on any theme. ilo is Arc's successor: an Arc user must find everything where their hands expect it, with the same speed and calm, yet it can't read as one more Arc clone. Familiarity comes from where things are and how they move: the sidebar's layout, row pitch and plates, the state alphas, every timing and spring, and the nav glyphs.
+The look is woven's own: colour, window material, corner radii, type, icons, shadows and edges, built from woven's brand and `docs/ux-principles.md`, not Arc's or Dia's values. A Space's theme stays the user's free choice; woven owns the look of a Space with no theme, the preset swatches, and everything drawn on top, which must read on any theme. woven is Arc's successor: an Arc user must find everything where their hands expect it, with the same speed and calm, yet it can't read as one more Arc clone. Familiarity comes from where things are and how they move: the sidebar's layout, row pitch and plates, the state alphas, every timing and spring, and the nav glyphs.
 
-Dia's surfaces built around its assistant aren't copied: ilo has none, and the user's agents (decision 8) are asked from Arc's bar. So ⌘T opens Arc's command bar over the page, not Dia's New Tab page, whose box is the assistant's chat field and whose card holds its answers: without the assistant, it's Arc's bar moved into a card that hides the page.
+Dia's surfaces built around its assistant aren't copied: woven has none, and the user's agents (decision 8) are asked from Arc's bar. So ⌘T opens Arc's command bar over the page, not Dia's New Tab page, whose box is the assistant's chat field and whose card holds its answers: without the assistant, it's Arc's bar moved into a card that hides the page.
 
 - The spec holds Ardia's Dia values (Apache-2.0, credited) and our Arc 1.170 measurements; #2177 lists what's left.
 - Never ship their assets or names.
 
-Revisit the look if Arc users moving over say ilo doesn't feel like Arc continued, traced to the look rather than layout or motion.
+Revisit the look if Arc users moving over say woven doesn't feel like Arc continued, traced to the look rather than layout or motion.
 
 ## 7. License: open source, GPL-3.0-or-later
 
@@ -86,28 +86,28 @@ Revisit the look if Arc users moving over say ilo doesn't feel like Arc continue
 
 ## 8. Agents: the user's own agents, in their real browser
 
-Agents drive the user's real browser through ilo's built-in MCP server, a first-class capability. They come two ways, which the core treats alike, with the same page tools, permission checks, confirmations and activity log:
+Agents drive the user's real browser through woven's built-in MCP server, a first-class capability. They come two ways, which the core treats alike, with the same page tools, permission checks, confirmations and activity log:
 
 - **From outside.** Any MCP client (Claude Code, Codex, others) connects to the server.
-- **From ilo.** The user asks from ⌘T, and ilo runs the `claude` or `codex` CLI they installed and signed into, with ilo's MCP server added for that task, on their own subscription. ilo never handles their login, token or key; when the CLI is missing or signed out it says how to fix it.
+- **From woven.** The user asks from ⌘T, and woven runs the `claude` or `codex` CLI they installed and signed into, with woven's MCP server added for that task, on their own subscription. woven never handles their login, token or key; when the CLI is missing or signed out it says how to fix it.
 
-ilo has no assistant of its own: no model, agent loop or AI account. What answers is the user's agent, which can do in a page only what the MCP server lets any agent do.
+woven has no assistant of its own: no model, agent loop or AI account. What answers is the user's agent, which can do in a page only what the MCP server lets any agent do.
 
 - **Built-in MCP server.** Local-only at first, on a socket only this user's processes reach; cloud agents come later, by explicit pairing.
-- **Where the work shows.** Each agent works in its own Space, listed in no window; its pages and steps show on a card at the sidebar's foot, not as tabs. A task asked from ilo and an outside agent's session get the same card; an outside agent's conversation stays in its terminal. An agent acts only in its own tabs and never takes the user's focus or cursor; the user can watch, take over and hand back anytime. A thread asked from ilo, and no outside agent, can also list the user's open tabs by title and site while the user leaves that on in Settings, and open a copy of one in a tab of its own, so "the page I was reading" needs no copied link; tabs in private windows, in other profiles and on sites agents are kept from are never listed, and each look is in the activity log.
+- **Where the work shows.** Each agent works in its own Space, listed in no window; its pages and steps show on a card at the sidebar's foot, not as tabs. A task asked from woven and an outside agent's session get the same card; an outside agent's conversation stays in its terminal. An agent acts only in its own tabs and never takes the user's focus or cursor; the user can watch, take over and hand back anytime. A thread asked from woven, and no outside agent, can also list the user's open tabs by title and site while the user leaves that on in Settings, and open a copy of one in a tab of its own, so "the page I was reading" needs no copied link; tabs in private windows, in other profiles and on sites agents are kept from are never listed, and each look is in the activity log.
 - **Engine-native page access.** The core serves the accessibility tree, a cleaned-up DOM, stable element references and screenshots straight from Chromium, with no extension or remote-debugging port.
 - **Levels, permissions per agent and per site,** plus an activity log. The user alone sets a thread's level, Look only, Work on pages or Full access, for one thread or as where new threads and other apps' tasks start, and the client enforces it. Below Full access, payments, orders, messages sent as the user and bank sites are refused; at Full access a thread pays or orders only what the user asked for, as they said it, and asks otherwise. At every level it files, signs or accepts terms only when asked, and sites the user put off limits stay so.
 - **Handoff to the human.** At a login, 2FA prompt or CAPTCHA, the agent's tab pauses and the sidebar asks the user to step in.
-- **Browser tools only.** A CLI ilo runs gets ilo's MCP tools and nothing else: its shell, file and web tools, the user's other MCP servers, plugins, hooks and settings are off, it runs in an empty folder, and ilo declines any other approval it asks. Page text can steer an agent, and a shell would reach the user's files, keys included. A CLI that can't be limited so isn't offered.
+- **Browser tools only.** A CLI woven runs gets woven's MCP tools and nothing else: its shell, file and web tools, the user's other MCP servers, plugins, hooks and settings are off, it runs in an empty folder, and woven declines any other approval it asks. Page text can steer an agent, and a shell would reach the user's files, keys included. A CLI that can't be limited so isn't offered.
 - **Sessions, never secrets.** Agents act in the user's logged-in sessions but never read passwords, cookies or autofill data.
 
 Why:
 
 - Every current option fails an agent working beside a human. Headless Playwright has no logins and is flagged as a bot; so are cloud browsers, which also take the data off the machine. Remote-debugging the user's Chrome is fragile and insecure, and Chrome 136 blocks it on the default profile.
 - Owning the Chromium core layer (decision 3) makes this possible; Spaces (decision 5) are the natural unit of isolation.
-- People want to hand over a task from where they are, without a terminal, and many already pay for Claude or Codex. Their own CLI costs them nothing more, needs no AI service of ilo's, and keeps one path, so every agent rule lives once in the core.
+- People want to hand over a task from where they are, without a terminal, and many already pay for Claude or Codex. Their own CLI costs them nothing more, needs no AI service of woven's, and keeps one path, so every agent rule lives once in the core.
 
-Revisit asking from ilo if Anthropic or OpenAI stop other apps running their CLIs on a subscription; ilo then takes the vendor's sign-in program where there is one, or the user's API key.
+Revisit asking from woven if Anthropic or OpenAI stop other apps running their CLIs on a subscription; woven then takes the vendor's sign-in program where there is one, or the user's API key.
 
 Consequences now:
 
@@ -116,7 +116,7 @@ Consequences now:
 
 ## 9. Crash reports: opt-in, to Sentry (EU region)
 
-No crash report leaves the device without the user's yes, in Send Crash Reports (off) or the offer after a crash. A report can hold a URL or page text but no user folder, and asks Sentry to infer no IP. Official builds send them to ilo's Sentry in the EU, which takes minidumps; the collector is a default service URL, so a fork names its own or none.
+No crash report leaves the device without the user's yes, in Send Crash Reports (off) or the offer after a crash. A report can hold a URL or page text but no user folder, and asks Sentry to infer no IP. Official builds send them to woven's Sentry in the EU, which takes minidumps; the collector is a default service URL, so a fork names its own or none.
 
 Revisit if Sentry stops taking minidumps or keeping them in the EU.
 
@@ -128,7 +128,7 @@ Revisit if the engine builds with mDNS again, or a full-tunnel VPN is found leak
 
 ## 11. A daily usage count: anonymous, off until turned on
 
-Once a UTC day a copy sends one count, once its user turns it on, in onboarding or Settings › Privacy (owner, 2026-11-15, #2978). It's how we know how many use ilo. Copies on the old default (#1977) stop at the update, unasked.
+Once a UTC day a copy sends one count, once its user turns it on, in onboarding or Settings › Privacy (owner, 2026-11-15, #2978). It's how we know how many use woven. Copies on the old default (#1977) stop at the update, unasked.
 
 - **Sent:** version, channel, OS and major version, chip, and the flags daily, first since turned on, and first this ISO week and month.
 - **Never sent:** an ID, cookie, time of day, or anything about browsing, profiles, agents, accounts or settings. The copy keeps only its yes and last count's date; the server keeps each day's totals, never the address or user agent.
@@ -138,9 +138,9 @@ Revisit if the totals stop telling releases apart without telling copies apart.
 
 ## 12. Web defaults: stricter than upstream's where the spec is
 
-Where a page's web platform default differs from Chrome's, it's listed here, each stricter than upstream rather than behind it. A site written to the spec works in ilo as in the other engines.
+Where a page's web platform default differs from Chrome's, it's listed here, each stricter than upstream rather than behind it. A site written to the spec works in woven as in the other engines.
 
-| Default | Chrome's | ilo's | Why | Revisit if |
+| Default | Chrome's | woven's | Why | Revisit if |
 |---|---|---|---|---|
-| Screen sharing needs a gesture | A page calls `getDisplayMedia()` whenever it likes, and the picker comes up unasked | Only within a click's or a key's activation, as the spec and the other two engines have it. Otherwise the page's promise is refused with `InvalidStateError`, and ilo shows nothing. An administrator's `ScreenCaptureWithoutGestureAllowedForOrigins` exempts an origin (the orchestrator's call, listed for the owner, 2026-11-12, #2456) | No page can put a share picker in front of the user they didn't ask for | Chrome turns `GetDisplayMediaRequiresUserActivation` on, or a named site breaks on it |
+| Screen sharing needs a gesture | A page calls `getDisplayMedia()` whenever it likes, and the picker comes up unasked | Only within a click's or a key's activation, as the spec and the other two engines have it. Otherwise the page's promise is refused with `InvalidStateError`, and woven shows nothing. An administrator's `ScreenCaptureWithoutGestureAllowedForOrigins` exempts an origin (the orchestrator's call, listed for the owner, 2026-11-12, #2456) | No page can put a share picker in front of the user they didn't ask for | Chrome turns `GetDisplayMediaRequiresUserActivation` on, or a named site breaks on it |
 | WebRTC addresses | `default` | `default_public_interface_only` | Decision 10 | Decision 10 |
