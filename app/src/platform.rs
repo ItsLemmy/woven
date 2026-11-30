@@ -506,6 +506,8 @@ unsafe extern "C" {
     #[cfg(target_os = "macos")]
     pub fn host_keep_keychain_key() -> bool;
     #[cfg(target_os = "macos")]
+    pub fn host_carry_keychain_key(from: *const c_char) -> bool;
+    #[cfg(target_os = "macos")]
     fn host_keeps_passkeys() -> bool;
     #[cfg(not(target_os = "linux"))]
     pub fn host_updates_available() -> bool;

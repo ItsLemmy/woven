@@ -821,6 +821,33 @@ fn profile_dir() -> String {
     browser::profile_dir()
 }
 
+fn carry_over_profile() {
+    use browser::carry_over;
+    let Some(from) = carry_over::source() else {
+        return;
+    };
+    let to = std::path::PathBuf::from(profile_dir());
+    if !carry_over::due(&from, &to) {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if cfg!(feature = "prod")
+        && std::env::var_os("BROWSER_PROFILE_DIR").is_none()
+        && let Some(name) = from
+            .file_name()
+            .and_then(|name| CString::new(name.as_encoded_bytes()).ok())
+    {
+        unsafe { platform::host_carry_keychain_key(name.as_ptr()) };
+    }
+    match carry_over::carry(&from, &to) {
+        Ok(()) => log!("browser: profile carried over from {}", from.display()),
+        Err(error) => log!(
+            "browser: the profile couldn't be carried over from {}: {error}",
+            from.display()
+        ),
+    }
+}
+
 fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
     browser::palette::set_window_material(unsafe { platform::host_has_window_material() });
     #[cfg(target_os = "macos")]
@@ -1080,6 +1107,7 @@ fn main() {
     log!("browser: main at {:.1} ms", unsafe {
         platform::host_since_launch()
     });
+    carry_over_profile();
     if cfg!(feature = "prod") {
         if !unsafe { platform::host_keep_keychain_key() } {
             return;
@@ -1125,6 +1153,7 @@ pub extern "C" fn bc_app_host(
         let desktop = format!("{}.desktop", include_str!("../branding/id").trim());
         unsafe { std::env::set_var("CHROME_DESKTOP", desktop) };
     }
+    carry_over_profile();
     let (args, host) = switches_and_host(given.collect());
     let pointers: Vec<*const c_char> = args.leak().iter().map(|arg| arg.as_ptr()).collect();
     unsafe {

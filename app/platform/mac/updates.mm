@@ -497,6 +497,25 @@ bool host_keep_keychain_key(void) {
   }
 }
 
+bool host_carry_keychain_key(const char* from) {
+  NSString* item = NSBundle.mainBundle.infoDictionary[@"CrProductDirName"];
+  NSString* old = @(from);
+  if (![item isKindOfClass:NSString.class] || item.length == 0 || [item isEqual:old]) return false;
+  NSData* key = nil;
+  OSStatus status = CopyKey(KeyItem(old), &key);
+  if (status == errSecItemNotFound) status = CopyKey(KeyItem(old, kSpare), &key);
+  if (status != errSecSuccess) {
+    Log([NSString stringWithFormat:@"the old cookie key couldn't be read: %d", (int)status]);
+    return false;
+  }
+  SecItemDelete((__bridge CFDictionaryRef)KeyItem(item));
+  SecItemDelete((__bridge CFDictionaryRef)KeyItem(item, kSpare));
+  status = AddKey(KeyItem(item), key);
+  if (status == errSecSuccess) status = ReadBack(KeyItem(item), key);
+  Log([NSString stringWithFormat:@"the cookie key carried over: %d", (int)status]);
+  return status == errSecSuccess;
+}
+
 bool host_keeps_passkeys(void) {
   SecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
   if (!task) return false;

@@ -456,6 +456,8 @@ void host_day_starts(double starts[4]);
 
 bool host_keep_keychain_key(void);
 
+bool host_carry_keychain_key(const char* from);
+
 bool host_keeps_passkeys(void);
 
 bool host_updates_available(void);

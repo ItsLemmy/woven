@@ -768,7 +768,7 @@ fn tabs(
 }
 
 fn path() -> std::path::PathBuf {
-    format!("{}/Agents", crate::profile_dir()).into()
+    std::path::Path::new(&crate::profile_dir()).join(browser::agents::SAVED)
 }
 
 pub fn start(cx: &mut App) {
