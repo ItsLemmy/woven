@@ -53,6 +53,9 @@ unsafe extern "C" {
     fn host_preview_frameless();
 }
 
+#[cfg(target_os = "linux")]
+#[path = "../platform/linux/corners.rs"]
+mod corners;
 #[path = "preview/states/mod.rs"]
 mod states;
 use states::*;
@@ -3153,6 +3156,16 @@ fn main() {
                     shell
                 });
                 window.focus(&shell.focus_handle(cx), cx);
+                #[cfg(target_os = "linux")]
+                if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+                    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                    if let Ok(RawWindowHandle::Xcb(handle)) =
+                        HasWindowHandle::window_handle(&*window).map(|handle| handle.as_raw())
+                    {
+                        let radius = browser::tokens::shell::WINDOW_RADIUS;
+                        corners::clip(handle.window.get(), radius.round() as u16);
+                    }
+                }
                 shell
             });
             let shell_window = window.as_ref().ok().copied();
