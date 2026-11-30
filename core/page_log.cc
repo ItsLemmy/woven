@@ -4,9 +4,8 @@
 #include <string_view>
 #include <utility>
 
-#include "base/containers/span.h"
-#include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/no_destructor.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
@@ -14,7 +13,6 @@
 #include "browser_core/space.h"
 #include "browser_core/tab.h"
 #include "chrome/browser/profiles/profile.h"
-#include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
@@ -74,7 +72,10 @@ bool Primary(content::RenderFrameHost* frame) {
 PageLog::PageLog(content::WebContents* contents, std::string agent)
     : content::WebContentsObserver(contents),
       content::WebContentsUserData<PageLog>(*contents),
-      agent_(std::move(agent)) {
+      agent_(std::move(agent)),
+      client_(*contents) {
+  client_.SetEventCallback(base::BindRepeating(&PageLog::Heard, base::Unretained(this)));
+  client_.SetClosedCallback(base::BindRepeating(&PageLog::Forget, base::Unretained(this)));
   Logged().insert(contents);
   const GURL url = contents->GetLastCommittedURL();
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
@@ -154,38 +155,20 @@ void PageLog::Follow(bool developer_mode) {
 }
 
 void PageLog::Attach() {
-  if (agent_host_) {
+  if (client_.attached() || !client_.Attach()) {
     return;
   }
-  scoped_refptr<content::DevToolsAgentHost> host =
-      content::DevToolsAgentHost::GetOrCreateFor(&GetWebContents());
-  if (!host || !host->AttachClient(this)) {
-    return;
-  }
-  agent_host_ = std::move(host);
-  Send("Network.enable", base::DictValue());
+  client_.Send("Network.enable", base::DictValue(), base::DoNothing());
 }
 
 void PageLog::Detach() {
-  starting_.clear();
-  bodies_.clear();
-  if (scoped_refptr<content::DevToolsAgentHost> host = std::move(agent_host_)) {
-    host->DetachClient(this);
-  }
+  Forget();
+  client_.Detach();
 }
 
-int PageLog::Send(const char* method, base::DictValue params) {
-  if (!agent_host_) {
-    return 0;
-  }
-  const int id = next_command_++;
-  std::optional<std::string> json = base::WriteJson(
-      base::DictValue().Set("id", id).Set("method", method).Set("params", std::move(params)));
-  if (!json) {
-    return 0;
-  }
-  agent_host_->DispatchProtocolMessage(this, base::as_byte_span(*json));
-  return id;
+void PageLog::Forget() {
+  starting_.clear();
+  bodies_.clear();
 }
 
 void PageLog::DidFinishNavigation(content::NavigationHandle* navigation) {
@@ -265,46 +248,35 @@ void PageLog::OnDidAddMessageToConsole(content::RenderFrameHost* frame,
                              .line = line});
 }
 
-void PageLog::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
-                                      base::span<const uint8_t> message) {
-  std::optional<base::DictValue> dict = base::JSONReader::ReadDict(
-      std::string_view(reinterpret_cast<const char*>(message.data()), message.size()),
-      base::JSON_PARSE_RFC);
-  if (!dict || !log_.developer_mode()) {
+void PageLog::Body(std::string request, const base::DictValue* result) {
+  if (!bodies_.erase(request)) {
     return;
   }
-  if (std::optional<int> id = dict->FindInt("id")) {
-    auto asked = bodies_.find(*id);
-    if (asked == bodies_.end()) {
-      return;
-    }
-    const std::string request = std::move(asked->second);
-    bodies_.erase(asked);
-    const base::DictValue* result = dict->FindDict("result");
-    const std::string* body = result ? result->FindString("body") : nullptr;
-    if (body) {
-      log_.Body(request, *body, result->FindBool("base64Encoded").value_or(false));
-    }
+  const std::string* body = result ? result->FindString("body") : nullptr;
+  if (body && log_.developer_mode()) {
+    log_.Body(request, *body, result->FindBool("base64Encoded").value_or(false));
+  }
+}
+
+void PageLog::Heard(const std::string& method,
+                    const base::DictValue& params,
+                    const std::string& session) {
+  const std::string* request = params.FindString("requestId");
+  if (!request || !log_.developer_mode()) {
     return;
   }
-  const std::string* method = dict->FindString("method");
-  const base::DictValue* params = dict->FindDict("params");
-  const std::string* request = params ? params->FindString("requestId") : nullptr;
-  if (!method || !request) {
-    return;
-  }
-  if (*method == "Network.requestWillBeSent") {
+  if (method == "Network.requestWillBeSent") {
     if (starting_.size() < page_log::kMostRequests) {
-      starting_[*request] = HeadersOf(params->FindDictByDottedPath("request.headers"));
+      starting_[*request] = HeadersOf(params.FindDictByDottedPath("request.headers"));
     }
-  } else if (*method == "Network.responseReceived") {
+  } else if (method == "Network.responseReceived") {
     auto started = starting_.find(*request);
     page_log::Headers sent =
         started == starting_.end() ? page_log::Headers() : std::move(started->second);
     if (started != starting_.end()) {
       starting_.erase(started);
     }
-    const base::DictValue* response = params->FindDict("response");
+    const base::DictValue* response = params.FindDict("response");
     const int status = response ? response->FindInt("status").value_or(0) : 0;
     const std::string* url = response ? response->FindString("url") : nullptr;
     if (!url || !page_log::Failed(0, status)) {
@@ -315,22 +287,15 @@ void PageLog::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
                               .status = status,
                               .request_headers = std::move(sent),
                               .response_headers = HeadersOf(response->FindDict("headers"))});
-  } else if (*method == "Network.loadingFinished") {
-    if (log_.HasDetail(*request)) {
-      if (const int id =
-              Send("Network.getResponseBody", base::DictValue().Set("requestId", *request))) {
-        bodies_[id] = *request;
-      }
+  } else if (method == "Network.loadingFinished") {
+    if (log_.HasDetail(*request) && !bodies_.contains(*request)) {
+      bodies_.insert(*request);
+      client_.Send("Network.getResponseBody", base::DictValue().Set("requestId", *request),
+                   base::BindOnce(&PageLog::Body, weak_factory_.GetWeakPtr(), *request));
     }
-  } else if (*method == "Network.loadingFailed") {
+  } else if (method == "Network.loadingFailed") {
     starting_.erase(*request);
   }
-}
-
-void PageLog::AgentHostClosed(content::DevToolsAgentHost* agent_host) {
-  agent_host_ = nullptr;
-  starting_.clear();
-  bodies_.clear();
 }
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PageLog);

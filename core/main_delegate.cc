@@ -63,6 +63,7 @@
 #include "browser_core/platform/keyboard.h"
 #include "browser_core/platform/keychain.h"
 #include "browser_core/platform/native_hosts.h"
+#include "browser_core/pref_bridge_profile.h"
 #include "browser_core/profiles.h"
 #include "browser_core/search.h"
 #include "browser_core/secure_connections.h"
@@ -256,6 +257,7 @@ class ExtraParts : public ChromeBrowserMainExtraParts,
     developer_mode::RegisterProfilePrefs();
     Boosts::RegisterPrefs();
     notes::RegisterProfilePrefs();
+    pref_bridge::RegisterProfilePrefs();
     Arrange::RegisterProfilePrefs();
     RegisterAdBlockPrefs();
     RegisterWebRtc();
