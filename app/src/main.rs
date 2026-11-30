@@ -88,6 +88,7 @@ mod first_run_window;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/floats.rs"]
 mod floats;
+#[cfg(target_os = "linux")]
 #[path = "../platform/linux/frames.rs"]
 mod frames;
 #[cfg(target_os = "linux")]
