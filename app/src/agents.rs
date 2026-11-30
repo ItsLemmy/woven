@@ -78,7 +78,7 @@ pub fn server_name() -> String {
 pub fn old_server_name() -> String {
     match cfg!(feature = "rework") {
         true => server_name(),
-        false => listed_as(env!("APP_NAME")),
+        false => listed_as(crate::carry_over::FROM),
     }
 }
 

@@ -497,23 +497,39 @@ bool host_keep_keychain_key(void) {
   }
 }
 
-bool host_carry_keychain_key(const char* from) {
+int host_carry_keychain_key(const char* from) {
   NSString* item = NSBundle.mainBundle.infoDictionary[@"CrProductDirName"];
   NSString* old = @(from);
-  if (![item isKindOfClass:NSString.class] || item.length == 0 || [item isEqual:old]) return false;
+  if (![item isKindOfClass:NSString.class] || item.length == 0 || [item isEqual:old]) {
+    return HOST_KEY_NONE;
+  }
   NSData* key = nil;
   OSStatus status = CopyKey(KeyItem(old), &key);
   if (status == errSecItemNotFound) status = CopyKey(KeyItem(old, kSpare), &key);
+  if (status == errSecItemNotFound) return HOST_KEY_NONE;
   if (status != errSecSuccess) {
     Log([NSString stringWithFormat:@"the old cookie key couldn't be read: %d", (int)status]);
-    return false;
+    return HOST_KEY_FAILED;
   }
   SecItemDelete((__bridge CFDictionaryRef)KeyItem(item));
   SecItemDelete((__bridge CFDictionaryRef)KeyItem(item, kSpare));
   status = AddKey(KeyItem(item), key);
   if (status == errSecSuccess) status = ReadBack(KeyItem(item), key);
   Log([NSString stringWithFormat:@"the cookie key carried over: %d", (int)status]);
-  return status == errSecSuccess;
+  if (status != errSecSuccess) return HOST_KEY_FAILED;
+  NSString* signature = OwnSignature();
+  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+  if (signature) [defaults setObject:signature forKey:kKeySignature];
+  [defaults removeObjectForKey:kKeyTries];
+  return HOST_KEY_CARRIED;
+}
+
+bool host_ask_to_try_again(const char* title, const char* message) {
+  CFOptionFlags response = kCFUserNotificationOtherResponse;
+  CFUserNotificationDisplayAlert(0, kCFUserNotificationCautionAlertLevel, nullptr, nullptr, nullptr,
+                                 (__bridge CFStringRef) @(title), (__bridge CFStringRef) @(message),
+                                 CFSTR("Try Again"), CFSTR("Quit"), nullptr, &response);
+  return response == kCFUserNotificationDefaultResponse;
 }
 
 bool host_keeps_passkeys(void) {

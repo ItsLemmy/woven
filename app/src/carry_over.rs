@@ -11,6 +11,10 @@ const LEFT_BEHIND: [&str; 4] = [
     "lockfile",
 ];
 
+const KEPT: &str = "Crashpad";
+
+const UNFINISHED: &str = ".carrying";
+
 pub fn source() -> Option<PathBuf> {
     if let Some(from) = std::env::var_os("BROWSER_CARRY_FROM") {
         return Some(from.into());
@@ -21,7 +25,49 @@ pub fn source() -> Option<PathBuf> {
 }
 
 pub fn due(from: &Path, to: &Path) -> bool {
-    from != to && fs::symlink_metadata(to).is_err() && from.is_dir()
+    from != to && unfinished(to) && from.is_dir()
+}
+
+fn unfinished(to: &Path) -> bool {
+    match fs::read_dir(to) {
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+        Ok(mut entries) => {
+            to.join(UNFINISHED).exists()
+                || entries.all(|entry| entry.is_ok_and(|entry| entry.file_name() == KEPT))
+        }
+    }
+}
+
+#[cfg(unix)]
+pub fn in_use(from: &Path) -> bool {
+    let Ok(lock) = fs::read_link(from.join("SingletonLock")) else {
+        return false;
+    };
+    let mut host = [0u8; 256];
+    let named = unsafe { libc::gethostname(host.as_mut_ptr().cast(), host.len()) } == 0;
+    let end = host
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(host.len());
+    let host = String::from_utf8_lossy(&host[..end]);
+    named
+        && held(&lock.to_string_lossy(), &host, |pid| {
+            let signalled = unsafe { libc::kill(pid, 0) };
+            signalled == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        })
+}
+
+#[cfg(windows)]
+pub fn in_use(from: &Path) -> bool {
+    crate::launch::exits_at_lock(from)
+}
+
+#[cfg(any(unix, test))]
+fn held(lock: &str, host: &str, alive: impl Fn(i32) -> bool) -> bool {
+    let Some((lock_host, pid)) = lock.rsplit_once('-') else {
+        return false;
+    };
+    lock_host == host && pid.parse().is_ok_and(|pid: i32| pid > 0 && alive(pid))
 }
 
 pub fn carry(from: &Path, to: &Path) -> io::Result<()> {
@@ -29,24 +75,53 @@ pub fn carry(from: &Path, to: &Path) -> io::Result<()> {
     if let Some(parent) = landing.parent() {
         fs::create_dir_all(parent)?;
     }
-    match fs::remove_dir_all(&landing) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
+    remove(&landing)?;
     let carried = copy_folder(from, &landing)
         .and_then(|()| ask_agents_again(&landing))
-        .and_then(|()| fs::rename(&landing, to));
-    if carried.is_err() {
-        _ = fs::remove_dir_all(&landing);
-    }
+        .and_then(|()| {
+            fs::rename(&landing, to).or_else(|error| match to.is_dir() {
+                true => move_into(&landing, to),
+                false => Err(error),
+            })
+        });
+    _ = remove(&landing);
     carried
 }
 
 fn landing(to: &Path) -> io::Result<PathBuf> {
     let name = to.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let mut landing = name.to_os_string();
-    landing.push(".carrying");
+    landing.push(UNFINISHED);
     Ok(to.with_file_name(landing))
+}
+
+fn move_into(landing: &Path, to: &Path) -> io::Result<()> {
+    fs::write(to.join(UNFINISHED), "")?;
+    for entry in fs::read_dir(to)? {
+        let entry = entry?;
+        if entry.file_name() != KEPT && entry.file_name() != UNFINISHED {
+            remove(&entry.path())?;
+        }
+    }
+    for entry in fs::read_dir(landing)? {
+        let entry = entry?;
+        if entry.file_name() != KEPT {
+            fs::rename(entry.path(), to.join(entry.file_name()))?;
+        }
+    }
+    fs::remove_file(to.join(UNFINISHED))
+}
+
+fn remove(path: &Path) -> io::Result<()> {
+    let removed = match fs::symlink_metadata(path) {
+        Ok(found) if found.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(error) => Err(error),
+    };
+    match removed {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
 }
 
 fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
@@ -77,7 +152,7 @@ fn ask_agents_again(profile: &Path) -> io::Result<()> {
         saved => saved?,
     };
     match crate::agents::asked_again(&saved) {
-        Some(asked) => fs::write(&file, asked),
+        Some(asked) => crate::agents::clients::write_private(&file, asked.as_bytes()),
         None => Ok(()),
     }
 }
@@ -143,11 +218,112 @@ mod tests {
         fs::create_dir(&ilo).unwrap();
         assert!(due(&ilo, &woven));
         assert!(!due(&ilo, &ilo), "carried a profile over onto itself");
-        fs::create_dir(&woven).unwrap();
+        fs::create_dir_all(woven.join(KEPT)).unwrap();
+        assert!(
+            due(&ilo, &woven),
+            "Crashpad's folder alone kept it from carrying over"
+        );
+        fs::write(woven.join("Local State"), "{}").unwrap();
         assert!(
             !due(&ilo, &woven),
             "carried over onto a profile the app already has"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_folder_it_cant_read_isnt_taken_for_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = Temp::new("unreadable");
+        let (ilo, woven) = (ilo_profile(&temp), temp.0.join("new"));
+        fs::create_dir(&woven).unwrap();
+        fs::set_permissions(&woven, fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = fs::read_dir(&woven).is_err();
+        let carries = due(&ilo, &woven);
+        fs::set_permissions(&woven, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            !unreadable || !carries,
+            "carried over onto a folder it can't read"
+        );
+    }
+
+    #[test]
+    fn a_profile_whose_folder_crashpad_made_first_is_carried_in_beside_it() {
+        let temp = Temp::new("crashpad");
+        let ilo = ilo_profile(&temp);
+        fs::create_dir(ilo.join(KEPT)).unwrap();
+        fs::write(ilo.join(KEPT).join("old.dmp"), "ilo's").unwrap();
+        let woven = temp.0.join("new").join("User Data");
+        fs::create_dir_all(woven.join(KEPT)).unwrap();
+        fs::write(woven.join(KEPT).join("settings.dat"), "the app's").unwrap();
+
+        carry(&ilo, &woven).unwrap();
+
+        assert_eq!(fs::read(woven.join("Default/Cookies")).unwrap(), b"cookies");
+        assert!(woven.join("Spaces.json").exists());
+        assert_eq!(
+            fs::read(woven.join(KEPT).join("settings.dat")).unwrap(),
+            b"the app's"
+        );
+        assert!(
+            !woven.join(KEPT).join("old.dmp").exists(),
+            "ilo's crash reports took Crashpad's place"
+        );
+        assert!(
+            !woven.join(UNFINISHED).exists(),
+            "the carry-over left its mark"
+        );
+        assert!(!due(&ilo, &woven), "the carry-over would run again");
+    }
+
+    #[test]
+    fn a_carry_over_cut_short_beside_crashpad_runs_again_from_the_start() {
+        let temp = Temp::new("cut-short");
+        let ilo = ilo_profile(&temp);
+        let woven = temp.0.join("new");
+        fs::create_dir_all(woven.join(KEPT)).unwrap();
+        fs::create_dir_all(woven.join("Default")).unwrap();
+        fs::write(woven.join("Default/half"), "").unwrap();
+        fs::write(woven.join(UNFINISHED), "").unwrap();
+        assert!(due(&ilo, &woven), "a carry-over cut short won't run again");
+
+        carry(&ilo, &woven).unwrap();
+
+        assert!(!woven.join("Default/half").exists(), "the half move stayed");
+        assert!(woven.join("Default/Cookies").exists());
+        assert!(!due(&ilo, &woven));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_locked_by_a_running_process_here_is_in_use() {
+        let temp = Temp::new("in-use");
+        let ilo = ilo_profile(&temp);
+        assert!(!in_use(&ilo), "a profile with no lock is in use");
+        let mut host = [0u8; 256];
+        unsafe { libc::gethostname(host.as_mut_ptr().cast(), host.len()) };
+        let end = host.iter().position(|&byte| byte == 0).unwrap();
+        let host = String::from_utf8_lossy(&host[..end]).into_owned();
+        let lock = format!("{host}-{}", std::process::id());
+        std::os::unix::fs::symlink(&lock, ilo.join("SingletonLock")).unwrap();
+        assert!(in_use(&ilo), "a profile this process holds isn't in use");
+    }
+
+    #[test]
+    fn ilo_is_open_while_its_lock_names_this_computer_and_a_live_process() {
+        let alive = |pid| pid == 42;
+        assert!(held("mac-42", "mac", alive));
+        assert!(held("my-mac-42", "my-mac", alive));
+        assert!(
+            !held("mac-43", "mac", alive),
+            "a lock left by a process that ended"
+        );
+        assert!(
+            !held("other-42", "mac", alive),
+            "a lock from another computer"
+        );
+        assert!(!held("mac", "mac", alive));
+        assert!(!held("mac--1", "mac", |_| true));
     }
 
     #[test]

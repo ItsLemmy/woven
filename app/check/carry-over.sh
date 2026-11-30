@@ -37,7 +37,7 @@ exec 3> "$out/drive"
 await "^browser: profile carried over from " || fail "woven's first launch didn't carry the ilo profile over"
 await "^browser: today [0-9]* [0-9]*\$" ||
   fail "the carried profile didn't bring ilo's saved tab back beside the new one: Today is \"$(today)\""
-await_load
+await "^browser: loaded [0-9]* http://$plain\$" || fail "the carried profile didn't load the new page"
 served "^GET chromium $plain cookie h=$port; n=$port\$" "the carried profile didn't send ilo's cookies" \
   "^GET chromium $plain "
 tab=$(sed -n "s|^browser: loaded \([0-9]*\) http://$plain\$|\1|p" "$log" | tail -1)

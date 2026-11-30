@@ -506,7 +506,9 @@ unsafe extern "C" {
     #[cfg(target_os = "macos")]
     pub fn host_keep_keychain_key() -> bool;
     #[cfg(target_os = "macos")]
-    pub fn host_carry_keychain_key(from: *const c_char) -> bool;
+    pub fn host_carry_keychain_key(from: *const c_char) -> c_int;
+    #[cfg(target_os = "macos")]
+    pub fn host_ask_to_try_again(title: *const c_char, message: *const c_char) -> bool;
     #[cfg(target_os = "macos")]
     fn host_keeps_passkeys() -> bool;
     #[cfg(not(target_os = "linux"))]
@@ -541,6 +543,9 @@ unsafe extern "C" {
     #[cfg(target_os = "windows")]
     pub fn host_take_install(installed: extern "C" fn(build: u64, own: u64) -> bool);
 }
+
+#[cfg(target_os = "macos")]
+pub const KEY_FAILED: c_int = 2;
 
 pub const UPDATE_CHECKING: c_int = 1;
 pub const UPDATE_CURRENT: c_int = 2;

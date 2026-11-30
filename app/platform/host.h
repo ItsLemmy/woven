@@ -456,7 +456,15 @@ void host_day_starts(double starts[4]);
 
 bool host_keep_keychain_key(void);
 
-bool host_carry_keychain_key(const char* from);
+enum {
+  HOST_KEY_CARRIED = 0,
+  HOST_KEY_NONE = 1,
+  HOST_KEY_FAILED = 2,
+};
+
+int host_carry_keychain_key(const char* from);
+
+bool host_ask_to_try_again(const char* title, const char* message);
 
 bool host_keeps_passkeys(void);
 
