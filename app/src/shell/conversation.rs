@@ -1382,7 +1382,7 @@ impl TalkView {
                     .text_color(palette.text(TITLE))
                     .children(noted(|| "title header".into()))
                     .child(title)
-                    .child(self.title_place()),
+                    .children(self.title_place()),
             )
             .child(
                 div()
@@ -1412,11 +1412,13 @@ impl TalkView {
             .children(stop)
     }
 
-    fn title_place(&self) -> gpui::Canvas<()> {
+    fn title_place(&self) -> Option<gpui::Canvas<()>> {
         let drawn = self.title_drawn.clone();
-        canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
-            .absolute()
-            .size_full()
+        crate::draws_logged().then(|| {
+            canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                .absolute()
+                .size_full()
+        })
     }
 
     fn panel_head(&self, look: &Look, strength: Option<f32>, cx: &mut Context<Self>) -> gpui::Div {
@@ -1472,11 +1474,11 @@ impl TalkView {
                 .flex()
                 .items_center()
                 .gap(px(panel::FROM_NAME_GAP))
-                .child(
+                .children(crate::draws_logged().then(|| {
                     canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
                         .absolute()
-                        .size_full(),
-                )
+                        .size_full()
+                }))
                 .child(super::task_cards::from_mark(&palette))
                 .child(
                     div()
@@ -1526,7 +1528,7 @@ impl TalkView {
                                     .text_color(palette.text(TITLE))
                                     .children(noted(|| "title header".into()))
                                     .child(title)
-                                    .child(self.title_place()),
+                                    .children(self.title_place()),
                             )
                             .children(from),
                     ),
@@ -1556,11 +1558,11 @@ impl TalkView {
             div()
                 .id("conversation-speaker")
                 .relative()
-                .child(
+                .children(crate::draws_logged().then(|| {
                     canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
                         .absolute()
-                        .size_full(),
-                )
+                        .size_full()
+                }))
                 .when(look.a11y, |speaker| {
                     let said = if page.muted { "Unmute" } else { "Mute" };
                     speaker.role(Role::Button).aria_label(said)
@@ -1843,7 +1845,7 @@ impl TalkView {
                         .iter()
                         .find(|card| card.agent == shown.agent);
                     let mark = card.map(|card| shell.page_mark(card, tab));
-                    (title, favicon, shell.page(tab), mark)
+                    (title, favicon, shell.page(tab).clone(), mark)
                 }
                 _ => (site.clone(), None, Page::default(), None),
             };
@@ -1926,7 +1928,7 @@ impl TalkView {
                                     .relative()
                                     .flex_none()
                                     .size(px(FAVICON_DRAWN))
-                                    .child(
+                                    .children(crate::draws_logged().then(|| {
                                         canvas(
                                             |_, _, _| {},
                                             move |bounds, _, _, _| {
@@ -1934,8 +1936,8 @@ impl TalkView {
                                             },
                                         )
                                         .absolute()
-                                        .size_full(),
-                                    )
+                                        .size_full()
+                                    }))
                                     .child(
                                         svg()
                                             .path(super::trouble::CARD_GLYPH)
@@ -2495,7 +2497,7 @@ impl TalkView {
             .justify_end()
             .when(turn, |row| row.mt(px(TURN_GAP)))
             .mb(px(BLOCK_GAP))
-            .child(
+            .children(crate::draws_logged().then(|| {
                 canvas(
                     move |bounds, _, _| {
                         (row_drawn.borrow_mut().entry(row_id).or_default()).0 = bounds
@@ -2505,8 +2507,8 @@ impl TalkView {
                 .absolute()
                 .top_0()
                 .left_0()
-                .size_full(),
-            )
+                .size_full()
+            }))
             .child(
                 div()
                     .id(id.clone())
@@ -2528,7 +2530,7 @@ impl TalkView {
                     .children(tabs)
                     .children(images)
                     .children((!text.is_empty()).then(|| self.selection.text(group(&id), 0, text)))
-                    .child(
+                    .children(crate::draws_logged().then(|| {
                         canvas(
                             move |bounds, _, _| {
                                 (plate_drawn.borrow_mut().entry(plate_id).or_default()).1 = bounds
@@ -2538,8 +2540,8 @@ impl TalkView {
                         .absolute()
                         .top_0()
                         .left_0()
-                        .size_full(),
-                    )
+                        .size_full()
+                    }))
                     .when(landing, |plate| {
                         let landed = self.landed.clone();
                         plate.relative().opacity(0.).child(
@@ -3221,11 +3223,11 @@ impl TalkView {
                 let drawn = self.chip_drawn.clone();
                 page_chip(palette, "conversation-chip", label.clone(), None)
                     .relative()
-                    .child(
+                    .children(crate::draws_logged().then(|| {
                         canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
                             .absolute()
-                            .size_full(),
-                    )
+                            .size_full()
+                    }))
                     .when(look.a11y, |button| {
                         button.role(Role::Button).aria_label(label)
                     })
@@ -3379,12 +3381,12 @@ impl TalkView {
         )
     }
 
-    fn composer(&self, look: &Look, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn composer(&self, look: &Look, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let composer = self.composer_drawn.clone();
         div()
             .relative()
-            .child(self.reply(look, cx))
-            .child(
+            .child(self.reply(look, window, cx))
+            .children(crate::draws_logged().then(|| {
                 canvas(
                     move |bounds, _, _| composer.set(Some(bounds)),
                     |_, _, _, _| {},
@@ -3392,8 +3394,8 @@ impl TalkView {
                 .absolute()
                 .top_0()
                 .left_0()
-                .size_full(),
-            )
+                .size_full()
+            }))
             .into_any_element()
     }
 
@@ -3418,7 +3420,7 @@ impl TalkView {
                         .relative()
                         .children(noted(|| "knot header".into()))
                         .child(knot::listed(&look.palette, ink, strength))
-                        .child(
+                        .children(crate::draws_logged().then(|| {
                             canvas(
                                 move |bounds, _, _| {
                                     drawn.set(sign.map(|sign| (sign, strength, bounds)))
@@ -3428,14 +3430,19 @@ impl TalkView {
                             .absolute()
                             .top_0()
                             .left_0()
-                            .size_full(),
-                        ),
+                            .size_full()
+                        })),
                 )
                 .into_any_element(),
         )
     }
 
-    fn reply(&self, look: &Look, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn reply(
+        &self,
+        look: &Look,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let tasks_off = crate::agents::global(cx).is_some_and(|agents| !agents.read(cx).threads());
         let name = (self.shown.as_ref()).map(|shown| shown.name.clone());
         let quiet = words::in_reply_place(self.replies, tasks_off, &name.unwrap_or_default());
@@ -3499,7 +3506,7 @@ impl TalkView {
             .children(self.queued(&form, look, cx))
             .children(self.picked_chips(look, cx))
             .child(field)
-            .child(self.choices(&form, look, cx))
+            .child(self.choices(&form, look, window, cx))
     }
 
     fn queued(
@@ -3541,7 +3548,7 @@ impl TalkView {
                         .ok();
                 }))
                 .relative()
-                .child(self.queued_place("send", at));
+                .children(self.queued_place("send", at));
                 let agent = self.agent.clone();
                 let words_queued = text.clone();
                 let edit = div()
@@ -3554,7 +3561,7 @@ impl TalkView {
                     })
                     .relative()
                     .child(glyph("icons/pencil.svg"))
-                    .child(self.queued_place("edit", at))
+                    .children(self.queued_place("edit", at))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.edit_queued(at, words_queued.clone(), window, cx);
                         let agent = agent.clone();
@@ -3575,7 +3582,7 @@ impl TalkView {
                     })
                     .relative()
                     .child(glyph("icons/x.svg"))
-                    .child(self.queued_place("remove", at))
+                    .children(self.queued_place("remove", at))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let agent = agent.clone();
                         (view.shell)
@@ -3642,26 +3649,28 @@ impl TalkView {
             .collect()
     }
 
-    fn queued_place(&self, what: &'static str, at: usize) -> gpui::Canvas<()> {
+    fn queued_place(&self, what: &'static str, at: usize) -> Option<gpui::Canvas<()>> {
         let drawn = self.queued_drawn.clone();
-        canvas(
-            move |bounds, _, _| {
-                if drawn.borrow_mut().insert((what, at), bounds) != Some(bounds) {
-                    log!(
-                        "browser: queued {what} {at} at {:.0} {:.0} {:.0} {:.0}",
-                        f32::from(bounds.origin.x),
-                        f32::from(bounds.origin.y),
-                        f32::from(bounds.size.width),
-                        f32::from(bounds.size.height)
-                    );
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        crate::draws_logged().then(|| {
+            canvas(
+                move |bounds, _, _| {
+                    if drawn.borrow_mut().insert((what, at), bounds) != Some(bounds) {
+                        log!(
+                            "browser: queued {what} {at} at {:.0} {:.0} {:.0} {:.0}",
+                            f32::from(bounds.origin.x),
+                            f32::from(bounds.origin.y),
+                            f32::from(bounds.size.width),
+                            f32::from(bounds.size.height)
+                        );
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        })
     }
 
     fn edit_queued(
@@ -3696,7 +3705,13 @@ impl TalkView {
         (self.sent_by_press.get()).is_some_and(|sent| now.duration_since(sent) < SENT_GUARD)
     }
 
-    fn choices(&self, form: &Composer, look: &Look, cx: &mut Context<Self>) -> gpui::Div {
+    fn choices(
+        &self,
+        form: &Composer,
+        look: &Look,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let shown = self.shown.as_ref();
         let tier = shown.map(|shown| shown.tier).unwrap_or_default();
         let typed = !self.reply.read(cx).text().trim().is_empty() || self.picked();
@@ -3759,10 +3774,14 @@ impl TalkView {
         let model_least = match (&model, form.row.model_word) {
             (Some((_, _, word, _)), true) => {
                 let first = word.split_whitespace().next().unwrap_or_default();
-                let system = gpui::WindowTextSystem::new(cx.text_system().clone());
                 let first = SharedString::from(first.to_string());
-                crate::tooltip::text_width(&first, form.row.text, gpui::FontWeight::NORMAL, &system)
-                    .ceil()
+                crate::tooltip::text_width(
+                    &first,
+                    form.row.text,
+                    gpui::FontWeight::NORMAL,
+                    window.text_system(),
+                )
+                .ceil()
             }
             _ => 0.,
         };
@@ -3980,13 +3999,13 @@ impl TalkView {
             )
             .child(files_words::files(names.len()))
             .relative()
-            .child(
+            .children(crate::draws_logged().then(|| {
                 canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
                     .absolute()
                     .top_0()
                     .left_0()
-                    .size_full(),
-            )
+                    .size_full()
+            }))
             .on_click(cx.listener(move |view, _, window, cx| {
                 let at = window.mouse_position();
                 let items = (names.iter().enumerate())
@@ -4029,13 +4048,13 @@ impl TalkView {
             )
             .child(clip(&name, QUOTED_CHARS as usize))
             .relative()
-            .child(
+            .children(crate::draws_logged().then(|| {
                 canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
                     .absolute()
                     .top_0()
                     .left_0()
-                    .size_full(),
-            )
+                    .size_full()
+            }))
             .on_click(cx.listener(|view, _, window, cx| {
                 let at = window.mouse_position();
                 let agent = view.agent.clone();
@@ -5649,7 +5668,7 @@ impl Render for TalkView {
             )
             .children(
                 (self.replies || !standing)
-                    .then(|| shut(foot(on_column(self.composer(&look, cx))))),
+                    .then(|| shut(foot(on_column(self.composer(&look, window, cx))))),
             );
         let beside = pages && !across && !standing;
         let rail = (rail_open > 0.).then(|| {

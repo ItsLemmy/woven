@@ -69,6 +69,14 @@ pub fn checked() -> bool {
     })
 }
 
+pub fn draws_logged() -> bool {
+    checked() || cfg!(test)
+}
+
+pub fn logging() -> bool {
+    checked() || (cfg!(test) && heard::on())
+}
+
 pub fn log_every_line() {
     _ = CHECKED.set(true);
 }

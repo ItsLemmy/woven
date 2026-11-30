@@ -413,7 +413,7 @@ impl Shell {
         let listener = card_listener("boost card", &self.boost_card_drawn, tab);
         Some(
             self.plate("boost-card")
-                .child(listener)
+                .children(listener)
                 .child(
                     div()
                         .pr(px(BESIDE_CLOSE))

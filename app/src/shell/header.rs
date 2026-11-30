@@ -473,7 +473,7 @@ impl Shell {
     }
 
     pub fn open_in_profile(&mut self, tab: u64, profile: u64, cx: &mut Context<Self>) {
-        let url = self.page(tab).url;
+        let url = self.page(tab).url.clone();
         let Some(space) = self.users_space_in(profile) else {
             return;
         };
@@ -626,23 +626,25 @@ impl Shell {
         let leaf_end = end + slots * TOOL_PITCH;
         let leaf = self.battery_saver.map(|_| {
             let drawn = self.battery_leaf_drawn.clone();
-            let frame = canvas(
-                move |bounds, _, _| {
-                    if drawn.replace(Some(bounds)) != Some(bounds) {
-                        let (origin, size) = (bounds.origin, bounds.size);
-                        log!(
-                            "browser: battery saver leaf at {} {} {} {}",
-                            f32::from(origin.x),
-                            f32::from(origin.y),
-                            f32::from(size.width),
-                            f32::from(size.height),
-                        );
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full();
+            let frame = crate::draws_logged().then(|| {
+                canvas(
+                    move |bounds, _, _| {
+                        if drawn.replace(Some(bounds)) != Some(bounds) {
+                            let (origin, size) = (bounds.origin, bounds.size);
+                            log!(
+                                "browser: battery saver leaf at {} {} {} {}",
+                                f32::from(origin.x),
+                                f32::from(origin.y),
+                                f32::from(size.width),
+                                f32::from(size.height),
+                            );
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            });
             self.field_tool("battery-saver", leaf_end)
                 .opacity(1.)
                 .when(self.a11y, |button| button.button_named("Battery Saver"))
@@ -661,7 +663,7 @@ impl Shell {
                         .size(px(URL_BUTTON_GLYPH))
                         .text_color(self.palette.glyph(1.)),
                 )
-                .child(frame)
+                .children(frame)
         });
         let engine = self.engine_mark(self.field_tab());
         let key = (self.field_tab() != 0)
@@ -903,6 +905,51 @@ impl Shell {
         self.tools_fade.map_or(to, |(start, from)| {
             fade_at(from, to, self.since(start), TOOLS_FADE)
         })
+    }
+
+    fn clear_pointed(&self) -> bool {
+        self.clear_hovered || self.broom_hovered || self.pointer_row() == Some(super::Row::NewTab)
+    }
+
+    fn clear_fading(&self) -> f32 {
+        let to = if self.clear_on { 1. } else { 0. };
+        self.clear_fade.map_or(to, |(start, from)| {
+            fade_at(from, to, self.since(start), TOOLS_FADE)
+        })
+    }
+
+    pub(super) fn clear_opacity(&self, cx: &App) -> f32 {
+        if self.a11y || self.keyed == Some(super::sidebar_keys::NEW_TAB) {
+            return 1.;
+        }
+        match crate::motion::still(cx) {
+            true => f32::from(u8::from(self.clear_pointed())),
+            false => self.clear_fading(),
+        }
+    }
+
+    pub(super) fn step_clear(&mut self, window: &mut Window, cx: &App) {
+        if self.today().is_empty() {
+            self.clear_hovered = false;
+            self.broom_hovered = false;
+        }
+        let pointed = self.clear_pointed();
+        if self.a11y || crate::motion::still(cx) {
+            self.clear_on = pointed;
+            self.clear_fade = None;
+            return;
+        }
+        if pointed != self.clear_on {
+            self.clear_fade = Some((self.clock.now(), self.clear_fading()));
+            self.clear_on = pointed;
+        }
+        if let Some((start, _)) = self.clear_fade {
+            if self.since(start) < TOOLS_FADE {
+                window.request_animation_frame();
+                return;
+            }
+            self.clear_fade = None;
+        }
     }
 
     pub(super) fn step_tools(&mut self, window: &mut Window) {

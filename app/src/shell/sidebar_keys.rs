@@ -714,7 +714,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 unloaded: true,
-                ..shell.page(10)
+                ..shell.page(10).clone()
             };
             shell.set_page(10, page, cx);
         });

@@ -1028,25 +1028,6 @@ fn ageing_off_leaves_every_card(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn clear_leaves_the_cards(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell(cx);
-    shell.update(cx, |shell, cx| {
-        shell.set_task_cards(cards(&[(5, Dot::Done), (6, Dot::Working)]), cx)
-    });
-    host.take();
-    shell.update(cx, |shell, cx| shell.run(Command::Clear, "test", cx));
-    let cleared = host.take();
-    assert!(cleared.contains(&"clear".to_string()), "{cleared:?}");
-    assert!(
-        !cleared.iter().any(|line| line.starts_with("task ")),
-        "{cleared:?}"
-    );
-    shell.read_with(cx, |shell, _| {
-        assert_eq!(shell.shown_space().unwrap().placed.len(), 2)
-    });
-}
-
-#[gpui::test]
 fn a_dismissed_task_comes_back(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![paged(1, Dot::Done, &[1010])]);
     shell.update(cx, |shell, cx| shell.show_task("task-1".into(), cx));
@@ -2062,4 +2043,90 @@ fn leaving_the_thread_shown_lands_on_the_tab_used_before(cx: &mut TestAppContext
         let archived = calls.contains(&"task task-1 Dismiss".to_string());
         assert_eq!(archived, close == "✕", "{close}: {calls:?}");
     }
+}
+
+fn tasks_asked(host: &Recorder) -> Vec<String> {
+    let lines = host.take().into_iter();
+    lines.filter(|line| line.starts_with("task ")).collect()
+}
+
+#[gpui::test]
+fn clear_removes_todays_finished_threads_and_keeps_the_running_ones(cx: &mut TestAppContext) {
+    let ended = Card {
+        retry: true,
+        ..card(4, Dot::Ended)
+    };
+    let list = vec![
+        card(1, Dot::Done),
+        card(2, Dot::Working),
+        card(3, Dot::Waiting),
+        ended,
+    ];
+    let (shell, host, cx) = shell_with(cx, list);
+    shell.update(cx, |shell, cx| shell.run(Command::Clear, "sidebar", cx));
+    let mut asked = tasks_asked(&host);
+    asked.sort();
+    assert_eq!(asked, ["task task-1 Dismiss", "task task-4 Dismiss"]);
+}
+
+#[gpui::test]
+fn clear_offers_itself_for_finished_threads_alone(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with(cx, vec![card(1, Dot::Done)]);
+    shell.update(cx, |shell, cx| {
+        shell.set_tabs(
+            1,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Folders::default(),
+            cx,
+        );
+        assert!(shell.offers(Command::Clear));
+        shell.run(Command::Clear, "sidebar", cx);
+    });
+    assert_eq!(tasks_asked(&host), ["task task-1 Dismiss"]);
+}
+
+#[gpui::test]
+fn undoing_clear_brings_its_threads_back_with_its_tabs(cx: &mut TestAppContext) {
+    let list = vec![card(1, Dot::Done), card(2, Dot::Working)];
+    let (shell, host, cx) = shell_with(cx, list);
+    shell.update(cx, |shell, cx| shell.run(Command::Clear, "sidebar", cx));
+    host.take();
+    shell.update(cx, |shell, cx| assert!(shell.undo(cx)));
+    let calls = host.take();
+    assert!(
+        calls.iter().any(|call| call.starts_with("undo clear")),
+        "{calls:?}"
+    );
+    let tasks: Vec<_> = calls
+        .iter()
+        .filter(|line| line.starts_with("task "))
+        .collect();
+    assert_eq!(tasks, ["task task-1 Restore"]);
+    shell.update(cx, |shell, cx| assert!(shell.redo(cx)));
+    let calls = host.take();
+    assert!(calls.contains(&"clear".to_string()), "{calls:?}");
+    assert!(
+        calls.contains(&"task task-1 Dismiss".to_string()),
+        "{calls:?}"
+    );
+}
+
+#[gpui::test]
+fn redoing_clear_leaves_a_thread_that_runs_again(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with(cx, vec![card(1, Dot::Done)]);
+    shell.update(cx, |shell, cx| {
+        shell.run(Command::Clear, "sidebar", cx);
+        assert!(shell.undo(cx));
+        shell.set_task_cards(vec![card(1, Dot::Working)], cx);
+    });
+    host.take();
+    shell.update(cx, |shell, cx| _ = shell.redo(cx));
+    let calls = host.take();
+    assert!(calls.contains(&"clear".to_string()), "{calls:?}");
+    assert!(
+        !calls.iter().any(|call| call.starts_with("task ")),
+        "{calls:?}"
+    );
 }
