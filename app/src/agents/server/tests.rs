@@ -692,7 +692,7 @@ fn with_other_apps_off_an_apps_agent_is_answered_as_with_agents_off() {
             address: path.into(),
             token: "terminal".into(),
         };
-        command::run(vec!["help".into()], None, Some(agent), String::new)
+        command::run(vec!["help".into()], None, None, Some(agent), String::new)
     };
     let (bridged_off, typed_off) = (bridged(&path), typed(&path));
     let (_, own) = Client::with(&server, "own");
@@ -708,6 +708,90 @@ fn with_other_apps_off_an_apps_agent_is_answered_as_with_agents_off() {
             "the UI heard an app's agent"
         );
     }
+}
+
+fn typed_in(path: &Path, handed: &mut UnboundedReceiver<Event>, key: Option<&str>) -> u64 {
+    use super::super::command;
+    let agent = command::Agent {
+        address: path.into(),
+        token: "terminal".into(),
+    };
+    let key = key.map(String::from);
+    let typing = thread::spawn(move || {
+        command::run(vec!["tabs".into()], None, key, Some(agent), String::new)
+    });
+    let call = next_call(handed).expect("the command's call");
+    _ = call.reply.send(ToolResult::text("No tabs."));
+    assert_eq!(typing.join().unwrap().code, 0);
+    call.connection
+}
+
+#[test]
+fn the_commands_of_one_conversation_are_one_session() {
+    let tokens: Tokens = Arc::default();
+    tokens.lock().unwrap().extend([
+        (TOKEN.to_string(), "claude-code".to_string()),
+        ("terminal".into(), "ilo-command".into()),
+    ]);
+    let (events, mut handed) = futures::channel::mpsc::unbounded();
+    let server = Server::listen(&socket(), tokens, on(), events, TOKEN_WAIT).unwrap();
+    let path = server.path().to_path_buf();
+    let first = typed_in(&path, &mut handed, Some("thread-a"));
+    let again = typed_in(&path, &mut handed, Some("thread-a"));
+    let other = typed_in(&path, &mut handed, Some("thread-b"));
+    assert_eq!(first, again, "one key, one session");
+    assert_ne!(first, other, "two keys, two sessions");
+    let bare = typed_in(&path, &mut handed, None);
+    assert!(
+        bare < CONVERSATIONS,
+        "a command without a key took a conversation"
+    );
+
+    let mut app = Client::connect(&server);
+    app.ask(json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": { "protocolVersion": "2025-03-26", "conversation": "thread-a" },
+    }));
+    let connection = loop {
+        match next(&mut handed) {
+            Some(Event::Hello {
+                agent, connection, ..
+            }) if agent == "claude-code" => {
+                break connection;
+            }
+            Some(_) => {}
+            None => panic!("the UI didn't hear the app's hello"),
+        }
+    };
+    assert!(
+        connection < CONVERSATIONS,
+        "an app's connection joined a conversation"
+    );
+}
+
+#[test]
+fn a_conversation_keeps_its_session_over_a_restart_and_no_other_takes_it() {
+    let tokens: Tokens = Arc::default();
+    tokens
+        .lock()
+        .unwrap()
+        .insert("terminal".into(), "ilo-command".into());
+    let (events, mut handed) = futures::channel::mpsc::unbounded();
+    let server = Server::listen(&socket(), tokens.clone(), on(), events, TOKEN_WAIT).unwrap();
+    let before = typed_in(server.path(), &mut handed, Some("restart-before"));
+    drop(server);
+    let (events, mut handed) = futures::channel::mpsc::unbounded();
+    let server = Server::listen(&socket(), tokens, on(), events, TOKEN_WAIT).unwrap();
+    let after = typed_in(server.path(), &mut handed, Some("restart-after"));
+    assert_ne!(
+        before, after,
+        "a new conversation took an old one's session"
+    );
+    let again = typed_in(server.path(), &mut handed, Some("restart-before"));
+    assert_eq!(
+        before, again,
+        "a conversation lost its session to the restart"
+    );
 }
 
 fn next_call(handed: &mut UnboundedReceiver<Event>) -> Option<Call> {
