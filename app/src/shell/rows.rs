@@ -1812,7 +1812,11 @@ impl Shell {
         } else {
             self.palette.tertiary()
         };
+        let shown = self.clear_opacity(cx);
+        #[cfg(test)]
+        super::broom::CLEAR_DRAWN.set(Some(shown));
         clear_label(&self.palette, color)
+            .opacity(shown)
             .id("clear")
             .when(self.a11y, |clear| {
                 clear.accessibility_id("clear").button_named("Clear Today")
