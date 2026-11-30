@@ -5705,6 +5705,73 @@ fn a_sign_in_the_browser_asks_for_hands_the_tab_to_the_user(cx: &mut TestAppCont
     );
 }
 
+fn sign_in_answered(agents: &Entity<Agents>, tab: u64, accept: bool, cx: &mut TestAppContext) {
+    agents.update(cx, |agents, cx| {
+        agents.page_dialog_answered(tab, accept);
+        agents.page_dialog(tab, None, "", cx);
+    });
+    cx.run_until_parked();
+}
+
+fn loaded(agents: &Entity<Agents>, tab: u64, url: &str, cx: &mut TestAppContext) {
+    agents.update(cx, |agents, cx| agents.tab_loaded(tab, url, cx));
+    cx.run_until_parked();
+}
+
+const INTRANET: &str = "http://intranet.example/";
+
+#[gpui::test]
+fn a_sign_in_handed_off_ends_once_its_page_loads_signed_in(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let snapshot = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    cx.run_until_parked();
+    asks_for_sign_in(&agents, &browser, 20, INTRANET, cx);
+    assert!(shown(&agents, cx).is_some(), "the sign-in didn't ask");
+
+    sign_in_answered(&agents, 20, false, cx);
+    loaded(&agents, 20, INTRANET, cx);
+    assert!(
+        snapshot.try_recv().is_err(),
+        "a cancelled sign-in ended the hand-off"
+    );
+    assert!(
+        browser.held.borrow().contains(&20),
+        "a cancelled sign-in gave the tab back"
+    );
+
+    page_dialog(&agents, 20, Some(DialogKind::SignIn), cx);
+    sign_in_answered(&agents, 20, true, cx);
+    loaded(&agents, 20, "chrome-error://chromewebdata/", cx);
+    page_dialog(&agents, 20, Some(DialogKind::SignIn), cx);
+    loaded(&agents, 20, INTRANET, cx);
+    assert!(
+        snapshot.try_recv().is_err(),
+        "a sign-in the server asked for again ended the hand-off"
+    );
+    assert!(browser.held.borrow().contains(&20));
+
+    sign_in_answered(&agents, 20, true, cx);
+    assert!(
+        snapshot.try_recv().is_err(),
+        "the hand-off ended before the page loaded"
+    );
+    loaded(&agents, 20, INTRANET, cx);
+    let back = snapshot
+        .try_recv()
+        .expect("the hand-off still waits on the page signed in to");
+    assert_eq!(
+        back.text,
+        format!("{SIGNED_IN} The user handed tab 20 back. Take a snapshot to see where it is now.")
+    );
+    assert!(browser.held.borrow().is_empty(), "the core still holds it");
+    assert_eq!(shown(&agents, cx), None);
+    assert_eq!(log(&agents, "claude-code", cx)[0].0, tools::MOVED_ON);
+
+    let entries = log(&agents, "claude-code", cx).len();
+    loaded(&agents, 20, INTRANET, cx);
+    assert_eq!(log(&agents, "claude-code", cx).len(), entries);
+}
+
 #[test]
 fn a_sign_in_on_a_tab_not_opened_says_discard() {
     assert_eq!(

@@ -717,6 +717,7 @@ pub struct Agents {
     typing: Vec<(Option<String>, Call)>,
     unkept: kept::unkept::Unkept,
     dialogs: HashMap<u64, (DialogKind, String)>,
+    signed_in: HashSet<u64>,
     runs: Vec<Run>,
     stepping: Option<(String, u64)>,
     tasks: task::Tasks,
@@ -899,6 +900,7 @@ impl Agents {
             typing: Vec::new(),
             unkept: Default::default(),
             dialogs: HashMap::new(),
+            signed_in: HashSet::new(),
             runs: Vec::new(),
             stepping: None,
             tasks: {
@@ -3209,9 +3211,22 @@ impl Agents {
         }
     }
 
-    pub fn tab_loaded(&mut self, tab: u64) {
+    pub fn tab_loaded(&mut self, tab: u64, url: &str, cx: &mut Context<Self>) {
         let holding = self.held.contains_key(&tab);
         self.unkept.loaded(tab, holding);
+        if url.starts_with("chrome-error:") {
+            return;
+        }
+        if self.signed_in.remove(&tab) && !self.dialogs.contains_key(&tab) {
+            self.moved_on(tab, cx);
+        }
+    }
+
+    pub fn page_dialog_answered(&mut self, tab: u64, accept: bool) {
+        match accept && matches!(self.dialogs.get(&tab), Some((DialogKind::SignIn, _))) {
+            true => self.signed_in.insert(tab),
+            false => self.signed_in.remove(&tab),
+        };
     }
 
     pub fn keeps_picture(&self, tab: u64, cx: &App) -> bool {
@@ -3236,9 +3251,12 @@ impl Agents {
     }
 
     pub fn held_page(&mut self, tab: u64, page: HeldPage, cx: &mut Context<Self>) {
-        if page.users_step() {
-            return;
+        if !page.users_step() {
+            self.moved_on(tab, cx);
         }
+    }
+
+    fn moved_on(&mut self, tab: u64, cx: &mut Context<Self>) {
         let handed = (self.held.get(&tab)).is_some_and(|held| held.life() == held::Life::HandedOff);
         self.let_go(tab, held::Event::MovedOn, cx);
         if handed {
@@ -3274,6 +3292,7 @@ impl Agents {
         self.loading_late.remove(&tab);
         self.sign_in_tab_closed(tab, cx);
         self.dialogs.remove(&tab);
+        self.signed_in.remove(&tab);
         self.cleared.remove(&tab);
         self.profile_tab_closed(tab);
         self.sensitive_closed(tab);
@@ -3293,6 +3312,7 @@ impl Agents {
             self.dialogs.remove(&tab);
             return;
         };
+        self.signed_in.remove(&tab);
         let from = match kind {
             DialogKind::SignIn => message.lines().next().unwrap_or_default().into(),
             _ => String::new(),
@@ -5894,6 +5914,12 @@ pub fn page_dialog(tab: u64, kind: Option<DialogKind>, message: &str, cx: &mut A
     }
 }
 
+pub fn page_dialog_answered(tab: u64, accept: bool, cx: &mut App) {
+    if let Some(agents) = global(cx) {
+        agents.update(cx, |agents, _| agents.page_dialog_answered(tab, accept));
+    }
+}
+
 pub fn held_page(tab: u64, page: HeldPage, cx: &mut App) {
     if let Some(agents) = global(cx) {
         agents.update(cx, |agents, cx| agents.held_page(tab, page, cx));
@@ -5929,9 +5955,9 @@ pub fn tab_state(tab: u64, url: &str, loading: bool, fine: bool, cx: &mut App) {
     }
 }
 
-pub fn tab_loaded(tab: u64, cx: &mut App) {
+pub fn tab_loaded(tab: u64, url: &str, cx: &mut App) {
     if let Some(agents) = global(cx) {
-        agents.update(cx, |agents, _| agents.tab_loaded(tab));
+        agents.update(cx, |agents, cx| agents.tab_loaded(tab, url, cx));
     }
 }
 

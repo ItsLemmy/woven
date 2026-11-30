@@ -416,7 +416,7 @@ fn claudes_sign_in_from_its_box_comes_back_through_a_private_tab_that_keeps_noth
             }
             agents.tab_at(tab, WAY_BACK);
             agents.sensitive_at(tab, WAY_BACK, cx);
-            agents.tab_loaded(tab);
+            agents.tab_loaded(tab, WAY_BACK, cx);
         })
     });
     configs.looked.lock().unwrap()[0].1.ready = Ready::SignedIn;
