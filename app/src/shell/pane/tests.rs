@@ -360,7 +360,7 @@ fn the_main_colour_of_a_red_player_a_four_colour_icon_and_a_black_mark() {
 fn away(shell: &mut Shell, tab: u64, away: bool, cx: &mut gpui::Context<Shell>) {
     let page = Page {
         away_from_pinned_url: away,
-        ..shell.page(tab)
+        ..shell.page(tab).clone()
     };
     shell.set_page(tab, page, cx);
 }
