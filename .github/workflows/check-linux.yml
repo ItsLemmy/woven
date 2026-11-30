@@ -146,6 +146,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      found: ${{ steps.engine.outputs.found }}
       run: ${{ steps.kept.outputs.run || (steps.upload.outcome == 'success' && github.run_id) || '' }}
     defaults:
       run:
@@ -155,12 +156,20 @@ jobs:
         with:
           fetch-depth: 0
       - id: engine
+        name: Engine
         run: |
           status=0
-          ../engine/fetch.sh > /dev/null || status=$?
+          ../engine/fetch.sh > /dev/null 2> "$RUNNER_TEMP/fetch.log" || status=$?
+          cat "$RUNNER_TEMP/fetch.log" >&2
           case $status in
           0) echo "found=true" >> "$GITHUB_OUTPUT" ;;
-          2) ;;
+          2)
+            why=$(tail -1 "$RUNNER_TEMP/fetch.log")
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "::error::No Linux engine fits this commit: nothing was checked. $why"
+            printf 'Failed: no Linux engine fits this commit: nothing was checked.\n\n%s\n' "$why" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+            ;;
           *) exit "$status" ;;
           esac
       - id: kept
@@ -250,8 +259,12 @@ jobs:
           case $status in
           0) echo "found=true" >> "$GITHUB_OUTPUT" ;;
           2)
+            why=$(tail -1 "$RUNNER_TEMP/fetch.log")
             echo "found=false" >> "$GITHUB_OUTPUT"
-            echo "why=$(tail -1 "$RUNNER_TEMP/fetch.log")" >> "$GITHUB_OUTPUT"
+            echo "why=$why" >> "$GITHUB_OUTPUT"
+            echo "::error::No Linux engine fits this commit: nothing was checked. $why"
+            printf 'Failed: no Linux engine fits this commit: nothing was checked.\n\n%s\n' "$why" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
             ;;
           *) exit "$status" ;;
           esac
@@ -566,8 +579,8 @@ jobs:
           overwrite: true
 
   check:
-    needs: [gate, shards]
-    if: ${{ always() && needs.gate.outputs.check == 'true' }}
+    needs: [gate, build, shards]
+    if: ${{ always() && needs.gate.outputs.check == 'true' && needs.build.result == 'success' }}
     name: ${{ (inputs.runs != '' || inputs.session == 'sway' || inputs.session == 'kwin' || inputs.session == 'wayland') && 'check (runs asked for)' || 'check' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -747,7 +760,7 @@ jobs:
       release: false
 
   report:
-    needs: [gate, check, flatpak]
+    needs: [gate, build, check, flatpak]
     if: ${{ always() && needs.gate.outputs.check == 'true' && github.ref == 'refs/heads/main' && github.repository == 'MartinPTielemans/ilo' && inputs.runs == '' && inputs.session != 'sway' && inputs.session != 'kwin' && inputs.session != 'wayland' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -764,6 +777,6 @@ jobs:
             app/check
       - env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ needs.check.result == 'success' && needs.flatpak.result != 'success' && needs.flatpak.result || needs.check.result }}
-          FOUND: ${{ needs.check.outputs.found }}
+          RESULT: ${{ needs.build.result != 'success' && needs.build.result || (needs.check.result == 'success' && needs.flatpak.result != 'success' && needs.flatpak.result || needs.check.result) }}
+          FOUND: ${{ needs.build.outputs.found == 'true' && needs.check.outputs.found || 'false' }}
         run: .github/scripts/main-check.sh report "$RESULT" "$FOUND"
