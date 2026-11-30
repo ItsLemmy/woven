@@ -140,7 +140,7 @@ impl Shell {
         (rows.iter())
             .flat_map(|&row| match self.is_folder(row) {
                 true => self.folder_tabs(row),
-                false => self.panes(row),
+                false => self.panes(row).to_vec(),
             })
             .collect()
     }
@@ -304,7 +304,7 @@ impl Shell {
 
     fn folder_name_for(&self, rows: &[u64]) -> SharedString {
         let tabs: Vec<(SharedString, SharedString)> = (self.tabs_of(rows).into_iter())
-            .map(|tab| (self.page(tab).url, self.title(tab)))
+            .map(|tab| (self.page(tab).url.clone(), self.title(tab)))
             .collect();
         let tabs = tabs
             .iter()

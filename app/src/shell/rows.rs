@@ -7,7 +7,6 @@ use gpui::{
     Window, canvas, div, prelude::*, px, svg,
 };
 
-use super::Space;
 use super::noted::noted;
 use super::{
     BREATH, BREATH_LOW, CHOSEN, CLEAR_HOVERED, CLOSE_GLYPH, CLOSE_HOVERED, CLOSE_RIGHT, CLOSE_SIZE,
@@ -24,6 +23,7 @@ use super::{
     scaled::scaled_from_middle, selected_plate, space_icon, split_plate, swap::folder_glyph, title,
     today_line,
 };
+use super::{PaneList, Space};
 use super::{
     access::{Accessible, NEW_TAB},
     broom::Broom,
@@ -144,24 +144,26 @@ impl Shell {
         } else {
             "Collapse Pinned Tabs"
         };
-        let frame = canvas(
-            move |bounds, _, _| {
-                if drawn.replace(Some((shut, bounds))) != Some((shut, bounds)) {
-                    let (origin, size) = (bounds.origin, bounds.size);
-                    log!(
-                        "browser: pinned caret {} at {} {} {} {}",
-                        if shut { "shut" } else { "open" },
-                        f32::from(origin.x),
-                        f32::from(origin.y),
-                        f32::from(size.width),
-                        f32::from(size.height),
-                    );
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
+        let frame = crate::draws_logged().then(|| {
+            canvas(
+                move |bounds, _, _| {
+                    if drawn.replace(Some((shut, bounds))) != Some((shut, bounds)) {
+                        let (origin, size) = (bounds.origin, bounds.size);
+                        log!(
+                            "browser: pinned caret {} at {} {} {} {}",
+                            if shut { "shut" } else { "open" },
+                            f32::from(origin.x),
+                            f32::from(origin.y),
+                            f32::from(size.width),
+                            f32::from(size.height),
+                        );
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        });
         let t = (self.pinned_turn).map_or(1., |start| (self.since(start) / PINNED_TURN).min(1.));
         let turned = cubic_bezier(0.42, 0., 0.58, 1., t);
         let turned = if shut { turned } else { 1. - turned };
@@ -178,7 +180,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .opacity(if shut || shown { 1. } else { 0. })
-            .child(frame)
+            .children(frame)
             .child(glyph)
             .when(self.a11y, |caret| {
                 caret
@@ -470,7 +472,8 @@ impl Shell {
                 f32::from(bounds.size.height)
             );
         };
-        developer_outline(&self.palette, radius).child(canvas(logged, |_, _, _, _| {}).size_full())
+        developer_outline(&self.palette, radius)
+            .children(crate::draws_logged().then(|| canvas(logged, |_, _, _, _| {}).size_full()))
     }
 
     pub(super) fn developer_outline_gone(&self) {
@@ -579,7 +582,11 @@ impl Shell {
             })
     }
 
-    fn close_button(&self, tabs: Vec<u64>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn close_button(
+        &self,
+        tabs: PaneList<u64>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let row = tabs[0];
         let unload = self.close_glyph(row) == UNLOAD;
         let angle = if unload { 0. } else { 45. };
@@ -667,7 +674,11 @@ impl Shell {
         self.close_tab(row, true, cx);
     }
 
-    fn remove_button(&self, tabs: Vec<u64>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn remove_button(
+        &self,
+        tabs: PaneList<u64>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let row = tabs[0];
         let palette = self.palette;
         div()
@@ -723,7 +734,7 @@ impl Shell {
 
     fn row_button(
         &self,
-        tabs: Vec<u64>,
+        tabs: PaneList<u64>,
         closable: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
@@ -1112,7 +1123,7 @@ impl Shell {
 
     fn split_row(
         &self,
-        panes: Vec<u64>,
+        panes: PaneList<u64>,
         drop: Option<(u64, bool)>,
         ghost: bool,
         cx: &mut Context<Self>,
@@ -1145,7 +1156,7 @@ impl Shell {
             }
             None if named => {
                 let close = hovered
-                    .then(|| self.row_button(panes.clone(), closable, cx))
+                    .then(|| self.row_button(panes, closable, cx))
                     .flatten();
                 let name = match name.is_empty() {
                     true => panes
@@ -1159,7 +1170,7 @@ impl Shell {
             }
             None => {
                 let close = hovered
-                    .then(|| self.row_button(panes.clone(), closable, cx))
+                    .then(|| self.row_button(panes, closable, cx))
                     .flatten();
                 let dropped = drop.map(|(tab, _)| tab);
                 let depth = self.listed_depth(first);
@@ -1374,7 +1385,7 @@ impl Shell {
             None => title,
         };
         let button = hovered
-            .then(|| self.row_button(vec![tab], closable, cx))
+            .then(|| self.row_button(PaneList::one(tab), closable, cx))
             .flatten();
         let renaming = self
             .renaming
@@ -3091,7 +3102,10 @@ mod tests {
         let listed = |cx: &mut VisualTestContext| {
             shell.read_with(cx, |shell, _| {
                 let space = shell.shown_space().unwrap();
-                (space.pinned_rows(false).collect::<Vec<_>>(), space.dotted())
+                (
+                    space.pinned_rows(false).collect::<Vec<_>>(),
+                    space.dotted().collect::<Vec<_>>(),
+                )
             })
         };
         assert_eq!(listed(cx), (vec![10, 3], vec![(10, 3)]));
@@ -3765,7 +3779,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 away_from_pinned_url: true,
-                ..shell.page(2)
+                ..shell.page(2).clone()
             };
             shell.set_page(2, page, cx)
         });
@@ -3795,7 +3809,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 away_from_pinned_url: true,
-                ..shell.page(2)
+                ..shell.page(2).clone()
             };
             shell.set_page(2, page, cx)
         });
@@ -3956,7 +3970,7 @@ mod tests {
                     url: gpui::SharedString::from(url.to_owned()),
                     away_from_pinned_url: away,
                     developer_mode,
-                    ..shell.page(tab)
+                    ..shell.page(tab).clone()
                 };
                 shell.set_page(tab, page, cx);
             });
@@ -3985,7 +3999,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 unloaded: true,
-                ..shell.page(2)
+                ..shell.page(2).clone()
             };
             shell.set_page(2, page, cx);
         });
@@ -4022,7 +4036,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 unloaded: true,
-                ..shell.page(5)
+                ..shell.page(5).clone()
             };
             shell.set_page(5, page, cx);
         });
@@ -4176,7 +4190,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 unloaded: true,
-                ..shell.page(3)
+                ..shell.page(3).clone()
             };
             shell.set_page(3, page, cx);
         });
@@ -4237,7 +4251,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 unloaded: true,
-                ..shell.page(2)
+                ..shell.page(2).clone()
             };
             shell.set_page(2, page, cx);
         });
@@ -4274,7 +4288,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 unloaded: true,
-                ..shell.page(3)
+                ..shell.page(3).clone()
             };
             shell.set_page(3, page, cx);
         });
@@ -4296,7 +4310,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 unloaded: true,
-                ..shell.page(7)
+                ..shell.page(7).clone()
             };
             shell.set_page(7, page, cx);
         });
@@ -4365,7 +4379,7 @@ mod tests {
                     tab,
                     Page {
                         url,
-                        ..shell.page(tab)
+                        ..shell.page(tab).clone()
                     },
                     cx,
                 );

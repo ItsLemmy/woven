@@ -284,7 +284,10 @@ impl Shell {
                 )
                 .relative()
                 .child(svg().path(GLYPH).size(px(KEY_GLYPH)).text_color(color))
-                .child(div().absolute().inset_0().child(mark_frame(drawn))),
+                .children(
+                    crate::draws_logged()
+                        .then(|| div().absolute().inset_0().child(mark_frame(drawn))),
+                ),
         )
     }
 
@@ -408,7 +411,7 @@ impl Shell {
         let listener = card_listener("translate card", &self.translate_card_drawn, tab);
         Some(
             self.plate("translate-card")
-                .child(listener)
+                .children(listener)
                 .child(
                     div()
                         .pr(px(BESIDE_CLOSE))

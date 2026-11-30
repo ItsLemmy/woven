@@ -108,7 +108,7 @@ impl Shell {
                 false => palette.on_overlay(SECONDARY),
             })
             .button_named(label)
-            .child(part_listener(
+            .children(part_listener(
                 format!("portrait swatch {name}"),
                 &self.portrait_swatches_drawn[index],
                 tab,
@@ -160,7 +160,7 @@ impl Shell {
         let listener = card_listener("portrait card", &self.portrait_card_drawn, tab);
         Some(
             self.plate("portrait-card")
-                .child(listener)
+                .children(listener)
                 .child(
                     div()
                         .pr(px(BESIDE_CLOSE))

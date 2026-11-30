@@ -1766,27 +1766,29 @@ impl Shell {
             let laid = line.layout().clone();
             let drawn = self.empty_drawn.clone();
             let section = self.section.name();
-            let log_drawn = canvas(
-                |_, _, _| {},
-                move |_, _, _, _| {
-                    let bounds = laid.bounds();
-                    let lines: usize = laid
-                        .line_layouts()
-                        .iter()
-                        .map(|line| line.wrap_boundaries.len() + 1)
-                        .sum();
-                    let at = format!(
-                        "{section} at {:.0} {:.0} lines {lines}",
-                        f32::from(bounds.origin.x),
-                        f32::from(bounds.size.width)
-                    );
-                    if drawn.replace(at.clone()) != at {
-                        log!("browser: library empty {at}");
-                    }
-                },
-            )
-            .absolute()
-            .size_full();
+            let log_drawn = crate::draws_logged().then(|| {
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, _, _| {
+                        let bounds = laid.bounds();
+                        let lines: usize = laid
+                            .line_layouts()
+                            .iter()
+                            .map(|line| line.wrap_boundaries.len() + 1)
+                            .sum();
+                        let at = format!(
+                            "{section} at {:.0} {:.0} lines {lines}",
+                            f32::from(bounds.origin.x),
+                            f32::from(bounds.size.width)
+                        );
+                        if drawn.replace(at.clone()) != at {
+                            log!("browser: library empty {at}");
+                        }
+                    },
+                )
+                .absolute()
+                .size_full()
+            });
             div()
                 .size_full()
                 .pt(px(HEADING_TOP + 40.))
@@ -1794,7 +1796,7 @@ impl Shell {
                 .text_center()
                 .text_size(px(text::SMALL))
                 .text_color(self.palette.gray(SECONDARY))
-                .child(div().relative().child(line).child(log_drawn))
+                .child(div().relative().child(line).children(log_drawn))
                 .children(
                     (self.section == Section::Boards && library.query.is_empty())
                         .then(|| self.new_board_button(cx)),
@@ -2312,18 +2314,20 @@ impl Shell {
             );
         let plate = palette.plate(CARD_FIELD_PLATE);
         let drawn = self.fields_drawn.clone();
-        let log_drawn = canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-            move |_, hitbox, window, _| {
-                let shown = held || hitbox.is_hovered(window);
-                if drawn.borrow_mut().insert(id, shown) != Some(shown) {
-                    let state = if shown { "shown" } else { "at rest" };
-                    log!("browser: library field {id} {state} drawn");
-                }
-            },
-        )
-        .absolute()
-        .size_full();
+        let log_drawn = crate::draws_logged().then(|| {
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, hitbox, window, _| {
+                    let shown = held || hitbox.is_hovered(window);
+                    if drawn.borrow_mut().insert(id, shown) != Some(shown) {
+                        let state = if shown { "shown" } else { "at rest" };
+                        log!("browser: library field {id} {state} drawn");
+                    }
+                },
+            )
+            .absolute()
+            .size_full()
+        });
         div()
             .flex_none()
             .mt(px(CARD_NAME_TOP))
@@ -2348,7 +2352,7 @@ impl Shell {
                     .group_hover(FIELD, |style| style.bg(plate))
                     .text_size(px(text::BODY))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(log_drawn)
+                    .children(log_drawn)
                     .child(self.said_place("field", id))
                     .child(slot)
                     .child(name)
@@ -3531,24 +3535,26 @@ impl Shell {
         };
         let (drawn, name) = (self.buttons_drawn.clone(), section.name());
         let at_rest = !self.library_moving() && self.library_resize.is_none();
-        let log_drawn = canvas(
-            move |bounds, _, _| {
-                if at_rest && drawn.borrow_mut().insert(name, bounds) != Some(bounds) {
-                    log!(
-                        "browser: library button {name} at {} {} {} {}",
-                        f32::from(bounds.origin.x).round(),
-                        f32::from(bounds.origin.y).round(),
-                        f32::from(bounds.size.width).round(),
-                        f32::from(bounds.size.height).round(),
-                    );
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full();
+        let log_drawn = crate::draws_logged().then(|| {
+            canvas(
+                move |bounds, _, _| {
+                    if at_rest && drawn.borrow_mut().insert(name, bounds) != Some(bounds) {
+                        log!(
+                            "browser: library button {name} at {} {} {} {}",
+                            f32::from(bounds.origin.x).round(),
+                            f32::from(bounds.origin.y).round(),
+                            f32::from(bounds.size.width).round(),
+                            f32::from(bounds.size.height).round(),
+                        );
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        });
         let shown = self.shown_sections();
         let at = shown.iter().position(|&each| each == section).unwrap_or(0);
         let last = shown.len().saturating_sub(1);
@@ -3636,7 +3642,7 @@ impl Shell {
                     .text_color(self.palette.text(self.palette.secondary()))
                     .child(format!("{running} running"))
             }))
-            .child(log_drawn)
+            .children(log_drawn)
     }
 
     fn downloads_running(&self) -> usize {
@@ -4462,7 +4468,11 @@ mod tests {
                 [Line::Folder(10, 0), Line::Tab(3, 1), Line::Tab(4, 0)],
                 "Plans open: {inner_open}"
             );
-            assert_eq!(card.dotted(), [(10, 3)], "Plans open: {inner_open}");
+            assert_eq!(
+                card.dotted().collect::<Vec<_>>(),
+                [(10, 3)],
+                "Plans open: {inner_open}"
+            );
             assert_eq!(card.depth(3), 2, "the drop's depth is where it is");
         }
 
@@ -4473,9 +4483,9 @@ mod tests {
             card.card_lines(),
             [Line::Folder(10, 0), Line::Folder(11, 1), Line::Tab(3, 2)]
         );
-        assert_eq!(card.dotted(), []);
+        assert_eq!(card.dotted().count(), 0);
         card.shown = 0;
-        assert_eq!(card.dotted(), []);
+        assert_eq!(card.dotted().count(), 0);
     }
 
     #[gpui::test]

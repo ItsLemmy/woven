@@ -1024,7 +1024,11 @@ impl Shell {
     }
 
     fn show_the_tab_before(&mut self, tab: u64, split: bool, cx: &mut Context<Self>) {
-        let going = if split { self.panes(tab) } else { vec![tab] };
+        let going = if split {
+            self.panes(tab)
+        } else {
+            super::PaneList::one(tab)
+        };
         let Some(space) = self
             .shown_space()
             .filter(|_| self.shown_among(&going).is_some())

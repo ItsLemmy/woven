@@ -217,6 +217,9 @@ pub struct Settings {
     fence_field: Entity<TextInput>,
     fence_adding: bool,
     searched: String,
+    search_seen: (String, bool),
+    search_index: Option<Rc<Vec<Entry>>>,
+    search_notified: bool,
     flash: Option<(SharedString, Instant)>,
     focus_row: Option<SharedString>,
     row_focus: FocusHandle,
@@ -567,13 +570,10 @@ pub fn developer_mode_changed(cx: &mut App) {
 
 fn profiles() -> Vec<Profile> {
     let in_space = |space| unsafe { bc::bc_space_profile(space) };
-    let spaces: Vec<u64> = crate::ids(bc::bc_spaces)
-        .into_iter()
-        .map(in_space)
-        .collect();
-    let users = crate::ids(bc::bc_spaces)
-        .into_iter()
-        .filter(|&space| crate::name(bc::bc_space_agent, space).is_empty());
+    let all_spaces = crate::ids(bc::bc_spaces);
+    let spaces: Vec<u64> = all_spaces.iter().copied().map(in_space).collect();
+    let users =
+        (all_spaces.into_iter()).filter(|&space| crate::name(bc::bc_space_agent, space).is_empty());
     let users: Vec<u64> = users.map(in_space).collect();
     let listed = &users;
     let of_tab = |tab| unsafe { bc::bc_tab_profile(tab) };
@@ -993,7 +993,22 @@ fn view(cx: &mut App) -> Entity<Settings> {
                 }
             })
         });
-        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        cx.observe(&search, |settings, search, cx| {
+            let input = search.read(cx);
+            let (text, composing) = (input.text(), input.composing());
+            if settings.search_seen.0 != text || settings.search_seen.1 != composing {
+                settings.search_seen = (text.to_string(), composing);
+                settings.search_notified = true;
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.observe_self(|settings, _| {
+            if !std::mem::take(&mut settings.search_notified) {
+                settings.search_index = None;
+            }
+        })
+        .detach();
         let colors = browser::settings_rows::field_colors(cx, |settings: &Settings| settings.look);
         let filter = cx.new(|cx| {
             TextInput::new("example.com##.banner", cx)
@@ -1037,6 +1052,9 @@ fn view(cx: &mut App) -> Entity<Settings> {
             fence_field,
             fence_adding: false,
             searched: String::new(),
+            search_seen: (String::new(), false),
+            search_index: None,
+            search_notified: false,
             flash: None,
             focus_row: None,
             row_focus: cx.focus_handle().tab_stop(false),
@@ -1095,7 +1113,7 @@ fn build_index(cx: &mut App) {
     let started = Instant::now();
     let entries = gpui::with_scratch_element_arena(|| {
         view(cx).update(cx, |settings, cx| {
-            settings.searched_rows(settings.look.on, cx).0
+            settings.searched_rows(settings.look.on, &|_| true, cx).0
         })
     });
     log!(
@@ -6021,7 +6039,19 @@ impl Settings {
         accent: Rgba,
         cx: &mut Context<Self>,
     ) -> (gpui::Div, Vec<Section>) {
-        let (entries, mut divs, under) = self.searched_rows(accent, cx);
+        let (entries, mut divs, under) = match self.search_index.clone() {
+            Some(index) => {
+                let wanted: Vec<Section> = (settings_search::find(typed, &index).into_iter())
+                    .map(|at| index[at].section)
+                    .collect();
+                self.searched_rows(accent, &|section| wanted.contains(&section), cx)
+            }
+            None => {
+                let rows = self.searched_rows(accent, &|_| true, cx);
+                self.search_index = Some(Rc::new(rows.0.clone()));
+                rows
+            }
+        };
         let found = settings_search::find(typed, &entries);
         let found: Vec<(Entry, gpui::Div)> = found
             .into_iter()
@@ -6034,27 +6064,53 @@ impl Settings {
     fn searched_rows(
         &mut self,
         accent: Rgba,
+        wanted: &dyn Fn(Section) -> bool,
         cx: &mut Context<Self>,
     ) -> (
         Vec<Entry>,
         Vec<Option<gpui::Div>>,
         Vec<(Section, gpui::Div)>,
     ) {
-        let profiles = profiles();
-        let mut pages = vec![
-            self.general(&profiles, accent, cx),
-            self.appearance_page(cx),
-            self.tabs_and_sidebar(&profiles, accent, cx),
-            self.features(&profiles, accent, cx),
+        let profiled = [Section::General, Section::TabsAndSpaces, Section::Privacy];
+        let profiles = match profiled.into_iter().any(wanted) {
+            true => profiles(),
+            false => Vec::new(),
+        };
+        let mut pages = Vec::new();
+        if wanted(Section::General) {
+            pages.push(self.general(&profiles, accent, cx));
+            pages.push(self.features(&profiles, accent, cx));
+        }
+        if wanted(Section::Window) {
+            pages.push(self.appearance_page(cx));
+        }
+        if wanted(Section::TabsAndSpaces) {
+            pages.push(self.tabs_and_sidebar(&profiles, accent, cx));
+        }
+        if wanted(Section::Shortcuts) {
+            pages.push(self.shortcuts(accent, cx));
+        }
+        if wanted(Section::Privacy) {
+            pages.push(self.privacy(&profiles, accent, cx));
+            pages.push(self.ad_blocking(&off_sites(), accent, cx));
+        }
+        if wanted(Section::SyncImport) {
+            pages.push(self.import_export(cx));
+        }
+        if wanted(Section::About) {
+            pages.push(self.about(accent, cx));
+        }
+        let agented = [
+            Section::Threads,
+            Section::Models,
+            Section::Access,
+            Section::OtherApps,
         ];
-        if let Some(agents) = agents::global(cx) {
+        if agented.into_iter().any(wanted)
+            && let Some(agents) = agents::global(cx)
+        {
             pages.extend(self.agents(&agents, accent, cx));
         }
-        pages.push(self.shortcuts(accent, cx));
-        pages.push(self.privacy(&profiles, accent, cx));
-        pages.push(self.ad_blocking(&off_sites(), accent, cx));
-        pages.push(self.import_export(cx));
-        pages.push(self.about(accent, cx));
         pages.sort_by_key(|page| Section::all().position(|each| each == page.section));
         let (mut entries, mut divs, mut under) = (Vec::new(), Vec::new(), Vec::new());
         for page in pages {

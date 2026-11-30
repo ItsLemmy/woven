@@ -227,7 +227,7 @@ impl Shell {
                 device.detail.clone(),
             )
             .relative()
-            .child(part_listener(
+            .children(part_listener(
                 format!("chooser row {index}"),
                 &row.drawn,
                 tab,
@@ -281,7 +281,7 @@ impl Shell {
             .on_click(cx.listener(move |shell, _, _, cx| shell.cancel_chooser(tab, cx)));
         Some(
             self.plate("chooser")
-                .child(card_listener("chooser", &self.chooser_drawn, tab))
+                .children(card_listener("chooser", &self.chooser_drawn, tab))
                 .child(
                     div()
                         .pr(px(BESIDE_CLOSE))

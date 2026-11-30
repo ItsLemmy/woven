@@ -24,7 +24,7 @@ impl Shell {
             .filter(|&&row| !goes(row))
             .count();
         let stay: Vec<u64> = listed.iter().copied().filter(|&row| !goes(row)).collect();
-        let panes: Vec<Vec<u64>> = rows.iter().map(|&row| space.panes(row)).collect();
+        let panes: Vec<Vec<u64>> = rows.iter().map(|&row| space.panes(row).to_vec()).collect();
         let leaving: Vec<u64> = panes.concat();
         let (folder, index) = match pinned {
             true => self.pinned_place_without(&stay, before, depth, &leaving),
