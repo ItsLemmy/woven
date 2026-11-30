@@ -346,7 +346,13 @@ fn translator_swift(root: &Path) {
     .to_owned();
     let minimum = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "15.0".into());
     let stamp = out.join("libilo_translate.stamp");
-    let wanted = format!("{arch} {minimum} {sdk} {}", swiftc.display());
+    let compiler = std::fs::metadata(&swiftc).ok();
+    let wanted = format!(
+        "{arch} {minimum} {sdk} {} {:?} {:?}",
+        swiftc.display(),
+        compiler.as_ref().and_then(|meta| meta.modified().ok()),
+        compiler.as_ref().map(|meta| meta.len()),
+    );
     let modified = |path: &Path| {
         std::fs::metadata(path)
             .and_then(|meta| meta.modified())

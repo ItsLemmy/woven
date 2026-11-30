@@ -14,7 +14,6 @@ func fail(_ message: String) -> Never {
   exit(1)
 }
 
-// What it's doing, for the limit to say.
 final class Stage: @unchecked Sendable {
   private let lock = NSLock()
   private var now = "listing the windows on screen"
@@ -32,7 +31,6 @@ final class Stage: @unchecked Sendable {
   }
 }
 let stage = Stage()
-// With READY and GO, ready to capture: wait for the step to ask.
 func whenAsked() {
   let env = ProcessInfo.processInfo.environment
   guard let ready = env["READY"], let go = env["GO"] else { return }
@@ -85,8 +83,6 @@ if floating {
   else { fail("process \(pid) has no floating window at \(wanted), only at \(floats.map { $0.frame })") }
   guard let display = content.displays.first(where: { $0.frame.intersects(window.frame) })
   else { fail("no display shows the floating window") }
-  // A display's filter, as below: one for the window alone asserts in a script, which has no
-  // window server session of its own.
   let filter = SCContentFilter(display: display, including: [window])
   let config = SCStreamConfiguration()
   config.sourceRect = window.frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
@@ -95,7 +91,6 @@ if floating {
   config.showsCursor = false
   try await capture("the floating window", filter, config)
 }
-// The largest normal window; a process can also own invisible helper windows.
 guard let main = windows.filter({ $0.windowLayer == 0 })
   .max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
 else { fail("process \(pid) has no window on screen") }

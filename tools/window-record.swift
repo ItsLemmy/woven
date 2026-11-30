@@ -21,10 +21,6 @@ final class Finished: NSObject, SCRecordingOutputDelegate {
   }
 }
 
-// A stream can end by itself before it's stopped, and then stopping it says only that it had
-// (-3808, #2280), so this says why it ended and when, a line check.sh's FAIL or skip carries. The
-// recording ends with it: one the system stops as it's being stopped gets no finish, and stopping
-// it no error, so nothing else would end the wait for it (#3417).
 final class Ended: NSObject, SCStreamDelegate {
   var began: Date?
   var planned = 0.0
@@ -38,7 +34,6 @@ final class Ended: NSObject, SCStreamDelegate {
 
 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
 let windows = content.windows.filter { $0.owningApplication?.processID == pid }
-// The largest normal window; a process can also own invisible helper windows.
 guard let main = windows.filter({ $0.windowLayer == 0 })
   .max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
 else { fail("process \(pid) has no window on screen") }
@@ -46,7 +41,6 @@ guard let app = main.owningApplication else { fail("no app owns the window") }
 guard let display = content.displays.first(where: { $0.frame.intersects(main.frame) })
 else { fail("no display shows the window") }
 
-// The app's windows, so ones it opens while recording are in it too.
 let filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
 let config = SCStreamConfiguration()
 config.sourceRect = main.frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
@@ -66,7 +60,6 @@ ended.planned = seconds
 let stream = SCStream(filter: filter, configuration: config, delegate: ended)
 try? FileManager.default.removeItem(at: out)
 try stream.addRecordingOutput(output)
-// The handler forms, since Swift can pick a startCapture() that returns before capture starts.
 try await withCheckedThrowingContinuation { (started: CheckedContinuation<Void, Error>) in
   stream.startCapture { error in
     if let error { started.resume(throwing: error) } else { started.resume() }
@@ -76,9 +69,6 @@ ended.began = Date()
 print("recording")
 fflush(stdout)
 try await Task.sleep(for: .seconds(seconds))
-// The file is complete only once the recording output says so, after the stream stops. That takes
-// well under a second, so one that hasn't come in 5 s isn't coming, and the caller hears why rather
-// than waiting with the helper (#3417).
 do {
   let late = String(format: "no recordingOutputDidFinishRecording came in 5 s after stopCapture, "
     + "at the end of its %.1f s recording", seconds)
