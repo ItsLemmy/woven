@@ -31,6 +31,7 @@ jobs:
       app_windows: ${{ steps.proven.outputs.app_windows }}
       mobile_ios: ${{ steps.proven.outputs.mobile_ios }}
       site: ${{ steps.detect.outputs.site }}
+      abi_breaking: ${{ steps.detect.outputs.abi_breaking }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -205,11 +206,12 @@ jobs:
                 .value.result == "success"
                 or (.value.result == "skipped" and $gates[.key] == "false"))' > /dev/null
 
-      - name: Hold a PR that changes the core or the look
+      - name: Hold a PR that breaks the core ABI or changes the look
         if: always() && github.ref != 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          ABI_BREAKING: ${{ needs.changes.outputs.abi_breaking }}
         run: |
           [ -n "$PR" ] || PR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
             --jq '[.[] | select(.state == "open" and .head.sha == env.GITHUB_SHA) | .number][0] // empty')
@@ -220,9 +222,8 @@ jobs:
             echo "::error::#$PR has needs-look: it changes the look, so it waits for the owner to look at it and remove the label."
             status=1
           fi
-          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')
-          if ! grep -qx engine-ready <<< "$labels" && grep -qE '^(core/|engine/series$)' <<< "$files"; then
-            echo "::error::#$PR changes the core, so it waits for an engine built from it: the owner or the engine workflow adds engine-ready once one is published."
+          if [ "$ABI_BREAKING" = true ] && ! grep -qx engine-ready <<< "$labels"; then
+            echo "::error::#$PR breaks the core/public/browser_core.h ABI, so it waits for an engine built from it: the owner or the engine workflow adds engine-ready once one is published."
             status=1
           fi
           exit $status

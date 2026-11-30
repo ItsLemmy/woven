@@ -57,8 +57,8 @@ const JOBS = {
   ],
   browser: [
     /^app\//,
-    /^core\//,
-    /^engine\/series$/,
+    /^core\/public\//,
+    SPLIT_KEYS,
     /^\.github\/workflows\/check-(mac|linux)\.yml$/,
     /^\.github\/scripts\/(runs|main-check|app-artifact)\.sh$/,
   ],

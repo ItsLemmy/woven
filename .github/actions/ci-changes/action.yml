@@ -20,6 +20,8 @@ outputs:
     value: ${{ steps.detect.outputs.check_scripts }}
   browser:
     value: ${{ steps.detect.outputs.browser }}
+  abi_breaking:
+    value: ${{ steps.detect.outputs.abi_breaking }}
 runs:
   using: composite
   steps:
@@ -39,6 +41,7 @@ runs:
 
         fail_open() {
           echo "$* Running every job."
+          echo "abi_breaking=true" >> "$GITHUB_OUTPUT"
           decide
         }
 
@@ -55,6 +58,11 @@ runs:
 
         git diff --name-only --no-renames "$base" HEAD > "$RUNNER_TEMP/changed-paths" \
           || fail_open "Could not diff against ${base}."
+        if tools/core-same.sh --abi "$base" HEAD core/public/browser_core.h; then
+          echo "abi_breaking=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "abi_breaking=true" >> "$GITHUB_OUTPUT"
+        fi
         while IFS= read -r path; do
           case $path in
             core/*) tools/core-same.sh "$base" HEAD "$path" && continue ;;
