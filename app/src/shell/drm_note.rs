@@ -304,7 +304,7 @@ impl Shell {
         if self.drm_note().is_none() || self.safaris_note() || self.browser.elsewhere().is_none() {
             return;
         }
-        let url = self.page(self.selected).url;
+        let url = self.page(self.selected).url.clone();
         self.browser.open_elsewhere(&url, cx);
     }
 
@@ -363,7 +363,7 @@ impl Shell {
         Some(
             self.plate("drm-note")
                 .group("drm-note")
-                .child(card_listener("drm note", &self.drm_drawn, self.selected))
+                .children(card_listener("drm note", &self.drm_drawn, self.selected))
                 .child(
                     div()
                         .pr(px(BESIDE_CLOSE))
@@ -496,7 +496,7 @@ mod tests {
             shell.set_media_unsupported(10, "com.widevine.alpha", cx);
             let page = Page {
                 system_engine: true,
-                ..shell.page(10)
+                ..shell.page(10).clone()
             };
             shell.set_page(10, page, cx);
             assert!(shell.drm_note().is_none());
@@ -712,7 +712,7 @@ mod tests {
             assert!(shell.drm_note().is_none());
             let page = Page {
                 system_engine: true,
-                ..shell.page(10)
+                ..shell.page(10).clone()
             };
             shell.set_page(10, page, cx);
             assert!(shell.safaris_note());
@@ -776,7 +776,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 system_engine: on,
-                ..shell.page(10)
+                ..shell.page(10).clone()
             };
             shell.set_page(10, page, cx);
         });

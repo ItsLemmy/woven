@@ -100,7 +100,7 @@ impl Shell {
         };
         let close = card_close(&self.palette, "question-close")
             .on_click(cx.listener(|shell, _, _, cx| shell.answer(Answer::Dismiss, cx)));
-        let listener = card_listener("question", &self.question_drawn, self.selected);
+        let listener = card_place("question", &self.question_drawn, self.selected);
         Some(
             self.plate("question")
                 .child(listener)
@@ -246,6 +246,14 @@ pub(super) fn card_listener(
     what: &'static str,
     drawn: &Rc<Cell<Option<Bounds<Pixels>>>>,
     tab: u64,
+) -> Option<impl IntoElement + use<>> {
+    crate::draws_logged().then(|| card_place(what, drawn, tab))
+}
+
+fn card_place(
+    what: &'static str,
+    drawn: &Rc<Cell<Option<Bounds<Pixels>>>>,
+    tab: u64,
 ) -> impl IntoElement + use<> {
     let drawn = drawn.clone();
     canvas(
@@ -266,18 +274,20 @@ pub(super) fn part_listener(
     what: String,
     drawn: &Rc<Cell<Option<Bounds<Pixels>>>>,
     tab: u64,
-) -> impl IntoElement + use<> {
+) -> Option<impl IntoElement + use<>> {
     let drawn = drawn.clone();
-    canvas(
-        move |bounds, _, _| {
-            logged_at(&what, &drawn, tab, bounds);
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    crate::draws_logged().then(|| {
+        canvas(
+            move |bounds, _, _| {
+                logged_at(&what, &drawn, tab, bounds);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    })
 }
 
 pub(super) fn logged_at(

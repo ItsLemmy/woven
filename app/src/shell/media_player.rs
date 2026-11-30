@@ -596,7 +596,9 @@ impl Shell {
                 .px(px(MEDIA_CONTROL / 2. - 2.))
                 .child(self.media_slider(tab, volume, cx))
         });
-        let listener = front.then(|| card_listener("media player", &self.media_drawn, tab));
+        let listener = front
+            .then(|| card_listener("media player", &self.media_drawn, tab))
+            .flatten();
         let fill = self.window_fill().blend(self.palette.plate(TILE));
         let card = div()
             .id(("media-player", tab))
@@ -681,7 +683,7 @@ impl Shell {
             .h(px(MEDIA_SLIDER_TRACK))
             .rounded_full()
             .bg(self.palette.text(DISABLED))
-            .child(part_listener(
+            .children(part_listener(
                 "media volume".into(),
                 &self.media_stack.track,
                 tab,
@@ -845,7 +847,7 @@ mod tests {
             media_playing,
             media_picture_in_picture: true,
             media_video: true,
-            ..shell.page(tab)
+            ..shell.page(tab).clone()
         };
         shell.set_page(tab, page, cx);
     }
@@ -1021,7 +1023,7 @@ mod tests {
             }
             let sound = Page {
                 media_video: false,
-                ..shell.page(4)
+                ..shell.page(4).clone()
             };
             shell.set_page(4, sound, cx);
         });
@@ -1168,7 +1170,7 @@ mod tests {
         shell.update(cx, |shell, cx| {
             let page = Page {
                 media_previous: true,
-                ..shell.page(2)
+                ..shell.page(2).clone()
             };
             shell.set_page(2, page, cx);
         });
