@@ -2,7 +2,7 @@
 
 woven has two tracks, both built by `.github/workflows/release.yml` on GitHub's hosted runners:
 
-- **Releases** are built from an annotated tag, `v<version>`, read from `app/branding/update-feed` (release `updates`' `appcast.xml`).
+- **Releases** are built from an annotated tag, `v<version>`, read from `app/branding/update-feed` (release `woven-updates`' `appcast.xml`).
 - **Nightlies** are built from `main` at 06:00 UTC, read from release `woven-nightly`'s `appcast.xml` by copies with **Get nightly builds** enabled (Settings › About).
 
 Both count builds by `git rev-list --count` of the commit, and updaters install only a higher build number. `main` is always ahead of a release branch, so a nightly copy turned off keeps its build until the next minor release cut from `main` passes it. Nothing ever downgrades.
@@ -63,11 +63,11 @@ Draft release files keep stable names so `releases/latest/download/<name>` alway
 
 Publishing the draft triggers:
 
-- `publish`: copies `appcast.xml` to release `updates` (`app/branding/update-feed`) and makes the staged Linux Flatpak live.
+- `publish`: copies `appcast.xml` to release `woven-updates` (`app/branding/update-feed`) and makes the staged Linux Flatpak live.
 - `site`: deploys [wovenbrowser.com](https://wovenbrowser.com) using `site.yml` as it stood at the tag on `main`'s `site/` (trap: `main`'s `site/` must stay compatible with the latest tag's `site.yml` until the next tag). Prereleases don't deploy.
 - `announce`: notifies the announcement bot via webhook (or it picks up the release at 10:00, 16:00, 21:00 Copenhagen time). Releases never wait on it.
 
-Every non-release GitHub release (`updates`, `woven-nightly`, and `engine-*` in [ilo-engine](https://github.com/MartinPTielemans/ilo-engine)) must use `--latest=false` so download links never point at them.
+Every non-release GitHub release (`woven-updates`, `woven-nightly`, and `engine-*` in [ilo-engine](https://github.com/MartinPTielemans/ilo-engine)) must use `--latest=false` so download links never point at them.
 
 ## Secrets and variables
 

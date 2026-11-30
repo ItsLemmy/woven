@@ -557,7 +557,7 @@ jobs:
         run: |
           out=$RUNNER_TEMP/check
           mkdir -p "$out"
-          key='HKCU\SOFTWARE\Policies\ilo'
+          key='HKCU\SOFTWARE\Policies\woven'
           chromium='HKCU\SOFTWARE\Policies\Chromium'
           export MSYS2_ARG_CONV_EXCL='*'
           trap 'for k in "$key" "$chromium"; do reg delete "$k" /v CloudAPAuthEnabled /f > /dev/null 2>&1 || true; done' EXIT

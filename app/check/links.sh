@@ -6,15 +6,15 @@ step=0
 fast=
 via_msix=
 if windows; then
-  switches=$(sed -n 's/^Root: HKCU; Subkey: "Software\\Classes\\IloHTML\\shell\\open\\command";.* ValueData: """{app}\\chrome\.exe"" \(.*\) %1"$/\1/p' \
+  switches=$(sed -n 's/^Root: HKCU; Subkey: "Software\\Classes\\WovenHTML\\shell\\open\\command";.* ValueData: """{app}\\chrome\.exe"" \(.*\) %1"$/\1/p' \
     platform/windows/package/woven.iss)
   [ -n "$switches" ] || fail "woven.iss registers no command for links"
   grep -q '^Root: HKCU; Subkey: "Software\\Clients\\StartMenuInternet\\{#AppName}\\shell\\open\\command"; ValueType: string; ValueData: """{app}\\chrome\.exe"""$' \
     platform/windows/package/woven.iss || fail "woven.iss no longer starts the browser by chrome.exe alone"
-  engines="$(cygpath -u "$LOCALAPPDATA")/ilo"
+  engines="$(cygpath -u "$LOCALAPPDATA")/woven"
   if [ -e "$engines/User Data" ]; then
     echo "skip: links by chrome.exe's fast way, as Windows hands them over: the run keeps its" \
-      "profile, as $engines/User Data is an ilo's of the user's here."
+      "profile, as $engines/User Data is a woven's of the user's here."
   else
     fast=1
     made="$engines/User Data"

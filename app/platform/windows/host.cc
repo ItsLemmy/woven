@@ -3257,7 +3257,7 @@ void host_watch_active(void (*became_active)(void)) {
   WatchForeground();
 }
 
-constexpr wchar_t kProgId[] = L"IloHTML";
+constexpr wchar_t kProgId[] = L"WovenHTML";
 
 bool ChoiceIsOurs(const wchar_t* scheme) {
   std::wstring path =

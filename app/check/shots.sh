@@ -58,7 +58,7 @@ pin
 open_tab github.com/MartinPTielemans/woven
 pin
 open_tab "en.wikipedia.org/wiki/Chromium_(web_browser)"
-open_tab wovenbrowser.com/ilo
+open_tab wovenbrowser.com/
 
 sizes=
 shot 1-page

@@ -98,6 +98,13 @@ fn main() {
     let name_text = std::fs::read_to_string(&name).expect("no branding/name");
     println!("cargo:rustc-env=APP_NAME={}", name_text.trim());
     println!("cargo:rerun-if-changed={}", name.display());
+    let id = match std::env::var_os("CARGO_FEATURE_REWORK") {
+        Some(_) => root.join("branding/rework/id"),
+        None => root.join("branding/id"),
+    };
+    let id_text = std::fs::read_to_string(&id).expect("no branding/id");
+    println!("cargo:rustc-env=APP_ID={}", id_text.trim());
+    println!("cargo:rerun-if-changed={}", id.display());
     if std::env::var_os("CARGO_FEATURE_REWORK").is_some() {
         println!("cargo:rustc-env=APP_REWORK=1");
     }

@@ -5,7 +5,7 @@ if [ "$(uname)" = Darwin ] && [ "$(sysctl -n kern.hv_vmm_present)" != 1 ]; then
   return 0
 fi
 if [ "$(uname)" = Linux ] && [ -z "${BROWSER_FLATPAK:-}" ] && ! sudo -n true 2>/dev/null; then
-  echo "skip: policies. It writes /etc/ilo/policies, which needs sudo without a password."
+  echo "skip: policies. It writes /etc/woven/policies, which needs sudo without a password."
   return 0
 fi
 serve
@@ -21,13 +21,13 @@ forget_policies() {
   if [ -n "${BROWSER_FLATPAK:-}" ]; then
     rm -rf "$extension"
   elif [ "$(uname)" = Linux ]; then
-    sudo -n rm -f /etc/ilo/policies/managed/check.json /etc/chromium/policies/managed/check.json
+    sudo -n rm -f /etc/woven/policies/managed/check.json /etc/chromium/policies/managed/check.json
   elif [ "$(uname)" = Darwin ]; then
     sudo -n rm -f "/Library/Managed Preferences/$app_id.plist" \
       "/Library/Managed Preferences/org.chromium.Chromium.plist"
     sudo -n killall cfprefsd 2>/dev/null || true
   else
-    MSYS2_ARG_CONV_EXCL='*' reg delete 'HKCU\SOFTWARE\Policies\ilo\URLBlocklist' /f \
+    MSYS2_ARG_CONV_EXCL='*' reg delete 'HKCU\SOFTWARE\Policies\woven\URLBlocklist' /f \
       > /dev/null 2>&1 || true
   fi
 }
@@ -44,10 +44,10 @@ set_policies() {
     json "$1" > "$extension/$arch/1/policies/managed/check.json"
     names=app.woven.browser.Extension chromium_names=
   elif [ "$(uname)" = Linux ]; then
-    sudo -n mkdir -p /etc/ilo/policies/managed /etc/chromium/policies/managed
-    json "$1" | sudo -n tee /etc/ilo/policies/managed/check.json > /dev/null
+    sudo -n mkdir -p /etc/woven/policies/managed /etc/chromium/policies/managed
+    json "$1" | sudo -n tee /etc/woven/policies/managed/check.json > /dev/null
     json "$2" | sudo -n tee /etc/chromium/policies/managed/check.json > /dev/null
-    names=/etc/ilo/policies chromium_names=/etc/chromium/policies
+    names=/etc/woven/policies chromium_names=/etc/chromium/policies
   elif [ "$(uname)" = Darwin ]; then
     sudo -n mkdir -p "/Library/Managed Preferences"
     plist "$1" | sudo -n tee "/Library/Managed Preferences/$app_id.plist" > /dev/null
@@ -55,9 +55,9 @@ set_policies() {
     sudo -n killall cfprefsd 2>/dev/null || true
     names=$app_id chromium_names=org.chromium.Chromium
   else
-    MSYS2_ARG_CONV_EXCL='*' reg add 'HKCU\SOFTWARE\Policies\ilo\URLBlocklist' /v 1 /t REG_SZ \
+    MSYS2_ARG_CONV_EXCL='*' reg add 'HKCU\SOFTWARE\Policies\woven\URLBlocklist' /v 1 /t REG_SZ \
       /d "$1" /f > /dev/null || fail "reg couldn't set URLBlocklist"
-    names='SOFTWARE\Policies\ilo' chromium_names=
+    names='SOFTWARE\Policies\woven' chromium_names=
   fi
 }
 launch() {

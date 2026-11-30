@@ -782,8 +782,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p appcast.xml -D "$RUNNER_TEMP/feed"
-          gh release upload updates "$RUNNER_TEMP/feed/appcast.xml" -R "$GITHUB_REPOSITORY" --clobber
-          echo "$TAG's appcast.xml is the updates feed." >> "$GITHUB_STEP_SUMMARY"
+          gh release view woven-updates -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create woven-updates -R "$GITHUB_REPOSITORY" --prerelease --latest=false --title "Updates" \
+              --notes "The appcast every copy of woven checks for updates (app/branding/update-feed)."
+          gh release upload woven-updates "$RUNNER_TEMP/feed/appcast.xml" -R "$GITHUB_REPOSITORY" --clobber
+          echo "$TAG's appcast.xml is the woven-updates feed." >> "$GITHUB_STEP_SUMMARY"
 
       - env:
           TAG: ${{ github.event.release.tag_name }}
