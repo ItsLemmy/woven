@@ -30,7 +30,6 @@ const proc = spawn(
     "--no-first-run",
     "--no-default-browser-check",
     "--hide-scrollbars",
-    "--enable-unsafe-swiftshader",
     "--autoplay-policy=no-user-gesture-required",
     "--disable-features=OmniboxEverywhere",
     "about:blank",
@@ -192,14 +191,11 @@ async function walk() {
   const box = `(el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }`;
   const SHARED = `(() => {
     const box = ${box};
-    const land = document.getElementById("land");
     return {
       title: document.title,
       wide: [innerWidth, document.documentElement.scrollWidth],
       tall: document.documentElement.scrollHeight,
-      land: land && land.width + "x" + land.height,
-      live: document.documentElement.classList.contains("live"),
-      bar: box(document.querySelector(".nav-in")),
+      bar: box(document.querySelector(".nav")),
       links: [...document.querySelectorAll(".nav-links a")].filter((a) => a.offsetParent).map((a) => a.textContent.trim() + (a.getAttribute("aria-current") ? "*" : "")),
       get: [...document.querySelectorAll("a[data-get]")].map((a) => a.textContent + " -> " + a.getAttribute("href").split("/").pop().slice(0, 40)),
       foot: document.querySelectorAll(".foot nav a").length,
@@ -207,50 +203,25 @@ async function walk() {
       inner: [...new Set([...document.querySelectorAll('a[href^="/"]')].map((a) => a.getAttribute("href")))],
       small: [...document.querySelectorAll("main p, main li, main dd, main td, main figcaption, .foot a, .foot p")].filter((el) => el.offsetParent && parseFloat(getComputedStyle(el).fontSize) < 15).length,
       first: (() => {
-        // The page's first words as they're set, line by line: how near they come to the bar and to the window's sides.
         const lines = [...document.querySelectorAll("main h1, main h1 ~ p, .hero .note")].map((el) => { const all = document.createRange(); all.selectNodeContents(el); return all.getBoundingClientRect(); });
-        return [Math.min(...lines.map((b) => b.top)) - document.querySelector(".nav-in").getBoundingClientRect().bottom, Math.min(...lines.map((b) => Math.min(b.left, innerWidth - b.right)))].map(Math.round);
+        return [Math.min(...lines.map((b) => b.top)) - document.querySelector(".nav").getBoundingClientRect().bottom, Math.min(...lines.map((b) => Math.min(b.left, innerWidth - b.right)))].map(Math.round);
       })(),
     };
   })()`;
-  const MARK = `(() => {
-    const at = (el) => el.getBoundingClientRect();
-    const nav = document.getElementById("nav");
-    const ink = nav.classList.contains("compact") ? [at(nav.querySelector(".nav-in"))] : [at(nav.querySelector(".nav-brand")), at(nav.querySelector(".nav-cta"))];
-    const mark = document.querySelector(".hero .wordmark");
-    const m = at(mark);
-    return { shows: parseFloat(getComputedStyle(mark).opacity), under: ink.some((b) => m.left < b.right && m.right > b.left && m.top < b.bottom && m.bottom > b.top) };
-  })()`;
-  const INSIDE = `(() => {
-    const bar = document.querySelector(".nav-in").getBoundingClientRect();
-    const things = [document.querySelector(".nav-brand svg"), ...[...document.querySelectorAll(".nav-links a")].filter((a) => a.offsetParent)];
-    return things.map((el) => {
-      const b = el.getBoundingClientRect();
-      const out = Math.max(bar.left + 22 - b.left, b.right - (bar.right - 8), bar.top - b.top, b.bottom - bar.bottom);
-      return [el.localName === "a" ? el.textContent.trim() : "the mark", Math.round(out * 10) / 10];
-    }).filter(([, out]) => out > 0.5);
-  })()`;
-  const SWITCHER = `(() => {
-    const switcher = document.querySelector(".spaces");
-    const style = getComputedStyle(switcher);
-    if (style.visibility === "hidden" || parseFloat(style.opacity) === 0) return [];
-    const s = switcher.getBoundingClientRect();
-    return [...document.querySelectorAll(".hero h1, .hero .lede, .hero .btn, .hero .note")].filter((el) => {
-      const words = document.createRange();
-      words.selectNodeContents(el);
-      const b = el.matches(".btn") ? el.getBoundingClientRect() : words.getBoundingClientRect();
-      return b.left < s.right && b.right > s.left && b.top < s.bottom && b.bottom > s.top;
-    }).map((el) => el.localName + (el.className ? "." + el.className : ""));
+  const FITS = `(() => {
+    const brand = document.querySelector(".brand").getBoundingClientRect();
+    const button = document.querySelector(".nav .button").getBoundingClientRect();
+    return [Math.round(button.left - brand.right), Math.round(innerWidth - button.right)];
   })()`;
   const PAGES = [
     ["home", "/"],
     ["changelog", "/changelog"],
     ["help", "/help"],
     ["privacy", "/privacy"],
-    ["terms", "/terms"],
     ["mac", "/mac"],
     ["windows", "/windows"],
     ["linux", "/linux"],
+    ["terms", "/terms"],
     ["404", "/404.html"],
   ];
   const inner = new Set();
@@ -268,10 +239,8 @@ async function walk() {
       await js(
         `scrollTo(0, Math.min(innerHeight * 0.9, document.documentElement.scrollHeight - innerHeight))`,
       );
-      await sleep(1300);
-      page.moved = await js(`scrollY > 40`);
-      page.pill = await js(`(${box})(document.querySelector(".nav-in"))`);
-      if (who === "phone" && page.moved) page.outside = await js(INSIDE);
+      await sleep(900);
+      if (who === "phone") page.fits = await js(FITS);
       await shot(`${name}-${width}-mid`);
       await js(`scrollTo(0, document.documentElement.scrollHeight)`);
       await sleep(900);
@@ -284,7 +253,6 @@ async function walk() {
       for (const one of page.failed) problems.push(`${at}: didn't load: ${one}`);
       if (page.wide[0] !== width || page.wide[1] > width)
         problems.push(`${at}: the page is ${Math.max(...page.wide)} wide`);
-      if (!page.live || !page.land) problems.push(`${at}: the land isn't drawn`);
       if (page.foot !== 10) problems.push(`${at}: the foot has ${page.foot} links`);
       if (page.nowhere.length)
         problems.push(`${at}: links to no part of the page: ${page.nowhere}`);
@@ -294,9 +262,10 @@ async function walk() {
         page.links.map((one) => one.replace(/\d+$/, "")).join() !== expectLinks(path)
       )
         problems.push(`${at}: the bar reads ${page.links.join(" · ")}`);
-      if (page.moved && page.pill[2] >= page.bar[2]) problems.push(`${at}: the bar didn't gather`);
-      for (const [thing, out] of page.outside ?? [])
-        problems.push(`${at}: gathered, ${thing} lies ${out} px past the bar's inset`);
+      if (page.fits && (page.fits[0] < 12 || page.fits[1] < 16))
+        problems.push(
+          `${at}: the bar's button is ${page.fits[0]} px from the mark, ${page.fits[1]} from the side`,
+        );
       if (page.first[0] < 0) problems.push(`${at}: the bar lies over the page's first words`);
       if (page.first[1] < 16)
         problems.push(
@@ -312,32 +281,25 @@ async function walk() {
     "Download for Linux",
   ];
   const FALLBACK = `font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
-  const FACES = [
-    ["in its face", "", true],
-    ["a step larger", "font-size: 17.5px", true],
-    ["in its fallback face", FALLBACK, true],
-    ["a step larger in its fallback face", `font-size: 17.5px; ${FALLBACK}`, false],
-  ];
-  report.gathered = {};
+  report.fits = {};
   for (const width of [320, 360, 390, 440]) {
     await visitor("phone", width, 800);
     await visit("/");
-    await js(`scrollTo(0, 600)`);
-    await sleep(1300);
-    await shot(`home-${width}-gathered`);
-    await js(
-      `document.head.appendChild(Object.assign(document.createElement("style"), { textContent: "* { transition: none !important; }" }))`,
-    );
+    await shot(`home-${width}-bar`);
     for (const label of LABELS) {
-      for (const [face, style, held] of FACES) {
-        const outside = await js(
-          `(() => { const a = document.querySelector(".nav-cta"); a.textContent = ${JSON.stringify(label)}; a.style.cssText = ${JSON.stringify(style)}; return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); })().then(() => ${INSIDE})`,
+      for (const [face, style] of [
+        ["in its face", ""],
+        ["in its fallback face", FALLBACK],
+      ]) {
+        const fits = await js(
+          `(() => { const a = document.querySelector(".nav .button"); a.textContent = ${JSON.stringify(label)}; for (const el of [a, document.querySelector(".brand")]) el.style.cssText = ${JSON.stringify(style)}; return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); })().then(() => ${FITS})`,
         );
-        const at = `home gathered at ${width}, "${label}" ${face}`;
-        report.gathered[at] = outside;
-        if (held)
-          for (const [thing, out] of outside)
-            problems.push(`${at}: ${thing} lies ${out} px past the bar's inset`);
+        const at = `home at ${width}, "${label}" ${face}`;
+        report.fits[at] = fits;
+        if (fits[0] < 12 || fits[1] < 16)
+          problems.push(
+            `${at}: the bar's button is ${fits[0]} px from the mark, ${fits[1]} from the side`,
+          );
       }
     }
   }
@@ -352,42 +314,12 @@ async function walk() {
     await visitor("phone", width, height);
     await visit("/");
     const page = await js(SHARED);
-    const covered = await js(SWITCHER);
     await shot(`home-${width}-rest`);
-    await js(
-      `document.head.appendChild(Object.assign(document.createElement("style"), { textContent: "* { transition: none !important; }" }))`,
-    );
-    const tall = await js(`document.querySelector(".hero").offsetHeight`);
-    const under = [];
-    let comes = false;
-    for (let y = 0; y <= tall; y += 10) {
-      await js(
-        `scrollTo(0, ${y}); new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`,
-      );
-      const mark = await js(MARK);
-      if (mark.under && mark.shows > 0) under.push(y);
-      if (y === 150) {
-        await shot(`home-${width}-moved`);
-        comes = await js(
-          `(() => { const s = getComputedStyle(document.querySelector(".spaces")); return s.visibility === "visible" && s.opacity === "1"; })()`,
-        );
-      }
-    }
-    await js(`scrollTo(0, 0); new Promise((done) => requestAnimationFrame(done))`);
-    const back = (await js(MARK)).shows;
-    report.pages[at] = { wide: page.wide, first: page.first, covered, comes, under, back };
+    report.pages[at] = { wide: page.wide, first: page.first };
     if (page.wide[1] > width) problems.push(`${at}: the page is ${page.wide[1]} wide`);
     if (page.first[0] < 0) problems.push(`${at}: the bar lies over the page's first words`);
     if (page.first[1] < 16)
       problems.push(`${at}: its first words come within ${page.first[1]} px of the screen's side`);
-    if (covered.length)
-      problems.push(`${at}: the switcher lies over ${covered.join(", ")} at rest`);
-    if (!comes) problems.push(`${at}: the switcher isn't there once the page has moved`);
-    if (under.length)
-      problems.push(
-        `${at}: the bar lies over the hero's mark from ${under[0]} to ${under.at(-1)} px down the page`,
-      );
-    if (back !== 1) problems.push(`${at}: the hero's mark isn't back at the top of the page`);
   }
 
   report.inner = {};
@@ -421,52 +353,37 @@ async function walk() {
   report.fonts = await js(
     `[...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family + " " + f.weight)`,
   );
-  if (report.fonts.length < 2) problems.push(`home: its fonts are ${report.fonts}`);
-  const colour = `document.querySelector('.spaces button[aria-pressed="true"]').getAttribute("aria-label") + " " + document.querySelector('meta[name="theme-color"]').content`;
-  const before = await js(colour);
-  await js(`document.querySelectorAll(".spaces button")[3].click()`);
-  await sleep(1800);
-  report.switcher = [before, await js(colour)];
-  await shot("home-1440-turned");
-  if (report.switcher[0] === report.switcher[1])
-    problems.push("home: the switcher changed nothing");
-  await js(`document.querySelectorAll(".spaces button")[0].click()`);
-  await sleep(1200);
-  for (const [name, to] of [
-    ["bar", `document.querySelectorAll("video")[1].scrollIntoView({ block: "center" })`],
-    [
-      "parts",
-      `document.querySelector(".parts").scrollIntoView({ block: "start" }); scrollBy(0, -90)`,
-    ],
-    ["open", `document.querySelector(".rows").scrollIntoView({ block: "center" })`],
-    ["end", `document.querySelector(".end").scrollIntoView({ block: "start" })`],
-  ]) {
-    await js(to);
-    await sleep(name === "bar" ? 2800 : 1200);
-    if (name === "bar") {
-      report.clip = await js(
-        `(() => { const v = document.querySelectorAll("video")[1]; return { src: v.currentSrc.split("/").pop(), at: +v.currentTime.toFixed(2), paused: v.paused, width: v.videoWidth }; })()`,
-      );
-      if (report.clip.paused || !report.clip.at)
-        problems.push("home: the clip on screen isn't playing");
-    }
-    await shot(`home-1440-${name}`);
+  if (!report.fonts.some((one) => one.startsWith("Outfit")))
+    problems.push(`home: its fonts are ${report.fonts}`);
+  for (const part of ["spaces", "threads", "strip", "yours", "changes", "close"]) {
+    await js(
+      `document.querySelector("section.${part}").scrollIntoView({ block: "start" }); scrollBy(0, -90)`,
+    );
+    await sleep(1200);
+    await shot(`home-1440-${part}`);
   }
+  const running = `document.querySelector(".strip .row").getAnimations().some((a) => a.playState === "running")`;
+  report.strip = [await js(running)];
+  await js(`document.querySelector(".strip .pause").click()`);
+  await sleep(200);
+  report.strip.push(await js(running));
+  if (!report.strip[0]) problems.push("home: the strip of threads doesn't run");
+  if (report.strip[1]) problems.push("home: the strip of threads runs on once paused");
   for (const error of errors) problems.push(`home: ${error}`);
 
   await visit("/changelog");
   const log = (report.changelog = {});
   log.releases = await js(`document.querySelectorAll(".release").length`);
-  log.folded = await js(`document.querySelectorAll(".release.folded").length`);
+  log.folded = await js(`document.querySelectorAll(".release details:not([open])").length`);
   const third = `document.querySelectorAll(".release")[2]`;
   await js(`${third}.scrollIntoView({ block: "start" })`);
   await sleep(600);
   log.read = await js(`[document.querySelector(".side a.here")?.hash, "#" + ${third}.id]`);
   if (log.read[0] !== log.read[1])
     problems.push(`changelog: the index marks ${log.read[0]}, reading ${log.read[1]}`);
-  if (await js(`!!document.querySelector(".clips .zoom")`)) {
-    await js(`document.querySelector(".clips .zoom").scrollIntoView({ block: "center" })`);
-    await js(`document.querySelector(".clips .zoom").click()`);
+  if (await js(`!!document.querySelector(".clips .enlarge")`)) {
+    await js(`document.querySelector(".clips .enlarge").scrollIntoView({ block: "center" })`);
+    await js(`document.querySelector(".clips .enlarge").click()`);
     await sleep(900);
     log.view = await js(
       `(() => { const d = document.querySelector(".view"), v = d.querySelector("video"); return { open: d.open, size: v && (${box})(v).slice(2), playing: v && !v.paused, screen: [innerWidth, innerHeight] }; })()`,
@@ -480,12 +397,17 @@ async function walk() {
       problems.push("changelog: the clip's view didn't close and clear");
   }
   if (log.folded) {
-    await js(`document.querySelector(".release.folded .more").scrollIntoView({ block: "center" })`);
-    await shot("changelog-1440-folded");
-    await js(`document.querySelector(".release.folded .more").click()`);
+    await js(
+      `document.querySelector(".release details:not([open]) summary").scrollIntoView({ block: "center" })`,
+    );
+    await js(`document.querySelector(".release details:not([open]) summary").click()`);
     await sleep(300);
-    if ((await js(`document.querySelectorAll(".release.folded").length`)) !== log.folded - 1)
-      problems.push("changelog: a long release didn't unfold");
+    await shot("changelog-1440-opened");
+    if (
+      (await js(`document.querySelectorAll(".release details:not([open])").length`)) !==
+      log.folded - 1
+    )
+      problems.push("changelog: a folded kind didn't open");
   }
   await js(`document.querySelector('.filter button[data-os="linux"]').click(); scrollTo(0, 560)`);
   await sleep(400);
@@ -499,9 +421,9 @@ async function walk() {
 
   await visitor("phone");
   await visit("/changelog");
-  if (await js(`!!document.querySelector(".clips .zoom")`)) {
-    await js(`document.querySelector(".clips .zoom").scrollIntoView({ block: "center" })`);
-    await js(`document.querySelector(".clips .zoom").click()`, true);
+  if (await js(`!!document.querySelector(".clips .enlarge")`)) {
+    await js(`document.querySelector(".clips .enlarge").scrollIntoView({ block: "center" })`);
+    await js(`document.querySelector(".clips .enlarge").click()`, true);
     await sleep(900);
     log.phone = await js(
       `({ whole: document.fullscreenElement?.tagName, controls: document.fullscreenElement?.controls })`,
@@ -527,7 +449,9 @@ async function walk() {
   await send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }],
   });
-  for (const path of ["/", "/changelog"]) {
+  await visit("/");
+  if (await js(running)) problems.push("/: the strip runs for a visitor who asked for no motion");
+  for (const path of ["/changelog"]) {
     await visit(path);
     await js(`document.querySelectorAll("video")[1]?.scrollIntoView({ block: "center" })`);
     await sleep(900);
@@ -543,8 +467,10 @@ async function walk() {
 }
 
 function expectLinks(path) {
-  return ["Changelog", "Help"]
-    .map((name) => name + (path === "/" + name.toLowerCase() ? "*" : ""))
-    .concat("GitHub", "Download for Mac")
-    .join();
+  return [
+    "Threads",
+    "Open source",
+    "Changelog" + (path === "/changelog" ? "*" : ""),
+    "Download for Mac",
+  ].join();
 }

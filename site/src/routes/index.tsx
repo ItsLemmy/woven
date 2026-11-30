@@ -1,297 +1,235 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { RELEASES, published } from "../changelog";
+import { published, titled } from "../changelog";
 import { DownloadLink } from "../components/download";
+import { GitHubMark } from "../components/github-mark";
+import { Knot } from "../components/knot";
 import { Shell } from "../components/shell";
-import { Wordmark } from "../components/wordmark";
-import { PLATFORMS, PLATFORM_LIST, SOURCE, STAGE } from "../downloads";
+import { PLATFORM_LIST, SOURCE, STAGE } from "../downloads";
+import { FAQ } from "../faq";
 import { CONTRIBUTORS, FACES, FACES_SHOWN, STARS } from "../github";
 import { pageHead, structuredData } from "../seo";
+import { SITES } from "../sites";
 
-const description = `woven is a free, open-source browser on Chromium: every part of your life in its own Space, a sidebar that tidies itself and one bar for every command. ${STAGE.charAt(0).toUpperCase()}${STAGE.slice(1)} for ${PLATFORM_LIST}.`;
+const description = `woven is a free, open-source browser where your own Claude or ChatGPT works in tabs of its own, signed in as you. ${STAGE.charAt(0).toUpperCase()}${STAGE.slice(1)} for ${PLATFORM_LIST}.`;
 
 export const Route = createFileRoute("/")({
   head: () =>
     pageHead({
       path: "/",
-      title: "woven: a free, open-source browser you get to keep",
+      title: "woven: a browser for you, with tabs for your agents",
       description,
       data: structuredData(description),
     }),
   component: Home,
 });
 
-function Clip({ name, wide, still = true }: { name: string; wide?: boolean; still?: boolean }) {
-  const size = wide ? { width: 2400, height: 1350 } : { width: 1600, height: 900 };
-  return (
-    <video
-      muted
-      loop
-      playsInline
-      preload="none"
-      {...size}
-      poster={`/media/${name}.jpg`}
-      data-still={still ? `/media/${name}-still.jpg` : undefined}
-    >
-      <source src={`/media/${name}.mp4`} type="video/mp4" />
-    </video>
-  );
-}
+const WINDOW = { width: 2480, height: 1560 };
 
-const PARTS = [
-  {
-    clip: "zap",
-    name: "Zap",
-    how: "in Boosts",
-    what: "Click what you don’t want on a site and it stays gone next time.",
-  },
-  {
-    clip: "peek",
-    name: "Peek",
-    how: "⇧ click a link",
-    what: "Open any link over the page you’re on, then press Escape to go back.",
-  },
-  {
-    clip: "split",
-    name: "Split view",
-    how: "drag a tab onto the page",
-    what: "Two pages sit side by side in one window.",
-  },
-  {
-    clip: "little",
-    name: "Little woven",
-    how: "⌥⌘N",
-    what: "A small window for a single page, moved into the main window with one key.",
-  },
-];
+const count = (n: number, one: string) => `${n.toLocaleString("en")} ${n === 1 ? one : `${one}s`}`;
 
-const SPACES = [
-  ["Green", "#12A853"],
-  ["Violet", "#7C60FF"],
-  ["Red", "#F04A2C"],
-  ["Blue", "#3F7DF5"],
-  ["Pink", "#E8408F"],
-] as const;
+const ASKED = [
+  "Is woven free?",
+  "Can a thread see my passwords?",
+  "Which assistants work with woven?",
+  "What is woven built on?",
+  "Can my own agent use woven?",
+  "Does woven collect my data?",
+].map((question) => FAQ.find((entry) => entry.question === question)!);
 
 function Home() {
-  const newest = published(
-    RELEASES,
+  const [latest] = published(
+    undefined,
     import.meta.env.WOVEN_PUBLISHED ?? import.meta.env.ILO_PUBLISHED,
-  )[0];
-  const faces = CONTRIBUTORS.filter((one) => one.face).slice(0, FACES_SHOWN);
+  );
   return (
-    <Shell
-      name="home"
-      after={
-        <>
-          <Wordmark className="wordmark giant" label="woven" />
-          <div className="spaces" id="switcher" role="group" aria-label="Space colour">
-            {SPACES.map(([name, colour], index) => (
-              <button key={name} type="button" aria-label={name} aria-pressed={index === 0}>
-                <i style={{ background: colour }} />
-              </button>
-            ))}
-          </div>
-        </>
-      }
-    >
-      <section className="hero" data-part="">
-        <div className="hero-in">
-          <Wordmark className="wordmark" label="woven" />
-          <div data-clear="0">
-            <h1>a browser you get to keep.</h1>
-            <p className="lede">
-              Free and open source, with Spaces for your tabs, one bar for every command, no ads and
-              no account.
-            </p>
-          </div>
-          <DownloadLink className="btn" />
-          <p className="note" data-clear="0">
-            In beta for {PLATFORM_LIST}. iPhone on the way.
+    <Shell name="home">
+      <section className="hero" style={{ backgroundImage: "url(/media/woven/sky.webp)" }}>
+        <h1 className="rise">
+          <span>
+            A browser for you, <br />
+            with tabs for your agents.
+          </span>
+        </h1>
+        <div className="actions rise">
+          <DownloadLink className="button" />
+        </div>
+        <div className="hero-window rise">
+          <img
+            className="window"
+            src="/media/woven/thread-at-work.webp"
+            alt="A thread comparing laptop prices in tabs of its own, beside the sidebar."
+            {...WINDOW}
+            fetchPriority="high"
+          />
+        </div>
+      </section>
+
+      <section className="any">
+        <div className="any-text reveal" id="threads">
+          <p className="label">Any site</p>
+          <h2 className="say">
+            If you can do it in a tab, <span>so can a thread.</span>
+          </h2>
+          <p>
+            No MCP server for each service and no API keys to hand out. A thread uses the same
+            dashboards you do, signed in as you, and stops before it pays, orders or sends anything
+            unless you’ve given it full access.
           </p>
         </div>
-      </section>
-
-      <section data-part="">
-        <div className="wrap broad stack">
-          <div className="head" data-clear="0">
-            <h2>Switch Space and the window follows.</h2>
-            <p className="lede">
-              Put every part of your life in its own Space, with pinned tabs, today’s tabs and a
-              colour you pick.
-            </p>
-          </div>
-          <figure className="win wide">
-            <video
-              id="swipes"
-              muted
-              loop
-              playsInline
-              preload="none"
-              width={2400}
-              height={1350}
-              poster="/media/spaces.jpg"
-              data-from="0.069 0.578"
-              data-swipes="1.50:1,3.90:1,6.30:1,8.70:-1,10.30:-1,11.90:-1"
-            >
-              <source src="/media/spaces.mp4" type="video/mp4" />
-            </video>
-            <figcaption data-clear="0">Switching Spaces swaps your tabs and colour.</figcaption>
-          </figure>
-        </div>
-      </section>
-
-      <section data-part="">
-        <div className="wrap broad stack">
-          <div className="mid" data-clear="0">
-            <h2>One bar for every command</h2>
-            <p className="lede">
-              Type a few letters to find an open tab, open a page or run a command. ⌘T on Mac, Ctrl
-              T elsewhere.
-            </p>
-          </div>
-          <figure className="win wide">
-            <Clip name="bar" wide />
-            <figcaption data-clear="0">Tabs, pages and commands in one bar.</figcaption>
-          </figure>
-        </div>
-      </section>
-
-      <section data-part="">
-        <div className="wrap broad stack">
-          <div className="mid" data-clear="0">
-            <h2>Four small things</h2>
-            <p className="lede">Built right in, ready when you need them.</p>
-          </div>
-          <div className="parts">
-            {PARTS.map((part) => (
-              <figure key={part.clip} className="win part">
-                <Clip name={part.clip} />
-                <figcaption data-clear="0">
-                  <b>{part.name}</b>
-                  <kbd>{part.how}</kbd>
-                  <span>{part.what}</span>
-                </figcaption>
-              </figure>
+        <div className="deck">
+          <ul className="tiles" aria-label="Sites a thread works on, and something to ask there">
+            {SITES.map((site, index) => (
+              <li
+                key={site.name}
+                className={site.turn && site.turn <= 2 ? "shown" : undefined}
+                data-turn={site.turn}
+                style={{ "--i": index % 8 } as React.CSSProperties}
+              >
+                <img
+                  className={site.icon.endsWith(".svg") ? "logo" : undefined}
+                  src={site.icon}
+                  alt={site.name}
+                  width={160}
+                  height={160}
+                  loading="lazy"
+                  decoding="async"
+                />
+                <i>{site.ask}</i>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       </section>
 
-      <section data-part="">
-        <div className="wrap stack">
-          <div className="mid" data-clear="0">
-            <h2>It keeps itself in order.</h2>
-          </div>
-          <dl className="list three">
-            <div>
-              <dt>Archive</dt>
-              <dd>A tab you haven’t looked at in 12 hours moves to the archive.</dd>
-            </div>
-            <div>
-              <dt>Pinned tabs</dt>
-              <dd>Pin what you want to keep, and it stays right where you put it.</dd>
-            </div>
-            <div>
-              <dt>Backups</dt>
-              <dd>
-                woven keeps sidebar backups, and{" "}
-                <span className="menu">Help › Restore Earlier Sidebar</span> brings one back.
-              </dd>
-            </div>
-          </dl>
+      <section className="yours">
+        <div className="reveal">
+          <p className="label">Yours</p>
+          <h2 className="say wrap">
+            Yours, all the way down.{" "}
+            <span>Your assistant, your accounts, your copy of the code.</span>
+          </h2>
         </div>
-      </section>
-
-      <section data-part="">
-        <div className="wrap two">
-          <div data-clear="0">
-            <h2>No one can fence it off.</h2>
-          </div>
-          <dl className="list rows">
-            <div>
-              <dt>Free</dt>
-              <dd>
-                The whole browser, on every computer it runs on. No ads, no licence checks and no
-                paid features.
-              </dd>
+        <div className="cards">
+          <article className="reveal">
+            <div className="art dusk">
+              <div className="glass sign" aria-hidden>
+                <small>Assistant</small>
+                <div className="sign-row">
+                  <b>Claude</b>
+                  <span>Signed in</span>
+                </div>
+                <div className="sign-row">
+                  <b>ChatGPT</b>
+                  <span className="sign-in">Sign In</span>
+                </div>
+              </div>
             </div>
-            <div>
-              <dt>Open</dt>
-              <dd>
-                All of woven that runs on your computer is under the GPL-3.0. The source is on
-                GitHub.
-                <span className="counts">
-                  <a href={`${SOURCE}/stargazers`}>
-                    <span>
-                      <b>{STARS}</b> stars
-                    </span>
-                  </a>
-                  <a href={`${SOURCE}/graphs/contributors`}>
-                    <span className="faces">
-                      {faces.map(({ login, face }) => (
+            <p>
+              <strong>Your own assistant.</strong> Threads run Claude Code or Codex on your Claude
+              or ChatGPT plan, with no API key needed and no AI service from woven.
+            </p>
+          </article>
+          <article className="reveal">
+            <div className="art tide">
+              <div className="ask" aria-hidden>
+                <Knot id="knot-ask" className="ask-knot" />
+                Check the staging dashboard
+              </div>
+              <div className="glass login" aria-hidden>
+                <b>Sign in</b>
+                <div className="field-line">sam@example.com</div>
+                <div className="field-line dots">••••••••••</div>
+                <div className="manager">
+                  <small>Your password manager</small>
+                  <div className="account on">Personal · sam@example.com</div>
+                  <div className="account">Work · sam@studio.example</div>
+                </div>
+              </div>
+            </div>
+            <p>
+              <strong>It signs in for you.</strong> A thread signs in through your password manager,
+              picking the account by its name. The password goes from the manager into the page, and
+              your assistant never reads it.
+            </p>
+          </article>
+          <article className="reveal">
+            <a
+              className="art moss"
+              href={SOURCE}
+              aria-label={`woven on GitHub: ${count(STARS, "star")}, ${count(CONTRIBUTORS.length, "contributor")}`}
+            >
+              <div className="glass repo" aria-hidden>
+                <small>
+                  <GitHubMark />
+                  woven · GPL-3.0
+                </small>
+                <p className="repo-stars">
+                  <b>{STARS.toLocaleString("en")}</b> {STARS === 1 ? "star" : "stars"}
+                </p>
+                <div className="repo-people">
+                  <span className="faces">
+                    {CONTRIBUTORS.slice(0, FACES_SHOWN).map(({ login, face }) =>
+                      face ? (
                         <img
                           key={login}
+                          data-login={login}
                           src={`${FACES}/${face}`}
                           alt=""
-                          width={32}
-                          height={32}
+                          width={64}
+                          height={64}
                           loading="lazy"
+                          decoding="async"
                         />
-                      ))}
-                      {CONTRIBUTORS.length > faces.length && (
-                        <i>+{CONTRIBUTORS.length - faces.length}</i>
-                      )}
-                    </span>
-                    <span>
-                      <b>{CONTRIBUTORS.length}</b> contributors
-                    </span>
-                  </a>
-                </span>
-              </dd>
-            </div>
-            <div>
-              <dt>Private</dt>
-              <dd>
-                No account needed. It sends one anonymous count a day, with no ID, only if you turn
-                that on.
-              </dd>
-            </div>
-            <div>
-              <dt>Compatible</dt>
-              <dd>Install extensions from the Chrome Web Store. uBlock Origin is built in.</dd>
-            </div>
-            <div>
-              <dt>Switching</dt>
-              <dd>
-                Bring your tabs, bookmarks and history in from the other browsers on your computer.
-              </dd>
-            </div>
-          </dl>
+                      ) : (
+                        <i key={login} data-login={login} />
+                      ),
+                    )}
+                  </span>
+                  <span className="repo-count">{count(CONTRIBUTORS.length, "contributor")}</span>
+                </div>
+              </div>
+            </a>
+            <p>
+              <strong>Free, and open source.</strong> woven’s own code is GPL-3.0, and woven is free
+              to use. Sync is end-to-end encrypted, and woven can sync through a server of your own.
+            </p>
+          </article>
         </div>
       </section>
 
-      <section className="end" data-part="">
-        <div className="mid" data-clear="0">
-          <h2>Pick a colour and move in.</h2>
-          <p className="lede">
-            Free for{" "}
-            {PLATFORMS.map((platform, index) => (
-              <span key={platform.id}>
-                {index > 0 && (index === PLATFORMS.length - 1 ? " and " : ", ")}
-                <a href={`/${platform.id}`}>{platform.name}</a>
-              </span>
-            ))}
-            . No account needed.
-          </p>
+      <section className="asked" aria-labelledby="asked-label">
+        <div>
+          <h2 className="label" id="asked-label">
+            Questions
+          </h2>
+          <a className="more" href="/help">
+            More in Help <span aria-hidden>→</span>
+          </a>
         </div>
-        <DownloadLink className="btn" />
-        {newest && (
-          <p className="note new" data-clear="0">
-            <a href="/changelog">
-              woven {newest.version}, {newest.date}
-            </a>
-          </p>
-        )}
+        <div className="asked-list reveal">
+          {ASKED.map(({ question, answer }) => (
+            <details key={question}>
+              <summary>{question}</summary>
+              <p>{answer}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <section className="changes">
+        <div className="changes-head reveal">
+          <h2 className="say">
+            Changelog. <span>What changed, release by release.</span>
+          </h2>
+          <a className="more" href="/changelog">
+            All releases <span aria-hidden>→</span>
+          </a>
+        </div>
+        <a className="latest reveal" href="/changelog">
+          <b>{titled(latest)}</b>
+          <p>{latest.summary}</p>
+          <small>{latest.date}</small>
+        </a>
       </section>
     </Shell>
   );

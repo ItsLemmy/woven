@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Fragment } from "react";
 import { pageHead } from "../seo";
 import { TextPage } from "../components/text-page";
+import { Picture } from "../components/feature-page";
 import { SOURCE } from "../downloads";
 import { FAQ, faqData } from "../faq";
 
@@ -11,7 +12,7 @@ export const Route = createFileRoute("/help")({
       path: "/help",
       title: "Help · woven",
       description:
-        "How to use woven: installing it on Mac, Windows and Linux, Spaces and profiles, tabs, the command bar, split view, extensions, ad blocking and updates, and answers to common questions.",
+        "How to use woven: installing it, Spaces and profiles, tabs, the command bar, split view, threads and what they may do, extensions, ad blocking and updates, and answers to common questions.",
       data: faqData(),
     }),
   component: Help,
@@ -23,6 +24,8 @@ const INDEX: [string, string][] = [
   ["tabs", "Tabs"],
   ["command-bar", "The command bar"],
   ["split", "Split view"],
+  ["threads", "Threads"],
+  ["access", "What a thread may do"],
   ["extensions", "Extensions and ad blocking"],
   ["updates", "Updates"],
   ["problem", "Reporting a problem"],
@@ -50,9 +53,9 @@ function Help() {
           drag woven into Applications.
         </p>
         <p>
-          On Windows, woven needs 64-bit Windows 10 or later. Run the installer, which installs
-          woven for you alone and asks for no administrator. The installer isn't signed yet, so
-          Windows may say it protected your PC: choose More info, then Run anyway.
+          On Windows, woven needs 64-bit Windows 10, version 1809, or later. Run the installer,
+          which installs woven for you alone and asks for no administrator. The installer isn't
+          signed yet, so Windows may say it protected your PC: choose More info, then Run anyway.
         </p>
         <p>
           On Linux, woven is a Flatpak for x64. Open the download with your software centre, or run{" "}
@@ -78,6 +81,12 @@ function Help() {
           profile, so you stay signed in across them, or a Space can have a profile of its own to
           keep a work account apart.
         </p>
+        <Picture
+          art={{
+            src: "/media/woven/features/profile.webp",
+            alt: "Profiles in Settings: Personal has the Home, Reading and Trips Spaces, and Work has Studio and Clients.",
+          }}
+        />
       </section>
 
       <section id="tabs">
@@ -85,15 +94,22 @@ function Help() {
         <p>
           The sidebar keeps a Space's tabs. New tabs go under Today. Pin a tab with <kbd>⌘D</kbd> to
           keep it, or drag it into the favorites at the top, which the Spaces of a profile share
-          unless you choose otherwise in Settings › General. <kbd>⌘S</kbd> hides the sidebar and
-          shows it again.
+          unless you choose otherwise in Settings. <kbd>⌘S</kbd> hides the sidebar and shows it
+          again.
         </p>
         <p>
-          Today tabs tidy themselves: one you haven't looked at for 12 hours goes to the archive, as
-          one you close with <kbd>⌘W</kbd> does. Clear, or <kbd>⇧⌘K</kbd>, closes Today's tabs but
-          the one you're on, and <kbd>⌘Z</kbd> brings them back. <kbd>⇧⌘T</kbd> reopens the tab you
-          closed last. The archive is in the Library, <kbd>⇧⌘L</kbd>, for 30 days.
+          Today tabs tidy themselves: one you haven't looked at for 12 hours goes to History, as
+          does one you close with <kbd>⌘W</kbd>. Settings › Tabs & Spaces lets you change the time
+          or choose Never. Clear, or <kbd>⇧⌘K</kbd>, closes Today's tabs but the one you're on, and{" "}
+          <kbd>⌘Z</kbd> brings them back. <kbd>⇧⌘T</kbd> reopens the tab you closed last. History is
+          in the Library, <kbd>⇧⌘L</kbd>, where Reopen puts a page back among Today's tabs.
         </p>
+        <Picture
+          art={{
+            src: "/media/woven/features/archive.webp",
+            alt: "Tabs & Spaces in Settings: options to archive Today tabs after 12 hours, a day, a week, a month or never.",
+          }}
+        />
       </section>
 
       <section id="command-bar">
@@ -103,6 +119,12 @@ function Help() {
           command, such as "clear cookies", and press Return. <kbd>⌘L</kbd> opens it on the page's
           address to change it. <kbd>⇧⌘C</kbd> copies the page's address.
         </p>
+        <Picture
+          art={{
+            src: "/media/woven/features/bar.webp",
+            alt: "The command bar over a page: a typed query, a Search row and a Start a thread row marked Tab.",
+          }}
+        />
       </section>
 
       <section id="split">
@@ -113,13 +135,55 @@ function Help() {
         </p>
       </section>
 
+      <section id="threads">
+        <h2>Threads</h2>
+        <p>
+          A thread is something you hand over to your own assistant, Claude or ChatGPT, which works
+          on it in tabs of its own while you keep browsing. Sign in to the one you use in Settings:
+          woven runs the Claude Code or Codex app on your computer, signed in with your own account,
+          and the sign-in stays on your computer.
+        </p>
+        <p>
+          A thread sees only its own tabs, never your other tabs, your passwords or your cookies,
+          and a field it reads says only whether it's filled. Stop a thread, or take over in its
+          tab, from its conversation. Turning off Let your assistant use woven, in Settings, ends
+          every thread at once.
+        </p>
+        <p>
+          Other apps' agents, such as Claude Code in a terminal, can use woven too once you turn on
+          Let other apps' agents use woven in Settings › Other apps, where each connected app is
+          listed so you can set what it may do or remove it.
+        </p>
+        <Picture
+          art={{
+            src: "/media/woven/features/other-apps.webp",
+            alt: "Other apps in Settings: the agent switch is on, with two connected apps, one set to Work on pages and the other to Look only.",
+          }}
+        />
+      </section>
+
+      <section id="access">
+        <h2>What a thread may do</h2>
+        <p>
+          Settings › Access sets how far a thread may go. <b>Look only</b> opens and reads pages.{" "}
+          <b>Work on pages</b>, the default, also clicks, types, fills in forms and downloads, but
+          stops before sending a message as you, ordering, paying or using your bank.{" "}
+          <b>Full access</b> lifts that for one thread, and isn't kept for the next.
+        </p>
+        <p>
+          A thread doesn't ask at a step it may not take: it stops there, says so in the thread, and
+          you decide. A site you put off limits stays off limits at every level. Settings lists what
+          each agent did, and what it was stopped from doing, for 30 days.
+        </p>
+      </section>
+
       <section id="extensions">
         <h2>Extensions and ad blocking</h2>
         <p>
           Chrome's extensions work in woven: install them from the Chrome Web Store, and find them
           in the Extensions menu. woven blocks ads and trackers from the start. If a site breaks,
           turn blocking off for that site in Site Controls, the button in the address field, or
-          everywhere in Settings › Ad Blocking.
+          everywhere in Settings › Privacy.
         </p>
       </section>
 

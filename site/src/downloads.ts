@@ -11,7 +11,7 @@ export const PLATFORMS = [
     name: "Windows",
     file: "woven-windows-x64-setup.exe",
     note: "64-bit",
-    needs: "64-bit Windows 10 or later",
+    needs: "64-bit Windows 10, version 1809, or later",
   },
   {
     id: "linux",
@@ -28,6 +28,8 @@ export const STAGE = "in beta";
 
 export const SOURCE = "https://github.com/MartinPTielemans/woven";
 const RELEASES = `${SOURCE}/releases`;
+
+export const X = "https://x.com/ilobrowser";
 
 export const downloadUrl = (platform: Platform) => `${RELEASES}/latest/download/${platform.file}`;
 
@@ -49,6 +51,24 @@ export function platformIdFor(agent: string): Platform["id"] | undefined {
         : /Mac/.test(agent)
           ? "mac"
           : undefined;
+}
+
+export function cantRun(
+  id: string,
+  hints: { platformVersion?: string; architecture?: string; bitness?: string },
+) {
+  const major = hints.platformVersion ? Number(hints.platformVersion.split(".")[0]) : NaN;
+  if (id === "mac") {
+    if (hints.architecture && hints.architecture !== "arm") return "Needs a Mac with Apple silicon";
+    if (major < 15) return "Needs macOS 15 or later";
+  }
+  if (id === "windows") {
+    if (hints.bitness && hints.bitness !== "64") return "Needs 64-bit Windows";
+    if (major < 7) return "Needs Windows 10, version 1809, or later";
+  }
+  if (id === "linux" && hints.architecture && hints.architecture !== "x86")
+    return "Needs an x64 computer";
+  return undefined;
 }
 
 export function platformFor(agent: string): Platform {
