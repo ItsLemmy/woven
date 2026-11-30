@@ -219,6 +219,7 @@ pub struct Settings {
     searched: String,
     search_seen: (String, bool),
     search_index: Option<Rc<Vec<Entry>>>,
+    search_notified: bool,
     flash: Option<(SharedString, Instant)>,
     focus_row: Option<SharedString>,
     row_focus: FocusHandle,
@@ -997,12 +998,17 @@ fn view(cx: &mut App) -> Entity<Settings> {
             let (text, composing) = (input.text(), input.composing());
             if settings.search_seen.0 != text || settings.search_seen.1 != composing {
                 settings.search_seen = (text.to_string(), composing);
+                settings.search_notified = true;
                 cx.notify();
             }
         })
         .detach();
-        cx.observe_self(|settings, _| settings.search_index = None)
-            .detach();
+        cx.observe_self(|settings, _| {
+            if !std::mem::take(&mut settings.search_notified) {
+                settings.search_index = None;
+            }
+        })
+        .detach();
         let colors = browser::settings_rows::field_colors(cx, |settings: &Settings| settings.look);
         let filter = cx.new(|cx| {
             TextInput::new("example.com##.banner", cx)
@@ -1048,6 +1054,7 @@ fn view(cx: &mut App) -> Entity<Settings> {
             searched: String::new(),
             search_seen: (String::new(), false),
             search_index: None,
+            search_notified: false,
             flash: None,
             focus_row: None,
             row_focus: cx.focus_handle().tab_stop(false),
