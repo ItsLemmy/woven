@@ -5,25 +5,20 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 
-#include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "browser_core/cdp_client.h"
 #include "browser_core/page_log_rule.h"
 #include "browser_core/public/browser_core.h"
-#include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 
-namespace content {
-class DevToolsAgentHost;
-}
-
 namespace browser_core {
 
-class PageLog : public content::WebContentsObserver,
-                public content::WebContentsUserData<PageLog>,
-                public content::DevToolsAgentHostClient {
+class PageLog : public content::WebContentsObserver, public content::WebContentsUserData<PageLog> {
  public:
   PageLog(const PageLog&) = delete;
   PageLog& operator=(const PageLog&) = delete;
@@ -41,7 +36,9 @@ class PageLog : public content::WebContentsObserver,
   void Follow(bool developer_mode);
   void Attach();
   void Detach();
-  int Send(const char* method, base::DictValue params);
+  void Forget();
+  void Body(std::string request, const base::DictValue* result);
+  void Heard(const std::string& method, const base::DictValue& params, const std::string& session);
 
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void ResourceLoadComplete(content::RenderFrameHost* frame,
@@ -55,17 +52,13 @@ class PageLog : public content::WebContentsObserver,
                                 const std::u16string& source,
                                 const std::optional<std::u16string>& stack) override;
 
-  void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
-                               base::span<const uint8_t> message) override;
-  void AgentHostClosed(content::DevToolsAgentHost* agent_host) override;
-
   const std::string agent_;
   bool kept_ = false;
   page_log::Log log_;
-  scoped_refptr<content::DevToolsAgentHost> agent_host_;
-  int next_command_ = 1;
+  CdpClient client_;
   std::map<std::string, page_log::Headers> starting_;
-  std::map<int, std::string> bodies_;
+  std::set<std::string> bodies_;
+  base::WeakPtrFactory<PageLog> weak_factory_{this};
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };

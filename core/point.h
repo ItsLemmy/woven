@@ -8,17 +8,15 @@
 #include <string_view>
 #include <vector>
 
-#include "base/containers/flat_map.h"
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
-#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_multi_source_observation.h"
 #include "base/types/expected.h"
 #include "base/values.h"
+#include "browser_core/cdp_client.h"
 #include "browser_core/public/browser_core.h"
-#include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -29,15 +27,10 @@
 
 class SkBitmap;
 
-namespace content {
-class DevToolsAgentHost;
-}
-
 namespace browser_core {
 
 class PagePoint : public content::WebContentsObserver,
                   public content::WebContentsUserData<PagePoint>,
-                  public content::DevToolsAgentHostClient,
                   public content::RenderWidgetHostObserver {
  public:
   PagePoint(const PagePoint&) = delete;
@@ -55,8 +48,6 @@ class PagePoint : public content::WebContentsObserver,
 
  private:
   friend class content::WebContentsUserData<PagePoint>;
-
-  using Reply = base::OnceCallback<void(const base::DictValue* result)>;
 
   struct Shown {
     int node = 0;
@@ -97,20 +88,13 @@ class PagePoint : public content::WebContentsObserver,
   void Encoded(Picked picked, std::optional<std::vector<uint8_t>> png);
   void Report(const Picked& picked);
 
-  void Send(const char* method, base::DictValue params, Reply reply);
   void Detach();
-
-  double Zoom();
 
   void RenderFrameCreated(content::RenderFrameHost* frame) override;
   void PrimaryPageChanged(content::Page& page) override;
   void WebContentsDestroyed() override;
 
   void RenderWidgetHostDestroyed(content::RenderWidgetHost* widget) override;
-
-  void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
-                               base::span<const uint8_t> message) override;
-  void AgentHostClosed(content::DevToolsAgentHost* agent_host) override;
 
   const bc_id tab_;
   bool on_ = false;
@@ -122,9 +106,7 @@ class PagePoint : public content::WebContentsObserver,
       widgets_{this};
   bool pressed_ = false;
 
-  scoped_refptr<content::DevToolsAgentHost> agent_host_;
-  int next_command_ = 1;
-  base::flat_map<int, Reply> replies_;
+  CdpClient client_;
   bool accessible_ = false;
   int turn_ = 0;
 

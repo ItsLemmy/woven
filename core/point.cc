@@ -6,8 +6,6 @@
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -22,13 +20,10 @@
 #include "browser_core/space.h"
 #include "browser_core/tab.h"
 #include "content/public/browser/browser_context.h"
-#include "content/public/browser/devtools_agent_host.h"
-#include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
-#include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/geometry/rect.h"
@@ -66,15 +61,7 @@ std::string Cut(std::string_view text, size_t size) {
 }
 
 std::string Attribute(const base::DictValue& node, std::string_view name) {
-  const base::ListValue* attributes = node.FindList("attributes");
-  for (size_t i = 0; attributes && i + 1 < attributes->size(); i += 2) {
-    const std::string* each = (*attributes)[i].GetIfString();
-    const std::string* value = (*attributes)[i + 1].GetIfString();
-    if (each && value && *each == name) {
-      return *value;
-    }
-  }
-  return std::string();
+  return CdpAttribute(node, name).value_or(std::string());
 }
 
 std::string TagOf(const base::DictValue& node) {
@@ -217,7 +204,11 @@ struct PagePoint::Picked {
 PagePoint::PagePoint(content::WebContents* contents, bc_id tab)
     : content::WebContentsObserver(contents),
       content::WebContentsUserData<PagePoint>(*contents),
-      tab_(tab) {}
+      tab_(tab),
+      client_(*contents) {
+  client_.SetClosedCallback(base::BindRepeating(
+      [](PagePoint* point) { point->accessible_ = false; }, base::Unretained(this)));
+}
 
 PagePoint::~PagePoint() {
   Unhook();
@@ -359,8 +350,8 @@ void PagePoint::Ask(gfx::PointF point) {
     return;
   }
   asking_ = true;
-  Send("Page.getLayoutMetrics", base::DictValue(),
-       base::BindOnce(&PagePoint::HitTest, weak_factory_.GetWeakPtr(), point));
+  client_.Send("Page.getLayoutMetrics", base::DictValue(),
+               base::BindOnce(&PagePoint::HitTest, weak_factory_.GetWeakPtr(), point));
 }
 
 void PagePoint::HitTest(gfx::PointF point, const base::DictValue* metrics) {
@@ -369,15 +360,15 @@ void PagePoint::HitTest(gfx::PointF point, const base::DictValue* metrics) {
     Asked();
     return;
   }
-  const double zoom = Zoom();
+  const double zoom = PageZoom(*web_contents());
   const double x = point.x() / zoom + viewport->FindDouble("pageX").value_or(0);
   const double y = point.y() / zoom + viewport->FindDouble("pageY").value_or(0);
-  Send("DOM.getNodeForLocation",
-       base::DictValue()
-           .Set("x", static_cast<int>(x))
-           .Set("y", static_cast<int>(y))
-           .Set("ignorePointerEventsNone", true),
-       base::BindOnce(&PagePoint::Ancestors, weak_factory_.GetWeakPtr()));
+  client_.Send("DOM.getNodeForLocation",
+               base::DictValue()
+                   .Set("x", static_cast<int>(x))
+                   .Set("y", static_cast<int>(y))
+                   .Set("ignorePointerEventsNone", true),
+               base::BindOnce(&PagePoint::Ancestors, weak_factory_.GetWeakPtr()));
 }
 
 void PagePoint::Ancestors(const base::DictValue* node) {
@@ -397,23 +388,23 @@ void PagePoint::Ancestors(const base::DictValue* node) {
   }
   if (!accessible_) {
     accessible_ = true;
-    Send("Accessibility.enable", base::DictValue(), base::DoNothing());
+    client_.Send("Accessibility.enable", base::DictValue(), base::DoNothing());
   }
-  Send("Accessibility.getAXNodeAndAncestors", base::DictValue().Set("backendNodeId", *id),
-       base::BindOnce(
-           [](base::WeakPtr<PagePoint> point, int hit, const base::DictValue* result) {
-             if (!point) {
-               return;
-             }
-             if (!result) {
-               point->chain_ = {Link{hit, std::string()}};
-               point->at_ = 0;
-               point->Show();
-               return;
-             }
-             point->Chain(result);
-           },
-           weak_factory_.GetWeakPtr(), *id));
+  client_.Send("Accessibility.getAXNodeAndAncestors", base::DictValue().Set("backendNodeId", *id),
+               base::BindOnce(
+                   [](base::WeakPtr<PagePoint> point, int hit, const base::DictValue* result) {
+                     if (!point) {
+                       return;
+                     }
+                     if (!result) {
+                       point->chain_ = {Link{hit, std::string()}};
+                       point->at_ = 0;
+                       point->Show();
+                       return;
+                     }
+                     point->Chain(result);
+                   },
+                   weak_factory_.GetWeakPtr(), *id));
 }
 
 void PagePoint::Chain(const base::DictValue* result) {
@@ -443,39 +434,29 @@ void PagePoint::Chain(const base::DictValue* result) {
 
 void PagePoint::Show() {
   const Link link = chain_[at_];
-  Send("DOM.describeNode", base::DictValue().Set("backendNodeId", link.node),
-       base::BindOnce(&PagePoint::Described, weak_factory_.GetWeakPtr(), link));
+  client_.Send("DOM.describeNode", base::DictValue().Set("backendNodeId", link.node),
+               base::BindOnce(&PagePoint::Described, weak_factory_.GetWeakPtr(), link));
 }
 
 void PagePoint::Described(Link link, const base::DictValue* result) {
   const base::DictValue* node = result ? result->FindDict("node") : nullptr;
   std::string kind = node ? KindOf(*node) : std::string();
-  Send("DOM.getBoxModel", base::DictValue().Set("backendNodeId", link.node),
-       base::BindOnce(&PagePoint::Boxed, weak_factory_.GetWeakPtr(), std::move(link),
-                      std::move(kind)));
+  client_.Send("DOM.getBoxModel", base::DictValue().Set("backendNodeId", link.node),
+               base::BindOnce(&PagePoint::Boxed, weak_factory_.GetWeakPtr(), std::move(link),
+                              std::move(kind)));
 }
 
 void PagePoint::Boxed(Link link, std::string kind, const base::DictValue* result) {
   const base::DictValue* model = result ? result->FindDict("model") : nullptr;
   const base::ListValue* quad = model ? model->FindList("border") : nullptr;
-  if (!quad || quad->size() != 8) {
+  std::optional<gfx::RectF> box = quad ? CdpQuadBounds(*quad) : std::nullopt;
+  if (!box) {
     Hover(std::nullopt);
     Asked();
     return;
   }
-  double left = (*quad)[0].GetIfDouble().value_or(0), right = left;
-  double top = (*quad)[1].GetIfDouble().value_or(0), bottom = top;
-  for (size_t i = 2; i < 8; i += 2) {
-    const double x = (*quad)[i].GetIfDouble().value_or(0);
-    const double y = (*quad)[i + 1].GetIfDouble().value_or(0);
-    left = std::min(left, x);
-    right = std::max(right, x);
-    top = std::min(top, y);
-    bottom = std::max(bottom, y);
-  }
-  const double zoom = Zoom();
-  Hover(Shown{link.node, std::move(kind), std::move(link.name),
-              gfx::RectF(left * zoom, top * zoom, (right - left) * zoom, (bottom - top) * zoom)});
+  const float zoom = static_cast<float>(PageZoom(*web_contents()));
+  Hover(Shown{link.node, std::move(kind), std::move(link.name), gfx::ScaleRect(*box, zoom)});
   Asked();
 }
 
@@ -520,25 +501,27 @@ void PagePoint::Pick() {
   picked.title = base::UTF16ToUTF8(contents->GetTitle());
   LOG(ERROR) << "browser: tab " << tab_ << " point picks "
              << (picked.kind.empty() ? "element" : picked.kind);
-  Send("DOM.enable", base::DictValue(),
-       base::BindOnce(
-           [](base::WeakPtr<PagePoint> point, Picked picked, const base::DictValue*) {
-             if (!point) {
-               return;
-             }
-             point->Send(
-                 "CSS.enable", base::DictValue(),
-                 base::BindOnce(
-                     [](base::WeakPtr<PagePoint> point, Picked picked, const base::DictValue*) {
-                       if (!point) {
-                         return;
-                       }
-                       point->Send("DOM.getDocument", base::DictValue().Set("depth", -1),
-                                   base::BindOnce(&PagePoint::Document, point, std::move(picked)));
-                     },
-                     point, std::move(picked)));
-           },
-           weak_factory_.GetWeakPtr(), std::move(picked)));
+  client_.Send(
+      "DOM.enable", base::DictValue(),
+      base::BindOnce(
+          [](base::WeakPtr<PagePoint> point, Picked picked, const base::DictValue*) {
+            if (!point) {
+              return;
+            }
+            point->client_.Send(
+                "CSS.enable", base::DictValue(),
+                base::BindOnce(
+                    [](base::WeakPtr<PagePoint> point, Picked picked, const base::DictValue*) {
+                      if (!point) {
+                        return;
+                      }
+                      point->client_.Send(
+                          "DOM.getDocument", base::DictValue().Set("depth", -1),
+                          base::BindOnce(&PagePoint::Document, point, std::move(picked)));
+                    },
+                    point, std::move(picked)));
+          },
+          weak_factory_.GetWeakPtr(), std::move(picked)));
 }
 
 void PagePoint::Document(Picked picked, const base::DictValue* result) {
@@ -551,8 +534,8 @@ void PagePoint::Document(Picked picked, const base::DictValue* result) {
   picked.tag = TagOf(*path.back());
   picked.selector = SelectorOf(path);
   const int node = path.back()->FindInt("nodeId").value_or(0);
-  Send("CSS.getComputedStyleForNode", base::DictValue().Set("nodeId", node),
-       base::BindOnce(&PagePoint::Styled, weak_factory_.GetWeakPtr(), std::move(picked)));
+  client_.Send("CSS.getComputedStyleForNode", base::DictValue().Set("nodeId", node),
+               base::BindOnce(&PagePoint::Styled, weak_factory_.GetWeakPtr(), std::move(picked)));
 }
 
 void PagePoint::Styled(Picked picked, const base::DictValue* result) {
@@ -576,20 +559,21 @@ void PagePoint::Styled(Picked picked, const base::DictValue* result) {
     if (!picked.frame.empty()) {
       params.Set("frameId", picked.frame);
     }
-    Send("Accessibility.getFullAXTree", std::move(params),
-         base::BindOnce(
-             [](base::WeakPtr<PagePoint> point, Picked picked, const base::DictValue* result) {
-               if (!point) {
-                 return;
-               }
-               const base::ListValue* nodes = result ? result->FindList("nodes") : nullptr;
-               ElementText text = nodes ? TextUnder(*nodes, picked.node) : ElementText();
-               point->Texted(std::move(picked), std::move(text.text), text.withheld);
-             },
-             weak_factory_.GetWeakPtr(), std::move(picked)));
+    client_.Send(
+        "Accessibility.getFullAXTree", std::move(params),
+        base::BindOnce(
+            [](base::WeakPtr<PagePoint> point, Picked picked, const base::DictValue* result) {
+              if (!point) {
+                return;
+              }
+              const base::ListValue* nodes = result ? result->FindList("nodes") : nullptr;
+              ElementText text = nodes ? TextUnder(*nodes, picked.node) : ElementText();
+              point->Texted(std::move(picked), std::move(text.text), text.withheld);
+            },
+            weak_factory_.GetWeakPtr(), std::move(picked)));
   }
-  Send("CSS.disable", base::DictValue(), base::DoNothing());
-  Send("DOM.disable", base::DictValue(), base::DoNothing());
+  client_.Send("CSS.disable", base::DictValue(), base::DoNothing());
+  client_.Send("DOM.disable", base::DictValue(), base::DoNothing());
 }
 
 bool PagePoint::Readable(const std::string& frame) {
@@ -687,37 +671,9 @@ void PagePoint::Report(const Picked& picked) {
   Host().tab_point_picked(Host().context, tab_, &element);
 }
 
-void PagePoint::Send(const char* method, base::DictValue params, Reply reply) {
-  if (!agent_host_) {
-    scoped_refptr<content::DevToolsAgentHost> host =
-        content::DevToolsAgentHost::GetOrCreateFor(web_contents());
-    if (!host || !host->AttachClient(this)) {
-      std::move(reply).Run(nullptr);
-      return;
-    }
-    agent_host_ = std::move(host);
-  }
-  const int id = next_command_++;
-  std::optional<std::string> json = base::WriteJson(
-      base::DictValue().Set("id", id).Set("method", method).Set("params", std::move(params)));
-  if (!json) {
-    std::move(reply).Run(nullptr);
-    return;
-  }
-  replies_[id] = std::move(reply);
-  agent_host_->DispatchProtocolMessage(this, base::as_byte_span(*json));
-}
-
 void PagePoint::Detach() {
-  replies_.clear();
   accessible_ = false;
-  if (scoped_refptr<content::DevToolsAgentHost> host = std::move(agent_host_)) {
-    host->DetachClient(this);
-  }
-}
-
-double PagePoint::Zoom() {
-  return blink::ZoomLevelToZoomFactor(content::HostZoomMap::GetZoomLevel(web_contents()));
+  client_.Detach();
 }
 
 void PagePoint::RenderFrameCreated(content::RenderFrameHost* frame) {
@@ -737,34 +693,6 @@ void PagePoint::WebContentsDestroyed() {
 void PagePoint::RenderWidgetHostDestroyed(content::RenderWidgetHost* widget) {
   hooked_.erase(widget);
   widgets_.RemoveObservation(widget);
-}
-
-void PagePoint::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
-                                        base::span<const uint8_t> message) {
-  std::optional<base::DictValue> dict = base::JSONReader::ReadDict(
-      std::string_view(reinterpret_cast<const char*>(message.data()), message.size()),
-      base::JSON_PARSE_RFC);
-  std::optional<int> id = dict ? dict->FindInt("id") : std::nullopt;
-  if (!id) {
-    return;
-  }
-  auto reply = replies_.find(*id);
-  if (reply == replies_.end()) {
-    return;
-  }
-  Reply run = std::move(reply->second);
-  replies_.erase(reply);
-  std::move(run).Run(dict->FindDict("result"));
-}
-
-void PagePoint::AgentHostClosed(content::DevToolsAgentHost* agent_host) {
-  agent_host_ = nullptr;
-  accessible_ = false;
-  base::flat_map<int, Reply> replies = std::move(replies_);
-  replies_.clear();
-  for (auto& [id, reply] : replies) {
-    std::move(reply).Run(nullptr);
-  }
 }
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PagePoint);
