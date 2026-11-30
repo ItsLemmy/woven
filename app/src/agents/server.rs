@@ -26,6 +26,10 @@ pub(super) type Stream = pipe::Pipe;
 
 pub(super) const END: &str = r#"{"end":true}"#;
 
+pub const CONVERSATIONS: u64 = 1 << 32;
+
+const MAX_KEY: usize = 256;
+
 pub type Tokens = Arc<Mutex<HashMap<String, String>>>;
 
 #[derive(Clone)]
@@ -88,6 +92,8 @@ struct Shared {
     token_wait: Duration,
     connections: Mutex<HashMap<u64, Connection>>,
     next_connection: AtomicU64,
+    conversations: Mutex<HashMap<String, u64>>,
+    next_conversation: AtomicU64,
     events: UnboundedSender<Event>,
 }
 
@@ -95,6 +101,7 @@ struct Connection {
     stream: Stream,
     agent: String,
     initialized: bool,
+    conversation: Option<u64>,
     answering: usize,
     stopping: bool,
 }
@@ -135,6 +142,8 @@ impl Server {
             token_wait,
             connections: Mutex::default(),
             next_connection: AtomicU64::new(1),
+            conversations: Mutex::default(),
+            next_conversation: AtomicU64::new(CONVERSATIONS),
             events,
         });
         let accepting = shared.clone();
@@ -161,6 +170,8 @@ impl Server {
             token_wait,
             connections: Mutex::default(),
             next_connection: AtomicU64::new(1),
+            conversations: Mutex::default(),
+            next_conversation: AtomicU64::new(CONVERSATIONS),
             events,
         });
         let accepting = shared.clone();
@@ -298,6 +309,7 @@ fn welcome(mut stream: Stream, shared: &Arc<Shared>) {
             stream: kept,
             agent: String::new(),
             initialized: false,
+            conversation: None,
             answering: 0,
             stopping: false,
         };
@@ -571,6 +583,12 @@ impl Shared {
         }
     }
 
+    fn conversation(&self, key: &str) -> u64 {
+        *(self.conversations.lock().unwrap())
+            .entry(key.into())
+            .or_insert_with(|| self.next_conversation.fetch_add(1, Ordering::SeqCst))
+    }
+
     fn answering(&self, number: u64, began: bool) {
         let mut connections = self.connections.lock().unwrap();
         let Some(connection) = connections.get_mut(&number) else {
@@ -658,13 +676,20 @@ fn initialize(shared: &Shared, number: u64, agent: &str, params: &Value) -> Valu
     let client = named("/clientInfo/title")
         .or_else(|| named("/clientInfo/name"))
         .unwrap_or_default();
+    let conversation = (super::clients::Client::from_id(agent)
+        == Some(super::clients::Client::Command))
+    .then(|| named("/conversation"))
+    .flatten()
+    .filter(|key| key.len() <= MAX_KEY)
+    .map(|key| shared.conversation(key));
     if let Some(connection) = shared.connections.lock().unwrap().get_mut(&number) {
         connection.initialized = true;
+        connection.conversation = conversation;
     }
     _ = shared.events.unbounded_send(Event::Hello {
         agent: agent.into(),
         client: client.into(),
-        connection: number,
+        connection: conversation.unwrap_or(number),
     });
     json!({
         "protocolVersion": version,
@@ -683,24 +708,24 @@ pub(super) fn next_call() -> u64 {
 fn call(shared: &Shared, number: u64, agent: &str, tool: &str, arguments: Value) -> ToolResult {
     let (reply, answer) = mpsc::channel();
     let id = NEXT_CALL.fetch_add(1, Ordering::Relaxed);
-    let call = Call {
-        id,
-        agent: agent.into(),
-        connection: number,
-        tool: tool.into(),
-        arguments,
-        reply,
-        at: Instant::now(),
-    };
     {
         let connections = shared.connections.lock().unwrap();
-        match connections.get(&number) {
+        let session = match connections.get(&number) {
             None => return ToolResult::failed(Kind::Stopped, "The connection closed."),
             Some(connection) if connection.stopping => {
                 return ToolResult::failed(Kind::Stopped, super::STOPPED);
             }
-            Some(_) => {}
-        }
+            Some(connection) => connection.conversation.unwrap_or(number),
+        };
+        let call = Call {
+            id,
+            agent: agent.into(),
+            connection: session,
+            tool: tool.into(),
+            arguments,
+            reply,
+            at: Instant::now(),
+        };
         if shared.events.unbounded_send(Event::Call(call)).is_err() {
             return ToolResult::failed(Kind::Stopped, OFF);
         }

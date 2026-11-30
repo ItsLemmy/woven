@@ -15357,6 +15357,155 @@ mod sessions {
         assert_eq!(working, ["Writer"]);
     }
 
+    fn typing(cx: &mut TestAppContext) -> (Entity<Agents>, Rc<Made>) {
+        let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+        (browser.agent_spaces.borrow_mut()).insert(Client::Command.id().into(), 2);
+        (browser.tabs.borrow_mut()).push((21, 2, "Example", "https://example.net/"));
+        let agents = agents(&browser, &configs, None, cx);
+        agents.update(cx, |agents, cx| agents.connect(Client::Command, cx));
+        cx.run_until_parked();
+        (agents, browser)
+    }
+
+    fn typed(
+        agents: &Entity<Agents>,
+        (conversation, name): (u64, &str),
+        id: u64,
+        tool: &str,
+        arguments: Value,
+        cx: &mut TestAppContext,
+    ) -> mpsc::Receiver<ToolResult> {
+        let agent = Client::Command.id();
+        hello_on(agents, agent, conversation, name, cx);
+        let (reply, answer) = mpsc::channel();
+        let call = Call {
+            id,
+            agent: agent.into(),
+            connection: conversation,
+            tool: tool.into(),
+            arguments,
+            reply,
+            at: std::time::Instant::now(),
+        };
+        agents.update(cx, |agents, cx| agents.handle(Event::Call(call), cx));
+        let event = Event::Answered {
+            agent: agent.into(),
+            id,
+            at: std::time::Instant::now(),
+            error: None,
+            kind: None,
+            image: None,
+            notes: None,
+        };
+        agents.update(cx, |agents, cx| agents.handle(event, cx));
+        answer
+    }
+
+    #[gpui::test]
+    fn one_conversation_keeps_one_thread_over_its_commands(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        let mut thread = None;
+        for id in 1..=20 {
+            let (tool, arguments) = match id {
+                7 => ("done", json!({})),
+                17 => ("close_tab", json!({ "tab": 20 })),
+                18 => ("open_tab", json!({ "url": "example.org" })),
+                19 | 20 => ("snapshot", json!({ "tab": 30 })),
+                _ if id % 2 == 0 => ("read_page", json!({ "tab": 20 })),
+                _ => ("snapshot", json!({ "tab": 20 })),
+            };
+            typed(&agents, researcher, id, tool, arguments, cx);
+            match id {
+                12 => cx.executor().advance_clock(IDLE + Duration::from_secs(1)),
+                17 => cx.executor().advance_clock(QUIET + Duration::from_secs(1)),
+                _ => {}
+            }
+            let shown = cards(&agents, cx);
+            assert_eq!(shown.len(), 1, "command {id} began a thread: {shown:?}");
+            let card = &shown[0];
+            assert_eq!(*thread.get_or_insert(card.agent.clone()), card.agent);
+            let finished = matches!(id, 7 | 12 | 17);
+            assert_eq!(
+                card.dot == Dot::Done,
+                finished,
+                "command {id}: {:?}",
+                card.dot
+            );
+            assert_eq!(card.name.as_ref(), "Researcher");
+        }
+    }
+
+    #[gpui::test]
+    fn two_conversations_keep_two_threads(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        let writer = (server::CONVERSATIONS + 2, "Writer");
+        let reads = |tab: u64| json!({ "tab": tab });
+        typed(&agents, researcher, 1, "snapshot", reads(20), cx);
+        typed(&agents, writer, 2, "snapshot", reads(21), cx);
+        typed(&agents, researcher, 3, "read_page", reads(20), cx);
+        typed(&agents, writer, 4, "done", json!({}), cx);
+        cx.executor().advance_clock(IDLE + Duration::from_secs(1));
+        typed(&agents, writer, 5, "read_page", reads(21), cx);
+        typed(&agents, researcher, 6, "snapshot", reads(20), cx);
+        let shown = cards(&agents, cx);
+        let mut threads: Vec<_> = (shown.iter())
+            .map(|card| (card.name.to_string(), card.dot))
+            .collect();
+        threads.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            threads,
+            [
+                ("Researcher".to_string(), Dot::Working),
+                ("Writer".to_string(), Dot::Working)
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn the_next_agent_in_a_conversation_carries_on_its_thread_and_tabs(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let key = server::CONVERSATIONS + 1;
+        let reads = json!({ "tab": 21 });
+        typed(&agents, (key, "Researcher"), 1, "read_page", reads, cx);
+        typed(&agents, (key, "Researcher"), 2, "done", json!({}), cx);
+        let first = cards(&agents, cx).remove(0);
+        assert_eq!(first.dot, Dot::Done);
+
+        let looks = json!({ "tab": 21 });
+        let looked = typed(&agents, (key, "Reviewer"), 3, "snapshot", looks, cx);
+        assert!(
+            (looked.try_recv()).map_or(true, |answer| !answer.error),
+            "the next agent was refused its thread's tab"
+        );
+        let shown = cards(&agents, cx);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(
+            (shown[0].agent.clone(), shown[0].dot),
+            (first.agent, Dot::Working)
+        );
+        let talk = conversation(&agents, &shown[0].agent, cx);
+        assert_eq!(steps(&talk), 3, "{:?}", talk.lines);
+        let pages: Vec<u64> = talk.tabs.iter().map(|tab| tab.0).collect();
+        assert_eq!(pages, [21]);
+    }
+
+    #[gpui::test]
+    fn a_cleared_threads_conversation_begins_a_new_one(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        typed(&agents, researcher, 1, "snapshot", json!({ "tab": 20 }), cx);
+        typed(&agents, researcher, 2, "done", json!({}), cx);
+        let cleared = cards(&agents, cx).remove(0).agent;
+        agents.update(cx, |agents, cx| agents.dismiss_task(&cleared, cx));
+        typed(&agents, researcher, 3, "snapshot", json!({ "tab": 20 }), cx);
+        let shown = cards(&agents, cx);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_ne!(shown[0].agent, cleared);
+        assert_eq!(shown[0].dot, Dot::Working);
+    }
+
     #[gpui::test]
     fn the_commands_row_follows_add_and_remove(cx: &mut TestAppContext) {
         use crate::agents::cli::State;

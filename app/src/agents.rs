@@ -649,9 +649,14 @@ pub fn strand_parent(agent: &str) -> Option<&str> {
 
 fn session_connection(agent: &str, connection: u64) -> u64 {
     match Client::from_id(agent) {
+        _ if in_conversation(connection) => connection,
         Some(Client::Command) | None => 0,
         Some(_) => connection,
     }
+}
+
+fn in_conversation(connection: u64) -> bool {
+    connection >= server::CONVERSATIONS
 }
 
 const LOG_LENGTH: usize = 1000;

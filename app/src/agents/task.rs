@@ -3844,7 +3844,9 @@ impl Agents {
         let given = super::request::plain(client);
         let under_way = (self.tasks.tasks.iter()).any(|task| {
             task.state == State::Working
-                && (task.session.as_ref()).is_some_and(|session| session.agent == agent)
+                && (task.session.as_ref()).is_some_and(|session| {
+                    session.agent == agent && session.connection == connection
+                })
         });
         let (name, nameless) = match Client::from_id(agent) {
             Some(Client::Command) if under_way => return,
@@ -3932,6 +3934,11 @@ impl Agents {
         {
             return None;
         }
+        if super::in_conversation(call.connection)
+            && let Some(key) = self.reopened(call, cx)
+        {
+            return Some(key);
+        }
         self.tasks.next += 1;
         let key = format!("session-{}", self.tasks.next);
         let named = self.tasks.names.get(&(call.agent.clone(), call.connection));
@@ -4017,6 +4024,25 @@ impl Agents {
         });
         cx.notify();
         Some(key)
+    }
+
+    fn reopened(&mut self, call: &super::Call, cx: &mut Context<Self>) -> Option<String> {
+        let task = (self.tasks.tasks.iter_mut().rev()).find(|task| {
+            matches!(task.state, State::Done { .. })
+                && !task.dismissed
+                && (task.session.as_ref()).is_some_and(|session| {
+                    session.agent == call.agent && session.connection == call.connection
+                })
+        })?;
+        task.state = State::Working;
+        task.ended = None;
+        let session = task.session.as_mut().expect("a session, as found");
+        session.calls.push(call.id);
+        session.idle = None;
+        session.quiet = None;
+        log!("browser: session {} reopened", task.agent);
+        cx.notify();
+        Some(task.agent.clone())
     }
 
     pub(super) fn opened(&mut self, agent: &str, call: u64, tab: u64) {
@@ -4391,7 +4417,11 @@ impl Agents {
     }
 
     fn command_gone(&mut self, agent: &str, cx: &mut Context<Self>) {
-        if agent == Client::Command.id() && self.live.remove(agent) {
+        let still = (self.tasks.tasks.iter()).any(|task| {
+            task.state == State::Working
+                && (task.session.as_ref()).is_some_and(|session| session.agent == agent)
+        });
+        if agent == Client::Command.id() && !still && self.live.remove(agent) {
             self.forget_waiting(agent, None, cx);
             self.browser.disconnected(agent, cx);
             self.note(agent, 0, "disconnected", "", "");

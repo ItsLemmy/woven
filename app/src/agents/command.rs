@@ -11,6 +11,89 @@ pub const NAME: &str = env!("PRODUCT_AS");
 
 pub const UNNAMED: &str = "Shell agent";
 
+pub const SESSION: &str = env!("PRODUCT_SESSION");
+
+const CONVERSATION_KEYS: [&str; 3] = [SESSION, "T3CODE_THREAD_ID", "CLAUDE_CODE_SESSION_ID"];
+
+pub fn conversation() -> Option<String> {
+    conversation_from(|name| std::env::var(name).ok(), agent_process)
+}
+
+fn conversation_from(
+    var: impl Fn(&str) -> Option<String>,
+    agent: impl FnOnce() -> Option<u32>,
+) -> Option<String> {
+    (CONVERSATION_KEYS.iter())
+        .filter_map(|name| var(name))
+        .map(|key| key.trim().to_string())
+        .find(|key| !key.is_empty())
+        .or_else(|| agent().map(|pid| format!("process-{pid}")))
+}
+
+fn agent_process() -> Option<u32> {
+    let shell = parent_of(std::process::id())?;
+    parent_of(shell).filter(|agent| *agent > 1)
+}
+
+#[cfg(target_os = "macos")]
+fn parent_of(pid: u32) -> Option<u32> {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    (read == size).then_some(info.pbi_ppid)
+}
+
+#[cfg(target_os = "linux")]
+fn parent_of(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+#[cfg(windows)]
+fn parent_of(pid: u32) -> Option<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        let mut parent = None;
+        while more && parent.is_none() {
+            if entry.th32ProcessID == pid {
+                parent = Some(entry.th32ParentProcessID);
+            }
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+        parent
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+fn parent_of(_: u32) -> Option<u32> {
+    None
+}
+
 pub mod exit {
     pub const REFUSED: i32 = 1;
     pub const USAGE: i32 = 2;
@@ -598,6 +681,7 @@ pub fn renamed(name: &std::ffi::OsStr) -> Option<Printed> {
 pub fn run(
     args: Vec<String>,
     named: Option<String>,
+    conversation: Option<String>,
     agent: Option<Agent>,
     input: impl FnOnce() -> String,
 ) -> Printed {
@@ -622,7 +706,7 @@ pub fn run(
         .or(named)
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| UNNAMED.into());
-    let mut session = match Session::open(&agent, &name) {
+    let mut session = match Session::open(&agent, &name, conversation) {
         Ok(session) => session,
         Err((code, why)) => return fail(code, why),
     };
@@ -662,7 +746,11 @@ struct Session {
 }
 
 impl Session {
-    fn open(agent: &Agent, name: &str) -> Result<Session, (i32, String)> {
+    fn open(
+        agent: &Agent,
+        name: &str,
+        conversation: Option<String>,
+    ) -> Result<Session, (i32, String)> {
         let not_running = || (exit::NOT_RUNNING, super::bridge::off());
         let stream = super::server::connect(&agent.address).map_err(|_| not_running())?;
         let mut writer = stream.try_clone().map_err(|_| not_running())?;
@@ -688,6 +776,7 @@ impl Session {
                     "protocolVersion": super::server::VERSIONS[0],
                     "capabilities": {},
                     "clientInfo": { "name": name, "version": env!("CARGO_PKG_VERSION") },
+                    "conversation": conversation,
                 }),
             )
             .map_err(|why| (exit::NOT_RUNNING, why))?;
@@ -975,6 +1064,47 @@ mod tests {
     }
 
     #[test]
+    fn the_conversation_is_the_first_key_the_agent_gives_else_its_process() {
+        fn given<'a>(set: &'a [(&str, &str)]) -> impl Fn(&str) -> Option<String> + 'a {
+            move |name| {
+                (set.iter())
+                    .find(|(each, _)| *each == name)
+                    .map(|(_, value)| value.to_string())
+            }
+        }
+        let every = [
+            (SESSION, "mine"),
+            ("T3CODE_THREAD_ID", "t3-thread"),
+            ("CLAUDE_CODE_SESSION_ID", "claude-session"),
+        ];
+        let agent = || Some(4242);
+        assert_eq!(
+            conversation_from(given(&every), agent).as_deref(),
+            Some("mine")
+        );
+        let blank = [(SESSION, " "), ("T3CODE_THREAD_ID", "t3-thread")];
+        assert_eq!(
+            conversation_from(given(&blank), agent).as_deref(),
+            Some("t3-thread")
+        );
+        let claude = [("CLAUDE_CODE_SESSION_ID", "claude-session")];
+        assert_eq!(
+            conversation_from(given(&claude), agent).as_deref(),
+            Some("claude-session")
+        );
+        assert_eq!(
+            conversation_from(given(&[]), agent).as_deref(),
+            Some("process-4242")
+        );
+        assert_eq!(conversation_from(given(&[]), || None), None);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        assert_eq!(
+            parent_of(std::process::id()),
+            Some(std::os::unix::process::parent_id())
+        );
+    }
+
+    #[test]
     fn under_its_old_name_the_command_says_its_new_one() {
         let said = format!(
             "This command is now {LINK}. Install it again in {PRODUCT} › Settings › Other apps.\n"
@@ -1005,7 +1135,7 @@ mod tests {
 
     #[test]
     fn a_run_without_the_agent_file_says_where_to_install_it() {
-        let printed = run(vec!["tabs".into()], None, None, String::new);
+        let printed = run(vec!["tabs".into()], None, None, None, String::new);
         assert_eq!(printed.code, exit::UNKNOWN);
         let said = format!(
             "The {LINK} command isn't installed. Install it in {PRODUCT} › Settings › Other apps."
@@ -1023,7 +1153,13 @@ mod tests {
             std::os::unix::net::UnixListener::bind(super::super::server::address(&profile))
                 .unwrap();
         listener.set_nonblocking(true).unwrap();
-        let printed = run(vec!["tabs".into()], None, added(&profile), String::new);
+        let printed = run(
+            vec!["tabs".into()],
+            None,
+            None,
+            added(&profile),
+            String::new,
+        );
         assert_eq!(printed.code, exit::UNKNOWN);
         let heard = listener.accept().map(|_| ()).map_err(|error| error.kind());
         assert_eq!(heard, Err(std::io::ErrorKind::WouldBlock));
