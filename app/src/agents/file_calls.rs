@@ -1,12 +1,20 @@
 use std::path::PathBuf;
+use std::sync::mpsc;
 
 use gpui::Context;
 
 use super::files::read::Pdf;
 use super::runner::Cli;
-use super::{Act, Agents};
+use super::{Act, Agents, ToolResult};
 
 pub(super) type PdfDone = Box<dyn FnOnce(&mut Agents, Pdf, &mut Context<Agents>)>;
+
+pub(super) struct PdfReading {
+    pub agent: String,
+    pub connection: u64,
+    pub reply: mpsc::Sender<ToolResult>,
+    pub done: PdfDone,
+}
 
 pub(super) struct Putting {
     pub act: Act,
@@ -26,6 +34,7 @@ impl Agents {
 
     pub(super) fn read_pdf(
         &mut self,
+        (agent, connection, reply): (&str, u64, &mpsc::Sender<ToolResult>),
         bytes: &[u8],
         first: usize,
         count: usize,
@@ -33,14 +42,20 @@ impl Agents {
     ) -> bool {
         let read = self.browser.pdf_read(bytes, first, count);
         if read != 0 {
-            self.pdf_reading.insert(read, Box::new(done));
+            let reading = PdfReading {
+                agent: agent.into(),
+                connection,
+                reply: reply.clone(),
+                done: Box::new(done),
+            };
+            self.in_flight.pdf_reading.insert(read, reading);
         }
         read != 0
     }
 
     pub fn pdf_read_done(&mut self, read: u64, pdf: Pdf, cx: &mut Context<Self>) {
-        if let Some(done) = self.pdf_reading.remove(&read) {
-            done(self, pdf, cx);
+        if let Some(reading) = self.in_flight.pdf_reading.remove(&read) {
+            (reading.done)(self, pdf, cx);
         }
     }
 
@@ -51,7 +66,7 @@ impl Agents {
         count: usize,
         cx: &mut Context<Self>,
     ) {
-        let Some(putting) = self.putting.remove(&field) else {
+        let Some(putting) = self.in_flight.putting.remove(&field) else {
             return;
         };
         #[cfg(unix)]
@@ -157,7 +172,8 @@ mod unix {
                                     Err(not) => ToolResult::error(tool::told(not)),
                                 });
                             };
-                            if !agents.read_pdf(&bytes, first, count, done) {
+                            let by = (agent.as_str(), connection, &reply);
+                            if !agents.read_pdf(by, &bytes, first, count, done) {
                                 agents.read_ended(
                                     &agent,
                                     connection,
@@ -275,7 +291,7 @@ mod unix {
                                 putting.act.agent,
                                 copies.len()
                             );
-                            agents.putting.insert(field, putting);
+                            agents.in_flight.putting.insert(field, putting);
                         }
                         Ok(_) => agents.not_put(putting, NotUploaded::FieldGone, field, cx),
                         Err(not) => agents.not_put(putting, NotUploaded::Given(not), field, cx),
@@ -360,17 +376,17 @@ mod unix {
             let entry = ("", Vec::new(), "");
             let names = putting.names.join(", ");
             let by = (act.connection, act.tab);
-            let was = std::mem::replace(&mut self.calling, act.call);
-            self.note_entry(
-                &act.agent,
-                by,
-                "upload",
-                &putting.site,
-                &names,
-                refused,
-                entry,
-            );
-            self.calling = was;
+            self.as_call(act.call, |agents| {
+                agents.note_entry(
+                    &act.agent,
+                    by,
+                    "upload",
+                    &putting.site,
+                    &names,
+                    refused,
+                    entry,
+                )
+            });
         }
     }
 }

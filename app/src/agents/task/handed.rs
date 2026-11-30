@@ -686,15 +686,8 @@ impl Agents {
 
     fn returned_by_user(&mut self, agent: &str, tab: u64) {
         self.went(tab, agent, Gone::Returned);
-        let gone = || ToolResult::error(RETURNED);
-        for (_, reading) in self.reading.extract_if(|_, reading| reading.tab == tab) {
-            _ = reading.reply.send(gone());
-        }
-        for (_, acting) in self.acting.extract_if(|_, acting| acting.tab == tab) {
-            _ = acting.reply.send(gone());
-        }
-        for (_, act) in self.describing.extract_if(|_, act| act.tab == tab) {
-            _ = act.reply.send(gone());
+        for reply in self.in_flight.cancel(|of| of.tab == Some(tab)) {
+            _ = reply.send(ToolResult::error(RETURNED));
         }
     }
 
