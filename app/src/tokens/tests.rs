@@ -106,6 +106,7 @@ const NOT_ONE_OF_FOUR: &[&str] = &[
     "shell.library.download-bar-radius",
     "shell.library.download-button-radius",
     "shell.card-radius",
+    "shell.window-radius",
     "shell.edge-knot.radius",
     "menu.radius",
     "menu.row-radius",

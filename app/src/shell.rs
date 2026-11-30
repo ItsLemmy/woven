@@ -147,6 +147,8 @@ mod task_cards;
 #[cfg(test)]
 mod undo_tests;
 #[cfg(test)]
+mod window_corner_tests;
+#[cfg(test)]
 mod window_move_tests;
 pub use conversation::{bind_keys as bind_conversation_keys, send_agents, send_past_stand_ins};
 mod picture;
@@ -264,6 +266,7 @@ pub use crate::tokens::shell::CARD_INSET;
 pub use crate::tokens::shell::CARD_RADIUS;
 pub use crate::tokens::shell::SIDEBAR_WIDTH;
 use crate::tokens::shell::SPLIT_GAP;
+use crate::tokens::shell::WINDOW_RADIUS;
 
 const MAX_PANES: usize = 3;
 use crate::tokens::shell::FOCUS_GLOW;
@@ -1253,6 +1256,7 @@ pub struct Shell {
     on_top: bool,
     escapes: full_screen_escape::EscapeToLeave,
     maximized: bool,
+    translucent: bool,
     window_for_page: bool,
     page_held: Option<Size<Pixels>>,
     full_screen_timing: Option<FullScreenTiming>,
@@ -1489,6 +1493,7 @@ impl Shell {
         let sidebar_width = browser
             .saved_sidebar_width()
             .map_or(SIDEBAR_WIDTH, |width| width.clamp(SIDEBAR_MIN, SIDEBAR_MAX));
+        let translucent = browser.window_translucent();
         Self {
             browser,
             focus_handle: cx.focus_handle(),
@@ -1636,6 +1641,7 @@ impl Shell {
             on_top: false,
             escapes: Default::default(),
             maximized: false,
+            translucent,
             window_for_page: false,
             page_held: None,
             full_screen_timing: None,
@@ -3298,7 +3304,18 @@ impl Shell {
         }
     }
 
+    pub(crate) fn window_corner(&self) -> f32 {
+        match self.translucent && !self.maximized && !self.full_screen {
+            true => WINDOW_RADIUS,
+            false => 0.,
+        }
+    }
+
     pub fn bounds_changed(&mut self, cx: &mut Context<Self>) {
+        let translucent = self.browser.window_translucent();
+        if translucent != std::mem::replace(&mut self.translucent, translucent) {
+            cx.notify();
+        }
         let maximized = self.browser.window_maximized();
         if maximized != std::mem::replace(&mut self.maximized, maximized) {
             log!("browser: window maximized {maximized}");
@@ -4106,6 +4123,9 @@ impl Render for Shell {
             .size_full()
             .relative()
             .font_family(crate::face::UI)
+            .when(self.window_corner() > 0., |root| {
+                root.rounded(px(self.window_corner())).overflow_hidden()
+            })
             .bg(self.window_tint())
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.leave_keys("press", cx)))
             .on_mouse_down(

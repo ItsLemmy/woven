@@ -1726,6 +1726,10 @@ impl Browser for Fake {
         false
     }
 
+    fn window_translucent(&self) -> bool {
+        cfg!(target_os = "linux")
+    }
+
     fn window_full_screen(&self) -> bool {
         false
     }
@@ -2661,6 +2665,8 @@ fn main() {
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(12.), px(16.))),
                 }),
+                #[cfg(target_os = "linux")]
+                window_background: WindowBackgroundAppearance::Transparent,
                 ..Default::default()
             };
             let window = cx.open_window(options, |window, cx| {
