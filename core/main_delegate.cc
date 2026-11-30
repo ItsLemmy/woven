@@ -807,7 +807,7 @@ std::optional<int> MainDelegate::BasicStartupComplete() {
                  << BC_APP_ENTRY;
       return 1;
     }
-    Install(*host);
+    Install(CopyHost(host));
     base::CommandLine::StringVector app_argv(1);
     for (const std::string& app_switch : app_switches) {
 #if BUILDFLAG(IS_WIN)

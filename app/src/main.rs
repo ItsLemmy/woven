@@ -41,6 +41,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[path = "../platform/linux/active_window.rs"]
 mod active_window;
 mod agents_core;
+mod bc_api;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/awake.rs"]
 mod awake;
@@ -939,6 +940,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         };
     }
     let host = bc::bc_host {
+        size: std::mem::size_of::<bc::bc_host>() as u32,
         launching: Some(launching),
         started: Some(started),
         stopping: Some(stopping),

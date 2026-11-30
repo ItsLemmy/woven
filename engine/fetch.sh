@@ -68,10 +68,10 @@ sha256=$(curl -fsSL --retry 5 "$url.sha256") || none "the release engine-$platfo
 git cat-file -e "$commit^{commit}" 2>/dev/null ||
   fail "the prebuilt engine's commit ${commit:0:12} isn't in this clone. Fetch the history with git fetch --unshallow."
 status=0
-../tools/core-same.sh "$commit" - core/public/browser_core.h || status=$?
+../tools/core-same.sh --abi "$commit" - core/public/browser_core.h || status=$?
 case $status in
 0) ;;
-1) none "core/public/browser_core.h has changed since the prebuilt engine (${commit:0:12}). Build the engine with engine/build.sh." ;;
+1) none "core/public/browser_core.h has changed since the prebuilt engine (${commit:0:12}) other than by appending to bc_host or bc_api. Build the engine with engine/build.sh." ;;
 *) fail "couldn't compare core/public/browser_core.h with the prebuilt engine's (${commit:0:12})." ;;
 esac
 

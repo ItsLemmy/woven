@@ -1,0 +1,31 @@
+#include <algorithm>
+#include <cstring>
+
+#include "base/compiler_specific.h"
+#include "browser_core/host.h"
+#include "browser_core/public/browser_core.h"
+
+namespace browser_core {
+
+bc_host CopyHost(const bc_host* host) {
+  bc_host out{};
+  if (!host) {
+    return out;
+  }
+  const size_t given = host->size ? std::min<size_t>(host->size, sizeof(bc_host)) : sizeof(bc_host);
+  UNSAFE_BUFFERS(memcpy(&out, host, given));
+  out.size = sizeof(bc_host);
+  return out;
+}
+
+}
+
+const bc_api* bc_get_api(uint32_t* size) {
+  static constexpr bc_api kApi = {
+      .profile_search_url = &bc_profile_search_url,
+  };
+  if (size) {
+    *size = sizeof(kApi);
+  }
+  return &kApi;
+}

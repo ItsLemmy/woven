@@ -922,6 +922,7 @@ source_set("browser_core") {
     "agent_space_page.cc",
     "agent_space_page.h",
     "api.cc",
+    "api_table.cc",
     "archive.cc",
     "archive.h",
     "auto_archive.cc",

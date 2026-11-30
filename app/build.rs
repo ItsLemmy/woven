@@ -351,11 +351,13 @@ fn engine_mismatch(link: &Path, header: &Path) -> Option<String> {
     let engine = engine.display();
     let header_text = std::fs::read(header).ok()?;
     match std::fs::read(&built) {
-        Ok(built) if built == header_text => None,
-        Ok(built) if same_to_compiler(header, &built, &header_text) => {
+        Ok(text) if text == header_text => None,
+        Ok(_) if keeps_abi(header, &built) => {
             println!(
                 "cargo:warning=the engine at {engine} was built from a core/public/browser_core.h \
-                 that differs from this checkout's only in comments and spacing, so it fits"
+                 that differs from this checkout's only in comments, spacing, new constants and \
+                 types, and what this checkout appends to bc_host and bc_api, so it fits; it \
+                 lacks those additions until engine/build.sh [dev]"
             );
             None
         }
@@ -371,26 +373,20 @@ fn engine_mismatch(link: &Path, header: &Path) -> Option<String> {
     }
 }
 
-fn same_to_compiler(header: &Path, a: &[u8], b: &[u8]) -> bool {
-    use std::io::Write;
+fn keeps_abi(header: &Path, built: &Path) -> bool {
     let Some(checkout) = header.ancestors().nth(3) else {
         return false;
     };
     let script = checkout.join("tools/core-same.sh");
     println!("cargo:rerun-if-changed={}", script.display());
-    let strip = |text: &[u8]| -> Option<Vec<u8>> {
-        let mut child = std::process::Command::new("bash")
-            .arg(&script)
-            .arg("--strip")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .ok()?;
-        child.stdin.take()?.write_all(text).ok()?;
-        let out = child.wait_with_output().ok()?;
-        out.status.success().then_some(out.stdout)
-    };
-    matches!((strip(a), strip(b)), (Some(a), Some(b)) if a == b)
+    std::process::Command::new("bash")
+        .arg(&script)
+        .arg("--abi-files")
+        .arg(built)
+        .arg(header)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 fn build_number(root: &std::path::Path) -> String {
