@@ -43,8 +43,8 @@ const COPY: Record<
       <>
         <p>
           woven is a Flatpak. Open the download with your software centre, or run{" "}
-          <code>flatpak install --user woven-linux-x86_64.flatpak</code> where you saved it. Flatpak
-          fetches the runtime woven runs on from Flathub if you don't have it.
+          <code>flatpak install --user</code> on the file where you saved it. Flatpak fetches the
+          runtime woven runs on from Flathub if you don't have it.
         </p>
         <p>woven runs natively on Wayland.</p>
       </>

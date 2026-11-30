@@ -59,8 +59,8 @@ function Help() {
         </p>
         <p>
           On Linux, woven is a Flatpak for x64. Open the download with your software centre, or run{" "}
-          <code>flatpak install --user woven-linux-x86_64.flatpak</code> where you saved it. Flatpak
-          fetches the runtime woven runs on from Flathub if you don't have it.
+          <code>flatpak install --user</code> on the file where you saved it. Flatpak fetches the
+          runtime woven runs on from Flathub if you don't have it.
         </p>
         <p>
           To bring your tabs, bookmarks and history from another browser, choose Import from Other
