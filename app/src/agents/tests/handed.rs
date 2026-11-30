@@ -503,7 +503,7 @@ fn a_handed_tabs_picture_is_kept_only_from_a_new_document(cx: &mut TestAppContex
     };
     let new_document = |tab: u64, url: &str, cx: &mut TestAppContext| {
         state(tab, url, true, cx);
-        (run.agents).update(cx, |agents, _| agents.tab_loaded(tab));
+        (run.agents).update(cx, |agents, cx| agents.tab_loaded(tab, url, cx));
         state(tab, url, false, cx);
     };
     for tab in [SEATS.0, TRAINS.0, FARES.0, REFUSED] {
