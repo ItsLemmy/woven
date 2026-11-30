@@ -3677,8 +3677,7 @@ impl Shell {
         let progress = progress(download);
         let (name, glyph) = (download.name.clone(), tile_glyph(download));
         let filed = state == DownloadState::Done && !held && !download.path.is_empty();
-        if filed && is_video(&download.name).is_some() && !self.download_previews.contains_key(&id)
-        {
+        if filed && !self.download_previews.contains_key(&id) {
             let path = download.path.clone();
             self.download_previews.insert(id, None);
             self.browser.file_preview(id, &path, cx);
@@ -3694,7 +3693,11 @@ impl Shell {
                     .rounded(px(DOWNLOAD_TILE_RADIUS))
                     .object_fit(ObjectFit::Cover),
             ),
-            _ => tile
+            Some(preview) => tile.child(img(preview.image).size(px(DOWNLOAD_TILE))),
+            None if let Some(icon) = self.fetched_file_icon(download) => {
+                tile.child(img(icon).size(px(DOWNLOAD_TILE)))
+            }
+            None => tile
                 .flex()
                 .items_center()
                 .justify_center()
