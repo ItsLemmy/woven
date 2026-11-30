@@ -953,14 +953,18 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn dismiss_task(&mut self, agent: SharedString, cx: &mut Context<Self>) {
+    pub(super) fn keep_stood(&mut self, agent: &SharedString) {
         let stood = (self.spaces.iter())
             .filter_map(|space| {
-                let card = space.placed.iter().find(|card| card.agent == agent)?;
+                let card = space.placed.iter().find(|card| card.agent == *agent)?;
                 Some((space.id, card.above))
             })
             .collect();
         self.task_list.stood.insert(agent.clone(), stood);
+    }
+
+    pub(super) fn dismiss_task(&mut self, agent: SharedString, cx: &mut Context<Self>) {
+        self.keep_stood(&agent);
         if self.talk_agent().as_ref() == Some(&agent) {
             self.close_task(cx);
         }

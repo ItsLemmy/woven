@@ -5203,7 +5203,7 @@ void host_file_preview(const char* path, uint64_t id,
         done(id, nullptr, 0, 0, 0, false);
         return;
       }
-      const NSInteger side = 52;
+      const NSInteger side = 64;
       NSBitmapImageRep* bitmap =
           [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
                                                   pixelsWide:side
