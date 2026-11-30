@@ -649,9 +649,14 @@ pub fn strand_parent(agent: &str) -> Option<&str> {
 
 fn session_connection(agent: &str, connection: u64) -> u64 {
     match Client::from_id(agent) {
+        _ if in_conversation(connection) => connection,
         Some(Client::Command) | None => 0,
         Some(_) => connection,
     }
+}
+
+fn in_conversation(connection: u64) -> bool {
+    connection >= server::CONVERSATIONS
 }
 
 const LOG_LENGTH: usize = 1000;
@@ -2495,7 +2500,9 @@ impl Agents {
             "done" if !is_task(&agent) => {
                 let said = self.said_done(&agent, id, cx);
                 match &said {
-                    task::SaidDone::Ended => self.note(&agent, connection, "done", "", ""),
+                    task::SaidDone::Ended | task::SaidDone::CarriesOn => {
+                        self.note(&agent, connection, "done", "", "")
+                    }
                     task::SaidDone::UnderWay(why) => self.note(&agent, connection, "done", "", why),
                     task::SaidDone::NoTask => {}
                 }
@@ -2799,10 +2806,7 @@ impl Agents {
         });
         let connection = match session {
             Some(task) => task.session.as_ref().map(|session| session.connection),
-            None => (self.tasks.names.keys())
-                .filter(|(each, _)| each == agent)
-                .map(|(_, on)| *on)
-                .max(),
+            None => self.named_on(agent),
         };
         self.nameless_on(agent, connection)
     }
