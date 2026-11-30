@@ -101,3 +101,27 @@ fn stop_ends_a_step_waiting_while_the_user_types(cx: &mut TestAppContext) {
     in_field(&agents, 20, false, cx);
     assert_eq!(browser.pages.borrow().len(), pages, "it ran after the stop");
 }
+
+#[gpui::test]
+fn a_closed_connection_ends_a_step_waiting_while_the_user_types(cx: &mut TestAppContext) {
+    let (agents, _) = reading(cx);
+    in_field(&agents, 20, true, cx);
+    let _clicked = click(&agents, 20, cx);
+    let key = session_key(&agents, "claude-code", cx);
+    let typing = |agents: &Entity<Agents>, cx: &mut TestAppContext| {
+        agents.read_with(cx, |agents, _| {
+            let task = agents.task(&key).expect("its task");
+            task.trace.iter().any(|step| step.typing)
+        })
+    };
+    assert!(typing(&agents, cx));
+    let closed = Event::Closed {
+        agent: "claude-code".into(),
+        connection: 1,
+    };
+    agents.update(cx, |agents, cx| agents.handle(closed, cx));
+    assert!(
+        !typing(&agents, cx),
+        "the step still waits on the user's typing"
+    );
+}
