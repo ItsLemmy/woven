@@ -92,6 +92,11 @@ abi fits 's#(\ntypedef struct bc_api \{)#\ntypedef void (*bc_added)(bc_id tab);\
 abi fits 's#(\ntypedef struct bc_api \{)#\nstruct bc_added;\n$1#' "a struct declared ahead"
 abi fits 's#typedef struct bc_rect \{#typedef struct bc_rect{#' "a struct's brace put against its name"
 abi fits 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_SPACE = 3,\n#' "an enumerator appended"
+abi fits 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_SPACE = 0x7fffffff,\n#' \
+  "a hexadecimal enumerator appended at INT_MAX"
+abi fits 's#(\n)(\} bc_api;)#$1  void (*added) (bc_id tab);\n$2#' "an entry spaced before its arguments"
+abi fits 's#(\n\#define BC_MODIFIER_META 8\n)#$1\#define BC_MODIFIER_ADDED (BC_MODIFIER_SHIFT | 16)\n#' \
+  "a constant added as an expression"
 abi refused 's#(typedef struct bc_host \{\n)#$1  int added;\n#' "a field put first in bc_host"
 abi refused 's#(\n  void \(\*launching\)\(void\* context\);\n)#$1  void (*added)(void* context);\n#' \
   "a callback put in the middle of bc_host"
@@ -121,6 +126,30 @@ abi refused 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_HUGE = 4294
   "an enumerator appended past INT_MAX"
 abi refused 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_BACK = -1,\n#' \
   "a negative enumerator appended to an enum without one"
+abi refused 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_HUGE = 0x80000000,\n#' \
+  "a hexadecimal enumerator appended past INT_MAX"
+abi refused 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_BACK = -0x1,\n#' \
+  "a negative hexadecimal enumerator appended"
+abi refused 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_WRAP = -1U,\n#' \
+  "a negated unsigned enumerator appended"
+abi refused 's#(\ntypedef struct bc_api \{)#\nstruct bc_added {\n  int count;\n} bc_added_global = {1};\n$1#' \
+  "a new variable declared with an initializer after a struct"
+abi refused 's#(\n)(\} bc_api;)#$1  void (*added)(void) __attribute__((aligned(64)));\n$2#' \
+  "a bc_api entry with an attribute after it"
+abi refused 's#(\n)(\} bc_api;)#$1  int (*added)(void), flags, (*more)(void);\n$2#' \
+  "a field among function pointers appended to bc_api"
+abi refused 's#(\ntypedef struct bc_api \{)#\ntypedef struct bc_added {\n\#pragma pack(1)\n  int count;\n} bc_added;\n$1#' \
+  "a pragma inside a new struct"
+abi refused 's#(\ntypedef struct bc_api \{)#\ntypedef struct bc_added {\n  _Pragma("pack(1)")\n  int count;\n} bc_added;\n$1#' \
+  "a _Pragma inside a new struct"
+abi refused 's#(\n)(\} bc_host;)#$1\#ifdef _WIN32\n  void (*added)(void* context);\n\#endif\n$2#' \
+  "a callback appended to bc_host under #ifdef"
+abi refused 's#\#ifdef __cplusplus\nextern "C" \{\n\#endif\n##; s#\#ifdef __cplusplus\n\}\n\#endif\n##' \
+  "extern \"C\" removed"
+abi refused 's#\#ifdef __cplusplus(\nextern "C")#\#if 0$1#; s#\#ifdef __cplusplus(\n\}\n)#\#if 0$1#' \
+  "extern \"C\" disabled"
+abi refused 's#(\ntypedef struct bc_api \{)#\n\#define BC_ADDED int unused; BC_EXPORT void bc_added(void)\ntypedef BC_ADDED;\n$1#' \
+  "a macro hiding a new export"
 abi refused 's#\nBC_EXPORT void bc_quit\(void\);\n#\n\#ifdef _WIN32\nBC_EXPORT void bc_quit(void);\n\#endif\n#' \
   "an export moved under #ifdef"
 abi refused 's#(\#include <stdint.h>\n)#$1\#include <stdio.h>\n#' "an include added"

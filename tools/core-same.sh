@@ -64,8 +64,8 @@ abi() {
     sub item {
       my ($context, $text) = @_;
       $text = tidy($text);
-      if ($text =~ /^(typedef )?(struct|union|enum) (\w+) \{(.*)\}(.*);$/s) {
-        my ($typedef, $tag, $name, $body, $tail) = ($1 // "", $2, $3, $4, $5);
+      if ($text =~ /^(typedef )?(struct|union|enum) (\w+) (\{(?:$literal|[^{}"\x27]|(?4))*\})(.*);$/s) {
+        my ($typedef, $tag, $name, $body, $tail) = ($1 // "", $2, $3, substr($4, 1, -1), $5);
         return {key => "$context|$tag $name", text => $text, name => $name, tag => $tag,
                 kind => $typedef || $tail !~ /\S/ ? "aggregate" : "export", head => "$typedef$tag",
                 members => members($body, $tag eq "enum" ? "," : ";"), tail => $tail};
@@ -94,8 +94,13 @@ abi() {
           }
           next;
         }
+        if ($line =~ /^#/) {
+          push @items, {key => join(" ", @context) . "|$buffer|$line", text => $line, kind => "directive"};
+          next;
+        }
         for my $token ("$line\n" =~ /$literal|./gs) {
           if ($token eq "}" && $depth == 0 && $buffer !~ /\S/) {
+            push @items, {key => join(" ", @context) . "|}", text => "}", kind => "directive"};
             $buffer = "";
             next;
           }
@@ -103,6 +108,8 @@ abi() {
           if ($token eq "{") {
             $depth++;
             if ($depth == 1 && tidy($buffer) eq "extern \"C\" {") {
+              push @items, {key => join(" ", @context) . "|extern \"C\" {", text => "extern \"C\" {",
+                            kind => "directive"};
               ($buffer, $depth) = ("", 0);
             }
           } elsif ($token eq "}") {
@@ -118,9 +125,20 @@ abi() {
     }
     sub number {
       my ($given) = @_;
-      return undef unless defined $given && $given =~ /^(-?) ?(0[xX][0-9a-fA-F]+|\d+)[uUlL]*$/;
-      my $value = $2 =~ /^0./ ? oct($2) : $2;
-      return $1 ? -$value : $value;
+      return undef unless defined $given &&
+        $given =~ /^([+-]?) ?(0[xX]0*[0-9a-fA-F]{1,8}|0[0-3]?[0-7]{0,10}|[1-9]\d{0,9})([uUlL]*)$/;
+      my ($sign, $digits, $suffix) = ($1, $2, $3);
+      return undef if $sign eq "-" && $suffix =~ /u/i;
+      my $value = $digits =~ /^0/ ? oct($digits) : $digits;
+      return $sign eq "-" ? -$value : $value;
+    }
+    sub constant {
+      my ($line) = @_;
+      my ($value) = $line =~ /^#\s*define \w+(?: (.*))?$/ or return 0;
+      $value //= "";
+      $value =~ s/$literal/0/g;
+      1 while $value =~ s/\([^()]*\)/ /;
+      return $value !~ /[(),;{}#\[\]]/;
     }
     sub enumerators {
       my ($before, $after) = @_;
@@ -161,7 +179,7 @@ abi() {
         }
         if ($old->{name} eq "bc_api") {
           push @why, "an entry of bc_api that isn\x27t a function pointer: $_"
-            for grep { !/^[\w\s*]+\(\* ?\w+\)\(.*\)$/ } @after[@before .. $#after];
+            for grep { !/^[\w\s*]+\(\* ?\w+\) ?(\((?:[^()]|(?1))*\))$/ } @after[@before .. $#after];
         }
         push @why, enumerators(\@before, \@after) if $old->{tag} eq "enum";
         next;
@@ -169,8 +187,11 @@ abi() {
       push @why, "changed: $old->{text}";
     }
     for my $left (map { @$_ } values %new) {
-      if ($left->{kind} eq "define") {
+      if ($left->{text} =~ /\b_Pragma\b/) {
+        push @why, "a new _Pragma: $left->{text}";
+      } elsif ($left->{kind} eq "define") {
         push @why, "a macro over a name the header already has: $left->{text}" if $named{$left->{name}};
+        push @why, "a macro that isn\x27t a plain constant: $left->{text}" unless constant($left->{text});
       } elsif ($left->{kind} eq "export") {
         push @why, "a new export an older engine lacks, which belongs in bc_api: $left->{text}";
       } elsif ($left->{kind} eq "directive") {
