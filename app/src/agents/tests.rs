@@ -15415,7 +15415,11 @@ mod sessions {
                 _ if id % 2 == 0 => ("read_page", json!({ "tab": 20 })),
                 _ => ("snapshot", json!({ "tab": 20 })),
             };
-            typed(&agents, researcher, id, tool, arguments, cx);
+            let answer = typed(&agents, researcher, id, tool, arguments, cx);
+            if tool == "done" {
+                let said = answer.try_recv().expect("done answers at once");
+                assert_eq!(said, crate::agents::task::SaidDone::CarriesOn.answer());
+            }
             match id {
                 12 => cx.executor().advance_clock(IDLE + Duration::from_secs(1)),
                 17 => cx.executor().advance_clock(QUIET + Duration::from_secs(1)),

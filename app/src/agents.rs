@@ -2404,7 +2404,9 @@ impl Agents {
             "done" if !is_task(&agent) => {
                 let said = self.said_done(&agent, id, cx);
                 match &said {
-                    task::SaidDone::Ended => self.note(&agent, connection, "done", "", ""),
+                    task::SaidDone::Ended | task::SaidDone::CarriesOn => {
+                        self.note(&agent, connection, "done", "", "")
+                    }
                     task::SaidDone::UnderWay(why) => self.note(&agent, connection, "done", "", why),
                     task::SaidDone::NoTask => {}
                 }

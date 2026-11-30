@@ -719,6 +719,7 @@ impl Word {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum SaidDone {
     Ended,
+    CarriesOn,
     NoTask,
     UnderWay(String),
 }
@@ -729,6 +730,11 @@ impl SaidDone {
             Self::Ended => super::ToolResult::text(
                 "Your task is done: its card says so. Pages of yours still open stay in your \
                 Space for the user to open from it. Your next call starts a new task.",
+            ),
+            Self::CarriesOn => super::ToolResult::text(
+                "Your task is done: its card says so. Pages of yours still open stay in your \
+                Space for the user to open from it. Your next call in this conversation carries \
+                this task on.",
             ),
             Self::NoTask => super::ToolResult::text("No task of yours is under way."),
             Self::UnderWay(why) => super::ToolResult::error(why),
@@ -4319,9 +4325,15 @@ impl Agents {
                 "Your {tool}{on} is still under way: call done once it's answered."
             ));
         }
-        let key = task.agent.clone();
+        let (key, carries_on) = (
+            task.agent.clone(),
+            super::in_conversation(session.connection),
+        );
         self.session_done(&key, cx);
-        SaidDone::Ended
+        match carries_on {
+            true => SaidDone::CarriesOn,
+            false => SaidDone::Ended,
+        }
     }
 
     fn quiet_from_now(&mut self, key: &str, cx: &mut Context<Self>) {
