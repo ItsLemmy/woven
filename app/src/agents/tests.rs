@@ -15565,6 +15565,46 @@ mod sessions {
     }
 
     #[gpui::test]
+    fn a_reopened_thread_gives_up_the_tabs_another_has_taken(cx: &mut TestAppContext) {
+        let (agents, browser) = typing(cx);
+        (browser.tabs.borrow_mut()).push((22, 2, "Docs", "https://docs.example/"));
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        let writer = (server::CONVERSATIONS + 2, "Writer");
+        typed(&agents, researcher, 1, "snapshot", json!({ "tab": 21 }), cx);
+        typed(&agents, researcher, 2, "done", json!({}), cx);
+        typed(&agents, writer, 3, "snapshot", json!({ "tab": 21 }), cx);
+        let looking = thread_named(&agents, "Writer", cx);
+        agents.update(cx, |agents, cx| agents.set_tier(&looking, Tier::Look, cx));
+
+        typed(&agents, researcher, 4, "snapshot", json!({ "tab": 22 }), cx);
+        let reopened = thread_named(&agents, "Researcher", cx);
+        agents.update(cx, |agents, cx| agents.set_tier(&reopened, Tier::Work, cx));
+        let talk = conversation(&agents, &reopened, cx);
+        let pages: Vec<u64> = talk.tabs.iter().map(|tab| tab.0).collect();
+        assert_eq!(pages, [22]);
+        let judged = agents.read_with(cx, |agents, _| {
+            let task = agents.page_task(Client::Command.id(), 21);
+            task.map(|task| (task.agent.to_string(), task.tier))
+        });
+        assert_eq!(judged, Some((looking, Tier::Look)));
+    }
+
+    #[gpui::test]
+    fn the_commands_name_is_the_last_one_it_gave(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        let writer = (server::CONVERSATIONS + 2, "Writer");
+        typed(&agents, researcher, 1, "snapshot", json!({ "tab": 21 }), cx);
+        typed(&agents, researcher, 2, "done", json!({}), cx);
+        typed(&agents, writer, 3, "snapshot", json!({ "tab": 21 }), cx);
+        typed(&agents, writer, 4, "done", json!({}), cx);
+        typed(&agents, researcher, 5, "snapshot", json!({ "tab": 21 }), cx);
+        typed(&agents, researcher, 6, "done", json!({}), cx);
+        let named = agents.read_with(cx, |agents, _| agents.agent_name(Client::Command.id()));
+        assert_eq!(named.as_ref(), "Researcher");
+    }
+
+    #[gpui::test]
     fn the_commands_row_follows_add_and_remove(cx: &mut TestAppContext) {
         use crate::agents::cli::State;
         let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));

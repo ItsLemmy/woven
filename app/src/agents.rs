@@ -2710,10 +2710,7 @@ impl Agents {
         });
         let connection = match session {
             Some(task) => task.session.as_ref().map(|session| session.connection),
-            None => (self.tasks.names.keys())
-                .filter(|(each, _)| each == agent)
-                .map(|(_, on)| *on)
-                .max(),
+            None => self.named_on(agent),
         };
         self.nameless_on(agent, connection)
     }

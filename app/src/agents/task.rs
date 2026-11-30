@@ -934,6 +934,7 @@ pub struct Tasks {
     pub(super) dismissed: VecDeque<String>,
     pub(super) next: u64,
     pub(super) names: HashMap<(String, u64), SharedString>,
+    pub(super) named_last: HashMap<String, u64>,
     pub(super) nameless: HashSet<(String, u64)>,
     pub found: HashMap<Cli, Found>,
     pub(super) looking: bool,
@@ -3874,6 +3875,7 @@ impl Agents {
             false => self.tasks.nameless.remove(&key),
         };
         self.tasks.names.insert(key, name);
+        self.tasks.named_last.insert(agent.to_string(), connection);
     }
 
     pub(super) fn goodbye(&mut self, agent: &str, connection: u64) {
@@ -3886,10 +3888,22 @@ impl Agents {
     }
 
     pub(super) fn given_name(&self, agent: &str) -> Option<SharedString> {
-        (self.tasks.names.iter())
-            .filter(|((each, _), _)| each == agent)
-            .max_by_key(|((_, connection), _)| *connection)
-            .map(|(_, name)| name.clone())
+        let connection = self.named_on(agent)?;
+        self.tasks
+            .names
+            .get(&(agent.to_string(), connection))
+            .cloned()
+    }
+
+    pub(super) fn named_on(&self, agent: &str) -> Option<u64> {
+        let last = self.tasks.named_last.get(agent).copied();
+        last.filter(|on| self.tasks.names.contains_key(&(agent.to_string(), *on)))
+            .or_else(|| {
+                (self.tasks.names.keys())
+                    .filter(|(each, _)| each == agent)
+                    .map(|(_, on)| *on)
+                    .max()
+            })
     }
 
     pub(super) fn nameless_on(&self, agent: &str, connection: Option<u64>) -> bool {
@@ -4040,10 +4054,21 @@ impl Agents {
                     session.agent == call.agent && session.connection == call.connection
                 })
         })?;
-        let session = self.tasks.tasks[at]
-            .session
-            .as_mut()
-            .expect("a session, as found");
+        let key = self.tasks.tasks[at].agent.clone();
+        let elsewhere = |tab: &u64| {
+            (self.tasks.tasks.iter()).any(|other| {
+                other.agent != key
+                    && (other.session.as_ref()).is_some_and(|session| {
+                        session.tabs.contains(tab)
+                            && (other.state == State::Working
+                                || (session.withheld && session.agent == call.agent))
+                    })
+            })
+        };
+        let session = (self.tasks.tasks[at].session.as_ref()).expect("a session, as found");
+        let taken: Vec<u64> = session.tabs.iter().copied().filter(elsewhere).collect();
+        let session = (self.tasks.tasks[at].session.as_mut()).expect("a session, as found");
+        session.tabs.retain(|tab| !taken.contains(tab));
         session.passed = false;
         let starts = self.starting_tier(&call.agent);
         let task = &mut self.tasks.tasks[at];
