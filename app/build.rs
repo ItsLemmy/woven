@@ -126,6 +126,10 @@ fn main() {
         "cargo:rustc-env=PRODUCT_AS={}_AS",
         command.to_uppercase().replace('-', "_")
     );
+    println!(
+        "cargo:rustc-env=PRODUCT_SESSION={}_SESSION",
+        command.to_uppercase().replace('-', "_")
+    );
     for (file, variable) in [
         ("branding/site", "APP_SITE"),
         ("branding/issues", "APP_ISSUES"),
