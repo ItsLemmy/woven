@@ -140,7 +140,7 @@ GURL PageUrlOf(bc_id id) {
 }
 
 int bc_main(int argc, const char** argv, const bc_host* host) {
-  return browser_core::Run(argc, argv, host ? *host : bc_host{});
+  return browser_core::Run(argc, argv, browser_core::CopyHost(host));
 }
 
 void bc_quit(void) {
