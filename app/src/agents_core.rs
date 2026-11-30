@@ -148,7 +148,7 @@ impl Browser for Core {
         TabInfo {
             id: tab,
             title: shell.title(tab),
-            url: shell.page(tab).url,
+            url: shell.page(tab).url.clone(),
             pinned,
         }
     }

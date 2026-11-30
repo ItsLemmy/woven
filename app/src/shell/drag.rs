@@ -73,7 +73,7 @@ impl Shell {
                 self.closing.push(Closing {
                     title: self.label(tab),
                     favicon: self.tabs.get(&tab).and_then(|tab| tab.favicon.clone()),
-                    icon: self.page(tab).icon,
+                    icon: self.page(tab).icon.clone(),
                     folder: folder.map(|space| space.is_open(tab)),
                     indent: self.listed_depth(tab) as f32 * FOLDER_INDENT,
                     top: top + self.slide(slot),
@@ -1202,7 +1202,7 @@ impl Shell {
     ) -> (u64, usize) {
         let panes = match (copy, self.shown_space()) {
             (false, Some(space)) => space.panes(dragged),
-            _ => Vec::new(),
+            _ => super::PaneList::default(),
         };
         self.pinned_place_without(rows, gap, depth, &panes)
     }

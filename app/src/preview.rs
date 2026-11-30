@@ -461,7 +461,7 @@ impl Browser for Fake {
                 .map_or(0, |index| index + 1);
             today.insert(at, copy);
             shell.set_title(copy, shell.title(tab), cx);
-            shell.set_page(copy, shell.page(tab), cx);
+            shell.set_page(copy, shell.page(tab).clone(), cx);
             set_today(shell, today, cx);
             shell.set_selected(copy, cx);
         });
@@ -678,7 +678,7 @@ impl Browser for Fake {
                     folders.icons.insert(to, icon);
                 }
                 if !folders.folders.contains_key(&from) {
-                    shell.set_page(to, shell.page(from), cx);
+                    shell.set_page(to, shell.page(from).clone(), cx);
                 }
             }
             pinned.splice(end..end, made);
@@ -1038,7 +1038,7 @@ impl Browser for Fake {
         self.later(cx, move |shell, cx| {
             let page = Page {
                 muted,
-                ..shell.page(tab)
+                ..shell.page(tab).clone()
             };
             shell.set_page(tab, page, cx);
         });
@@ -1052,7 +1052,7 @@ impl Browser for Fake {
         self.later(cx, move |shell, cx| {
             let page = Page {
                 volume: Volume(volume),
-                ..shell.page(tab)
+                ..shell.page(tab).clone()
             };
             shell.set_page(tab, page, cx);
         });
@@ -1071,7 +1071,7 @@ impl Browser for Fake {
             let page = Page {
                 media_playing,
                 media_picture_in_picture,
-                ..shell.page(tab)
+                ..shell.page(tab).clone()
             };
             shell.set_page(tab, page, cx);
         });
@@ -1155,7 +1155,7 @@ impl Browser for Fake {
             shell.set_media_unsupported(tab, "", cx);
             let page = Page {
                 system_engine: true,
-                ..shell.page(tab)
+                ..shell.page(tab).clone()
             };
             shell.set_page(tab, page, cx);
         });
@@ -1165,7 +1165,7 @@ impl Browser for Fake {
         self.later(cx, move |shell, cx| {
             let page = Page {
                 system_engine: false,
-                ..shell.page(tab)
+                ..shell.page(tab).clone()
             };
             shell.set_page(tab, page, cx);
             shell.set_media_unsupported(tab, "", cx);
@@ -1177,7 +1177,7 @@ impl Browser for Fake {
         self.later(cx, move |shell, cx| {
             let page = Page {
                 icon,
-                ..shell.page(tab)
+                ..shell.page(tab).clone()
             };
             shell.set_page(tab, page, cx);
         });
@@ -2858,7 +2858,7 @@ fn main() {
                         if note.starts_with("moved") {
                             let page = Page {
                                 system_engine: true,
-                                ..shell.page(1)
+                                ..shell.page(1).clone()
                             };
                             shell.set_page(1, page, cx);
                         }
@@ -3102,7 +3102,7 @@ fn main() {
                             tab,
                             Page {
                                 trouble,
-                                ..shell.page(tab)
+                                ..shell.page(tab).clone()
                             },
                             cx,
                         );
@@ -3111,7 +3111,7 @@ fn main() {
                         for tab in [shell.selected(), 3, favorites[2]] {
                             let page = Page {
                                 developer_mode: true,
-                                ..shell.page(tab)
+                                ..shell.page(tab).clone()
                             };
                             shell.set_page(tab, page, cx);
                         }

@@ -1,9 +1,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::mpsc;
 
 use gpui::{App, Context};
 use serde_json::{Value, json};
 
-use super::{Act, Agents, Refused, is_task, name};
+use super::{Act, Agents, Refused, ToolResult, is_task, name};
 use crate::product::PRODUCT;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -432,9 +433,17 @@ impl Agents {
         }
     }
 
-    pub(super) fn forget_opens(&mut self, gone: impl Fn(&str, u64) -> bool) {
-        (self.profiles.picking).retain(|_, (act, _)| !gone(&act.agent, act.connection));
-        (self.profiles.loading).retain(|act| !gone(&act.agent, act.connection));
+    pub(super) fn forget_opens(
+        &mut self,
+        gone: impl Fn(&str, u64) -> bool,
+    ) -> Vec<mpsc::Sender<ToolResult>> {
+        let picking = (self.profiles.picking)
+            .extract_if(|_, (act, _)| gone(&act.agent, act.connection))
+            .map(|(_, (act, _))| act.reply);
+        let loading = (self.profiles.loading)
+            .extract_if(.., |act| gone(&act.agent, act.connection))
+            .map(|act| act.reply);
+        picking.chain(loading).collect()
     }
 
     pub fn opened_in(&self, tab: u64) -> Option<&OpenedIn> {
