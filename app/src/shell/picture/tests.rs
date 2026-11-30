@@ -293,7 +293,7 @@ fn report(shell: &Entity<Shell>, cx: &mut VisualTestContext, tab: u64, url: &str
         let page = crate::shell::Page {
             url: url.to_owned().into(),
             loading,
-            ..shell.page(tab)
+            ..shell.page(tab).clone()
         };
         shell.set_page(tab, page, cx)
     });

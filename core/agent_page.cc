@@ -14,7 +14,6 @@
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/i18n/case_conversion.h"
-#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
@@ -49,8 +48,6 @@
 #include "content/public/browser/browser_accessibility_state.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
-#include "content/public/browser/devtools_agent_host.h"
-#include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -61,7 +58,6 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
-#include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/accessibility/ax_action_data.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/accessibility/ax_mode.h"
@@ -142,15 +138,7 @@ std::u16string Folded(std::string_view name) {
 }
 
 std::optional<std::string> AttributeOf(const base::DictValue& node, std::string_view name) {
-  const base::ListValue* attributes = node.FindList("attributes");
-  for (size_t i = 0; attributes && i + 1 < attributes->size(); i += 2) {
-    const std::string* each = (*attributes)[i].GetIfString();
-    const std::string* value = (*attributes)[i + 1].GetIfString();
-    if (each && value && base::EqualsCaseInsensitiveASCII(*each, name)) {
-      return *value;
-    }
-  }
-  return std::nullopt;
+  return CdpAttributeAnyCase(node, name);
 }
 
 std::string ChildText(const base::DictValue& node) {
@@ -232,22 +220,6 @@ void Bound(std::vector<std::pair<int64_t, FieldFacts>>& fields) {
       AddDescribed(facts, nullptr);
     }
   }
-}
-
-std::optional<gfx::RectF> BoundsOf(const base::ListValue& quad) {
-  if (quad.size() < 8) {
-    return std::nullopt;
-  }
-  double xs[4];
-  double ys[4];
-  for (size_t corner = 0; corner < 4; ++corner) {
-    xs[corner] = quad[2 * corner].GetIfDouble().value_or(0);
-    ys[corner] = quad[2 * corner + 1].GetIfDouble().value_or(0);
-  }
-  const auto [left, right] = std::ranges::minmax(xs);
-  const auto [top, bottom] = std::ranges::minmax(ys);
-  return gfx::RectF(static_cast<float>(left), static_cast<float>(top),
-                    static_cast<float>(right - left), static_cast<float>(bottom - top));
 }
 
 base::DictValue Hearing() {
@@ -556,7 +528,11 @@ class AgentPage::WheelWatch : public content::RenderWidgetHost::InputEventObserv
 AgentPage::AgentPage(content::WebContents* contents)
     : content::WebContentsObserver(contents),
       content::WebContentsUserData<AgentPage>(*contents),
-      tab_(Tab::IdOf(contents)) {}
+      tab_(Tab::IdOf(contents)),
+      client_(*contents) {
+  client_.SetEventCallback(base::BindRepeating(&AgentPage::Dispatched, base::Unretained(this)));
+  client_.SetClosedCallback(base::BindRepeating(&AgentPage::Closed, base::Unretained(this)));
+}
 
 AgentPage::~AgentPage() {
   Detach();
@@ -843,7 +819,7 @@ void AgentPage::Unlisten() {
   settling_ = false;
   requests_.clear();
   streams_.clear();
-  if (!agent_host_) {
+  if (!client_.attached()) {
     return;
   }
   for (size_t slot = 0; slot < targets_.size(); ++slot) {
@@ -1521,15 +1497,7 @@ void AgentPage::TypeDate(int64_t element, bool submit) {
              std::vector<int> segments;
              if (name && base::EqualsCaseInsensitiveASCII(*name, "input")) {
                const auto attribute = [](const base::DictValue& each, std::string_view wanted) {
-                 const base::ListValue* attributes = each.FindList("attributes");
-                 for (size_t at = 0; attributes && at + 1 < attributes->size(); at += 2) {
-                   const std::string* key = (*attributes)[at].GetIfString();
-                   const std::string* value = (*attributes)[at + 1].GetIfString();
-                   if (key && value && *key == wanted) {
-                     return *value;
-                   }
-                 }
-                 return std::string();
+                 return CdpAttribute(each, wanted).value_or(std::string());
                };
                type = base::ToLowerASCII(attribute(*node, "type"));
                std::vector<const base::DictValue*> steps = {node};
@@ -1905,7 +1873,7 @@ void AgentPage::Picture(content::WebContents& contents,
 }
 
 void AgentPage::Draw(std::optional<gfx::Rect> area, Hatched hatched, Pictured done) {
-  if (agent_host_) {
+  if (client_.attached()) {
     WithheldBoxes(hatched, base::BindOnce(&AgentPage::Copy, weak_factory_.GetWeakPtr(), area,
                                           hatched, std::move(done)));
     return;
@@ -2003,8 +1971,7 @@ void AgentPage::Paint(gfx::Rect source,
       field->second.Union(box);
     }
   }
-  const float zoom = static_cast<float>(
-      blink::ZoomLevelToZoomFactor(content::HostZoomMap::GetZoomLevel(&GetWebContents())));
+  const float zoom = static_cast<float>(PageZoom(GetWebContents()));
   const gfx::Size size(bitmap.width(), bitmap.height());
   std::vector<gfx::Rect> boxes;
   for (const auto& [element, box] : before) {
@@ -2155,8 +2122,8 @@ void AgentPage::Cover(std::unique_ptr<Withholding> withholding, size_t next) {
                        const base::ListValue* content =
                            result ? result->FindListByDottedPath("model.content") : nullptr;
                        page->Keep(std::move(withholding), slot, element,
-                                  content ? BoundsOf(*content) : std::nullopt, &AgentPage::Cover,
-                                  next + 1);
+                                  content ? CdpQuadBounds(*content) : std::nullopt,
+                                  &AgentPage::Cover, next + 1);
                      },
                      page, std::move(withholding), next, slot, ElementId(slot, *owner)),
                  slot);
@@ -2225,7 +2192,7 @@ void AgentPage::Withhold(std::unique_ptr<Withholding> withholding,
                  result ? result->FindListByDottedPath("model.padding") : nullptr;
              const int64_t element = withholding->fields[next].first;
              page->Keep(std::move(withholding), slot, element,
-                        padding ? BoundsOf(*padding) : std::nullopt, &AgentPage::NextField,
+                        padding ? CdpQuadBounds(*padding) : std::nullopt, &AgentPage::NextField,
                         next + 1);
            },
            weak_factory_.GetWeakPtr(), std::move(withholding), next, slot),
@@ -2268,7 +2235,7 @@ void AgentPage::Lift(int slot, gfx::RectF box, Then then) {
                        const base::ListValue* content =
                            result ? result->FindListByDottedPath("model.content") : nullptr;
                        const std::optional<gfx::RectF> frame =
-                           content ? BoundsOf(*content) : std::nullopt;
+                           content ? CdpQuadBounds(*content) : std::nullopt;
                        if (!frame) {
                          std::move(then).Run(gfx::RectF());
                          return;
@@ -2548,17 +2515,8 @@ void AgentPage::ChoiceOf(int64_t label, ChoiceThen then) {
                                   std::move(then).Run(std::nullopt);
                                   return;
                                 }
-                                const base::ListValue* attributes =
-                                    result ? result->FindList("attributes") : nullptr;
-                                std::optional<std::string> id;
-                                for (size_t i = 0; attributes && i + 1 < attributes->size();
-                                     i += 2) {
-                                  const std::string* name = (*attributes)[i].GetIfString();
-                                  const std::string* value = (*attributes)[i + 1].GetIfString();
-                                  if (name && value && *name == "for") {
-                                    id = *value;
-                                  }
-                                }
+                                std::optional<std::string> id =
+                                    result ? CdpAttribute(*result, "for") : std::nullopt;
                                 const int scope = id ? document : node;
                                 page->FindChoice(slot, scope, std::move(id), 0, std::move(then));
                               },
@@ -2836,22 +2794,7 @@ void AgentPage::Measure(int slot, int element, Then then) {
              const base::ListValue* quads = result ? result->FindList("quads") : nullptr;
              const base::ListValue* quad =
                  quads && !quads->empty() ? (*quads)[0].GetIfList() : nullptr;
-             if (!quad || quad->size() < 8) {
-               std::move(then).Run(std::nullopt);
-               return;
-             }
-             double xs[4];
-             double ys[4];
-             for (size_t corner = 0; corner < 4; ++corner) {
-               xs[corner] = (*quad)[2 * corner].GetIfDouble().value_or(0);
-               ys[corner] = (*quad)[2 * corner + 1].GetIfDouble().value_or(0);
-             }
-             const auto [left, right] = std::ranges::minmax(xs);
-             const auto [top, bottom] = std::ranges::minmax(ys);
-             const gfx::RectF box(static_cast<float>(left), static_cast<float>(top),
-                                  static_cast<float>(right - left),
-                                  static_cast<float>(bottom - top));
-             std::move(then).Run(box);
+             std::move(then).Run(quad ? CdpQuadBounds(*quad) : std::nullopt);
            },
            weak_factory_.GetWeakPtr(), std::move(then)),
        slot);
@@ -2913,8 +2856,7 @@ void AgentPage::Point(const gfx::RectF& box) {
   if (!Host().agent_page_element || !job_) {
     return;
   }
-  const float zoom = static_cast<float>(
-      blink::ZoomLevelToZoomFactor(content::HostZoomMap::GetZoomLevel(&GetWebContents())));
+  const float zoom = static_cast<float>(PageZoom(GetWebContents()));
   const gfx::RectF points = gfx::ScaleRect(box, zoom);
   Host().agent_page_element(Host().context, tab_, job_->request,
                             bc_rect{points.x(), points.y(), points.width(), points.height()});
@@ -3137,7 +3079,7 @@ void AgentPage::Fail(std::string why, bc_agent_failure failure) {
 }
 
 void AgentPage::EndWaiting(std::string why, std::optional<std::string> unstarted) {
-  base::flat_map<int, std::pair<int, Reply>> owed = std::exchange(replies_, {});
+  client_.DropReplies();
   std::deque<Job> queued = unstarted ? std::exchange(jobs_, {}) : std::deque<Job>();
   Fail(std::move(why));
   for (Job& job : queued) {
@@ -3252,7 +3194,7 @@ int AgentPage::SlotOf(content::RenderFrameHost* frame) {
     frame = frame->GetParent();
   }
   if (!frame->GetParent()) {
-    return frame == GetWebContents().GetPrimaryMainFrame() && agent_host_ ? 0 : -1;
+    return frame == GetWebContents().GetPrimaryMainFrame() && client_.attached() ? 0 : -1;
   }
   const std::string id = frame->GetDevToolsFrameToken().ToString();
   for (size_t slot = 1; slot < targets_.size(); ++slot) {
@@ -3278,14 +3220,11 @@ content::RenderFrameHost* AgentPage::FrameOf(int slot) {
 }
 
 void AgentPage::Send(const char* method, base::DictValue params, Reply reply, int slot) {
-  if (!agent_host_) {
-    scoped_refptr<content::DevToolsAgentHost> host =
-        content::DevToolsAgentHost::GetOrCreateFor(&GetWebContents());
-    if (!host || !host->AttachClient(this)) {
+  if (!client_.attached()) {
+    if (!client_.Attach()) {
       std::move(reply).Run(nullptr);
       return;
     }
-    agent_host_ = std::move(host);
     targets_.assign(1, Target());
     AutoAttach(0);
   }
@@ -3294,77 +3233,46 @@ void AgentPage::Send(const char* method, base::DictValue params, Reply reply, in
     std::move(reply).Run(nullptr);
     return;
   }
-  const int id = next_command_++;
-  base::DictValue command =
-      base::DictValue().Set("id", id).Set("method", method).Set("params", std::move(params));
-  if (slot) {
-    command.Set("sessionId", targets_[slot].session);
-  }
-  std::optional<std::string> json = base::WriteJson(command);
-  if (!json) {
-    std::move(reply).Run(nullptr);
-    return;
-  }
-  replies_[id] = {slot, std::move(reply)};
   limit_.Sent();
-  agent_host_->DispatchProtocolMessage(this, base::as_byte_span(*json));
+  client_.Send(method, std::move(params),
+               base::BindOnce(&AgentPage::Replied, base::Unretained(this), std::move(reply)),
+               slot ? std::string_view(targets_[slot].session) : std::string_view());
+}
+
+void AgentPage::Replied(Reply reply, const base::DictValue* result) {
+  limit_.Replied(client_.pending());
+  std::move(reply).Run(result);
 }
 
 void AgentPage::AutoAttach(int slot) {
-  if (!agent_host_) {
+  if (!client_.attached()) {
     return;
   }
   Send("Target.setAutoAttach", AutoAttaching(), base::DoNothing(), slot);
 }
 
 void AgentPage::Detach() {
-  replies_.clear();
   targets_.clear();
   frames_.clear();
-  if (scoped_refptr<content::DevToolsAgentHost> host = std::move(agent_host_)) {
-    host->DetachClient(this);
+  client_.Detach();
+}
+
+void AgentPage::Dispatched(const std::string& method,
+                           const base::DictValue& params,
+                           const std::string& from) {
+  const std::string* session = params.FindString("sessionId");
+  if (session && method == "Target.attachedToTarget") {
+    Attached(*session, params);
+  } else if (session && method == "Target.detachedFromTarget") {
+    Detached(*session);
+  } else if (listening_ && method.starts_with("Network.")) {
+    Heard(from, method, params);
   }
 }
 
-void AgentPage::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
-                                        base::span<const uint8_t> message) {
-  std::optional<base::DictValue> dict = base::JSONReader::ReadDict(
-      std::string_view(reinterpret_cast<const char*>(message.data()), message.size()),
-      base::JSON_PARSE_RFC);
-  std::optional<int> id = dict ? dict->FindInt("id") : std::nullopt;
-  if (!id) {
-    const std::string* method = dict ? dict->FindString("method") : nullptr;
-    const base::DictValue* params = dict ? dict->FindDict("params") : nullptr;
-    const std::string* session = params ? params->FindString("sessionId") : nullptr;
-    if (method && session && *method == "Target.attachedToTarget") {
-      Attached(*session, *params);
-    } else if (method && session && *method == "Target.detachedFromTarget") {
-      Detached(*session);
-    } else if (method && params && listening_ && method->starts_with("Network.")) {
-      const std::string* from = dict->FindString("sessionId");
-      Heard(from ? *from : std::string(), *method, *params);
-    }
-    return;
-  }
-  auto reply = replies_.find(*id);
-  if (reply == replies_.end()) {
-    return;
-  }
-  Reply run = std::move(reply->second.second);
-  replies_.erase(reply);
-  limit_.Replied(replies_.size());
-  std::move(run).Run(dict->FindDict("result"));
-}
-
-void AgentPage::AgentHostClosed(content::DevToolsAgentHost* agent_host) {
-  agent_host_ = nullptr;
-  auto replies = std::move(replies_);
-  replies_.clear();
+void AgentPage::Closed() {
   targets_.clear();
   limit_.Replied(0);
-  for (auto& [id, reply] : replies) {
-    std::move(reply.second).Run(nullptr);
-  }
 }
 
 void AgentPage::Attached(const std::string& session, const base::DictValue& event) {
@@ -3398,24 +3306,8 @@ void AgentPage::Detached(const std::string& session) {
   if (target == targets_.end()) {
     return;
   }
-  target->session.clear();
-  const int slot = static_cast<int>(target - targets_.begin());
-  std::vector<int> owed;
-  for (const auto& [command, reply] : replies_) {
-    if (reply.first == slot) {
-      owed.push_back(command);
-    }
-  }
-  for (int command : owed) {
-    auto reply = replies_.find(command);
-    if (reply == replies_.end()) {
-      continue;
-    }
-    Reply run = std::move(reply->second.second);
-    replies_.erase(reply);
-    limit_.Replied(replies_.size());
-    std::move(run).Run(nullptr);
-  }
+  const std::string ended = std::exchange(target->session, std::string());
+  client_.FailSession(ended);
 }
 
 void AgentPage::DidStopLoading() {

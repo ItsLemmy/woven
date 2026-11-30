@@ -113,7 +113,7 @@ impl Shell {
                     )
                 });
                 let reload = card_button(&self.palette, "crash-reload", RELOAD)
-                    .child(card_listener("crash reload", &self.crash_reload_drawn, tab))
+                    .children(card_listener("crash reload", &self.crash_reload_drawn, tab))
                     .flex_none()
                     .px(px(BUTTON_INSET))
                     .on_click(cx.listener(move |shell, _, _, cx| {
@@ -153,7 +153,7 @@ impl Shell {
                                 }
                             }),
                         )
-                        .child(card_listener("crash card", &self.crash_drawn, tab))
+                        .children(card_listener("crash card", &self.crash_drawn, tab))
                         .child(
                             div()
                                 .flex()

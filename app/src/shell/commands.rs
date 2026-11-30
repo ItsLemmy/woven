@@ -6,6 +6,7 @@ use gpui::{
     WeakEntity, actions, point,
 };
 
+use crate::agents::task;
 use crate::build_info::{self, BuildInfo};
 use crate::theme::Appearance;
 use crate::usage::{self, Usage};
@@ -1597,9 +1598,47 @@ impl Shell {
 
     fn clear(&mut self, cx: &mut Context<Self>) {
         let space = self.space;
-        if let Some(clear) = self.clear_now(cx) {
-            self.keep(What::CLEAR, Some(Edit::UndoClear { space, clear }), cx);
+        let threads = self.finished_today_threads();
+        let clear = self.clear_now(cx);
+        for agent in &threads {
+            self.keep_stood(agent);
+            self.browser
+                .task(agent.clone(), task::TaskAction::Dismiss, cx);
         }
+        if !threads.is_empty() {
+            log!("browser: cleared {} threads", threads.len());
+            self.closed_preview = None;
+            self.closed_pinned = None;
+            self.closed_task = None;
+        }
+        let mut back: Vec<Edit> = (clear.into_iter())
+            .map(|clear| Edit::UndoClear { space, clear })
+            .collect();
+        back.extend(threads.into_iter().map(Edit::RestoreTask));
+        let back = match back.len() {
+            0 | 1 => back.pop(),
+            _ => Some(Edit::Many(back)),
+        };
+        self.keep(What::CLEAR, back, cx);
+    }
+
+    pub(super) fn thread_runs(&self, agent: &str) -> bool {
+        (self.task_cards.iter()).any(|card| {
+            card.agent == agent && matches!(card.dot, task::Dot::Working | task::Dot::Waiting)
+        })
+    }
+
+    fn finished_today_threads(&self) -> Vec<SharedString> {
+        let placed = self.shown_space().map_or(&[][..], |space| &space.placed);
+        (placed.iter())
+            .filter(|placed| {
+                (self.task_cards.iter()).any(|card| {
+                    card.agent == placed.agent
+                        && matches!(card.dot, task::Dot::Done | task::Dot::Ended)
+                })
+            })
+            .map(|placed| placed.agent.clone())
+            .collect()
     }
 
     pub(super) fn clear_now(&mut self, cx: &mut Context<Self>) -> Option<u64> {
@@ -1926,7 +1965,7 @@ impl Shell {
                     .keys()
                     .any(|&folder| !space.is_open(folder))
             }),
-            Command::Clear => !self.today().is_empty(),
+            Command::Clear => !self.today().is_empty() || !self.finished_today_threads().is_empty(),
             Command::SortBySite => self.sorted_by_site(self.space).is_some(),
             Command::SortIntoFolders => self.browser.broom().is_some_and(super::Broom::sorts),
             Command::FavoriteTab => {

@@ -141,7 +141,7 @@ fn a_tab_in_safaris_engine_keeps_chromiums_dialog_back(cx: &mut TestAppContext) 
         shell.update(cx, |shell, cx| {
             let page = Page {
                 system_engine,
-                ..shell.page(10)
+                ..shell.page(10).clone()
             };
             shell.set_page(10, page, cx);
         });

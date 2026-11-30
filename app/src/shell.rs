@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -241,7 +241,7 @@ pub use page_dialog::{DialogKind, PageDialog, PageReply, ShownPageDialog};
 pub use page_menu::{PageMenuItem, made_up as made_up_page_menu};
 pub use pair::{Pair, PairKind};
 pub use panes::page_frame;
-use panes::pane_frames;
+use panes::{PaneList, pane_frames};
 pub use permission::{Answer, Question};
 pub(crate) use picture::next_request;
 pub use picture::{PagePicture, picture_answered};
@@ -722,7 +722,7 @@ impl Space {
         }
     }
 
-    fn dotted(&self) -> Vec<(u64, u64)> {
+    fn dotted(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
         let shown = self.panes(self.shown)[0];
         std::iter::once(shown)
             .chain(self.peeked.iter().copied())
@@ -730,11 +730,10 @@ impl Space {
                 let outer = self.outer_closed(tab)?;
                 (self.depth(tab) > self.depth(outer) + 1).then_some((outer, tab))
             })
-            .collect()
     }
 
     fn elides(&self, folder: u64) -> bool {
-        self.dotted().iter().any(|&(dotted, _)| dotted == folder)
+        self.dotted().any(|(dotted, _)| dotted == folder)
     }
 
     fn outer_closed(&self, row: u64) -> Option<u64> {
@@ -784,9 +783,9 @@ impl Space {
         rows.collect::<Vec<_>>().join(" ")
     }
 
-    fn panes(&self, tab: u64) -> Vec<u64> {
+    fn panes(&self, tab: u64) -> PaneList<u64> {
         let split = self.splits.iter().find(|split| split.tabs.contains(&tab));
-        split.map_or_else(|| vec![tab], |split| split.tabs.clone())
+        split.map_or_else(|| PaneList::one(tab), |split| PaneList::of(&split.tabs))
     }
 
     fn stacked(&self, tab: u64) -> bool {
@@ -795,9 +794,9 @@ impl Space {
             .any(|split| split.stacked && split.tabs.contains(&tab))
     }
 
-    fn shares(&self, tab: u64) -> Vec<f64> {
+    fn shares(&self, tab: u64) -> PaneList<f64> {
         let split = self.splits.iter().find(|split| split.tabs.contains(&tab));
-        split.map_or_else(Vec::new, |split| split.shares.clone())
+        split.map_or_else(PaneList::default, |split| PaneList::of(&split.shares))
     }
 
     fn expanded(&self, tab: u64) -> u64 {
@@ -1294,6 +1293,8 @@ pub struct Shell {
     card_wait: Option<Task<()>>,
     drawn_copied: &'static str,
     clear_hovered: bool,
+    clear_on: bool,
+    clear_fade: Option<(Instant, f32)>,
     broom_hovered: bool,
     swaps: Swaps,
     speakers_drawn: crate::settings_rows::Drawn,
@@ -1675,6 +1676,8 @@ impl Shell {
             card_wait: None,
             drawn_copied: "shows link",
             clear_hovered: false,
+            clear_on: false,
+            clear_fade: None,
             broom_hovered: false,
             swaps: Swaps::default(),
             speakers_drawn: Rc::default(),
@@ -2034,12 +2037,12 @@ impl Shell {
         (self.favorite_splits.iter()).find(|split| split.tabs.contains(&tab))
     }
 
-    fn panes(&self, tab: u64) -> Vec<u64> {
+    fn panes(&self, tab: u64) -> PaneList<u64> {
         if let Some(split) = self.favorite_split(tab) {
-            return split.tabs.clone();
+            return PaneList::of(&split.tabs);
         }
         self.shown_space()
-            .map_or_else(|| vec![tab], |space| space.panes(tab))
+            .map_or_else(|| PaneList::one(tab), |space| space.panes(tab))
     }
 
     fn stacked(&self, tab: u64) -> bool {
@@ -2073,7 +2076,7 @@ impl Shell {
         }
     }
 
-    fn shares(&self, tab: u64) -> Vec<f64> {
+    fn shares(&self, tab: u64) -> PaneList<f64> {
         let expanded = self.expanded(tab);
         let panes = self.panes(tab);
         match panes.iter().position(|&pane| pane == expanded) {
@@ -2086,10 +2089,10 @@ impl Shell {
                 panes::expanded_shares(panes.len(), focused, f32::from(length))
             }
             None => match self.favorite_split(tab) {
-                Some(split) => split.shares.clone(),
+                Some(split) => PaneList::of(&split.shares),
                 None => self
                     .shown_space()
-                    .map_or_else(Vec::new, |space| space.shares(tab)),
+                    .map_or_else(PaneList::default, |space| space.shares(tab)),
             },
         }
     }
@@ -2113,7 +2116,7 @@ impl Shell {
     }
 
     fn elides(&self, folder: u64) -> bool {
-        self.shown_space().is_some_and(|space| space.elides(folder))
+        self.dots_drawn.iter().any(|&(dotted, _)| dotted == folder)
     }
 
     fn listed_depth(&self, row: u64) -> usize {
@@ -2342,8 +2345,10 @@ impl Shell {
             return self.set_little_spaces(spaces, cx);
         }
         let spaces = self.take_task_spaces(spaces);
-        let ids: Vec<String> = spaces.iter().map(|(id, ..)| id.to_string()).collect();
-        log!("browser: spaces {}", ids.join(" "));
+        if crate::logging() {
+            let ids: Vec<String> = spaces.iter().map(|(id, ..)| id.to_string()).collect();
+            log!("browser: spaces {}", ids.join(" "));
+        }
         let width = self.library_width();
         let filled = !self.spaces.is_empty();
         let places = self.space_places();
@@ -2652,13 +2657,7 @@ impl Shell {
                 log!("browser: iconed folder {folder} none");
             }
         }
-        let dotted = |space: &Space| {
-            space
-                .dotted()
-                .into_iter()
-                .map(|(folder, _)| folder)
-                .collect()
-        };
+        let dotted = |space: &Space| space.dotted().map(|(folder, _)| folder).collect();
         let eliding: Vec<u64> = dotted(entry);
         let before_folders = std::mem::replace(&mut entry.folders, folders);
         let toggled: Vec<u64> = (entry.folders.folders.iter())
@@ -2787,6 +2786,9 @@ impl Shell {
     }
 
     fn log_favorites(&self) {
+        if !crate::logging() {
+            return;
+        }
         let ids: Vec<String> = self.favorites.iter().map(u64::to_string).collect();
         log!("browser: favorites {}", ids.join(" "));
         let splits: Vec<String> = (self.favorites.iter())
@@ -2831,6 +2833,10 @@ impl Shell {
     }
 
     fn log_tabs(&mut self) {
+        self.outline_changed = true;
+        if !crate::logging() {
+            return;
+        }
         let ids = |tabs: &[u64]| {
             tabs.iter()
                 .map(u64::to_string)
@@ -2848,7 +2854,6 @@ impl Shell {
                 .collect()
         });
         log!("browser: splits {}", splits.join(" "));
-        self.outline_changed = true;
     }
 
     fn sidebar_rows(&self) -> Vec<u64> {
@@ -2904,13 +2909,15 @@ impl Shell {
         self.selected_for_picture(tab, cx);
         self.hid_for_cards(hidden, cx);
         self.cast_for_shown(cx);
-        let panes = self
-            .panes(tab)
-            .iter()
-            .map(u64::to_string)
-            .collect::<Vec<_>>()
-            .join(" ");
-        log!("browser: panes {panes}");
+        if crate::logging() {
+            let panes = self
+                .panes(tab)
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(" ");
+            log!("browser: panes {panes}");
+        }
         if tab == 0 && cfg!(any(target_os = "linux", target_os = "windows")) {
             self.hold_keyboard_for_page(cx);
         }
@@ -3469,15 +3476,13 @@ impl Shell {
         }
     }
 
-    pub fn page(&self, tab: u64) -> Page {
-        self.tabs
-            .get(&tab)
-            .map(|tab| tab.page.clone())
-            .unwrap_or_default()
+    pub fn page(&self, tab: u64) -> &Page {
+        static NO_PAGE: LazyLock<Page> = LazyLock::new(Page::default);
+        self.tabs.get(&tab).map_or(&NO_PAGE, |tab| &tab.page)
     }
 
     fn url(&self, tab: u64) -> SharedString {
-        self.page(tab).url
+        self.page(tab).url.clone()
     }
 
     pub fn title(&self, tab: u64) -> SharedString {
@@ -3839,7 +3844,9 @@ impl Render for Shell {
             });
             log!("browser: outline {outline}");
         }
-        let dots = self.shown_space().map_or_else(Vec::new, Space::dotted);
+        let dots: Vec<_> = self
+            .shown_space()
+            .map_or_else(Vec::new, |space| space.dotted().collect());
         if dots != self.dots_drawn {
             for (folder, tab) in dots.iter().filter(|dot| !self.dots_drawn.contains(dot)) {
                 log!("browser: folder {folder} dots over {tab}");
@@ -3982,6 +3989,7 @@ impl Render for Shell {
             self.step_scroll_edge(window, cx);
         }
         self.step_tools(window);
+        self.step_clear(window, cx);
         self.step_pinned_turn(window);
         self.step_split_folds(window, cx);
         self.step_empty(window, cx);
@@ -4016,9 +4024,11 @@ impl Render for Shell {
         for line in self.logged_once_laid.drain(..) {
             log!("{line}");
         }
-        cx.defer_in(window, |shell, window, cx| {
-            shell.show_page_dialog(window, cx)
-        });
+        if !self.page_dialog_settled() {
+            cx.defer_in(window, |shell, window, cx| {
+                shell.show_page_dialog(window, cx)
+            });
+        }
         self.show_mini_bar(cx);
         self.show_foot_bar(cx);
         let card_left = self.card_left();
@@ -4524,7 +4534,7 @@ impl Shell {
             })
             .child(
                 row_box().child(plate(plus, new_tab).when(!today.is_empty(), |plate| {
-                    let clear = clear_label(&self.palette, self.palette.tertiary());
+                    let clear = clear_label(&self.palette, self.palette.tertiary()).opacity(0.);
                     plate.child(today_line(
                         &self.palette,
                         self.hairline(),
@@ -4714,6 +4724,7 @@ impl Shell {
         self.step_form_going(cx);
         self.step_scroll_edge(window, cx);
         self.step_tools(window);
+        self.step_clear(window, cx);
         self.step_pinned_turn(window);
         self.step_split_folds(window, cx);
         self.step_task_list(window, cx);
