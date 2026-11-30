@@ -431,8 +431,12 @@ impl gpui::Render for PicturesPage {
                 let flatpak = matches!(state, CommandLine::FlatpakOff | CommandLine::FlatpakOn)
                     .then(|| {
                         cli::flatpak_line(&browser::agents::bridge::launch(
-                            std::path::Path::new("/app/ilo/mcp-bridge"),
-                            Some("app.ilo.browser"),
+                            std::path::Path::new(concat!(
+                                "/app/",
+                                env!("PRODUCT_NAME"),
+                                "/mcp-bridge"
+                            )),
+                            Some(concat!("app.", env!("PRODUCT_NAME"), ".browser")),
                         ))
                     })
                     .flatten();

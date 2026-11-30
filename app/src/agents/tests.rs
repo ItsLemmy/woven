@@ -4786,8 +4786,10 @@ fn a_click_whose_tab_closed_as_its_page_went_on_to_http_is_told_it_went(cx: &mut
     let told = answer.recv().unwrap();
     assert_eq!(
         told.text,
-        "The click went through. Its page then went on to a site with no secure connection, \
-         which ilo doesn't open for a task, so the tab closed. Don't repeat the click."
+        format!(
+            "The click went through. Its page then went on to a site with no secure connection, \
+             which {PRODUCT} doesn't open for a task, so the tab closed. Don't repeat the click."
+        )
     );
     assert!(
         !told.error,
@@ -4822,9 +4824,11 @@ fn a_run_ends_at_a_click_whose_tab_closed_as_its_page_went_on_to_http(cx: &mut T
     let ran = page_done(&agents, &browser, answer, closed, cx);
     assert_eq!(
         ran.text,
-        "Ran 2 steps.\n1. Scrolled down.\n2. The click went through. Its page then went on to a \
-         site with no secure connection, which ilo doesn't open for a task, so the tab closed. \
-         Don't repeat the click."
+        format!(
+            "Ran 2 steps.\n1. Scrolled down.\n2. The click went through. Its page then went on to a \
+             site with no secure connection, which {PRODUCT} doesn't open for a task, so the tab \
+             closed. Don't repeat the click."
+        )
     );
     assert!(!ran.error, "the run was answered as one that failed");
     assert_eq!(
@@ -4861,8 +4865,10 @@ fn a_step_thats_no_click_whose_tab_closed_as_its_page_went_on_to_http_is_told_it
         let told = answer.recv().unwrap();
         assert_eq!(
             told.text,
-            "The step went through. The page then went on to a site with no secure connection, \
-             which ilo doesn't open for a task, so the tab closed. Don't repeat the step.",
+            format!(
+                "The step went through. The page then went on to a site with no secure connection, \
+                 which {PRODUCT} doesn't open for a task, so the tab closed. Don't repeat the step."
+            ),
             "{tool}"
         );
         assert!(
@@ -4897,9 +4903,11 @@ fn a_run_ends_at_a_key_whose_tab_closed_as_its_page_went_on_to_http(cx: &mut Tes
     let ran = page_done(&agents, &browser, answer, closed, cx);
     assert_eq!(
         ran.text,
-        "Ran 2 steps.\n1. Scrolled down.\n2. The step went through. The page then went on to a \
-         site with no secure connection, which ilo doesn't open for a task, so the tab closed. \
-         Don't repeat the step."
+        format!(
+            "Ran 2 steps.\n1. Scrolled down.\n2. The step went through. The page then went on to a \
+             site with no secure connection, which {PRODUCT} doesn't open for a task, so the tab \
+             closed. Don't repeat the step."
+        )
     );
     assert!(!ran.error, "the run was answered as one that failed");
     assert_eq!(
@@ -4921,10 +4929,10 @@ fn an_open_whose_page_went_on_to_http_is_told_it_wasnt_opened(cx: &mut TestAppCo
     });
     assert_eq!(
         answer.recv().unwrap(),
-        ToolResult::error(
-            "Not opened: the page went on to a site with no secure connection, which ilo \
+        ToolResult::error(format!(
+            "Not opened: the page went on to a site with no secure connection, which {PRODUCT} \
              doesn't open for a task."
-        )
+        ))
     );
     agents.update(cx, |agents, cx| {
         let ended = "The agent's session with the tab ended.".to_string();

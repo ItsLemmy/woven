@@ -73,7 +73,7 @@ jobs:
               404) ;;
               *) echo "::error::Couldn't fetch $url." && exit 1 ;;
             esac
-            printf '%s\n' "ilo $version, nightly build $build, from $GITHUB_REF_NAME at ${commit:0:12}." > "$notes"
+            printf '%s\n' "woven $version, nightly build $build, from $GITHUB_REF_NAME at ${commit:0:12}." > "$notes"
             {
               cat "$RUNNER_TEMP/night"
               printf '%s\n' nightly=true trial=false "tag=$TAG" "version=$version" "build=$build" "go=$go"
@@ -86,7 +86,7 @@ jobs:
               exit 1
             fi
             version=$(sed -n 's/^version = "\(.*\)"$/\1/p' app/Cargo.toml | head -1)
-            printf '%s\n' "ilo $version, built by hand from $GITHUB_REF_NAME (${GITHUB_SHA:0:12}) to try the release. Not for publishing." > "$notes"
+            printf '%s\n' "woven $version, built by hand from $GITHUB_REF_NAME (${GITHUB_SHA:0:12}) to try the release. Not for publishing." > "$notes"
             printf '%s\n' nightly=false trial=true "commit=$GITHUB_SHA" go=true windows=true "tag=$TAG" "version=$version" >> "$GITHUB_OUTPUT"
             exit 0
             ;;
@@ -110,7 +110,7 @@ jobs:
             echo "::error::$TAG is a lightweight tag. A release's notes are its tag's message: git tag -a $TAG"
             exit 1
           else
-            printf '%s\n' "ilo $version, built by hand from $GITHUB_REF_NAME (${GITHUB_SHA:0:12}) to try the release. Not for publishing." > "$notes"
+            printf '%s\n' "woven $version, built by hand from $GITHUB_REF_NAME (${GITHUB_SHA:0:12}) to try the release. Not for publishing." > "$notes"
             echo "trial=true" >> "$GITHUB_OUTPUT"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -168,7 +168,7 @@ jobs:
           APP_TRACK: ${{ needs.version.outputs.nightly == 'true' && 'nightly' || '' }}
         run: |
           if [ -z "$UPDATE_PUBLIC_KEY" ] && [ -z "$(tr -d '[:space:]' < ../branding/update-key)" ]; then
-            echo "::error::app/branding/update-key is empty, so ilo couldn't update itself (docs/releasing.md)."
+            echo "::error::app/branding/update-key is empty, so woven couldn't update itself (docs/releasing.md)."
             exit 1
           fi
           cargo build --release --features prod
@@ -188,13 +188,13 @@ jobs:
           fi
           if [ "$TRIAL" = true ]; then
             platform/windows/package/package.sh "$RUNNER_TEMP/packages"
-            msix=$(ls "$RUNNER_TEMP/packages/ilo-$version-x64"*.msix)
+            msix=$(ls "$RUNNER_TEMP/packages/woven-$version-x64"*.msix)
             case $msix in *-placeholder-identity*)
               echo "::notice title=Skipped: the Store's identity::branding/windows-store.ini holds placeholders, not Partner Center's identity, which the owner reserves, so this try's MSIX is a test package the Store would refuse." ;;
             esac
           else
             platform/windows/package/package.sh --release "$RUNNER_TEMP/packages"
-            msix=$RUNNER_TEMP/packages/ilo-$version-x64.msix
+            msix=$RUNNER_TEMP/packages/woven-$version-x64.msix
           fi
           mkdir "$RUNNER_TEMP/windows"
           mv "$msix" "$RUNNER_TEMP/windows/woven-windows-x64.msix"
@@ -561,7 +561,7 @@ jobs:
               exit 1
             fi
             mkdir "$RUNNER_TEMP/appcast"
-            mv "$appcast" build/release/appcast/ilo-* "$RUNNER_TEMP/appcast/"
+            mv "$appcast" build/release/appcast/woven-* "$RUNNER_TEMP/appcast/"
             exit 0
           fi
           url=/releases/download/v$version
@@ -571,7 +571,7 @@ jobs:
           fi
           mkdir "$RUNNER_TEMP/appcast"
           sed "s#$url/woven\.dmg\"#$url/woven-mac-arm64.dmg\"#" "$appcast" > "$RUNNER_TEMP/appcast/appcast.xml"
-          find build/release/appcast -name 'ilo-*.delta' -exec mv {} "$RUNNER_TEMP/appcast/" \;
+          find build/release/appcast -name 'woven-*.delta' -exec mv {} "$RUNNER_TEMP/appcast/" \;
 
       - uses: actions/upload-artifact@v4
         with:
@@ -671,7 +671,7 @@ jobs:
           fi
 
       - run: |
-          (cd assets && sha256sum -- ilo-* > SHA256SUMS)
+          (cd assets && sha256sum -- woven-* > SHA256SUMS)
           printf '\nThe Mac build needs macOS 15 (Sequoia) or later, on Apple silicon.\n' >> notes/notes.md
           if [ ! -f assets/woven-windows-x64-setup.exe ]; then
             printf '\nThe Windows packages are not in this release yet.\n' >> notes/notes.md
@@ -688,7 +688,7 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "ilo $VERSION" --notes-file notes/notes.md assets/*
+            --title "woven $VERSION" --notes-file notes/notes.md assets/*
           echo "Draft $TAG: $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url -q .url)" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
@@ -724,14 +724,14 @@ jobs:
       - run: |
           r=(--repo "$GITHUB_REPOSITORY")
           {
-            echo "Each night's build of ilo's main branch, ahead of the next release. A copy with Get nightly builds on, in Settings › About, updates from this release's appcast.xml, which keeps each OS's newest three builds."
+            echo "Each night's build of woven's main branch, ahead of the next release. A copy with Get nightly builds on, in Settings › About, updates from this release's appcast.xml, which keeps each OS's newest three builds."
             echo
             echo "Newest: $(cat notes/notes.md)"
           } > "$RUNNER_TEMP/body.md"
           gh release view "$TAG" "${r[@]}" > /dev/null 2>&1 ||
             gh release create "$TAG" "${r[@]}" --prerelease --latest=false --target "$COMMIT" \
               --title "$TAG" --notes-file "$RUNNER_TEMP/body.md"
-          packages=(assets/ilo-*)
+          packages=(assets/woven-*)
           gh release upload "$TAG" "${r[@]}" --clobber "${packages[@]}"
           gh release upload "$TAG" "${r[@]}" --clobber assets/appcast.xml
           for name in $(gh release view "$TAG" "${r[@]}" --json assets -q '.assets[].name'); do
