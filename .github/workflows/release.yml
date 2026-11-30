@@ -10,14 +10,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The release's tag, v<version>, or nightly, or nightly-<name> to try the nightly
+        description: The release's tag, v<version>, or woven-nightly, or woven-nightly-<name> to try the nightly
         required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ (github.event_name == 'schedule' || startsWith(inputs.tag, 'nightly')) && format('release-{0}', inputs.tag || 'nightly') || 'release' }}
+  group: ${{ (github.event_name == 'schedule' || startsWith(inputs.tag, 'woven-nightly')) && format('release-{0}', inputs.tag || 'woven-nightly') || 'release' }}
 
 jobs:
   version:
@@ -39,17 +39,17 @@ jobs:
 
       - id: check
         env:
-          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag || 'nightly' }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag || 'woven-nightly' }}
         run: |
           mkdir -p "$RUNNER_TEMP/notes"
           notes=$RUNNER_TEMP/notes/notes.md
-          case $TAG in nightly | nightly-*)
-            if ! [[ $TAG =~ ^nightly(-[a-z0-9][a-z0-9.-]*)?$ ]]; then
-              echo "::error::$TAG isn't nightly or nightly-<name>."
+          case $TAG in woven-nightly | woven-nightly-*)
+            if ! [[ $TAG =~ ^woven-nightly(-[a-z0-9][a-z0-9.-]*)?$ ]]; then
+              echo "::error::$TAG isn't woven-nightly or woven-nightly-<name>."
               exit 1
             fi
-            if [ "$TAG" = nightly ] && [ "$GITHUB_REF" != refs/heads/main ]; then
-              echo "::error::The nightly is main's. Try another branch's with -f tag=nightly-<name>."
+            if [ "$TAG" = woven-nightly ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+              echo "::error::The nightly is main's. Try another branch's with -f tag=woven-nightly-<name>."
               exit 1
             fi
             tools/nightly-commit.sh > "$RUNNER_TEMP/night"
@@ -59,7 +59,7 @@ jobs:
             feed=$(cat app/branding/update-feed)
             url=${feed%%/releases/*}/releases/download/$TAG/appcast.xml
             go=true
-            if [ "$TAG" = nightly ] && [ "$(git show "$commit:app/branding/update-feed-nightly" 2>/dev/null)" != "$url" ]; then
+            if [ "$TAG" = woven-nightly ] && [ "$(git show "$commit:app/branding/update-feed-nightly" 2>/dev/null)" != "$url" ]; then
               echo "::notice::${commit:0:12}'s app/branding/update-feed-nightly doesn't name $url, so the nightly track is off and nothing was built (docs/releasing.md)."
               go=false
             fi
@@ -747,7 +747,7 @@ jobs:
   report:
     needs: [version, windows, linux, mac, appcast, nightly]
     if: >-
-      ${{ always() && (github.event_name == 'schedule' || inputs.tag == 'nightly') &&
+      ${{ always() && (github.event_name == 'schedule' || inputs.tag == 'woven-nightly') &&
       github.ref == 'refs/heads/main' && (github.repository == 'MartinPTielemans/ilo' || github.repository == 'MartinPTielemans/woven') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

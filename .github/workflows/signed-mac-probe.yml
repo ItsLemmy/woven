@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The release's tag, such as v0.2.2, nightly, or a try release's nightly-<name>
+        description: The release's tag, such as v0.2.2, woven-nightly, or a try release's woven-nightly-<name>
         required: true
       runs:
         description: The check runs, as check.sh names them, separated by spaces
@@ -33,8 +33,8 @@ jobs:
           TAG: ${{ inputs.tag }}
           RUNS: ${{ inputs.runs }}
         run: |
-          [[ $TAG =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|nightly(-[a-z0-9-]+)?)$ ]] ||
-            { echo "::error::The tag must be vX.Y.Z, nightly or nightly-<name>"; exit 1; }
+          [[ $TAG =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|woven-nightly(-[a-z0-9-]+)?)$ ]] ||
+            { echo "::error::The tag must be vX.Y.Z, woven-nightly or woven-nightly-<name>"; exit 1; }
           [[ $RUNS =~ ^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$ ]] ||
             { echo "::error::The runs must be check.sh's run names, separated by spaces"; exit 1; }
           known=" $(sh check.sh --runs) "
@@ -82,7 +82,7 @@ jobs:
             plutil -extract keychain-access-groups json -o - - 2> /dev/null || echo none)
           echo "APP=$app" >> "$GITHUB_ENV"
           {
-            echo "## $TAG: $name, ilo $version"
+            echo "## $TAG: $name, woven $version"
             echo
             echo "- sha256 $sum, matching $checked"
             echo "- keychain-access-groups: \`$groups\`"
