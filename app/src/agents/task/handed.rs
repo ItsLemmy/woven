@@ -686,7 +686,7 @@ impl Agents {
 
     fn returned_by_user(&mut self, agent: &str, tab: u64) {
         self.went(tab, agent, Gone::Returned);
-        for reply in self.in_flight.cancel(|of| of.tab == Some(tab)) {
+        for reply in self.cancel_calls(|of| of.tab == Some(tab)) {
             _ = reply.send(ToolResult::error(RETURNED));
         }
     }

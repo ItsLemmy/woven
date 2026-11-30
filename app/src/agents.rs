@@ -754,7 +754,7 @@ impl<'a> Of<'a> {
 }
 
 impl InFlight {
-    fn cancel(&mut self, which: impl Fn(Of) -> bool) -> Vec<mpsc::Sender<ToolResult>> {
+    fn cancel(&mut self, which: impl Fn(Of) -> bool) -> Cancelled {
         let InFlight {
             reading,
             closing,
@@ -785,18 +785,30 @@ impl InFlight {
         replies.extend(gone.map(|(_, it)| it.reply));
         let gone =
             putting.extract_if(|_, it| which(Of::on(&it.act.agent, it.act.connection, it.act.tab)));
-        replies.extend(gone.map(|(_, it)| it.act.reply));
+        for (_, it) in gone {
+            #[cfg(unix)]
+            files::give::forget(&it.into);
+            replies.push(it.act.reply);
+        }
         let gone = downloading.extract_if(|_, it| which(Of::by(&it.agent, it.connection)));
         replies.extend(gone.map(|(_, it)| it.reply));
         let gone = runs.extract_if(.., |it| which(Of::on(&it.agent, it.connection, it.tab)));
         replies.extend(gone.map(|it| it.reply));
-        let gone = typing.extract_if(.., |(_, it)| which(Of::by(&it.agent, it.connection)));
-        replies.extend(gone.map(|(_, it)| it.reply));
-        replies
+        let mut typed = Vec::new();
+        for (_, it) in typing.extract_if(.., |(_, it)| which(Of::by(&it.agent, it.connection))) {
+            typed.push((it.agent, it.id));
+            replies.push(it.reply);
+        }
+        Cancelled { replies, typed }
     }
 }
 
-#[derive(Clone, Default)]
+struct Cancelled {
+    replies: Vec<mpsc::Sender<ToolResult>>,
+    typed: Vec<(String, u64)>,
+}
+
+#[derive(Default)]
 struct CallCtx {
     strand: Option<String>,
     call: u64,
@@ -1898,30 +1910,28 @@ impl Agents {
         self.watch_strands(&agent, cx)
     }
 
-    fn within<T>(
+    fn within<F, T>(
         &mut self,
-        change: impl FnOnce(&mut CallCtx),
+        field: fn(&mut CallCtx) -> &mut F,
+        value: F,
         then: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let mut ctx = self.ctx.clone();
-        change(&mut ctx);
-        let was = std::mem::replace(&mut self.ctx, ctx);
+        let was = std::mem::replace(field(&mut self.ctx), value);
         let done = then(self);
-        self.ctx = was;
+        *field(&mut self.ctx) = was;
         done
     }
 
     fn as_strand<T>(&mut self, strand: &str, then: impl FnOnce(&mut Self) -> T) -> T {
-        let change = |ctx: &mut CallCtx| {
-            if !strand.is_empty() {
-                ctx.strand = Some(strand.to_string());
-            }
+        let strand = match strand.is_empty() {
+            true => self.ctx.strand.clone(),
+            false => Some(strand.to_string()),
         };
-        self.within(change, then)
+        self.within(|ctx| &mut ctx.strand, strand, then)
     }
 
     fn searching<T>(&mut self, searched: bool, then: impl FnOnce(&mut Self) -> T) -> T {
-        self.within(|ctx| ctx.searched = searched, then)
+        self.within(|ctx| &mut ctx.searched, searched, then)
     }
 
     fn stepping<T>(
@@ -1929,7 +1939,8 @@ impl Agents {
         (agent, connection): (&str, u64),
         then: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        self.within(|ctx| ctx.stepping = Some((agent.into(), connection)), then)
+        let stepping = Some((agent.to_string(), connection));
+        self.within(|ctx| &mut ctx.stepping, stepping, then)
     }
 
     fn called(&mut self, mut call: Call, says: tools::Note, cx: &mut Context<Self>) {
@@ -1990,7 +2001,7 @@ impl Agents {
     }
 
     fn as_call<T>(&mut self, call: u64, then: impl FnOnce(&mut Self) -> T) -> T {
-        self.within(|ctx| ctx.call = call, then)
+        self.within(|ctx| &mut ctx.call, call, then)
     }
 
     fn note_failed(&mut self, agent: &str, call: u64, kind: Option<tools::Kind>, cx: &App) {
@@ -3544,7 +3555,7 @@ impl Agents {
         held: held::Event,
         cx: &mut Context<Self>,
     ) -> Vec<mpsc::Sender<ToolResult>> {
-        let mut replies = self.in_flight.cancel(|of| whose(of.agent, of.connection));
+        let mut replies = self.cancel_calls(|of| whose(of.agent, of.connection));
         replies.extend(self.forget_opens(&whose));
         let tabs = (self.held.iter())
             .filter(|(_, each)| whose(&each.agent, each.connection))
@@ -3552,6 +3563,14 @@ impl Agents {
             .collect::<Vec<_>>();
         for tab in tabs {
             self.let_go(tab, held, cx);
+        }
+        replies
+    }
+
+    fn cancel_calls(&mut self, which: impl Fn(Of) -> bool) -> Vec<mpsc::Sender<ToolResult>> {
+        let Cancelled { replies, typed } = self.in_flight.cancel(which);
+        for (agent, call) in typed {
+            self.mark_typing(&agent, call, false);
         }
         replies
     }

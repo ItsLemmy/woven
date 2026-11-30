@@ -16414,4 +16414,52 @@ mod in_flight {
             ]
         );
     }
+
+    #[gpui::test]
+    fn a_search_ends_with_its_first_entry_even_inside_a_call(cx: &mut TestAppContext) {
+        let (agents, _, _) = connected(cx);
+        agents.update(cx, |agents, _| {
+            agents.searching(true, |agents| {
+                agents.as_call(7, |agents| {
+                    agents.note("claude-code", 1, "navigate", "example.com", "")
+                });
+                agents.note("claude-code", 1, "navigate", "example.com", "");
+            })
+        });
+        let entries = agents.read_with(cx, |agents, _| {
+            (agents.activity("claude-code"))
+                .map(|entry| (entry.action.to_string(), entry.call))
+                .take(2)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            entries,
+            [
+                ("navigate".to_string(), 0),
+                (tools::SEARCHED.to_string(), 7)
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_cancelled_upload_removes_its_copies(cx: &mut TestAppContext) {
+        let (agents, _, _) = connected(cx);
+        let into = std::env::temp_dir().join(format!("uploads-cancelled-{}", std::process::id()));
+        std::fs::create_dir_all(&into).unwrap();
+        std::fs::write(into.join("photo.png"), b"copy").unwrap();
+        let (reply, answer) = mpsc::channel();
+        agents.update(cx, |agents, _| {
+            let putting = Putting {
+                act: act_of("claude-code", 1, 0, 20, reply),
+                names: vec!["photo.png".into()],
+                site: String::new(),
+                into: into.clone(),
+            };
+            agents.in_flight.putting.insert(9, putting);
+        });
+        agents.update(cx, |agents, cx| agents.stop_agent("claude-code", cx));
+        assert_eq!(answer.try_recv().unwrap().kind, Some(tools::Kind::Stopped));
+        assert!(!into.exists(), "the copies stayed on disk");
+    }
 }
