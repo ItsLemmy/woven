@@ -17,10 +17,22 @@ strip() {
 }
 
 abi() {
-  local status=0
-  OLD=$1 NEW=$2 FILE=$3 perl -e '
+  local status=0 texts
+  texts=$(mktemp -d) || return 2
+  printf '%s\n' "$1" > "$texts/old" && printf '%s\n' "$2" > "$texts/new" || {
+    rm -rf "$texts"
+    return 2
+  }
+  perl -e '
     use strict;
     use warnings;
+    my ($file, $old_path, $new_path) = @ARGV;
+    sub slurp {
+      my ($path) = @_;
+      open my $in, "<", $path or die "$path: $!";
+      local $/;
+      return scalar <$in>;
+    }
     sub tidy {
       my ($text) = @_;
       $text =~ s/\s+/ /g;
@@ -100,9 +112,9 @@ abi() {
     }
     my %grows = map { $_ => 1 } qw(bc_host bc_api);
     my %new;
-    push @{$new{$_->{key}}}, $_ for items($ENV{NEW});
+    push @{$new{$_->{key}}}, $_ for items(slurp($new_path));
     my @why;
-    for my $old (items($ENV{OLD})) {
+    for my $old (items(slurp($old_path))) {
       my $now = $new{$old->{key}} && shift @{$new{$old->{key}}};
       if (!$now) {
         push @why, "gone or changed: $old->{text}";
@@ -128,10 +140,11 @@ abi() {
     exit 0 unless @why;
     for my $why ((sort @why)[0 .. ($#why < 4 ? $#why : 4)]) {
       $why = substr($why, 0, 157) . "..." if length $why > 160;
-      print STDERR "core-same: $ENV{FILE}: $why\n";
+      print STDERR "core-same: $file: $why\n";
     }
     exit 1;
-  ' || status=$?
+  ' "$3" "$texts/old" "$texts/new" || status=$?
+  rm -rf "$texts"
   [ "$status" -le 1 ] || status=2
   return "$status"
 }

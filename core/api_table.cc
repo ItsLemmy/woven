@@ -21,7 +21,7 @@ bc_host CopyHost(const bc_host* host) {
 }
 
 const bc_api* bc_get_api(uint32_t* size) {
-  static constexpr bc_api kApi = {
+  static const bc_api kApi = {
       .profile_search_url = &bc_profile_search_url,
   };
   if (size) {
