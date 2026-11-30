@@ -311,7 +311,7 @@ impl Shell {
                         .text_size(px(text::SMALL))
                         .text_color(self.palette.text(SECONDARY))
                         .hover(|style| style.text_color(self.palette.text(1.)))
-                        .child(card_listener("update offer", &self.update_offer_drawn, 0))
+                        .children(card_listener("update offer", &self.update_offer_drawn, 0))
                         .child(UPDATE_AUTOMATICALLY)
                         .on_click(cx.listener(|shell, _, _, cx| {
                             cx.stop_propagation();
@@ -339,7 +339,7 @@ impl Shell {
                         .rounded(px(PLATE_RADIUS))
                         .bg(self.palette.plate(if open { HOVERED } else { PRESSED })),
                 )
-                .child(card_listener("update banner", &self.update_drawn, 0))
+                .children(card_listener("update banner", &self.update_drawn, 0))
                 .child(match open {
                     true => opened.into_any_element(),
                     false => collapsed.into_any_element(),

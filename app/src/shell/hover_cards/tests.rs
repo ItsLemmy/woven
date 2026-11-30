@@ -355,7 +355,7 @@ fn a_tab_to_share_instead_offers_it(cx: &mut TestAppContext) {
     shell.update(cx, |shell, cx| {
         let page = Page {
             share_instead: true,
-            ..shell.page(3)
+            ..shell.page(3).clone()
         };
         shell.set_page(3, page, cx);
     });
@@ -396,7 +396,7 @@ fn hidden_tabs_are_pictured_once_the_switches_are_quiet(cx: &mut TestAppContext)
     shell.update(cx, |shell, cx| {
         let page = Page {
             unloaded: true,
-            ..shell.page(3)
+            ..shell.page(3).clone()
         };
         shell.set_page(3, page, cx);
         shell.set_selected(3, cx);

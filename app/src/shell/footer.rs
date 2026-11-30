@@ -216,7 +216,7 @@ impl Shell {
                         .inset_0()
                         .child(self.button_frame(SPACE_BUTTON)),
                 )
-                .child(self.space_button_drawn())
+                .children(self.space_button_drawn())
                 .child(self.space_button_marks(&space.icon, &space.name, ink.into(), cx))
                 .child(
                     svg()
@@ -344,21 +344,23 @@ impl Shell {
         true
     }
 
-    fn space_button_drawn(&self) -> impl IntoElement + use<> {
+    fn space_button_drawn(&self) -> Option<impl IntoElement + use<>> {
         let (drawn, window) = (self.space_button_drawn.clone(), self.browser.window());
-        gpui::canvas(
-            |_, _, _| {},
-            move |bounds, _, _, _| {
-                let centre = bounds.center();
-                let x = f32::from(centre.x).round() as i32;
-                let y = f32::from(centre.y).round() as i32;
-                if drawn.replace(Some((x, y))) != Some((x, y)) {
-                    log!("browser: space button in window {window} at {x} {y}");
-                }
-            },
-        )
-        .absolute()
-        .inset_0()
+        crate::draws_logged().then(|| {
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, _, _, _| {
+                    let centre = bounds.center();
+                    let x = f32::from(centre.x).round() as i32;
+                    let y = f32::from(centre.y).round() as i32;
+                    if drawn.replace(Some((x, y))) != Some((x, y)) {
+                        log!("browser: space button in window {window} at {x} {y}");
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+        })
     }
 
     pub(super) fn menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

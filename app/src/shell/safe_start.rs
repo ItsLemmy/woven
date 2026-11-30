@@ -194,7 +194,7 @@ impl Shell {
             .when(self.a11y, |button| button.button_named(TURN_BACK_ON))
             .relative()
             .max_w(px(room))
-            .child(card_listener(
+            .children(card_listener(
                 "safe start button",
                 &self.safe_start_button_drawn,
                 0,
@@ -205,7 +205,7 @@ impl Shell {
             .when(self.a11y, |link| link.button_named(EXTENSIONS))
             .relative()
             .max_w(px(room))
-            .child(card_listener(
+            .children(card_listener(
                 "safe start manage",
                 &self.safe_start_manage_drawn,
                 0,
@@ -243,7 +243,7 @@ impl Shell {
                         .rounded(px(PLATE_RADIUS))
                         .bg(self.palette.plate(PRESSED)),
                 )
-                .child(card_listener("safe start card", &self.safe_start_drawn, 0))
+                .children(card_listener("safe start card", &self.safe_start_drawn, 0))
                 .child(head)
                 .child(chips)
                 .block_mouse_except_scroll()

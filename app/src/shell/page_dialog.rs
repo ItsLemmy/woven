@@ -94,6 +94,13 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn page_dialog_settled(&self) -> bool {
+        self.page_dialogs.is_empty()
+            && self.page_dialog_shown == Some(None)
+            && self.page_dialog_up.is_none()
+            && self.page_dialog_waits.is_none()
+    }
+
     pub(super) fn show_page_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.task_area.is_none()
             && self.selected != 0

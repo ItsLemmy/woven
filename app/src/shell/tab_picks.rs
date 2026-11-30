@@ -25,7 +25,7 @@ impl Shell {
 
     pub fn tabs_listed(&self) -> Offer {
         let web = |tab: &u64| {
-            let url = self.page(*tab).url;
+            let url = self.page(*tab).url.clone();
             url.starts_with("https://") || url.starts_with("http://")
         };
         let tabs = (self.tabs_to_list().into_iter().filter(web))

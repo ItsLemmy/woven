@@ -195,7 +195,7 @@ impl Shell {
         if self.selected == 0 || shown.len() >= super::MAX_PANES {
             return None;
         }
-        if shown != [tab] {
+        if *shown != [tab] {
             return (!shown.contains(&tab)).then_some(self.selected);
         }
         let space = self.shown_space()?;

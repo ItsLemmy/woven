@@ -115,7 +115,7 @@ side_slot() { page_at 680 $((100 + 140 * $1)); }
 slot_edge() { page_at 280 $((170 + 140 * $1)); }
 side_edge() { page_at 680 170; }
 
-if ! [ -e ../core/arrange.cc ] || ! engine_has ../core/arrange.cc ../core/api.cc; then
+if ! [ -e ../core/arrange.cc ] || ! engine_has ../core/arrange.cc ../core/api_page.cc; then
   exec 3>&-
   quit
   echo "skip: arrange. The engine has no Arrange core yet (#2347's slice 2), so the card's Arrange" \

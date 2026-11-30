@@ -1,0 +1,47 @@
+#ifndef BROWSER_CORE_API_INTERNAL_H_
+#define BROWSER_CORE_API_INTERNAL_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#include "browser_core/public/browser_core.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/gfx/geometry/rect.h"
+
+class GURL;
+class Profile;
+
+namespace content {
+class WebContents;
+}
+
+namespace views {
+class Widget;
+}
+
+namespace browser_core {
+class Space;
+class Window;
+}
+
+namespace browser_core::api {
+
+void ClosePictureInPicture(content::WebContents* contents);
+gfx::Rect ToRect(bc_rect rect);
+views::Widget* OpenWidget(bc_id id);
+size_t CopyString(const std::string& text, char* to, size_t capacity);
+GURL PageUrlOf(bc_id id);
+void SplitMoved(Space& space, bc_id id);
+Profile* ProfileOf(const Window& window);
+int64_t LoadInTab(bc_id id,
+                  const GURL& url,
+                  ui::PageTransition transition,
+                  bool typed_http,
+                  bool new_group = false);
+bool FollowInTab(bc_id id, const GURL& url, bool new_group, int64_t* load = nullptr);
+Profile* LoadedProfile(bc_id profile_id);
+
+}
+
+#endif

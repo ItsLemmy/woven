@@ -13,10 +13,11 @@ git -c user.name=check -c user.email=check@example.test commit -q --allow-empty 
 git add -A
 git -c user.name=check -c user.email=check@example.test commit -q -m header
 base=$(git rev-parse HEAD)
+cp "$header" "$scratch/base.h"
 failed=0
 
-try() {
-  local want=$1 edit=$2 what=$3 got status
+check() {
+  local mode=$1 want=$2 edit=$3 what=$4 got status
   git checkout -q -f "$base"
   perl -0777 -i -pe "$edit" "$header"
   if git diff --quiet; then
@@ -25,21 +26,40 @@ try() {
     failed=1
     return
   fi
-  for side in - commit; do
-    if [ "$side" = commit ]; then
-      git -c user.name=check -c user.email=check@example.test commit -q -am "$what"
-      side=HEAD
-    fi
+  for side in - commit files; do
     status=0
-    tools/core-same.sh "$base" "$side" "$header" 2> /dev/null || status=$?
+    case $side:$mode in
+    files:same) continue ;;
+    files:abi) tools/core-same.sh --abi-files "$scratch/base.h" "$header" 2> /dev/null || status=$? ;;
+    *)
+      if [ "$side" = commit ]; then
+        git -c user.name=check -c user.email=check@example.test commit -q -am "$what"
+        side=HEAD
+      fi
+      if [ "$mode" = abi ]; then
+        tools/core-same.sh --abi "$base" "$side" "$header" 2> /dev/null || status=$?
+      else
+        tools/core-same.sh "$base" "$side" "$header" 2> /dev/null || status=$?
+      fi
+      ;;
+    esac
     case $status in 0) got=same ;; 1) got=differs ;; *) got="can't tell ($status)" ;; esac
+    [ "$mode" = same ] || case $got in same) got=fits ;; differs) got=refused ;; esac
     if [ "$got" = "$want" ]; then
-      echo "ok: $what: $got ($side)"
+      echo "ok: $mode: $what: $got ($side)"
     else
-      echo "core-same-test: $what: $got against ${side}, not $want"
+      echo "core-same-test: $mode: $what: $got against ${side}, not $want"
       failed=1
     fi
   done
+}
+
+try() {
+  check same "$@"
+}
+
+abi() {
+  check abi "$@"
 }
 
 try same 's#//#// A reworded comment:#' "a line comment reworded"
@@ -57,5 +77,42 @@ try differs 's#\n(typedef )#\n/* unclosed\n$1#' "a block comment left unclosed"
 try differs 's#visibility\("default"\)#visibility("default  //")#' \
   "a string's spacing, and a // in it, which is no comment"
 
+abi fits 's#//#// A reworded comment:#' "a line comment reworded"
+abi fits 's#\n#\n\n\n#' "blank lines added"
+abi fits 's#(\n)(\} bc_host;)#$1  void (*added)(void* context, bc_id tab);\n$2#' \
+  "a callback appended to bc_host"
+abi fits 's#(\n)(\} bc_api;)#$1  void (*added)(bc_id tab);\n$2#' "an entry appended to bc_api"
+abi fits 's#(\n)(\} bc_api;)#$1  void (*added)(bc_id tab);\n  bool (*more)(void);\n$2#' \
+  "two entries appended to bc_api"
+abi fits 's#(\n\#define BC_MODIFIER_META 8\n)#$1\#define BC_MODIFIER_ADDED 16\n#' "a constant added"
+abi fits 's#(\ntypedef struct bc_api \{)#\ntypedef struct bc_added {\n  int count;\n} bc_added;\n$1#' \
+  "a struct added"
+abi fits 's#(\ntypedef struct bc_api \{)#\ntypedef void (*bc_added)(bc_id tab);\n$1#' \
+  "a function type added"
+abi refused 's#(typedef struct bc_host \{\n)#$1  int added;\n#' "a field put first in bc_host"
+abi refused 's#(\n  void \(\*launching\)\(void\* context\);\n)#$1  void (*added)(void* context);\n#' \
+  "a callback put in the middle of bc_host"
+abi refused 's#(typedef struct bc_api \{\n)#$1  void (*added)(bc_id tab);\n#' \
+  "an entry put before bc_api's first"
+abi refused 's#(\n  void \(\*started\)\(void\* context\);)(\n  void \(\*stopping\)\(void\* context\);)#$2$1#' \
+  "two of bc_host's callbacks swapped"
+abi refused 's#(\n  void \(\*started\)\(void\* context)\)#$1, int added)#' \
+  "a bc_host callback's arguments changed"
+abi refused 's#\n  void \(\*stopping\)\(void\* context\);##' "a bc_host callback removed"
+abi refused 's#(\n)(\} bc_api;)#$1  void (*added)(bc_id tab);\n$2#; s#(\n  void \(\*started\)\(void\* context\);)##' \
+  "an entry appended to bc_api while a bc_host callback goes"
+abi refused 's#(\nBC_EXPORT void bc_quit\(void\);\n)#$1\nBC_EXPORT void bc_added(void);\n#' \
+  "a new export outside bc_api"
+abi refused 's#BC_EXPORT void bc_quit\(void\);#BC_EXPORT void bc_quit(int now);#' \
+  "an export's arguments changed"
+abi refused 's#\nBC_EXPORT void bc_restart\(void\);\n#\n#' "an export removed"
+abi refused 's#(\n)(\} bc_rect;)#$1  double depth;\n$2#' "a field appended to another struct"
+abi refused 's#(\#define BC_MODIFIER_SHIFT )1#${1}3#' "a constant's value changed"
+abi refused 's#\nBC_EXPORT void bc_quit\(void\);\n#\n\#ifdef _WIN32\nBC_EXPORT void bc_quit(void);\n\#endif\n#' \
+  "an export moved under #ifdef"
+abi refused 's#(\#include <stdint.h>\n)#$1\#include <stdio.h>\n#' "an include added"
+abi refused 's#\n(typedef )#\n/* unclosed\n$1#' "a block comment left unclosed"
+
 [ "$failed" = 0 ] || exit 1
-echo "ok: core-same.sh keeps the engine for comment edits and refuses it for changed declarations."
+echo "ok: core-same.sh keeps the engine for comment edits and refuses it for changed declarations;" \
+  "--abi keeps it for appends to bc_host and bc_api and new constants and types."
