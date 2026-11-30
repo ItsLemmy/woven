@@ -4,6 +4,7 @@ on:
   push:
     branches: ['**']
   pull_request:
+  workflow_dispatch:
 
 permissions: {}
 
@@ -14,7 +15,7 @@ concurrency:
 jobs:
   changes:
     name: Changes
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -69,7 +70,7 @@ jobs:
           APP_MAC: ${{ steps.detect.outputs.app_mac }}
           APP_WINDOWS: ${{ steps.detect.outputs.app_windows }}
           MOBILE_IOS: ${{ steps.detect.outputs.mobile_ios }}
-          BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
+          BRANCH_PUSH: ${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/main' }}
         run: |
           for job in core_linux app_mac mobile_ios; do
             case $job in

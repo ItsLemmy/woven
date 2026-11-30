@@ -40,7 +40,7 @@ runs:
 
         if [[ "$EVENT_NAME" == pull_request ]]; then
           base=HEAD^1
-        elif [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
+        elif [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
           base=$(git merge-base origin/main HEAD) || fail_open "No merge base with main."
         else
           before="completed success"
