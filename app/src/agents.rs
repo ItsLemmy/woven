@@ -3217,13 +3217,15 @@ impl Agents {
         if url.starts_with("chrome-error:") {
             return;
         }
-        if self.signed_in.remove(&tab) && !self.dialogs.contains_key(&tab) {
+        if !self.dialogs.contains_key(&tab) && self.signed_in.remove(&tab) {
             self.moved_on(tab, cx);
         }
     }
 
     pub fn page_dialog_answered(&mut self, tab: u64, accept: bool) {
-        match accept && matches!(self.dialogs.get(&tab), Some((DialogKind::SignIn, _))) {
+        let handed = (self.held.get(&tab)).is_some_and(|held| held.life() == held::Life::HandedOff);
+        let sign_in = matches!(self.dialogs.get(&tab), Some((DialogKind::SignIn, _)));
+        match accept && sign_in && handed {
             true => self.signed_in.insert(tab),
             false => self.signed_in.remove(&tab),
         };
@@ -3312,7 +3314,9 @@ impl Agents {
             self.dialogs.remove(&tab);
             return;
         };
-        self.signed_in.remove(&tab);
+        if kind == DialogKind::SignIn {
+            self.signed_in.remove(&tab);
+        }
         let from = match kind {
             DialogKind::SignIn => message.lines().next().unwrap_or_default().into(),
             _ => String::new(),
@@ -3417,6 +3421,9 @@ impl Agents {
         }
         if life == held::Life::Free {
             self.held.remove(&tab);
+        }
+        if life != held::Life::HandedOff {
+            self.signed_in.remove(&tab);
         }
         if actions.has(A::TIMER) {
             let question = self.held.get(&tab).map_or(0, |held| held.question);

@@ -5751,6 +5751,8 @@ fn a_sign_in_handed_off_ends_once_its_page_loads_signed_in(cx: &mut TestAppConte
     assert!(browser.held.borrow().contains(&20));
 
     sign_in_answered(&agents, 20, true, cx);
+    page_dialog(&agents, 20, Some(DialogKind::Alert), cx);
+    page_dialog(&agents, 20, None, cx);
     assert!(
         snapshot.try_recv().is_err(),
         "the hand-off ended before the page loaded"
@@ -5770,6 +5772,39 @@ fn a_sign_in_handed_off_ends_once_its_page_loads_signed_in(cx: &mut TestAppConte
     let entries = log(&agents, "claude-code", cx).len();
     loaded(&agents, 20, INTRANET, cx);
     assert_eq!(log(&agents, "claude-code", cx).len(), entries);
+}
+
+#[gpui::test]
+fn a_sign_in_put_off_leaves_nothing_to_end_a_later_hand_off(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let snapshot = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    cx.run_until_parked();
+    asks_for_sign_in(&agents, &browser, 20, INTRANET, cx);
+    agents.update(cx, |agents, _| agents.page_dialog_answered(20, true));
+    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::NotNow, cx));
+    let put_off = snapshot.recv().unwrap();
+    assert!(
+        put_off.text.contains("won't do the step on tab 20 now"),
+        "{}",
+        put_off.text
+    );
+    page_dialog(&agents, 20, None, cx);
+    assert!(
+        browser.held.borrow().contains(&20),
+        "a sign-in put off gave the tab back"
+    );
+
+    agents.update(cx, |agents, cx| {
+        agents.let_go(20, held::Event::HandBack, cx)
+    });
+    let reason = json!({ "tab": 20, "reason": "Enter the code sent to your phone" });
+    let handed = call(&agents, "claude-code", "hand_off", reason, cx);
+    cx.run_until_parked();
+    loaded(&agents, 20, INTRANET, cx);
+    assert!(
+        handed.try_recv().is_err(),
+        "an old sign-in ended a later hand-off"
+    );
 }
 
 #[test]

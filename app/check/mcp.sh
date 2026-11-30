@@ -3133,11 +3133,12 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   await_more '^browser: dialog settled$' "$settled" || fail "the sign-in asked again didn't show"
   [ "$(grep -c "^browser: agent mcp-client held $opened_tab moved on\$" "$log")" = "$goes" ] ||
     fail "the hand-off ended though the site asked again for the sign-in"
+  accepts=$(grep -c "^browser: page $opened_tab dialog answered accept\$" "$log" || true)
   send type ada
   send key tab
   send type zq7lovelace
   send key return
-  await_log "^browser: page $opened_tab dialog answered accept\$" "↩ didn't sign in in the agent's tab"
+  await_more "^browser: page $opened_tab dialog answered accept\$" "$accepts" || fail "↩ didn't sign in in the agent's tab"
   await_log "^browser: title $opened_tab signed in ada\$" "the site didn't take the user's sign-in"
   moved_on "$opened_tab" "" "the tab for the site's sign-in"
   ../tools/window-screenshot.sh "$pid" "$out/agent-sign-in-back.png" || fail "no window to capture"
