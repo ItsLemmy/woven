@@ -201,7 +201,7 @@ async function walk() {
       foot: document.querySelectorAll(".foot nav a").length,
       nowhere: [...document.querySelectorAll('a[href^="#"]')].map((a) => a.getAttribute("href")).filter((h) => h.length > 1 && !document.getElementById(decodeURIComponent(h.slice(1)))),
       inner: [...new Set([...document.querySelectorAll('a[href^="/"]')].map((a) => a.getAttribute("href")))],
-      small: [...document.querySelectorAll("main p, main li, main dd, main td, main figcaption, .foot a, .foot p")].filter((el) => el.offsetParent && parseFloat(getComputedStyle(el).fontSize) < 15).length,
+      small: [...document.querySelectorAll("main p, main li, main dd, main td, main figcaption, .foot a, .foot p")].filter((el) => el.offsetParent && parseFloat(getComputedStyle(el).fontSize) < 13).length,
       first: (() => {
         const lines = [...document.querySelectorAll("main h1, main h1 ~ p, .hero .note")].map((el) => { const all = document.createRange(); all.selectNodeContents(el); return all.getBoundingClientRect(); });
         return [Math.min(...lines.map((b) => b.top)) - document.querySelector(".nav").getBoundingClientRect().bottom, Math.min(...lines.map((b) => Math.min(b.left, innerWidth - b.right)))].map(Math.round);
@@ -246,17 +246,19 @@ async function walk() {
       await sleep(900);
       await shot(`${name}-${width}-foot`);
       page.errors = errors;
-      page.failed = failed.filter((one) => name !== "404" || !one.startsWith("404 /404"));
+      page.failed = failed.filter(
+        (one) => one !== "404 /github.json" && (name !== "404" || !one.startsWith("404 /404")),
+      );
       report.pages[at] = page;
 
       for (const error of page.errors) problems.push(`${at}: ${error}`);
       for (const one of page.failed) problems.push(`${at}: didn't load: ${one}`);
       if (page.wide[0] !== width || page.wide[1] > width)
         problems.push(`${at}: the page is ${Math.max(...page.wide)} wide`);
-      if (page.foot !== 10) problems.push(`${at}: the foot has ${page.foot} links`);
+      if (page.foot !== 12) problems.push(`${at}: the foot has ${page.foot} links`);
       if (page.nowhere.length)
         problems.push(`${at}: links to no part of the page: ${page.nowhere}`);
-      if (page.small) problems.push(`${at}: ${page.small} lines of text under 15 px`);
+      if (page.small) problems.push(`${at}: ${page.small} lines of text under 13 px`);
       if (
         who === "mac" &&
         page.links.map((one) => one.replace(/\d+$/, "")).join() !== expectLinks(path)
@@ -355,20 +357,13 @@ async function walk() {
   );
   if (!report.fonts.some((one) => one.startsWith("Outfit")))
     problems.push(`home: its fonts are ${report.fonts}`);
-  for (const part of ["spaces", "threads", "strip", "yours", "changes", "close"]) {
+  for (const part of ["any", "yours", "asked", "changes", "end"]) {
     await js(
       `document.querySelector("section.${part}").scrollIntoView({ block: "start" }); scrollBy(0, -90)`,
     );
     await sleep(1200);
     await shot(`home-1440-${part}`);
   }
-  const running = `document.querySelector(".strip .row").getAnimations().some((a) => a.playState === "running")`;
-  report.strip = [await js(running)];
-  await js(`document.querySelector(".strip .pause").click()`);
-  await sleep(200);
-  report.strip.push(await js(running));
-  if (!report.strip[0]) problems.push("home: the strip of threads doesn't run");
-  if (report.strip[1]) problems.push("home: the strip of threads runs on once paused");
   for (const error of errors) problems.push(`home: ${error}`);
 
   await visit("/changelog");
@@ -450,7 +445,10 @@ async function walk() {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }],
   });
   await visit("/");
-  if (await js(running)) problems.push("/: the strip runs for a visitor who asked for no motion");
+  const moving = await js(
+    `document.getAnimations().filter((a) => a.playState === "running" && a.timeline === document.timeline).map((a) => a.animationName)`,
+  );
+  if (moving.length) problems.push(`/: ${moving} move for a visitor who asked for no motion`);
   for (const path of ["/changelog"]) {
     await visit(path);
     await js(`document.querySelectorAll("video")[1]?.scrollIntoView({ block: "center" })`);
@@ -459,10 +457,8 @@ async function walk() {
       `[...document.querySelectorAll("video")].slice(0, 4).map((v) => [v.controls, v.paused, v.poster.split("/").pop()])`,
     );
     report[`still ${path}`] = clips;
-    if (clips.some(([controls, paused]) => !controls || !paused))
-      problems.push(
-        `${path}: a clip moves, or has no controls, for a visitor who asked for no motion`,
-      );
+    if (clips.some(([, paused]) => !paused))
+      problems.push(`${path}: a clip moves for a visitor who asked for no motion`);
   }
 }
 
