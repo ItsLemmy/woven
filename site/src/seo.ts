@@ -1,4 +1,4 @@
-import { PLATFORMS, type Platform, SOURCE, downloadUrl } from "./downloads";
+import { PLATFORMS, SOURCE, X, downloadUrl, type Platform } from "./downloads";
 
 export const SITE = "https://wovenbrowser.com";
 
@@ -8,7 +8,7 @@ export const SHARE_IMAGE = {
   url: `${SITE}/media/og.jpg`,
   width: 1200,
   height: 630,
-  alt: 'woven\'s wordmark over the words "a browser you get to keep.", on a green field of dots',
+  alt: "woven’s knot and name over the words “A browser that works beside you.”, on a pale evening sky",
 };
 
 export function pageHead({
@@ -43,7 +43,7 @@ export const platformHead = (id: Platform["id"]) => {
   return pageHead({
     path: `/${id}`,
     title: `woven for ${name}: a free, open-source browser`,
-    description: `Download woven for ${name}, a free, open-source browser on Chromium (${needs.charAt(0).toLowerCase() + needs.slice(1)}): every part of your life in its own Space, a sidebar that tidies itself, one bar for every command and uBlock Origin built in.`,
+    description: `Download woven for ${name}, a free, open-source browser on Chromium (${needs.charAt(0).toLowerCase() + needs.slice(1)}): Spaces for everything you have open, and threads where your own Claude or ChatGPT works in tabs of its own.`,
   });
 };
 
@@ -92,6 +92,8 @@ export function structuredData(description: string) {
         downloadUrl: PLATFORMS.map(downloadUrl),
         featureList: [
           "Spaces, each with its own tabs and colour",
+          "Threads: your own Claude or ChatGPT works in tabs of its own",
+          "A thread stops before sending, ordering or paying unless you give it full access",
           "Profiles that keep logins apart",
           "A sidebar whose tabs archive themselves",
           "One command bar for addresses, searches, tabs and commands",
@@ -99,11 +101,12 @@ export function structuredData(description: string) {
           "Chrome Web Store extensions",
           "uBlock Origin built in",
           "No account needed, and no ads",
+          "End-to-end encrypted sync, through woven's server or your own",
         ],
         isAccessibleForFree: true,
         offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
         license: "https://www.gnu.org/licenses/gpl-3.0.html",
-        sameAs: [SOURCE],
+        sameAs: [SOURCE, X],
         author: {
           "@type": "Person",
           name: "Martin P. Tielemans",

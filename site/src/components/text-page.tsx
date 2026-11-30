@@ -22,7 +22,7 @@ export function TextPage({
   return (
     <Shell here={here} fine={fine}>
       <div className="top">
-        <div data-clear="0">
+        <div>
           <h1>{title}</h1>
           <p className="lede">{lead}</p>
         </div>

@@ -4,22 +4,42 @@ export const FAQ: { question: string; answer: string }[] = [
   {
     question: "What is woven?",
     answer:
-      "woven is a free, open-source web browser for Mac, Windows and Linux, built on Chromium. It keeps each part of your life in its own Space, down a sidebar that tidies itself, with one command bar for addresses, searches, open tabs and commands.",
+      "woven is a free, open-source web browser for Mac, Windows and Linux, built on Chromium. It keeps everything you have open in Spaces, down a sidebar that tidies itself, and lets you hand a thread to your own assistant, which works in tabs of its own while you keep browsing.",
+  },
+  {
+    question: "What is a thread?",
+    answer:
+      "A thread is something you hand over to your own assistant, Claude or ChatGPT, such as comparing prices or filling in a form. It works in tabs of its own, never your other tabs, and stops before sending a message as you, ordering or paying, unless you give that thread full access.",
+  },
+  {
+    question: "Which assistants work with woven?",
+    answer:
+      "Claude and ChatGPT. Sign in with the account you already have: woven runs Claude Code or Codex on your computer, under your plan. woven has no AI service of its own.",
+  },
+  {
+    question: "Can a thread see my passwords?",
+    answer:
+      "No. A thread never sees your passwords, your cookies or your other tabs, and a field it reads says only whether it's filled. What it reads in its own tabs goes to your assistant's company, under your account.",
   },
   {
     question: "Is woven free?",
     answer:
-      "Yes. The whole browser is free on every computer it runs on, with no ads, no licence checks and no paid features. It's GPL-3.0, and it makes no money. If it ever does, the browser itself stays free; any charge would probably be for hosting a service you can also run yourself, such as sync.",
+      "Yes. woven is free to use, with no ads and no licence checks, and it's open source under the GPL-3.0. Threads run on your own Claude or ChatGPT account.",
   },
   {
     question: "Is woven open source?",
     answer:
-      "Yes. All of woven that runs on your computer is under the GPL-3.0, and its source is on GitHub at github.com/MartinPTielemans/woven.",
+      "Yes. woven’s own code is under the GPL-3.0, and its source is on GitHub at github.com/MartinPTielemans/woven.",
   },
   {
     question: "What is woven built on?",
     answer:
-      "woven is built on ungoogled-chromium, which cuts Chromium's calls to Google, with an interface of its own written in Rust with GPUI. Sites work as they do in Chrome.",
+      "woven is built on ungoogled-chromium, which cuts Chromium's calls to Google, with an interface of its own written in Rust with GPUI. Sites see Chromium, so they work as they would on any browser built on it.",
+  },
+  {
+    question: "Can my own agent use woven?",
+    answer:
+      "Yes. Claude Code, Codex or any other MCP client can work in woven through its built-in local MCP server, in tabs of its own, with the same limits as a thread. You can turn outside access off in Settings.",
   },
   {
     question: "Which computers does woven run on?",
@@ -33,22 +53,27 @@ export const FAQ: { question: string; answer: string }[] = [
   {
     question: "Does woven block ads?",
     answer:
-      "Yes. woven blocks ads and trackers from the first page with uBlock Origin, built in. You can turn blocking off for a site in Site Controls, or everywhere in Settings.",
+      "Yes. woven blocks ads and trackers from the first page with uBlock Origin, built in. You can turn blocking off for a site in Site Controls, or everywhere in Settings › Privacy.",
   },
   {
     question: "Does woven collect my data?",
     answer:
-      "Only one anonymous count a day, and only if you turn it on. woven asks once during setup, and you can change your choice in Settings › Privacy. The count says which version of woven you have, your operating system and chip, and whether it's the copy's first run or its first count this week or month. It has no ID and nothing about the pages you visit or what you do in woven. woven needs no account and has no ads. Crash reports leave your computer only if you choose to send them. wovenbrowser.com/privacy lists every service woven talks to.",
+      "Only one anonymous count a day, and only if you turn it on. woven asks once during setup, and you can change your choice in Settings › Privacy. The count says which version of woven you have, your operating system and chip, and whether it's the copy's first count or its first this week or month. It has no ID and nothing about the pages you visit or what you do in woven. Crash reports leave your computer only if you choose to send them. wovenbrowser.com/privacy lists every service woven talks to.",
   },
   {
     question: "Can I move my tabs and bookmarks to woven?",
     answer:
-      "Yes. Choose Import from Other Browsers… in the woven menu, or type “import” in the command bar, to bring your tabs, bookmarks and history from another browser.",
+      "Yes. The first time woven opens, it offers to bring your open tabs, bookmarks and history from another browser on your computer. Skip it, and it’s in Settings later.",
   },
   {
     question: "Does woven sync between computers?",
     answer:
       "Yes, with a woven account, end-to-end encrypted. It syncs your Spaces and your first profile's bookmarks, passwords and open tabs, encrypted with 24 recovery words only your devices have. It uses woven's server unless you run your own, and needs no Google account.",
+  },
+  {
+    question: "Was woven called ilo?",
+    answer:
+      "Yes. woven was called ilo until it was renamed in 2026. Its releases before then came out under that name.",
   },
   {
     question: "Who makes woven?",

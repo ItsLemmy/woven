@@ -8,7 +8,7 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { name: "theme-color", content: "#07803F" },
+      { name: "theme-color", content: "#F3F0E8" },
       ...SITE_META,
     ],
     links: [
@@ -17,13 +17,13 @@ export const Route = createRootRoute({
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
       {
         rel: "preload",
-        href: "/fonts/figtree.woff2",
+        href: "/fonts/outfit-500.woff2",
         as: "font",
         type: "font/woff2",
         crossOrigin: "anonymous",
       },
       { rel: "stylesheet", href: css },
-      { rel: "alternate", type: "application/atom+xml", title: "woven's changelog", href: FEED },
+      { rel: "alternate", type: "application/atom+xml", title: "woven’s changelog", href: FEED },
     ],
   }),
   shellComponent: Document,

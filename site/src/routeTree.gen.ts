@@ -15,9 +15,14 @@ import { Route as ChangelogRouteImport } from './routes/changelog'
 import { Route as HelpRouteImport } from './routes/help'
 import { Route as LinuxRouteImport } from './routes/linux'
 import { Route as MacRouteImport } from './routes/mac'
+import { Route as McpRouteImport } from './routes/mcp'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as SpacesRouteImport } from './routes/spaces'
 import { Route as TermsRouteImport } from './routes/terms'
+import { Route as ThreadsRouteImport } from './routes/threads'
 import { Route as WindowsRouteImport } from './routes/windows'
+import { Route as BlogIndexRouteImport } from './routes/blog.index'
+import { Route as BlogSlugRouteImport } from './routes/blog.$slug'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -49,9 +54,19 @@ const MacRoute = MacRouteImport.update({
   path: '/mac',
   getParentRoute: () => rootRouteImport,
 } as any)
+const McpRoute = McpRouteImport.update({
+  id: '/mcp',
+  path: '/mcp',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SpacesRoute = SpacesRouteImport.update({
+  id: '/spaces',
+  path: '/spaces',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TermsRoute = TermsRouteImport.update({
@@ -59,9 +74,24 @@ const TermsRoute = TermsRouteImport.update({
   path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ThreadsRoute = ThreadsRouteImport.update({
+  id: '/threads',
+  path: '/threads',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WindowsRoute = WindowsRouteImport.update({
   id: '/windows',
   path: '/windows',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BlogIndexRoute = BlogIndexRouteImport.update({
+  id: '/blog/',
+  path: '/blog/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BlogSlugRoute = BlogSlugRouteImport.update({
+  id: '/blog/$slug',
+  path: '/blog/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -72,9 +102,14 @@ export interface FileRoutesByFullPath {
   '/help': typeof HelpRoute
   '/linux': typeof LinuxRoute
   '/mac': typeof MacRoute
+  '/mcp': typeof McpRoute
   '/privacy': typeof PrivacyRoute
+  '/spaces': typeof SpacesRoute
   '/terms': typeof TermsRoute
+  '/threads': typeof ThreadsRoute
   '/windows': typeof WindowsRoute
+  '/blog/$slug': typeof BlogSlugRoute
+  '/blog/': typeof BlogIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -83,9 +118,14 @@ export interface FileRoutesByTo {
   '/help': typeof HelpRoute
   '/linux': typeof LinuxRoute
   '/mac': typeof MacRoute
+  '/mcp': typeof McpRoute
   '/privacy': typeof PrivacyRoute
+  '/spaces': typeof SpacesRoute
   '/terms': typeof TermsRoute
+  '/threads': typeof ThreadsRoute
   '/windows': typeof WindowsRoute
+  '/blog/$slug': typeof BlogSlugRoute
+  '/blog': typeof BlogIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -95,9 +135,14 @@ export interface FileRoutesById {
   '/help': typeof HelpRoute
   '/linux': typeof LinuxRoute
   '/mac': typeof MacRoute
+  '/mcp': typeof McpRoute
   '/privacy': typeof PrivacyRoute
+  '/spaces': typeof SpacesRoute
   '/terms': typeof TermsRoute
+  '/threads': typeof ThreadsRoute
   '/windows': typeof WindowsRoute
+  '/blog/$slug': typeof BlogSlugRoute
+  '/blog/': typeof BlogIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -108,9 +153,14 @@ export interface FileRouteTypes {
     | '/help'
     | '/linux'
     | '/mac'
+    | '/mcp'
     | '/privacy'
+    | '/spaces'
     | '/terms'
+    | '/threads'
     | '/windows'
+    | '/blog/$slug'
+    | '/blog/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -119,9 +169,14 @@ export interface FileRouteTypes {
     | '/help'
     | '/linux'
     | '/mac'
+    | '/mcp'
     | '/privacy'
+    | '/spaces'
     | '/terms'
+    | '/threads'
     | '/windows'
+    | '/blog/$slug'
+    | '/blog'
   id:
     | '__root__'
     | '/'
@@ -130,9 +185,14 @@ export interface FileRouteTypes {
     | '/help'
     | '/linux'
     | '/mac'
+    | '/mcp'
     | '/privacy'
+    | '/spaces'
     | '/terms'
+    | '/threads'
     | '/windows'
+    | '/blog/$slug'
+    | '/blog/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -142,9 +202,14 @@ export interface RootRouteChildren {
   HelpRoute: typeof HelpRoute
   LinuxRoute: typeof LinuxRoute
   MacRoute: typeof MacRoute
+  McpRoute: typeof McpRoute
   PrivacyRoute: typeof PrivacyRoute
+  SpacesRoute: typeof SpacesRoute
   TermsRoute: typeof TermsRoute
+  ThreadsRoute: typeof ThreadsRoute
   WindowsRoute: typeof WindowsRoute
+  BlogSlugRoute: typeof BlogSlugRoute
+  BlogIndexRoute: typeof BlogIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -191,11 +256,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MacRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/mcp': {
+      id: '/mcp'
+      path: '/mcp'
+      fullPath: '/mcp'
+      preLoaderRoute: typeof McpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/privacy': {
       id: '/privacy'
       path: '/privacy'
       fullPath: '/privacy'
       preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/spaces': {
+      id: '/spaces'
+      path: '/spaces'
+      fullPath: '/spaces'
+      preLoaderRoute: typeof SpacesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/terms': {
@@ -205,11 +284,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/threads': {
+      id: '/threads'
+      path: '/threads'
+      fullPath: '/threads'
+      preLoaderRoute: typeof ThreadsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/windows': {
       id: '/windows'
       path: '/windows'
       fullPath: '/windows'
       preLoaderRoute: typeof WindowsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/blog/': {
+      id: '/blog/'
+      path: '/blog'
+      fullPath: '/blog/'
+      preLoaderRoute: typeof BlogIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/blog/$slug': {
+      id: '/blog/$slug'
+      path: '/blog/$slug'
+      fullPath: '/blog/$slug'
+      preLoaderRoute: typeof BlogSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -222,9 +322,14 @@ const rootRouteChildren: RootRouteChildren = {
   HelpRoute: HelpRoute,
   LinuxRoute: LinuxRoute,
   MacRoute: MacRoute,
+  McpRoute: McpRoute,
   PrivacyRoute: PrivacyRoute,
+  SpacesRoute: SpacesRoute,
   TermsRoute: TermsRoute,
+  ThreadsRoute: ThreadsRoute,
   WindowsRoute: WindowsRoute,
+  BlogSlugRoute: BlogSlugRoute,
+  BlogIndexRoute: BlogIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
