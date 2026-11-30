@@ -41,12 +41,12 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[path = "../platform/linux/active_window.rs"]
 mod active_window;
 mod agents_core;
-mod bc_api;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/awake.rs"]
 mod awake;
 mod awake_host;
 mod bar_picks_host;
+mod bc_api;
 mod browser_windows;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/clock.rs"]
