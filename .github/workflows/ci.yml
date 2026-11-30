@@ -42,6 +42,8 @@ jobs:
             .github/scripts/tree-proven.sh
             .github/scripts/ci-changes.cjs
             .github/scripts/ci-changes.test.cjs
+            .github/scripts/ci-changes.sh
+            .github/scripts/ci-changes-test.sh
             .github/actions/ci-changes/
             tools/core-same.sh
             tools/core-same-test.sh
@@ -60,6 +62,7 @@ jobs:
       - run: tools/engine-fetch-test.sh
       - run: tools/update-order-test.sh
       - run: node --test .github/scripts/ci-changes.test.cjs
+      - run: .github/scripts/ci-changes-test.sh
 
       - id: detect
         uses: ./.github/actions/ci-changes

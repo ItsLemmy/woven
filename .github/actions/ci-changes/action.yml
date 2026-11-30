@@ -31,43 +31,5 @@ runs:
         EVENT_NAME: ${{ github.event_name }}
         BEFORE_SHA: ${{ github.event.before }}
         GH_TOKEN: ${{ github.token }}
-      run: |
-        set -uo pipefail
-
-        decide() {
-          node .github/scripts/ci-changes.cjs "$@" | tee -a "$GITHUB_OUTPUT"
-          exit "${PIPESTATUS[0]}"
-        }
-
-        fail_open() {
-          echo "$* Running every job."
-          echo "abi_breaking=true" >> "$GITHUB_OUTPUT"
-          decide
-        }
-
-        if [[ "$EVENT_NAME" == pull_request ]]; then
-          base=HEAD^1
-        elif [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
-          base=$(git merge-base origin/main HEAD) || fail_open "No merge base with main."
-        else
-          git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null \
-            || git fetch --quiet --no-tags --filter=blob:none origin "$BEFORE_SHA" \
-            || fail_open "Could not fetch ${BEFORE_SHA}."
-          base=$BEFORE_SHA
-        fi
-
-        git diff --name-only --no-renames "$base" HEAD > "$RUNNER_TEMP/changed-paths" \
-          || fail_open "Could not diff against ${base}."
-        if tools/core-same.sh --abi "$base" HEAD core/public/browser_core.h; then
-          echo "abi_breaking=false" >> "$GITHUB_OUTPUT"
-        else
-          echo "abi_breaking=true" >> "$GITHUB_OUTPUT"
-        fi
-        while IFS= read -r path; do
-          case $path in
-            core/*) tools/core-same.sh "$base" HEAD "$path" && continue ;;
-          esac
-          echo "$path"
-        done < "$RUNNER_TEMP/changed-paths" > "$RUNNER_TEMP/compiled-paths"
-        decide --paths "$RUNNER_TEMP/compiled-paths"
+      run: bash .github/scripts/ci-changes.sh
 
