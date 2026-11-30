@@ -621,7 +621,6 @@ fn the_command_and_skill_keep_the_servers_name() {
         assert_eq!(LINK, env!("COMMAND_NAME"));
     } else {
         assert_eq!(LINK, format!("{}-dev", env!("COMMAND_NAME")));
-        assert_ne!(LINK, env!("COMMAND_NAME"));
         assert_ne!(OLD_LINK, env!("APP_NAME"));
     }
 }
