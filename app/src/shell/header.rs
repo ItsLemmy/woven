@@ -473,7 +473,7 @@ impl Shell {
     }
 
     pub fn open_in_profile(&mut self, tab: u64, profile: u64, cx: &mut Context<Self>) {
-        let url = self.page(tab).url;
+        let url = self.page(tab).url.clone();
         let Some(space) = self.users_space_in(profile) else {
             return;
         };
@@ -626,23 +626,25 @@ impl Shell {
         let leaf_end = end + slots * TOOL_PITCH;
         let leaf = self.battery_saver.map(|_| {
             let drawn = self.battery_leaf_drawn.clone();
-            let frame = canvas(
-                move |bounds, _, _| {
-                    if drawn.replace(Some(bounds)) != Some(bounds) {
-                        let (origin, size) = (bounds.origin, bounds.size);
-                        log!(
-                            "browser: battery saver leaf at {} {} {} {}",
-                            f32::from(origin.x),
-                            f32::from(origin.y),
-                            f32::from(size.width),
-                            f32::from(size.height),
-                        );
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full();
+            let frame = crate::draws_logged().then(|| {
+                canvas(
+                    move |bounds, _, _| {
+                        if drawn.replace(Some(bounds)) != Some(bounds) {
+                            let (origin, size) = (bounds.origin, bounds.size);
+                            log!(
+                                "browser: battery saver leaf at {} {} {} {}",
+                                f32::from(origin.x),
+                                f32::from(origin.y),
+                                f32::from(size.width),
+                                f32::from(size.height),
+                            );
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            });
             self.field_tool("battery-saver", leaf_end)
                 .opacity(1.)
                 .when(self.a11y, |button| button.button_named("Battery Saver"))
@@ -661,7 +663,7 @@ impl Shell {
                         .size(px(URL_BUTTON_GLYPH))
                         .text_color(self.palette.glyph(1.)),
                 )
-                .child(frame)
+                .children(frame)
         });
         let engine = self.engine_mark(self.field_tab());
         let key = (self.field_tab() != 0)

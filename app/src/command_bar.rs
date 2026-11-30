@@ -899,12 +899,14 @@ pub fn show(
         .as_ref()
         .map_or(Target::NewTab, |&(tab, _)| Target::Tab(tab));
     let text = editing.map(|(_, url)| url).unwrap_or_default();
-    let ids: Vec<String> = tabs
-        .iter()
-        .take(shell::BAR_TABS_SHOWN)
-        .map(|tab| tab.tab.to_string())
-        .collect();
-    log!("browser: command bar tabs {}", ids.join(" "));
+    if crate::logging() {
+        let ids: Vec<String> = tabs
+            .iter()
+            .take(shell::BAR_TABS_SHOWN)
+            .map(|tab| tab.tab.to_string())
+            .collect();
+        log!("browser: command bar tabs {}", ids.join(" "));
+    }
     let place = if field.is_some() {
         "over the URL field"
     } else {
@@ -980,8 +982,10 @@ pub fn show_in(
 }
 
 pub fn show_spaces(spaces: Vec<shell::BarSpace>, bar: Bounds<Pixels>, cx: &mut App) {
-    let ids: Vec<String> = spaces.iter().map(|space| space.space.to_string()).collect();
-    log!("browser: command bar lists spaces {}", ids.join(" "));
+    if crate::logging() {
+        let ids: Vec<String> = spaces.iter().map(|space| space.space.to_string()).collect();
+        log!("browser: command bar lists spaces {}", ids.join(" "));
+    }
     let Some(window) = cx.try_global::<CommandBarWindow>().cloned() else {
         return;
     };
@@ -1000,12 +1004,14 @@ pub fn show_spaces(spaces: Vec<shell::BarSpace>, bar: Bounds<Pixels>, cx: &mut A
 }
 
 pub fn show_tabs(tabs: Vec<shell::BarTab>, cx: &mut App) {
-    let ids: Vec<String> = tabs
-        .iter()
-        .take(shell::BAR_ROWS)
-        .map(|tab| tab.tab.to_string())
-        .collect();
-    log!("browser: command bar searches tabs {}", ids.join(" "));
+    if crate::logging() {
+        let ids: Vec<String> = tabs
+            .iter()
+            .take(shell::BAR_ROWS)
+            .map(|tab| tab.tab.to_string())
+            .collect();
+        log!("browser: command bar searches tabs {}", ids.join(" "));
+    }
     if let Some(host) = reset(
         Target::Tabs,
         SharedString::default(),
@@ -1261,26 +1267,28 @@ pub fn suggested(text: String, rows: Vec<Suggestion>, cx: &mut App) {
             {
                 return;
             }
-            let urls: Vec<String> = rows
-                .iter()
-                .map(|row| {
-                    let tab = match row.tab {
-                        0 => String::new(),
-                        tab => format!(" tab {tab}"),
-                    };
-                    let site = match row.keyword.as_str() {
-                        "" => String::new(),
-                        keyword => format!(" site {keyword}"),
-                    };
-                    let removable = if row.removable { " removable" } else { "" };
-                    format!("{}{tab}{site}{removable}", row.url)
-                })
-                .collect();
-            log!(
-                "browser: command bar suggestions \"{text}\" in {:.1} ms: {}",
-                bar.asked_at.elapsed().as_secs_f64() * 1000.,
-                urls.join(", ")
-            );
+            if crate::logging() {
+                let urls: Vec<String> = rows
+                    .iter()
+                    .map(|row| {
+                        let tab = match row.tab {
+                            0 => String::new(),
+                            tab => format!(" tab {tab}"),
+                        };
+                        let site = match row.keyword.as_str() {
+                            "" => String::new(),
+                            keyword => format!(" site {keyword}"),
+                        };
+                        let removable = if row.removable { " removable" } else { "" };
+                        format!("{}{tab}{site}{removable}", row.url)
+                    })
+                    .collect();
+                log!(
+                    "browser: command bar suggestions \"{text}\" in {:.1} ms: {}",
+                    bar.asked_at.elapsed().as_secs_f64() * 1000.,
+                    urls.join(", ")
+                );
+            }
             let address = (rows.first())
                 .filter(|row| row.completion.is_empty() && text.contains(['.', ':', '/']))
                 .map(|row| row.url.clone());
@@ -1331,6 +1339,9 @@ pub fn suggested(text: String, rows: Vec<Suggestion>, cx: &mut App) {
                 "browser: command bar rows for \"{text}\" in {:.1} ms",
                 started.elapsed().as_secs_f64() * 1000.
             );
+            if !crate::logging() {
+                return;
+            }
             let listed: Vec<String> = bar
                 .rows
                 .iter()

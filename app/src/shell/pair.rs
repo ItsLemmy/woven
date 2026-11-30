@@ -168,7 +168,7 @@ impl Shell {
             .on_click(cx.listener(move |shell, _, _, cx| shell.cancel_pair(tab, cx)));
         Some(
             self.plate("pair")
-                .child(card_listener("pair", &self.pair_drawn, tab))
+                .children(card_listener("pair", &self.pair_drawn, tab))
                 .child(
                     div()
                         .pr(px(BESIDE_CLOSE))
