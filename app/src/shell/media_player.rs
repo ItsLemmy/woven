@@ -17,7 +17,7 @@ use super::{
     TILE_RADIUS, TITLE,
     access::Accessible,
     new_space::ease_out,
-    permission::{card_listener, part_listener},
+    permission::{card_listener, part_place},
 };
 use crate::tokens::shell::media::motion::{DRAWER, FOLD, OPEN, WAIT};
 use crate::tokens::shell::{
@@ -683,7 +683,7 @@ impl Shell {
             .h(px(MEDIA_SLIDER_TRACK))
             .rounded_full()
             .bg(self.palette.text(DISABLED))
-            .children(part_listener(
+            .child(part_place(
                 "media volume".into(),
                 &self.media_stack.track,
                 tab,

@@ -275,19 +275,25 @@ pub(super) fn part_listener(
     drawn: &Rc<Cell<Option<Bounds<Pixels>>>>,
     tab: u64,
 ) -> Option<impl IntoElement + use<>> {
+    crate::draws_logged().then(|| part_place(what, drawn, tab))
+}
+
+pub(super) fn part_place(
+    what: String,
+    drawn: &Rc<Cell<Option<Bounds<Pixels>>>>,
+    tab: u64,
+) -> impl IntoElement + use<> {
     let drawn = drawn.clone();
-    crate::draws_logged().then(|| {
-        canvas(
-            move |bounds, _, _| {
-                logged_at(&what, &drawn, tab, bounds);
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-    })
+    canvas(
+        move |bounds, _, _| {
+            logged_at(&what, &drawn, tab, bounds);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 pub(super) fn logged_at(
