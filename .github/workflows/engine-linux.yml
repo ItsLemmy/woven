@@ -19,7 +19,7 @@ on:
       - engine/tree.sh
       - engine/linux/**
       - engine/icons.py
-      - app/platform/windows/package/Assets/ilo.ico
+      - app/platform/windows/package/Assets/woven.ico
       - .github/workflows/engine-linux.yml
 
 concurrency:

@@ -54,7 +54,7 @@ if [ -z "$alone" ]; then
   cp -r "$engine/." "$stage/app/"
   rm -f "$stage/app/chrome.dll.lib" "$stage/app/.from"
 fi
-cp "$dll" "$bridge" "$here/Assets/ilo.ico" "$stage/app/"
+cp "$dll" "$bridge" "$here/Assets/woven.ico" "$stage/app/"
 mkdir "$stage/app/bin"
 cp "$command" "$stage/app/bin/$product.exe"
 cp -R "$("$app/fetch-ublock.sh")" "$stage/app/ublock"
