@@ -462,6 +462,7 @@ impl Edit {
                     .task(agent.clone(), crate::agents::task::TaskAction::Restore, cx);
                 Some(Edit::DismissTask(agent))
             }
+            Edit::DismissTask(agent) if shell.thread_runs(&agent) => None,
             Edit::DismissTask(agent) => {
                 shell
                     .browser

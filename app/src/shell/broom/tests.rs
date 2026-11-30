@@ -670,3 +670,26 @@ fn clear_shows_for_the_keys_on_its_line_and_for_a_screen_reader(cx: &mut TestApp
     pointer(cx, false);
     assert_eq!(clear_drawn(&shell, cx), 1.);
 }
+
+#[gpui::test]
+fn clear_forgets_its_hover_once_the_day_is_empty(cx: &mut TestAppContext) {
+    let (shell, cx, _) = plain(cx, vec![10], None);
+    pointer(cx, false);
+    shell.update(cx, |shell, cx| {
+        shell.clear_hovered = true;
+        shell.set_tabs(
+            1,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Folders::default(),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| {
+        shell.set_tabs(1, Vec::new(), vec![12], Vec::new(), Folders::default(), cx)
+    });
+    pointer(cx, false);
+    assert_eq!(clear_drawn(&shell, cx), 0.);
+}

@@ -2112,3 +2112,21 @@ fn undoing_clear_brings_its_threads_back_with_its_tabs(cx: &mut TestAppContext) 
         "{calls:?}"
     );
 }
+
+#[gpui::test]
+fn redoing_clear_leaves_a_thread_that_runs_again(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with(cx, vec![card(1, Dot::Done)]);
+    shell.update(cx, |shell, cx| {
+        shell.run(Command::Clear, "sidebar", cx);
+        assert!(shell.undo(cx));
+        shell.set_task_cards(vec![card(1, Dot::Working)], cx);
+    });
+    host.take();
+    shell.update(cx, |shell, cx| _ = shell.redo(cx));
+    let calls = host.take();
+    assert!(calls.contains(&"clear".to_string()), "{calls:?}");
+    assert!(
+        !calls.iter().any(|call| call.starts_with("task ")),
+        "{calls:?}"
+    );
+}

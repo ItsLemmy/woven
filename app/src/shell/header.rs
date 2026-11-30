@@ -926,8 +926,17 @@ impl Shell {
         }
     }
 
-    pub(super) fn step_clear(&mut self, window: &mut Window) {
+    pub(super) fn step_clear(&mut self, window: &mut Window, cx: &App) {
+        if self.today().is_empty() {
+            self.clear_hovered = false;
+            self.broom_hovered = false;
+        }
         let pointed = self.clear_pointed();
+        if self.a11y || crate::motion::still(cx) {
+            self.clear_on = pointed;
+            self.clear_fade = None;
+            return;
+        }
         if pointed != self.clear_on {
             self.clear_fade = Some((self.clock.now(), self.clear_fading()));
             self.clear_on = pointed;

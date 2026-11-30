@@ -3948,7 +3948,7 @@ impl Render for Shell {
             self.step_scroll_edge(window, cx);
         }
         self.step_tools(window);
-        self.step_clear(window);
+        self.step_clear(window, cx);
         self.step_pinned_turn(window);
         self.step_split_folds(window, cx);
         self.step_empty(window, cx);
@@ -4491,7 +4491,7 @@ impl Shell {
             })
             .child(
                 row_box().child(plate(plus, new_tab).when(!today.is_empty(), |plate| {
-                    let clear = clear_label(&self.palette, self.palette.tertiary());
+                    let clear = clear_label(&self.palette, self.palette.tertiary()).opacity(0.);
                     plate.child(today_line(
                         &self.palette,
                         self.hairline(),
@@ -4681,7 +4681,7 @@ impl Shell {
         self.step_form_going(cx);
         self.step_scroll_edge(window, cx);
         self.step_tools(window);
-        self.step_clear(window);
+        self.step_clear(window, cx);
         self.step_pinned_turn(window);
         self.step_split_folds(window, cx);
         self.step_task_list(window, cx);

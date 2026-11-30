@@ -1601,11 +1601,15 @@ impl Shell {
         let threads = self.finished_today_threads();
         let clear = self.clear_now(cx);
         for agent in &threads {
+            self.keep_stood(agent);
             self.browser
                 .task(agent.clone(), task::TaskAction::Dismiss, cx);
         }
         if !threads.is_empty() {
             log!("browser: cleared {} threads", threads.len());
+            self.closed_preview = None;
+            self.closed_pinned = None;
+            self.closed_task = None;
         }
         let mut back: Vec<Edit> = (clear.into_iter())
             .map(|clear| Edit::UndoClear { space, clear })
@@ -1616,6 +1620,12 @@ impl Shell {
             _ => Some(Edit::Many(back)),
         };
         self.keep(What::CLEAR, back, cx);
+    }
+
+    pub(super) fn thread_runs(&self, agent: &str) -> bool {
+        (self.task_cards.iter()).any(|card| {
+            card.agent == agent && matches!(card.dot, task::Dot::Working | task::Dot::Waiting)
+        })
     }
 
     fn finished_today_threads(&self) -> Vec<SharedString> {
