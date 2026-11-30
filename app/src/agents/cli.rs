@@ -8,14 +8,24 @@ pub const PROGRAM: &str = if cfg!(windows) {
     "ilo-command"
 };
 
-pub const LINK: &str = env!("COMMAND_NAME");
+pub const LINK: &str = if cfg!(feature = "prod") {
+    env!("COMMAND_NAME")
+} else {
+    concat!(env!("COMMAND_NAME"), "-dev")
+};
 
-pub const FILE: &str = concat!(env!("COMMAND_NAME"), "-command");
+pub const FILE: &str = if cfg!(feature = "prod") {
+    concat!(env!("COMMAND_NAME"), "-command")
+} else {
+    concat!(env!("COMMAND_NAME"), "-dev-command")
+};
 
 pub const OLD_LINK: &str = if cfg!(feature = "rework") {
     LINK
-} else {
+} else if cfg!(feature = "prod") {
     env!("APP_NAME")
+} else {
+    concat!(env!("APP_NAME"), "-dev")
 };
 
 pub fn renamed(old: &str, new: &str) -> bool {
@@ -598,6 +608,22 @@ impl PathStore for Registry {
 #[cfg(windows)]
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn the_command_and_skill_keep_the_servers_name() {
+    assert_eq!(LINK, super::server_name());
+    assert_eq!(OLD_LINK, super::old_server_name());
+    assert_eq!(super::skill::name(), LINK);
+    assert_eq!(FILE, format!("{LINK}-command"));
+    if cfg!(feature = "prod") {
+        assert_eq!(LINK, env!("COMMAND_NAME"));
+    } else {
+        assert_eq!(LINK, format!("{}-dev", env!("COMMAND_NAME")));
+        assert_ne!(LINK, env!("COMMAND_NAME"));
+        assert_ne!(OLD_LINK, env!("APP_NAME"));
+    }
 }
 
 #[cfg(test)]
