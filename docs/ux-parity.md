@@ -55,7 +55,7 @@ Open parity items not yet built or verified. For shipped behavior, the code (`ap
 | [ ] | Mini Player hover | 4 | Built: flat black 0.35 scrim over 200 ms, close top-left and back-to-tab top-right. To tick: `media` run capture under pointer | Dia 1.50.1 rec |
 | [ ] | Mini Player throw | 4 | Built (#2099): > 350 pt/s or > 6 pt throw to corner ±45°, 10 in, spring 0.9 s / ζ 0.9, 40 pt side catch. To tick: `./check.sh media` captures on Mac and manual throw check on Windows | Dia 1.53.0 bin, owner |
 | [ ] | Themes: texture | 4 | Built: four woven textures (Noise, Dust, Weave, Fleck), quarter strength when inactive, imported from Arc (picker currently offers none) | Arc 1.167, Arc 1.170 rec |
-| [ ] | Agent confirmations, handoffs, take over, status, activity, allowed sites with Revoke | 4 | Built and driven in `./check.sh mcp` and `agents` except time limits (confirm 5 min, handoff 15 min). To tick: verify time limits (#2184) | decision 8, Ours |
+| [ ] | Agent confirmations, handoffs, take over, status, activity, allowed sites with Revoke | 4 | Built and driven in `./check.sh mcp` and `agents` except time limits (confirm 5 min, handoff 15 min). To tick: verify time limits (#2184) | Ours |
 
 ## Later
 

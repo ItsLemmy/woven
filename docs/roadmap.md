@@ -12,7 +12,7 @@ Ardia's Dia spec and parity list, merged with Arc 1.170 captures (60–120 fps r
 
 GPUI and a prebuilt Chromium in one Mac process, to settle the run loop, native page view, overlays over the page, focus, keyboard and IME. A no-go meant Chromium Views.
 
-**Met, go:** `spikes/gpui-cef/` and `spikes/gpui-ardia/` at `91ddfe6` (decision 4).
+**Met, go:** `spikes/gpui-cef/` and `spikes/gpui-ardia/` at `91ddfe6`.
 
 ## Phase 2: engine
 
@@ -30,13 +30,13 @@ Sidebar, Spaces (with the Agent Space kind in the data model), command bar, spli
 
 Peek, Little woven, link rules (Arc's Air Traffic Control), themes, Boosts, end-to-end encrypted sync (not iCloud-only), Widevine, passkeys, and Boards (#3073).
 
-Agents (decision 8): built-in local MCP server, isolated Agent Spaces (#1080), unthrottled hidden tabs, engine-native page access, per-agent and per-site permissions with activity log, human handoff, and tasks asked from ⌘T using the user's own `claude` or `codex` CLI.
+Agents: built-in local MCP server, isolated Agent Spaces (#1080), unthrottled hidden tabs, engine-native page access, per-agent and per-site permissions with activity log, human handoff, and tasks asked from ⌘T using the user's own `claude` or `codex` CLI.
 
 **Partly met.** Built: Peek, Little woven, link rules, themes, Boosts (CSS, Zap, visual editor, Arrange), passkeys, Mac WebKit FairPlay and Linux Widevine DRM, and the agents stack (#1481, #1750, #1858). Open: sync (#589, core and UI implemented, tracking issue still open), Chromium Widevine on Mac and Windows (#649), Boards (#3073), Boost scripts, and remaining rows in [ux-parity.md](ux-parity.md).
 
 ## Phase 5: Windows, then Linux
 
-Per platform: platform layer, packaging, updater, signing. Linux runs on native Wayland and X11 (decision 3); on wlroots' XWayland, panels can't keep keyboard focus, so use native Wayland there (#1646).
+Per platform: platform layer, packaging, updater, signing. Linux runs on native Wayland and X11; on wlroots' XWayland, panels can't keep keyboard focus, so use native Wayland there (#1646).
 
 **Done when** each platform passes the MVP parity checklist and the performance gate (on Linux, both native Wayland and X11). **Partly met:** both ship with updates, but Windows builds are unsigned (#2180), some per-OS check runs remain open (`tools/runs-per-os.py`, #2179), and the performance gate doesn't hold yet.
 
