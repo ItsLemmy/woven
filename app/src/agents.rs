@@ -683,18 +683,14 @@ pub struct Agents {
     skills_shown: (u64, Vec<(skill::Kept, skill::Place)>),
     live: HashSet<String>,
     log: Vec<Activity>,
-    reading: HashMap<u64, Reading>,
+    in_flight: InFlight,
+    ctx: CallCtx,
     next_request: u64,
     current: HashMap<(String, u64), u64>,
     opened: HashSet<u64>,
-    closing: HashMap<u64, Vec<Closing>>,
     loading_late: HashMap<u64, (String, u64)>,
     gone: HashMap<u64, (String, Gone)>,
-    acting: HashMap<u64, Acting>,
-    sending: HashMap<u64, Sending>,
     saved_reading: HashMap<u64, ReadDone>,
-    pdf_reading: HashMap<u64, file_calls::PdfDone>,
-    putting: HashMap<u64, file_calls::Putting>,
     uploads: u64,
     refs: HashMap<u64, page::Refs>,
     outlines: HashMap<u64, page::Outline>,
@@ -706,29 +702,123 @@ pub struct Agents {
     sound: bool,
     folders: folders::Folders,
     logged: u64,
-    describing: HashMap<u64, Act>,
-    downloading: HashMap<u64, Downloading>,
     grants: HashMap<String, HashMap<String, bool>>,
     fenced: Vec<String>,
     sensitive: sensitive::Sensitive,
     cleared: HashMap<u64, Cleared>,
     doing: HashMap<String, SharedString>,
-    searching: bool,
-    strand_calling: Option<String>,
-    calling: u64,
     stepping_from: HashMap<(String, u64), (u64, u64)>,
     held: HashMap<u64, Held>,
     in_field: HashSet<u64>,
-    typing: Vec<(Option<String>, Call)>,
     unkept: kept::unkept::Unkept,
     dialogs: HashMap<u64, (DialogKind, String)>,
-    runs: Vec<Run>,
-    stepping: Option<(String, u64)>,
     tasks: task::Tasks,
     pins: HashMap<u64, String>,
     scripts: bool,
     script_event: u64,
     profiles: profiles::Profiles,
+}
+
+#[derive(Default)]
+struct InFlight {
+    reading: HashMap<u64, Reading>,
+    closing: HashMap<u64, Vec<Closing>>,
+    acting: HashMap<u64, Acting>,
+    describing: HashMap<u64, Act>,
+    sending: HashMap<u64, Sending>,
+    pdf_reading: HashMap<u64, file_calls::PdfReading>,
+    putting: HashMap<u64, file_calls::Putting>,
+    downloading: HashMap<u64, Downloading>,
+    runs: Vec<Run>,
+    typing: Vec<(Option<String>, Call)>,
+}
+
+#[derive(Clone, Copy)]
+struct Of<'a> {
+    agent: &'a str,
+    connection: u64,
+    tab: Option<u64>,
+}
+
+impl<'a> Of<'a> {
+    fn on(agent: &'a str, connection: u64, tab: u64) -> Self {
+        Of {
+            agent,
+            connection,
+            tab: Some(tab),
+        }
+    }
+
+    fn by(agent: &'a str, connection: u64) -> Self {
+        Of {
+            agent,
+            connection,
+            tab: None,
+        }
+    }
+}
+
+impl InFlight {
+    fn cancel(&mut self, which: impl Fn(Of) -> bool) -> Cancelled {
+        let InFlight {
+            reading,
+            closing,
+            acting,
+            describing,
+            sending,
+            pdf_reading,
+            putting,
+            downloading,
+            runs,
+            typing,
+        } = self;
+        let mut replies = Vec::new();
+        let gone = reading.extract_if(|_, it| which(Of::on(&it.agent, it.connection, it.tab)));
+        replies.extend(gone.map(|(_, it)| it.reply));
+        for (&tab, each) in closing.iter_mut() {
+            let gone = each.extract_if(.., |it| which(Of::on(&it.agent, it.connection, tab)));
+            replies.extend(gone.map(|it| it.reply));
+        }
+        closing.retain(|_, each| !each.is_empty());
+        let gone = acting.extract_if(|_, it| which(Of::on(&it.agent, it.connection, it.tab)));
+        replies.extend(gone.map(|(_, it)| it.reply));
+        let gone = describing.extract_if(|_, it| which(Of::on(&it.agent, it.connection, it.tab)));
+        replies.extend(gone.map(|(_, it)| it.reply));
+        let gone = sending.extract_if(|_, it| which(Of::on(&it.agent, it.connection, it.tab)));
+        replies.extend(gone.map(|(_, it)| it.reply));
+        let gone = pdf_reading.extract_if(|_, it| which(Of::by(&it.agent, it.connection)));
+        replies.extend(gone.map(|(_, it)| it.reply));
+        let gone =
+            putting.extract_if(|_, it| which(Of::on(&it.act.agent, it.act.connection, it.act.tab)));
+        for (_, it) in gone {
+            #[cfg(unix)]
+            files::give::forget(&it.into);
+            replies.push(it.act.reply);
+        }
+        let gone = downloading.extract_if(|_, it| which(Of::by(&it.agent, it.connection)));
+        replies.extend(gone.map(|(_, it)| it.reply));
+        let gone = runs.extract_if(.., |it| which(Of::on(&it.agent, it.connection, it.tab)));
+        replies.extend(gone.map(|it| it.reply));
+        let mut typed = Vec::new();
+        for (_, it) in typing.extract_if(.., |(_, it)| which(Of::by(&it.agent, it.connection))) {
+            typed.push((it.agent, it.id));
+            replies.push(it.reply);
+        }
+        Cancelled { replies, typed }
+    }
+}
+
+struct Cancelled {
+    replies: Vec<mpsc::Sender<ToolResult>>,
+    typed: Vec<(String, u64)>,
+}
+
+#[derive(Default)]
+struct CallCtx {
+    strand: Option<String>,
+    call: u64,
+    searched: bool,
+    stepping: Option<(String, u64)>,
 }
 
 struct Run {
@@ -864,19 +954,14 @@ impl Agents {
             skills_shown: (0, Vec::new()),
             live: HashSet::new(),
             log: Vec::new(),
-            reading: HashMap::new(),
+            in_flight: InFlight::default(),
+            ctx: CallCtx::default(),
             next_request: 1,
             current: HashMap::new(),
             opened: HashSet::new(),
-            closing: HashMap::new(),
             loading_late: HashMap::new(),
             gone: HashMap::new(),
-            acting: HashMap::new(),
-            describing: HashMap::new(),
-            sending: HashMap::new(),
             saved_reading: HashMap::new(),
-            pdf_reading: HashMap::new(),
-            putting: HashMap::new(),
             uploads: 0,
             refs: HashMap::new(),
             outlines: HashMap::new(),
@@ -888,24 +973,17 @@ impl Agents {
             sound: false,
             folders: folders::Folders::default(),
             logged: 0,
-            downloading: HashMap::new(),
             grants: HashMap::new(),
             fenced: Vec::new(),
             sensitive: sensitive::Sensitive::default(),
             cleared: HashMap::new(),
             doing: HashMap::new(),
-            searching: false,
-            strand_calling: None,
-            calling: 0,
             stepping_from: HashMap::new(),
             pins: HashMap::new(),
             held: HashMap::new(),
             in_field: HashSet::new(),
-            typing: Vec::new(),
             unkept: Default::default(),
             dialogs: HashMap::new(),
-            runs: Vec::new(),
-            stepping: None,
             tasks: {
                 let mut tasks = task::Tasks::default();
                 tasks.dir = dir;
@@ -1094,7 +1172,6 @@ impl Agents {
             .collect();
         for agent in own {
             self.stop_task(&agent, cx);
-            self.reading.retain(|_, reading| reading.agent != agent);
             self.forget_waiting(&agent, None, cx);
             if let Some(task) = self.task_mut(&agent) {
                 task.end_run();
@@ -1197,7 +1274,6 @@ impl Agents {
         let apps: Vec<Client> = self.agents.iter().map(|agent| agent.client).collect();
         for client in apps {
             let agent = client.id();
-            self.reading.retain(|_, reading| reading.agent != agent);
             self.forget_waiting(agent, None, cx);
             if let Some((server, _)) = &self.server {
                 server.disconnect(agent);
@@ -1582,8 +1658,6 @@ impl Agents {
         self.agents.retain(|agent| agent.client != client);
         self.tokens_changed();
         self.save();
-        self.reading
-            .retain(|_, reading| reading.agent != client.id());
         self.forget_waiting(client.id(), None, cx);
         if let Some((server, _)) = &self.server {
             server.disconnect(client.id());
@@ -1700,7 +1774,7 @@ impl Agents {
             reply,
             note,
             from,
-        }) = self.reading.remove(&request)
+        }) = self.in_flight.reading.remove(&request)
         else {
             return;
         };
@@ -1841,14 +1915,37 @@ impl Agents {
         self.watch_strands(&agent, cx)
     }
 
-    fn as_strand<T>(&mut self, strand: &str, then: impl FnOnce(&mut Self) -> T) -> T {
-        let was = self.strand_calling.clone();
-        if !strand.is_empty() {
-            self.strand_calling = Some(strand.to_string());
-        }
+    fn within<F, T>(
+        &mut self,
+        field: fn(&mut CallCtx) -> &mut F,
+        value: F,
+        then: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let was = std::mem::replace(field(&mut self.ctx), value);
         let done = then(self);
-        self.strand_calling = was;
+        *field(&mut self.ctx) = was;
         done
+    }
+
+    fn as_strand<T>(&mut self, strand: &str, then: impl FnOnce(&mut Self) -> T) -> T {
+        let strand = match strand.is_empty() {
+            true => self.ctx.strand.clone(),
+            false => Some(strand.to_string()),
+        };
+        self.within(|ctx| &mut ctx.strand, strand, then)
+    }
+
+    fn searching<T>(&mut self, searched: bool, then: impl FnOnce(&mut Self) -> T) -> T {
+        self.within(|ctx| &mut ctx.searched, searched, then)
+    }
+
+    fn stepping<T>(
+        &mut self,
+        (agent, connection): (&str, u64),
+        then: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let stepping = Some((agent.to_string(), connection));
+        self.within(|ctx| &mut ctx.stepping, stepping, then)
     }
 
     fn called(&mut self, mut call: Call, says: tools::Note, cx: &mut Context<Self>) {
@@ -1909,10 +2006,7 @@ impl Agents {
     }
 
     fn as_call<T>(&mut self, call: u64, then: impl FnOnce(&mut Self) -> T) -> T {
-        let was = std::mem::replace(&mut self.calling, call);
-        let done = then(self);
-        self.calling = was;
-        done
+        self.within(|ctx| &mut ctx.call, call, then)
     }
 
     fn note_failed(&mut self, agent: &str, call: u64, kind: Option<tools::Kind>, cx: &App) {
@@ -2019,7 +2113,7 @@ impl Agents {
             call.tool
         );
         self.mark_typing(&call.agent, call.id, true);
-        self.typing.push((self.strand_calling.clone(), call));
+        self.in_flight.typing.push((self.ctx.strand.clone(), call));
         cx.notify();
         None
     }
@@ -2032,14 +2126,14 @@ impl Agents {
         if !self.in_field.remove(&tab) {
             return;
         }
-        let waiting = std::mem::take(&mut self.typing);
+        let waiting = std::mem::take(&mut self.in_flight.typing);
         let (go, wait): (Vec<_>, Vec<_>) = (waiting.into_iter()).partition(|(_, call)| {
             !self
                 .tabs_of(call)
                 .iter()
                 .any(|tab| self.in_field.contains(tab))
         });
-        self.typing = wait;
+        self.in_flight.typing = wait;
         for (strand, call) in go {
             self.mark_typing(&call.agent, call.id, false);
             let site = site(&self.browser.tab(tab, cx).url);
@@ -2216,8 +2310,8 @@ impl Agents {
                     connection,
                     call: id,
                     action: "open_tab",
-                    searched: std::mem::take(&mut self.searching),
-                    strand: self.strand_calling.clone().unwrap_or_default(),
+                    searched: std::mem::take(&mut self.ctx.searched),
+                    strand: self.ctx.strand.clone().unwrap_or_default(),
                     tab: 0,
                     what: format!("open {host}"),
                     asks: String::new(),
@@ -2617,7 +2711,7 @@ impl Agents {
                     call: id,
                     action: "request",
                     searched: false,
-                    strand: self.strand_calling.clone().unwrap_or_default(),
+                    strand: self.ctx.strand.clone().unwrap_or_default(),
                     tab,
                     url: String::new(),
                     page: PageAction::Snapshot,
@@ -2749,29 +2843,29 @@ impl Agents {
         );
         let by = (run.agent.clone(), run.connection, run.call);
         if self.stopped_in_use((&by.0, by.1, by.2), &tool, run.tab, &reply, cx) {
-            return self.runs.push(run);
+            return self.in_flight.runs.push(run);
         }
         let call = run.call;
         if tool == "wait" || tool == "check" {
             return self.as_call(call, |agents| agents.wait(run, &step, reply, cx));
         }
-        self.stepping = Some((run.agent.clone(), run.connection));
         let show = run.show_now();
-        self.as_call(call, |agents| {
-            agents.page_tool(
-                &run.agent.clone(),
-                run.connection,
-                run.call,
-                &tool,
-                run.tab,
-                &step,
-                show,
-                reply,
-                cx,
-            )
+        self.stepping((&run.agent, run.connection), |agents| {
+            agents.as_call(call, |agents| {
+                agents.page_tool(
+                    &run.agent,
+                    run.connection,
+                    run.call,
+                    &tool,
+                    run.tab,
+                    &step,
+                    show,
+                    reply,
+                    cx,
+                )
+            })
         });
-        self.stepping = None;
-        self.runs.push(run);
+        self.in_flight.runs.push(run);
     }
 
     fn wait(
@@ -2820,21 +2914,21 @@ impl Agents {
                 ),
             };
             _ = reply.send(ToolResult::error(why));
-            return self.runs.push(run);
+            return self.in_flight.runs.push(run);
         };
-        self.stepping = Some((run.agent.clone(), run.connection));
         let logged = if check { "check" } else { "wait" };
         let before = next_entry_id();
-        let may = self.act_as(
-            &run.agent,
-            run.connection,
-            run.tab,
-            "snapshot",
-            logged,
-            &reply,
-            cx,
-        );
-        self.stepping = None;
+        let may = self.stepping((&run.agent, run.connection), |agents| {
+            agents.act_as(
+                &run.agent,
+                run.connection,
+                run.tab,
+                "snapshot",
+                logged,
+                &reply,
+                cx,
+            )
+        });
         let entry = Some(self.logged).filter(|entry| *entry >= before);
         if may {
             let id = self.next_request;
@@ -2874,7 +2968,7 @@ impl Agents {
             }
             run.wait = Some(wait);
         }
-        self.runs.push(run);
+        self.in_flight.runs.push(run);
     }
 
     fn waited(
@@ -2975,7 +3069,7 @@ impl Agents {
         cx.spawn(async move |agents, cx| {
             cx.background_executor().timer(after).await;
             _ = agents.update(cx, |agents, cx| {
-                let waiting = agents.runs.iter_mut().find_map(|run| {
+                let waiting = agents.in_flight.runs.iter_mut().find_map(|run| {
                     let wait = run.wait.as_mut().filter(|wait| wait.id == id)?;
                     let action = match wait.what {
                         WaitFor::Quiet => PageAction::Quiet,
@@ -2991,9 +3085,9 @@ impl Agents {
                     _ = look.send(ToolResult::text(String::new()));
                     return agents.advance(cx);
                 }
-                agents.stepping = Some((agent.clone(), connection));
-                let may = agents.may_look_again(&agent, connection, tab, "wait", &look, cx);
-                agents.stepping = None;
+                let may = agents.stepping((&agent, connection), |agents| {
+                    agents.may_look_again(&agent, connection, tab, "wait", &look, cx)
+                });
                 match may {
                     true => agents.look(&agent, connection, tab, action, look),
                     false => agents.advance(cx),
@@ -3031,7 +3125,7 @@ impl Agents {
             clicked: false,
             searched: false,
         };
-        self.acting.insert(request, acting);
+        self.in_flight.acting.insert(request, acting);
         self.act_in_page(agent, tab, request, action, 0, "");
     }
 
@@ -3052,18 +3146,18 @@ impl Agents {
 
     fn advance(&mut self, cx: &mut Context<Self>) {
         let mut at = 0;
-        while at < self.runs.len() {
-            match self.runs[at].step.try_recv() {
+        while at < self.in_flight.runs.len() {
+            match self.in_flight.runs[at].step.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => at += 1,
-                Err(mpsc::TryRecvError::Disconnected) => _ = self.runs.remove(at),
+                Err(mpsc::TryRecvError::Disconnected) => _ = self.in_flight.runs.remove(at),
                 Ok(answer) => {
-                    let mut run = self.runs.remove(at);
+                    let mut run = self.in_flight.runs.remove(at);
                     let answer = match run.wait.take() {
                         Some(wait) if !answer.error => {
                             match self.waited(&mut run, wait, answer, cx) {
                                 Some(answer) => answer,
                                 None => {
-                                    self.runs.push(run);
+                                    self.in_flight.runs.push(run);
                                     continue;
                                 }
                             }
@@ -3436,21 +3530,9 @@ impl Agents {
 
     pub fn stop_agent(&mut self, agent: &str, cx: &mut Context<Self>) {
         log!("browser: agent {agent} stopped");
-        let stopped = || ToolResult::failed(tools::Kind::Stopped, STOPPED);
-        for (_, reading) in self.reading.extract_if(|_, reading| reading.agent == agent) {
-            _ = reading.reply.send(stopped());
-        }
-        for (_, acting) in self.acting.extract_if(|_, acting| acting.agent == agent) {
-            _ = acting.reply.send(stopped());
-        }
-        for (_, act) in self.describing.extract_if(|_, act| act.agent == agent) {
-            _ = act.reply.send(stopped());
-        }
-        for (_, call) in self.typing.extract_if(.., |(_, call)| call.agent == agent) {
-            _ = call.reply.send(stopped());
-        }
-        for tab in self.held_from(agent) {
-            self.let_go(tab, held::Event::Stop { holder: true }, cx);
+        let stop = held::Event::Stop { holder: true };
+        for reply in self.cancel_in_flight(|whose, _| whose == agent, stop, cx) {
+            _ = reply.send(ToolResult::failed(tools::Kind::Stopped, STOPPED));
         }
         self.browser.disconnected(agent, cx);
         match Client::from_id(agent) {
@@ -3469,6 +3551,32 @@ impl Agents {
         }
         self.advance(cx);
         cx.notify();
+    }
+
+    fn cancel_in_flight(
+        &mut self,
+        whose: impl Fn(&str, u64) -> bool,
+        held: held::Event,
+        cx: &mut Context<Self>,
+    ) -> Vec<mpsc::Sender<ToolResult>> {
+        let mut replies = self.cancel_calls(|of| whose(of.agent, of.connection));
+        replies.extend(self.forget_opens(&whose));
+        let tabs = (self.held.iter())
+            .filter(|(_, each)| whose(&each.agent, each.connection))
+            .map(|(&tab, _)| tab)
+            .collect::<Vec<_>>();
+        for tab in tabs {
+            self.let_go(tab, held, cx);
+        }
+        replies
+    }
+
+    fn cancel_calls(&mut self, which: impl Fn(Of) -> bool) -> Vec<mpsc::Sender<ToolResult>> {
+        let Cancelled { replies, typed } = self.in_flight.cancel(which);
+        for (agent, call) in typed {
+            self.mark_typing(&agent, call, false);
+        }
+        replies
     }
 
     fn held_from(&self, agent: &str) -> Vec<u64> {
@@ -3550,8 +3658,8 @@ impl Agents {
             connection,
             call,
             action: "snapshot",
-            searched: std::mem::take(&mut self.searching),
-            strand: self.strand_calling.clone().unwrap_or_default(),
+            searched: std::mem::take(&mut self.ctx.searched),
+            strand: self.ctx.strand.clone().unwrap_or_default(),
             tab,
             url: String::new(),
             page: PageAction::Snapshot,
@@ -3826,9 +3934,7 @@ impl Agents {
             false => "open_tab",
         }
         .into();
-        self.searching = true;
-        self.dispatch(call, cx);
-        self.searching = false;
+        self.searching(true, |agents| agents.dispatch(call, cx));
     }
 
     fn url_argument(&self, arguments: &Value, reply: &mpsc::Sender<ToolResult>) -> Option<String> {
@@ -3914,7 +4020,7 @@ impl Agents {
         let mut act = act_of(agent, connection, call, tab, reply);
         (act.action, act.page, act.element) = ("upload", PageAction::FileField, node);
         act.give = give;
-        self.describing.insert(request, act);
+        self.in_flight.describing.insert(request, act);
         self.act_in_page(agent, tab, request, PageAction::FileField, node, "");
     }
 
@@ -4155,32 +4261,17 @@ impl Agents {
     fn forget_waiting(&mut self, agent: &str, connection: Option<u64>, cx: &mut Context<Self>) {
         let theirs =
             |whose: &str, on: u64| whose == agent && connection.is_none_or(|gone| gone == on);
-        self.describing
-            .retain(|_, act| !theirs(&act.agent, act.connection));
-        self.downloading
-            .retain(|_, downloading| !theirs(&downloading.agent, downloading.connection));
-        self.acting
-            .retain(|_, acting| !theirs(&acting.agent, acting.connection));
-        self.sending
-            .retain(|_, sending| !theirs(&sending.agent, sending.connection));
-        self.runs.retain(|run| !theirs(&run.agent, run.connection));
-        self.forget_opens(theirs);
-        self.typing
-            .retain(|(_, call)| !theirs(&call.agent, call.connection));
-        let held = (self.held.iter())
-            .filter(|(_, held)| theirs(&held.agent, held.connection))
-            .map(|(&tab, _)| tab)
-            .collect::<Vec<_>>();
-        for tab in held {
-            self.let_go(tab, held::Event::Gone { holder: true }, cx);
-        }
+        let gone = held::Event::Gone { holder: true };
+        drop(self.cancel_in_flight(theirs, gone, cx));
         cx.notify();
     }
 
     fn refuse(&mut self, act: Act, site: &str, refused: Refused, cx: &mut Context<Self>) {
-        let (strand, call) = (act.strand.clone(), act.call);
+        let (strand, call, searched) = (act.strand.clone(), act.call, act.searched);
         self.as_strand(&strand, |agents| {
-            agents.as_call(call, |agents| agents.refuse_as(act, site, refused, cx))
+            agents.as_call(call, |agents| {
+                agents.searching(searched, |agents| agents.refuse_as(act, site, refused, cx))
+            })
         })
     }
 
@@ -4197,7 +4288,6 @@ impl Agents {
             self.browser.file_field_drop(file.id);
         }
         let by = (act.connection, act.page());
-        self.searching = act.searched;
         match act.requests.as_slice() {
             [] => self.note_page(&act.agent, by, act.action, site, why),
             requests => {
@@ -4294,9 +4384,10 @@ impl Agents {
         if action == "open_tab" {
             let site = site(&url);
             tab = opened_tab;
-            self.searching = searched;
             if tab == 0 {
-                self.note(&agent, connection, action, &site, "The tab couldn't open.");
+                self.searching(searched, |agents| {
+                    agents.note(&agent, connection, action, &site, "The tab couldn't open.")
+                });
                 cx.notify();
                 _ = reply.send(ToolResult::error("The tab couldn't open."));
                 return;
@@ -4305,7 +4396,9 @@ impl Agents {
                 true => tools::FROM_YOUR_TABS,
                 false => "",
             };
-            self.note_on(&agent, connection, action, &site, from, "");
+            self.searching(searched, |agents| {
+                agents.note_on(&agent, connection, action, &site, from, "")
+            });
             cx.notify();
             self.current.insert((agent.clone(), connection), tab);
             self.opened(&agent, call, tab);
@@ -4321,8 +4414,10 @@ impl Agents {
                 None => format!("Opened tab {tab}."),
             };
         } else {
-            self.searching = searched;
-            if !self.act(&agent, connection, tab, action, &reply, cx) {
+            let may = self.searching(searched, |agents| {
+                agents.act(&agent, connection, tab, action, &reply, cx)
+            });
+            if !may {
                 return;
             }
             let before =
@@ -4361,13 +4456,18 @@ impl Agents {
             clicked: page == PageAction::Click,
             searched,
         };
-        self.acting.insert(request, acting);
+        self.in_flight.acting.insert(request, acting);
         self.act_in_page(&agent, tab, request, page, element, &text);
     }
 
     pub fn tab_opened(&mut self, tab: u64, opener: u64, cx: &App) {
         self.sensitive_opened(tab, opener);
-        if let Some(acting) = self.acting.values_mut().find(|acting| acting.tab == opener) {
+        if let Some(acting) = self
+            .in_flight
+            .acting
+            .values_mut()
+            .find(|acting| acting.tab == opener)
+        {
             acting.opened_tabs.push(tab);
         }
         let tasks = &self.tasks.tasks;
@@ -4389,7 +4489,7 @@ impl Agents {
             url,
             tab_empty,
         } = download;
-        let (connection, mut reply) = match self.acting.remove(&request) {
+        let (connection, mut reply) = match self.in_flight.acting.remove(&request) {
             Some(acting) => (acting.connection, acting.reply),
             None => (self.holder(&agent, tab), mpsc::channel().0),
         };
@@ -4462,11 +4562,12 @@ impl Agents {
             name,
             reply,
         };
-        self.downloading.insert(download, downloading);
+        self.in_flight.downloading.insert(download, downloading);
         cx.spawn(async move |agents, cx| {
             cx.background_executor().timer(DOWNLOAD_WAIT).await;
             _ = agents.update(cx, |agents, cx| {
-                let Some(Downloading { name, reply, .. }) = agents.downloading.remove(&download)
+                let Some(Downloading { name, reply, .. }) =
+                    agents.in_flight.downloading.remove(&download)
                 else {
                     return;
                 };
@@ -4480,7 +4581,8 @@ impl Agents {
     }
 
     pub fn download_ended(&mut self, download: u64, end: DownloadEnd, cx: &mut Context<Self>) {
-        let Some(Downloading { name, reply, .. }) = self.downloading.remove(&download) else {
+        let Some(Downloading { name, reply, .. }) = self.in_flight.downloading.remove(&download)
+        else {
             return;
         };
         _ = reply.send(download_answer(&name, end));
@@ -4541,7 +4643,7 @@ impl Agents {
         );
         self.browser.request(&agent, tab, request, &next);
         sending.sent = Some(next);
-        self.sending.insert(request, sending);
+        self.in_flight.sending.insert(request, sending);
     }
 
     pub fn read(
@@ -4575,7 +4677,7 @@ impl Agents {
         response: request::Response,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut sending) = self.sending.remove(&request) else {
+        let Some(mut sending) = self.in_flight.sending.remove(&request) else {
             return;
         };
         let Some(sent) = sending.sent.take() else {
@@ -4592,7 +4694,7 @@ impl Agents {
     }
 
     pub fn ref_of(&self, request: u64) -> Option<String> {
-        let acting = self.acting.get(&request)?;
+        let acting = self.in_flight.acting.get(&request)?;
         let number = self.refs.get(&acting.tab)?.number(acting.element)?;
         Some(format!("e{number}"))
     }
@@ -4604,7 +4706,7 @@ impl Agents {
         error: Option<Failure>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(act) = self.describing.remove(&request) {
+        if let Some(act) = self.in_flight.describing.remove(&request) {
             return self.file_field_described(act, text, error, cx);
         }
         let Some(Acting {
@@ -4624,7 +4726,7 @@ impl Agents {
             clicked,
             searched,
             ..
-        }) = self.acting.remove(&request)
+        }) = self.in_flight.acting.remove(&request)
         else {
             return;
         };
@@ -4811,11 +4913,11 @@ impl Agents {
     fn look_again(&mut self, acting: Acting, after: Duration, cx: &mut Context<Self>) {
         let request = self.next_request;
         self.next_request += 1;
-        self.acting.insert(request, acting);
+        self.in_flight.acting.insert(request, acting);
         cx.spawn(async move |agents, cx| {
             cx.background_executor().timer(after).await;
             _ = agents.update(cx, |agents, cx| {
-                let Some(acting) = agents.acting.get(&request) else {
+                let Some(acting) = agents.in_flight.acting.get(&request) else {
                     return;
                 };
                 let (agent, connection, tab) =
@@ -4826,19 +4928,19 @@ impl Agents {
                     "navigate"
                 };
                 let reply = acting.reply.clone();
-                agents.searching = acting.searched;
-                let entry = acting.entry;
+                let (entry, call, searched) = (acting.entry, acting.call, acting.searched);
                 let strand = (agents.log.iter())
                     .find(|each| each.id == entry)
                     .map_or_else(String::new, |each| each.strand.to_string());
-                let call = acting.call;
                 let looks = agents.as_strand(&strand, |agents| {
                     agents.as_call(call, |agents| {
-                        agents.may_look_again(&agent, connection, tab, action, &reply, cx)
+                        agents.searching(searched, |agents| {
+                            agents.may_look_again(&agent, connection, tab, action, &reply, cx)
+                        })
                     })
                 });
                 if !looks {
-                    agents.acting.remove(&request);
+                    agents.in_flight.acting.remove(&request);
                     return;
                 }
                 agents.act_in_page(&agent, tab, request, PageAction::Snapshot, 0, "");
@@ -4933,7 +5035,7 @@ impl Agents {
         let request = self.next_request;
         self.next_request += 1;
         let tab = reading.tab;
-        self.reading.insert(request, reading);
+        self.in_flight.reading.insert(request, reading);
         self.browser.read_text(tab, request);
     }
 
@@ -5315,7 +5417,7 @@ impl Agents {
         if self.close_gives_back(agent, tab, &reply, cx) {
             return;
         }
-        let asked = discard && self.closing.contains_key(&tab);
+        let asked = discard && self.in_flight.closing.contains_key(&tab);
         let stuck = self.dialogs.contains_key(&tab);
         if self.opened.contains(&tab) && (asked || stuck) {
             let closed = self.browser.close_tab(agent, tab, true, cx);
@@ -5336,14 +5438,14 @@ impl Agents {
             return;
         }
         match self.browser.close_tab(agent, tab, false, cx) {
-            Closed::Pending => self.closing.entry(tab).or_default().push(closing),
+            Closed::Pending => self.in_flight.closing.entry(tab).or_default().push(closing),
             closed => _ = self.close_came_to(tab, closing, closed, cx),
         }
     }
 
     pub fn close_answered(&mut self, tab: u64, closed: Closed, cx: &mut Context<Self>) {
         let mut closed = closed;
-        for closing in self.closing.remove(&tab).unwrap_or_default() {
+        for closing in self.in_flight.closing.remove(&tab).unwrap_or_default() {
             if self.close_came_to(tab, closing, closed, cx) == Closed::Closed {
                 closed = Closed::Closed;
             }
@@ -5564,7 +5666,7 @@ impl Agents {
         (url, sent, said): (&str, Vec<request::Sent>, &str),
     ) {
         let refused = tools::kept_reason(refused);
-        let searched = std::mem::take(&mut self.searching);
+        let searched = std::mem::take(&mut self.ctx.searched);
         let (action, site, target) = match searched {
             true => (tools::SEARCHED, "", ""),
             false => (action, site, target),
@@ -5581,8 +5683,8 @@ impl Agents {
             };
             self.doing.insert(agent.into(), doing.into());
         }
-        let strand = self.strand_calling.clone().unwrap_or_default();
-        if searched && refused.is_empty() && self.stepping.is_none() {
+        let strand = self.ctx.strand.clone().unwrap_or_default();
+        if searched && refused.is_empty() && self.ctx.stepping.is_none() {
             let counted = (self.log.iter_mut().rev()).find(|each| {
                 each.agent == agent
                     && each.action == tools::SEARCHED
@@ -5619,11 +5721,11 @@ impl Agents {
             notes: SharedString::default(),
             strand: strand.into(),
             opened_in: None,
-            call: self.calling,
+            call: self.ctx.call,
             failed: None,
         };
         self.logged = entry.id;
-        if self.stepping == Some((agent.into(), connection)) {
+        if self.ctx.stepping == Some((agent.into(), connection)) {
             let run = (self.log.iter_mut().rev()).find(|each| {
                 each.agent == agent && each.connection == connection && each.action == "run_steps"
             });
@@ -5669,13 +5771,8 @@ impl Agents {
     fn stop(&mut self, cx: &mut Context<Self>) {
         self.server = None;
         self.trouble = None;
-        self.reading.clear();
-        self.acting.clear();
-        self.runs.clear();
-        for tab in self.held.keys().copied().collect::<Vec<_>>() {
-            self.let_go(tab, held::Event::Gone { holder: true }, cx);
-        }
-        self.describing.clear();
+        let gone = held::Event::Gone { holder: true };
+        drop(self.cancel_in_flight(|_, _| true, gone, cx));
         cx.notify();
         for agent in std::mem::take(&mut self.live) {
             self.browser.disconnected(&agent, cx);

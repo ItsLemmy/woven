@@ -11,6 +11,75 @@ use crate::tokens::shell::split_controls::{DOT, DOT_GAP, DOTS, DOTS_HOVERED, INS
 
 const FULL_SPLIT: &str = "Cannot Add New Pane";
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PaneList<T: Copy + Default> {
+    items: [T; MAX_PANES],
+    len: u8,
+}
+
+impl<T: Copy + Default> PaneList<T> {
+    pub(super) fn one(item: T) -> Self {
+        Self::of(&[item])
+    }
+
+    pub(super) fn of(items: &[T]) -> Self {
+        let len = items.len().min(MAX_PANES);
+        let mut list = Self::default();
+        list.items[..len].copy_from_slice(&items[..len]);
+        list.len = len as u8;
+        list
+    }
+
+    fn filled(item: T, count: usize) -> Self {
+        let len = count.min(MAX_PANES);
+        let mut list = Self::default();
+        list.items[..len].fill(item);
+        list.len = len as u8;
+        list
+    }
+}
+
+impl<T: Copy + Default> Default for PaneList<T> {
+    fn default() -> Self {
+        Self {
+            items: [T::default(); MAX_PANES],
+            len: 0,
+        }
+    }
+}
+
+impl<T: Copy + Default> std::ops::Deref for PaneList<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.items[..usize::from(self.len)]
+    }
+}
+
+impl<T: Copy + Default> std::ops::DerefMut for PaneList<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.items[..usize::from(self.len)]
+    }
+}
+
+impl<T: Copy + Default> IntoIterator for PaneList<T> {
+    type Item = T;
+    type IntoIter = std::iter::Take<std::array::IntoIter<T, MAX_PANES>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter().take(usize::from(self.len))
+    }
+}
+
+impl<'a, T: Copy + Default> IntoIterator for &'a PaneList<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 impl Shell {
     pub(super) fn pane_gaps(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let panes = self.panes(self.selected);
@@ -418,10 +487,10 @@ pub(super) fn pane_frames(
         .collect()
 }
 
-pub(super) fn expanded_shares(count: usize, focused: usize, length: f32) -> Vec<f64> {
+pub(super) fn expanded_shares(count: usize, focused: usize, length: f32) -> PaneList<f64> {
     let span = f64::from(length + SPLIT_GAP);
     let other = f64::from(EXPANDED_OTHER + SPLIT_GAP).min(span / count as f64) / span;
-    let mut shares = vec![other; count];
+    let mut shares = PaneList::filled(other, count);
     shares[focused] = 1. - other * (count - 1) as f64;
     shares
 }
@@ -469,6 +538,15 @@ mod tests {
         AppContext, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, TestAppContext, point,
         px, size,
     };
+
+    #[test]
+    fn a_pane_list_holds_at_most_a_full_split() {
+        let three = super::PaneList::of(&[4, 5, 6, 7]);
+        assert_eq!(*three, [4, 5, 6]);
+        assert_eq!(three.into_iter().collect::<Vec<_>>(), [4, 5, 6]);
+        assert_eq!(*super::PaneList::one(9), [9]);
+        assert!(super::PaneList::<u64>::default().is_empty());
+    }
 
     #[test]
     fn shares_from_a_dragged_gap_lay_the_pages_out_there() {

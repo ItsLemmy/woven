@@ -100,7 +100,7 @@ impl Shell {
             .collect();
         Some(
             self.plate("cast")
-                .child(card_listener("cast", &self.cast_drawn, tab))
+                .children(card_listener("cast", &self.cast_drawn, tab))
                 .child(
                     div()
                         .pr(px(BESIDE_CLOSE))

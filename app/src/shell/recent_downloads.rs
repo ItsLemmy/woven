@@ -8,7 +8,7 @@ use gpui::{
 
 use super::{
     Download, DownloadState, FOOTER_HEIGHT, Section, Shell, cubic_bezier, host,
-    library::{LIBRARY_BACK_INSET, bytes, is_video},
+    library::{LIBRARY_BACK_INSET, bytes},
 };
 use crate::palette::{Palette, Tone};
 use crate::tokens::shell::recent_downloads as t;
@@ -352,7 +352,7 @@ impl Shell {
         let path = |id: u64| {
             let each = self.downloads.iter().find(|each| each.id == id)?;
             let finished = each.state == DownloadState::Done && !each.held && !each.path.is_empty();
-            (finished && is_video(&each.name).is_some()).then(|| each.path.clone())
+            finished.then(|| each.path.clone())
         };
         let asked: Vec<_> = (self.recent_downloads.rows.iter())
             .filter(|id| !self.download_previews.contains_key(id))
@@ -569,6 +569,13 @@ impl Shell {
         ]
     }
 
+    pub(super) fn fetched_file_icon(&self, download: &Download) -> Option<Arc<Image>> {
+        match download.held {
+            true => None,
+            false => self.download_icons.get(&download.id).cloned().flatten(),
+        }
+    }
+
     fn recent_row(&self, id: u64, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(download) = self.downloads.iter().find(|each| each.id == id) else {
             return div().flex_none().h(px(t::ROW)).into_any_element();
@@ -584,7 +591,11 @@ impl Shell {
                     .rounded(px(t::TILE_RADIUS))
                     .object_fit(ObjectFit::Cover),
             ),
-            _ => tile
+            Some(preview) => tile.child(img(preview.image).size(px(t::TILE))),
+            None if let Some(icon) = self.fetched_file_icon(download) => {
+                tile.child(img(icon).size(px(t::TILE)))
+            }
+            None => tile
                 .flex()
                 .items_center()
                 .justify_center()
@@ -897,7 +908,11 @@ mod tests {
         let asked: Vec<_> = (calls.iter())
             .filter(|call| !call.starts_with("tooltip"))
             .collect();
-        assert_eq!(asked, ["file preview 5"], "only the finished picture's");
+        assert_eq!(
+            asked,
+            ["file preview 5", "file preview 4"],
+            "the finished files'"
+        );
 
         let mut finished = shell.read_with(cx, |shell, _| shell.downloads.clone());
         let clip = finished.iter_mut().find(|each| each.id == 9).unwrap();

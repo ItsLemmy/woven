@@ -11,10 +11,8 @@
 #include <utility>
 #include <vector>
 
-#include "base/containers/flat_map.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
-#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -23,10 +21,10 @@
 #include "browser_core/agent_file_field_rule.h"
 #include "browser_core/agent_permission_rule.h"
 #include "browser_core/agent_reply_limit.h"
+#include "browser_core/cdp_client.h"
 #include "browser_core/public/browser_core.h"
 #include "browser_core/secure_connections_rule.h"
 #include "browser_core/withheld_fields.h"
-#include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -36,7 +34,6 @@
 #include "url/gurl.h"
 
 namespace content {
-class DevToolsAgentHost;
 class NavigationHandle;
 class RenderFrameHost;
 class ScopedAccessibilityMode;
@@ -45,8 +42,7 @@ class ScopedAccessibilityMode;
 namespace browser_core {
 
 class AgentPage : public content::WebContentsObserver,
-                  public content::WebContentsUserData<AgentPage>,
-                  public content::DevToolsAgentHostClient {
+                  public content::WebContentsUserData<AgentPage> {
  public:
   AgentPage(const AgentPage&) = delete;
   AgentPage& operator=(const AgentPage&) = delete;
@@ -263,13 +259,15 @@ class AgentPage : public content::WebContentsObserver,
   content::RenderFrameHost* FrameOf(int slot);
 
   void Send(const char* method, base::DictValue params, Reply reply, int slot = 0);
+  void Replied(Reply reply, const base::DictValue* result);
   void AutoAttach(int slot);
   void Detach();
   void LetGo();
 
-  void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
-                               base::span<const uint8_t> message) override;
-  void AgentHostClosed(content::DevToolsAgentHost* agent_host) override;
+  void Dispatched(const std::string& method,
+                  const base::DictValue& params,
+                  const std::string& from);
+  void Closed();
   void Attached(const std::string& session, const base::DictValue& event);
   void Detached(const std::string& session);
 
@@ -294,9 +292,7 @@ class AgentPage : public content::WebContentsObserver,
   base::OnceClosure loaded_;
   base::OneShotTimer wait_;
   base::OneShotTimer rest_;
-  scoped_refptr<content::DevToolsAgentHost> agent_host_;
-  int next_command_ = 1;
-  base::flat_map<int, std::pair<int, Reply>> replies_;
+  CdpClient client_;
   AgentReplyLimit limit_{base::BindRepeating(&AgentPage::EndWaiting, base::Unretained(this))};
   std::vector<Target> targets_;
   std::vector<Frame> frames_;
