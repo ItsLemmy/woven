@@ -954,6 +954,7 @@ source_set("browser_core") {
     "api_space.cc",
     "api_sync.cc",
     "api_tab.cc",
+    "api_table.cc",
     "api_window.cc",
     "archive.cc",
     "archive.h",

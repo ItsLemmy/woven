@@ -60,22 +60,11 @@ fn pause_media_of(agent: &str) {
     log!("browser: no media pause for task {agent}");
 }
 
-type ProfileSearchUrl =
-    unsafe extern "C" fn(bc::bc_id, *const std::ffi::c_char, *mut std::ffi::c_char, usize) -> usize;
-
-fn profile_search_url() -> Option<ProfileSearchUrl> {
-    static FOUND: std::sync::OnceLock<Option<ProfileSearchUrl>> = std::sync::OnceLock::new();
+fn profile_search_url() -> Option<crate::bc_api::ProfileSearchUrl> {
+    static FOUND: std::sync::OnceLock<Option<crate::bc_api::ProfileSearchUrl>> =
+        std::sync::OnceLock::new();
     *FOUND.get_or_init(|| {
-        #[cfg(unix)]
-        // SAFETY: dlsym reads the name, which ends in a zero byte, and answers null when nothing
-        // loaded has it. The core exports it only in ProfileSearchUrl's shape (306b2ada4).
-        let found = unsafe {
-            let found = libc::dlsym(libc::RTLD_DEFAULT, c"bc_profile_search_url".as_ptr());
-            (!found.is_null())
-                .then(|| std::mem::transmute::<*mut std::ffi::c_void, ProfileSearchUrl>(found))
-        };
-        #[cfg(not(unix))]
-        let found = None;
+        let found = crate::bc_api::profile_search_url();
         let by = if found.is_some() { "profile" } else { "window" };
         log!("browser: core searches by {by}");
         found

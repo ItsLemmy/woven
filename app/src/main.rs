@@ -46,6 +46,7 @@ mod agents_core;
 mod awake;
 mod awake_host;
 mod bar_picks_host;
+mod bc_api;
 mod browser_windows;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/clock.rs"]
@@ -939,6 +940,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         };
     }
     let host = bc::bc_host {
+        size: std::mem::size_of::<bc::bc_host>() as u32,
         launching: Some(launching),
         started: Some(started),
         stopping: Some(stopping),
