@@ -23,8 +23,13 @@ CdpPipe::EventCallback& Events() {
 }
 
 void Answer(CdpPipe::ReplyCallback reply, uint64_t request_id, CdpOutcome outcome) {
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(std::move(reply), request_id, outcome.ok, std::move(outcome.json)));
+  base::OnceClosure answer =
+      base::BindOnce(std::move(reply), request_id, outcome.ok, std::move(outcome.json));
+  if (!base::SequencedTaskRunner::HasCurrentDefault()) {
+    std::move(answer).Run();
+    return;
+  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(answer));
 }
 
 CdpOutcome Refusal(std::string_view why) {
@@ -58,6 +63,10 @@ void CdpPipe::Send(content::WebContents* contents,
                           : base::JSONReader::ReadDict(params_json, base::JSON_PARSE_RFC);
   if (!params) {
     Answer(std::move(reply), request_id, Refusal("The command's params aren't a JSON object."));
+    return;
+  }
+  if (method.empty()) {
+    Answer(std::move(reply), request_id, Refusal("The command has no method."));
     return;
   }
   CreateForWebContents(contents);
