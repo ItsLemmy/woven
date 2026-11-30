@@ -569,6 +569,13 @@ impl Shell {
         ]
     }
 
+    pub(super) fn fetched_file_icon(&self, download: &Download) -> Option<Arc<Image>> {
+        match download.held {
+            true => None,
+            false => self.download_icons.get(&download.id).cloned().flatten(),
+        }
+    }
+
     fn recent_row(&self, id: u64, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(download) = self.downloads.iter().find(|each| each.id == id) else {
             return div().flex_none().h(px(t::ROW)).into_any_element();
@@ -585,6 +592,9 @@ impl Shell {
                     .object_fit(ObjectFit::Cover),
             ),
             Some(preview) => tile.child(img(preview.image).size(px(t::TILE))),
+            None if let Some(icon) = self.fetched_file_icon(download) => {
+                tile.child(img(icon).size(px(t::TILE)))
+            }
             None => tile
                 .flex()
                 .items_center()
@@ -898,7 +908,11 @@ mod tests {
         let asked: Vec<_> = (calls.iter())
             .filter(|call| !call.starts_with("tooltip"))
             .collect();
-        assert_eq!(asked, ["file preview 5", "file preview 4"], "the finished files'");
+        assert_eq!(
+            asked,
+            ["file preview 5", "file preview 4"],
+            "the finished files'"
+        );
 
         let mut finished = shell.read_with(cx, |shell, _| shell.downloads.clone());
         let clip = finished.iter_mut().find(|each| each.id == 9).unwrap();

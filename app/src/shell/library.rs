@@ -3688,6 +3688,9 @@ impl Shell {
                     .object_fit(ObjectFit::Cover),
             ),
             Some(preview) => tile.child(img(preview.image).size(px(DOWNLOAD_TILE))),
+            None if let Some(icon) = self.fetched_file_icon(download) => {
+                tile.child(img(icon).size(px(DOWNLOAD_TILE)))
+            }
             None => tile
                 .flex()
                 .items_center()
