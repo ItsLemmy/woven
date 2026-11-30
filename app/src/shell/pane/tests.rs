@@ -371,10 +371,12 @@ fn a_favorites_tint_stays_its_pinned_pages_as_the_site_swaps_favicons(cx: &mut T
     for appearance in [Appearance::Light, Appearance::Dark] {
         shell.update(cx, |shell, cx| {
             shell.run(Command::Appearance(appearance), "ui", cx);
-            shell.browser.set_pinned_url(20, "https://a.test/", cx);
-            away(shell, 20, false, cx);
+            shell
+                .browser
+                .set_pinned_url(20, &format!("https://a-{appearance:?}.test/"), cx);
             shell.set_favicon(20, None, cx);
             shell.set_favicon(20, Some(disc([40, 90, 220])), cx);
+            away(shell, 20, false, cx);
             shell.set_selected(20, cx);
         });
         let tile =
@@ -390,7 +392,9 @@ fn a_favorites_tint_stays_its_pinned_pages_as_the_site_swaps_favicons(cx: &mut T
             "{appearance:?}: a swapped favicon on another page"
         );
         shell.update(cx, |shell, cx| {
-            shell.browser.set_pinned_url(20, "https://b.test/", cx);
+            shell
+                .browser
+                .set_pinned_url(20, &format!("https://b-{appearance:?}.test/"), cx);
             away(shell, 20, false, cx);
         });
         let moved = tile(cx);
@@ -398,12 +402,26 @@ fn a_favorites_tint_stays_its_pinned_pages_as_the_site_swaps_favicons(cx: &mut T
             moved, site,
             "{appearance:?}: a new pinned page, a new site colour"
         );
-        shell.update(cx, |shell, cx| {
-            shell.set_favicon(20, Some(disc([40, 90, 220])), cx)
-        });
-        let plain = shell.read_with(cx, |shell, _| Hsla::from(lift(shell.palette.tone, 0.)));
-        assert_ne!(tile(cx), plain, "{appearance:?}");
     }
+}
+
+#[gpui::test]
+fn a_favorite_restored_away_takes_its_colour_on_returning_to_its_pinned_page(
+    cx: &mut TestAppContext,
+) {
+    let (shell, cx) = window(cx);
+    shell.update(cx, |shell, cx| {
+        shell.browser.set_pinned_url(20, "https://a.test/", cx);
+        away(shell, 20, true, cx);
+        shell.set_favicon(20, Some(disc([40, 90, 220])), cx);
+        shell.set_selected(20, cx);
+    });
+    let tile =
+        |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.resting_tile(20).0);
+    let plain = shell.read_with(cx, |shell, _| Hsla::from(lift(shell.palette.tone, 0.)));
+    assert_eq!(tile(cx), plain);
+    shell.update(cx, |shell, cx| away(shell, 20, false, cx));
+    assert_ne!(tile(cx), plain);
 }
 
 #[gpui::test]
@@ -487,11 +505,17 @@ fn a_shown_favorite_is_never_darker_than_the_others(cx: &mut TestAppContext) {
         shell.set_favorites(vec![(20, 1), (21, 1)], cx);
         shell.set_favicon(21, Some(disc([40, 90, 220])), cx);
     });
+    let mut sites = 0;
     for appearance in [Appearance::Dark, Appearance::Light] {
         for (name, icon) in [("white mark", monochrome()), ("red player", red_player())] {
+            sites += 1;
             shell.update(cx, |shell, cx| {
                 shell.run(Command::Appearance(appearance), "ui", cx);
+                shell
+                    .browser
+                    .set_pinned_url(20, &format!("https://{sites}.test/"), cx);
                 shell.set_favicon(20, Some(icon), cx);
+                away(shell, 20, false, cx);
                 shell.set_selected(20, cx);
             });
             cx.run_until_parked();
