@@ -109,7 +109,9 @@ serve; only the card's live numbers need Cloudflare's Worker (`src/worker.ts`).
 - The download buttons link to `releases/latest/download/<file>` in the browser repo, with each
   platform's fixed file name from `src/downloads.ts`. GitHub serves whichever release is marked
   Latest, so every other release there (the engine builds) has to be made with `--latest=false`,
-  or the buttons 404. The file names are the browser's `release.yml`'s.
+  or the buttons 404. The file names are the browser's `release.yml`'s. Until woven's first build
+  is out, `STAND_IN` in `src/downloads.ts` sends every button to ilo 0.3.0's release page instead,
+  and a note under each says so; setting it to `undefined` when woven ships removes both.
 
 ## Brand
 

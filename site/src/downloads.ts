@@ -31,7 +31,13 @@ const RELEASES = `${SOURCE}/releases`;
 
 export const X = "https://x.com/ilobrowser";
 
-export const downloadUrl = (platform: Platform) => `${RELEASES}/latest/download/${platform.file}`;
+export const STAND_IN: { name: string; url: string } | undefined = {
+  name: "ilo 0.3.0",
+  url: `${RELEASES}/tag/v0.3.0`,
+};
+
+export const downloadUrl = (platform: Platform) =>
+  STAND_IN ? STAND_IN.url : `${RELEASES}/latest/download/${platform.file}`;
 
 export const PLATFORM_LIST = PLATFORMS.map((platform) => platform.name)
   .join(", ")

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { FAQ } from "../faq";
-import { DownloadLink } from "./download";
+import { DownloadLink, StandInNote } from "./download";
 import { type Here, Shell } from "./shell";
 
 export type Feature = {
@@ -67,6 +67,7 @@ export function FeaturePage({
         <h1>{title}</h1>
         <p className="lede">{lede}</p>
         <DownloadLink className="button" />
+        <StandInNote />
       </div>
 
       {rows.map((row, index) =>

@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { published, titled } from "../changelog";
-import { DownloadLink } from "../components/download";
+import { DownloadLink, StandInNote } from "../components/download";
 import { GitHubMark } from "../components/github-mark";
 import { Knot } from "../components/knot";
 import { Shell } from "../components/shell";
@@ -52,6 +52,7 @@ function Home() {
         </h1>
         <div className="actions rise">
           <DownloadLink className="button" />
+          <StandInNote />
         </div>
         <div className="hero-window rise">
           <img

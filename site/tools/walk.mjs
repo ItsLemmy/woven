@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PLATFORMS, downloadUrl } from "../src/downloads.ts";
 
 const [chrome, origin, out = "walk"] = process.argv.slice(2);
 if (!chrome || !origin) {
@@ -334,18 +335,19 @@ async function walk() {
   }
 
   report.downloads = {};
-  const files = { windows: "woven-windows-x64-setup.exe", linux: "woven-linux-x86_64.flatpak" };
   for (const who of ["windows", "linux"]) {
     await visitor(who);
     for (const path of ["/", "/mac", "/help"]) {
       await visit(path);
       const gets = await js(
-        `[...document.querySelectorAll("a[data-get]")].map((a) => [a.dataset.get, a.getAttribute("href").split("/").pop()])`,
+        `[...document.querySelectorAll("a[data-get]")].map((a) => [a.dataset.get, a.getAttribute("href")])`,
       );
       report.downloads[`${who} ${path}`] = gets;
-      for (const [own, file] of gets) {
-        const want = own === "mac" ? "woven-mac-arm64.dmg" : files[who];
-        if (file !== want) problems.push(`${path} on ${who}: a download is ${file}, not ${want}`);
+      for (const [own, href] of gets) {
+        const id = own === "mac" ? "mac" : who;
+        const want = downloadUrl(PLATFORMS.find((platform) => platform.id === id));
+        if (href !== want)
+          problems.push(`${path} on ${who}: a download goes to ${href}, not ${want}`);
       }
     }
   }

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { RELEASES, published, titled } from "../changelog";
 import { PLATFORMS, type Platform, STAGE } from "../downloads";
-import { DownloadLink } from "./download";
+import { DownloadLink, StandInNote } from "./download";
 import { Shell } from "./shell";
 
 type Id = Platform["id"];
@@ -81,6 +81,7 @@ export function PlatformPage({ id }: { id: Id }) {
           Built on Chromium, so your sites and Chrome’s extensions work.
         </p>
         <DownloadLink className="button" platform={one} />
+        <StandInNote />
         {newest && (
           <p className="note">
             <a href="/changelog">

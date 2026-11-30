@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { SOURCE, X } from "../downloads";
 import { PAGE } from "../page";
 import { POSTS } from "../posts";
-import { DownloadLink } from "./download";
+import { DownloadLink, StandInNote } from "./download";
 import { GitHubMark } from "./github-mark";
 import { Knot } from "./knot";
 import { PEAKS } from "./peaks";
@@ -60,6 +60,7 @@ export function Shell({
               <span>Your assistant takes it from here.</span>
             </h2>
             <DownloadLink className="button" />
+            <StandInNote />
           </section>
           <div className="foot-main">
             <div className="foot-name">
