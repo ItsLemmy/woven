@@ -1494,6 +1494,7 @@ impl Shell {
             .saved_sidebar_width()
             .map_or(SIDEBAR_WIDTH, |width| width.clamp(SIDEBAR_MIN, SIDEBAR_MAX));
         let translucent = browser.window_translucent();
+        let maximized = browser.window_maximized();
         Self {
             browser,
             focus_handle: cx.focus_handle(),
@@ -1640,7 +1641,7 @@ impl Shell {
             opening: None,
             on_top: false,
             escapes: Default::default(),
-            maximized: false,
+            maximized,
             translucent,
             window_for_page: false,
             page_held: None,
@@ -2175,7 +2176,8 @@ impl Shell {
     }
 
     pub fn card_radius(&self) -> f32 {
-        CARD_RADIUS * self.rim_shown()
+        let rim = self.rim_shown();
+        CARD_RADIUS * rim + self.window_corner() * (1. - rim)
     }
 
     pub fn card_rim(&self) -> f32 {

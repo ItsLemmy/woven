@@ -1727,7 +1727,7 @@ impl Browser for Fake {
     }
 
     fn window_translucent(&self) -> bool {
-        cfg!(target_os = "linux")
+        cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
     }
 
     fn window_full_screen(&self) -> bool {
@@ -2666,7 +2666,10 @@ fn main() {
                     traffic_light_position: Some(point(px(12.), px(16.))),
                 }),
                 #[cfg(target_os = "linux")]
-                window_background: WindowBackgroundAppearance::Transparent,
+                window_background: match std::env::var_os("WAYLAND_DISPLAY") {
+                    Some(_) => WindowBackgroundAppearance::Transparent,
+                    None => WindowBackgroundAppearance::Opaque,
+                },
                 ..Default::default()
             };
             let window = cx.open_window(options, |window, cx| {

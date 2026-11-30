@@ -37,3 +37,27 @@ fn a_window_that_cannot_show_through_stays_square(cx: &mut TestAppContext) {
     let shell = cx.new(|cx| Shell::new(host.clone(), cx));
     assert_eq!(corner(&shell, cx), 0.);
 }
+
+#[gpui::test]
+fn a_window_opened_maximized_is_square_before_any_resize(cx: &mut TestAppContext) {
+    let host = Rc::new(Recorder::default());
+    host.translucent.set(true);
+    host.maximized.set(true);
+    let shell = cx.new(|cx| Shell::new(host.clone(), cx));
+    assert_eq!(shell.read_with(cx, |shell, _| shell.window_corner()), 0.);
+}
+
+#[gpui::test]
+fn a_page_that_fills_a_floating_window_takes_its_corner(cx: &mut TestAppContext) {
+    let host = Rc::new(Recorder::default());
+    host.translucent.set(true);
+    let shell = cx.new(|cx| Shell::new(host.clone(), cx));
+    shell.update(cx, |shell, cx| {
+        shell.toggle_sidebar(cx);
+        shell.sidebar_motion = None;
+    });
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.card_radius()),
+        WINDOW_RADIUS
+    );
+}
