@@ -1,6 +1,6 @@
 # UX spec
 
-Measured Arc 1.170 and Dia reference values, cross-cutting interaction and security constraints, unbuilt feature specs, and conflicts with Ardia. Decision 6 sets the rule: Arc's structure, behavior, layout and timings, with Dia's command bar and motion, are where every surface starts (the command bar itself opens instantly), and woven's look is its own (`app/design/tokens.toml`).
+Measured Arc 1.170 and Dia reference values, cross-cutting interaction and security constraints, unbuilt feature specs, and conflicts with Ardia. Arc's structure, behavior, layout and timings, with Dia's command bar and motion, are where every surface starts (the command bar itself opens instantly), and woven's look is its own (`app/design/tokens.toml`).
 
 For shipped surfaces' exact tokens, copy and state machines, read `app/design/tokens.toml`, `app/src/` and `core/`. [ux-parity.md](ux-parity.md) tracks open parity items, and [ux-principles.md](ux-principles.md) explains why Arc's choices work.
 
@@ -12,8 +12,8 @@ Parts of this file and of `ux-parity.md` are adapted from Ardia (https://github.
 
 **Precedence.**
 
-1. Decision 5 overrides everything else: Spaces hold tabs, pinned tabs and colour; profiles hold cookies, history, logins and extensions. Where a Dia value says "profile", read "Space".
-2. Structure, layout sizes and behavior come from Arc. Command bar and motion come from Dia (except the command bar opens and closes in one frame, and Arc-only surfaces keep Arc's motion). Materials, colours, radii, typography and icons are woven's own (`app/design/tokens.toml`, decision 6). Dia's assistant surfaces (New Tab page, Chat) aren't copied.
+1. Spaces and profiles stay separate above everything else: Spaces hold tabs, pinned tabs and colour; profiles hold cookies, history, logins and extensions. Where a Dia value says "profile", read "Space".
+2. Structure, layout sizes and behavior come from Arc. Command bar and motion come from Dia (except the command bar opens and closes in one frame, and Arc-only surfaces keep Arc's motion). Materials, colours, radii, typography and icons are woven's own (`app/design/tokens.toml`). Dia's assistant surfaces (New Tab page, Chat) aren't copied.
 3. Unmeasured Arc values fall back to Dia (*interim*) or [ux-principles.md](ux-principles.md) (#2177's remaining capture takes were closed not planned on 2026-11-28). Values marked **Ardia** are Ardia's choices, not measurements; treat as placeholders.
 
 **Sources and units.** `D›X` is Ardia's `docs/dia-spec.md`, `P§n` its `docs/dia-feature-parity.md`, `O` `docs/omnibox-ux.md`. *bin* = binary/asset catalogs, *cap* = 2× screen capture, *rec* = 60–240 fps recording, **Arc (Ardia)** = Ardia's Arc recordings/binary, **Flecha** = flecha.dev v0.1.0 (MIT). Sizes are points; times are ms or s; springs are response and damping ratio ζ (mass 1, stiffness `(2π/response)²`, damping `4πζ/response`). SF Symbol names identify shapes only; never ship Arc's or Dia's assets or names.
@@ -55,7 +55,7 @@ Measured curves and springs. Under the system's Reduce Motion (macOS Reduce Moti
 
 ## Layout and interaction baselines
 
-Measured Arc 1.170 and Dia geometry and timing constants that anchor Decision 6 (woven's visual look—neutral greys, HUD window material 13 with flat `space-tint` and no gradient/glow per #4402, radii, type and icons—lives in `app/design/tokens.toml`).
+Measured Arc 1.170 and Dia geometry and timing constants (woven's visual look—neutral greys, HUD window material 13 with flat `space-tint` and no gradient/glow per #4402, radii, type and icons—lives in `app/design/tokens.toml`).
 
 | Surface | Measured baseline | Source |
 |---|---|---|
@@ -83,7 +83,7 @@ Calls decided against Arc or Dia so they aren't re-added by accident:
 - **No install-while-idle updates** — the user restarts when they choose, the same on every OS (owner 2026-11-02, #1416, #1418).
 - **No per-window collapsed pinned tabs** — kept per Space in core (#1400).
 - **No conflicting-shortcut warning toast** — second press within 1 s handles kept keys without nagging (owner 2026-11-01).
-- **No Dia New Tab page or built-in assistant surfaces** (decisions 6, 8).
+- **No Dia New Tab page or built-in assistant surfaces.**
 - **No AppleScript `execute` JavaScript** — violates principle 3 (#704).
 - **No Boosts cloud gallery or account** (principle 2); **no trusted YouTube exception** in uBlock Origin (owner 2026-10-29).
 - **No websites reading Space theme data** (#684).
@@ -95,7 +95,7 @@ Non-obvious invariants and traps whose reasons aren't obvious from reading code 
 - **Passwords & agent handoff.** Blink's reveal eye shows only a password the user typed into an empty field (never an autofilled or page-set one) and masks again on blur. Whenever a tab becomes an agent's (session start or user handback), the core blurs the page first so an agent's screenshot can never reveal a password the user typed.
 - **Scripts (AppleScript, macOS).** Settings › Agents' "Let scripts control the browser" is off by default (#704) because macOS's Automation prompt grants access to the sending terminal app, which admits every process running under it — agents included. woven answers only its own dictionary (`app/platform/mac/woven.sdef`), never Chromium's, and never runs page JavaScript.
 - **Agent request card sanitization (#3548).** Any state-changing agent request carries the agent's own plain-text sentence (≤ 500 chars; refused if missing/longer). Before display, strip direction overrides and invisible characters (keeping joiners/emoji selectors), normalize whitespace/control/blank glyphs to spaces, and collapse double quotes and runs of single quotes to one single mark so the agent cannot close its own quotes or impersonate browser-verified facts. In the raw inspector ("See the whole request"), escape control/invisible/direction/non-space whitespace characters as `\u{…}` on a darker plate and escape literal `\u{` as `\u{005C}u{` so unmarked escapes are always the browser's. Strip client names trying to impersonate woven or "the browser" to `MCP client`.
-- **Agent action allowlist (`bc_agent_may_act`).** Agents get only page actions (back, click, close_tab, forward, hand_off, navigate, press_key, read_page, screenshot, scroll, select_option, snapshot, type). The core explicitly refuses `ad_blocking`, `devtools`, `passwords`, `profile_settings` and any unlisted action with a logged reason, without starting a session (principle 3, decision 8).
+- **Agent action allowlist (`bc_agent_may_act`).** Agents get only page actions (back, click, close_tab, forward, hand_off, navigate, press_key, read_page, screenshot, scroll, select_option, snapshot, type). The core explicitly refuses `ad_blocking`, `devtools`, `passwords`, `profile_settings` and any unlisted action with a logged reason, without starting a session (principle 3).
 - **Sync invariants.**
   - *Forward compatibility:* if a newer woven writes Spaces in a format or field this version cannot read in full, this device stops syncing Spaces (prompting an update) rather than overwriting unknown data, while continuing to sync everything else.
   - *Server blindness:* synced data is end-to-end encrypted with the account secret; the server knows a device only by its kind (e.g., "woven on Mac"), never by its name.
@@ -104,7 +104,7 @@ Non-obvious invariants and traps whose reasons aren't obvious from reading code 
 
 ## Keyboard and mouse
 
-- **Focus and precedence.** Chrome's reserved commands reach woven before the page (New Tab, New Window, New Incognito Window, Close Tab, Close Window, Reopen Closed Tab, Next/Previous Tab, Quit); extensions can't take them. Other browser keys fire only if the page doesn't keep them, or on a second press within 1 s (repeats ignored on macOS), or when set to **Prefer woven** in Settings › Shortcuts. Where Arc and Dia clash, Arc's key wins (decision 7; *2026-10-25, owner to confirm*).
+- **Focus and precedence.** Chrome's reserved commands reach woven before the page (New Tab, New Window, New Incognito Window, Close Tab, Close Window, Reopen Closed Tab, Next/Previous Tab, Quit); extensions can't take them. Other browser keys fire only if the page doesn't keep them, or on a second press within 1 s (repeats ignored on macOS), or when set to **Prefer woven** in Settings › Shortcuts. Where Arc and Dia clash, Arc's key wins (*2026-10-25, owner to confirm*).
 - **Off the Mac (Linux and Windows).** Ctrl replaces ⌘ and Alt replaces ⌃, except ⌃Tab stays Ctrl+Tab (Alt+Tab is the desktop's). woven's bindings win over Chrome's on clashes (`Alt+1–9` Spaces, `Ctrl+1–9` tabs, `Ctrl+Shift+C` Copy URL, `Ctrl+S` toggle sidebar, `Ctrl+J` jump to selection, `Ctrl+Shift+J` downloads; Chrome's DevTools stays on `F12`/`Ctrl+Alt+I` and Save Page on `Ctrl+Shift+S`). Chrome's Alt navigation stays Chrome's (`Alt+←`/`Alt+→` back/forward, `Alt+D` URL, `Alt+F4` close), so ⌃D Developer Mode has no default key off macOS. Off macOS, keys display as words (`Ctrl+Shift+T`, `Esc`, `Enter`), not symbols (owner 2026-10-29).
 - **Rebinding.** Every command is rebindable in Settings › Shortcuts (stored per profile, no agent path) except Quit (⌘Q), Undo (⌘Z), ⌃Tab switcher, system Hide/Minimize/Edit/full screen, and reserved commands stay reserved on their new keys.
 
@@ -141,31 +141,31 @@ Note: Arc's ⌃Space (Reveal Current Tab) has no default key here because macOS 
 
 ## Picked by the owner, beyond Arc and Dia
 
-Decision 6 allows features beyond Arc and Dia only when the owner picks them; this section lists each. Add them to a phase before building them.
+Features beyond Arc and Dia come in only when the owner picks them; this section lists each. Add them to a phase before building them.
 
 - **Ad blocking** (shipped, Phase 3) — built-in upstream uBlock Origin on by default in every profile, behind `core/ad_block.h`, with no trusted sites and no agent path.
 - **Environments** (unbuilt, from Flecha) — one project's origins (e.g., local, staging, production) configured in Settings. `⌥⌘E` (*interim*) switches the current page to the project's next origin keeping path/query/hash; command bar lists sibling origins; URL field badges the environment, with production in red; agents ask before acting on production origins (owner to confirm).
 
 ## Unbuilt specs
 
-- **Boosts: scripts** (Phase 4, second slice after CSS/Zap/editor/Arrange) — runs user scripts in logged-in pages, so it needs its own security review. Any Boost script modified outside woven stays disabled until the user re-enables it in the browser, and agents get no path to read, write or enable Boosts (principle 3, decision 8).
+- **Boosts: scripts** (Phase 4, second slice after CSS/Zap/editor/Arrange) — runs user scripts in logged-in pages, so it needs its own security review. Any Boost script modified outside woven stays disabled until the user re-enables it in the browser, and agents get no path to read, write or enable Boosts (principle 3).
 - **Measured in Dia, not on the roadmap** (add to a phase before building):
   - *Sidebar tab groups:* header with icon, name and chevron 8 after name at white 0.5; open/close ~150 ms.
   - *Two-finger swipe back/forward:* custom chevron overlay with haptic at threshold; follows System Settings › Swipe between pages; scrollable carousels keep the gesture.
-  - *Not our structure:* Dia's top tab strip and card toolbar stay out (decision 6).
+  - *Not our structure:* Dia's top tab strip and card toolbar stay out.
 
 ## Where Ardia conflicts with our decisions
 
 | Ardia or Dia | woven |
 |---|---|
-| Spaces merged into profiles (P§5, `D›Profile paging`) | Decision 5: Spaces and profiles are separate |
+| Spaces merged into profiles (P§5, `D›Profile paging`) | Spaces and profiles are separate |
 | Pinned tabs and favorites belong to the profile (P§2) | Pinned tabs belong to the Space; favorites scope is configurable (profile by default) |
 | Arc import turns Arc Spaces into profiles (P§20) | Spaces stay Spaces |
-| Default layout is Dia's top/card address bar (P§4) | Arc's sidebar layout (decision 6) |
+| Default layout is Dia's top/card address bar (P§4) | Arc's sidebar layout |
 | Dia/Chrome keys win clashes (⌘D moved to ⌥⇧⌘D, P§4) | Arc's keys win clashes (⌘D pins, ⌘S hides sidebar; *2026-10-25, owner to confirm*) |
 | AppleScript `execute` runs page JS (P§23) | Forbidden by principle 3; woven's AppleScript covers windows/Spaces/tabs only (#704) |
 | Extension state polled every 1.5 s; unused profiles every 15 s (P§15, P§5) | Event-driven only (principle 1) |
 | 1.49 New Tab area light 30 fps display link (`D›Area light`) | Not built |
-| AI assistant surfaces ("Ask anything…", Chat, ⌘E, Tidy) | Out of scope (decisions 6, 8) |
+| AI assistant surfaces ("Ask anything…", Chat, ⌘E, Tidy) | Out of scope |
 | "Peek" names the hidden sidebar sliding out | Peek is Arc's link preview; edge slide is the sidebar reveal |
 | Ardia's panel grid, Little Arc sizes and 8 h update check | Placeholders until measured or replaced by woven's own call |
