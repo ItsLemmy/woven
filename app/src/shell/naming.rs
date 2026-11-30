@@ -361,7 +361,11 @@ impl Shell {
                         })
                         .ok();
                 });
-                (split.unwrap_or_else(|| self.page(tab).icon), anchor, picked)
+                (
+                    split.unwrap_or_else(|| self.page(tab).icon.clone()),
+                    anchor,
+                    picked,
+                )
             }
             Subject::Folder(folder) => {
                 let x = f32::from(row.left())

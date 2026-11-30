@@ -428,7 +428,7 @@ impl Shell {
             .child(self.framed(tab, ring_width))
             .children(self.tile_mark(tab))
             .children(self.keyed_ring(tab, TILE_RADIUS))
-            .child(self.icon_drawn(tab))
+            .children(self.icon_drawn(tab))
     }
 
     fn tile_mark(&self, tab: u64) -> Option<impl IntoElement + use<>> {
@@ -446,20 +446,22 @@ impl Shell {
         )
     }
 
-    fn icon_drawn(&self, tab: u64) -> impl IntoElement + use<> {
-        let (drawn, icon) = (self.tile_icons_drawn.clone(), self.page(tab).icon);
-        canvas(
-            move |_, _, _| {
-                let before = drawn.borrow_mut().insert(tab, icon.clone());
-                if before.map_or(!icon.is_empty(), |before| before != icon) {
-                    let icon = if icon.is_empty() { "none" } else { &icon };
-                    log!("browser: tile {tab} drawn with icon {icon}");
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0()
+    fn icon_drawn(&self, tab: u64) -> Option<impl IntoElement + use<>> {
+        crate::draws_logged().then(|| {
+            let (drawn, icon) = (self.tile_icons_drawn.clone(), self.page(tab).icon.clone());
+            canvas(
+                move |_, _, _| {
+                    let before = drawn.borrow_mut().insert(tab, icon.clone());
+                    if before.map_or(!icon.is_empty(), |before| before != icon) {
+                        let icon = if icon.is_empty() { "none" } else { &icon };
+                        log!("browser: tile {tab} drawn with icon {icon}");
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        })
     }
 
     pub(super) fn pressed_tile(

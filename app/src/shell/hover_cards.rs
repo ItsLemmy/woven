@@ -11,7 +11,7 @@ use crate::space_icon::has_icon;
 use crate::{icon_picker, theme_picker};
 
 use super::recent_downloads::{age, now};
-use super::{PLATE_INSET, REVEAL_INSET, Row, Shell, host};
+use super::{PLATE_INSET, PaneList, REVEAL_INSET, Row, Shell, host};
 
 pub(super) const PICTURE_HIDDEN: Duration = Duration::from_millis(400);
 impl Shell {
@@ -396,7 +396,7 @@ impl Shell {
         crate::site_controls::dismissed(cx);
     }
 
-    pub(super) fn hid_for_cards(&mut self, before: Vec<u64>, cx: &mut Context<Self>) {
+    pub(super) fn hid_for_cards(&mut self, before: PaneList<u64>, cx: &mut Context<Self>) {
         let shown = self.panes(self.selected);
         self.card_hidden.extend(
             before

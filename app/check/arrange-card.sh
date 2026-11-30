@@ -65,7 +65,7 @@ left=$((${page_point% *} - ${landed% *}))
 top=$((${page_point#* } - ${landed#* }))
 page_at() { echo $(($1 + left)) $(($2 + top)); }
 
-if ! [ -e ../core/arrange.cc ] || ! engine_has ../core/arrange.cc ../core/api.cc; then
+if ! [ -e ../core/arrange.cc ] || ! engine_has ../core/arrange.cc ../core/api_page.cc; then
   exec 3>&-
   quit
   echo "skip: arrange-card. The engine has no Arrange core yet, so the card's Arrange turns no" \
