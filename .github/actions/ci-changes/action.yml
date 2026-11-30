@@ -16,6 +16,10 @@ outputs:
     value: ${{ steps.detect.outputs.mobile_ios }}
   site:
     value: ${{ steps.detect.outputs.site }}
+  check_scripts:
+    value: ${{ steps.detect.outputs.check_scripts }}
+  browser:
+    value: ${{ steps.detect.outputs.browser }}
 runs:
   using: composite
   steps:

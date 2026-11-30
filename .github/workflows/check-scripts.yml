@@ -1,23 +1,11 @@
 name: Check scripts
 
 on:
-  push:
-    branches: ['**']
-    paths: [app/check.sh, 'app/check/*.sh', 'app/check/*/*.sh', 'app/check/quarantine.*',
-      'app/src/**', 'app/platform/**', 'core/**', 'tools/**', '.github/workflows/**',
-      '.github/sparkle-mac-proof/*.sh', .github/scripts/runs.sh]
-  pull_request:
-    paths: [app/check.sh, 'app/check/*.sh', 'app/check/*/*.sh', 'app/check/quarantine.*',
-      'app/src/**', 'app/platform/**', 'core/**', 'tools/**', '.github/workflows/**',
-      '.github/sparkle-mac-proof/*.sh', .github/scripts/runs.sh]
+  workflow_call:
   schedule:
     - cron: '53 4 * * *'
 
 permissions: {}
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
-  cancel-in-progress: true
 
 jobs:
   bash32:

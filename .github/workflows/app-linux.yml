@@ -1,16 +1,8 @@
 name: UI on Linux
 
 on:
-  push:
-    branches: ['**']
-    paths: [app/**, core/public/**, core/split_keys_layouts.txt, tools/headless.sh, tools/parity.sh, .github/workflows/app-linux.yml, .github/actions/apt-install/**, .github/scripts/apt-mirrors.sh, .github/actions/tree-proof/**, .github/scripts/tree-proven.sh, '!**/*.md']
-  pull_request:
-    paths: [app/**, core/public/**, core/split_keys_layouts.txt, tools/headless.sh, tools/parity.sh, .github/workflows/app-linux.yml, .github/actions/apt-install/**, .github/scripts/apt-mirrors.sh, .github/actions/tree-proof/**, .github/scripts/tree-proven.sh, '!**/*.md']
+  workflow_call:
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
-  cancel-in-progress: true
 
 jobs:
   proven:

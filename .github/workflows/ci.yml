@@ -23,6 +23,9 @@ jobs:
     outputs:
       core_linux: ${{ steps.proven.outputs.core_linux }}
       app_linux: ${{ steps.detect.outputs.app_linux }}
+      check_scripts: ${{ steps.detect.outputs.check_scripts }}
+      check_mac: ${{ steps.proven.outputs.browser }}
+      check_linux: ${{ steps.proven.outputs.browser }}
       app_mac: ${{ steps.proven.outputs.app_mac }}
       engine_windows: ${{ steps.detect.outputs.engine_windows }}
       app_windows: ${{ steps.proven.outputs.app_windows }}
@@ -69,6 +72,7 @@ jobs:
           APP_MAC: ${{ steps.detect.outputs.app_mac }}
           APP_WINDOWS: ${{ steps.detect.outputs.app_windows }}
           MOBILE_IOS: ${{ steps.detect.outputs.mobile_ios }}
+          BROWSER: ${{ steps.detect.outputs.browser }}
           BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
         run: |
           for job in core_linux app_mac mobile_ios; do
@@ -85,6 +89,8 @@ jobs:
           done
           [ "$BRANCH_PUSH" = true ] || APP_WINDOWS=false
           echo "app_windows=$APP_WINDOWS" >> "$GITHUB_OUTPUT"
+          [ "$MAIN" != true ] || BROWSER=false
+          echo "browser=$BROWSER" >> "$GITHUB_OUTPUT"
 
   core_linux:
     name: Core on Linux
@@ -94,6 +100,50 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/core-linux.yml
+
+  app_linux:
+    name: UI on Linux
+    needs: changes
+    if: needs.changes.outputs.app_linux == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/app-linux.yml
+
+  check_scripts:
+    name: Check scripts
+    needs: changes
+    if: needs.changes.outputs.check_scripts == 'true'
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/check-scripts.yml
+
+  check_mac:
+    name: Browser on macOS
+    needs: changes
+    if: needs.changes.outputs.check_mac == 'true'
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      issues: write
+    uses: ./.github/workflows/check-mac.yml
+    with:
+      runs: load tabs keys blank everyday
+
+  check_linux:
+    name: Browser on Linux
+    needs: changes
+    if: needs.changes.outputs.check_linux == 'true'
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      issues: write
+    uses: ./.github/workflows/check-linux.yml
+    with:
+      runs: load tabs keys blank everyday
 
   app_mac:
     name: UI on macOS
@@ -138,10 +188,12 @@ jobs:
   check:
     name: Check
     if: always() && needs.changes.result != 'skipped'
-    needs: [changes, core_linux, app_mac, app_windows, mobile_ios, site]
+    needs: [changes, core_linux, app_linux, check_scripts, check_mac, check_linux, app_mac, app_windows, mobile_ios, site]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Require every job to pass
         env:
@@ -152,3 +204,29 @@ jobs:
             | all(to_entries[];
                 .value.result == "success"
                 or (.value.result == "skipped" and $gates[.key] == "false"))' > /dev/null
+
+      - name: Hold a PR that changes the core or the look
+        if: always() && github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          prs=$PR
+          [ -n "$prs" ] || prs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+            --jq '.[] | select(.state == "open" and .head.sha == env.SHA) | .number')
+          [ -n "$prs" ] || { echo "No open PR has $SHA as its head, so nothing is held."; exit 0; }
+          status=0
+          for pr in $prs; do
+            labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" --jq '.[].name')
+            if grep -qx needs-look <<< "$labels"; then
+              echo "::error::#$pr has needs-look: it changes the look, so it waits for the owner to look at it and remove the label."
+              status=1
+            fi
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$pr/files" --jq '.[].filename')
+            if ! grep -qx engine-ready <<< "$labels" && grep -qE '^(core/|engine/series$)' <<< "$files"; then
+              echo "::error::#$pr changes the core, so it waits for an engine built from it: the owner or the engine workflow adds engine-ready once one is published."
+              status=1
+            fi
+          done
+          exit $status

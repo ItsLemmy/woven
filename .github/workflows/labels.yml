@@ -49,6 +49,8 @@ jobs:
               ["queue:ready", "0e8a16", "Lane done: waiting for the integrator's next train."],
               ["queue:held", "d93f0b", "Held: a comment says why and who owns the next step."],
               ["queue:train", "1d76db", "In the integrator's current train; a comment names the train and its run."],
+              ["needs-look", "fbca04", "Changes the look: CI's Check holds it until the owner looks and removes this."],
+              ["engine-ready", "0e8a16", "An engine built from this PR's core is published, so Check lets it merge."],
               ["agent-context-increase", "bfdadc", "A maintainer accepts this PR's growth of the agent context."],
             ];
 

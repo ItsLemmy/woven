@@ -13,7 +13,15 @@ const JOBS = {
     SPLIT_KEYS,
   ],
   core_linux: [/^core\//, /^engine\//, /^\.github\/workflows\/core-linux\.yml$/],
-  app_linux: [/^app\//, /^core\/public\//, SPLIT_KEYS, /^\.github\/workflows\/app-linux\.yml$/],
+  app_linux: [
+    /^app\//,
+    /^core\/public\//,
+    SPLIT_KEYS,
+    /^tools\/(headless|parity)\.sh$/,
+    /^\.github\/workflows\/app-linux\.yml$/,
+    /^\.github\/actions\/apt-install\//,
+    /^\.github\/scripts\/apt-mirrors\.sh$/,
+  ],
   app_mac: [
     /^app\/(?!check\/)/,
     /^core\/public\//,
@@ -35,6 +43,25 @@ const JOBS = {
     /^\.github\/workflows\/mobile-ios\.yml$/,
   ],
   site: [/^site\//, /^\.github\/workflows\/site\.yml$/],
+  check_scripts: [
+    /^app\/check\.sh$/,
+    /^app\/check\/([^/]+\/)?[^/]+\.sh$/,
+    /^app\/check\/quarantine\./,
+    /^app\/src\//,
+    /^app\/platform\//,
+    /^core\//,
+    /^tools\//,
+    /^\.github\/workflows\//,
+    /^\.github\/sparkle-mac-proof\/[^/]+\.sh$/,
+    /^\.github\/scripts\/runs\.sh$/,
+  ],
+  browser: [
+    /^app\//,
+    /^core\//,
+    /^engine\/series$/,
+    /^\.github\/workflows\/check-(mac|linux)\.yml$/,
+    /^\.github\/scripts\/(runs|main-check|app-artifact)\.sh$/,
+  ],
 };
 
 const RUNS_EVERYTHING = [
@@ -61,7 +88,7 @@ function decide(files) {
   for (const file of files ?? []) {
     if (file.endsWith(".md")) continue;
     const owners = Object.keys(JOBS).filter((job) => JOBS[job].some((rule) => rule.test(file)));
-    if (owners.length > 0) {
+    if (owners.length > 0 && !RUNS_EVERYTHING.some((rule) => rule.test(file))) {
       for (const job of owners) needed[job] = true;
     } else if (RUNS_EVERYTHING.some((rule) => rule.test(file)) || !INERT.some((rule) => rule.test(file))) {
       console.error(`Runs everything: ${file}`);
