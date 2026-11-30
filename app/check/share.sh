@@ -4,7 +4,7 @@ if [ ! -f ../core/share.cc ]; then
   echo "skip: share. This checkout has no share core (#680) yet."
   exit 0
 fi
-if ! engine_has ../core/share.cc ../core/share_snapshot.cc ../core/sync.cc ../core/api.cc \
+if ! engine_has ../core/share.cc ../core/share_snapshot.cc ../core/sync.cc ../core/api_sync.cc \
   ../core/main_delegate.cc; then
   echo "skip: share. The engine was built before this checkout's share core (#680)."
   exit 0
