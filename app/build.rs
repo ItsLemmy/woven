@@ -1,6 +1,27 @@
 use std::path::{Path, PathBuf};
 
+fn write_if_changed(path: &Path, text: &str) {
+    if std::fs::read_to_string(path).is_ok_and(|current| current == text) {
+        return;
+    }
+    std::fs::write(path, text).unwrap();
+}
+
+fn watch(root: &Path, files: &[&str]) {
+    for file in files {
+        println!("cargo:rerun-if-changed={}", root.join(file).display());
+    }
+}
+
 fn wall_launcher(root: &Path) {
+    watch(
+        root,
+        &[
+            "platform/mac/wall_launcher.sh",
+            "platform/mac/wall_launcher.c",
+        ],
+    );
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("wall-launcher");
     let built = std::process::Command::new("bash")
         .arg(root.join("platform/mac/wall_launcher.sh"))
@@ -20,25 +41,24 @@ fn main() {
 
     println!("cargo::rustc-check-cfg=cfg(engine_header_mismatch)");
     println!("cargo::rustc-check-cfg=cfg(today_folders)");
-    let declared = std::fs::read_to_string(&header).expect("couldn't read the core's header");
-    if declared.contains("bc_folder_create_today(") {
+    let header_text = std::fs::read_to_string(&header).expect("couldn't read the core's header");
+    if header_text.contains("bc_folder_create_today(") {
         println!("cargo::rustc-cfg=today_folders");
     }
     println!("cargo::rustc-check-cfg=cfg(header_page_in_field)");
-    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("tab_page_in_field")) {
+    if header_text.contains("tab_page_in_field") {
         println!("cargo:rustc-cfg=header_page_in_field");
     }
     println!("cargo::rustc-check-cfg=cfg(header_held_page)");
-    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("bc_held_page")) {
+    if header_text.contains("bc_held_page") {
         println!("cargo:rustc-cfg=header_held_page");
     }
     println!("cargo::rustc-check-cfg=cfg(header_held_files)");
-    if std::fs::read_to_string(&header).is_ok_and(|text| text.contains("held_files_chosen")) {
+    if header_text.contains("held_files_chosen") {
         println!("cargo:rustc-cfg=header_held_files");
     }
     println!("cargo::rustc-check-cfg=cfg(header_space_private)");
     println!("cargo::rustc-check-cfg=cfg(header_secret_kind)");
-    let header_text = std::fs::read_to_string(&header).unwrap_or_default();
     if header_text.contains("bc_space_create_for_agent_private") {
         println!("cargo:rustc-cfg=header_space_private");
     }
@@ -54,17 +74,22 @@ fn main() {
         wall_launcher(&root);
     }
 
-    bindgen::Builder::default()
-        .header(header.to_string_lossy())
-        .allowlist_function("bc_.*")
-        .allowlist_type("bc_.*")
-        .allowlist_var("BC_.*")
-        .derive_default(true)
-        .rust_edition(bindgen::RustEdition::Edition2024)
-        .generate()
-        .expect("couldn't read the core's header")
-        .write_to_file(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("browser_core.rs"))
-        .unwrap();
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let bindings = out_dir.join("browser_core.rs");
+    let seen = out_dir.join("browser_core.h.seen");
+    if !bindings.exists() || std::fs::read_to_string(&seen).ok().as_deref() != Some(&header_text) {
+        let generated = bindgen::Builder::default()
+            .header(header.to_string_lossy())
+            .allowlist_function("bc_.*")
+            .allowlist_type("bc_.*")
+            .allowlist_var("BC_.*")
+            .derive_default(true)
+            .rust_edition(bindgen::RustEdition::Edition2024)
+            .generate()
+            .expect("couldn't read the core's header");
+        write_if_changed(&bindings, &generated.to_string());
+        std::fs::write(&seen, &header_text).unwrap();
+    }
 
     let name = match std::env::var_os("CARGO_FEATURE_REWORK") {
         Some(_) => root.join("branding/rework/name"),
@@ -127,13 +152,11 @@ fn main() {
         .expect("no adblock in Cargo.lock");
     println!("cargo:rustc-env=ADBLOCK_VERSION={adblock}");
     println!("cargo:rerun-if-changed={}", lock.display());
-    println!("cargo:rerun-if-changed=platform");
     println!("cargo:rerun-if-changed={}", header.display());
 
     let tokens = root.join("design/tokens.toml");
     let tokens_text = std::fs::read_to_string(&tokens).expect("no design/tokens.toml");
-    let tokens_rs_path = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("tokens.rs");
-    std::fs::write(tokens_rs_path, tokens_rs(&tokens_text)).unwrap();
+    write_if_changed(&out_dir.join("tokens.rs"), &tokens_rs(&tokens_text));
     println!("cargo:rerun-if-changed={}", tokens.display());
 }
 
@@ -144,23 +167,40 @@ fn native(root: &Path, header: &Path, os: &str) {
         .define("NDEBUG", None);
     match os {
         "macos" => {
-            host.file("platform/mac/host.mm")
-                .file("platform/mac/drive.mm")
-                .file("platform/mac/menu_window.mm")
-                .file("platform/mac/glass.mm")
-                .file("platform/mac/emoji.mm")
-                .file("platform/mac/needs_you.mm")
-                .file("platform/mac/updates.mm")
-                .file("platform/mac/scripting.mm")
+            let sources = [
+                "platform/mac/host.mm",
+                "platform/mac/drive.mm",
+                "platform/mac/menu_window.mm",
+                "platform/mac/glass.mm",
+                "platform/mac/emoji.mm",
+                "platform/mac/needs_you.mm",
+                "platform/mac/updates.mm",
+                "platform/mac/scripting.mm",
+            ];
+            watch(
+                root,
+                &[
+                    "platform/host.h",
+                    "platform/mac/glass.h",
+                    "platform/mac/menu_window.h",
+                ],
+            );
+            watch(root, &sources);
+            host.files(sources)
                 .flag("-std=c++20")
                 .flag("-fobjc-arc")
                 .flag(format!("-F{}", root.join(".deps/Sparkle").display()));
         }
         "windows" => {
-            host.file("platform/windows/host.cc")
-                .file("platform/windows/drive.cc")
-                .file("platform/windows/updates.cc")
-                .file("platform/windows/ed25519.cc")
+            let sources = [
+                "platform/windows/host.cc",
+                "platform/windows/drive.cc",
+                "platform/windows/updates.cc",
+                "platform/windows/ed25519.cc",
+            ];
+            watch(root, &["platform/host.h"]);
+            watch(root, &sources);
+            host.files(sources)
                 .flag("/std:c++20")
                 .flag("/utf-8")
                 .flag("/EHsc")
@@ -224,6 +264,7 @@ fn native(root: &Path, header: &Path, os: &str) {
                 "cargo:rerun-if-changed={}",
                 root.join("branding/id").display()
             );
+            watch(root, &["platform/host.h", "platform/linux/host.cc"]);
             host.file("platform/linux/host.cc")
                 .flag("-std=c++20")
                 .define("APP_ID", format!("\"{}\"", id.trim()).as_str());
@@ -304,28 +345,27 @@ fn translator_swift(root: &Path) {
     }
     .to_owned();
     let minimum = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "15.0".into());
-    let status = std::process::Command::new(&swiftc)
-        .args([
-            "-parse-as-library",
-            "-O",
-            "-swift-version",
-            "5",
-            "-static",
-            "-emit-library",
-        ])
-        .args(["-module-name", "IloTranslate", "-sdk", &sdk])
-        .arg("-target")
-        .arg(format!("{arch}-apple-macos{minimum}"))
-        .arg("-o")
-        .arg(&library)
-        .arg(&source)
-        .status()
-        .expect("couldn't run swiftc");
-    assert!(
-        status.success(),
-        "swiftc couldn't build {}",
-        source.display()
+    let stamp = out.join("libilo_translate.stamp");
+    let compiler = std::fs::metadata(&swiftc).ok();
+    let wanted = format!(
+        "{arch} {minimum} {sdk} {} {:?} {:?}",
+        swiftc.display(),
+        compiler.as_ref().and_then(|meta| meta.modified().ok()),
+        compiler.as_ref().map(|meta| meta.len()),
     );
+    let modified = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
+    let current = modified(&library)
+        .zip(modified(&source))
+        .is_some_and(|(built, edited)| built >= edited)
+        && std::fs::read_to_string(&stamp).is_ok_and(|text| text == wanted);
+    if !current {
+        build_translator(&swiftc, &sdk, &arch, &minimum, &library, &source);
+        std::fs::write(&stamp, &wanted).unwrap();
+    }
     let toolchain = swiftc.parent().and_then(Path::parent).unwrap();
     for arg in [
         library.display().to_string(),
@@ -335,6 +375,38 @@ fn translator_swift(root: &Path) {
     ] {
         println!("cargo:rustc-link-arg-bin=Browser={arg}");
     }
+}
+
+fn build_translator(
+    swiftc: &Path,
+    sdk: &str,
+    arch: &str,
+    minimum: &str,
+    library: &Path,
+    source: &Path,
+) {
+    let status = std::process::Command::new(swiftc)
+        .args([
+            "-parse-as-library",
+            "-O",
+            "-swift-version",
+            "5",
+            "-static",
+            "-emit-library",
+        ])
+        .args(["-module-name", "IloTranslate", "-sdk", sdk])
+        .arg("-target")
+        .arg(format!("{arch}-apple-macos{minimum}"))
+        .arg("-o")
+        .arg(library)
+        .arg(source)
+        .status()
+        .expect("couldn't run swiftc");
+    assert!(
+        status.success(),
+        "swiftc couldn't build {}",
+        source.display()
+    );
 }
 
 fn engine_mismatch(link: &Path, header: &Path) -> Option<String> {

@@ -201,7 +201,7 @@ impl site_controls::Host for SiteControlsHost {
             site_controls::Run::Share(frame) => {
                 let Some((url, title)) = window.shell.upgrade().map(|shell| {
                     let shell = shell.read(cx);
-                    (shell.page(tab).url, shell.title(tab))
+                    (shell.page(tab).url.clone(), shell.title(tab))
                 }) else {
                     return;
                 };
@@ -216,7 +216,7 @@ impl site_controls::Host for SiteControlsHost {
                 let url = window
                     .shell
                     .upgrade()
-                    .map(|shell| shell.read(cx).page(tab).url);
+                    .map(|shell| shell.read(cx).page(tab).url.clone());
                 let settings = url.and_then(|url| site_controls::site_settings_url(&url));
                 open_tab(
                     window.id,

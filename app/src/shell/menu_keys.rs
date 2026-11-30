@@ -58,21 +58,23 @@ impl Shell {
 
     pub(super) fn menu_ring(&self) -> Option<impl IntoElement + use<>> {
         let drawn = self.menu_ring_drawn.clone();
-        let frame = canvas(
-            move |bounds, _, _| {
-                if !drawn.replace(true) {
-                    let (origin, size) = (bounds.origin, bounds.size);
-                    log!(
-                        "browser: menu ring at {} {} {} {}",
-                        f32::from(origin.x),
-                        f32::from(origin.y),
-                        f32::from(size.width),
-                        f32::from(size.height),
-                    );
-                }
-            },
-            |_, _, _, _| {},
-        );
+        let frame = crate::draws_logged().then(|| {
+            canvas(
+                move |bounds, _, _| {
+                    if !drawn.replace(true) {
+                        let (origin, size) = (bounds.origin, bounds.size);
+                        log!(
+                            "browser: menu ring at {} {} {} {}",
+                            f32::from(origin.x),
+                            f32::from(origin.y),
+                            f32::from(size.width),
+                            f32::from(size.height),
+                        );
+                    }
+                },
+                |_, _, _, _| {},
+            )
+        });
         self.keyed_menu.is_some().then(|| {
             div()
                 .absolute()
@@ -80,7 +82,7 @@ impl Shell {
                 .rounded(px(NAV_RADIUS))
                 .border(px(KEYED_RING))
                 .border_color(self.palette.plate(KEYED))
-                .child(frame.absolute().size_full())
+                .children(frame.map(|frame| frame.absolute().size_full()))
         })
     }
 }

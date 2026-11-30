@@ -917,6 +917,9 @@ pub fn set_extensions(tab: u64, extensions: Vec<Extension>, cx: &mut App) {
 }
 
 fn log_extensions(extensions: &[Extension]) {
+    if !crate::logging() {
+        return;
+    }
     let ids: Vec<&str> = extensions
         .iter()
         .map(|extension| extension.id.as_ref())
@@ -2281,7 +2284,11 @@ impl Render for SiteControls {
                 open.head = head(site, open.profiles.as_ref(), top, &system);
             }
         }
-        let places = self.places();
+        let places = if crate::logging() {
+            self.places()
+        } else {
+            Vec::new()
+        };
         let Some(open) = self.open.as_mut() else {
             return root;
         };
@@ -2312,12 +2319,14 @@ impl Render for SiteControls {
         if settling {
             log!("browser: site controls settled");
         }
-        let ids: Vec<SharedString> = (open.extensions.iter())
-            .map(|each| each.id.clone())
-            .collect();
-        if ids != open.drawn {
-            log!("browser: site controls drew extensions {}", ids.join(" "));
-            open.drawn = ids;
+        if crate::logging() {
+            let ids: Vec<SharedString> = (open.extensions.iter())
+                .map(|each| each.id.clone())
+                .collect();
+            if ids != open.drawn {
+                log!("browser: site controls drew extensions {}", ids.join(" "));
+                open.drawn = ids;
+            }
         }
         let Some(open) = self.open.as_ref() else {
             return root;

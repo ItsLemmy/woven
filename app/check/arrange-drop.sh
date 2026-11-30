@@ -122,7 +122,7 @@ left=$((${page_point% *} - ${landed% *}))
 top=$((${page_point#* } - ${landed#* }))
 page_at() { echo $(($1 + left)) $(($2 + top)); }
 
-if ! [ -e ../core/arrange.cc ] || ! engine_has ../core/arrange.cc ../core/api.cc; then
+if ! [ -e ../core/arrange.cc ] || ! engine_has ../core/arrange.cc ../core/api_page.cc; then
   exec 3>&-
   quit
   echo "skip: arrange-drop. The engine doesn't have this tree's Arrange core."

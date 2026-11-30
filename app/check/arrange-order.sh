@@ -129,7 +129,7 @@ top=$((${page_point#* } - ${landed#* }))
 page_at() { echo $(($1 + left)) $(($2 + top)); }
 slot() { page_at 280 $((100 + 140 * $1)); }
 
-if ! [ -e ../core/arrange.cc ] || ! engine_has ../core/arrange.cc ../core/api.cc; then
+if ! [ -e ../core/arrange.cc ] || ! engine_has ../core/arrange.cc ../core/api_page.cc; then
   exec 3>&-
   quit
   echo "skip: arrange-order. The engine doesn't have this tree's Arrange core."
