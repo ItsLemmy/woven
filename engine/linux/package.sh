@@ -17,7 +17,7 @@ grep -q ' T wl_display_dispatch_queue_pending$' <<<"$exports" ||
   fail "chrome doesn't export libwayland's client API (chromium-core-wayland.patch, linux_exports)"
 
 here=$(cd "$(dirname "$0")" && pwd)
-ico=$here/../../app/platform/windows/package/Assets/woven.ico
+ico=$here/../../app/platform/windows/package/Assets/ilo.ico
 while read -r pak sizes; do
   # shellcheck disable=SC2086
   python3 -I "$here/../icons.py" pak "$out/$pak" "$ico" $sizes || fail "$pak has Chromium's logo"

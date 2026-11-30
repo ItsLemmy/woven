@@ -21,7 +21,7 @@ fi
 ../tools/window-screenshot.sh "$pid" "$out/load.png" || fail "no window to capture"
 icons=
 if windows; then
-  ico=platform/windows/package/Assets/woven.ico
+  ico=platform/windows/package/Assets/ilo.ico
   if python3 -I ../engine/icons.py group "$app/chrome.dll" '#101' "$ico" > /dev/null 2>&1; then
     python3 -I check/app-windows.py icon "$(cat "/proc/$pid/winpid")" "$ico" > "$out/icons.txt" ||
       fail "the window's icons aren't ilo's: $(tr '\n' ';' < "$out/icons.txt")"

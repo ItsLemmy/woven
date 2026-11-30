@@ -18,7 +18,7 @@ on:
       - engine/tree.sh
       - engine/windows/cross/**
       - engine/icons.py
-      - app/platform/windows/package/Assets/woven.ico
+      - app/platform/windows/package/Assets/ilo.ico
 
 concurrency:
   group: >-

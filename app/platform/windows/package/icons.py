@@ -35,7 +35,7 @@ def main() -> None:
         icon(size).save(assets / f"{name}.png", optimize=True)
     sizes = [16, 20, 24, 32, 40, 48, 64, 256]
     icon(256).save(
-        assets / "woven.ico",
+        assets / "ilo.ico",
         sizes=[(s, s) for s in sizes],
         append_images=[icon(s) for s in sizes[:-1]],
     )

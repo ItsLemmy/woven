@@ -16,7 +16,7 @@ grep -qE '(^| )bc_main$' <<<"$symbols" ||
   fail "chrome.dll doesn't export the core's C API (core/BUILD.gn)"
 
 here=$(cd "$(dirname "$0")" && pwd)
-ico=$here/../../../app/platform/windows/package/Assets/woven.ico
+ico=$here/../../../app/platform/windows/package/Assets/ilo.ico
 while read -r file group; do
   python3 -I "$here/../../icons.py" group "$out/$file" "$group" "$ico" ||
     fail "$file's icon $group isn't ilo's"

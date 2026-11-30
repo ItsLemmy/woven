@@ -15,7 +15,7 @@ windows) own=engine/windows/cross asset=Chromium-windows-x64.zip ;;
 esac
 platform=$1
 inputs=(core engine/pins.ini engine/series engine/patches engine/tree.sh "$own" engine/icons.py
-  app/platform/windows/package/Assets/woven.ico ':(exclude)*.md')
+  app/platform/windows/package/Assets/ilo.ico ':(exclude)*.md')
 
 cd "$(dirname "$0")/.." || build "no checkout to read."
 repo=$(git config -f engine/prebuilt.ini prebuilt.repository) || build "no engine/prebuilt.ini."

@@ -19,7 +19,7 @@ remove_agent_instructions() {
 
 windows_icons() {
   local theme=$1/chrome/app/theme/chromium/win name
-  local ico=$engine/../app/platform/windows/package/Assets/woven.ico
+  local ico=$engine/../app/platform/windows/package/Assets/ilo.ico
   for name in chromium chromium_doc chromium_pdf; do
     cmp -s "$ico" "$theme/$name.ico" || cp "$ico" "$theme/$name.ico"
   done
@@ -27,7 +27,7 @@ windows_icons() {
 
 linux_icons() {
   local theme=$1/chrome/app/theme size file png
-  local ico=$engine/../app/platform/windows/package/Assets/woven.ico
+  local ico=$engine/../app/platform/windows/package/Assets/ilo.ico
   png=$(mktemp)
   while read -r size file; do
     python3 -I "$engine/icons.py" png "$ico" "$size" "$png"
