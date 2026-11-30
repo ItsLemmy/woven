@@ -44,8 +44,8 @@ jobs:
           out=$RUNNER_TEMP/smoke
           mkdir -p "$out"
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$out" \
-            -p ilo-windows-x64-setup.exe -p ilo-windows-x64.msix -p SHA256SUMS
-          (cd "$out" && grep -E ' \*?ilo-windows-x64(-setup\.exe|\.msix)$' SHA256SUMS | tee sums | sha256sum -c -)
+            -p woven-windows-x64-setup.exe -p woven-windows-x64.msix -p SHA256SUMS
+          (cd "$out" && grep -E ' \*?woven-windows-x64(-setup\.exe|\.msix)$' SHA256SUMS | tee sums | sha256sum -c -)
           [ "$(wc -l < "$out/sums")" = 2 ] || { echo "::error::$TAG's SHA256SUMS lacks the setup or the MSIX"; exit 1; }
           echo "- The setup and the MSIX match $TAG's SHA256SUMS" >> "$GITHUB_STEP_SUMMARY"
           gh api -H 'Accept: application/vnd.github.raw' \
@@ -59,7 +59,7 @@ jobs:
             if ($line -match '^\s*([a-z-]+)\s*=\s*(.*?)\s*$') { $want[$Matches[1]] = $Matches[2] }
           }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zip = [IO.Compression.ZipFile]::OpenRead("$out\ilo-windows-x64.msix")
+          $zip = [IO.Compression.ZipFile]::OpenRead("$out\woven-windows-x64.msix")
           $reader = New-Object IO.StreamReader($zip.GetEntry('AppxManifest.xml').Open())
           [xml]$manifest = $reader.ReadToEnd()
           $reader.Close(); $zip.Dispose()
@@ -87,10 +87,10 @@ jobs:
       - shell: pwsh
         run: |
           $out = "$env:RUNNER_TEMP\smoke"
-          $setup = Start-Process -Wait -PassThru -FilePath "$out\ilo-windows-x64-setup.exe" `
+          $setup = Start-Process -Wait -PassThru -FilePath "$out\woven-windows-x64-setup.exe" `
             -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=$out\install.log"
           "Installer exit code: $($setup.ExitCode)"
-          $app = "$env:LOCALAPPDATA\Programs\ilo\chrome.exe"
+          $app = "$env:LOCALAPPDATA\Programs\woven\chrome.exe"
           if ($setup.ExitCode -ne 0 -or -not (Test-Path $app)) {
             Write-Error "The installer didn't install $app"
             exit 1
@@ -101,7 +101,7 @@ jobs:
         run: |
           out=$RUNNER_TEMP/smoke
           what=$TAG
-          app="$(cygpath -u "$LOCALAPPDATA")/Programs/ilo"
+          app="$(cygpath -u "$LOCALAPPDATA")/Programs/woven"
           log=$out/ilo.log
           summary() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
           capture() {
@@ -239,20 +239,20 @@ jobs:
         run: |
           out=$RUNNER_TEMP/winget
           mkdir -p "$out"
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$out" -p ilo-windows-x64-setup.exe -p SHA256SUMS
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$out" -p woven-windows-x64-setup.exe -p SHA256SUMS
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' app/Cargo.toml | head -1)
           setup=$out/$(cat app/branding/name)-$version-x64-setup.exe
-          cp "$out/ilo-windows-x64-setup.exe" "$setup"
+          cp "$out/woven-windows-x64-setup.exe" "$setup"
           dir=$(tools/winget.sh "$setup" \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/ilo-windows-x64-setup.exe" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/woven-windows-x64-setup.exe" \
             "$out" | tail -1)
           echo "WINGET_MANIFESTS=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
           installer=$dir/$(basename "$dir/"*.installer.yaml)
           cat "$dir"/*.yaml
           url=$(sed -n 's/^ *InstallerUrl: *//p' "$installer")
           sha=$(sed -n 's/^ *InstallerSha256: *//p' "$installer" | tr A-F a-f)
-          want=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/ilo-windows-x64-setup.exe
-          sum=$(grep ' \*\?ilo-windows-x64-setup.exe$' "$out/SHA256SUMS" | cut -d' ' -f1)
+          want=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/woven-windows-x64-setup.exe
+          sum=$(grep ' \*\?woven-windows-x64-setup.exe$' "$out/SHA256SUMS" | cut -d' ' -f1)
           [ "$url" = "$want" ] || { echo "- FAIL: InstallerUrl $url, not $want" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
           [ -n "$sum" ] && [ "$sha" = "$sum" ] || { echo "- FAIL: InstallerSha256 $sha, $TAG's SHA256SUMS $sum" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
           echo "- InstallerUrl is $TAG's: $url" >> "$GITHUB_STEP_SUMMARY"
@@ -312,7 +312,7 @@ jobs:
           }
           $code = $winget.ExitCode
           "winget install exit code: $code"
-          $app = "$env:LOCALAPPDATA\Programs\ilo\chrome.exe"
+          $app = "$env:LOCALAPPDATA\Programs\woven\chrome.exe"
           if ($code -ne 0 -or -not (Test-Path $app)) {
             "- FAIL: winget install --manifest, exit code $code, $app there: $(Test-Path $app)" >> $env:GITHUB_STEP_SUMMARY
             exit 1

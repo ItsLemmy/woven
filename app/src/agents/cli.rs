@@ -990,13 +990,16 @@ mod tests {
     #[test]
     fn add_again_takes_away_only_what_the_first_add_made() {
         let temp = Temp::new("add-again");
-        let install = install(&temp);
+        let install = Install {
+            old: "ilo".into(),
+            ..install(&temp)
+        };
         let local = install.folder.parent().unwrap().to_path_buf();
         std::fs::create_dir_all(local.parent().unwrap()).unwrap();
         std::fs::create_dir_all(install.file.parent().unwrap()).unwrap();
         let before = contents(&temp.0);
         std::fs::create_dir_all(&install.folder).unwrap();
-        let old_link = install.folder.join(OLD_LINK);
+        let old_link = install.folder.join(&install.old);
         std::os::unix::fs::symlink(&install.program, &old_link).unwrap();
         let first = Agent {
             address: "/s".into(),

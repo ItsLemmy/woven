@@ -16,7 +16,7 @@ blocked_filter="127.0.0.1:$port/policy-blocked.html"
 other_filter="127.0.0.1:$port/policy-other.html"
 log="$out/policies.log"
 step=0
-extension="${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/extension/app.ilo.browser.Extension.check"
+extension="${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/extension/app.woven.browser.Extension.check"
 forget_policies() {
   if [ -n "${BROWSER_FLATPAK:-}" ]; then
     rm -rf "$extension"
@@ -42,7 +42,7 @@ set_policies() {
     arch=$(flatpak --default-arch)
     mkdir -p "$extension/$arch/1/policies/managed"
     json "$1" > "$extension/$arch/1/policies/managed/check.json"
-    names=app.ilo.browser.Extension chromium_names=
+    names=app.woven.browser.Extension chromium_names=
   elif [ "$(uname)" = Linux ]; then
     sudo -n mkdir -p /etc/ilo/policies/managed /etc/chromium/policies/managed
     json "$1" | sudo -n tee /etc/ilo/policies/managed/check.json > /dev/null

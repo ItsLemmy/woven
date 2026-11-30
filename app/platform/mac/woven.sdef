@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
-<dictionary title="ilo Terminology">
+<dictionary title="woven Terminology">
   <suite name="Standard Suite" code="core" description="The commands every app has.">
     <command name="count" code="corecnte" description="The number of elements of a kind in an object.">
       <cocoa class="NSCountCommand"/>
@@ -30,8 +30,8 @@
     </command>
   </suite>
 
-  <suite name="ilo Suite" code="ILOs" description="ilo's windows, Spaces and tabs.">
-    <class name="application" code="capp" description="ilo.">
+  <suite name="woven Suite" code="ILOs" description="woven's windows, Spaces and tabs.">
+    <class name="application" code="capp" description="woven.">
       <cocoa class="NSApplication"/>
       <property name="frontmost" code="pisf" type="boolean" access="r" description="Whether it's the active app.">
         <cocoa key="isActive"/>

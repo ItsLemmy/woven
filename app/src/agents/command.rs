@@ -979,7 +979,7 @@ mod tests {
         let said = format!(
             "This command is now {LINK}. Install it again in {PRODUCT} › Settings › Other apps.\n"
         );
-        let old = super::super::cli::OLD_LINK;
+        let old = "ilo";
         for name in [
             old.to_string(),
             format!("/home/someone/.local/bin/{old}"),

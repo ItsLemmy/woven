@@ -69,7 +69,7 @@ env:
 
 jobs:
   gate:
-    if: github.event_name != 'schedule' || github.repository == 'MartinPTielemans/ilo'
+    if: github.event_name != 'schedule' || (github.repository == 'MartinPTielemans/ilo' || github.repository == 'MartinPTielemans/woven')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -742,7 +742,7 @@ jobs:
 
   report:
     needs: [gate, check, flatpak]
-    if: ${{ always() && needs.gate.outputs.check == 'true' && github.ref == 'refs/heads/main' && github.repository == 'MartinPTielemans/ilo' && inputs.runs == '' && inputs.session != 'sway' && inputs.session != 'kwin' && inputs.session != 'wayland' }}
+    if: ${{ always() && needs.gate.outputs.check == 'true' && github.ref == 'refs/heads/main' && (github.repository == 'MartinPTielemans/ilo' || github.repository == 'MartinPTielemans/woven') && inputs.runs == '' && inputs.session != 'sway' && inputs.session != 'kwin' && inputs.session != 'wayland' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

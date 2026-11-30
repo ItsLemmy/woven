@@ -50,15 +50,15 @@ send type ilo
 send key return
 expect "^browser: create space $second ilo\$" "return didn't name the Space ilo"
 
-open_tab ilobrowser.com
+open_tab wovenbrowser.com
 pin
 open_tab en.wikipedia.org/wiki/Web_browser
 wiki=$tab
 pin
-open_tab github.com/MartinPTielemans/ilo
+open_tab github.com/MartinPTielemans/woven
 pin
 open_tab "en.wikipedia.org/wiki/Chromium_(web_browser)"
-open_tab ilobrowser.com/ilo
+open_tab wovenbrowser.com/ilo
 
 sizes=
 shot 1-page

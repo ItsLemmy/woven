@@ -7,10 +7,10 @@ fast=
 via_msix=
 if windows; then
   switches=$(sed -n 's/^Root: HKCU; Subkey: "Software\\Classes\\IloHTML\\shell\\open\\command";.* ValueData: """{app}\\chrome\.exe"" \(.*\) %1"$/\1/p' \
-    platform/windows/package/ilo.iss)
-  [ -n "$switches" ] || fail "ilo.iss registers no command for links"
+    platform/windows/package/woven.iss)
+  [ -n "$switches" ] || fail "woven.iss registers no command for links"
   grep -q '^Root: HKCU; Subkey: "Software\\Clients\\StartMenuInternet\\{#AppName}\\shell\\open\\command"; ValueType: string; ValueData: """{app}\\chrome\.exe"""$' \
-    platform/windows/package/ilo.iss || fail "ilo.iss no longer starts the browser by chrome.exe alone"
+    platform/windows/package/woven.iss || fail "woven.iss no longer starts the browser by chrome.exe alone"
   engines="$(cygpath -u "$LOCALAPPDATA")/ilo"
   if [ -e "$engines/User Data" ]; then
     echo "skip: links by chrome.exe's fast way, as Windows hands them over: the run keeps its" \

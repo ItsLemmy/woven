@@ -329,7 +329,7 @@ fetch_failed() {
   [ -z "$what" ] || echo "cargo couldn't fetch $what"
 }
 flatpak_updates_check() {
-  local id=app.ilo.browser remote=ilo-updates-check portal= tool
+  local id=app.woven.browser remote=ilo-updates-check portal= tool
   for tool in flatpak flatpak-builder ostree dbus-daemon; do
     command -v "$tool" > /dev/null || {
       echo "skip: updates. Linux's needs flatpak, flatpak-builder, ostree and dbus-daemon:" \

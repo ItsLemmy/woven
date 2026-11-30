@@ -51,9 +51,9 @@ jobs:
           dir=$RUNNER_TEMP/release
           mkdir -p "$dir"
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets > "$dir/assets.json"
-          name=$(jq -r '[.assets[] | select(.name | test("^ilo-mac-arm64(-[0-9]+)?\\.dmg$"))]
+          name=$(jq -r '[.assets[] | select(.name | test("^woven-mac-arm64(-[0-9]+)?\\.dmg$"))]
             | sort_by(.createdAt) | last | .name // ""' "$dir/assets.json")
-          [[ $name =~ ^ilo-mac-arm64(-[0-9]+)?\.dmg$ ]] || { echo "::error::$TAG has no Mac DMG"; exit 1; }
+          [[ $name =~ ^woven-mac-arm64(-[0-9]+)?\.dmg$ ]] || { echo "::error::$TAG has no Mac DMG"; exit 1; }
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$dir" -p "$name"
           sum=$(shasum -a 256 "$dir/$name" | cut -d' ' -f1)
           checked=

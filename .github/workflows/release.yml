@@ -183,7 +183,7 @@ jobs:
           if [ "$NIGHTLY" = true ]; then
             platform/windows/package/package.sh "$RUNNER_TEMP/packages"
             mkdir "$RUNNER_TEMP/windows"
-            cp "$RUNNER_TEMP/packages/ilo-$version-x64-setup.exe" "$RUNNER_TEMP/windows/ilo-windows-x64-setup.exe"
+            cp "$RUNNER_TEMP/packages/woven-$version-x64-setup.exe" "$RUNNER_TEMP/windows/woven-windows-x64-setup.exe"
             exit 0
           fi
           if [ "$TRIAL" = true ]; then
@@ -197,8 +197,8 @@ jobs:
             msix=$RUNNER_TEMP/packages/ilo-$version-x64.msix
           fi
           mkdir "$RUNNER_TEMP/windows"
-          mv "$msix" "$RUNNER_TEMP/windows/ilo-windows-x64.msix"
-          cp "$RUNNER_TEMP/packages/ilo-$version-x64-setup.exe" "$RUNNER_TEMP/windows/ilo-windows-x64-setup.exe"
+          mv "$msix" "$RUNNER_TEMP/windows/woven-windows-x64.msix"
+          cp "$RUNNER_TEMP/packages/woven-$version-x64-setup.exe" "$RUNNER_TEMP/windows/woven-windows-x64-setup.exe"
 
       - name: winget manifests
         if: ${{ needs.version.outputs.nightly != 'true' }}
@@ -206,8 +206,8 @@ jobs:
           version: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          ../tools/winget.sh "$RUNNER_TEMP/packages/ilo-$version-x64-setup.exe" \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/ilo-windows-x64-setup.exe" \
+          ../tools/winget.sh "$RUNNER_TEMP/packages/woven-$version-x64-setup.exe" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/woven-windows-x64-setup.exe" \
             "$RUNNER_TEMP/winget"
 
       - uses: actions/upload-artifact@v4
@@ -310,25 +310,25 @@ jobs:
           else
             GNUPGHOME=$(mktemp -d)
             export GNUPGHOME
-            gpg --batch --quiet --passphrase '' --quick-gen-key "ilo's trial Flatpak repository" rsa3072 sign never
+            gpg --batch --quiet --passphrase '' --quick-gen-key "woven's trial Flatpak repository" rsa3072 sign never
             key=$(gpg --batch --armor --export-secret-keys)
             url=http://localhost:8123/
           fi
-          FLATPAK_GPG_KEY=$key tools/flatpak-repo.sh "$RUNNER_TEMP/bundle/ilo.flatpak" "$repo" "$url" "$RUNNER_TEMP/linux"
+          FLATPAK_GPG_KEY=$key tools/flatpak-repo.sh "$RUNNER_TEMP/bundle/woven.flatpak" "$repo" "$url" "$RUNNER_TEMP/linux"
 
       - name: Install and update
         run: |
           (cd "$RUNNER_TEMP/repo" && exec python3 -m http.server 8123 --bind 127.0.0.1 > /dev/null 2>&1) &
           ref=$RUNNER_TEMP/local.flatpakref
-          sed 's#^Url=.*#Url=http://localhost:8123/#' "$RUNNER_TEMP/linux/ilo.flatpakref" > "$ref"
+          sed 's#^Url=.*#Url=http://localhost:8123/#' "$RUNNER_TEMP/linux/woven.flatpakref" > "$ref"
           flatpak install --user -y --noninteractive --from "$ref"
-          flatpak uninstall --user -y --noninteractive app.ilo.browser
-          flatpak install --user -y --noninteractive "$RUNNER_TEMP/linux/ilo-linux-x86_64.flatpak"
-          origin=$(flatpak info --user --show-origin app.ilo.browser)
+          flatpak uninstall --user -y --noninteractive app.woven.browser
+          flatpak install --user -y --noninteractive "$RUNNER_TEMP/linux/woven-linux-x86_64.flatpak"
+          origin=$(flatpak info --user --show-origin app.woven.browser)
           flatpak remotes --user --show-details | grep "^$origin\b"
           flatpak remote-modify --user --url=http://localhost:8123/ "$origin"
-          flatpak remote-ls --user "$origin" | grep -q app.ilo.browser
-          flatpak update --user -y --noninteractive app.ilo.browser
+          flatpak remote-ls --user "$origin" | grep -q app.woven.browser
+          flatpak update --user -y --noninteractive app.woven.browser
 
       - name: Stage
         if: ${{ steps.secrets.outputs.sync == 'true' }}
@@ -483,13 +483,13 @@ jobs:
 
       - name: Start the signed app
         if: ${{ steps.secrets.outputs.signed == 'true' }}
-        run: ../tools/start-signed.sh build/release/ilo.dmg
+        run: ../tools/start-signed.sh build/release/woven.dmg
 
       - name: DMG
         if: ${{ steps.secrets.outputs.signed == 'true' }}
         run: |
           mkdir "$RUNNER_TEMP/mac"
-          mv build/release/ilo.dmg "$RUNNER_TEMP/mac/ilo-mac-arm64.dmg"
+          mv build/release/woven.dmg "$RUNNER_TEMP/mac/woven-mac-arm64.dmg"
 
       - uses: actions/upload-artifact@v4
         if: ${{ steps.secrets.outputs.signed == 'true' }}
@@ -543,19 +543,19 @@ jobs:
           BUILD: ${{ needs.version.outputs.build }}
         run: |
           mkdir -p build/release
-          mv "$RUNNER_TEMP/mac/ilo-mac-arm64.dmg" build/release/ilo.dmg
+          mv "$RUNNER_TEMP/mac/woven-mac-arm64.dmg" build/release/woven.dmg
           volume=$RUNNER_TEMP/volume
-          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$volume" build/release/ilo.dmg
-          ditto "$volume/ilo.app" build/release/ilo.app
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$volume" build/release/woven.dmg
+          ditto "$volume/woven.app" build/release/woven.app
           hdiutil detach -quiet "$volume"
-          installer=$RUNNER_TEMP/windows/ilo-windows-x64-setup.exe
+          installer=$RUNNER_TEMP/windows/woven-windows-x64-setup.exe
           args=()
           [ ! -f "$installer" ] || args+=(--windows "$installer")
           [ "$NIGHTLY" != true ] || args+=(--nightly "$TAG")
           ../tools/appcast.sh "$RUNNER_TEMP/notes/notes.md" "${args[@]}"
           appcast=build/release/appcast/appcast.xml
           if [ "$NIGHTLY" = true ]; then
-            dmg=/releases/download/$TAG/ilo-mac-arm64-$BUILD.dmg
+            dmg=/releases/download/$TAG/woven-mac-arm64-$BUILD.dmg
             if [ "$(grep -cF "$dmg\"" "$appcast")" != 1 ]; then
               echo "::error::The appcast doesn't name $dmg once."
               exit 1
@@ -565,12 +565,12 @@ jobs:
             exit 0
           fi
           url=/releases/download/v$version
-          if [ "$(grep -cF "$url/ilo.dmg\"" "$appcast")" != 1 ]; then
-            echo "::error::The appcast doesn't name $url/ilo.dmg once, which the release renames."
+          if [ "$(grep -cF "$url/woven.dmg\"" "$appcast")" != 1 ]; then
+            echo "::error::The appcast doesn't name $url/woven.dmg once, which the release renames."
             exit 1
           fi
           mkdir "$RUNNER_TEMP/appcast"
-          sed "s#$url/ilo\.dmg\"#$url/ilo-mac-arm64.dmg\"#" "$appcast" > "$RUNNER_TEMP/appcast/appcast.xml"
+          sed "s#$url/woven\.dmg\"#$url/woven-mac-arm64.dmg\"#" "$appcast" > "$RUNNER_TEMP/appcast/appcast.xml"
           find build/release/appcast -name 'ilo-*.delta' -exec mv {} "$RUNNER_TEMP/appcast/" \;
 
       - uses: actions/upload-artifact@v4
@@ -673,13 +673,13 @@ jobs:
       - run: |
           (cd assets && sha256sum -- ilo-* > SHA256SUMS)
           printf '\nThe Mac build needs macOS 15 (Sequoia) or later, on Apple silicon.\n' >> notes/notes.md
-          if [ ! -f assets/ilo-windows-x64-setup.exe ]; then
+          if [ ! -f assets/woven-windows-x64-setup.exe ]; then
             printf '\nThe Windows packages are not in this release yet.\n' >> notes/notes.md
             echo "No Windows packages: the Windows job failed. The draft has the Mac's and Linux's." >> "$GITHUB_STEP_SUMMARY"
           fi
           [ ! -f notes/contributors.md ] || cat notes/contributors.md >> notes/notes.md
           if [ "$TRIAL" = true ]; then
-            [ -f assets/ilo-mac-arm64.dmg ] || echo "No Mac DMG: the try signed ad hoc." >> "$GITHUB_STEP_SUMMARY"
+            [ -f assets/woven-mac-arm64.dmg ] || echo "No Mac DMG: the try signed ad hoc." >> "$GITHUB_STEP_SUMMARY"
             echo "::notice title=Skipped: the draft release::$TAG has no tag yet, so this is a try: its packages and SHA256SUMS are the run's artifact release-try, and no release was made."
             exit 0
           fi
@@ -748,7 +748,7 @@ jobs:
     needs: [version, windows, linux, mac, appcast, nightly]
     if: >-
       ${{ always() && (github.event_name == 'schedule' || inputs.tag == 'nightly') &&
-      github.ref == 'refs/heads/main' && github.repository == 'MartinPTielemans/ilo' }}
+      github.ref == 'refs/heads/main' && (github.repository == 'MartinPTielemans/ilo' || github.repository == 'MartinPTielemans/woven') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

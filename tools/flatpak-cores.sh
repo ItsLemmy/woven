@@ -32,9 +32,9 @@ read_cores() {
     return 0
   fi
   root=$(mktemp -d)
-  runtime=$(flatpak info --show-runtime app.ilo.browser)
+  runtime=$(flatpak info --show-runtime app.woven.browser)
   ln -s "$(flatpak info --show-location "$runtime")/files" "$root/usr"
-  ln -s "$(flatpak info --show-location app.ilo.browser)/files" "$root/app"
+  ln -s "$(flatpak info --show-location app.woven.browser)/files" "$root/app"
   for x in bin sbin lib lib32 lib64; do
     [ ! -e "$root/usr/$x" ] || ln -s "usr/$x" "$root/$x"
   done
