@@ -209,13 +209,15 @@ impl TabSwitcher {
             Ask::Show(show) if show.items.is_empty() => self.close(cx),
             Ask::Show(show) => {
                 let (over, count) = (show.window, show.items.len());
-                let tabs: Vec<String> =
-                    show.items.iter().map(|item| item.tab.to_string()).collect();
-                log!(
-                    "browser: tab switcher lists {} selected {}",
-                    tabs.join(" "),
-                    show.items[show.selected.min(count - 1)].tab
-                );
+                if crate::logging() {
+                    let tabs: Vec<String> =
+                        show.items.iter().map(|item| item.tab.to_string()).collect();
+                    log!(
+                        "browser: tab switcher lists {} selected {}",
+                        tabs.join(" "),
+                        show.items[show.selected.min(count - 1)].tab
+                    );
+                }
                 let selected = show.selected.min(count - 1);
                 self.drawn &= self.shown.is_some();
                 self.shown = Some(Show { selected, ..show });

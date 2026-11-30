@@ -16278,3 +16278,290 @@ mod saved_reads {
         );
     }
 }
+
+mod in_flight {
+    use super::*;
+    use crate::agents::file_calls::{PdfReading, Putting};
+
+    struct Pending {
+        answers: Vec<(&'static str, mpsc::Receiver<ToolResult>)>,
+        _steps: mpsc::Sender<ToolResult>,
+    }
+
+    impl Pending {
+        fn all_stopped(&self) {
+            for (kind, answer) in &self.answers {
+                let answer = answer
+                    .try_recv()
+                    .unwrap_or_else(|why| panic!("the pending {kind} wasn't answered: {why:?}"));
+                assert_eq!(
+                    answer,
+                    ToolResult::failed(tools::Kind::Stopped, STOPPED),
+                    "{kind}"
+                );
+            }
+        }
+
+        fn all_gone(&self) {
+            for (kind, answer) in &self.answers {
+                assert_eq!(
+                    answer.try_recv(),
+                    Err(mpsc::TryRecvError::Disconnected),
+                    "the pending {kind} was kept"
+                );
+            }
+        }
+
+        fn all_waiting(&self) {
+            for (kind, answer) in &self.answers {
+                assert_eq!(
+                    answer.try_recv(),
+                    Err(mpsc::TryRecvError::Empty),
+                    "the pending {kind} ended"
+                );
+            }
+        }
+    }
+
+    fn pending(agents: &mut Agents, agent: &str, connection: u64, tab: u64) -> Pending {
+        let mut answers = Vec::new();
+        let mut reply = |kind| {
+            let (reply, answer) = mpsc::channel();
+            answers.push((kind, answer));
+            reply
+        };
+        let key = agents.next_request;
+        agents.next_request += 1;
+        let in_flight = &mut agents.in_flight;
+        in_flight.reading.insert(
+            key,
+            Reading {
+                agent: agent.into(),
+                connection,
+                entry: 0,
+                tab,
+                reply: reply("read"),
+                note: String::new(),
+                from: 0,
+            },
+        );
+        in_flight.closing.entry(tab).or_default().push(Closing {
+            agent: agent.into(),
+            connection,
+            call: 0,
+            discard: false,
+            site: String::new(),
+            reply: reply("close"),
+        });
+        in_flight.acting.insert(
+            key,
+            Acting {
+                agent: agent.into(),
+                connection,
+                call: 0,
+                did: None,
+                tab,
+                element: 0,
+                note: String::new(),
+                show: Show::Nothing,
+                opened: false,
+                field: String::new(),
+                reply: reply("act"),
+                opened_tabs: Vec::new(),
+                wait: None,
+                entry: 0,
+                clicked: false,
+                searched: false,
+            },
+        );
+        (in_flight.describing).insert(key, act_of(agent, connection, 0, tab, reply("confirm")));
+        in_flight.sending.insert(
+            key,
+            Sending {
+                agent: agent.into(),
+                connection,
+                call: 0,
+                tab,
+                answered: false,
+                sent: None,
+                left: Default::default(),
+                answers: Vec::new(),
+                shown: 0,
+                hidden: 0,
+                signs_in: false,
+                reply: reply("request"),
+            },
+        );
+        in_flight.pdf_reading.insert(
+            key,
+            PdfReading {
+                agent: agent.into(),
+                connection,
+                reply: reply("pdf read"),
+                done: Box::new(|_, _, _| {}),
+            },
+        );
+        in_flight.putting.insert(
+            key,
+            Putting {
+                act: act_of(agent, connection, 0, tab, reply("upload")),
+                names: Vec::new(),
+                site: String::new(),
+                into: Default::default(),
+            },
+        );
+        in_flight.downloading.insert(
+            key,
+            Downloading {
+                agent: agent.into(),
+                connection,
+                name: String::new(),
+                reply: reply("download"),
+            },
+        );
+        let (steps, step) = mpsc::channel();
+        in_flight.runs.push(Run {
+            agent: agent.into(),
+            connection,
+            call: 0,
+            tab,
+            steps: Default::default(),
+            done: Vec::new(),
+            step,
+            reply: reply("run"),
+            wait: None,
+            show: Show::Nothing,
+        });
+        let call = Call {
+            id: 0,
+            agent: agent.into(),
+            connection,
+            tool: "click".into(),
+            arguments: json!({ "tab": tab }),
+            reply: reply("typing wait"),
+            at: std::time::Instant::now(),
+        };
+        in_flight.typing.push((None, call));
+        Pending {
+            answers,
+            _steps: steps,
+        }
+    }
+
+    #[gpui::test]
+    fn stopping_an_agent_stops_each_of_its_pending_calls(cx: &mut TestAppContext) {
+        let (agents, _, _) = connected(cx);
+        let (stopped, other) = agents.update(cx, |agents, _| {
+            let stopped = pending(agents, "claude-code", 1, 20);
+            (stopped, pending(agents, "codex", 1, 30))
+        });
+        agents.update(cx, |agents, cx| agents.stop_agent("claude-code", cx));
+        stopped.all_stopped();
+        other.all_waiting();
+    }
+
+    #[gpui::test]
+    fn a_closed_connection_ends_only_its_own_pending_calls(cx: &mut TestAppContext) {
+        let (agents, _, _) = connected(cx);
+        let (closed, open) = agents.update(cx, |agents, _| {
+            let closed = pending(agents, "claude-code", 1, 20);
+            (closed, pending(agents, "claude-code", 2, 30))
+        });
+        let event = Event::Closed {
+            agent: "claude-code".into(),
+            connection: 1,
+        };
+        agents.update(cx, |agents, cx| agents.handle(event, cx));
+        closed.all_gone();
+        open.all_waiting();
+
+        agents.update(cx, |agents, cx| agents.disconnect(Client::ClaudeCode, cx));
+        open.all_gone();
+    }
+
+    #[gpui::test]
+    fn turning_agents_off_ends_every_pending_call(cx: &mut TestAppContext) {
+        let (agents, _, _) = connected(cx);
+        let (one, two) = agents.update(cx, |agents, _| {
+            let one = pending(agents, "claude-code", 1, 20);
+            (one, pending(agents, "codex", 3, 30))
+        });
+        agents.update(cx, |agents, cx| agents.stop(cx));
+        one.all_gone();
+        two.all_gone();
+    }
+
+    #[gpui::test]
+    fn a_search_counts_only_inside_its_call(cx: &mut TestAppContext) {
+        let (agents, _, _) = connected(cx);
+        agents.update(cx, |agents, _| {
+            agents.as_call(7, |agents| {
+                agents.searching(true, |agents| {
+                    agents.note("claude-code", 1, "navigate", "example.com", "")
+                })
+            });
+            agents.note("claude-code", 1, "navigate", "example.com", "");
+        });
+        let entries = agents.read_with(cx, |agents, _| {
+            (agents.activity("claude-code"))
+                .map(|entry| (entry.action.to_string(), entry.call))
+                .take(2)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            entries,
+            [
+                ("navigate".to_string(), 0),
+                (tools::SEARCHED.to_string(), 7)
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn a_search_ends_with_its_first_entry_even_inside_a_call(cx: &mut TestAppContext) {
+        let (agents, _, _) = connected(cx);
+        agents.update(cx, |agents, _| {
+            agents.searching(true, |agents| {
+                agents.as_call(7, |agents| {
+                    agents.note("claude-code", 1, "navigate", "example.com", "")
+                });
+                agents.note("claude-code", 1, "navigate", "example.com", "");
+            })
+        });
+        let entries = agents.read_with(cx, |agents, _| {
+            (agents.activity("claude-code"))
+                .map(|entry| (entry.action.to_string(), entry.call))
+                .take(2)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            entries,
+            [
+                ("navigate".to_string(), 0),
+                (tools::SEARCHED.to_string(), 7)
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_cancelled_upload_removes_its_copies(cx: &mut TestAppContext) {
+        let (agents, _, _) = connected(cx);
+        let into = std::env::temp_dir().join(format!("uploads-cancelled-{}", std::process::id()));
+        std::fs::create_dir_all(&into).unwrap();
+        std::fs::write(into.join("photo.png"), b"copy").unwrap();
+        let (reply, answer) = mpsc::channel();
+        agents.update(cx, |agents, _| {
+            let putting = Putting {
+                act: act_of("claude-code", 1, 0, 20, reply),
+                names: vec!["photo.png".into()],
+                site: String::new(),
+                into: into.clone(),
+            };
+            agents.in_flight.putting.insert(9, putting);
+        });
+        agents.update(cx, |agents, cx| agents.stop_agent("claude-code", cx));
+        assert_eq!(answer.try_recv().unwrap().kind, Some(tools::Kind::Stopped));
+        assert!(!into.exists(), "the copies stayed on disk");
+    }
+}

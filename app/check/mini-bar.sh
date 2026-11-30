@@ -93,7 +93,7 @@ page_at() { echo $(($1 + left)) $(($2 + top)); }
 view() { said | sed -n 's/^scheme [a-z]* view \([0-9]*\)x\([0-9]*\) .*/\1 \2/p'; }
 near() { [ $(($1 - $2)) -le 1 ] && [ $(($2 - $1)) -le 1 ]; }
 
-if ! [ -e ../core/arrange.cc ] || ! engine_has ../core/arrange.cc ../core/api.cc; then
+if ! [ -e ../core/arrange.cc ] || ! engine_has ../core/arrange.cc ../core/api_page.cc; then
   exec 3>&-
   quit
   echo "ok: the mini bar showed and drew over a thing selected, with Hide and Put back, and the" \

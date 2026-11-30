@@ -583,6 +583,7 @@ typedef struct bc_held_page {
 } bc_held_page;
 
 typedef struct bc_host {
+  uint32_t size;
   void* context;
   void (*launching)(void* context);
   void (*started)(void* context);
@@ -836,6 +837,12 @@ BC_EXPORT int bc_main(int argc, const char** argv, const bc_host* host);
 #endif
 #define BC_APP_ENTRY "bc_app_host"
 typedef const bc_host* (*bc_app_entry)(int* argc, const char*** argv);
+
+typedef struct bc_api {
+  size_t (*profile_search_url)(bc_id profile, const char* text, char* url, size_t capacity);
+} bc_api;
+
+BC_EXPORT const bc_api* bc_get_api(uint32_t* size);
 
 BC_EXPORT void bc_quit(void);
 

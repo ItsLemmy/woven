@@ -7,6 +7,8 @@ namespace browser_core {
 
 const bc_host& Host();
 
+bc_host CopyHost(const bc_host* host);
+
 bc_id NewId();
 
 bc_id LastId();
