@@ -57,7 +57,7 @@ function Home() {
           <img
             className="window"
             src="/media/woven/thread-at-work.webp"
-            alt="A thread comparing laptop prices in tabs of its own, beside the sidebar."
+            alt="A thread buying A Short Hike on itch.io if it costs under $10: its steps beside the sidebar, and the two pages it’s working in."
             {...WINDOW}
             fetchPriority="high"
           />

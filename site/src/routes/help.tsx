@@ -84,7 +84,7 @@ function Help() {
         <Picture
           art={{
             src: "/media/woven/features/profile.webp",
-            alt: "Profiles in Settings: Personal has the Home, Reading and Trips Spaces, and Work has Studio and Clients.",
+            alt: "Profiles in Settings: Personal, with three Spaces, and Work, each with Rename, and New Profile under them.",
           }}
         />
       </section>
@@ -107,7 +107,7 @@ function Help() {
         <Picture
           art={{
             src: "/media/woven/features/archive.webp",
-            alt: "Tabs & Spaces in Settings: options to archive Today tabs after 12 hours, a day, a week, a month or never.",
+            alt: "Tabs & Spaces in Settings: archive Today tabs after 12 hours, 24 hours, 7 days, 30 days or never.",
           }}
         />
       </section>
@@ -122,7 +122,7 @@ function Help() {
         <Picture
           art={{
             src: "/media/woven/features/bar.webp",
-            alt: "The command bar over a page: a typed query, a Search row and a Start a thread row marked Tab.",
+            alt: "The command bar over itch.io: a typed ask, set to Search, with Tab to switch to Ask, and a search row under it.",
           }}
         />
       </section>
@@ -151,13 +151,13 @@ function Help() {
         </p>
         <p>
           Other apps' agents, such as Claude Code in a terminal, can use woven too once you turn on
-          Let other apps' agents use woven in Settings › Other apps, where each connected app is
-          listed so you can set what it may do or remove it.
+          Let other apps' agents use woven in Settings › Other apps, where Access sets what they may
+          do and each app can be connected or disconnected.
         </p>
         <Picture
           art={{
             src: "/media/woven/features/other-apps.webp",
-            alt: "Other apps in Settings: the agent switch is on, with two connected apps, one set to Work on pages and the other to Look only.",
+            alt: "Other apps in Settings: the agent switch is on, access is Work on pages, and Claude Code and Codex are connected.",
           }}
         />
       </section>

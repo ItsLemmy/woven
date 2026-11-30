@@ -40,7 +40,7 @@ function Spaces() {
           ),
           art: {
             src: "/media/woven/features/spaces.webp",
-            alt: "Three Spaces side by side, Home, Work and Reading, each in its own colour with its own tabs.",
+            alt: "Three Spaces side by side, Home, Work and Reading, each in its own colour with its own pinned and Today tabs.",
           },
         },
         {
@@ -53,13 +53,13 @@ function Spaces() {
             <p>
               A Today tab you haven’t looked at for 12 hours goes to History in the Library, so the
               sidebar stays short. Reopen there puts a page back among Today’s tabs. In Settings ›
-              Tabs & Spaces, choose 12 hours, a day, a week, a month or never. Threads archive on
+              Tabs & Spaces, choose 12 hours, 24 hours, 7 days, 30 days or never. Threads archive on
               the same setting.
             </p>
           ),
           art: {
             src: "/media/woven/features/archive.webp",
-            alt: "Tabs & Spaces in Settings: options to archive Today tabs after 12 hours, a day, a week, a month or never.",
+            alt: "Tabs & Spaces in Settings: archive Today tabs after 12 hours, 24 hours, 7 days, 30 days or never.",
           },
         },
         {
@@ -76,7 +76,7 @@ function Spaces() {
           ),
           art: {
             src: "/media/woven/features/profile.webp",
-            alt: "Profiles in Settings: Personal has the Home, Reading and Trips Spaces, and Work has Studio and Clients.",
+            alt: "Profiles in Settings: Personal, with three Spaces, and Work, each with Rename, and New Profile under them.",
           },
         },
       ]}

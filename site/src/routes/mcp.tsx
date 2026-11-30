@@ -29,20 +29,21 @@ function Mcp() {
           body: (
             <>
               <p>
-                In Settings › Other apps, turn on “Let other apps’ agents use woven”. Claude Code,
-                Codex or any MCP client can then drive woven through its MCP server or command line.
-                An app shows up under Connected the first time it connects.
+                In Settings › Other apps, turn on “Let other apps’ agents use woven”. Under Apps
+                that connect, Connect adds woven to Claude Code’s or Codex’s own setup, and Another
+                app connects any other MCP client. They then drive woven through its MCP server or
+                command line.
               </p>
               <p>
-                Each app has its own level, chosen from the same three a thread has. ✕ removes an
-                app and closes its tabs. The app isn’t blocked: it can ask to connect again.{" "}
+                Access, chosen from the same three levels a thread has, is how far they may go.
+                Disconnect takes woven out of an app’s setup, and Connect puts it back.{" "}
                 <a href="/help">Help</a> has the short version.
               </p>
             </>
           ),
           art: {
             src: "/media/woven/features/other-apps.webp",
-            alt: "Other apps in Settings: the agent switch is on, with two connected apps, one set to Work on pages and the other to Look only.",
+            alt: "Other apps in Settings: the agent switch is on, access is Work on pages, and Claude Code and Codex are connected.",
           },
         },
         {

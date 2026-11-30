@@ -40,11 +40,11 @@ function Threads() {
           ),
           art: {
             src: "/media/woven/features/bar.webp",
-            alt: "The command bar over a page: a typed query, a Search row and a Start a thread row marked Tab.",
+            alt: "The command bar over itch.io: a typed ask, set to Search, with Tab to switch to Ask, and a search row under it.",
             after: {
               key: "⇥",
               src: "/media/woven/features/composer.webp",
-              alt: "The bar expanded into the thread composer: a task, menus for access, behaviours, model and effort, and Back to search marked Tab.",
+              alt: "The same bar switched to Ask: the task, with menus for access, the assistant and effort, and a send button.",
             },
           },
         },
@@ -70,7 +70,7 @@ function Threads() {
           ),
           art: {
             src: "/media/woven/features/stop.webp",
-            alt: "On a shop’s checkout, woven stopped at Place order: the thread works on pages, and placing an order needs Full access. Buttons offer Switch to Full access and Take Over, with a note that Full access lasts for this thread only.",
+            alt: "woven stopped Claude from clicking Buy Now on itch.io: placing an order isn’t part of Work on pages. Buttons offer Show Page and Give Full access, for this thread only.",
           },
         },
         {

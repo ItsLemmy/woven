@@ -30,9 +30,10 @@ serve; only the card's live numbers need Cloudflare's Worker (`src/worker.ts`).
    reachable from the bar, the foot or a page that has it. A feature no other page leads to or
    follows from isn't finished.
 5. **Show the real product.** Real captures of woven, never mockups passed off as the app, and
-   never another browser's icons, fonts, images or names. The pictures in `public/media/woven/`
-   are drawn from the design file until real captures replace them. Sites' own icons (`src/sites.ts`,
-   `public/media/sites/`) may name the sites a thread works on, unaltered.
+   never another browser's icons, fonts, images or names. The screens in `public/media/woven/`
+   (all but the sky, peaks and valley) are captures of woven on public sites, in a throwaway
+   profile, and their alt text says what each shows: a retake changes both. Sites' own icons
+   (`src/sites.ts`, `public/media/sites/`) may name the sites a thread works on, unaltered.
 6. **Every sentence is exactly true.** Each claim matches what the browser does today, in the
    build the download gives. Nothing is promised free forever; "free to use" is as far as it goes.
 
