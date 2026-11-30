@@ -20,6 +20,13 @@ vi.mock("../changelog", async (actual) => ({
         { kind: "new", area: "Tabs", text: "Something new." },
       ],
     },
+    {
+      version: "9.9.8",
+      name: "ilo",
+      date: "1 November 2026",
+      summary: "Out as ilo.",
+      changes: [{ kind: "new", area: "Tabs", text: "Something old." }],
+    },
   ] satisfies Release[],
 }));
 
@@ -35,6 +42,13 @@ describe("the changelog page", () => {
     expect(page).not.toContain("9.9.9");
     expect(page).not.toContain("Something still to come.");
     expect(page.indexOf("Something new.")).toBeLessThan(page.indexOf("Something fixed."));
-    expect(page).toContain('<li data-os="linux">');
+    expect(page).toContain('<li data-os="linux" data-area="Tabs">');
+    expect(page).toMatch(
+      /<details class="kind fixed"><summary><h3>Fixed <span>1<\/span><\/h3><span class="in">in Tabs<\/span>/,
+    );
+    expect(page).not.toMatch(/<details class="kind new"/);
+    expect(page).toContain('id="ilo-9.9.8"');
+    expect(page.indexOf('id="9.9.8"')).toBeLessThan(page.indexOf('class="era"'));
+    expect(page.indexOf('class="era"')).toBeLessThan(page.indexOf("Something old."));
   });
 });

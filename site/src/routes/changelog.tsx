@@ -1,5 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CLIPS, type Change, FOLD, KINDS, RELEASES, type Release, published } from "../changelog";
+import {
+  CLIPS,
+  type Change,
+  KINDS,
+  RELEASES,
+  type Release,
+  anchor,
+  published,
+  titled,
+  within,
+} from "../changelog";
 import { Shell } from "../components/shell";
 import { Side } from "../components/side";
 import { PLATFORMS, SOURCE } from "../downloads";
@@ -25,8 +35,8 @@ const short = (date: string) => {
 
 function Listed({ change }: { change: Change }) {
   return (
-    <li data-os={change.only?.join(" ")}>
-      {change.text}
+    <li data-os={change.only?.join(" ")} data-area={change.area}>
+      <b>{change.area}</b> {change.text}
       {change.only && (
         <>
           {" "}
@@ -37,16 +47,23 @@ function Listed({ change }: { change: Change }) {
   );
 }
 
-function ReleasePanel({ release, newest }: { release: Release; newest: boolean }) {
+function ReleasePanel({ release }: { release: Release }) {
   const shown = release.changes.filter((change) => change.clip);
   const listed = release.changes.filter((change) => !change.clip);
-  const lead = (change: Change) => change.kind === "security" || change.kind === "new";
-  const folds = !newest && listed.length > FOLD && listed.some(lead) && !listed.every(lead);
+  const of = (kind: Change["kind"]) => listed.filter((change) => change.kind === kind);
+  const label = (kind: Change["kind"]) => KINDS.find((one) => one.kind === kind)!.label;
+  const heading = (kind: Change["kind"]) => (
+    <h3>
+      {label(kind)} <span>{of(kind).length}</span>
+    </h3>
+  );
+  const items = (kind: Change["kind"]) =>
+    of(kind).map((change) => <Listed key={change.text} change={change} />);
   return (
-    <article className={`panel release${folds ? " folded" : ""}`} id={release.version}>
+    <article className="panel release" id={anchor(release)}>
       <header>
         <h2>
-          <a href={`#${release.version}`}>{release.version}</a>
+          <a href={`#${anchor(release)}`}>{titled(release)}</a>
         </h2>
         <time>{release.date}</time>
         {release.urgent && <span className="tag">Security update</span>}
@@ -72,7 +89,7 @@ function ReleasePanel({ release, newest }: { release: Release; newest: boolean }
                 </video>
                 <button
                   type="button"
-                  className="zoom"
+                  className="enlarge"
                   aria-label={`Enlarge the clip: ${change.area}`}
                 >
                   <svg viewBox="0 0 16 16" aria-hidden>
@@ -95,52 +112,50 @@ function ReleasePanel({ release, newest }: { release: Release; newest: boolean }
           ))}
         </div>
       )}
-      {KINDS.map(({ kind, label }) => {
-        const mine = listed.filter((change) => change.kind === kind);
-        if (!mine.length) return null;
-        const areas = [...new Set(mine.map((change) => change.area))];
-        return (
-          <div
-            key={kind}
-            className={`kind ${kind}`}
-            data-more={folds && !lead(mine[0]!) ? "" : undefined}
-          >
-            <h3>
-              {label} <span>{mine.length}</span>
-            </h3>
-            <dl>
-              {areas.map((area) => (
-                <div key={area}>
-                  <dt>{area}</dt>
-                  <dd>
-                    <ul>
-                      {mine
-                        .filter((change) => change.area === area)
-                        .map((change) => (
-                          <Listed key={change.text} change={change} />
-                        ))}
-                    </ul>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        );
-      })}
-      {folds && (
-        <button type="button" className="more" aria-expanded="false" data-n={listed.length}>
-          Show all {listed.length} changes
-        </button>
+      {of("security").length > 0 && (
+        <div className="kind security">
+          {heading("security")}
+          <ul>{items("security")}</ul>
+        </div>
+      )}
+      {of("new").length > 0 && (
+        <div className="kind new">
+          {heading("new")}
+          <ul>{items("new")}</ul>
+        </div>
+      )}
+      {(["changed", "fixed"] as const).map(
+        (kind) =>
+          of(kind).length > 0 && (
+            <details key={kind} className={`kind ${kind}`}>
+              <summary>
+                {heading(kind)}
+                <span className="in">
+                  {within([...new Set(of(kind).map((change) => change.area))])}
+                </span>
+              </summary>
+              <ul>{items(kind)}</ul>
+            </details>
+          ),
       )}
     </article>
   );
 }
+
+const Entry = ({ release }: { release: Release }) => (
+  <a href={`#${anchor(release)}`}>
+    <b>{release.version}</b>
+    <span>{short(release.date ?? "")}</span>
+  </a>
+);
 
 function Changelog() {
   const releases = published(
     RELEASES,
     import.meta.env.WOVEN_PUBLISHED ?? import.meta.env.ILO_PUBLISHED,
   );
+  const woven = releases.filter((release) => !release.name);
+  const ilo = releases.filter((release) => release.name === "ilo");
   return (
     <Shell
       here="/changelog"
@@ -163,25 +178,23 @@ function Changelog() {
       }
     >
       <div className="top">
-        <div data-clear="0">
+        <div>
           <h1>Changelog</h1>
           <p className="lede">
-            What changed in each version of woven (releases through 0.3.0 shipped as ilo). Also in{" "}
+            What changed in each version of woven. Releases before the rename came out as ilo and
+            are listed below under that name. Also in{" "}
             <a href={`${SOURCE}/releases`}>GitHub releases</a> and as <a href={FEED}>a feed</a>.
           </p>
         </div>
       </div>
       <div className="cols">
         <Side label="Versions">
-          {releases.map((release) => (
-            <a
-              key={release.version}
-              href={`#${release.version}`}
-              className={release.urgent ? "sec" : undefined}
-            >
-              <b>{release.version}</b>
-              <span>{short(release.date ?? "")}</span>
-            </a>
+          {woven.map((release) => (
+            <Entry key={anchor(release)} release={release} />
+          ))}
+          {ilo.length > 0 && <p className="side-label">As ilo</p>}
+          {ilo.map((release) => (
+            <Entry key={anchor(release)} release={release} />
           ))}
         </Side>
         <div>
@@ -196,9 +209,23 @@ function Changelog() {
               </button>
             ))}
           </div>
-          {releases.map((release, index) => (
-            <ReleasePanel key={release.version} release={release} newest={index === 0} />
+          {woven.map((release) => (
+            <ReleasePanel key={anchor(release)} release={release} />
           ))}
+          {ilo.length > 0 && (
+            <section className="era" aria-labelledby="era-ilo">
+              <header>
+                <h2 id="era-ilo">ilo</h2>
+                <p>
+                  These releases came out when woven was called ilo, and their version numbers are
+                  ilo’s.
+                </p>
+              </header>
+              {ilo.map((release) => (
+                <ReleasePanel key={anchor(release)} release={release} />
+              ))}
+            </section>
+          )}
         </div>
       </div>
     </Shell>

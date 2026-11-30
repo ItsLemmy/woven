@@ -1,20 +1,21 @@
-import { TextPage } from "./text-page";
+import { Knot } from "./knot";
+import { Shell } from "./shell";
 
 export function NotFound() {
   return (
     <>
       <title>Nothing here · woven</title>
       <meta name="robots" content="noindex" />
-      <TextPage
-        title="Nothing here"
-        lead={
-          <>
-            There's no page at this address. woven's site is small: try{" "}
-            <a href="/">the home page</a>, <a href="/help">Help</a> or{" "}
-            <a href="/changelog">Changelog</a>.
-          </>
-        }
-      />
+      <Shell name="lost">
+        <div className="top">
+          <Knot id="knot-lost" className="lost-knot" sign />
+          <h1>Lost the thread.</h1>
+          <p className="lede">
+            There’s no page at this address. Try <a href="/">the home page</a>,{" "}
+            <a href="/help">Help</a> or the <a href="/changelog">changelog</a>.
+          </p>
+        </div>
+      </Shell>
     </>
   );
 }
