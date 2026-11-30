@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions: {}
 
@@ -72,7 +73,7 @@ jobs:
           APP_WINDOWS: ${{ steps.detect.outputs.app_windows }}
           MOBILE_IOS: ${{ steps.detect.outputs.mobile_ios }}
           BROWSER: ${{ steps.detect.outputs.browser }}
-          PR: ${{ github.event_name == 'pull_request' }}
+          BRANCH: ${{ github.ref != 'refs/heads/main' }}
         run: |
           for job in core_linux app_mac mobile_ios; do
             case $job in
@@ -86,7 +87,7 @@ jobs:
             fi
             echo "$job=$needed" >> "$GITHUB_OUTPUT"
           done
-          [ "$PR" = true ] || APP_WINDOWS=false
+          [ "$BRANCH" = true ] || APP_WINDOWS=false
           echo "app_windows=$APP_WINDOWS" >> "$GITHUB_OUTPUT"
           [ "$MAIN" != true ] || BROWSER=false
           echo "browser=$BROWSER" >> "$GITHUB_OUTPUT"
@@ -205,11 +206,14 @@ jobs:
                 or (.value.result == "skipped" and $gates[.key] == "false"))' > /dev/null
 
       - name: Hold a PR that changes the core or the look
-        if: always() && github.event_name == 'pull_request'
+        if: always() && github.ref != 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
+          [ -n "$PR" ] || PR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.state == "open" and .head.sha == env.GITHUB_SHA) | .number][0] // empty')
+          [ -n "$PR" ] || { echo "No open PR has ${GITHUB_SHA:0:12} as its head, so nothing is held."; exit 0; }
           status=0
           labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name')
           if grep -qx needs-look <<< "$labels"; then

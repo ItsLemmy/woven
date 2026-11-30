@@ -44,8 +44,8 @@ runs:
 
         if [[ "$EVENT_NAME" == pull_request ]]; then
           base=HEAD^1
-        elif [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
-          fail_open "No push before this one."
+        elif [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
+          base=$(git merge-base origin/main HEAD) || fail_open "No merge base with main."
         else
           git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null \
             || git fetch --quiet --no-tags --filter=blob:none origin "$BEFORE_SHA" \

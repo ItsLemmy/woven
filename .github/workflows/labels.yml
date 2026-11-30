@@ -49,6 +49,8 @@ jobs:
               ["queue:ready", "0e8a16", "Lane done: waiting for the integrator's next train."],
               ["queue:held", "d93f0b", "Held: a comment says why and who owns the next step."],
               ["queue:train", "1d76db", "In the integrator's current train; a comment names the train and its run."],
+              ["in-progress", "1d76db", "A lane has this issue; its draft PR links it."],
+              ["needs-rebase", "d93f0b", "The PR conflicts with main; the lane merges main in."],
               ["needs-look", "fbca04", "The owner looks at this PR's captures before it merges."],
               ["engine-ready", "0e8a16", "An engine-backed check run passed on this PR's head."],
               ["agent-context-increase", "bfdadc", "A maintainer accepts this PR's growth of the agent context."],

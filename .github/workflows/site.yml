@@ -55,7 +55,7 @@ jobs:
   deploy:
     name: Deploy
     needs: check
-    if: ${{ inputs.deploy || github.event_name == 'workflow_dispatch' }}
+    if: ${{ inputs.deploy || (github.event_name == 'workflow_dispatch' && github.workflow == 'Site') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: ilobrowser.com
