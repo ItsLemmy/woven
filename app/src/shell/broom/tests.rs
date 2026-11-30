@@ -593,3 +593,80 @@ fn a_space_shows_its_own_brooms_state_the_moment_it_is_the_one_shown(cx: &mut Te
     let asked = click(cx, &host, glyph);
     assert!(!asked.contains(&"start broom".to_owned()), "{asked:?}");
 }
+
+fn clear_drawn(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> f32 {
+    shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    super::CLEAR_DRAWN.get().expect("the line drew Clear")
+}
+
+fn pointer_on(shell: &Entity<Shell>, cx: &mut VisualTestContext, slot: crate::shell::Slot) {
+    let y = shell.read_with(cx, |shell, _| {
+        shell.drawn_list_top() + shell.layout()[&slot] + crate::shell::ROW_HEIGHT / 2.
+    });
+    cx.simulate_mouse_move(point(px(60.), px(y)), None, Modifiers::none());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(Duration::from_secs_f32(TOOLS_FADE * 2.));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn clear_shows_only_while_the_pointer_is_on_its_row(cx: &mut TestAppContext) {
+    use crate::shell::Slot;
+    let (shell, cx, _) = plain(cx, vec![10, 11], None);
+    pointer(cx, false);
+    assert_eq!(clear_drawn(&shell, cx), 0.);
+    pointer_on(&shell, cx, Slot::Tab(11));
+    assert_eq!(
+        clear_drawn(&shell, cx),
+        0.,
+        "the sidebar alone doesn't show it"
+    );
+    pointer_on(&shell, cx, Slot::NewTab);
+    assert_eq!(clear_drawn(&shell, cx), 1.);
+    pointer_on(&shell, cx, Slot::Tab(11));
+    assert_eq!(clear_drawn(&shell, cx), 0.);
+}
+
+#[gpui::test]
+fn clear_fades_in_on_the_sidebar_tools_fade_and_then_rests(cx: &mut TestAppContext) {
+    use crate::shell::Slot;
+    let (shell, cx, _) = plain(cx, vec![10, 11], None);
+    pointer_on(&shell, cx, Slot::Tab(11));
+    while next_frame(cx) > 0 {}
+    let y = shell.read_with(cx, |shell, _| {
+        shell.drawn_list_top() + shell.layout()[&Slot::NewTab] + crate::shell::ROW_HEIGHT / 2.
+    });
+    cx.simulate_mouse_move(point(px(60.), px(y)), None, Modifiers::none());
+    cx.run_until_parked();
+    let mut seen = Vec::new();
+    for _ in 0..40 {
+        cx.executor()
+            .advance_clock(Duration::from_secs_f32(TOOLS_FADE / 4.));
+        if next_frame(cx) == 0 {
+            break;
+        }
+        seen.extend(super::CLEAR_DRAWN.get());
+    }
+    assert!(
+        seen.iter().any(|&shown| shown > 0. && shown < 1.),
+        "{seen:?}"
+    );
+    assert_eq!(clear_drawn(&shell, cx), 1.);
+    assert_eq!(next_frame(cx), 0, "a rested Clear asks for no frames");
+}
+
+#[gpui::test]
+fn clear_shows_for_the_keys_on_its_line_and_for_a_screen_reader(cx: &mut TestAppContext) {
+    let (shell, cx, _) = plain(cx, vec![10, 11], None);
+    pointer(cx, false);
+    keys(&shell, cx, Some(NEW_TAB));
+    assert_eq!(clear_drawn(&shell, cx), 1.);
+    keys(&shell, cx, None);
+    assert_eq!(clear_drawn(&shell, cx), 0.);
+
+    let (shell, cx, _) = window(cx, vec![10, 11], None);
+    pointer(cx, false);
+    assert_eq!(clear_drawn(&shell, cx), 1.);
+}

@@ -905,6 +905,42 @@ impl Shell {
         })
     }
 
+    fn clear_pointed(&self) -> bool {
+        self.clear_hovered || self.broom_hovered || self.pointer_row() == Some(super::Row::NewTab)
+    }
+
+    fn clear_fading(&self) -> f32 {
+        let to = if self.clear_on { 1. } else { 0. };
+        self.clear_fade.map_or(to, |(start, from)| {
+            fade_at(from, to, self.since(start), TOOLS_FADE)
+        })
+    }
+
+    pub(super) fn clear_opacity(&self, cx: &App) -> f32 {
+        if self.a11y || self.keyed == Some(super::sidebar_keys::NEW_TAB) {
+            return 1.;
+        }
+        match crate::motion::still(cx) {
+            true => f32::from(u8::from(self.clear_pointed())),
+            false => self.clear_fading(),
+        }
+    }
+
+    pub(super) fn step_clear(&mut self, window: &mut Window) {
+        let pointed = self.clear_pointed();
+        if pointed != self.clear_on {
+            self.clear_fade = Some((self.clock.now(), self.clear_fading()));
+            self.clear_on = pointed;
+        }
+        if let Some((start, _)) = self.clear_fade {
+            if self.since(start) < TOOLS_FADE {
+                window.request_animation_frame();
+                return;
+            }
+            self.clear_fade = None;
+        }
+    }
+
     pub(super) fn step_tools(&mut self, window: &mut Window) {
         if self.sidebar_hidden {
             self.tools_fade = None;

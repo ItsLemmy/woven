@@ -786,10 +786,15 @@ impl Shell {
         let Some(edit) = edit.filter(|_| !self.blank) else {
             return;
         };
-        if matches!(
-            edit,
-            Edit::Reopen { .. } | Edit::Repin { .. } | Edit::UndoClear { .. }
-        ) {
+        let reopens_nothing = |edit: &Edit| {
+            matches!(
+                edit,
+                Edit::Reopen { .. } | Edit::Repin { .. } | Edit::UndoClear { .. }
+            )
+        };
+        if reopens_nothing(&edit)
+            || matches!(&edit, Edit::Many(edits) if edits.iter().any(reopens_nothing))
+        {
             self.closed_preview = None;
             self.closed_pinned = None;
             self.closed_task = None;
