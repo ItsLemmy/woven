@@ -32,8 +32,7 @@ jobs:
   fmt:
     needs: proven
     if: >-
-      !cancelled() && !needs.proven.outputs.fmt &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository)
+      !cancelled() && !needs.proven.outputs.fmt
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -47,8 +46,7 @@ jobs:
   test:
     needs: proven
     if: >-
-      !cancelled() && !needs.proven.outputs.test &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository)
+      !cancelled() && !needs.proven.outputs.test
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:

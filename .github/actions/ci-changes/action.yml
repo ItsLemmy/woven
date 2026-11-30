@@ -45,27 +45,12 @@ runs:
         if [[ "$EVENT_NAME" == pull_request ]]; then
           base=HEAD^1
         elif [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
-          base=$(git merge-base origin/main HEAD) || fail_open "No merge base with main."
+          fail_open "No push before this one."
         else
-          before="completed success"
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
-            before=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-              -f head_sha="$BEFORE_SHA" -f event=push -f per_page=1 \
-              --jq '.workflow_runs[0] | "\(.status) \(.conclusion)"' 2>/dev/null) || before=
-          fi
-          case $before in
-            "completed success" | queued* | in_progress* | waiting* | pending* | requested*)
-              git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null \
-                || git fetch --quiet --no-tags --filter=blob:none origin "$BEFORE_SHA" \
-                || fail_open "Could not fetch ${BEFORE_SHA}."
-              base=$BEFORE_SHA
-              ;;
-            *)
-              echo "The push before, ${BEFORE_SHA:0:12}, has no run that passed (${before:-none}):" \
-                "checking what the branch adds to main."
-              base=$(git merge-base origin/main HEAD) || fail_open "No merge base with main."
-              ;;
-          esac
+          git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null \
+            || git fetch --quiet --no-tags --filter=blob:none origin "$BEFORE_SHA" \
+            || fail_open "Could not fetch ${BEFORE_SHA}."
+          base=$BEFORE_SHA
         fi
 
         git diff --name-only --no-renames "$base" HEAD > "$RUNNER_TEMP/changed-paths" \
