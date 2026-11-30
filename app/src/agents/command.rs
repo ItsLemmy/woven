@@ -31,12 +31,47 @@ fn conversation_from(
 }
 
 fn agent_process() -> Option<u32> {
-    let shell = parent_of(std::process::id())?;
-    parent_of(shell).filter(|agent| *agent > 1)
+    agent_above(std::process::id(), process)
+}
+
+const SHELLS: [&str; 13] = [
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "mksh",
+    "fish",
+    "tcsh",
+    "csh",
+    "nu",
+    "pwsh",
+    "powershell",
+    "cmd",
+];
+
+fn agent_above(pid: u32, process: impl Fn(u32) -> Option<(u32, String)>) -> Option<u32> {
+    let mut at = process(pid)?.0;
+    for _ in 0..16 {
+        if at <= 1 {
+            return None;
+        }
+        let (parent, name) = process(at)?;
+        if !is_shell(&name) {
+            return Some(at);
+        }
+        at = parent;
+    }
+    None
+}
+
+fn is_shell(name: &str) -> bool {
+    let name = name.trim_start_matches('-').to_ascii_lowercase();
+    SHELLS.contains(&name.strip_suffix(".exe").unwrap_or(&name))
 }
 
 #[cfg(target_os = "macos")]
-fn parent_of(pid: u32) -> Option<u32> {
+fn process(pid: u32) -> Option<(u32, String)> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
     let read = unsafe {
@@ -48,22 +83,24 @@ fn parent_of(pid: u32) -> Option<u32> {
             size,
         )
     };
-    (read == size).then_some(info.pbi_ppid)
+    let name: Vec<u8> = (info.pbi_comm.iter())
+        .take_while(|byte| **byte != 0)
+        .map(|byte| *byte as u8)
+        .collect();
+    (read == size).then(|| (info.pbi_ppid, String::from_utf8_lossy(&name).into_owned()))
 }
 
 #[cfg(target_os = "linux")]
-fn parent_of(pid: u32) -> Option<u32> {
+fn process(pid: u32) -> Option<(u32, String)> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()
+    let (head, tail) = stat.rsplit_once(')')?;
+    let name = head.split_once('(')?.1;
+    let parent = tail.split_whitespace().nth(1)?.parse().ok()?;
+    Some((parent, name.to_string()))
 }
 
 #[cfg(windows)]
-fn parent_of(pid: u32) -> Option<u32> {
+fn process(pid: u32) -> Option<(u32, String)> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -77,20 +114,26 @@ fn parent_of(pid: u32) -> Option<u32> {
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut more = Process32FirstW(snapshot, &mut entry) != 0;
-        let mut parent = None;
-        while more && parent.is_none() {
+        let mut found = None;
+        while more && found.is_none() {
             if entry.th32ProcessID == pid {
-                parent = Some(entry.th32ParentProcessID);
+                let name = &entry.szExeFile;
+                let length = name
+                    .iter()
+                    .position(|unit| *unit == 0)
+                    .unwrap_or(name.len());
+                let name = String::from_utf16_lossy(&name[..length]);
+                found = Some((entry.th32ParentProcessID, name));
             }
             more = Process32NextW(snapshot, &mut entry) != 0;
         }
         CloseHandle(snapshot);
-        parent
+        found
     }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-fn parent_of(_: u32) -> Option<u32> {
+fn process(_: u32) -> Option<(u32, String)> {
     None
 }
 
@@ -1097,11 +1140,42 @@ mod tests {
             Some("process-4242")
         );
         assert_eq!(conversation_from(given(&[]), || None), None);
+    }
+
+    #[test]
+    fn the_agent_is_the_first_process_above_the_shells() {
+        fn table<'a>(rows: &'a [(u32, u32, &str)]) -> impl Fn(u32) -> Option<(u32, String)> + 'a {
+            move |pid| {
+                (rows.iter())
+                    .find(|(each, _, _)| *each == pid)
+                    .map(|(_, parent, name)| (*parent, name.to_string()))
+            }
+        }
+        let shelled = [
+            (100, 90, "command"),
+            (90, 80, "zsh"),
+            (80, 70, "-bash"),
+            (70, 60, "claude"),
+            (60, 1, "Ghostty"),
+        ];
+        assert_eq!(agent_above(100, table(&shelled)), Some(70));
+        let exec = [(100, 70, "command"), (70, 60, "codex"), (60, 1, "Ghostty")];
+        assert_eq!(agent_above(100, table(&exec)), Some(70));
+        let windows = [
+            (100, 90, "command.exe"),
+            (90, 80, "PowerShell.exe"),
+            (80, 70, "cmd.exe"),
+            (70, 1, "Code.exe"),
+        ];
+        assert_eq!(agent_above(100, table(&windows)), Some(70));
+        let only_shells = [(100, 90, "command"), (90, 1, "sh")];
+        assert_eq!(agent_above(100, table(&only_shells)), None);
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        assert_eq!(
-            parent_of(std::process::id()),
-            Some(std::os::unix::process::parent_id())
-        );
+        {
+            let (parent, name) = process(std::process::id()).expect("this process");
+            assert_eq!(parent, std::os::unix::process::parent_id());
+            assert!(!name.is_empty());
+        }
     }
 
     #[test]

@@ -4033,13 +4033,21 @@ impl Agents {
     }
 
     fn reopened(&mut self, call: &super::Call, cx: &mut Context<Self>) -> Option<String> {
-        let task = (self.tasks.tasks.iter_mut().rev()).find(|task| {
+        let at = self.tasks.tasks.iter().rposition(|task| {
             matches!(task.state, State::Done { .. })
                 && !task.dismissed
                 && (task.session.as_ref()).is_some_and(|session| {
                     session.agent == call.agent && session.connection == call.connection
                 })
         })?;
+        let session = self.tasks.tasks[at]
+            .session
+            .as_mut()
+            .expect("a session, as found");
+        session.passed = false;
+        let starts = self.starting_tier(&call.agent);
+        let task = &mut self.tasks.tasks[at];
+        task.tier = task.tier.min(starts);
         task.state = State::Working;
         task.ended = None;
         let session = task.session.as_mut().expect("a session, as found");

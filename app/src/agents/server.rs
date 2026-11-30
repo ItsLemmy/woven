@@ -28,6 +28,15 @@ pub(super) const END: &str = r#"{"end":true}"#;
 
 pub const CONVERSATIONS: u64 = 1 << 32;
 
+static TALKED: std::sync::LazyLock<Mutex<HashMap<String, u64>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn conversation(key: &str) -> u64 {
+    let mut talked = TALKED.lock().unwrap();
+    let next = CONVERSATIONS + talked.len() as u64;
+    *talked.entry(key.into()).or_insert(next)
+}
+
 const MAX_KEY: usize = 256;
 
 pub type Tokens = Arc<Mutex<HashMap<String, String>>>;
@@ -92,8 +101,6 @@ struct Shared {
     token_wait: Duration,
     connections: Mutex<HashMap<u64, Connection>>,
     next_connection: AtomicU64,
-    conversations: Mutex<HashMap<String, u64>>,
-    next_conversation: AtomicU64,
     events: UnboundedSender<Event>,
 }
 
@@ -142,8 +149,6 @@ impl Server {
             token_wait,
             connections: Mutex::default(),
             next_connection: AtomicU64::new(1),
-            conversations: Mutex::default(),
-            next_conversation: AtomicU64::new(CONVERSATIONS),
             events,
         });
         let accepting = shared.clone();
@@ -170,8 +175,6 @@ impl Server {
             token_wait,
             connections: Mutex::default(),
             next_connection: AtomicU64::new(1),
-            conversations: Mutex::default(),
-            next_conversation: AtomicU64::new(CONVERSATIONS),
             events,
         });
         let accepting = shared.clone();
@@ -583,12 +586,6 @@ impl Shared {
         }
     }
 
-    fn conversation(&self, key: &str) -> u64 {
-        *(self.conversations.lock().unwrap())
-            .entry(key.into())
-            .or_insert_with(|| self.next_conversation.fetch_add(1, Ordering::SeqCst))
-    }
-
     fn answering(&self, number: u64, began: bool) {
         let mut connections = self.connections.lock().unwrap();
         let Some(connection) = connections.get_mut(&number) else {
@@ -681,7 +678,7 @@ fn initialize(shared: &Shared, number: u64, agent: &str, params: &Value) -> Valu
     .then(|| named("/conversation"))
     .flatten()
     .filter(|key| key.len() <= MAX_KEY)
-    .map(|key| shared.conversation(key));
+    .map(conversation);
     if let Some(connection) = shared.connections.lock().unwrap().get_mut(&number) {
         connection.initialized = true;
         connection.conversation = conversation;

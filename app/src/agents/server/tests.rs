@@ -769,6 +769,31 @@ fn the_commands_of_one_conversation_are_one_session() {
     );
 }
 
+#[test]
+fn a_conversation_keeps_its_session_over_a_restart_and_no_other_takes_it() {
+    let tokens: Tokens = Arc::default();
+    tokens
+        .lock()
+        .unwrap()
+        .insert("terminal".into(), "ilo-command".into());
+    let (events, mut handed) = futures::channel::mpsc::unbounded();
+    let server = Server::listen(&socket(), tokens.clone(), on(), events, TOKEN_WAIT).unwrap();
+    let before = typed_in(server.path(), &mut handed, Some("restart-before"));
+    drop(server);
+    let (events, mut handed) = futures::channel::mpsc::unbounded();
+    let server = Server::listen(&socket(), tokens, on(), events, TOKEN_WAIT).unwrap();
+    let after = typed_in(server.path(), &mut handed, Some("restart-after"));
+    assert_ne!(
+        before, after,
+        "a new conversation took an old one's session"
+    );
+    let again = typed_in(server.path(), &mut handed, Some("restart-before"));
+    assert_eq!(
+        before, again,
+        "a conversation lost its session to the restart"
+    );
+}
+
 fn next_call(handed: &mut UnboundedReceiver<Event>) -> Option<Call> {
     call_within(handed, 1000)
 }

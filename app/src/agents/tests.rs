@@ -15398,6 +15398,15 @@ mod sessions {
             notes: None,
         };
         agents.update(cx, |agents, cx| agents.handle(event, cx));
+        let closed = Event::Closed {
+            agent: agent.into(),
+            connection: id,
+        };
+        agents.update(cx, |agents, cx| agents.handle(closed, cx));
+        let bye = Event::Bye {
+            agent: agent.into(),
+        };
+        agents.update(cx, |agents, cx| agents.handle(bye, cx));
         answer
     }
 
@@ -15442,7 +15451,7 @@ mod sessions {
 
     #[gpui::test]
     fn two_conversations_keep_two_threads(cx: &mut TestAppContext) {
-        let (agents, _) = typing(cx);
+        let (agents, browser) = typing(cx);
         let researcher = (server::CONVERSATIONS + 1, "Researcher");
         let writer = (server::CONVERSATIONS + 2, "Writer");
         let reads = |tab: u64| json!({ "tab": tab });
@@ -15450,6 +15459,8 @@ mod sessions {
         typed(&agents, writer, 2, "snapshot", reads(21), cx);
         typed(&agents, researcher, 3, "read_page", reads(20), cx);
         typed(&agents, writer, 4, "done", json!({}), cx);
+        assert!(agents.read_with(cx, |agents, _| agents.is_live(Client::Command)));
+        assert!(browser.disconnected.borrow().is_empty());
         cx.executor().advance_clock(IDLE + Duration::from_secs(1));
         typed(&agents, writer, 5, "read_page", reads(21), cx);
         typed(&agents, researcher, 6, "snapshot", reads(20), cx);
@@ -15508,6 +15519,49 @@ mod sessions {
         assert_eq!(shown.len(), 1, "{shown:?}");
         assert_ne!(shown[0].agent, cleared);
         assert_eq!(shown[0].dot, Dot::Working);
+    }
+
+    fn thread_named(agents: &Entity<Agents>, name: &str, cx: &mut TestAppContext) -> String {
+        let shown = cards(agents, cx);
+        let card = shown.iter().find(|card| card.name.as_ref() == name);
+        card.unwrap_or_else(|| panic!("no {name} among {shown:?}"))
+            .agent
+            .to_string()
+    }
+
+    #[gpui::test]
+    fn a_reopened_thread_doesnt_carry_full_access_over_its_done(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        typed(&agents, researcher, 1, "snapshot", json!({ "tab": 20 }), cx);
+        let key = thread_named(&agents, "Researcher", cx);
+        agents.update(cx, |agents, cx| agents.set_tier(&key, Tier::Full, cx));
+        typed(&agents, researcher, 2, "done", json!({}), cx);
+        typed(&agents, researcher, 3, "snapshot", json!({ "tab": 20 }), cx);
+        assert_eq!(thread_named(&agents, "Researcher", cx), key);
+        assert_eq!(tier(&agents, &key, cx), Tier::Work);
+    }
+
+    #[gpui::test]
+    fn a_reopened_thread_holds_its_lowered_level_for_the_next(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let looking = (server::CONVERSATIONS + 1, "Researcher");
+        let working = (server::CONVERSATIONS + 2, "Writer");
+        let next = (server::CONVERSATIONS + 3, "Reviewer");
+        typed(&agents, looking, 1, "snapshot", json!({ "tab": 20 }), cx);
+        let lowered = thread_named(&agents, "Researcher", cx);
+        agents.update(cx, |agents, cx| agents.set_tier(&lowered, Tier::Look, cx));
+        typed(&agents, looking, 2, "done", json!({}), cx);
+        typed(&agents, working, 3, "snapshot", json!({ "tab": 21 }), cx);
+        let raised = thread_named(&agents, "Writer", cx);
+        agents.update(cx, |agents, cx| agents.set_tier(&raised, Tier::Work, cx));
+
+        typed(&agents, looking, 4, "snapshot", json!({ "tab": 20 }), cx);
+        assert_eq!(thread_named(&agents, "Researcher", cx), lowered);
+        assert_eq!(tier(&agents, &lowered, cx), Tier::Look);
+        typed(&agents, next, 5, "snapshot", json!({ "tab": 21 }), cx);
+        let reviewer = thread_named(&agents, "Reviewer", cx);
+        assert_eq!(tier(&agents, &reviewer, cx), Tier::Look);
     }
 
     #[gpui::test]
