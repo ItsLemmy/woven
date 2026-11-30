@@ -305,6 +305,7 @@ impl Shell {
             self.form_going = self.close_form(close, window, cx);
         } else if space != self.space {
             log!("browser: command select-space via swipe");
+            self.swept_to = Some(space);
             self.show_space(space, cx);
         }
         cx.notify();

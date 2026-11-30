@@ -666,6 +666,7 @@ mod tests {
             shell.preview_fingers(0., TouchPhase::Ended, window, cx);
         });
         assert_eq!(*host.shown.borrow(), [1]);
+        frame(cx);
         shell.update(cx, |shell, cx| shell.set_space(1, cx));
         assert_eq!(
             shell.read_with(cx, |shell, _| fades(shell)),
