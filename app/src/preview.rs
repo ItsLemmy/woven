@@ -3353,7 +3353,45 @@ fn main() {
                 })
                 .detach();
             }
-            if let Some(shell) = shell_window.filter(|_| states::var_os("PREVIEW_SWIPE").is_some())
+            let swipe = states::var("PREVIEW_SWIPE").ok();
+            if let Some(shell) = shell_window.filter(|_| swipe.as_deref() == Some("space")) {
+                cx.spawn(async move |cx| {
+                    let executor = cx.background_executor().clone();
+                    let wait = |ms| executor.timer(Duration::from_millis(ms));
+                    wait(1000).await;
+                    let fingers = |phase, x| {
+                        move |shell: &mut Shell,
+                              window: &mut gpui::Window,
+                              cx: &mut gpui::Context<Shell>| {
+                            shell.preview_fingers(x, phase, window, cx)
+                        }
+                    };
+                    for (stage, way, steps) in
+                        [("on", -0.7, 90), ("short", 0.25, 45), ("past", -0.4, 45)]
+                    {
+                        log!("browser: preview swipe {stage}");
+                        shell.update(cx, fingers(TouchPhase::Started, 0.)).ok();
+                        for _ in 0..steps {
+                            wait(16).await;
+                            let x = way * 417. / steps as f32 / 0.5;
+                            shell.update(cx, fingers(TouchPhase::Moved, x)).ok();
+                        }
+                        shell.update(cx, fingers(TouchPhase::Ended, 0.)).ok();
+                        wait(1500).await;
+                    }
+                    log!("browser: preview swipe by key");
+                    shell
+                        .update(cx, |shell, _, cx| {
+                            shell.run(Command::SelectSpace(0), "preview", cx)
+                        })
+                        .ok();
+                    wait(2000).await;
+                    log!("browser: preview swipe done");
+                })
+                .detach();
+            }
+            if let Some(shell) =
+                shell_window.filter(|_| swipe.as_deref().is_some_and(|swipe| swipe != "space"))
             {
                 cx.spawn(async move |cx| {
                     let executor = cx.background_executor().clone();

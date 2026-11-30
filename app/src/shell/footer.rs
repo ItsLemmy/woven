@@ -32,7 +32,6 @@ pub(super) fn space_button_width() -> f32 {
 
 pub(super) struct ButtonSwitch {
     before: (SharedString, SharedString),
-    right: bool,
     start: Option<Instant>,
     settled: bool,
 }
@@ -48,13 +47,12 @@ impl ButtonSwitch {
 }
 
 impl Shell {
-    pub(super) fn switch_space_button(&mut self, before: u64, right: bool) {
+    pub(super) fn switch_space_button(&mut self, before: u64) {
         let Some(space) = self.spaces.iter().find(|space| space.id == before) else {
             return;
         };
         self.space_button_switch = Some(ButtonSwitch {
             before: (space.icon.clone(), space.name.clone()),
-            right,
             start: None,
             settled: false,
         });
@@ -81,6 +79,14 @@ impl Shell {
         }
     }
 
+    pub(super) fn space_button_places(&self) -> Vec<(u64, f32)> {
+        let width = self.width();
+        self.pages()
+            .into_iter()
+            .map(|(space, x)| (space, x / width * FOOT_GLYPH))
+            .collect()
+    }
+
     fn space_button_marks(
         &self,
         icon: &str,
@@ -89,41 +95,43 @@ impl Shell {
         cx: &gpui::App,
     ) -> AnyElement {
         let mark = |icon: &str, name: &str| crate::space_icon::mark(icon, name, FOOT_GLYPH, ink);
-        let moving = self.space_button_switch.as_ref().and_then(|switch| {
-            let along = (switch.start).map_or(0., |start| ButtonSwitch::along(self.since(start)));
-            (along < 1.).then_some((switch, along))
-        });
-        let Some((switch, along)) = moving else {
-            return mark(icon, name);
-        };
-        let side = if switch.right {
-            FOOT_GLYPH
-        } else {
-            -FOOT_GLYPH
-        };
-        let still = crate::motion::still(cx);
         let placed = |element: AnyElement, x: f32, shown: f32| {
             div()
                 .absolute()
                 .top_0()
-                .left(px(if still { 0. } else { x }))
+                .left(px(x))
                 .size(px(FOOT_GLYPH))
-                .when(still, |element| element.opacity(shown))
+                .opacity(shown)
                 .child(element)
         };
-        let (before_icon, before_name) = &switch.before;
-        div()
+        let marks = div()
             .relative()
             .flex_none()
             .size(px(FOOT_GLYPH))
-            .overflow_hidden()
-            .child(placed(
-                mark(before_icon, before_name),
-                -side * along,
-                1. - along,
-            ))
-            .child(placed(mark(icon, name), side * (1. - along), along))
-            .into_any_element()
+            .overflow_hidden();
+        let fading = self.space_button_switch.as_ref().and_then(|switch| {
+            let along = ButtonSwitch::along(self.since(switch.start?));
+            (crate::motion::still(cx) && along < 1.).then_some((switch, along))
+        });
+        if let Some((switch, along)) = fading {
+            let (before_icon, before_name) = &switch.before;
+            return marks
+                .child(placed(mark(before_icon, before_name), 0., 1. - along))
+                .child(placed(mark(icon, name), 0., along))
+                .into_any_element();
+        }
+        let places = self.space_button_places();
+        if let [(space, x)] = places[..]
+            && space == self.space
+            && x == 0.
+        {
+            return mark(icon, name);
+        }
+        let spaces = places.into_iter().filter_map(|(id, x)| {
+            let space = self.spaces.iter().find(|space| space.id == id)?;
+            Some(placed(mark(&space.icon, &space.name), x, 1.))
+        });
+        marks.children(spaces).into_any_element()
     }
 
     pub(super) fn space_pill(&self) -> Option<impl IntoElement + use<>> {
@@ -581,7 +589,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn after_a_switch_the_mark_slides_once_the_rows_have_and_the_name_shows(
+    fn after_a_switch_the_marks_slide_with_the_rows_and_then_the_name_shows(
         cx: &mut TestAppContext,
     ) {
         let (shell, cx, _host) = window(cx);
@@ -597,7 +605,12 @@ mod tests {
         assert!(
             shell.read_with(cx, |shell, _| shell.settle.is_some()
                 && started(shell) == Some(false)),
-            "the mark moved while the rows still slid"
+            "the pill came while the rows still slid"
+        );
+        let places = shell.read_with(cx, |shell, _| shell.space_button_places());
+        assert!(
+            matches!(places[..], [(2, x), (1, _)] if x > 0.),
+            "the marks didn't slide with the rows: {places:?}"
         );
         cx.executor().advance_clock(Duration::from_secs(1));
         frame(cx);
