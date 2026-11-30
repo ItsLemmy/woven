@@ -4,7 +4,7 @@ if [ -z "${ILO_SERVER:-}" ]; then
   echo "skip: sync-google. It needs ILO_SERVER, an ilo-server built from its repo, to sign in to."
   return 0
 fi
-if ! engine_has ../core/sync_sign_in.cc ../core/sync_sign_in.h ../core/sync.cc ../core/api.cc; then
+if ! engine_has ../core/sync_sign_in.cc ../core/sync_sign_in.h ../core/sync.cc ../core/api_sync.cc; then
   echo "skip: sync-google. The engine predates the core's Google sign-in (core/sync_sign_in.cc)," \
     "so the browser has no way to it yet."
   return 0
