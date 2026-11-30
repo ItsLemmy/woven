@@ -2537,11 +2537,9 @@ impl Shell {
         let in_place = self.pulled_space_shown(space) || self.library_moving();
         let index = |id| self.spaces.iter().position(|other| other.id == id);
         let width = self.width();
-        if !self
-            .settle
-            .as_ref()
-            .is_some_and(|settle| settle.space == space)
-            && !in_place
+        let followed =
+            in_place || (self.settle.as_ref()).is_some_and(|settle| settle.space == space);
+        if !followed
             && let (Some(from), Some(to)) = (index(before), index(space))
             && from != to
         {
@@ -2558,7 +2556,7 @@ impl Shell {
         if let (Some(from), Some(to)) = (index(before), index(space))
             && from != to
         {
-            self.switch_space_button(before);
+            self.switch_space_button(before, !followed && crate::motion::still(cx));
         }
         self.slides.clear();
         self.opened = None;

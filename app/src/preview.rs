@@ -3367,15 +3367,16 @@ fn main() {
                         }
                     };
                     for (stage, way, steps) in
-                        [("on", -0.7, 90), ("short", 0.25, 45), ("past", -0.4, 45)]
+                        [("on", -0.7, 90), ("short", 0.25, 45), ("past", -0.25, 45)]
                     {
                         log!("browser: preview swipe {stage}");
                         shell.update(cx, fingers(TouchPhase::Started, 0.)).ok();
                         for _ in 0..steps {
                             wait(16).await;
-                            let x = way * 417. / steps as f32 / 0.5;
+                            let x = way * browser::shell::SIDEBAR_WIDTH / steps as f32 / 0.5;
                             shell.update(cx, fingers(TouchPhase::Moved, x)).ok();
                         }
+                        wait(200).await;
                         shell.update(cx, fingers(TouchPhase::Ended, 0.)).ok();
                         wait(1500).await;
                     }
