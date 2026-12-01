@@ -165,11 +165,7 @@ fn failures_over(
         .map(|&at| over(at, palette.card, palette.card.a))
         .collect();
     let picker = palette.tone.picker_ink();
-    check(
-        "picker hint",
-        on(Hsla::from(picker.hint), &cards),
-        TEXT,
-    );
+    check("picker hint", on(Hsla::from(picker.hint), &cards), TEXT);
     let segments: Vec<Rgba> = cards
         .iter()
         .map(|&at| over(at, picker.segments, picker.segments.a))
@@ -449,7 +445,13 @@ fn states(palette: &Palette, window: &[Rgba], gray: f32) -> Vec<(String, Hsla, f
         .collect();
     let track: Vec<Rgba> = cards
         .iter()
-        .map(|&at| over(at, palette.tone.picker_ink().segments, palette.tone.picker_ink().segments.a))
+        .map(|&at| {
+            over(
+                at,
+                palette.tone.picker_ink().segments,
+                palette.tone.picker_ink().segments.a,
+            )
+        })
         .collect();
     let label = Hsla::from(palette.tone.picker_ink().label);
     let chosen = palette.tone.picker_ink().chosen.a;

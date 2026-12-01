@@ -201,9 +201,9 @@ pub fn open_at(
             TextInput::new("Search", cx).follows(|cx| {
                 let ink = crate::palette::current(cx).tone.picker_ink();
                 Colors {
-                placeholder: ink.hint.into(),
-                caret: Some(ink.caret.into()),
-                selection: Some(ink.hovered.into()),
+                    placeholder: ink.hint.into(),
+                    caret: Some(ink.caret.into()),
+                    selection: Some(ink.hovered.into()),
                 }
             })
         });
