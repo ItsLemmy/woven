@@ -5,8 +5,7 @@ use gpui::{
     KeyBinding, MouseButton, PathBuilder, Pixels, Point, Rgba, ScrollStrategy, SharedString,
     Stateful, Subscription, TitlebarOptions, UniformListScrollHandle, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
-    accesskit::Role, actions, canvas, div, point, prelude::*, px, size, svg,
-    uniform_list,
+    accesskit::Role, actions, canvas, div, point, prelude::*, px, size, svg, uniform_list,
 };
 
 use crate::{
@@ -988,7 +987,9 @@ impl Render for IconPicker {
         let card_rim = card_ink.rim;
         let card = canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| paint_card(bounds.origin, &corners(), card_fill, card_rim, window),
+            move |bounds, _, window, _| {
+                paint_card(bounds.origin, &corners(), card_fill, card_rim, window)
+            },
         )
         .absolute()
         .top_0()
