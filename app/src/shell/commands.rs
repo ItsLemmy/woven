@@ -768,17 +768,17 @@ fn keys_named(keystroke: &str, off_the_mac: bool) -> Vec<String> {
 }
 
 pub fn key_name(key: &str, off_the_mac: bool) -> String {
-    let (symbol, word) = match key {
-        "enter" => ("↩", "Enter"),
+    let (mac, pc) = match key {
+        "enter" => return "↩".into(),
+        "tab" => return "⇥".into(),
+        "backspace" => return "⌫".into(),
+        "up" => return "↑".into(),
+        "down" => return "↓".into(),
+        "left" => return "←".into(),
+        "right" => return "→".into(),
+        "space" => return "Space".into(),
         "escape" => ("⎋", "Esc"),
-        "up" => ("↑", "Up Arrow"),
-        "down" => ("↓", "Down Arrow"),
-        "left" => ("←", "Left Arrow"),
-        "right" => ("→", "Right Arrow"),
-        "tab" => ("⇥", "Tab"),
-        "backspace" => ("⌫", "Backspace"),
         "delete" => ("⌦", "Del"),
-        "space" => ("Space", "Space"),
         "pageup" => ("⇞", "Page Up"),
         "pagedown" => ("⇟", "Page Down"),
         "home" => ("↖", "Home"),
@@ -786,8 +786,8 @@ pub fn key_name(key: &str, off_the_mac: bool) -> String {
         key => return key.to_uppercase(),
     };
     match off_the_mac {
-        true => word.into(),
-        false => symbol.into(),
+        true => pc.into(),
+        false => mac.into(),
     }
 }
 
@@ -2288,31 +2288,87 @@ mod tests {
         let run = "cmd-enter";
         assert!(SHORTCUTS.contains(&(run, Command::BackToPinnedUrl, false)));
         assert_eq!(keystroke_label_on(stop, true), "Ctrl+.");
-        assert_eq!(keystroke_label_on(run, true), "Ctrl+Enter");
+        assert_eq!(keystroke_label_on(run, true), "Ctrl+↩");
         assert_eq!(keystroke_label_on(stop, false), "⌘.");
         assert_eq!(keystroke_label_on(run, false), "⌘↩");
         assert_eq!(super::super::agent_bar::stop_keys(), keystroke_label(stop));
-        for (key, mac, off) in [("enter", "↩", "Enter"), ("tab", "⇥", "Tab")] {
-            assert_eq!(key_name(key, false), mac);
-            assert_eq!(key_name(key, true), off);
+        for (key, symbol) in [("enter", "↩"), ("tab", "⇥")] {
+            assert_eq!(key_name(key, false), symbol);
+            assert_eq!(key_name(key, true), symbol);
         }
     }
 
     #[test]
-    fn keys_are_named_in_words_off_the_mac() {
+    fn keys_off_the_mac_use_pc_modifiers_and_printed_symbols() {
         assert_eq!(keys_named("shift-cmd-k", false), ["⇧", "⌘", "K"]);
         assert_eq!(keys_named("ctrl-shift-k", true), ["Ctrl", "Shift", "K"]);
         assert_eq!(keys_named("escape", false), ["⎋"]);
         assert_eq!(keys_named("escape", true), ["Esc"]);
-        assert_eq!(keys_named("alt-left", true), ["Alt", "Left Arrow"]);
-        assert_eq!(
-            keys_named("ctrl-alt-backspace", true),
-            ["Ctrl", "Alt", "Backspace"]
-        );
+        assert_eq!(keys_named("alt-left", true), ["Alt", "←"]);
+        assert_eq!(keys_named("ctrl-alt-backspace", true), ["Ctrl", "Alt", "⌫"]);
         assert_eq!(keys_named("ctrl-pagedown", true), ["Ctrl", "Page Down"]);
         assert_eq!(key_name("enter", false), "↩");
-        assert_eq!(key_name("enter", true), "Enter");
-        assert_eq!(key_name("delete", true), "Del");
+        assert_eq!(key_name("enter", true), "↩");
+        assert_eq!(key_name("tab", true), "⇥");
+        assert_eq!(key_name("backspace", true), "⌫");
+        for (key, arrow) in [("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→")] {
+            assert_eq!(key_name(key, false), arrow);
+            assert_eq!(key_name(key, true), arrow);
+        }
+        for (key, mac, pc) in [
+            ("escape", "⎋", "Esc"),
+            ("delete", "⌦", "Del"),
+            ("home", "↖", "Home"),
+            ("end", "↘", "End"),
+            ("pageup", "⇞", "Page Up"),
+            ("pagedown", "⇟", "Page Down"),
+        ] {
+            assert_eq!(key_name(key, false), mac);
+            assert_eq!(key_name(key, true), pc);
+        }
+    }
+
+    #[test]
+    fn off_the_mac_no_mac_modifier_or_mac_only_symbol_appears() {
+        let forbidden = ['⌘', '⌥', '⌃', '⇧', '⎋', '⌦', '⇞', '⇟', '↖', '↘'];
+        for &(keystroke, ..) in SHORTCUTS {
+            let label = keystroke_label_on(keystroke, true);
+            assert!(
+                !label.chars().any(|c| forbidden.contains(&c)),
+                "{keystroke} off the Mac produced {label:?}"
+            );
+            for chip in keystroke_keys_on(keystroke, true) {
+                assert!(
+                    !chip.chars().any(|c| forbidden.contains(&c)),
+                    "{keystroke} chip off the Mac produced {chip:?}"
+                );
+            }
+        }
+        for key in [
+            "enter",
+            "escape",
+            "up",
+            "down",
+            "left",
+            "right",
+            "tab",
+            "backspace",
+            "delete",
+            "space",
+            "pageup",
+            "pagedown",
+            "home",
+            "end",
+            "a",
+        ] {
+            let chord = format!("ctrl-alt-shift-cmd-{key}");
+            for part in keys_named(&chord, true) {
+                assert!(
+                    !part.chars().any(|c| forbidden.contains(&c)),
+                    "{chord} off the Mac produced {part:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -218,6 +218,20 @@ pub(super) fn small(id: &'static str, label: SharedString, inks: Inks) -> Statef
         .text_size(px(size))
 }
 
+#[cfg(test)]
+fn record_cap(chip: gpui::Div) -> gpui::Div {
+    chip.relative().child(
+        gpui::canvas(|bounds, _, _| CAP_BOUNDS.set(Some(bounds)), |_, _, _, _| {})
+            .absolute()
+            .inset_0(),
+    )
+}
+
+#[cfg(not(test))]
+fn record_cap(chip: gpui::Div) -> gpui::Div {
+    chip
+}
+
 pub(super) fn main_button(
     button: Stateful<gpui::Div>,
     key: Option<SharedString>,
@@ -228,20 +242,24 @@ pub(super) fn main_button(
     let [rest, hovered, pressed] = main_fills(inks);
     let end = if key.is_some() { t::MAIN_END } else { inset };
     let chip = key.map(|key| {
-        div()
-            .h(px(cap))
-            .min_w(px(cap))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(cap_radius))
-            .bg(Rgba {
-                a: cap_alpha,
-                ..inks.on_main()
-            })
-            .text_size(px(cap_text))
-            .font_weight(FontWeight::NORMAL)
-            .child(key)
+        record_cap(
+            div()
+                .flex_none()
+                .h(px(cap))
+                .min_w(px(cap))
+                .px(px(t::CAP_INSET))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(cap_radius))
+                .bg(Rgba {
+                    a: cap_alpha,
+                    ..inks.on_main()
+                })
+                .text_size(px(cap_text))
+                .font_weight(FontWeight::NORMAL)
+                .child(key),
+        )
     });
     button
         .flex_none()
@@ -274,9 +292,11 @@ pub(super) fn main_fills(inks: Inks) -> [Rgba; 3] {
 pub(super) fn welcome_button(button: Stateful<gpui::Div>) -> Stateful<gpui::Div> {
     let [height, radius, size] = t::WELCOME_BUTTON;
     let [width, _] = t::WELCOME_COLUMN;
+    let [_, _, inset, _] = t::BUTTON_SIZE;
     button
         .w(px(width))
         .h(px(height))
+        .px(px(inset))
         .rounded(px(radius))
         .text_size(px(size))
 }
@@ -309,6 +329,8 @@ pub(super) fn plate(plate: super::exit::Plate, fill: Rgba, rim: Rgba) -> gpui::D
 #[cfg(test)]
 thread_local! {
     pub(super) static KNOTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    pub(super) static CAP_BOUNDS: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 pub(super) fn whole_knot(size: f32, ink: Rgba) -> gpui::Svg {
