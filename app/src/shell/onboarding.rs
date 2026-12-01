@@ -1714,7 +1714,8 @@ impl Shell {
             .child(words)
             .children(drawn.map(|(at, settled)| button_frame(at, settled)))
             .children(self.place(step, "main"));
-        card::main_button(control, Some(card::MainKey::Return), inks)
+        let key = super::key_name("enter", super::OFF_THE_MAC);
+        card::main_button(control, Some(key.into()), inks)
     }
 
     fn welcome(
@@ -2454,7 +2455,7 @@ pub(super) fn main_button(
     key: Option<SharedString>,
     light: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    card::main_button(button, key.map(card::MainKey::Text), card::Inks::of(light))
+    card::main_button(button, key, card::Inks::of(light))
 }
 
 fn with_alpha(color: u32, alpha: f32) -> Rgba {

@@ -218,12 +218,6 @@ pub(super) fn small(id: &'static str, label: SharedString, inks: Inks) -> Statef
         .text_size(px(size))
 }
 
-#[derive(Clone)]
-pub(super) enum MainKey {
-    Return,
-    Text(SharedString),
-}
-
 #[cfg(test)]
 fn record_cap(chip: gpui::Div) -> gpui::Div {
     chip.relative().child(
@@ -240,7 +234,7 @@ fn record_cap(chip: gpui::Div) -> gpui::Div {
 
 pub(super) fn main_button(
     button: Stateful<gpui::Div>,
-    key: Option<MainKey>,
+    key: Option<SharedString>,
     inks: Inks,
 ) -> Stateful<gpui::Div> {
     let [height, radius, inset, gap] = t::BUTTON_SIZE;
@@ -248,31 +242,24 @@ pub(super) fn main_button(
     let [rest, hovered, pressed] = main_fills(inks);
     let end = if key.is_some() { t::MAIN_END } else { inset };
     let chip = key.map(|key| {
-        let base = div()
-            .flex_none()
-            .h(px(cap))
-            .min_w(px(cap))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(cap_radius))
-            .bg(Rgba {
-                a: cap_alpha,
-                ..inks.on_main()
-            });
-        record_cap(match key {
-            MainKey::Return => base.w(px(cap)).child(
-                svg()
-                    .path("icons/corner-down-left.svg")
-                    .size(px(t::CAP_GLYPH))
-                    .text_color(inks.on_main()),
-            ),
-            MainKey::Text(label) => base
+        record_cap(
+            div()
+                .flex_none()
+                .h(px(cap))
+                .min_w(px(cap))
                 .px(px(t::CAP_INSET))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(cap_radius))
+                .bg(Rgba {
+                    a: cap_alpha,
+                    ..inks.on_main()
+                })
                 .text_size(px(cap_text))
                 .font_weight(FontWeight::NORMAL)
-                .child(label),
-        })
+                .child(key),
+        )
     });
     button
         .flex_none()

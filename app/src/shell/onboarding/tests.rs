@@ -3663,10 +3663,13 @@ fn the_main_buttons_return_cap_is_a_square_with_even_margins(cx: &mut TestAppCon
 
 #[gpui::test]
 fn a_text_key_cap_keeps_side_padding_balanced_with_the_labels_inset(cx: &mut TestAppContext) {
-    use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
+    use gpui::{
+        Context, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*,
+        px,
+    };
     use std::cell::Cell;
     struct ButtonHost {
-        key: super::card::MainKey,
+        key: SharedString,
         button: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
         label: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
         text: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -3676,24 +3679,19 @@ fn a_text_key_cap_keeps_side_padding_balanced_with_the_labels_inset(cx: &mut Tes
             let button_box = self.button.clone();
             let label_box = self.label.clone();
             let text_box = self.text.clone();
-            let bare = match &self.key {
-                super::card::MainKey::Text(label) => Some(
-                    div()
-                        .relative()
-                        .text_size(px(t::CAP[2]))
-                        .font_weight(gpui::FontWeight::NORMAL)
-                        .child(label.clone())
-                        .child(
-                            gpui::canvas(
-                                move |bounds, _, _| text_box.set(Some(bounds)),
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .inset_0(),
-                        ),
-                ),
-                super::card::MainKey::Return => None,
-            };
+            let bare = div()
+                .relative()
+                .text_size(px(t::CAP[2]))
+                .font_weight(gpui::FontWeight::NORMAL)
+                .child(self.key.clone())
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| text_box.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
             let control = div()
                 .id("test-main-button")
                 .child(
@@ -3722,7 +3720,7 @@ fn a_text_key_cap_keeps_side_padding_balanced_with_the_labels_inset(cx: &mut Tes
                     Some(self.key.clone()),
                     super::card::Inks::of(false),
                 ))
-                .children(bare)
+                .child(bare)
         }
     }
     let [cap_size, _, _, _] = t::CAP;
@@ -3732,7 +3730,7 @@ fn a_text_key_cap_keeps_side_padding_balanced_with_the_labels_inset(cx: &mut Tes
         let label_box = Rc::new(Cell::new(None));
         let text_box = Rc::new(Cell::new(None));
         let (_, cx) = cx.add_window_view(|_, _| ButtonHost {
-            key: super::card::MainKey::Text(shortcut.into()),
+            key: shortcut.into(),
             button: button_box.clone(),
             label: label_box.clone(),
             text: text_box.clone(),

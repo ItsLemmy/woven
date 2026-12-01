@@ -324,7 +324,7 @@ keep_at=$(grep '^browser: link preview keep button at ' "$log" | tail -1 | sed '
 [ -n "$keep_at" ] || fail "the preview didn't say where its keep button is"
 send move $keep_at
 keep_keys=⌘↩
-[ "$(uname)" = Darwin ] || keep_keys=Ctrl+Enter
+[ "$(uname)" = Darwin ] || keep_keys=Ctrl+↩
 expect "^browser: tooltip shown Open as Tab $keep_keys\$" \
   "resting on the keep button didn't show Open as Tab and $keep_keys"
 expect '^browser: tooltip window shown$' "the keep button's tooltip didn't fade in"
