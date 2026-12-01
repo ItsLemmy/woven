@@ -22,6 +22,10 @@ outputs:
     value: ${{ steps.detect.outputs.browser }}
   abi_breaking:
     value: ${{ steps.detect.outputs.abi_breaking }}
+  queued_heads:
+    value: ${{ steps.detect.outputs.queued_heads }}
+  abi_heads:
+    value: ${{ steps.detect.outputs.abi_heads }}
 runs:
   using: composite
   steps:
@@ -30,6 +34,7 @@ runs:
       env:
         EVENT_NAME: ${{ github.event_name }}
         BEFORE_SHA: ${{ github.event.before }}
+        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         GH_TOKEN: ${{ github.token }}
       run: bash .github/scripts/ci-changes.sh
 

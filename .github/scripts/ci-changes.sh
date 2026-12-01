@@ -33,6 +33,22 @@ if [[ "${EVENT_NAME:-}" == pull_request ]]; then
   base=HEAD^1
   git diff --name-only --no-renames "$base" HEAD > "$tmp/changed-paths" \
     || fail_open "Could not diff against ${base}."
+elif [[ "${EVENT_NAME:-}" == merge_group ]]; then
+  base=${MERGE_GROUP_BASE_SHA:-}
+  [ -n "$base" ] || fail_open "The merge group has no base."
+  git cat-file -e "$base^{commit}" 2>/dev/null \
+    || git fetch --quiet --no-tags --filter=blob:none origin "$base" \
+    || fail_open "Could not fetch ${base}."
+  git diff --name-only --no-renames "$base" HEAD > "$tmp/changed-paths" \
+    || fail_open "Could not diff against ${base}."
+  queued= abi_heads=
+  for merge in $(git rev-list --first-parent --merges "$base..HEAD"); do
+    queued="$queued $(git rev-parse "$merge^2")"
+    tools/core-same.sh --abi "$merge^1" "$merge" core/public/browser_core.h \
+      || abi_heads="$abi_heads $(git rev-parse "$merge^2")"
+  done
+  emit "queued_heads=${queued# }"
+  emit "abi_heads=${abi_heads# }"
 elif [[ -z "${BEFORE_SHA:-}" || "$BEFORE_SHA" =~ ^0+$ ]]; then
   base=$(git merge-base "$main_ref" HEAD) || fail_open "No merge base with main."
   git diff --name-only --no-renames "$base" HEAD > "$tmp/changed-paths" \
