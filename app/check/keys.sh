@@ -818,7 +818,7 @@ expect '^browser: settings search "sidebar" finds ' "the search for sidebar didn
 ../tools/window-screenshot.sh "$pid" "$out/shortcuts-sidebar.png" || fail "no window to capture"
 alone_key=⌥
 [ "$(uname)" = Darwin ] || alone_key=Alt
-found="Sidebar position, Reveal Tab in Sidebar, Focus Sidebar, Show/Hide Sidebar, Restore Earlier Sidebar, Show the hidden sidebar at the window's edge, Show the hidden sidebar when $alone_key is pressed alone"
+found="Sidebar position, Go to Sidebar Item 1, Go to Sidebar Item 2, Go to Sidebar Item 3, Go to Sidebar Item 4, Go to Sidebar Item 5, Go to Sidebar Item 6, Go to Sidebar Item 7, Go to Sidebar Item 8, Reveal Tab in Sidebar, Focus Sidebar, Show/Hide Sidebar, Restore Earlier Sidebar, Show the hidden sidebar at the window's edge, Show the hidden sidebar when $alone_key is pressed alone"
 grep -q "^browser: settings search \"sidebar\" finds $found\(, Restore an earlier sidebar\)\{0,1\}\$" "$log" ||
   fail "the search didn't find the sidebar's commands: $(grep '"sidebar" finds' "$log" | tail -1)"
 send key a cmd

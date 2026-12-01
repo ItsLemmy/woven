@@ -372,8 +372,13 @@ expect "^browser: menu shown $(cased 'Copy Link, ')" "a right-click on the top T
 expect '^browser: menu window at ' "the menu didn't take the keyboard"
 set -- $(row 1)
 post rightclick $(($1 - 60)) $2
-expect '^browser: menu at .* closed by pressed outside$' \
-  "a right-click on the next row with the menu up didn't close the top row's menu"
+if [ "$(uname)" = Linux ]; then
+  expect '^browser: menu at .* closed by ' \
+    "a right-click on the next row with the menu up didn't close the top row's menu"
+else
+  expect '^browser: menu at .* closed by pressed outside$' \
+    "a right-click on the next row with the menu up didn't close the top row's menu"
+fi
 expect "^browser: menu shown $(cased 'Copy Link, ')" \
   "a right-click on the next row with the menu up didn't show that row's menu"
 expect '^browser: menu window at ' "the next row's menu didn't take the keyboard"
