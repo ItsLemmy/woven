@@ -188,7 +188,7 @@ fn failures_over(
             .map(|&plate| over(overlay, ink, plate))
             .collect()
     };
-    let picker = Palette::of(theme, Tone::Dark);
+    let picker = Palette::of(theme, palette.tone);
     let on_card = |plates: &[f32]| -> Vec<Rgba> {
         cards
             .iter()
