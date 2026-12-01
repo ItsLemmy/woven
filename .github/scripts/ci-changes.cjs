@@ -56,13 +56,18 @@ const JOBS = {
     /^\.github\/scripts\/runs\.sh$/,
   ],
   browser: [
-    /^app\//,
+    /^app\/(?!platform\/windows\/|windows\/|check\/[^/]+\.sh$)/,
+    /^app\/check\/(lib|load|tabs|keys|blank|everyday|quarantine)\.sh$/,
     /^core\/public\//,
     SPLIT_KEYS,
+    /^engine\/(fetch\.sh|prebuilt\.ini)$/,
+    /^tools\/(window-screenshot\.(sh|swift)|headless\.sh)$/,
     /^\.github\/workflows\/check-(mac|linux)\.yml$/,
     /^\.github\/scripts\/(runs|main-check|app-artifact)\.sh$/,
   ],
 };
+
+const CORE_IMPL = [/^core\/(?!public\/|split_keys_layouts\.txt$)/, /^engine\/series$/];
 
 const RUNS_EVERYTHING = [
   /^\.github\/workflows\/ci\.yml$/,
@@ -85,16 +90,21 @@ const INERT = [
 
 function decide(files) {
   const needed = Object.fromEntries(Object.keys(JOBS).map((job) => [job, files === null]));
+  let runsAll = files === null;
+  let touchesCoreImpl = false;
   for (const file of files ?? []) {
     if (file.endsWith(".md")) continue;
+    if (CORE_IMPL.some((rule) => rule.test(file))) touchesCoreImpl = true;
     const owners = Object.keys(JOBS).filter((job) => JOBS[job].some((rule) => rule.test(file)));
     if (owners.length > 0 && !RUNS_EVERYTHING.some((rule) => rule.test(file))) {
       for (const job of owners) needed[job] = true;
     } else if (RUNS_EVERYTHING.some((rule) => rule.test(file)) || !INERT.some((rule) => rule.test(file))) {
       console.error(`Runs everything: ${file}`);
+      runsAll = true;
       for (const job of Object.keys(needed)) needed[job] = true;
     }
   }
+  if (!runsAll && touchesCoreImpl) needed.browser = false;
   return needed;
 }
 

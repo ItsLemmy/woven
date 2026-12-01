@@ -162,8 +162,14 @@ jobs:
       - name: Lint the quarantine lists
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
-          sh app/check/quarantine.sh lint
+          if [ "$EVENT" = schedule ] || [ "$REF" = refs/heads/main ]; then
+            sh app/check/quarantine.sh lint
+          else
+            sh app/check/quarantine.sh lint --format
+          fi
           for os in mac windows linux; do
             sh app/check/quarantine.sh list "$os"
             echo

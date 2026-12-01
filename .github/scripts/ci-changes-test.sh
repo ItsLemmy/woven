@@ -85,7 +85,7 @@ run_case "pull_request merge commit runs site only" \
 
 git checkout -q main
 run_case "push to main still diffs BEFORE_SHA..HEAD" \
-  "app_linux,app_mac,browser,check_scripts,core_linux,engine_windows" "true" \
+  "app_linux,app_mac,check_scripts,core_linux,engine_windows" "true" \
   EVENT_NAME=push GITHUB_REF=refs/heads/main BEFORE_SHA="$m0"
 
 git checkout -q -b feat/abi-break "$m0"

@@ -36,8 +36,32 @@ test("the core's C header runs the UI's tests and the browser checks", () => {
   ]);
 });
 
-test("a check script runs the check scripts' lints, the Linux UI and the browser checks, not the Mac's UI tests", () => {
+test("a check script in the PR subset runs the browser checks, and another does not", () => {
   assert.deepEqual(started("app/check/tabs.sh"), ["app_linux", "browser", "check_scripts"]);
+  assert.deepEqual(started("app/check/lib.sh"), ["app_linux", "browser", "check_scripts"]);
+  assert.deepEqual(started("app/check/board.sh"), ["app_linux", "check_scripts"]);
+});
+
+test("Windows-only app files do not run the Mac and Linux browser checks", () => {
+  assert.ok(!started("app/platform/windows/host.cc").includes("browser"));
+  assert.ok(!started("app/windows/Cargo.toml").includes("browser"));
+});
+
+test("an app PR that also changes core C++ or engine/series skips the browser checks", () => {
+  assert.ok(!started("app/src/shell.rs", "core/tab.cc").includes("browser"));
+  assert.ok(!started("app/src/shell.rs", "engine/series").includes("browser"));
+  assert.ok(started("app/src/shell.rs", "core/public/browser_core.h").includes("browser"));
+});
+
+test("engine fetch and capture/headless tools run the browser checks", () => {
+  for (const file of [
+    "engine/fetch.sh",
+    "engine/prebuilt.ini",
+    "tools/window-screenshot.sh",
+    "tools/headless.sh",
+  ]) {
+    assert.ok(started(file).includes("browser"), file);
+  }
 });
 
 test("the engine's series runs the core's jobs, not the browser checks", () => {

@@ -401,7 +401,7 @@ fi
 post click $(sed -n 's/^browser: space button in window [0-9]* at //p' "$log" | tail -1)
 expect "^browser: menu shown .*$(cased 'New Board')" "the Space button's menu$replaced didn't offer New Board"
 if [ -n "$replaced" ]; then
-  expect '^browser: menu at .* closed by ' "the row's menu didn't close as the Space button opened its own"
+  expect '^browser: menu at .* closed by another menu$' "the row's menu didn't close as the Space button opened its own"
   expect '^browser: menu window at ' "the Space button's menu's window didn't take the keyboard"
   send key down
   expect '^browser: menu highlights .* at ' "↓ in the Space button's menu, opened in a row's menu's place, rang no row: it hasn't the keyboard"

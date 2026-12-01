@@ -373,7 +373,7 @@ expect '^browser: menu window at ' "the menu didn't take the keyboard"
 set -- $(row 1)
 post rightclick $(($1 - 60)) $2
 if [ "$(uname)" = Linux ]; then
-  expect '^browser: menu at .* closed by ' \
+  expect '^browser: menu at .* closed by another menu$' \
     "a right-click on the next row with the menu up didn't close the top row's menu"
 else
   expect '^browser: menu at .* closed by pressed outside$' \

@@ -17,8 +17,6 @@ jobs:
     permissions:
       actions: write
       pull-requests: write
-    concurrency:
-      group: pr-gates-${{ github.event.pull_request.number }}
     steps:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
@@ -28,19 +26,22 @@ jobs:
             const look = "app/design/tokens.toml";
 
             let changed = [];
-            if (action === "synchronize") {
-              try {
-                const { data } = await github.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `${before}...${after}` });
-                changed = (data.files ?? []).map((file) => file.filename);
-              } catch (error) {
-                core.info(`Compare ${before}...${after} didn't answer (${error.status}), so the whole PR counts.`);
-                changed = null;
-              }
-            }
-            if (action === "opened" || action === "reopened" || changed === null) {
-              changed = await github.paginate(github.rest.pulls.listFiles, { ...repo, pull_number: pr.number, per_page: 100 }, (r) =>
+            if (action === "opened" || action === "reopened" || action === "synchronize") {
+              const prFiles = await github.paginate(github.rest.pulls.listFiles, { ...repo, pull_number: pr.number, per_page: 100 }, (r) =>
                 r.data.map((file) => file.filename),
               );
+              if (action === "synchronize") {
+                try {
+                  const { data } = await github.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `${before}...${after}` });
+                  const pushed = new Set((data.files ?? []).map((file) => file.filename));
+                  changed = prFiles.filter((file) => pushed.has(file));
+                } catch (error) {
+                  core.info(`Compare ${before}...${after} didn't answer (${error.status}), so the whole PR counts.`);
+                  changed = prFiles;
+                }
+              } else {
+                changed = prFiles;
+              }
             }
             if (changed.includes(look) && !pr.labels.some((l) => l.name === "needs-look")) {
               await github.rest.issues.addLabels({ ...repo, issue_number: pr.number, labels: ["needs-look"] });
