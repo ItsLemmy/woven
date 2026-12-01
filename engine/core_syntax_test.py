@@ -35,6 +35,10 @@ class MacPack(unittest.TestCase):
         write(os.path.join(src, "base", "base.h"), "#pragma once\n")
         os.symlink(os.path.join(self.checkout, "core"), os.path.join(src, "browser_core"))
         os.symlink(os.path.join(src, "base", "base.h"), os.path.join(src, "base", "linked.h"))
+        climb = "../" * len(os.path.join(src, "base").strip("/").split("/"))
+        os.symlink(climb + os.path.join(src, "base", "base.h").lstrip("/"), os.path.join(src, "base", "back.h"))
+        write(os.path.join(self.home, "secret.h"), "secret\n")
+        os.symlink(os.path.join(self.home, "secret.h"), os.path.join(src, "base", "escape.h"))
         write(os.path.join(src, core_syntax.FLAG_FILES[0]))
         write(os.path.join(src, core_syntax.CLANG, "bin", "clang"))
 
@@ -55,6 +59,8 @@ class MacPack(unittest.TestCase):
             core_syntax.pack(self.src, archive, *out)
         tar = subprocess.run(["zstd", "-dc", archive], capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+            for m in t.getmembers():
+                self.assertEqual((m.uid, m.gid, m.uname, m.gname), (0, 0, "", ""), m.name)
             return {
                 m.name: (m.linkname, t.extractfile(m).read() if m.isfile() else b"")
                 for m in t.getmembers()
@@ -73,6 +79,8 @@ class MacPack(unittest.TestCase):
         ninja = packed["src/out/Release/obj/browser_core/browser_core.ninja"][1]
         self.assertIn(b"-fdebug-prefix-map=../..=. -I../../out", ninja)
         self.assertEqual(packed["src/base/linked.h"], ("", b"#pragma once\n"))
+        self.assertEqual(packed["src/base/back.h"], ("", b"#pragma once\n"))
+        self.assertNotIn("src/base/escape.h", packed)
         self.assertIn("src/out/Release/core-files.txt", packed)
 
     def test_packs_the_build_out_dir_as_release(self):
@@ -92,6 +100,7 @@ class MacPack(unittest.TestCase):
         with self.assertRaises(SystemExit) as stopped:
             self.pack()
         self.assertIn("name the build machine's home", str(stopped.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.scratch, "core-syntax.tar.zst")))
 
 
 if __name__ == "__main__":

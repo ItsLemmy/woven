@@ -118,11 +118,11 @@ def pack(src, archive, out=OUT, toolchain=None, linux=False):
             name = packed_out + name[len(out):]
         return "src/" + name
 
-    zstd = subprocess.Popen(["zstd", "-10", "-T0", "-q", "-o", archive], stdin=subprocess.PIPE)
+    zstd = subprocess.Popen(["zstd", "-10", "-T0", "-q", "-f", "-o", archive], stdin=subprocess.PIPE)
     with tarfile.open(fileobj=zstd.stdin, mode="w|", dereference=windows) as t:
         for name in names:
             path = os.path.join(src, name)
-            if os.path.islink(path) and os.path.isabs(os.readlink(path)):
+            if os.path.islink(path) and leaves_tree(name, os.readlink(path)):
                 path = os.path.realpath(path)
             t.add(path, arcname=arcname(name), recursive=False, filter=anonymous)
         for name, data in sorted(written.items()):
@@ -133,6 +133,10 @@ def pack(src, archive, out=OUT, toolchain=None, linux=False):
     if zstd.wait():
         sys.exit("zstd failed")
     print(f"Packed {len(names) + len(written)} files in {os.path.getsize(archive) / 1e6:.0f} MB.")
+
+
+def leaves_tree(name, target):
+    return os.path.isabs(target) or os.path.normpath(os.path.join(os.path.dirname(name), target)).startswith("..")
 
 
 def anonymous(info):
@@ -203,7 +207,8 @@ def scrubbed(src, out, toolchain, names):
     rewritten += [n for n in names if n.startswith(out + "/gen/")]
     written, named = {}, []
     for name in rewritten:
-        data = open(os.path.join(src, name), "rb").read()
+        with open(os.path.join(src, name), "rb") as f:
+            data = f.read()
         new = data
         for path, to in rewrites:
             new = new.replace(path.encode(), to.encode())

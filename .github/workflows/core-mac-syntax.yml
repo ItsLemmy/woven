@@ -45,8 +45,6 @@ jobs:
             tools/core-same.sh
 
       - id: find
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           version=$(git config -f engine/pins.ini chromium.version)
