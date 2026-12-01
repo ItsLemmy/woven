@@ -720,7 +720,7 @@ void EndTile(content::WebContents* contents, bool leaves_window) {
     [page_view removeFromSuperview];
     [tile removeFromSuperview];
   }
-  content::SetPageTile(contents, false);
+  content::EndPageTile(contents);
 }
 
 void ParkTile(content::WebContents* contents) {

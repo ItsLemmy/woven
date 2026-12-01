@@ -1309,8 +1309,11 @@ addEventListener("load", () => say("made", 0));
   case "$closed" in "Closed tab $sized_tab."*) ;; *) fail "close_tab on sized.html answered: $closed" ;; esac
   if [ "$(uname)" = Darwin ]; then
     {
-      printf '%s' '<!doctype html><title>Tile page</title><style>body{font:15px/1.4 -apple-system,sans-serif;margin:24px}</style>
-<script>addEventListener("scroll", () => fetch("/tile?y=" + Math.round(scrollY)));</script><h1>Tile page</h1>'
+      printf '%s' '<!doctype html><title>Tile page</title><style>body{font:15px/1.4 -apple-system,sans-serif;margin:24px;background:#fff}
+p{max-width:50%}body.dark{background:#000}</style><script>addEventListener("scroll", () => fetch("/tile?y=" + Math.round(scrollY)));
+addEventListener("visibilitychange", () => fetch("/tile?visibility=" + document.visibilityState));
+const darken = () => { document.body.className = "dark"; requestAnimationFrame(() => fetch("/tile?dark")); };
+</script><h1>Tile page</h1><button onclick="darken()">Darken</button>'
       for row in $(seq 80); do
         printf '<p>Row %s. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua, quis nostrud exercitation.</p>' "$row"
       done
@@ -1318,9 +1321,36 @@ addEventListener("load", () => say("made", 0));
     opened=$(call open_tab "{\"url\":\"localhost:$port/tile.html\"}")
     tile_tab=$(printf '%s\n' "$opened" | sed -n '1s/^Opened tab \([0-9]*\)\..*/\1/p')
     [ -n "$tile_tab" ] || fail "open_tab tile.html answered: $opened"
-    watch "$tile_tab"
     misses=
     miss() { misses="${misses:+$misses; }$1"; }
+    await "^browser: task tile $tile_tab live\$" || fail "the tile of tab $tile_tab didn't go live"
+    read -r rx ry rw rh <<PICTURE
+$(picture "$tile_tab")
+PICTURE
+    send layout
+    tile_mid=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -m1 '^browser: layout content ' |
+      sed 's/^browser: layout content \([0-9]*\)x\([0-9]*\),.*/\1 \2/' |
+      awk -v x=$((rx + rw * 3 / 4)) -v y=$((ry + rh * 3 / 4)) '{ print x / $1, y / $2 }')
+    ../tools/window-screenshot.sh "$pid" "$out/tile-live-light.png" || fail "no window to capture"
+    seen=$(pixel "$out/tile-live-light.png" $tile_mid)
+    echo "$seen" | awk '{ exit !($1 >= 192 && $2 >= 192 && $3 >= 192) }' ||
+      fail "the live tile of tab $tile_tab doesn't show its white page: $seen (tile-live-light.png)"
+    ref=$(call snapshot "{\"tab\":$tile_tab}" | sed -n 's/.*- button "Darken" \[\(e[0-9]*\)\].*/\1/p' | head -1)
+    [ -n "$ref" ] || fail "the snapshot of the agent's tile.html had no Darken button"
+    clicked=$(call click "{\"tab\":$tile_tab,\"ref\":\"$ref\"}")
+    case "$clicked" in "error: "*) fail "the agent's click on tile.html's Darken answered: $clicked" ;; esac
+    served "localhost:$port/tile?dark" "the agent's click on Darken didn't darken tile.html"
+    shown=
+    for _ in $(seq 20); do
+      ../tools/window-screenshot.sh "$pid" "$out/tile-live-dark.png" || fail "no window to capture"
+      seen=$(pixel "$out/tile-live-dark.png" $tile_mid)
+      dark "$seen" && shown=1 && break
+      sleep 0.1
+    done
+    [ -n "$shown" ] || miss "the live tile kept the page's old frame, $seen, as it was darkened hidden (tile-live-dark.png)"
+    grep -q "localhost:$port/tile?visibility=" "$out/site.log" &&
+      miss "the page heard its live tile: $(grep -o "tile?visibility=[a-z]*" "$out/site.log" | tr '\n' ' ')"
+    watch "$tile_tab"
     said="^browser: tile $tile_tab page [0-9.]*x[0-9.]* dsf [0-9.]* in tile [0-9.]*x[0-9.]* at ([0-9.-]*,[0-9.-]*) window scale [0-9.]*\$"
     await "$said" || fail "the core said nothing of tab $tile_tab's tile: $(grep "^browser: tile $tile_tab " "$log" | tail -2 | tr '\n' ' ')"
     send state
@@ -1361,7 +1391,7 @@ TILE
     to_pages "tab $tile_tab"
     closed=$(call close_tab "{\"tab\":$tile_tab}")
     case "$closed" in "Closed tab $tile_tab."*) ;; *) fail "close_tab on tile.html answered: $closed" ;; esac
-    [ -z "$misses" ] || fail "a page in its tile (#4441): $misses"
+    [ -z "$misses" ] || fail "a page in its tile (#4441, #4206): $misses"
   fi
   watch "$agent_tab"
 fi
