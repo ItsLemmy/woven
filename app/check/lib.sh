@@ -736,7 +736,7 @@ step_settled() {
   fail "$2"
 }
 pass_step() {
-  local how=return from
+  local how=return from=
   case $1 in
     1)
       send key tab
