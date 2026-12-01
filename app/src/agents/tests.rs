@@ -5705,6 +5705,108 @@ fn a_sign_in_the_browser_asks_for_hands_the_tab_to_the_user(cx: &mut TestAppCont
     );
 }
 
+fn sign_in_answered(agents: &Entity<Agents>, tab: u64, accept: bool, cx: &mut TestAppContext) {
+    agents.update(cx, |agents, cx| {
+        agents.page_dialog_answered(tab, accept);
+        agents.page_dialog(tab, None, "", cx);
+    });
+    cx.run_until_parked();
+}
+
+fn loaded(agents: &Entity<Agents>, tab: u64, url: &str, cx: &mut TestAppContext) {
+    agents.update(cx, |agents, cx| agents.tab_loaded(tab, url, cx));
+    cx.run_until_parked();
+}
+
+const INTRANET: &str = "http://intranet.example/";
+
+#[gpui::test]
+fn a_sign_in_handed_off_ends_once_its_page_loads_signed_in(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let snapshot = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    cx.run_until_parked();
+    asks_for_sign_in(&agents, &browser, 20, INTRANET, cx);
+    assert!(shown(&agents, cx).is_some(), "the sign-in didn't ask");
+
+    sign_in_answered(&agents, 20, false, cx);
+    loaded(&agents, 20, INTRANET, cx);
+    assert!(
+        snapshot.try_recv().is_err(),
+        "a cancelled sign-in ended the hand-off"
+    );
+    assert!(
+        browser.held.borrow().contains(&20),
+        "a cancelled sign-in gave the tab back"
+    );
+
+    page_dialog(&agents, 20, Some(DialogKind::SignIn), cx);
+    sign_in_answered(&agents, 20, true, cx);
+    loaded(&agents, 20, "chrome-error://chromewebdata/", cx);
+    page_dialog(&agents, 20, Some(DialogKind::SignIn), cx);
+    loaded(&agents, 20, INTRANET, cx);
+    assert!(
+        snapshot.try_recv().is_err(),
+        "a sign-in the server asked for again ended the hand-off"
+    );
+    assert!(browser.held.borrow().contains(&20));
+
+    sign_in_answered(&agents, 20, true, cx);
+    page_dialog(&agents, 20, Some(DialogKind::Alert), cx);
+    page_dialog(&agents, 20, None, cx);
+    assert!(
+        snapshot.try_recv().is_err(),
+        "the hand-off ended before the page loaded"
+    );
+    loaded(&agents, 20, INTRANET, cx);
+    let back = snapshot
+        .try_recv()
+        .expect("the hand-off still waits on the page signed in to");
+    assert_eq!(
+        back.text,
+        format!("{SIGNED_IN} The user handed tab 20 back. Take a snapshot to see where it is now.")
+    );
+    assert!(browser.held.borrow().is_empty(), "the core still holds it");
+    assert_eq!(shown(&agents, cx), None);
+    assert_eq!(log(&agents, "claude-code", cx)[0].0, tools::MOVED_ON);
+
+    let entries = log(&agents, "claude-code", cx).len();
+    loaded(&agents, 20, INTRANET, cx);
+    assert_eq!(log(&agents, "claude-code", cx).len(), entries);
+}
+
+#[gpui::test]
+fn a_sign_in_put_off_leaves_nothing_to_end_a_later_hand_off(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let snapshot = call(&agents, "claude-code", "snapshot", json!({ "tab": 20 }), cx);
+    cx.run_until_parked();
+    asks_for_sign_in(&agents, &browser, 20, INTRANET, cx);
+    agents.update(cx, |agents, _| agents.page_dialog_answered(20, true));
+    agents.update(cx, |agents, cx| agents.let_go(20, held::Event::NotNow, cx));
+    let put_off = snapshot.recv().unwrap();
+    assert!(
+        put_off.text.contains("won't do the step on tab 20 now"),
+        "{}",
+        put_off.text
+    );
+    page_dialog(&agents, 20, None, cx);
+    assert!(
+        browser.held.borrow().contains(&20),
+        "a sign-in put off gave the tab back"
+    );
+
+    agents.update(cx, |agents, cx| {
+        agents.let_go(20, held::Event::HandBack, cx)
+    });
+    let reason = json!({ "tab": 20, "reason": "Enter the code sent to your phone" });
+    let handed = call(&agents, "claude-code", "hand_off", reason, cx);
+    cx.run_until_parked();
+    loaded(&agents, 20, INTRANET, cx);
+    assert!(
+        handed.try_recv().is_err(),
+        "an old sign-in ended a later hand-off"
+    );
+}
+
 #[test]
 fn a_sign_in_on_a_tab_not_opened_says_discard() {
     assert_eq!(
@@ -15355,6 +15457,253 @@ mod sessions {
             .map(|card| card.name.to_string())
             .collect();
         assert_eq!(working, ["Writer"]);
+    }
+
+    fn typing(cx: &mut TestAppContext) -> (Entity<Agents>, Rc<Made>) {
+        let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
+        (browser.agent_spaces.borrow_mut()).insert(Client::Command.id().into(), 2);
+        (browser.tabs.borrow_mut()).push((21, 2, "Example", "https://example.net/"));
+        let agents = agents(&browser, &configs, None, cx);
+        agents.update(cx, |agents, cx| agents.connect(Client::Command, cx));
+        cx.run_until_parked();
+        (agents, browser)
+    }
+
+    fn typed(
+        agents: &Entity<Agents>,
+        (conversation, name): (u64, &str),
+        id: u64,
+        tool: &str,
+        arguments: Value,
+        cx: &mut TestAppContext,
+    ) -> mpsc::Receiver<ToolResult> {
+        let agent = Client::Command.id();
+        hello_on(agents, agent, conversation, name, cx);
+        let (reply, answer) = mpsc::channel();
+        let call = Call {
+            id,
+            agent: agent.into(),
+            connection: conversation,
+            tool: tool.into(),
+            arguments,
+            reply,
+            at: std::time::Instant::now(),
+        };
+        agents.update(cx, |agents, cx| agents.handle(Event::Call(call), cx));
+        let event = Event::Answered {
+            agent: agent.into(),
+            id,
+            at: std::time::Instant::now(),
+            error: None,
+            kind: None,
+            image: None,
+            notes: None,
+        };
+        agents.update(cx, |agents, cx| agents.handle(event, cx));
+        let closed = Event::Closed {
+            agent: agent.into(),
+            connection: id,
+        };
+        agents.update(cx, |agents, cx| agents.handle(closed, cx));
+        let bye = Event::Bye {
+            agent: agent.into(),
+        };
+        agents.update(cx, |agents, cx| agents.handle(bye, cx));
+        answer
+    }
+
+    #[gpui::test]
+    fn one_conversation_keeps_one_thread_over_its_commands(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        let mut thread = None;
+        for id in 1..=20 {
+            let (tool, arguments) = match id {
+                7 => ("done", json!({})),
+                17 => ("close_tab", json!({ "tab": 20 })),
+                18 => ("open_tab", json!({ "url": "example.org" })),
+                19 | 20 => ("snapshot", json!({ "tab": 30 })),
+                _ if id % 2 == 0 => ("read_page", json!({ "tab": 20 })),
+                _ => ("snapshot", json!({ "tab": 20 })),
+            };
+            let answer = typed(&agents, researcher, id, tool, arguments, cx);
+            if tool == "done" {
+                let said = answer.try_recv().expect("done answers at once");
+                assert_eq!(said, crate::agents::task::SaidDone::CarriesOn.answer());
+            }
+            match id {
+                12 => cx.executor().advance_clock(IDLE + Duration::from_secs(1)),
+                17 => cx.executor().advance_clock(QUIET + Duration::from_secs(1)),
+                _ => {}
+            }
+            let shown = cards(&agents, cx);
+            assert_eq!(shown.len(), 1, "command {id} began a thread: {shown:?}");
+            let card = &shown[0];
+            assert_eq!(*thread.get_or_insert(card.agent.clone()), card.agent);
+            let finished = matches!(id, 7 | 12 | 17);
+            assert_eq!(
+                card.dot == Dot::Done,
+                finished,
+                "command {id}: {:?}",
+                card.dot
+            );
+            assert_eq!(card.name.as_ref(), "Researcher");
+        }
+    }
+
+    #[gpui::test]
+    fn two_conversations_keep_two_threads(cx: &mut TestAppContext) {
+        let (agents, browser) = typing(cx);
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        let writer = (server::CONVERSATIONS + 2, "Writer");
+        let reads = |tab: u64| json!({ "tab": tab });
+        typed(&agents, researcher, 1, "snapshot", reads(20), cx);
+        typed(&agents, writer, 2, "snapshot", reads(21), cx);
+        typed(&agents, researcher, 3, "read_page", reads(20), cx);
+        typed(&agents, writer, 4, "done", json!({}), cx);
+        assert!(agents.read_with(cx, |agents, _| agents.is_live(Client::Command)));
+        assert!(browser.disconnected.borrow().is_empty());
+        cx.executor().advance_clock(IDLE + Duration::from_secs(1));
+        typed(&agents, writer, 5, "read_page", reads(21), cx);
+        typed(&agents, researcher, 6, "snapshot", reads(20), cx);
+        let shown = cards(&agents, cx);
+        let mut threads: Vec<_> = (shown.iter())
+            .map(|card| (card.name.to_string(), card.dot))
+            .collect();
+        threads.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            threads,
+            [
+                ("Researcher".to_string(), Dot::Working),
+                ("Writer".to_string(), Dot::Working)
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn the_next_agent_in_a_conversation_carries_on_its_thread_and_tabs(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let key = server::CONVERSATIONS + 1;
+        let reads = json!({ "tab": 21 });
+        typed(&agents, (key, "Researcher"), 1, "read_page", reads, cx);
+        typed(&agents, (key, "Researcher"), 2, "done", json!({}), cx);
+        let first = cards(&agents, cx).remove(0);
+        assert_eq!(first.dot, Dot::Done);
+
+        let looks = json!({ "tab": 21 });
+        let looked = typed(&agents, (key, "Reviewer"), 3, "snapshot", looks, cx);
+        assert!(
+            (looked.try_recv()).map_or(true, |answer| !answer.error),
+            "the next agent was refused its thread's tab"
+        );
+        let shown = cards(&agents, cx);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(
+            (shown[0].agent.clone(), shown[0].dot),
+            (first.agent, Dot::Working)
+        );
+        let talk = conversation(&agents, &shown[0].agent, cx);
+        assert_eq!(steps(&talk), 3, "{:?}", talk.lines);
+        let pages: Vec<u64> = talk.tabs.iter().map(|tab| tab.0).collect();
+        assert_eq!(pages, [21]);
+    }
+
+    #[gpui::test]
+    fn a_cleared_threads_conversation_begins_a_new_one(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        typed(&agents, researcher, 1, "snapshot", json!({ "tab": 20 }), cx);
+        typed(&agents, researcher, 2, "done", json!({}), cx);
+        let cleared = cards(&agents, cx).remove(0).agent;
+        agents.update(cx, |agents, cx| agents.dismiss_task(&cleared, cx));
+        typed(&agents, researcher, 3, "snapshot", json!({ "tab": 20 }), cx);
+        let shown = cards(&agents, cx);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_ne!(shown[0].agent, cleared);
+        assert_eq!(shown[0].dot, Dot::Working);
+    }
+
+    fn thread_named(agents: &Entity<Agents>, name: &str, cx: &mut TestAppContext) -> String {
+        let shown = cards(agents, cx);
+        let card = shown.iter().find(|card| card.name.as_ref() == name);
+        card.unwrap_or_else(|| panic!("no {name} among {shown:?}"))
+            .agent
+            .to_string()
+    }
+
+    #[gpui::test]
+    fn a_reopened_thread_doesnt_carry_full_access_over_its_done(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        typed(&agents, researcher, 1, "snapshot", json!({ "tab": 20 }), cx);
+        let key = thread_named(&agents, "Researcher", cx);
+        agents.update(cx, |agents, cx| agents.set_tier(&key, Tier::Full, cx));
+        typed(&agents, researcher, 2, "done", json!({}), cx);
+        typed(&agents, researcher, 3, "snapshot", json!({ "tab": 20 }), cx);
+        assert_eq!(thread_named(&agents, "Researcher", cx), key);
+        assert_eq!(tier(&agents, &key, cx), Tier::Work);
+    }
+
+    #[gpui::test]
+    fn a_reopened_thread_holds_its_lowered_level_for_the_next(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let looking = (server::CONVERSATIONS + 1, "Researcher");
+        let working = (server::CONVERSATIONS + 2, "Writer");
+        let next = (server::CONVERSATIONS + 3, "Reviewer");
+        typed(&agents, looking, 1, "snapshot", json!({ "tab": 20 }), cx);
+        let lowered = thread_named(&agents, "Researcher", cx);
+        agents.update(cx, |agents, cx| agents.set_tier(&lowered, Tier::Look, cx));
+        typed(&agents, looking, 2, "done", json!({}), cx);
+        typed(&agents, working, 3, "snapshot", json!({ "tab": 21 }), cx);
+        let raised = thread_named(&agents, "Writer", cx);
+        agents.update(cx, |agents, cx| agents.set_tier(&raised, Tier::Work, cx));
+
+        typed(&agents, looking, 4, "snapshot", json!({ "tab": 20 }), cx);
+        assert_eq!(thread_named(&agents, "Researcher", cx), lowered);
+        assert_eq!(tier(&agents, &lowered, cx), Tier::Look);
+        typed(&agents, next, 5, "snapshot", json!({ "tab": 21 }), cx);
+        let reviewer = thread_named(&agents, "Reviewer", cx);
+        assert_eq!(tier(&agents, &reviewer, cx), Tier::Look);
+    }
+
+    #[gpui::test]
+    fn a_reopened_thread_gives_up_the_tabs_another_has_taken(cx: &mut TestAppContext) {
+        let (agents, browser) = typing(cx);
+        (browser.tabs.borrow_mut()).push((22, 2, "Docs", "https://docs.example/"));
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        let writer = (server::CONVERSATIONS + 2, "Writer");
+        typed(&agents, researcher, 1, "snapshot", json!({ "tab": 21 }), cx);
+        typed(&agents, researcher, 2, "done", json!({}), cx);
+        typed(&agents, writer, 3, "snapshot", json!({ "tab": 21 }), cx);
+        let looking = thread_named(&agents, "Writer", cx);
+        agents.update(cx, |agents, cx| agents.set_tier(&looking, Tier::Look, cx));
+
+        typed(&agents, researcher, 4, "snapshot", json!({ "tab": 22 }), cx);
+        let reopened = thread_named(&agents, "Researcher", cx);
+        agents.update(cx, |agents, cx| agents.set_tier(&reopened, Tier::Work, cx));
+        let talk = conversation(&agents, &reopened, cx);
+        let pages: Vec<u64> = talk.tabs.iter().map(|tab| tab.0).collect();
+        assert_eq!(pages, [22]);
+        let judged = agents.read_with(cx, |agents, _| {
+            let task = agents.page_task(Client::Command.id(), 21);
+            task.map(|task| (task.agent.to_string(), task.tier))
+        });
+        assert_eq!(judged, Some((looking, Tier::Look)));
+    }
+
+    #[gpui::test]
+    fn the_commands_name_is_the_last_one_it_gave(cx: &mut TestAppContext) {
+        let (agents, _) = typing(cx);
+        let researcher = (server::CONVERSATIONS + 1, "Researcher");
+        let writer = (server::CONVERSATIONS + 2, "Writer");
+        typed(&agents, researcher, 1, "snapshot", json!({ "tab": 21 }), cx);
+        typed(&agents, researcher, 2, "done", json!({}), cx);
+        typed(&agents, writer, 3, "snapshot", json!({ "tab": 21 }), cx);
+        typed(&agents, writer, 4, "done", json!({}), cx);
+        typed(&agents, researcher, 5, "snapshot", json!({ "tab": 21 }), cx);
+        typed(&agents, researcher, 6, "done", json!({}), cx);
+        let named = agents.read_with(cx, |agents, _| agents.agent_name(Client::Command.id()));
+        assert_eq!(named.as_ref(), "Researcher");
     }
 
     #[gpui::test]

@@ -86,6 +86,7 @@ impl Shell {
         self.page_dialog_shown = Some(None);
         self.page_dialog_up = None;
         log!("browser: page {tab} dialog answered {reply:?}");
+        crate::agents::page_dialog_answered(tab, reply.accept, cx);
         if stayed {
             crate::updates::restart_stopped(cx);
             self.close_refused(cx);

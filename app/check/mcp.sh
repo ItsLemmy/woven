@@ -3109,29 +3109,39 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   send key escape
   await_log "^browser: page $opened_tab dialog answered cancel\$" "Esc didn't cancel the agent's sign-in"
   await_log "^browser: title $opened_tab signed out\$" "a cancelled sign-in didn't show what the site sent"
-  moved_on "$opened_tab" "" "the tab for the site's sign-in, cancelled"
-  waited=$(next_answer) || fail "the browser didn't answer the navigate that met the cancelled sign-in"
-  waited=$(printf '%s\n' "$waited" | answered navigate)
-  case "$waited" in
-    "A browser sign-in dialog opened on the tab, so the browser handed the tab to the user and this call waited. Nothing they typed is shown. The user handed tab $opened_tab back. Take a snapshot to see where it is now.") ;;
-    *) fail "the navigate that met the cancelled sign-in answered: $waited" ;;
-  esac
+  await_log "^browser: loaded $opened_tab http://[^ ]*/sign-in?agent\$" "the page the cancelled sign-in left didn't load"
+  send state
+  [ "$(grep -c "^browser: agent mcp-client held $opened_tab moved on\$" "$log")" = "$goes" ] ||
+    fail "a cancelled sign-in took the step back from the user"
   asks=$(grep -c "$asked" "$log" || true)
   settled=$(grep -c '^browser: dialog settled$' "$log" || true)
-  request navigate "{\"tab\":$opened_tab,\"url\":\"$sign_in_host:$port/sign-in?again\"}" >&4
-  await_more "$asked" "$asks" || fail "the site's second sign-in didn't ask"
-  await_more '^browser: dialog settled$' "$settled" || fail "the second sign-in didn't show over the page watched"
-  [ "$(grep -c "^browser: agent mcp-client hands off $opened_tab: $sign_in_why\$" "$log")" = 2 ] ||
-    fail "the agent's second navigate to the sign-in didn't hand the tab to the user afresh"
-  goes=$(grep -c "^browser: agent mcp-client held $opened_tab moved on\$" "$log" || true)
-  rows=$(grep -c '^browser: agent logged mcp-client moved on ' "$log" || true)
+  send flags cmd
+  send key r cmd
+  send flags
+  await_more "$asked" "$asks" || fail "the user's reload of the cancelled sign-in didn't ask again"
+  await_more '^browser: dialog settled$' "$settled" || fail "the sign-in the reload asked for didn't show over the page watched"
+  ../tools/window-screenshot.sh "$pid" "$out/agent-sign-in-handed.png" || fail "no window to capture"
+  asks=$(grep -c "$asked" "$log" || true)
+  settled=$(grep -c '^browser: dialog settled$' "$log" || true)
+  accepts=$(grep -c "^browser: page $opened_tab dialog answered accept\$" "$log" || true)
+  send type ada
+  send key tab
+  send type wrong
+  send key return
+  await_more "^browser: page $opened_tab dialog answered accept\$" "$accepts" || fail "↩ didn't send the wrong password"
+  await_more "$asked" "$asks" || fail "the site didn't ask again for a wrong password"
+  await_more '^browser: dialog settled$' "$settled" || fail "the sign-in asked again didn't show"
+  [ "$(grep -c "^browser: agent mcp-client held $opened_tab moved on\$" "$log")" = "$goes" ] ||
+    fail "the hand-off ended though the site asked again for the sign-in"
+  accepts=$(grep -c "^browser: page $opened_tab dialog answered accept\$" "$log" || true)
   send type ada
   send key tab
   send type zq7lovelace
   send key return
-  await_log "^browser: page $opened_tab dialog answered accept\$" "↩ didn't sign in in the agent's tab"
+  await_more "^browser: page $opened_tab dialog answered accept\$" "$accepts" || fail "↩ didn't sign in in the agent's tab"
   await_log "^browser: title $opened_tab signed in ada\$" "the site didn't take the user's sign-in"
   moved_on "$opened_tab" "" "the tab for the site's sign-in"
+  ../tools/window-screenshot.sh "$pid" "$out/agent-sign-in-back.png" || fail "no window to capture"
   waited=$(next_answer) || fail "the browser didn't answer the navigate that met the sign-in"
   waited=$(printf '%s\n' "$waited" | answered navigate)
   case "$waited" in

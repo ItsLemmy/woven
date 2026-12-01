@@ -23,9 +23,9 @@ pub const FILE: &str = if cfg!(feature = "prod") {
 pub const OLD_LINK: &str = if cfg!(feature = "rework") {
     LINK
 } else if cfg!(feature = "prod") {
-    env!("APP_NAME")
+    crate::carry_over::FROM
 } else {
-    concat!(env!("APP_NAME"), "-dev")
+    "ilo-dev"
 };
 
 pub fn renamed(old: &str, new: &str) -> bool {
@@ -621,7 +621,7 @@ fn the_command_and_skill_keep_the_servers_name() {
         assert_eq!(LINK, env!("COMMAND_NAME"));
     } else {
         assert_eq!(LINK, format!("{}-dev", env!("COMMAND_NAME")));
-        assert_ne!(OLD_LINK, env!("APP_NAME"));
+        assert_ne!(OLD_LINK, crate::carry_over::FROM);
     }
 }
 
