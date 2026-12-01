@@ -22,8 +22,8 @@ DisableProgramGroupPage=yes
 DisableReadyPage=yes
 DisableWelcomePage=yes
 CloseApplications=force
-SetupIconFile=Assets\ilo.ico
-UninstallDisplayIcon={app}\ilo.ico
+SetupIconFile=Assets\woven.ico
+UninstallDisplayIcon={app}\woven.ico
 UninstallDisplayName={#AppName}
 WizardStyle=modern
 Compression=lzma2/max
@@ -38,33 +38,34 @@ Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs cre
 Type: files; Name: "{app}\WinSparkle.dll"
 Type: files; Name: "{app}\WinSparkle-COPYING.txt"
 Type: files; Name: "{app}\bin\{#AppName}.exe"
+Type: files; Name: "{app}\ilo.ico"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\{#AppName}\Updates"
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\chrome.exe"; IconFilename: "{app}\ilo.ico"; AppUserModelID: "{code:BrowserModelId}"; AppUserModelToastActivatorCLSID: "{#ToastActivator}"
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\chrome.exe"; IconFilename: "{app}\woven.ico"; AppUserModelID: "{code:BrowserModelId}"; AppUserModelToastActivatorCLSID: "{#ToastActivator}"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\WovenHTML"; ValueType: string; ValueData: "woven HTML Document"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\WovenHTML\DefaultIcon"; ValueType: string; ValueData: "{app}\ilo.ico,0"
+Root: HKCU; Subkey: "Software\Classes\WovenHTML\DefaultIcon"; ValueType: string; ValueData: "{app}\woven.ico,0"
 Root: HKCU; Subkey: "Software\Classes\WovenHTML\shell\open\command"; ValueType: string; ValueData: """{app}\chrome.exe"" --single-argument %1"
 Root: HKCU; Subkey: "Software\Classes\WovenHTML\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"
-Root: HKCU; Subkey: "Software\Classes\WovenHTML\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\ilo.ico,0"
+Root: HKCU; Subkey: "Software\Classes\WovenHTML\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\woven.ico,0"
 Root: HKCU; Subkey: "Software\Classes\WovenHTML\Application"; ValueType: string; ValueName: "AppUserModelId"; ValueData: "{code:BrowserModelId}"
 Root: HKCU; Subkey: "Software\Classes\WovenPDF"; ValueType: string; ValueData: "woven PDF Document"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\WovenPDF\DefaultIcon"; ValueType: string; ValueData: "{app}\ilo.ico,0"
+Root: HKCU; Subkey: "Software\Classes\WovenPDF\DefaultIcon"; ValueType: string; ValueData: "{app}\woven.ico,0"
 Root: HKCU; Subkey: "Software\Classes\WovenPDF\shell\open\command"; ValueType: string; ValueData: """{app}\chrome.exe"" --single-argument %1"
 Root: HKCU; Subkey: "Software\Classes\WovenPDF\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"
-Root: HKCU; Subkey: "Software\Classes\WovenPDF\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\ilo.ico,0"
+Root: HKCU; Subkey: "Software\Classes\WovenPDF\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\woven.ico,0"
 Root: HKCU; Subkey: "Software\Classes\WovenPDF\Application"; ValueType: string; ValueName: "AppUserModelId"; ValueData: "{code:BrowserModelId}"
 Root: HKCU; Subkey: "Software\{#AppName}\Updates"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}"; ValueType: string; ValueData: "{#AppName}"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}\DefaultIcon"; ValueType: string; ValueData: "{app}\ilo.ico,0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}\DefaultIcon"; ValueType: string; ValueData: "{app}\woven.ico,0"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}\shell\open\command"; ValueType: string; ValueData: """{app}\chrome.exe"""
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "{#AppName}, an Arc-style browser"
-Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\ilo.ico,0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\woven.ico,0"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}\Capabilities\StartMenu"; ValueType: string; ValueName: "StartMenuInternet"; ValueData: "{#AppName}"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "WovenHTML"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\{#AppName}\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "WovenHTML"
