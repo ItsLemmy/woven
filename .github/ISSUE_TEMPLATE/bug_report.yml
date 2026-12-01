@@ -130,8 +130,8 @@ body:
     id: windows
     attributes:
       label: On Windows, how woven is installed
-      description: "The installer (ilo-windows-x64-setup.exe), winget, the Microsoft Store or built from source."
-      placeholder: ilo-windows-x64-setup.exe
+      description: "The installer (woven-windows-x64-setup.exe), winget, the Microsoft Store or built from source."
+      placeholder: woven-windows-x64-setup.exe
 
   - type: upload
     id: attachments

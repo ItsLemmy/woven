@@ -91,7 +91,7 @@ The zip is named after its contents' hash. The first build takes about as long a
 
 `windows/prepare.sh` is ungoogled-chromium-windows's own build on Windows, which `.github/workflows/engine-windows.yml` runs by hand on GitHub's runners, for when the cross build can't.
 
-Both add `enable_playready=true` to the args. Chromium sets it only in Chrome-branded builds, and nothing else on PlayReady's path checks branding, so with it protected video plays through Windows' own PlayReady (decision 1).
+Both add `enable_playready=true` to the args. Chromium sets it only in Chrome-branded builds, and nothing else on PlayReady's path checks branding, so with it protected video plays through Windows' own PlayReady.
 
 ## Releases
 
@@ -107,7 +107,7 @@ macOS grants a Keychain item to an app's designated requirement, which a Develop
 
 ## What reaches Google
 
-ungoogled-chromium cuts the browser's calls to Google. Ardia's patches in `patches/ardia/` bring back two of them, for security only (decision 2).
+ungoogled-chromium cuts the browser's calls to Google. Ardia's patches in `patches/ardia/` bring back two of them, for security only.
 
 - **Security components.** The component updater checks `https://update.googleapis.com/service/update2/json` for three components only: CRLSet (revoked certificates), PKI Metadata (Chrome Root Store, CT logs, pins) and the SSL error assistant. Every other component stays out of the request and is never downloaded. The first check runs a minute after launch, then one every five hours. Downloads may come only from `dl.google.com`, `*.gvt1.com` or `www.google.com/dl/`, over https, and redirects are held to the same hosts.
   - **What a check sends.** In the body: the protocol version, Chromium's version and channel, the updater's version, macOS's version, the CPU architecture, and a random session id and request id. For each component it sends the id and the installed version. The headers repeat the ids and say whether the check runs in the foreground.
@@ -128,7 +128,7 @@ undo ungoogled-chromium's two switches that stopped it). On the Mac the browser 
 handler to start, which held up launch by about 670 ms (`chromium-crashpad-mac-async-start.patch`),
 so a crash of the browser in its first moments isn't caught. Its handler never uploads one:
 ungoogled-chromium's hunk that takes out the handler's upload thread and its URL stays, and the core
-sends them instead, only if the user says to (`docs/decisions.md`, 9). The reports are in the
+sends them instead, only if the user says to. The reports are in the
 profile folder's `Crashpad` on the Mac and Linux (`core/crash_reports.cc`). On Windows,
 `chrome_elf` starts Crashpad before the core runs, in the user data folder Chromium names after the
 product, which `patches/ours/chromium-windows-product-folder.patch` names after

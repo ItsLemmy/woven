@@ -41,9 +41,9 @@ for _ in $(seq 100); do
 done
 grep -q 'ilo-server is up' "$server_log" || fail "ilo-server didn't start"
 email="check-$(date +%s)@example.org"
-label="ilo on Linux"
-[ "$(uname)" = Darwin ] && label="ilo on Mac"
-! windows || label="ilo on Windows"
+label="woven on Linux"
+[ "$(uname)" = Darwin ] && label="woven on Mac"
+! windows || label="woven on Windows"
 
 sign_in_window=
 sign_in_keys() {

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 dir=$(cd "$(dirname "$0")" && pwd)
-repo=${GITHUB_REPOSITORY:-MartinPTielemans/ilo}
+repo=${GITHUB_REPOSITORY:-MartinPTielemans/woven}
 days=14
 
 lines() {

@@ -19,6 +19,7 @@ export type Change = {
 
 export type Release = {
   version: string;
+  name?: "ilo";
   date?: string;
   summary: string;
   urgent?: true;
@@ -27,11 +28,21 @@ export type Release = {
 
 export const CLIPS = "/media/changelog";
 
-export const FOLD = 12;
+export function within(areas: string[]) {
+  if (areas.length > 3) return `in ${areas.slice(0, 3).join(", ")} and ${areas.length - 3} more`;
+  return `in ${areas.length > 1 ? `${areas.slice(0, -1).join(", ")} and ${areas.at(-1)}` : (areas[0] ?? "")}`;
+}
 
 export function isOut(release: Release, listed?: string) {
+  if (release.name === "ilo") return Boolean(release.date);
   return Boolean(release.date) && (!listed || listed.split(/\s+/).includes(release.version));
 }
+
+export const anchor = (release: Release) =>
+  release.name ? `${release.name}-${release.version}` : release.version;
+
+export const titled = (release: Release) =>
+  release.name ? `${release.name} ${release.version}` : release.version;
 
 export const published = (releases: Release[] = RELEASES, listed?: string) =>
   releases.filter((release) => isOut(release, listed));
@@ -39,6 +50,7 @@ export const published = (releases: Release[] = RELEASES, listed?: string) =>
 export const RELEASES: Release[] = [
   {
     version: "0.3.0",
+    name: "ilo",
     date: "22 November 2026",
     summary:
       "Agents always ask you first on the sites you list, their request cards lead with what they want, and an agent in a terminal can use ilo through the ilo command. On the Mac, a page that needs protected video moves to Safari's engine.",
@@ -133,6 +145,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.2.5",
+    name: "ilo",
     date: "21 November 2026",
     summary: "A privacy fix on Linux, and a newer ad blocker.",
     changes: [
@@ -151,6 +164,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.2.4",
+    name: "ilo",
     date: "20 November 2026",
     summary: "A security fix for agent permissions. Update now.",
     urgent: true,
@@ -164,6 +178,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.2.3",
+    name: "ilo",
     date: "20 November 2026",
     summary:
       "The keyboard and a screen reader now reach a Board's cards, and a Library row's menu opens by key. Agents are told at once when a page's own dialog stops them, and can close its tab.",
@@ -287,6 +302,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.2.2",
+    name: "ilo",
     date: "19 November 2026",
     summary: "A fix to when agents ask you first.",
     changes: [
@@ -299,6 +315,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.2.1",
+    name: "ilo",
     date: "19 November 2026",
     summary:
       "Live Folders bring the GitHub pull requests waiting on you into your sidebar, a pinned GitHub tab previews them, Boards give you a canvas to collect things on, and ⇧ on a link shows what's behind it. The keyboard lands where you expect around dialogs, agents and screen readers on every platform.",
@@ -709,6 +726,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.2.0",
+    name: "ilo",
     date: "16 November 2026",
     summary:
       "Your browsing history now lives in the Library beside your closed tabs, a Boost can rearrange the pieces of a site's pages, and the sidebar can move to the right. Ad blocking gets its own Settings section, and agents read pages more fully while keeping your typing out of their screenshots.",
@@ -984,6 +1002,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.16",
+    name: "ilo",
     date: "12 November 2026",
     summary: "A fix for importing from another browser at the first launch.",
     changes: [
@@ -996,6 +1015,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.15",
+    name: "ilo",
     date: "11 November 2026",
     summary:
       "Sync takes only what arrives encrypted with your key, and the Mac and Windows can get nightly builds.",
@@ -1026,6 +1046,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.14",
+    name: "ilo",
     date: "10 November 2026",
     summary:
       "A Space's Today tabs follow your account to your other computers. Boosts can be made and edited without code, from a Boost's card, the sidebar's + menu and a tab's menu. The Mini Player has a new look, and a tab kept from an archived tab's preview goes back to its own Space.",
@@ -1104,6 +1125,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.13",
+    name: "ilo",
     date: "10 November 2026",
     summary:
       "Boosts give a site your own CSS, or zap away what you click on its pages. Capture can put a page on a background in Portrait Mode and draw on what's chosen before it's shared, the media player skips back and sets a tab's volume, and the import brings Today tabs and link rules from Arc. On the Mac a language can be translated always.",
@@ -1326,6 +1348,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.12",
+    name: "ilo",
     date: "8 November 2026",
     summary:
       "On the Mac, a page in another language can be translated on the device from the URL field. The command bar finds the tabs open on your other computers, an Arc split view comes in from the import as a split view, and on Linux and Windows a Bluetooth device's PIN is asked in the page's card. Battery Saver turns on by itself on Linux now.",
@@ -1390,6 +1413,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.11",
+    name: "ilo",
     date: "8 November 2026",
     summary:
       "Sync can now carry your ilo settings and your extensions, and a Space can be exported into a folder in another Space. Tabs restored from the archive go back to their Space, and old downloads leave the Library's list on their own. On Windows, sign-ins outlive a quit, and ilo follows a display's new scale.",
@@ -1484,6 +1508,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.10",
+    name: "ilo",
     date: "7 November 2026",
     summary:
       "ilo now sends one anonymous usage count a day, which Settings › Privacy turns off. On the Mac, an update downloads only what changed. The Mini Player keeps its place across launches, and this release fixes crashes and lost keys on Windows and Linux.",
@@ -1554,6 +1579,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.9",
+    name: "ilo",
     date: "6 November 2026",
     summary:
       "Agents can do much more in your browser, and every step that reaches outside the page asks you first: an agent's download waits for your OK, and so does any change it sends to its tab's site. Site search, a Blank Window, Battery Saver, a Library for private windows, and Little ilo from Windows' taskbar and Linux's launcher are new.",
@@ -1836,6 +1862,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.8",
+    name: "ilo",
     date: "5 November 2026",
     summary:
       "A click in an agent's page takes it over, and an agent's tabs open muted. Keys typed fast after a dialog closes, or after Ctrl+F on Windows, land where you meant them.",
@@ -1866,6 +1893,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.7",
+    name: "ilo",
     date: "5 November 2026",
     summary:
       "Little ilo grows into a full window, with its own command bar, its pinned extensions and full screen, and sends its page to any Space. The agent surfaces say what needs you and how far the agent has got.",
@@ -1925,6 +1953,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.6",
+    name: "ilo",
     date: "5 November 2026",
     summary:
       "Settings you can use from the keyboard alone, a media player that stacks in the sidebar, a switch for automatic update checks, and, on the Mac, scripts that can read and open ilo's windows, Spaces and tabs once you let them.",
@@ -2018,6 +2047,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.5",
+    name: "ilo",
     date: "5 November 2026",
     summary:
       "A security update to Chromium 156.0.8078.79, with Settings in a window of its own you can search, an import that shows what each browser holds, tabs you can drag to another window, and a quiet banner for updates.",
@@ -2212,6 +2242,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.4",
+    name: "ilo",
     date: "3 November 2026",
     summary:
       "Agents on Windows: tasks start without flashing windows and find Claude Code and Codex however you installed them.",
@@ -2239,6 +2270,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.3",
+    name: "ilo",
     date: "3 November 2026",
     summary:
       "Hand a task to Claude or Codex from ⌘T, a reworked sidebar, text fields that move by words, and a crash fix for pages that ask for a device.",
@@ -2398,6 +2430,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.2",
+    name: "ilo",
     date: "2 November 2026",
     summary:
       "Little ilo for quick pages and links from other apps, Peek for any link, sidebar backups and more fixes.",
@@ -2494,6 +2527,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.1",
+    name: "ilo",
     date: "2 November 2026",
     summary: "Fixes for the 0.1.0 beta, most of them on Windows.",
     changes: [
@@ -2550,6 +2584,7 @@ export const RELEASES: Release[] = [
   },
   {
     version: "0.1.0",
+    name: "ilo",
     date: "1 November 2026",
     summary: "The first beta, for people ready to live in it and tell us what breaks.",
     changes: [

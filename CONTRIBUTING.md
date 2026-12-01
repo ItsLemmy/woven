@@ -16,7 +16,7 @@ rewrites and unrelated cleanup are not.
 | A site that works in Chrome but not in woven | The **Site doesn't work** form |
 | A crash or a hang | The **Crash or hang** form, with the crash report or a `sample` |
 | An agent or the MCP server misbehaving | The **Agents and MCP** form |
-| An idea | The **Feature request** form, after reading [docs/decisions.md](docs/decisions.md) and [docs/ux-principles.md](docs/ux-principles.md) |
+| An idea | The **Feature request** form, after reading [docs/ux-principles.md](docs/ux-principles.md) |
 | A security vulnerability in woven | [Private vulnerability reporting](https://github.com/MartinPTielemans/woven/security/advisories/new), never an issue. See [SECURITY.md](.github/SECURITY.md) |
 | A bug that happens in Chrome too | [Chromium's tracker](https://issues.chromium.org) |
 
@@ -49,9 +49,8 @@ Agree on the problem and scope first:
 - **Substantial bug fixes** link a triaged issue establishing the failure and intended behavior.
 - **Very small, focused fixes for obvious bugs** need no prior issue; say why yours qualifies.
 
-Settled architecture decisions in [docs/decisions.md](docs/decisions.md) reopen only with the
-evidence their entry names. Off the table: Electron as the product, WebKit or Gecko as the desktop
-engine, closed source, paid features, ads and license checks.
+Off the table: Electron as the product, WebKit or Gecko as the desktop engine, closed source, paid
+features, ads and license checks.
 
 ## One problem per PR
 
@@ -86,9 +85,8 @@ reliable reproduction), `needs-mac-repro` (macOS-only repro or verification), `n
 `needs-decision` marks an issue or outside PR blocked on a maintainer call. Whoever adds it states
 the **question**, 2–3 **options** and a **recommendation** first. Product and scope decisions are
 recorded in place by rewriting the issue body (or in the PR comment) in the same turn, removing
-`needs-decision` and setting the next state (`ready`, `superseded` or closed). Architecture
-decisions go in [docs/decisions.md](docs/decisions.md). Closing or superseding an item always
-removes `needs-decision`.
+`needs-decision` and setting the next state (`ready`, `superseded` or closed). Closing or
+superseding an item always removes `needs-decision`.
 
 PRs growing [AGENTS.md](AGENTS.md) and its linked docs fail the agent context check unless a
 maintainer adds `agent-context-increase`. CI runs only the jobs a change touches
