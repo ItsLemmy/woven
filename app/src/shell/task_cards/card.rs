@@ -64,7 +64,8 @@ pub(super) const UNREAD: &str = "Unread";
 
 pub(super) const THREAD: &str = "Thread";
 
-pub(super) const ARCHIVE_THREAD: &str = "Archive Thread";
+pub(super) const CLOSE_THREAD: &str = "Close Thread";
+const STOP_THREAD: &str = "Stop";
 
 pub(super) fn spoken(card: &Card, form: Form, site: &str) -> SharedString {
     match form {
@@ -330,7 +331,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let glyph = crate::shell::assets::bars_path(45.);
-        self.row_end_button(("close-thread", n), ARCHIVE_THREAD, glyph, &self.palette)
+        self.row_end_button(("close-thread", n), CLOSE_THREAD, glyph, &self.palette)
             .mr(px(CLOSE_RIGHT - LINE_X))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
@@ -346,11 +347,28 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.end_hovers(cx);
-        let action: crate::shell::menus::MenuAction = Box::new(move |shell, cx| {
-            log!("browser: command archive-thread via thread menu");
-            shell.dismiss_task(agent.clone(), cx)
-        });
-        let items = vec![(crate::shell::MenuEntry::new(ARCHIVE_THREAD, true), action)];
+        let keys = crate::shell::user_keys(cx);
+        let mut items: Vec<(crate::shell::MenuEntry, crate::shell::menus::MenuAction)> = Vec::new();
+        if self.thread_runs(&agent) {
+            let stopped = agent.clone();
+            items.push((
+                crate::shell::MenuEntry::new(STOP_THREAD, true),
+                Box::new(move |shell, cx| {
+                    log!("browser: command stop-task via thread menu");
+                    shell
+                        .browser
+                        .task(stopped.clone(), crate::agents::task::TaskAction::Stop, cx)
+                }),
+            ));
+        }
+        items.push((
+            crate::shell::MenuEntry::new(CLOSE_THREAD, true)
+                .shortcut(crate::shell::Command::CloseTab, keys),
+            Box::new(move |shell, cx| {
+                log!("browser: command close-thread via thread menu");
+                shell.dismiss_task(agent.clone(), cx)
+            }),
+        ));
         self.show_menu(items, position, None, cx);
     }
 

@@ -857,6 +857,14 @@ impl Shell {
         self.browser.focus_page(cx)
     }
 
+    pub(super) fn over_a_row(&self, position: Point<Pixels>) -> bool {
+        let y = self.list_y(in_sidebar(position, self.sidebar_origin.get()).y);
+        (self.layout().into_iter()).any(|(slot, top)| {
+            matches!(slot, Slot::Tab(_) | Slot::NewTab | Slot::Live(..))
+                && (top..top + ROW_PITCH).contains(&y)
+        })
+    }
+
     pub(super) fn press_at_rest(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
         let busy = self.swipe.is_some() || self.form().is_some() || self.renaming.is_some();
         if busy || self.dragging().is_some() || (self.settle.is_some() && self.drag.is_some()) {

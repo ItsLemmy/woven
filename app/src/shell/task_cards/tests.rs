@@ -2012,10 +2012,83 @@ fn a_threads_menu_archives_it(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(line, gpui::MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     let menu = host.menus.borrow().last().cloned().expect("a menu");
-    assert_eq!(menu, [("Archive Thread".into(), true)]);
-    cx.update(|_, cx| host.choose("Archive Thread", cx));
+    assert_eq!(menu, [("Close Thread".into(), true)]);
+    cx.update(|_, cx| host.choose("Close Thread", cx));
     cx.run_until_parked();
     assert_eq!(thread_calls(&host), ["task task-1 Dismiss"]);
+}
+
+fn thread_menu_titles(
+    shell: &Entity<Shell>,
+    host: &Rc<Recorder>,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
+    draw(shell, cx);
+    let line = line_middle(shell, "task-1", cx);
+    host.menus.borrow_mut().clear();
+    cx.simulate_mouse_down(line, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(line, gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    let menu = host.menus.borrow().last().cloned().expect("a menu");
+    menu.into_iter().map(|(title, _)| title.to_string()).collect()
+}
+
+#[gpui::test]
+fn a_working_threads_menu_stops_and_closes_it(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Working)]);
+    keyed(&shell, cx);
+    let titles = thread_menu_titles(&shell, &host, cx);
+    assert_eq!(titles, ["Stop", "Close Thread"]);
+    cx.update(|_, cx| host.choose("Stop", cx));
+    cx.run_until_parked();
+    assert_eq!(thread_calls(&host), ["task task-1 Stop"]);
+}
+
+#[gpui::test]
+fn an_idle_threads_menu_only_closes_it(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Ended)]);
+    keyed(&shell, cx);
+    let titles = thread_menu_titles(&shell, &host, cx);
+    assert_eq!(titles, ["Close Thread"]);
+}
+
+#[gpui::test]
+fn no_row_of_the_sidebar_opens_the_space_menu(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Working)]);
+    keyed(&shell, cx);
+    draw(&shell, cx);
+    let space_menu_shown = |host: &Rc<Recorder>| {
+        (host.menus.borrow().iter())
+            .any(|menu| menu.iter().any(|(title, _)| title.contains("Space…")))
+    };
+    let mut rows: Vec<(String, gpui::Point<gpui::Pixels>)> = vec![(
+        "thread".into(),
+        line_middle(&shell, "task-1", cx),
+    )];
+    shell.read_with(cx, |shell, _| {
+        for (slot, top) in shell.layout() {
+            let name = match slot {
+                Slot::Tab(tab) => format!("tab {tab}"),
+                Slot::NewTab => "new tab".to_string(),
+                _ => continue,
+            };
+            let origin = shell.sidebar_origin.get();
+            let y = shell.drawn_list_top() + top + ROW_HEIGHT / 2.;
+            rows.push((name, point(origin.x + px(40.), origin.y + px(y))));
+        }
+    });
+    assert!(rows.len() >= 4, "{} rows", rows.len());
+    for (name, at) in rows {
+        host.menus.borrow_mut().clear();
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        assert!(!space_menu_shown(&host), "{name} opened the Space menu");
+    }
+    let empty = point(px(40.), px(f32::from(shell.read_with(cx, |shell, _| shell.viewport.height)) - 20.));
+    cx.simulate_mouse_down(empty, gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    assert!(space_menu_shown(&host), "the empty space lost its menu");
 }
 
 #[gpui::test]

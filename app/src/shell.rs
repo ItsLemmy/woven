@@ -4359,7 +4359,10 @@ impl Shell {
                         page.on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |shell, event: &MouseDownEvent, _, cx| {
-                                if shell.drag.is_none() && shell.renaming.is_none() {
+                                if shell.drag.is_none()
+                                    && shell.renaming.is_none()
+                                    && !shell.over_a_row(event.position)
+                                {
                                     shell.empty_space_menu(space, event.position, cx)
                                 }
                             }),

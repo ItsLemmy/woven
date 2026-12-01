@@ -220,7 +220,7 @@ impl MenuEntry {
         }
     }
 
-    fn shortcut(self, command: Command, keys: &UserKeys) -> Self {
+    pub(in crate::shell) fn shortcut(self, command: Command, keys: &UserKeys) -> Self {
         let shortcut = keys.keys(command).first().map(|&key| key.to_string());
         MenuEntry { shortcut, ..self }
     }
