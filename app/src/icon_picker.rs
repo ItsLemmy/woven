@@ -5,14 +5,13 @@ use gpui::{
     KeyBinding, MouseButton, PathBuilder, Pixels, Point, Rgba, ScrollStrategy, SharedString,
     Stateful, Subscription, TitlebarOptions, UniformListScrollHandle, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
-    accesskit::Role, actions, canvas, div, point, prelude::*, px, rgb, rgba, size, svg,
+    accesskit::Role, actions, canvas, div, point, prelude::*, px, size, svg,
     uniform_list,
 };
 
 use crate::{
     dismissal::{By, Close, Why},
-    elevation::Level,
-    palette::{Palette, STATE_HOVERED, STATE_PRESSED},
+    palette::{STATE_HOVERED, STATE_PRESSED},
     shell::KEY_CONTEXT,
     space_icon::{self, GLYPHS, SpaceIcon, has_icon},
     text_input::{self, Colors, TextInput},
@@ -36,22 +35,16 @@ use crate::tokens::icon_picker::ARROW_TIP_RADIUS;
 use crate::tokens::icon_picker::RADIUS;
 pub const HEIGHT: f32 = ARROW + CARD;
 use crate::tokens::icon_picker::BELOW_ICON;
-use crate::tokens::icon_picker::LABEL;
 use crate::tokens::icon_picker::SEGMENT_WIDTH;
-use crate::tokens::icon_picker::SEGMENTS_FILL;
 use crate::tokens::icon_picker::SEGMENTS_HEIGHT;
 use crate::tokens::icon_picker::SEGMENTS_RADIUS;
 use crate::tokens::icon_picker::SEGMENTS_TOP;
 use crate::tokens::icon_picker::TRASH_GAP;
 use crate::tokens::icon_picker::TRASH_GLYPH;
 const COLUMNS: usize = 8;
-use crate::tokens::icon_picker::CARET;
-use crate::tokens::icon_picker::CHOSEN;
 use crate::tokens::icon_picker::GLYPH_SIZE;
 use crate::tokens::icon_picker::GRID_TOP;
 use crate::tokens::icon_picker::GRID_X;
-use crate::tokens::icon_picker::HINT;
-use crate::tokens::icon_picker::HOVERED;
 use crate::tokens::icon_picker::PITCH;
 use crate::tokens::icon_picker::PLATE;
 use crate::tokens::icon_picker::PLATE_RADIUS;
@@ -950,6 +943,7 @@ pub(crate) fn paint_card(
     origin: Point<Pixels>,
     corners: &[(f32, f32, f32)],
     color: Rgba,
+    rim: Rgba,
     window: &mut Window,
 ) {
     let mut fill = PathBuilder::fill();
@@ -960,7 +954,7 @@ pub(crate) fn paint_card(
     let mut edge = PathBuilder::stroke(px(1.));
     outline(&mut edge, origin, corners, 0.5);
     if let Ok(path) = edge.build() {
-        window.paint_path(path, Level::Modal.rim());
+        window.paint_path(path, rim);
     }
 }
 
@@ -990,9 +984,11 @@ impl Render for IconPicker {
             return root;
         };
         let card_fill = crate::palette::current(cx).card_drawn();
+        let card_ink = crate::palette::current(cx).tone.picker_ink();
+        let card_rim = card_ink.rim;
         let card = canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| paint_card(bounds.origin, &corners(), card_fill, window),
+            move |bounds, _, window, _| paint_card(bounds.origin, &corners(), card_fill, card_rim, window),
         )
         .absolute()
         .top_0()
@@ -1022,7 +1018,7 @@ impl Render for IconPicker {
                 .capture_action(cx.listener(Self::right))
                 .relative()
                 .size_full()
-                .text_color(rgb(LABEL))
+                .text_color(card_ink.label)
                 .text_size(px(text::BODY))
                 .font_weight(FontWeight::MEDIUM)
                 .child(card)

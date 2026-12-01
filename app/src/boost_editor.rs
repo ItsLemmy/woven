@@ -988,7 +988,13 @@ impl Render for BoostEditor {
             |_, _, _| {},
             move |bounds, _, window, _| {
                 let corners = theme_picker::corners_of(arrow_y, left, card_height);
-                icon_picker::paint_card(bounds.origin, &corners, card_fill, window)
+                icon_picker::paint_card(
+                    bounds.origin,
+                    &corners,
+                    card_fill,
+                    crate::elevation::Level::Modal.rim(),
+                    window,
+                )
             },
         )
         .absolute()

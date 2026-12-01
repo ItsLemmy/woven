@@ -1402,6 +1402,7 @@ impl Render for ThemePicker {
 
         let left = editing.left;
         let card_fill = palette::current(cx).card_drawn();
+        let card_rim = palette::current(cx).tone.picker_ink().rim;
         let card = (!inline).then(|| {
             canvas(
                 |_, _, _| {},
@@ -1410,6 +1411,7 @@ impl Render for ThemePicker {
                         bounds.origin,
                         &corners_for(&form, left),
                         card_fill,
+                        card_rim,
                         window,
                     )
                 },

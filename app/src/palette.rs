@@ -94,6 +94,7 @@ pub struct PickerInk {
     pub chosen: Rgba,
     pub hovered: Rgba,
     pub caret: Rgba,
+    pub rim: Rgba,
 }
 
 impl PickerInk {
@@ -113,6 +114,7 @@ impl Tone {
                 chosen: rgba(t::CHOSEN),
                 hovered: rgba(t::HOVERED),
                 caret: rgb(t::CARET),
+                rim: rgba(crate::tokens::elevation::MODAL_RIM),
             },
             Tone::Light => PickerInk {
                 label: rgb(t::LIGHT_LABEL),
@@ -121,6 +123,7 @@ impl Tone {
                 chosen: rgba(t::LIGHT_CHOSEN),
                 hovered: rgba(t::LIGHT_HOVERED),
                 caret: rgb(t::LIGHT_CARET),
+                rim: rgba(crate::tokens::floating::LIGHT_RIM),
             },
         }
     }
