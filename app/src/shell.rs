@@ -1246,6 +1246,7 @@ pub struct Shell {
     live_reask: HashSet<u64>,
     live_after_switch: bool,
     swiped: bool,
+    swept_to: Option<u64>,
     wheel: Option<(f32, Instant)>,
     wheel_paged: Option<Instant>,
     hovered_favicon: Option<u64>,
@@ -1629,6 +1630,7 @@ impl Shell {
             live_reask: HashSet::new(),
             live_after_switch: false,
             swiped: false,
+            swept_to: None,
             wheel: None,
             wheel_paged: None,
             hovered_favicon: None,
@@ -2551,11 +2553,11 @@ impl Shell {
         let in_place = self.pulled_space_shown(space) || self.library_moving();
         let index = |id| self.spaces.iter().position(|other| other.id == id);
         let width = self.width();
-        if !self
-            .settle
-            .as_ref()
-            .is_some_and(|settle| settle.space == space)
-            && !in_place
+        let swept = self.swept_to.take() == Some(space);
+        let settling = (self.settle.as_ref()).is_some_and(|settle| settle.space == space);
+        let followed = in_place || settling || swept;
+        if !in_place
+            && !settling
             && let (Some(from), Some(to)) = (index(before), index(space))
             && from != to
         {
@@ -2572,7 +2574,7 @@ impl Shell {
         if let (Some(from), Some(to)) = (index(before), index(space))
             && from != to
         {
-            self.switch_space_button(before, to > from);
+            self.switch_space_button(before, !followed && crate::motion::still(cx));
         }
         self.slides.clear();
         self.opened = None;

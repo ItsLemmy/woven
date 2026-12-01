@@ -54,12 +54,15 @@ jobs:
             tools/update-order-test.sh
             app/platform/windows/package/version.sh
             engine/fetch.sh
+            engine/core_syntax.py
+            engine/core_syntax_test.py
             core/public/browser_core.h
           sparse-checkout-cone-mode: false
 
       - run: tools/core-same-test.sh
       - run: tools/nightly-commit-test.sh
       - run: tools/engine-fetch-test.sh
+      - run: python3 engine/core_syntax_test.py
       - run: tools/update-order-test.sh
       - run: node --test .github/scripts/ci-changes.test.cjs
       - run: .github/scripts/ci-changes-test.sh

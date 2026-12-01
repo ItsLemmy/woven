@@ -87,7 +87,7 @@ pub(crate) const STATES: &[State] = &[
     State { name: "PREVIEW_SIZE", values: "<width>x<height>", shows: "the window at that size" },
     State { name: "PREVIEW_SPACE_ICONS", values: "1", shows: "the Spaces with glyphs, for the footer's icons" },
     State { name: "PREVIEW_SPACES", values: "<count>", shows: "that many Spaces" },
-    State { name: "PREVIEW_SWIPE", values: "1", shows: "the Library brought out and back by fingers, then clicks" },
+    State { name: "PREVIEW_SWIPE", values: "1, space", shows: "the Library brought out and back by fingers, then clicks; space: a slow swipe to the next Space, one let go short, one past the last, then ⌃1" },
     State { name: "PREVIEW_SYNC", values: "never, offline, server-error, refused, sign-in, throttled, stopped, update", shows: "the account's sync line" },
     State { name: "PREVIEW_TASK", values: "working, refused, off-limits, yours, tab-back, signed-in, raised, notes, you-stopped, helpers, helper, helpers-limit, helpers-ended, not-our-tools, ended, …", shows: "the working task's conversation beside its page, in that state" },
     State { name: "PREVIEW_TASK_PAGES", values: "<n>", shows: "the working task keeping its first n pages: 0 shows it with no rail" },

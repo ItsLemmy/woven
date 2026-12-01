@@ -31,8 +31,7 @@ pub(super) fn space_button_width() -> f32 {
 }
 
 pub(super) struct ButtonSwitch {
-    before: (SharedString, SharedString),
-    right: bool,
+    before: Option<(SharedString, SharedString)>,
     start: Option<Instant>,
     settled: bool,
 }
@@ -48,13 +47,12 @@ impl ButtonSwitch {
 }
 
 impl Shell {
-    pub(super) fn switch_space_button(&mut self, before: u64, right: bool) {
+    pub(super) fn switch_space_button(&mut self, before: u64, fades: bool) {
         let Some(space) = self.spaces.iter().find(|space| space.id == before) else {
             return;
         };
         self.space_button_switch = Some(ButtonSwitch {
-            before: (space.icon.clone(), space.name.clone()),
-            right,
+            before: fades.then(|| (space.icon.clone(), space.name.clone())),
             start: None,
             settled: false,
         });
@@ -72,58 +70,61 @@ impl Shell {
             None => *switch.start.insert(now),
         };
         let t = now.saturating_duration_since(start).as_secs_f32();
-        if t >= SLIDE && !std::mem::replace(&mut switch.settled, true) {
+        let fade = if switch.before.is_some() { SLIDE } else { 0. };
+        if t >= fade && !std::mem::replace(&mut switch.settled, true) {
             log!("browser: space button settled");
         }
-        match t < SLIDE.max(PILL) {
+        match t < fade.max(PILL) {
             true => window.request_animation_frame(),
             false => self.space_button_switch = None,
         }
     }
 
-    fn space_button_marks(
-        &self,
-        icon: &str,
-        name: &str,
-        ink: gpui::Hsla,
-        cx: &gpui::App,
-    ) -> AnyElement {
+    pub(super) fn space_button_places(&self) -> Vec<(u64, f32)> {
+        let width = self.width();
+        self.pages()
+            .into_iter()
+            .map(|(space, x)| (space, x / width * FOOT_GLYPH))
+            .collect()
+    }
+
+    fn space_button_marks(&self, icon: &str, name: &str, ink: gpui::Hsla) -> AnyElement {
         let mark = |icon: &str, name: &str| crate::space_icon::mark(icon, name, FOOT_GLYPH, ink);
-        let moving = self.space_button_switch.as_ref().and_then(|switch| {
-            let along = (switch.start).map_or(0., |start| ButtonSwitch::along(self.since(start)));
-            (along < 1.).then_some((switch, along))
+        let places = self.space_button_places();
+        let at_rest = matches!(places[..], [(space, x)] if space == self.space && x == 0.);
+        let fading = self.space_button_switch.as_ref().and_then(|switch| {
+            let before = switch.before.as_ref()?;
+            let along = ButtonSwitch::along(self.since(switch.start?));
+            (at_rest && along < 1.).then_some((before, along))
         });
-        let Some((switch, along)) = moving else {
+        if at_rest && fading.is_none() {
             return mark(icon, name);
-        };
-        let side = if switch.right {
-            FOOT_GLYPH
-        } else {
-            -FOOT_GLYPH
-        };
-        let still = crate::motion::still(cx);
+        }
         let placed = |element: AnyElement, x: f32, shown: f32| {
             div()
                 .absolute()
                 .top_0()
-                .left(px(if still { 0. } else { x }))
+                .left(px(x))
                 .size(px(FOOT_GLYPH))
-                .when(still, |element| element.opacity(shown))
+                .opacity(shown)
                 .child(element)
         };
-        let (before_icon, before_name) = &switch.before;
-        div()
+        let marks = div()
             .relative()
             .flex_none()
             .size(px(FOOT_GLYPH))
-            .overflow_hidden()
-            .child(placed(
-                mark(before_icon, before_name),
-                -side * along,
-                1. - along,
-            ))
-            .child(placed(mark(icon, name), side * (1. - along), along))
-            .into_any_element()
+            .overflow_hidden();
+        if let Some(((before_icon, before_name), along)) = fading {
+            return marks
+                .child(placed(mark(before_icon, before_name), 0., 1. - along))
+                .child(placed(mark(icon, name), 0., along))
+                .into_any_element();
+        }
+        let spaces = places.into_iter().filter_map(|(id, x)| {
+            let space = self.spaces.iter().find(|space| space.id == id)?;
+            Some(placed(mark(&space.icon, &space.name), x, 1.))
+        });
+        marks.children(spaces).into_any_element()
     }
 
     pub(super) fn space_pill(&self) -> Option<impl IntoElement + use<>> {
@@ -217,7 +218,7 @@ impl Shell {
                         .child(self.button_frame(SPACE_BUTTON)),
                 )
                 .children(self.space_button_drawn())
-                .child(self.space_button_marks(&space.icon, &space.name, ink.into(), cx))
+                .child(self.space_button_marks(&space.icon, &space.name, ink.into()))
                 .child(
                     svg()
                         .path("icons/chevrons-up-down.svg")
@@ -435,7 +436,9 @@ const MENU_CONTROL_NAME: &str = concat!(env!("APP_NAME"), " menu");
 mod tests {
     use std::{rc::Rc, time::Duration};
 
-    use gpui::{Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+    use gpui::{
+        Entity, Modifiers, Pixels, Point, TestAppContext, TouchPhase, VisualTestContext, point, px,
+    };
 
     use super::{
         ButtonSwitch, EDGE_WAIT, PILL, PILL_FADE, SLIDE, space_button_right, space_button_width,
@@ -581,7 +584,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn after_a_switch_the_mark_slides_once_the_rows_have_and_the_name_shows(
+    fn after_a_switch_the_marks_slide_with_the_rows_and_then_the_name_shows(
         cx: &mut TestAppContext,
     ) {
         let (shell, cx, _host) = window(cx);
@@ -597,19 +600,20 @@ mod tests {
         assert!(
             shell.read_with(cx, |shell, _| shell.settle.is_some()
                 && started(shell) == Some(false)),
-            "the mark moved while the rows still slid"
+            "the pill came while the rows still slid"
+        );
+        let places = shell.read_with(cx, |shell, _| shell.space_button_places());
+        assert!(
+            matches!(places[..], [(2, x), (1, _)] if x > 0.),
+            "the marks didn't slide with the rows: {places:?}"
         );
         cx.executor().advance_clock(Duration::from_secs(1));
         frame(cx);
         assert_eq!(shell.read_with(cx, |shell, _| started(shell)), Some(true));
-        cx.executor().advance_clock(Duration::from_secs_f32(SLIDE));
-        frame(cx);
-        assert!(shell.read_with(cx, |shell, _| {
-            shell
-                .space_button_switch
-                .as_ref()
-                .is_some_and(|switch| switch.settled)
-        }));
+        assert!(
+            shell.read_with(cx, |shell, _| settled(shell)),
+            "the mark settled after the rows had"
+        );
         assert!(
             shell.read_with(cx, |shell, _| shell.space_pill().is_some()),
             "no name's pill"
@@ -622,6 +626,53 @@ mod tests {
         );
         shell.update(cx, |shell, cx| shell.set_space(2, cx));
         assert!(shell.read_with(cx, |shell, _| shell.space_button_switch.is_none()));
+    }
+
+    fn settled(shell: &Shell) -> bool {
+        (shell.space_button_switch.as_ref()).is_some_and(|switch| switch.settled)
+    }
+
+    #[gpui::test]
+    fn under_reduce_motion_a_key_switch_cross_fades_the_marks_and_a_swipe_lands_as_it_went(
+        cx: &mut TestAppContext,
+    ) {
+        let (shell, cx, host) = window(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let fades = |shell: &Shell| {
+            (shell.space_button_switch.as_ref()).map(|switch| switch.before.is_some())
+        };
+        shell.update(cx, |shell, cx| shell.set_space(2, cx));
+        assert_eq!(shell.read_with(cx, |shell, _| fades(shell)), Some(true));
+        frame(cx);
+        cx.executor()
+            .advance_clock(Duration::from_secs_f32(SLIDE / 2.));
+        frame(cx);
+        assert!(!shell.read_with(cx, |shell, _| settled(shell)));
+        cx.executor().advance_clock(Duration::from_secs_f32(SLIDE));
+        frame(cx);
+        assert!(shell.read_with(cx, |shell, _| settled(shell)));
+        cx.executor().advance_clock(Duration::from_secs_f32(PILL));
+        frame(cx);
+
+        shell.update_in(cx, |shell, window, cx| {
+            let way = 0.6 * shell.width() / crate::shell::SWIPE_TRACKING;
+            shell.preview_fingers(0., TouchPhase::Started, window, cx);
+            shell.preview_fingers(way, TouchPhase::Moved, window, cx);
+            let places = shell.space_button_places();
+            assert!(
+                matches!(places[..], [(2, x), (1, _)] if x > 0.),
+                "the marks didn't go with the fingers: {places:?}"
+            );
+            shell.preview_fingers(0., TouchPhase::Ended, window, cx);
+        });
+        assert_eq!(*host.shown.borrow(), [1]);
+        frame(cx);
+        shell.update(cx, |shell, cx| shell.set_space(1, cx));
+        assert_eq!(
+            shell.read_with(cx, |shell, _| fades(shell)),
+            Some(false),
+            "the mark the swipe brought in faded back to the Space it left"
+        );
     }
 
     #[test]

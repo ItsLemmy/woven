@@ -57,28 +57,47 @@ if [ -n "$symbols" ]; then
   echo "mac-engine-publish: added the dSYMs to $tag."
   exit 0
 fi
-[ -z "$there" ] || { echo "mac-engine-publish: $tag already has its engine, $there."; exit 0; }
+packed=$(published core-syntax.tar.zst)
+[ -z "$there" ] || [ -z "$packed" ] ||
+  { echo "mac-engine-publish: $tag already has its engine, $there, and its core's headers, $packed."; exit 0; }
 "$engine/build.sh"
 
 mkdir -p "$engine/.deps/publish"
 archive=$engine/.deps/publish/Chromium-mac-arm64.tar.xz
-tar -cJf "$archive" --no-mac-metadata --options xz:threads=0 -C "$out" Chromium.app
-shasum -a 256 "$archive" | cut -d' ' -f1 >"$archive.sha256"
-set -- "$archive#Chromium-mac-arm64.tar.xz, from tools/mac-engine-publish.sh" "$archive.sha256"
 dsyms=$engine/.deps/publish/Chromium-mac-arm64-dSYMs.tar.xz
-if [ -n "$local_dsyms" ]; then
-  "$root/tools/mac-dsyms.sh" "$out" "$out/$framework" "$engine/.deps/publish" "$local_dsyms"
-  set -- "$@" "$dsyms#Chromium-mac-arm64-dSYMs.tar.xz, from tools/mac-engine-publish.sh" "$dsyms.sha256"
+pack=$engine/.deps/publish/core-syntax.tar.zst
+if [ -z "$there" ]; then
+  tar -cJf "$archive" --no-mac-metadata --options xz:threads=0 -C "$out" Chromium.app
+  shasum -a 256 "$archive" | cut -d' ' -f1 >"$archive.sha256"
+  [ -z "$local_dsyms" ] ||
+    "$root/tools/mac-dsyms.sh" "$out" "$out/$framework" "$engine/.deps/publish" "$local_dsyms"
+fi
+if [ -z "$packed" ]; then
+  python3 -I "$engine/core_syntax.py" pack "$engine/.deps/src" "$pack" "out/${BUILD_OUT:-Release}"
+  shasum -a 256 "$pack" | cut -d' ' -f1 >"$pack.sha256"
 fi
 gh release view "$tag" -R "$repo" >/dev/null 2>&1 ||
   gh release create "$tag" -R "$repo" --target main --title "Mac engine ${commit:0:12}" --latest=false \
     --notes "The Mac engine (Chromium $version, Apple silicon) built from $source/commit/$commit, which holds its source."
-there=$(published)
-if [ -n "$there" ]; then
-  rm -f "$archive" "$archive.sha256" "$dsyms" "$dsyms.sha256"
-  echo "mac-engine-publish: $tag already has its engine, $there, so this build isn't uploaded."
-  exit 0
+set --
+if [ -z "$there" ]; then
+  there=$(published)
+  if [ -n "$there" ]; then
+    echo "mac-engine-publish: $tag already has its engine, $there, so this build's engine isn't uploaded."
+  else
+    set -- "$archive#Chromium-mac-arm64.tar.xz, from tools/mac-engine-publish.sh" "$archive.sha256"
+    [ -z "$local_dsyms" ] ||
+      set -- "$@" "$dsyms#Chromium-mac-arm64-dSYMs.tar.xz, from tools/mac-engine-publish.sh" "$dsyms.sha256"
+  fi
 fi
-gh release upload "$tag" -R "$repo" "$@"
-rm -f "$archive" "$archive.sha256" "$dsyms" "$dsyms.sha256"
-echo "mac-engine-publish: released $tag."
+if [ -z "$packed" ]; then
+  packed=$(published core-syntax.tar.zst)
+  if [ -n "$packed" ]; then
+    echo "mac-engine-publish: $tag already has its core's headers, $packed, so this build's aren't uploaded."
+  else
+    set -- "$@" "$pack#core-syntax.tar.zst, from tools/mac-engine-publish.sh" "$pack.sha256"
+  fi
+fi
+[ $# = 0 ] || gh release upload "$tag" -R "$repo" "$@"
+rm -f "$archive" "$archive.sha256" "$dsyms" "$dsyms.sha256" "$pack" "$pack.sha256"
+[ $# = 0 ] || echo "mac-engine-publish: released $tag."
