@@ -20,6 +20,7 @@ const SHRUNK: f32 = 0.05;
 
 struct Overlay {
     view: *mut c_void,
+    over: *mut c_void,
     radius: f64,
     dismissed: extern "C" fn(),
     height: Option<Pixels>,
@@ -137,6 +138,7 @@ pub extern "C" fn host_add_overlay(
         if let Some(slot) = overlays.get_mut(overlay as usize) {
             *slot = Some(Overlay {
                 view,
+                over: std::ptr::null_mut(),
                 radius,
                 dismissed,
                 height: None,
@@ -230,6 +232,9 @@ pub extern "C" fn host_show_overlay(
             with_overlay(other, |other| later(other.dismissed));
         }
     }
+    if with_overlay(overlay, |o| o.over != ui_view) == Some(true) {
+        hide_at_once(overlay);
+    }
     let Some(content) = gpui_linux::embedder_size(ui_view) else {
         return;
     };
@@ -251,6 +256,7 @@ pub extern "C" fn host_show_overlay(
             point(px(left as f32), px(top as f32)),
             size(px(width as f32), height),
         );
+        o.over = ui_view;
         let was_shown = o.shown.replace(Shown { window, bounds }).is_some();
         let grows = o
             .growth
@@ -518,6 +524,16 @@ fn hide(overlay: c_int) -> bool {
     true
 }
 
+fn hide_at_once(overlay: c_int) -> bool {
+    let hidden = hide(overlay);
+    if let Some(Some(view)) = with_overlay(overlay, |o| o.shrinking.take().map(|_| o.view)) {
+        gpui_linux::hide_overlay(view, || {});
+        gpui_linux::set_overlay_pointer(view, None);
+        shadows::hide(overlay);
+    }
+    hidden
+}
+
 fn left_overlay(view: *mut c_void) {
     if crate::menu_window::over(view) {
         gpui_linux::set_overlay_keyboard(view, true, left_overlay);
@@ -729,6 +745,11 @@ pub(crate) fn place_dialog(ui_view: *mut c_void) {
 }
 
 pub(crate) fn forget_window(ui_view: *mut c_void) {
+    for overlay in 0..NAMES.len() as c_int {
+        if with_overlay(overlay, |o| o.over == ui_view) == Some(true) && hide_at_once(overlay) {
+            with_overlay(overlay, |o| later(o.dismissed));
+        }
+    }
     if DIALOG.with_borrow(|dialog| dialog.over.is_some_and(|(over, _)| over == ui_view)) {
         host_hide_dialog();
     }
