@@ -85,14 +85,23 @@ run_case "pull_request merge commit runs site only" \
 
 git checkout -q -b feat/app "$m1"
 printf 'app v3\n' >> app/main.rs
-git commit -q -am 'app v3'
+perl -0777 -i -pe 's/BC_EXPORT void bc_quit\(void\);/BC_EXPORT void bc_quit(void);\nBC_EXPORT void bc_queue_break(void);/' core/public/browser_core.h
+git commit -q -am 'app v3 breaks ABI'
 p2=$(git rev-parse HEAD)
 git checkout -q -b gh-readonly-queue/main/pr-2 "$m1"
 git merge -q --no-ff --no-edit "$b3"
 git merge -q --no-ff --no-edit "$p2"
 run_case "merge group diffs its base, so it covers every PR in the batch" \
-  "app_linux,app_mac,browser,site" "false" \
+  "app_linux,app_mac,browser,check_scripts,core_linux,engine_windows,site" "true" \
   EVENT_NAME=merge_group GITHUB_REF=refs/heads/gh-readonly-queue/main/pr-2 BEFORE_SHA="" MERGE_GROUP_BASE_SHA="$m1"
+got_queued=$(awk -F= '$1 == "queued_heads" { print $2 }' "$scratch/out" | tr ' ' '\n' | LC_ALL=C sort | paste -sd, -)
+want_queued=$(printf '%s\n' "$b3" "$p2" | LC_ALL=C sort | paste -sd, -)
+got_abi_heads=$(awk -F= '$1 == "abi_heads" { print $2 }' "$scratch/out")
+if [ "$got_queued" != "$want_queued" ] || [ "$got_abi_heads" != "$p2" ]; then
+  echo "FAIL: merge group heads: got queued=[$got_queued] abi=[$got_abi_heads], want queued=[$want_queued] abi=[$p2]" >&2
+  exit 1
+fi
+echo "ok: merge group names each PR's head and only the ABI breaker's"
 
 git checkout -q main
 run_case "push to main still diffs BEFORE_SHA..HEAD" \

@@ -11,7 +11,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.event_name == 'merge_group' && github.ref || github.sha }}
+  group: ci-${{ github.event.pull_request.number || github.event_name == 'merge_group' && format('queue-{0}', github.sha) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 jobs:
@@ -35,6 +35,8 @@ jobs:
       mobile_ios: ${{ steps.proven.outputs.mobile_ios }}
       site: ${{ steps.detect.outputs.site }}
       abi_breaking: ${{ steps.detect.outputs.abi_breaking }}
+      queued_heads: ${{ steps.detect.outputs.queued_heads }}
+      abi_heads: ${{ steps.detect.outputs.abi_heads }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -220,37 +222,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          BASE: ${{ github.event.merge_group.base_sha }}
           ABI_BREAKING: ${{ needs.changes.outputs.abi_breaking }}
+          QUEUED_HEADS: ${{ needs.changes.outputs.queued_heads }}
+          ABI_HEADS: ${{ needs.changes.outputs.abi_heads }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
-            gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BASE...$GITHUB_SHA" --jq '.commits[].sha' > group.txt
-            prs=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --state open --limit 1000 \
+            gh pr list --repo "$GITHUB_REPOSITORY" --base main --state open --limit 1000 \
               --json number,headRefOid --jq '.[] | "\(.headRefOid) \(.number)"' |
-              awk 'NR == FNR { group[$1]; next } $1 in group { print $2 }' group.txt -)
-            [ -n "$prs" ] || { echo "::error::No open PR's head is in this merge group, so its labels can't be read."; exit 1; }
+              awk -v heads="$QUEUED_HEADS" 'BEGIN { split(heads, h, " "); for (i in h) queued[h[i]] } $1 in queued' > held.txt
+            if [ -z "$QUEUED_HEADS" ] || [ "$(wc -l < held.txt)" -ne "$(wc -w <<< "$QUEUED_HEADS")" ]; then
+              echo "::error::The merge group's PRs (heads: ${QUEUED_HEADS:-none}) aren't all open PRs, so their labels can't be read."
+              exit 1
+            fi
           else
             [ -n "$PR" ] || PR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
               --jq '[.[] | select(.state == "open" and .head.sha == env.GITHUB_SHA) | .number][0] // empty')
             [ -n "$PR" ] || { echo "No open PR has ${GITHUB_SHA:0:12} as its head, so nothing is held."; exit 0; }
-            prs=$PR
+            echo "$GITHUB_SHA $PR" > held.txt
+            [ "$ABI_BREAKING" != true ] || ABI_HEADS=$GITHUB_SHA
           fi
           status=0
-          names=
-          engine_ready=false
-          for pr in $prs; do
-            names="$names #$pr"
+          while read -r head pr <&3; do
             labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" --jq '.[].name')
             if grep -qx needs-look <<< "$labels"; then
               echo "::error::#$pr has needs-look: it changes the look, so it waits for the owner to look at it and remove the label."
               status=1
             fi
-            if grep -qx engine-ready <<< "$labels"; then
-              engine_ready=true
-            fi
-          done
-          if [ "$ABI_BREAKING" = true ] && [ "$engine_ready" = false ]; then
-            echo "::error::${names# } breaks the core/public/browser_core.h ABI, so it waits for an engine built from it: the owner or the engine workflow adds engine-ready once one is published."
-            status=1
-          fi
+            case " $ABI_HEADS " in
+              *" $head "*)
+                if ! grep -qx engine-ready <<< "$labels"; then
+                  echo "::error::#$pr breaks the core/public/browser_core.h ABI, so it waits for an engine built from it: the owner or the engine workflow adds engine-ready once one is published."
+                  status=1
+                fi
+                ;;
+            esac
+          done 3< held.txt
           exit $status
