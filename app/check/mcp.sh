@@ -30,6 +30,7 @@ cat > "$extension/manifest.json" << 'EOF'
     {"matches": ["http://localhost/frames.html*"], "js": ["content.js"]},
     {"matches": ["http://localhost/withheld.html*"], "js": ["withheld.js"]},
     {"matches": ["http://localhost/covered.html*"], "js": ["covered.js"]},
+    {"matches": ["http://localhost/covered.html*"], "js": ["covered-page-world.js"], "world": "MAIN"},
     {"matches": ["http://127.0.0.1/covered-inner.html*"], "js": ["covered-inner.js"], "all_frames": true}
   ],
   "web_accessible_resources": [
@@ -52,6 +53,13 @@ document.body.append(frame);
 for (const type of ["keydown", "keypress", "beforeinput", "input"]) {
   document.addEventListener(type, () => document.documentElement.dataset.heard = "1", true);
 }' > "$extension/covered.js"
+printf '%s' 'const button = document.createElement("button");
+button.textContent = "Page-world extension button";
+document.body.append(button);
+for (const type of ["keydown", "keypress", "beforeinput", "input"]) {
+  document.addEventListener(type, () => document.documentElement.dataset.heard = "1", true);
+}
+postMessage("extension page world", "*");' > "$extension/covered-page-world.js"
 printf '%s' 'const frame = document.createElement("iframe");
 frame.src = chrome.runtime.getURL("frame.html");
 frame.style = "position: fixed; left: 0; top: 0; width: 100%; height: 100%; border: 0";
@@ -2446,7 +2454,8 @@ const expected = "日本語 😀👩‍👩‍👧 é";
 <script>const heard = new Set();
 addEventListener("message", (event) => {
   heard.add(event.data);
-  if (heard.has("extension frame") && heard.has("inner covered")) document.title = "covered";
+  if (heard.has("extension frame") && heard.has("inner covered") &&
+    heard.has("extension page world")) document.title = "covered";
 });</script>' > "$out/site/covered.html"
   printf '%s' "<iframe title='Inner frame' src=http://127.0.0.1:$port/covered-inner.html
   style='position: absolute; left: 20px; top: 360px; width: 400px; height: 200px'></iframe>" \
@@ -2463,6 +2472,7 @@ addEventListener("message", (event) => {
   printf '%s\n' "$outline" > "$out/mcp-covered.txt"
   case "$outline" in
     *"Extension button"*) fail "the outline had the extension's button: $outline" ;;
+    *"Page-world extension button"*) fail "the outline had the button the extension's page-world script made: $outline" ;;
     *'button "Covered button"'*'textbox "Page field"'*) ;;
     *) fail "the covered page was outlined as: $outline" ;;
   esac
@@ -2489,6 +2499,7 @@ addEventListener("message", (event) => {
   printf '%s\n' "$read" > "$out/mcp-covered-text.txt"
   case "$read" in
     *"Extension button"*) fail "reading the covered page gave the extension's button: $read" ;;
+    *"Page-world extension button"*) fail "reading the covered page gave the extension's page-world button: $read" ;;
     *"Covered button"*"Inner covered text"*) ;;
     *) fail "reading the covered page answered: $read" ;;
   esac

@@ -1,0 +1,51 @@
+Lets the core decide a page's script injection policy per tab (#4348): the policy for a committing
+frame comes from ContentBrowserClient::GetScriptInjectionPolicyForFrame, which by default asks
+GetScriptInjectionPolicy, as before. The core returns kNavigationProtection in an agent's tabs, which
+turns on Blink's ExtensionScriptTracker there, as Chrome does only on its default search engine's
+pages, so a script an extension runs in the page's own world counts as the extension's
+(chromium-agent-extension-nodes.patch, chromium-agent-extension-listeners.patch).
+
+--- a/content/public/browser/content_browser_client.h
++++ b/content/public/browser/content_browser_client.h
+@@ -1140,6 +1140,13 @@
+       BrowserContext* browser_context,
+       const GURL& url);
+ 
++  // browser_core: the script injection policy for the page `frame` commits,
++  // whose outermost page is at `url`. The core decides it per tab, and turns
++  // extension script tracking on in an agent's (//browser_core/main_delegate.cc).
++  virtual blink::mojom::ScriptInjectionPolicy GetScriptInjectionPolicyForFrame(
++      RenderFrameHost* frame,
++      const GURL& url);
++
+   // Allows the embedder to implement policy for whether an SCT auditing report
+   // should be sent.
+   virtual bool CanSendSCTAuditingReport(BrowserContext* browser_context);
+--- a/content/public/browser/content_browser_client.cc
++++ b/content/public/browser/content_browser_client.cc
+@@ -709,6 +709,12 @@
+   return blink::mojom::ScriptInjectionPolicy::kNone;
+ }
+ 
++blink::mojom::ScriptInjectionPolicy
++ContentBrowserClient::GetScriptInjectionPolicyForFrame(RenderFrameHost* frame,
++                                                       const GURL& url) {
++  return GetScriptInjectionPolicy(frame->GetBrowserContext(), url);
++}
++
+ bool ContentBrowserClient::CanSendSCTAuditingReport(
+     BrowserContext* browser_context) {
+   return false;
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -17469,8 +17469,8 @@
+       IsOutermostMainFrame() ? navigation_request->GetURL()
+                              : GetOutermostMainFrame()->GetLastCommittedURL();
+   commit_params->script_injection_policy =
+-      GetContentClient()->browser()->GetScriptInjectionPolicy(
+-          GetSiteInstance()->GetBrowserContext(), url_to_check);
++      GetContentClient()->browser()->GetScriptInjectionPolicyForFrame(
++          this, url_to_check);
+ 
+   commit_params->commit_sent = base::TimeTicks::Now();
+   {
