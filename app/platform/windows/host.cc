@@ -3307,9 +3307,11 @@ bool host_is_default_browser(void) {
 }
 
 void host_make_default_browser(void (*answered)(void)) {
-  ShellExecuteW(nullptr, L"open", L"ms-settings:defaultapps?registeredAppUser=woven", nullptr,
-                nullptr, SW_SHOWNORMAL);
-  Later([answered] { answered(); });
+  Later([answered] {
+    ShellExecuteW(nullptr, L"open", L"ms-settings:defaultapps?registeredAppUser=woven", nullptr,
+                  nullptr, SW_SHOWNORMAL);
+    answered();
+  });
 }
 
 double host_since_launch(void) {
