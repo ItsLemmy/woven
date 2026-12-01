@@ -124,7 +124,7 @@ index 622c1cb604..697ce244f7 100644
          let bind_flag;
          let bytes_per_pixel;
 diff --git a/crates/gpui_windows/src/directx_renderer.rs b/crates/gpui_windows/src/directx_renderer.rs
-index 98a13f304c..22267df7e8 100644
+index 98a13f304c..89dfa443a7 100644
 --- a/crates/gpui_windows/src/directx_renderer.rs
 +++ b/crates/gpui_windows/src/directx_renderer.rs
 @@ -54,6 +54,9 @@ pub(crate) struct DirectXRenderer {
@@ -201,7 +201,37 @@ index 98a13f304c..22267df7e8 100644
          })
      }
  
-@@ -324,6 +351,7 @@ impl DirectXRenderer {
+@@ -202,11 +229,11 @@ impl DirectXRenderer {
+     }
+ 
+     fn pre_draw(&self, clear_color: &[f32; 4]) -> Result<()> {
+-        let resources = self.resources.as_ref().expect("resources missing");
++        let resources = self.resources.as_ref().context("resources missing")?;
+         let device_context = &self
+             .devices
+             .as_ref()
+-            .expect("devices missing")
++            .context("devices missing")?
+             .device_context;
+         update_buffer(
+             device_context,
+@@ -243,13 +270,8 @@ impl DirectXRenderer {
+ 
+     #[inline]
+     fn present(&mut self) -> Result<()> {
+-        let result = unsafe {
+-            self.resources
+-                .as_ref()
+-                .expect("resources missing")
+-                .swap_chain
+-                .Present(0, DXGI_PRESENT(0))
+-        };
++        let resources = self.resources.as_ref().context("resources missing")?;
++        let result = unsafe { resources.swap_chain.Present(0, DXGI_PRESENT(0)) };
+         result.ok().context("Presenting swap chain failed")
+     }
+ 
+@@ -324,6 +346,7 @@ impl DirectXRenderer {
          self.pipelines = pipelines;
          self.direct_composition = direct_composition;
          self.skip_draws = true;
@@ -209,7 +239,7 @@ index 98a13f304c..22267df7e8 100644
          Ok(())
      }
  
-@@ -338,7 +366,47 @@ impl DirectXRenderer {
+@@ -338,7 +361,47 @@ impl DirectXRenderer {
              return Ok(());
          }
          self.render(scene, background_appearance)?;
@@ -258,7 +288,7 @@ index 98a13f304c..22267df7e8 100644
      }
  
      /// Clear the render target for `background_appearance` and encode every
-@@ -409,7 +477,6 @@ impl DirectXRenderer {
+@@ -409,7 +472,6 @@ impl DirectXRenderer {
      /// goes through MetalRenderer; this is the Windows analogue). Draws into
      /// the existing render target, copies it into a `D3D11_USAGE_STAGING`
      /// texture, maps it, and converts BGRA to RGBA.
@@ -266,7 +296,7 @@ index 98a13f304c..22267df7e8 100644
      pub(crate) fn render_to_image(
          &mut self,
          scene: &Scene,
-@@ -618,16 +685,21 @@ impl DirectXRenderer {
+@@ -618,16 +680,21 @@ impl DirectXRenderer {
          }
  
          let devices = self.devices.as_ref().context("devices missing")?;
@@ -290,7 +320,7 @@ index 98a13f304c..22267df7e8 100644
                  None,
              );
          }
-@@ -660,9 +732,9 @@ impl DirectXRenderer {
+@@ -660,9 +727,9 @@ impl DirectXRenderer {
          // Resolve MSAA to non-MSAA intermediate texture
          unsafe {
              devices.device_context.ResolveSubresource(
@@ -302,7 +332,7 @@ index 98a13f304c..22267df7e8 100644
                  0,
                  RENDER_TARGET_FORMAT,
              );
-@@ -704,6 +776,10 @@ impl DirectXRenderer {
+@@ -704,6 +771,10 @@ impl DirectXRenderer {
  
          let devices = self.devices.as_ref().context("devices missing")?;
          let resources = self.resources.as_ref().context("resources missing")?;
@@ -313,7 +343,7 @@ index 98a13f304c..22267df7e8 100644
          self.pipelines.path_sprite_pipeline.update_buffer(
              &devices.device,
              &devices.device_context,
-@@ -713,7 +789,7 @@ impl DirectXRenderer {
+@@ -713,7 +784,7 @@ impl DirectXRenderer {
          // Draw the sprites with the path texture
          self.pipelines.path_sprite_pipeline.draw_with_texture(
              &devices.device_context,
@@ -322,7 +352,7 @@ index 98a13f304c..22267df7e8 100644
              slice::from_ref(&self.globals.sampler),
              sprites.len() as u32,
          )
-@@ -889,25 +965,15 @@ impl DirectXResources {
+@@ -889,25 +960,15 @@ impl DirectXResources {
              )?
          };
  
@@ -351,7 +381,7 @@ index 98a13f304c..22267df7e8 100644
              viewport,
          })
      }
-@@ -919,26 +985,38 @@ impl DirectXResources {
+@@ -919,26 +980,38 @@ impl DirectXResources {
          width: u32,
          height: u32,
      ) -> Result<()> {
@@ -403,7 +433,7 @@ index 98a13f304c..22267df7e8 100644
  impl DirectXRenderPipelines {
      pub fn new(device: &ID3D11Device) -> Result<Self> {
          let shadow_pipeline = PipelineState::new(
-@@ -1359,20 +1437,12 @@ fn create_resources(
+@@ -1359,20 +1432,12 @@ fn create_resources(
      width: u32,
      height: u32,
  ) -> Result<(
@@ -424,7 +454,7 @@ index 98a13f304c..22267df7e8 100644
      let viewport = D3D11_VIEWPORT {
          TopLeftX: 0.0,
          TopLeftY: 0.0,
-@@ -1381,15 +1451,7 @@ fn create_resources(
+@@ -1381,15 +1446,7 @@ fn create_resources(
          MinDepth: 0.0,
          MaxDepth: 1.0,
      };
@@ -442,7 +472,7 @@ index 98a13f304c..22267df7e8 100644
  
  #[inline]
 diff --git a/crates/gpui_windows/src/events.rs b/crates/gpui_windows/src/events.rs
-index 08f91bd626..e4e0e5bc8c 100644
+index 08f91bd626..ed40a7ea99 100644
 --- a/crates/gpui_windows/src/events.rs
 +++ b/crates/gpui_windows/src/events.rs
 @@ -1,4 +1,4 @@
@@ -1146,7 +1176,18 @@ index 08f91bd626..e4e0e5bc8c 100644
              WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
              _ => unreachable!(),
          }
-@@ -1335,6 +1545,8 @@ impl WindowsWindowInner {
+@@ -1323,7 +1533,9 @@ impl WindowsWindowInner {
+             .borrow_mut()
+             .handle_device_lost(&devices)
+         {
+-            panic!("Device lost: {err}");
++            log::error!("Device lost, and the window can't draw on the new device: {err:#}");
++            self.state.invalidate_devices.store(true, Ordering::Release);
++            return Some(0);
+         }
+         // Make sure the first `draw_window` after recovery (whether it comes
+         // from the forced WM_GPUI_FORCE_UPDATE_WINDOW or a stray WM_PAINT in
+@@ -1335,6 +1547,8 @@ impl WindowsWindowInner {
  
      fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
          self.state.direct_manipulation.on_pointer_hit_test(wparam);
@@ -1155,7 +1196,7 @@ index 08f91bd626..e4e0e5bc8c 100644
          None
      }
  
-@@ -1347,25 +1559,32 @@ impl WindowsWindowInner {
+@@ -1347,25 +1561,32 @@ impl WindowsWindowInner {
              }
              // Validate the region so a nested message pump doesn't keep
              // re-dispatching WM_PAINT for the still-invalid region in a busy
@@ -1197,7 +1238,7 @@ index 08f91bd626..e4e0e5bc8c 100644
          }
  
          let force_render = force_render || self.state.force_render_pending.take();
-@@ -1455,6 +1674,90 @@ impl WindowsWindowInner {
+@@ -1455,6 +1676,90 @@ impl WindowsWindowInner {
          }
      }
  
@@ -1288,7 +1329,7 @@ index 08f91bd626..e4e0e5bc8c 100644
      fn with_input_handler<F, R>(&self, f: F) -> Option<R>
      where
          F: FnOnce(&mut PlatformInputHandler) -> R,
-@@ -1478,6 +1781,25 @@ impl WindowsWindowInner {
+@@ -1478,6 +1783,25 @@ impl WindowsWindowInner {
      }
  }
  
@@ -1314,7 +1355,7 @@ index 08f91bd626..e4e0e5bc8c 100644
  struct ImeContext {
      hwnd: HWND,
      himc: HIMC,
-@@ -1823,3 +2145,67 @@ fn notify_frame_changed(handle: HWND) {
+@@ -1823,3 +2147,67 @@ fn notify_frame_changed(handle: HWND) {
          .log_err();
      }
  }
