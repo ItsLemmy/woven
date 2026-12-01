@@ -38,6 +38,7 @@ Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs cre
 Type: files; Name: "{app}\WinSparkle.dll"
 Type: files; Name: "{app}\WinSparkle-COPYING.txt"
 Type: files; Name: "{app}\bin\{#AppName}.exe"
+Type: files; Name: "{app}\ilo.ico"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\{#AppName}\Updates"
