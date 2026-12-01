@@ -74,8 +74,14 @@ fn the_window_manager_filling_the_window_squares_it_and_leaving_rounds_it_again(
         shell.read_with(cx, |shell, _| shell.window_corner())
     };
     assert_eq!(corner(&shell, cx), WINDOW_RADIUS);
-    cx.update(|window, _| window.toggle_fullscreen());
+    cx.update(|window, _| {
+        window.toggle_fullscreen();
+        window.refresh();
+    });
     assert_eq!(corner(&shell, cx), 0.);
-    cx.update(|window, _| window.toggle_fullscreen());
+    cx.update(|window, _| {
+        window.toggle_fullscreen();
+        window.refresh();
+    });
     assert_eq!(corner(&shell, cx), WINDOW_RADIUS);
 }

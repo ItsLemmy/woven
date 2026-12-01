@@ -3839,7 +3839,7 @@ impl Focusable for Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::text_input::drawing(window);
-        let fills = window.is_fullscreen() || window.is_maximized();
+        let fills = self.translucent && (window.is_fullscreen() || window.is_maximized());
         if fills != std::mem::replace(&mut self.window_fills, fills) {
             log!("browser: window fills {fills}");
             cx.notify();
