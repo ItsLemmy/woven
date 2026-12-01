@@ -45,8 +45,6 @@ mod bar_usage_tests;
 mod battery;
 mod beside;
 #[cfg(test)]
-mod today_line_tests;
-#[cfg(test)]
 mod blank_tests;
 #[cfg(test)]
 mod board_title_tests;
@@ -145,6 +143,8 @@ mod sort_folders;
 mod space_order_tests;
 mod tab_picks;
 mod task_cards;
+#[cfg(test)]
+mod today_line_tests;
 #[cfg(test)]
 #[cfg(test)]
 mod undo_tests;
