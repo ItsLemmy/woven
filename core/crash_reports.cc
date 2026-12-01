@@ -15,6 +15,7 @@
 #include "base/base_paths.h"
 #include "base/command_line.h"
 #include "base/debug/dump_without_crashing.h"
+#include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
@@ -133,6 +134,17 @@ std::unique_ptr<CrashReportDatabase> OpenReports() {
 base::FilePath& Home() {
   static base::NoDestructor<base::FilePath> home;
   return *home;
+}
+
+base::FilePath UserHome() {
+#if BUILDFLAG(IS_WIN)
+  std::optional<std::string> profile = base::Environment::Create()->GetVar("USERPROFILE");
+  return profile ? base::FilePath::FromUTF8Unsafe(*profile) : base::FilePath();
+#else
+  base::FilePath home;
+  base::PathService::Get(base::DIR_HOME, &home);
+  return home;
+#endif
 }
 
 bool LeftOutSwitch(const std::string& flag) {
@@ -375,7 +387,7 @@ void LeaveOutPages() {
 
 void LeaveOutFolders() {
   if (Home().empty()) {
-    base::PathService::Get(base::DIR_HOME, &Home());
+    Home() = UserHome();
   }
   crash_keys::SetSwitchesFromCommandLine(*base::CommandLine::ForCurrentProcess(), &LeftOutSwitch);
 }
