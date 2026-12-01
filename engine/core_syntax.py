@@ -2,11 +2,14 @@
 (#2668), Linux's in place of the half hour Core on Linux spends preparing a tree (#3917), and the
 Windows engine's pack for its own check (#3105).
 
-pack <src> <out.tar.zst>: run in the Mac engine build's tree once it's built. It packs what a
-  compile of //browser_core reads besides the core and the macOS SDK. That's every header in the
-  tree and the build's gen/, not only the ones the engine's core includes, so a branch's new include
-  is there too. Then Chromium's libc++ and clang, and the core's compile variables from its .ninja
-  files: about 200 MB, against the tree's 8 GB.
+pack <src> <out.tar.zst> [<out dir>]: run in the Mac engine build's tree once it's built, in
+  out/Release unless named. It packs what a compile of //browser_core reads besides the core and the
+  macOS SDK. That's every header in the tree and the build's gen/, not only the ones the engine's
+  core includes, so a branch's new include is there too. Then Chromium's libc++ and clang, and the
+  core's compile variables from its .ninja files: about 200 MB, against the tree's 8 GB. The out dir
+  is packed as out/Release, where a check looks. The pack is public, in the Mac engine's release, so
+  its build files are rewritten as the Windows pack's are, and a symlink that names the machine's
+  paths is packed as the file it leads to.
 pack <src> <out.tar.zst> <out dir> <toolchain dir>: the same for the Windows engine's cross build,
   less clang, which a check takes as Chromium's Windows package at the build's revision. Nothing of
   Microsoft's goes in: no file from the toolchain dir, whose compiler and SDK Microsoft's licence
@@ -78,6 +81,8 @@ def pack(src, archive, out=OUT, toolchain=None, linux=False):
     windows = toolchain is not None
     if linux:
         out = LINUX_OUT
+    out = os.path.normpath(out)
+    packed_out = out if windows or linux else OUT
     is_header = HEADER.search
     names = list(files_under(src, ".", is_header, (SKIP | MICROSOFT) if windows else SKIP))
     names += files_under(src, out + "/gen", is_header)
@@ -102,22 +107,26 @@ def pack(src, archive, out=OUT, toolchain=None, linux=False):
     if not core_files:
         sys.exit("No core files in the tree's browser_core.")
     written = {os.path.join(out, CORE_FILES): "".join(p + "\n" for p in core_files).encode()}
-    if windows or linux:
-        names = in_tree(src, toolchain, names)
+    names = in_tree(src, toolchain, names)
     if windows:
         not_microsoft(names)
-    if windows or linux:
-        written.update(scrubbed(src, out, toolchain, names))
+    written.update(scrubbed(src, out, toolchain, names))
     names = sorted(set(names) - set(written))
+
+    def arcname(name):
+        if name == out or name.startswith(out + os.sep):
+            name = packed_out + name[len(out):]
+        return "src/" + name
+
     zstd = subprocess.Popen(["zstd", "-10", "-T0", "-q", "-o", archive], stdin=subprocess.PIPE)
     with tarfile.open(fileobj=zstd.stdin, mode="w|", dereference=windows) as t:
         for name in names:
             path = os.path.join(src, name)
-            if linux and os.path.islink(path) and os.path.isabs(os.readlink(path)):
+            if os.path.islink(path) and os.path.isabs(os.readlink(path)):
                 path = os.path.realpath(path)
-            t.add(path, arcname="src/" + name, recursive=False, filter=anonymous)
+            t.add(path, arcname=arcname(name), recursive=False, filter=anonymous)
         for name, data in sorted(written.items()):
-            info = tarfile.TarInfo("src/" + name)
+            info = tarfile.TarInfo(arcname(name))
             info.size, info.mtime, info.mode = len(data), int(time.time()), 0o644
             t.addfile(info, io.BytesIO(data))
     zstd.stdin.close()
@@ -489,7 +498,7 @@ if __name__ == "__main__":
     linux = args[1:3] == ["--platform", "linux"]
     if linux:
         del args[1:3]
-    if args[:1] == ["pack"] and len(args) in ((3,) if linux else (3, 5)):
+    if args[:1] == ["pack"] and len(args) in ((3,) if linux else (3, 4, 5)):
         pack(*args[1:], linux=linux)
     elif args[:1] == ["check"] and len(args) in (3, 4):
         sys.exit(check(*args[1:], linux=linux))

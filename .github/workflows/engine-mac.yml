@@ -204,14 +204,14 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/core"
           python3 engine/core_syntax.py pack engine/.deps/src "$RUNNER_TEMP/core/core-syntax.tar.zst"
-          echo "name=engine-mac-core-$(git config -f engine/pins.ini chromium.version)" >> "$GITHUB_OUTPUT"
+          shasum -a 256 "$RUNNER_TEMP/core/core-syntax.tar.zst" | cut -d' ' -f1 >"$RUNNER_TEMP/core/core-syntax.tar.zst.sha256"
       - if: steps.core.outcome == 'success'
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.core.outputs.name }}
-          path: ${{ runner.temp }}/core/core-syntax.tar.zst
-          retention-days: 90
+          name: engine-mac-core
+          path: ${{ runner.temp }}/core
+          retention-days: 7
           compression-level: 0
 
       - if: steps.stage.outcome == 'success'
@@ -325,6 +325,11 @@ jobs:
         with:
           name: engine-mac-dsyms
           path: ${{ runner.temp }}/engine
+      - continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: engine-mac-core
+          path: ${{ runner.temp }}/core
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.ENGINE_RELEASE_TOKEN }}
@@ -333,25 +338,43 @@ jobs:
           for asset in Chromium-mac-arm64.tar.xz Chromium-mac-arm64-dSYMs.tar.xz; do
             echo "$(cat "$asset.sha256")  $asset" | sha256sum -c
           done
+          pack=$RUNNER_TEMP/core/core-syntax.tar.zst
+          if [ -f "$pack" ]; then
+            echo "$(cat "$pack.sha256")  $pack" | sha256sum -c
+          else
+            pack=
+            echo "::warning::This run packed no core headers, so Core Mac syntax can't check against its engine." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           cd "$GITHUB_WORKSPACE"
           repo=$(git config -f engine/prebuilt.ini prebuilt.repository)
           repo=${repo#https://github.com/}
           version=$(git config -f engine/pins.ini chromium.version)
           tag=engine-mac-${GITHUB_SHA::12}
-          there=$(gh api "repos/$repo/releases/tags/$tag" --jq \
-            '.assets[] | select(.name == "Chromium-mac-arm64.tar.xz") | "\(if (.label // "") == "" then .name else .label end) uploaded \(.created_at)"' 2>/dev/null) ||
-            there=
-          if [ -n "$there" ]; then
-            echo "::notice::$tag already has its engine, $there, so this run's isn't uploaded." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          published() {
+            gh api "repos/$repo/releases/tags/$tag" --jq '.assets[] | select(.name == "'"$1"'") |
+              "\(if (.label // "") == "" then .name else .label end) uploaded \(.created_at)"' 2>/dev/null || true
+          }
           gh release view "$tag" -R "$repo" >/dev/null 2>&1 ||
             gh release create "$tag" -R "$repo" --target main --title "Mac engine ${GITHUB_SHA::12}" --latest=false \
               --notes "The Mac engine (Chromium $version, Apple silicon) built from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, which holds its source."
-          gh release upload "$tag" -R "$repo" \
-            "$RUNNER_TEMP/engine/Chromium-mac-arm64.tar.xz#Chromium-mac-arm64.tar.xz, from Engine on macOS run $GITHUB_RUN_ID" \
-            "$RUNNER_TEMP/engine/Chromium-mac-arm64.tar.xz.sha256" \
-            "$RUNNER_TEMP/engine/Chromium-mac-arm64-dSYMs.tar.xz" "$RUNNER_TEMP/engine/Chromium-mac-arm64-dSYMs.tar.xz.sha256"
+          set --
+          there=$(published Chromium-mac-arm64.tar.xz)
+          if [ -n "$there" ]; then
+            echo "::notice::$tag already has its engine, $there, so this run's isn't uploaded." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            set -- "$RUNNER_TEMP/engine/Chromium-mac-arm64.tar.xz#Chromium-mac-arm64.tar.xz, from Engine on macOS run $GITHUB_RUN_ID" \
+              "$RUNNER_TEMP/engine/Chromium-mac-arm64.tar.xz.sha256" \
+              "$RUNNER_TEMP/engine/Chromium-mac-arm64-dSYMs.tar.xz" "$RUNNER_TEMP/engine/Chromium-mac-arm64-dSYMs.tar.xz.sha256"
+          fi
+          if [ -n "$pack" ]; then
+            packed=$(published core-syntax.tar.zst)
+            if [ -n "$packed" ]; then
+              echo "::notice::$tag already has its core's headers, $packed, so this run's aren't uploaded." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              set -- "$@" "$pack#core-syntax.tar.zst, from Engine on macOS run $GITHUB_RUN_ID" "$pack.sha256"
+            fi
+          fi
+          [ $# = 0 ] || gh release upload "$tag" -R "$repo" "$@"
 
   prune:
     needs: build-8
