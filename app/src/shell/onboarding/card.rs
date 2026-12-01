@@ -57,6 +57,16 @@ impl Inks {
         )
     }
 
+    fn shadow(&self, in_window: bool) -> Vec<BoxShadow> {
+        match in_window {
+            true => {
+                let (color, y, blur) = drop(self.light);
+                vec![crate::elevation::box_shadow(color, y, blur)]
+            }
+            false => Vec::new(),
+        }
+    }
+
     pub(super) fn group(&self) -> Rgba {
         self.text(if self.light { t::LIGHT_GROUP } else { t::GROUP })
     }
@@ -92,6 +102,11 @@ impl Inks {
     pub(super) fn on_main(&self) -> Rgba {
         rgb(self.on_main)
     }
+}
+
+pub(super) fn drop(light: bool) -> (u32, f32, f32) {
+    let [y, blur, alpha] = if light { t::LIGHT_SHADOW } else { t::SHADOW };
+    ((alpha * 255.).round() as u32, y, blur)
 }
 
 pub(super) fn card_ring(inks: Inks) -> impl FnOnce(StyleRefinement) -> StyleRefinement {
@@ -218,6 +233,20 @@ pub(super) fn small(id: &'static str, label: SharedString, inks: Inks) -> Statef
         .text_size(px(size))
 }
 
+#[cfg(test)]
+fn record_cap(chip: gpui::Div) -> gpui::Div {
+    chip.relative().child(
+        gpui::canvas(|bounds, _, _| CAP_BOUNDS.set(Some(bounds)), |_, _, _, _| {})
+            .absolute()
+            .inset_0(),
+    )
+}
+
+#[cfg(not(test))]
+fn record_cap(chip: gpui::Div) -> gpui::Div {
+    chip
+}
+
 pub(super) fn main_button(
     button: Stateful<gpui::Div>,
     key: Option<SharedString>,
@@ -228,20 +257,24 @@ pub(super) fn main_button(
     let [rest, hovered, pressed] = main_fills(inks);
     let end = if key.is_some() { t::MAIN_END } else { inset };
     let chip = key.map(|key| {
-        div()
-            .h(px(cap))
-            .min_w(px(cap))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(cap_radius))
-            .bg(Rgba {
-                a: cap_alpha,
-                ..inks.on_main()
-            })
-            .text_size(px(cap_text))
-            .font_weight(FontWeight::NORMAL)
-            .child(key)
+        record_cap(
+            div()
+                .flex_none()
+                .h(px(cap))
+                .min_w(px(cap))
+                .px(px(t::CAP_INSET))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(cap_radius))
+                .bg(Rgba {
+                    a: cap_alpha,
+                    ..inks.on_main()
+                })
+                .text_size(px(cap_text))
+                .font_weight(FontWeight::NORMAL)
+                .child(key),
+        )
     });
     button
         .flex_none()
@@ -274,9 +307,11 @@ pub(super) fn main_fills(inks: Inks) -> [Rgba; 3] {
 pub(super) fn welcome_button(button: Stateful<gpui::Div>) -> Stateful<gpui::Div> {
     let [height, radius, size] = t::WELCOME_BUTTON;
     let [width, _] = t::WELCOME_COLUMN;
+    let [_, _, inset, _] = t::BUTTON_SIZE;
     button
         .w(px(width))
         .h(px(height))
+        .px(px(inset))
         .rounded(px(radius))
         .text_size(px(size))
 }
@@ -289,26 +324,34 @@ pub(super) fn knot(size: f32, fraction: f32, ink: Rgba) -> gpui::Svg {
         .text_color(ink)
 }
 
-pub(super) fn plate(plate: super::exit::Plate, fill: Rgba, rim: Rgba) -> gpui::Div {
+pub(super) fn plate(
+    plate: super::exit::Plate,
+    fill: Rgba,
+    inks: Inks,
+    shadow_in_window: bool,
+) -> gpui::Div {
     let (x, y, w, h, radius) = plate;
     at(x, y)
         .w(px(w))
         .h(px(h))
         .rounded(px(radius))
         .bg(fill)
+        .shadow(inks.shadow(shadow_in_window))
         .child(
             div()
                 .absolute()
                 .inset_0()
                 .rounded(px(radius))
                 .border_1()
-                .border_color(rim),
+                .border_color(inks.rim()),
         )
 }
 
 #[cfg(test)]
 thread_local! {
     pub(super) static KNOTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    pub(super) static CAP_BOUNDS: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 pub(super) fn whole_knot(size: f32, ink: Rgba) -> gpui::Svg {

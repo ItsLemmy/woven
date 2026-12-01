@@ -7,7 +7,10 @@ use gpui::{
 
 use super::super::card::KNOTS;
 use super::super::exit::{DRAWN, Plate, frame};
-use super::{END_FADE, Step, card, first_window, kept, kept_dir, later, on_to, started, step};
+use super::{
+    END_FADE, Step, card, first_window, first_window_drawing, kept, kept_dir, later, on_to, placed,
+    started, step,
+};
 use crate::shell::browser::Browser as _;
 use crate::shell::recorder::Recorder;
 use crate::shell::{Command, Shell};
@@ -107,6 +110,40 @@ fn without_a_grow_the_card_cross_fades(cx: &mut TestAppContext) {
     later(&shell, cx, x::CROSS_FADE / 2.);
     assert_eq!(step(&shell, cx), None, "over in the cross-fade's length");
     assert!(shapes(&host.take()).is_empty(), "shaped on a no");
+}
+
+#[gpui::test]
+fn a_card_drawing_its_own_shadow_sits_whole_in_the_room_round_it(cx: &mut TestAppContext) {
+    let (shell, cx, _) = first_window_drawing(cx, true);
+    started(&shell, cx);
+    let room = super::super::window::room(true);
+    for light in [false, true] {
+        let (color, y, blur) = super::super::card::drop(light);
+        let reach = crate::elevation::reach_of(color, y, blur);
+        assert!(reach.above <= room.above && reach.below <= room.below);
+        assert!(reach.sides <= room.sides);
+    }
+    let card = size(px(t::WIDTH), px(t::HEIGHT));
+    let viewport = cx.update(|window, _| window.viewport_size());
+    assert_eq!(
+        viewport,
+        room.around(card),
+        "the window is the card and its shadow"
+    );
+    let at = gpui::Bounds::new(point(px(room.sides), px(room.above)), card);
+    assert_eq!(placed("card", cx), Some(at), "the card sits in its room");
+    cx.simulate_resize(size(viewport.width, viewport.height - px(room.below)));
+    assert_eq!(
+        placed("card", cx),
+        Some(at),
+        "a window cut short cuts the shadow"
+    );
+    on_to(&shell, cx, Step::Done);
+    DRAWN.take();
+    cx.simulate_keystrokes("enter");
+    later(&shell, cx, x::CROSS_FADE / 2.);
+    let whole = (0., 0., t::WIDTH, t::HEIGHT, t::RADIUS);
+    assert!(!plates().is_empty() && plates().iter().all(|plate| *plate == Some(whole)));
 }
 
 #[gpui::test]

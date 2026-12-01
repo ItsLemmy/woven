@@ -4,7 +4,8 @@ use gpui::{
     WindowOptions, div, px, size,
 };
 
-use super::Shell;
+use super::{Shell, card};
+use crate::elevation::{Reach, reach_of};
 use crate::tokens::shell::onboarding::card as t;
 
 pub struct FirstRun {
@@ -12,8 +13,31 @@ pub struct FirstRun {
     _shell: Subscription,
 }
 
-pub fn window_options(glass: bool, shown: bool, cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(t::WIDTH), px(t::HEIGHT)), cx);
+pub(super) fn room(shadow_in_window: bool) -> Reach {
+    let none = Reach {
+        above: 0.,
+        below: 0.,
+        sides: 0.,
+    };
+    if !shadow_in_window {
+        return none;
+    }
+    [false, true]
+        .map(|light| {
+            let (color, y, blur) = card::drop(light);
+            reach_of(color, y, blur)
+        })
+        .into_iter()
+        .fold(none, |room, reach| Reach {
+            above: room.above.max(reach.above.ceil()),
+            below: room.below.max(reach.below.ceil()),
+            sides: room.sides.max(reach.sides.ceil()),
+        })
+}
+
+fn window_options(glass: bool, shown: bool, room: Reach, cx: &App) -> WindowOptions {
+    let card = size(px(t::WIDTH), px(t::HEIGHT));
+    let bounds = Bounds::centered(None, room.around(card), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
@@ -34,11 +58,13 @@ pub fn window_options(glass: bool, shown: bool, cx: &App) -> WindowOptions {
 
 impl FirstRun {
     pub fn open(shell: Entity<Shell>, cx: &mut App) -> Option<WindowHandle<FirstRun>> {
-        let (glass, shown) = {
+        let (glass, shown, room) = {
             let shell = shell.read(cx);
-            (shell.blurred, shell.browser.shows_first_run_at_open())
+            let shown = shell.browser.shows_first_run_at_open();
+            let shadowed = shell.browser.draws_first_run_shadow();
+            (shell.blurred && !shadowed, shown, shell.first_run_room())
         };
-        let options = window_options(glass, shown, cx);
+        let options = window_options(glass, shown, room, cx);
         cx.open_window(options, move |window, cx| {
             window.on_window_should_close(cx, |_, _| false);
             cx.new(|cx| {
@@ -71,11 +97,20 @@ impl Render for FirstRun {
             shell.a11y = window.is_a11y_active();
             shell.onboarding_layer(window, cx)
         });
-        div()
-            .size_full()
+        let shell = self.shell.read(cx);
+        let room = shell.first_run_room();
+        let layer = div()
             .relative()
             .font_family(crate::face::UI)
             .text_size(px(crate::tokens::text::BODY))
-            .children(card)
+            .children(card);
+        div()
+            .size_full()
+            .pt(px(room.above))
+            .pl(px(room.sides))
+            .child(match shell.browser.draws_first_run_shadow() {
+                true => layer.w(px(t::WIDTH)).h(px(t::HEIGHT)),
+                false => layer.size_full(),
+            })
     }
 }

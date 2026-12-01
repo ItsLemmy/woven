@@ -3,7 +3,7 @@
 woven has two tracks, both built by `.github/workflows/release.yml` on GitHub's hosted runners:
 
 - **Releases** are built from an annotated tag, `v<version>`, read from `app/branding/update-feed` (release `woven-updates`' `appcast.xml`).
-- **Nightlies** are built from `main` at 06:00 UTC, read from release `woven-nightly`'s `appcast.xml` by copies with **Get nightly builds** enabled (Settings › About).
+- **Nightlies** are built from `main` every 6 hours (00:00, 06:00, 12:00 and 18:00 UTC) when it has changed, read from release `woven-nightly`'s `appcast.xml` by copies with **Get nightly builds** enabled (Settings › About).
 
 Both count builds by `git rev-list --count` of the commit, and updaters install only a higher build number. `main` is always ahead of a release branch, so a nightly copy turned off keeps its build until the next minor release cut from `main` passes it. Nothing ever downgrades.
 
@@ -44,7 +44,7 @@ A release's core batch lands first as one signed squash PR from `batch/<version>
 
 ## The nightly
 
-`release.yml` runs nightly at 06:00 UTC (or on demand via `gh workflow run release.yml --ref main -f tag=woven-nightly`, e.g., after a Chromium security point release).
+`release.yml` runs every 6 hours (or on demand via `gh workflow run release.yml --ref main -f tag=woven-nightly`, e.g., after a Chromium security point release).
 
 - **Commit selection** (`tools/nightly-commit.sh`): newest commit on `main` matching the Mac engine `engine/fetch.sh` fetches. Windows joins if its engine matches, otherwise keeps its previous build. Commits touching only `mobile/` or already on the feed build nothing. Because the appcast is signed beside the Mac build, a stale Mac engine skips the night.
 - **Outputs:** signed/notarized Mac DMG + deltas from the previous three nightlies, Windows `-setup.exe` (no MSIX/winget), and a check-only Flatpak bundle. Marked `APP_TRACK=nightly`. Published to prerelease `woven-nightly` (`--latest=false`), keeping the newest three builds per OS.

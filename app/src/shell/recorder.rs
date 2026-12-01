@@ -65,6 +65,7 @@ pub(crate) struct Recorder {
     pub(super) tab_windows: RefCell<HashMap<u64, u64>>,
     pub(super) default_browser: Cell<bool>,
     pub(super) grows_first_run: Cell<bool>,
+    pub(super) draws_first_run_shadow: Cell<bool>,
     pub(super) asked_to_grow: Cell<u32>,
     pub(super) first_run_end: RefCell<Option<FirstRunEnd>>,
     pub(super) os: Cell<Option<crate::default_browser::Os>>,
@@ -2093,6 +2094,10 @@ impl Browser for Recorder {
     fn grows_first_run(&self) -> bool {
         self.asked_to_grow.set(self.asked_to_grow.get() + 1);
         self.grows_first_run.get()
+    }
+
+    fn draws_first_run_shadow(&self) -> bool {
+        self.draws_first_run_shadow.get()
     }
 
     fn shows_first_run_at_open(&self) -> bool {

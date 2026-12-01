@@ -1037,15 +1037,15 @@ mod tests {
     fn shortcuts_search_finds_keys_by_their_symbols_and_their_words() {
         let found = |typed, keys| shortcut_found(typed, "Row", Some(keys));
         assert!(found("shift cmd return", "⇧⌘↩"));
-        assert!(found("shift ctrl enter", "Ctrl+Shift+Enter"));
+        assert!(found("shift ctrl enter", "Ctrl+Shift+↩"));
         assert!(found("ctrl esc", "Ctrl+Esc"));
         assert!(found("ctrl page down", "Ctrl+Page Down"));
         assert!(found("ctrl pagedown", "Ctrl+Page Down"));
-        assert!(found("alt left", "Alt+Left Arrow"));
-        assert!(found("alt ←", "Alt+Left Arrow"));
-        assert!(!found("alt right", "Alt+Left Arrow"));
+        assert!(found("alt left", "Alt+←"));
+        assert!(found("alt ←", "Alt+←"));
+        assert!(!found("alt right", "Alt+←"));
         assert!(!found("ctrl page up", "Ctrl+Page Down"));
-        let back = "Ctrl+[\nCtrl+Left Arrow\nAlt+Left Arrow";
+        let back = "Ctrl+[\nCtrl+←\nAlt+←";
         assert!(found("ctrl left", back));
         assert!(found("alt left", back));
         assert!(found("ctrl [", back));
@@ -1660,7 +1660,7 @@ mod tests {
         assert!(chrome_twins_on("cmd-w", false).is_empty());
         assert_eq!(
             super::super::commands::pressed_label_on("alt-left", true),
-            "Alt+Left Arrow"
+            "Alt+←"
         );
     }
 

@@ -23,6 +23,13 @@ use crate::transparency;
 const SERVER: &str = "https://sync.example.org";
 
 fn first_window(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext, Rc<Recorder>) {
+    first_window_drawing(cx, false)
+}
+
+fn first_window_drawing(
+    cx: &mut TestAppContext,
+    own_shadow: bool,
+) -> (Entity<Shell>, &mut VisualTestContext, Rc<Recorder>) {
     let dir = std::env::temp_dir().join(format!(
         "ilo-onboarding-{}-{}",
         std::process::id(),
@@ -33,6 +40,7 @@ fn first_window(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestConte
     cx.update(|cx| transparency::kept_in(dir.to_string_lossy().into_owned(), cx));
     cx.update(|cx| super::resume::kept_in(dir.to_string_lossy().into_owned(), cx));
     let host = Rc::new(Recorder::default());
+    host.draws_first_run_shadow.set(own_shadow);
     let browser = host.clone();
     let (shell, cx) = cx.add_window_view(|_, cx| Shell::new(browser, cx));
     shell.update(cx, |shell, cx| {
@@ -580,9 +588,9 @@ fn the_space_steps_sidebar_piece_follows_each_control(cx: &mut TestAppContext) {
     use crate::tokens::theme_panel::{SEGMENT_HEIGHT, SEGMENT_WIDTH};
     use gpui::MouseButton;
     let (shell, cx, _host) = first_window(cx);
+    shell.update(cx, |shell, _| shell.blurred = true);
     started(&shell, cx);
     on_to(&shell, cx, Step::Space);
-    shell.update(cx, |shell, _| shell.blurred = true);
     let form = super::space::FORM;
     let (editor, plane) = (placed("editor", cx).unwrap(), placed("plane", cx).unwrap());
     let shown_row = placed("piece-shown", cx).expect("a Today tab is the one shown");
@@ -648,7 +656,7 @@ fn the_space_steps_sidebar_piece_follows_each_control(cx: &mut TestAppContext) {
         (Bar::Transparency, 0.95),
         (Bar::Grain, 0.9),
     ] {
-        let at = on_editor(form.thumb_x(value), form.track_y(bar), cx);
+        let at = on_editor(form.thumb_x(value), form.track_y(bar).unwrap(), cx);
         cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
         let drawn = piece(&shell, cx);
         cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
@@ -678,6 +686,67 @@ fn the_space_steps_sidebar_piece_follows_each_control(cx: &mut TestAppContext) {
         crate::palette::Tone::Dark => dark,
     };
     assert_eq!(auto, expected, "Auto: the system's, {system:?}");
+}
+
+#[gpui::test]
+fn without_window_material_the_space_step_hides_the_transparency_bar(cx: &mut TestAppContext) {
+    use crate::theme_picker::Bar;
+    use gpui::{MouseButton, accesskit::Role};
+    let (shell, cx, host) = first_window(cx);
+    shell.update(cx, |shell, cx| {
+        shell.set_spaces(
+            vec![(
+                1,
+                "Space 1".into(),
+                None,
+                0,
+                "".into(),
+                "".into(),
+                "transparency=0.250".into(),
+            )],
+            cx,
+        );
+    });
+    started(&shell, cx);
+    on_to(&shell, cx, Step::Space);
+    assert!(
+        shell.read_with(cx, |shell, _| !shell.blurred
+            && shell.glass_preview.is_none()),
+        "no glass preview without window material"
+    );
+    cx.simulate_a11y_activation();
+    cx.run_until_parked();
+    let tree = cx.a11y_tree().expect("no accessibility tree");
+    let sliders: Vec<&str> = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == Role::Slider)
+        .filter_map(|(_, node)| node.label())
+        .collect();
+    assert_eq!(sliders, ["Intensity", "Grain"]);
+
+    let form = super::space::FORM.with_glass(false);
+    let before = piece(&shell, cx);
+    let at = on_editor(form.thumb_x(0.8), form.track_y(Bar::Grain).unwrap(), cx);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    let drawn = piece(&shell, cx);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_ne!(
+        drawn.grain, before.grain,
+        "Grain sits in the second bar's place"
+    );
+    let themes: Vec<String> = host
+        .take_edits()
+        .into_iter()
+        .filter(|edit| edit.starts_with("theme 1 "))
+        .collect();
+    assert!(
+        themes
+            .last()
+            .is_some_and(|edit| edit.ends_with(" transparency=0.250")),
+        "the Space's stored transparency stayed as is: {themes:?}"
+    );
 }
 
 #[gpui::test]
@@ -3628,4 +3697,132 @@ fn a_launch_plays_onboarding_for_a_new_profile_or_one_left_under_way(cx: &mut Te
         "left under way, it resumes"
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn the_main_buttons_return_cap_is_a_square_with_even_margins(cx: &mut TestAppContext) {
+    let (shell, cx, host) = first_window(cx);
+    host.threads.set(Some(false));
+    let _ = cx.update(|_, cx| crate::agents::tests::stand_in(Vec::new(), cx));
+    started(&shell, cx);
+    super::card::CAP_BOUNDS.set(None);
+    shell.update(cx, |shell, cx| shell.onboarding_at(Some("dark"), "4", cx));
+    settle(&shell, cx);
+    let main = placed("main", cx).expect("the main button is drawn");
+    let cap = super::card::CAP_BOUNDS
+        .get()
+        .expect("the main button draws its return cap");
+    let [cap_size, _, _, _] = t::CAP;
+    let near =
+        |a: f32, b: f32, what: &str| assert!((a - b).abs() <= 0.5, "{what}: {a} against {b}");
+    near(f32::from(cap.size.width), cap_size, "cap width");
+    near(f32::from(cap.size.height), cap_size, "cap height");
+    near(
+        f32::from(main.right() - cap.right()),
+        t::MAIN_END,
+        "right margin",
+    );
+    near(f32::from(cap.top() - main.top()), t::MAIN_END, "top margin");
+    near(
+        f32::from(main.bottom() - cap.bottom()),
+        t::MAIN_END,
+        "bottom margin",
+    );
+}
+
+#[gpui::test]
+fn a_text_key_cap_keeps_side_padding_balanced_with_the_labels_inset(cx: &mut TestAppContext) {
+    use gpui::{
+        Context, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*,
+        px,
+    };
+    use std::cell::Cell;
+    struct ButtonHost {
+        key: SharedString,
+        button: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+        label: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+        text: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    }
+    impl Render for ButtonHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let button_box = self.button.clone();
+            let label_box = self.label.clone();
+            let text_box = self.text.clone();
+            let bare = div()
+                .relative()
+                .text_size(px(t::CAP[2]))
+                .font_weight(gpui::FontWeight::NORMAL)
+                .child(self.key.clone())
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| text_box.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            let control = div()
+                .id("test-main-button")
+                .child(
+                    div().relative().child("Open a new tab").child(
+                        gpui::canvas(
+                            move |bounds, _, _| label_box.set(Some(bounds)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+                )
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| button_box.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            div()
+                .flex()
+                .items_start()
+                .child(super::card::main_button(
+                    control,
+                    Some(self.key.clone()),
+                    super::card::Inks::of(false),
+                ))
+                .child(bare)
+        }
+    }
+    let [cap_size, _, _, _] = t::CAP;
+    for shortcut in ["⌘T", "Ctrl+T"] {
+        super::card::CAP_BOUNDS.set(None);
+        let button_box = Rc::new(Cell::new(None));
+        let label_box = Rc::new(Cell::new(None));
+        let text_box = Rc::new(Cell::new(None));
+        let (_, cx) = cx.add_window_view(|_, _| ButtonHost {
+            key: shortcut.into(),
+            button: button_box.clone(),
+            label: label_box.clone(),
+            text: text_box.clone(),
+        });
+        cx.run_until_parked();
+        let button = button_box.get().expect("button drawn");
+        let label = label_box.get().expect("label drawn");
+        let text = text_box.get().expect("bare shortcut text drawn");
+        let cap = super::card::CAP_BOUNDS.get().expect("cap drawn");
+        assert!(
+            (f32::from(cap.size.height) - cap_size).abs() <= 0.5,
+            "{shortcut}: cap height"
+        );
+        assert!(
+            (f32::from(button.right() - cap.right()) - t::MAIN_END).abs() <= 0.5,
+            "{shortcut}: right margin"
+        );
+        let label_left = f32::from(label.left() - button.left());
+        let cap_text_right = f32::from(button.right() - cap.right())
+            + f32::from(cap.size.width - text.size.width) / 2.;
+        assert!(
+            (cap_text_right - label_left).abs() <= 1.0,
+            "{shortcut}: cap text right inset {cap_text_right} against label left inset {label_left}",
+        );
+    }
 }

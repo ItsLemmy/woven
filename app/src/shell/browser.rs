@@ -629,6 +629,9 @@ pub trait Browser {
     fn end_first_run(&self, _window: Option<gpui::AnyWindowHandle>, _cx: &mut App) {}
     fn shape_first_run(&self, _width: f32, _height: f32, _radius: f32, _frame: u64) {}
     fn grows_first_run(&self) -> bool;
+    fn draws_first_run_shadow(&self) -> bool {
+        crate::elevation::PANEL_SHADOW_IN_WINDOW
+    }
     fn shows_first_run_at_open(&self) -> bool {
         false
     }
