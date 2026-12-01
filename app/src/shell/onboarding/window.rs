@@ -14,30 +14,25 @@ pub struct FirstRun {
 }
 
 pub(super) fn room(shadow_in_window: bool) -> Reach {
-    let edge = match shadow_in_window {
-        true => [false, true]
-            .map(|light| {
-                let (color, y, blur) = card::drop(light);
-                let reach = reach_of(color, y, blur);
-                reach.above.max(reach.below).max(reach.sides)
-            })
-            .into_iter()
-            .fold(0., f32::max)
-            .ceil(),
-        false => 0.,
+    let none = Reach {
+        above: 0.,
+        below: 0.,
+        sides: 0.,
     };
-    Reach {
-        above: edge,
-        below: edge,
-        sides: edge,
+    if !shadow_in_window {
+        return none;
     }
-}
-
-pub(super) fn inside(viewport: (f32, f32), room: Reach) -> (f32, f32) {
-    (
-        viewport.0 - 2. * room.sides,
-        viewport.1 - room.above - room.below,
-    )
+    [false, true]
+        .map(|light| {
+            let (color, y, blur) = card::drop(light);
+            reach_of(color, y, blur)
+        })
+        .into_iter()
+        .fold(none, |room, reach| Reach {
+            above: room.above.max(reach.above.ceil()),
+            below: room.below.max(reach.below.ceil()),
+            sides: room.sides.max(reach.sides.ceil()),
+        })
 }
 
 fn window_options(glass: bool, shown: bool, room: Reach, cx: &App) -> WindowOptions {
@@ -66,7 +61,8 @@ impl FirstRun {
         let (glass, shown, room) = {
             let shell = shell.read(cx);
             let shown = shell.browser.shows_first_run_at_open();
-            (shell.blurred, shown, shell.first_run_room())
+            let shadowed = shell.browser.draws_first_run_shadow();
+            (shell.blurred && !shadowed, shown, shell.first_run_room())
         };
         let options = window_options(glass, shown, room, cx);
         cx.open_window(options, move |window, cx| {
@@ -101,19 +97,20 @@ impl Render for FirstRun {
             shell.a11y = window.is_a11y_active();
             shell.onboarding_layer(window, cx)
         });
-        let room = self.shell.read(cx).first_run_room();
+        let shell = self.shell.read(cx);
+        let room = shell.first_run_room();
+        let layer = div()
+            .relative()
+            .font_family(crate::face::UI)
+            .text_size(px(crate::tokens::text::BODY))
+            .children(card);
         div()
             .size_full()
             .pt(px(room.above))
-            .px(px(room.sides))
-            .pb(px(room.below))
-            .child(
-                div()
-                    .size_full()
-                    .relative()
-                    .font_family(crate::face::UI)
-                    .text_size(px(crate::tokens::text::BODY))
-                    .children(card),
-            )
+            .pl(px(room.sides))
+            .child(match shell.browser.draws_first_run_shadow() {
+                true => layer.w(px(t::WIDTH)).h(px(t::HEIGHT)),
+                false => layer.size_full(),
+            })
     }
 }

@@ -121,7 +121,7 @@ fn a_card_drawing_its_own_shadow_sits_whole_in_the_room_round_it(cx: &mut TestAp
         let (color, y, blur) = super::super::card::drop(light);
         let reach = crate::elevation::reach_of(color, y, blur);
         assert!(reach.above <= room.above && reach.below <= room.below);
-        assert!(reach.sides <= room.sides && room.above == room.below);
+        assert!(reach.sides <= room.sides);
     }
     let card = size(px(t::WIDTH), px(t::HEIGHT));
     let viewport = cx.update(|window, _| window.viewport_size());
@@ -130,10 +130,13 @@ fn a_card_drawing_its_own_shadow_sits_whole_in_the_room_round_it(cx: &mut TestAp
         room.around(card),
         "the window is the card and its shadow"
     );
-    let column = placed("column", cx).expect("the column is drawn");
-    assert!(
-        (f32::from(column.center().x) - room.sides - t::WIDTH / 2.).abs() < 0.5,
-        "the card sits in the middle of its room: {column:?}"
+    let at = gpui::Bounds::new(point(px(room.sides), px(room.above)), card);
+    assert_eq!(placed("card", cx), Some(at), "the card sits in its room");
+    cx.simulate_resize(size(viewport.width, viewport.height - px(room.below)));
+    assert_eq!(
+        placed("card", cx),
+        Some(at),
+        "a window cut short cuts the shadow"
     );
     on_to(&shell, cx, Step::Done);
     DRAWN.take();

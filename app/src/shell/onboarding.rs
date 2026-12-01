@@ -1156,11 +1156,13 @@ impl Shell {
         let still = crate::motion::still(cx);
         let grown_fill = self.window_tint();
         let shadowed = self.browser.draws_first_run_shadow();
-        let viewport = window.viewport_size();
-        let viewport = window::inside(
-            (f32::from(viewport.width), f32::from(viewport.height)),
-            self.first_run_room(),
-        );
+        let viewport = match shadowed {
+            true => (t::WIDTH, t::HEIGHT),
+            false => {
+                let viewport = window.viewport_size();
+                (f32::from(viewport.width), f32::from(viewport.height))
+            }
+        };
         let onboarding = self.onboarding.as_mut()?;
         let light = onboarding.light.unwrap_or_else(|| {
             matches!(
