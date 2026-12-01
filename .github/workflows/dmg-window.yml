@@ -3,7 +3,7 @@ name: DMG window
 on:
   push:
     branches: ['**']
-    paths: [tools/dmg.sh, tools/dmg/**, app/branding/ilo.icns, app/branding/Assets.car, .github/workflows/dmg-window.yml]
+    paths: [tools/dmg.sh, tools/dmg/**, app/branding/woven.icns, app/branding/Assets.car, .github/workflows/dmg-window.yml]
   workflow_dispatch:
 
 permissions:
@@ -37,8 +37,8 @@ jobs:
           plutil -insert CFBundleIconFile -string "$name" "$plist"
           plutil -insert CFBundleIconName -string "$name" "$plist"
           mkdir -p "$RUNNER_TEMP/out"
-          tools/dmg.sh "$app" "$RUNNER_TEMP/out/ilo-mac-arm64.dmg"
-          hdiutil attach "$RUNNER_TEMP/out/ilo-mac-arm64.dmg"
+          tools/dmg.sh "$app" "$RUNNER_TEMP/out/woven-mac-arm64.dmg"
+          hdiutil attach "$RUNNER_TEMP/out/woven-mac-arm64.dmg"
           ls -la "/Volumes/$name"
           xattr -px com.apple.FinderInfo "/Volumes/$name"
           echo "volume=/Volumes/$name" >> "$GITHUB_ENV"

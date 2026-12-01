@@ -1,8 +1,10 @@
 {
   "name": "woven-site",
   "compatibility_date": "2026-10-29",
+  "main": "./src/worker.ts",
   "assets": {
     "directory": "./dist/client",
+    "binding": "ASSETS",
     "html_handling": "drop-trailing-slash",
     "not_found_handling": "404-page",
   },

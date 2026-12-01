@@ -3257,7 +3257,7 @@ void host_watch_active(void (*became_active)(void)) {
   WatchForeground();
 }
 
-constexpr wchar_t kProgId[] = L"IloHTML";
+constexpr wchar_t kProgId[] = L"WovenHTML";
 
 bool ChoiceIsOurs(const wchar_t* scheme) {
   std::wstring path =
@@ -3307,7 +3307,7 @@ bool host_is_default_browser(void) {
 }
 
 void host_make_default_browser(void (*answered)(void)) {
-  ShellExecuteW(nullptr, L"open", L"ms-settings:defaultapps?registeredAppUser=ilo", nullptr,
+  ShellExecuteW(nullptr, L"open", L"ms-settings:defaultapps?registeredAppUser=woven", nullptr,
                 nullptr, SW_SHOWNORMAL);
   Later([answered] { answered(); });
 }

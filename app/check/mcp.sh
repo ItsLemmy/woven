@@ -1436,7 +1436,7 @@ if [ "$driven" = 1 ] && [ "$major" -ge 157 ]; then
   esac
   closed=$(call close_tab "{\"tab\":$linked}")
   case "$closed" in "Closed tab $linked."*) ;; *) fail "closing the link's tab answered: $closed" ;; esac
-  went="The click went through. Its page then went on to a site with no secure connection, which ilo doesn't open for a task, so the tab closed. Don't repeat the click."
+  went="The click went through. Its page then went on to a site with no secure connection, which woven doesn't open for a task, so the tab closed. Don't repeat the click."
   printf '%s' "<!doctype html><title>Leaving page</title>
 <a href=\"#\" onclick=\"location.replace('http://$plain/split-a.html'); return false\">Leave page</a>" > "$out/site/replace-plain.html"
   opened=$(call open_tab "{\"url\":\"localhost:$port/replace-plain.html\"}")
@@ -1453,7 +1453,7 @@ if [ "$driven" = 1 ] && [ "$major" -ge 157 ]; then
   one_stopped "a click whose page put it in its own place"
   await_log "^browser: tab $replaced closed\$" \
     "the agent's tab $replaced, with no page behind the one that never opened, stayed open: $(grep "^browser: page $replaced " "$log" | tail -1)"
-  stepped="The step went through. The page then went on to a site with no secure connection, which ilo doesn't open for a task, so the tab closed. Don't repeat the step."
+  stepped="The step went through. The page then went on to a site with no secure connection, which woven doesn't open for a task, so the tab closed. Don't repeat the step."
   printf '%s' "<!doctype html><title>Leaving form</title>
 <form onsubmit=\"location.replace('http://$plain/split-a.html'); return false\">
 <input aria-label=\"Leaving field\"><button>Send</button></form>" > "$out/site/submit-plain.html"
@@ -1478,7 +1478,7 @@ if [ "$driven" = 1 ] && [ "$major" -ge 157 ]; then
 <script>location.replace('http://$plain/split-a.html')</script>" > "$out/site/goes-plain.html"
   count_stopped
   answer=$(call open_tab "{\"url\":\"localhost:$port/goes-plain.html\"}")
-  [ "$answer" = "error: Not opened: the page went on to a site with no secure connection, which ilo doesn't open for a task." ] ||
+  [ "$answer" = "error: Not opened: the page went on to a site with no secure connection, which woven doesn't open for a task." ] ||
     fail "open_tab of a page that went on to http://$plain by itself as it loaded answered: $answer"
   one_stopped "an open whose page went on to it by itself"
   gone=$(sed -n "s/.*browser: tab \([0-9]*\) not secure, not opened: an agent's tab\$/\1/p" "$log" | tail -1)
@@ -3109,29 +3109,39 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   send key escape
   await_log "^browser: page $opened_tab dialog answered cancel\$" "Esc didn't cancel the agent's sign-in"
   await_log "^browser: title $opened_tab signed out\$" "a cancelled sign-in didn't show what the site sent"
-  moved_on "$opened_tab" "" "the tab for the site's sign-in, cancelled"
-  waited=$(next_answer) || fail "the browser didn't answer the navigate that met the cancelled sign-in"
-  waited=$(printf '%s\n' "$waited" | answered navigate)
-  case "$waited" in
-    "A browser sign-in dialog opened on the tab, so the browser handed the tab to the user and this call waited. Nothing they typed is shown. The user handed tab $opened_tab back. Take a snapshot to see where it is now.") ;;
-    *) fail "the navigate that met the cancelled sign-in answered: $waited" ;;
-  esac
+  await_log "^browser: loaded $opened_tab http://[^ ]*/sign-in?agent\$" "the page the cancelled sign-in left didn't load"
+  send state
+  [ "$(grep -c "^browser: agent mcp-client held $opened_tab moved on\$" "$log")" = "$goes" ] ||
+    fail "a cancelled sign-in took the step back from the user"
   asks=$(grep -c "$asked" "$log" || true)
   settled=$(grep -c '^browser: dialog settled$' "$log" || true)
-  request navigate "{\"tab\":$opened_tab,\"url\":\"$sign_in_host:$port/sign-in?again\"}" >&4
-  await_more "$asked" "$asks" || fail "the site's second sign-in didn't ask"
-  await_more '^browser: dialog settled$' "$settled" || fail "the second sign-in didn't show over the page watched"
-  [ "$(grep -c "^browser: agent mcp-client hands off $opened_tab: $sign_in_why\$" "$log")" = 2 ] ||
-    fail "the agent's second navigate to the sign-in didn't hand the tab to the user afresh"
-  goes=$(grep -c "^browser: agent mcp-client held $opened_tab moved on\$" "$log" || true)
-  rows=$(grep -c '^browser: agent logged mcp-client moved on ' "$log" || true)
+  send flags cmd
+  send key r cmd
+  send flags
+  await_more "$asked" "$asks" || fail "the user's reload of the cancelled sign-in didn't ask again"
+  await_more '^browser: dialog settled$' "$settled" || fail "the sign-in the reload asked for didn't show over the page watched"
+  ../tools/window-screenshot.sh "$pid" "$out/agent-sign-in-handed.png" || fail "no window to capture"
+  asks=$(grep -c "$asked" "$log" || true)
+  settled=$(grep -c '^browser: dialog settled$' "$log" || true)
+  accepts=$(grep -c "^browser: page $opened_tab dialog answered accept\$" "$log" || true)
+  send type ada
+  send key tab
+  send type wrong
+  send key return
+  await_more "^browser: page $opened_tab dialog answered accept\$" "$accepts" || fail "↩ didn't send the wrong password"
+  await_more "$asked" "$asks" || fail "the site didn't ask again for a wrong password"
+  await_more '^browser: dialog settled$' "$settled" || fail "the sign-in asked again didn't show"
+  [ "$(grep -c "^browser: agent mcp-client held $opened_tab moved on\$" "$log")" = "$goes" ] ||
+    fail "the hand-off ended though the site asked again for the sign-in"
+  accepts=$(grep -c "^browser: page $opened_tab dialog answered accept\$" "$log" || true)
   send type ada
   send key tab
   send type zq7lovelace
   send key return
-  await_log "^browser: page $opened_tab dialog answered accept\$" "↩ didn't sign in in the agent's tab"
+  await_more "^browser: page $opened_tab dialog answered accept\$" "$accepts" || fail "↩ didn't sign in in the agent's tab"
   await_log "^browser: title $opened_tab signed in ada\$" "the site didn't take the user's sign-in"
   moved_on "$opened_tab" "" "the tab for the site's sign-in"
+  ../tools/window-screenshot.sh "$pid" "$out/agent-sign-in-back.png" || fail "no window to capture"
   waited=$(next_answer) || fail "the browser didn't answer the navigate that met the sign-in"
   waited=$(printf '%s\n' "$waited" | answered navigate)
   case "$waited" in

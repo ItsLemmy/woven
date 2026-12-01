@@ -68,16 +68,10 @@ green() {
 }
 commit=$(look_green) source="look-build marked it green"
 if [ -z "$commit" ]; then
-  source="CI and UI on Linux passed on it, as no commit has a look-build mark"
-  ui=$(green app-linux.yml)
-  for sha in $(green ci.yml); do
-    if grep -qx "$sha" <<<"$ui"; then
-      commit=$sha
-      break
-    fi
-  done
+  source="CI passed on it, as no commit has a look-build mark"
+  commit=$(green ci.yml | head -n 1)
 fi
-[ -n "$commit" ] || skip "no commit on $branch is marked look-build green or has CI and UI on Linux green"
+[ -n "$commit" ] || skip "no commit on $branch is marked look-build green or has CI green"
 installed=$(cat "$work/installed" 2>/dev/null || true)
 if [ "$installed" = "$commit" ] && [ -d "$to/$name.app" ]; then
   skip "$to/$name.app is $commit already"

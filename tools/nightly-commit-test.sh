@@ -57,6 +57,14 @@ expect "$c1" true "an engine on main's line, its core unchanged since"
 history
 commit c0
 engine mac "$c0"
+engine windows "$c0"
+commit c1 engine/README.md docs
+commit c2 app.txt app
+expect "$c2" true "a docs edit in engine/ after the engine"
+
+history
+commit c0
+engine mac "$c0"
 commit c1 app.txt app
 commit c2 core/a.cc 'int a = 2;'
 commit c3 app.txt app2

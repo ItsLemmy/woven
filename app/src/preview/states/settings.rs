@@ -432,7 +432,7 @@ impl gpui::Render for PicturesPage {
                     .then(|| {
                         cli::flatpak_line(&browser::agents::bridge::launch(
                             std::path::Path::new("/app/ilo/mcp-bridge"),
-                            Some("app.ilo.browser"),
+                            Some(env!("APP_ID")),
                         ))
                     })
                     .flatten();

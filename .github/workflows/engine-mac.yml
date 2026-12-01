@@ -86,20 +86,17 @@ jobs:
       FROM_RUN: ${{ needs.tree.outputs.run }}
       FROM_NAME: ${{ needs.tree.outputs.name }}
     outputs: &outputs
-      finished: ${{ steps.stage.outputs.finished || join(needs.*.outputs.finished) }}
+      finished: ${{ steps.stage.outputs.finished }}
     defaults: &defaults
       run:
         shell: bash
     steps: &steps
-      - if: join(needs.*.outputs.finished) != 'true'
-        run: echo "start=$(date +%s)" >> "$GITHUB_ENV"
-      - if: join(needs.*.outputs.finished) != 'true'
-        uses: actions/checkout@v4
+      - run: echo "start=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
       - name: Free disk
-        if: join(needs.*.outputs.finished) != 'true'
         run: |
           sudo rm -rf "$ANDROID_HOME"
           for x in /Applications/Xcode_*.app; do
@@ -111,14 +108,12 @@ jobs:
           sudo mdutil -a -i off || true
 
       - name: Tools
-        if: join(needs.*.outputs.finished) != 'true'
         run: |
           brew install -q ninja go esbuild typescript coreutils uv node >/dev/null
           xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
 
       - id: tree
         name: Find the tree
-        if: join(needs.*.outputs.finished) != 'true'
         run: |
           version=$(git config -f engine/pins.ini chromium.version)
           echo "name=engine-mac-tree-$version" >> "$GITHUB_OUTPUT"
@@ -127,15 +122,16 @@ jobs:
           else
             printf 'run=%s\nfrom=%s\n' "$FROM_RUN" "$FROM_NAME" | tee -a "$GITHUB_OUTPUT"
           fi
-      - if: ${{ join(needs.*.outputs.finished) != 'true' && steps.tree.outputs.run != '' }}
+      - if: ${{ steps.tree.outputs.run != '' }}
         uses: actions/download-artifact@v4
         with:
           name: ${{ steps.tree.outputs.from }}
           path: ${{ runner.temp }}/tree
           run-id: ${{ steps.tree.outputs.run }}
           github-token: ${{ github.token }}
-      - if: ${{ join(needs.*.outputs.finished) != 'true' && steps.tree.outputs.run != '' }}
+      - if: ${{ steps.tree.outputs.run != '' }}
         run: |
+          mkdir -p /Users/runner/work/ilo && ln -sfn "$GITHUB_WORKSPACE" /Users/runner/work/ilo/ilo
           zstd -dc "$RUNNER_TEMP/tree/tree.tar.zst" | tar -xf - -C engine
           rm -rf "$RUNNER_TEMP/tree"
           version=$(git config -f engine/pins.ini chromium.version)
@@ -151,7 +147,6 @@ jobs:
 
       - id: stage
         name: Build
-        if: join(needs.*.outputs.finished) != 'true'
         env:
           NINJA_STATUS: '[%f/%t] '
           BUILD_JOBS: '4'
@@ -168,7 +163,7 @@ jobs:
           status=0
           gtimeout -k 5m -s INT $(( start + 315 * 60 - $(date +%s) )) engine/build.sh >"$log" 2>&1 || status=$?
           kill "$sampler" || true
-          steps=$(grep -ao '^\[[0-9]*/[0-9]*\]' "$log" | tail -1)
+          steps=$(grep -ao '^\[[0-9]*/[0-9]*\]' "$log" | tail -1 || true)
           case $status in
           0) finished=true ;;
           124) finished=false ;;
@@ -241,6 +236,7 @@ jobs:
 
   build-2:
     needs: build-1
+    if: needs.build-1.outputs.finished != 'true'
     runs-on: macos-26
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
@@ -250,6 +246,7 @@ jobs:
     steps: *steps
   build-3:
     needs: build-2
+    if: needs.build-2.outputs.finished != 'true'
     runs-on: macos-26
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
@@ -259,6 +256,7 @@ jobs:
     steps: *steps
   build-4:
     needs: build-3
+    if: needs.build-3.outputs.finished != 'true'
     runs-on: macos-26
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
@@ -268,6 +266,7 @@ jobs:
     steps: *steps
   build-5:
     needs: build-4
+    if: needs.build-4.outputs.finished != 'true'
     runs-on: macos-26
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
@@ -277,6 +276,7 @@ jobs:
     steps: *steps
   build-6:
     needs: build-5
+    if: needs.build-5.outputs.finished != 'true'
     runs-on: macos-26
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
@@ -286,6 +286,7 @@ jobs:
     steps: *steps
   build-7:
     needs: build-6
+    if: needs.build-6.outputs.finished != 'true'
     runs-on: macos-26
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
@@ -295,6 +296,7 @@ jobs:
     steps: *steps
   build-8:
     needs: build-7
+    if: needs.build-7.outputs.finished != 'true'
     runs-on: macos-26
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
@@ -304,11 +306,12 @@ jobs:
     steps: *steps
 
   publish:
-    needs: build-8
+    needs: [build-1, build-2, build-3, build-4, build-5, build-6, build-7, build-8]
+    if: ${{ !cancelled() && needs.build-1.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - if: needs.build-8.outputs.finished != 'true'
+      - if: ${{ !contains(needs.*.outputs.finished, 'true') }}
         run: |
           echo "::error::The build didn't finish in 8 stages. Dispatch Engine on macOS again with tree $GITHUB_RUN_ID, within a day, to carry on from its tree."
           exit 1
@@ -353,8 +356,8 @@ jobs:
             "$RUNNER_TEMP/engine/Chromium-mac-arm64-dSYMs.tar.xz" "$RUNNER_TEMP/engine/Chromium-mac-arm64-dSYMs.tar.xz.sha256"
 
   prune:
-    needs: build-8
-    if: needs.build-8.outputs.finished == 'true'
+    needs: [build-1, build-2, build-3, build-4, build-5, build-6, build-7, build-8]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && contains(needs.*.outputs.finished, 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

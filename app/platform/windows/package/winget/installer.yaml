@@ -8,12 +8,12 @@ InstallModes:
 - silent
 - silentWithProgress
 UpgradeBehavior: install
-ProductCode: app.ilo.browser_is1
+ProductCode: app.woven.browser_is1
 ReleaseDate: @DATE@
 AppsAndFeaturesEntries:
 - DisplayName: @NAME@
   Publisher: @PUBLISHER@
-  ProductCode: app.ilo.browser_is1
+  ProductCode: app.woven.browser_is1
 Installers:
 - Architecture: x64
   InstallerUrl: @URL@

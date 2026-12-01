@@ -332,14 +332,14 @@ PY
     expect_late '^browser: agent ilo-command \(connected\|couldn.t connect: .*\)$' "Add didn't finish"
     logged '^browser: agent ilo-command connected$' ||
       fail "Add failed: $(sed -n 's/^browser: agent ilo-command couldn.t connect: //p' "$log" | tail -1)"
-    [ "$(readlink "$bin/$product")" = "$program" ] ||
-      fail "Add linked ~/.local/bin/$product to '$(readlink "$bin/$product")', not $program"
-    [ "$(stat -f %Lp "$profile/$product-command")" = 600 ] ||
-      fail "the agent file is mode $(stat -f %Lp "$profile/$product-command"), not 600"
-    tabs=$(ilo "$bin/$product" tabs --as Checker 2>&1) || fail "ilo tabs failed ($?): $tabs"
+    [ "$(readlink "$bin/$name")" = "$program" ] ||
+      fail "Add linked ~/.local/bin/$name to '$(readlink "$bin/$name")', not $program"
+    [ "$(stat -f %Lp "$profile/$name-command")" = 600 ] ||
+      fail "the agent file is mode $(stat -f %Lp "$profile/$name-command"), not 600"
+    tabs=$(ilo "$bin/$name" tabs --as Checker 2>&1) || fail "ilo tabs failed ($?): $tabs"
     expect '^browser: agent ilo-command hello from Checker$' "ilo tabs didn't reach the browser as the ilo command"
-    help=$(ilo "$bin/$product" help 2>&1) || fail "ilo help failed ($?): $help"
-    case $help in *"$product click <ref>"*) ;; *) fail "ilo help listed no click: $help" ;; esac
+    help=$(ilo "$bin/$name" help 2>&1) || fail "ilo help failed ($?): $help"
+    case $help in *"$name click <ref>"*) ;; *) fail "ilo help listed no click: $help" ;; esac
     settings_tab General
     settings_tab 'Other apps'
     in_sight "ilo-command remove" || fail "the added row drew no Remove"
@@ -353,11 +353,11 @@ PY
     click_in_sight "ilo-command remove"
     expect '^browser: agent ilo-command disconnected$' "a click on Remove didn't remove the ilo command"
     for _ in $(seq 100); do
-      [ -e "$bin/$product" ] || [ -L "$bin/$product" ] || [ -e "$profile/$product-command" ] || break
+      [ -e "$bin/$name" ] || [ -L "$bin/$name" ] || [ -e "$profile/$name-command" ] || break
       sleep 0.1
     done
-    [ ! -L "$bin/$product" ] || fail "Remove left the link"
-    [ ! -e "$profile/$product-command" ] || fail "Remove left the agent file"
+    [ ! -L "$bin/$name" ] || fail "Remove left the link"
+    [ ! -e "$profile/$name-command" ] || fail "Remove left the agent file"
     [ "$(ls "$bin")" = tool ] && [ "$(cat "$bin/tool")" = kept ] ||
       fail "Remove didn't leave ~/.local/bin as it was: $(ls -l "$bin")"
     code=0
@@ -402,12 +402,12 @@ EOF
       fail "Add failed: $(sed -n 's/^browser: agent ilo-command couldn.t connect: //p' "$log" | tail -1)"
     last=$(python3 -I "$out/user-path.py" last "$out/user-path.json" | tr -d '\r')
     [ "$last" = "$entry" ] || fail "Add didn't put $entry last on the user's PATH: its last entry is '$last'"
-    [ -s "$profile/$product-command" ] || fail "Add wrote no agent file in $profile"
-    ilo() { BROWSER_PROFILE_DIR=$(cygpath -w "$profile") "$app/bin/$product.exe" "$@"; }
+    [ -s "$profile/$name-command" ] || fail "Add wrote no agent file in $profile"
+    ilo() { BROWSER_PROFILE_DIR=$(cygpath -w "$profile") "$app/bin/$name.exe" "$@"; }
     tabs=$(ilo tabs --as Checker 2>&1) || fail "ilo tabs failed ($?): $tabs"
     expect '^browser: agent ilo-command hello from Checker$' "ilo tabs didn't reach the browser as the ilo command"
     help=$(ilo help 2>&1) || fail "ilo help failed ($?): $help"
-    case $help in *"$product click <ref>"*) ;; *) fail "ilo help listed no click: $help" ;; esac
+    case $help in *"$name click <ref>"*) ;; *) fail "ilo help listed no click: $help" ;; esac
     python3 -I "$out/user-path.py" restore "$out/user-path.json" || fail "couldn't take the entry off the PATH"
     settings_tab General
     settings_tab 'Other apps'
@@ -431,16 +431,16 @@ EOF
     click_in_sight "ilo-command remove"
     expect '^browser: agent ilo-command disconnected$' "a click on Remove didn't remove the ilo command"
     for _ in $(seq 100); do
-      [ -e "$profile/$product-command" ] || break
+      [ -e "$profile/$name-command" ] || break
       sleep 0.1
     done
-    [ ! -e "$profile/$product-command" ] || fail "Remove left the agent file"
+    [ ! -e "$profile/$name-command" ] || fail "Remove left the agent file"
     changed=$(python3 -I "$out/user-path.py" same "$out/user-path.json" | tr -d '\r')
     [ -z "$changed" ] || fail "Remove didn't leave the user's PATH as it was: it's $changed"
     code=0
     gone=$(ilo tabs 2>&1) || code=$?
     [ "$code" = 4 ] || fail "ilo after Remove ended $code, not 4: $gone"
-    commanded="; Add puts bin\\$product.exe's folder last on the user's PATH, which reaches the browser as its own agent with help from its tools, with the entry taken off as an uninstall does the row is Add again and Add puts it back, and Remove leaves the PATH as it was"
+    commanded="; Add puts bin\\$name.exe's folder last on the user's PATH, which reaches the browser as its own agent with help from its tools, with the entry taken off as an uninstall does the row is Add again and Add puts it back, and Remove leaves the PATH as it was"
   fi
   quit
   rm -f "$agents_file"

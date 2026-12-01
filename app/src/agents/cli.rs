@@ -8,14 +8,24 @@ pub const PROGRAM: &str = if cfg!(windows) {
     "ilo-command"
 };
 
-pub const LINK: &str = env!("COMMAND_NAME");
+pub const LINK: &str = if cfg!(feature = "prod") {
+    env!("COMMAND_NAME")
+} else {
+    concat!(env!("COMMAND_NAME"), "-dev")
+};
 
-pub const FILE: &str = concat!(env!("COMMAND_NAME"), "-command");
+pub const FILE: &str = if cfg!(feature = "prod") {
+    concat!(env!("COMMAND_NAME"), "-command")
+} else {
+    concat!(env!("COMMAND_NAME"), "-dev-command")
+};
 
 pub const OLD_LINK: &str = if cfg!(feature = "rework") {
     LINK
+} else if cfg!(feature = "prod") {
+    crate::carry_over::FROM
 } else {
-    env!("APP_NAME")
+    "ilo-dev"
 };
 
 pub fn renamed(old: &str, new: &str) -> bool {
@@ -601,6 +611,21 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 #[cfg(test)]
+#[test]
+fn the_command_and_skill_keep_the_servers_name() {
+    assert_eq!(LINK, super::server_name());
+    assert_eq!(OLD_LINK, super::old_server_name());
+    assert_eq!(super::skill::name(), LINK);
+    assert_eq!(FILE, format!("{LINK}-command"));
+    if cfg!(feature = "prod") {
+        assert_eq!(LINK, env!("COMMAND_NAME"));
+    } else {
+        assert_eq!(LINK, format!("{}-dev", env!("COMMAND_NAME")));
+        assert_ne!(OLD_LINK, crate::carry_over::FROM);
+    }
+}
+
+#[cfg(test)]
 mod windows_tests {
     use super::*;
     use std::cell::RefCell;
@@ -990,13 +1015,16 @@ mod tests {
     #[test]
     fn add_again_takes_away_only_what_the_first_add_made() {
         let temp = Temp::new("add-again");
-        let install = install(&temp);
+        let install = Install {
+            old: "ilo".into(),
+            ..install(&temp)
+        };
         let local = install.folder.parent().unwrap().to_path_buf();
         std::fs::create_dir_all(local.parent().unwrap()).unwrap();
         std::fs::create_dir_all(install.file.parent().unwrap()).unwrap();
         let before = contents(&temp.0);
         std::fs::create_dir_all(&install.folder).unwrap();
-        let old_link = install.folder.join(OLD_LINK);
+        let old_link = install.folder.join(&install.old);
         std::os::unix::fs::symlink(&install.program, &old_link).unwrap();
         let first = Agent {
             address: "/s".into(),

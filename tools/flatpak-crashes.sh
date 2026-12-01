@@ -2,7 +2,7 @@
 set -eu
 out=$1
 mkdir -p "$out"
-crashpad=$HOME/.var/app/app.ilo.browser/config/ilo/Crashpad
+crashpad=$HOME/.var/app/app.woven.browser/config/woven/Crashpad
 check=$(cd "$(dirname "$0")/../app/check" && pwd)
 fail() {
   echo "FAIL: $*" >&2
@@ -27,7 +27,7 @@ pid_of() {
 page='data:text/html,<title>crash</title><h1>crash</h1>'
 launch() {
   log=$out/$1.log
-  flatpak run --env=BROWSER_URL="$page" --env=BROWSER_CHECK=1 app.ilo.browser > "$log" 2>&1 &
+  flatpak run --env=BROWSER_URL="$page" --env=BROWSER_CHECK=1 app.woven.browser > "$log" 2>&1 &
   fpid=$!
   for _ in $(seq 120); do
     grep -q '^browser: UI shown' "$log" && break
@@ -42,7 +42,7 @@ launch() {
   fail "the Flatpak started no renderer and GPU process: $(procs | tr '\n' ' ')"
 }
 stop() {
-  flatpak kill app.ilo.browser 2> /dev/null || true
+  flatpak kill app.woven.browser 2> /dev/null || true
   wait "$fpid" 2> /dev/null || true
 }
 

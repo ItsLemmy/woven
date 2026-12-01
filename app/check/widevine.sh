@@ -1,7 +1,7 @@
 # check.sh runs this at 770, only when named.
 
 if [ "$(uname)" != Linux ]; then
-  echo "skip: widevine. Only Linux gets Google's Widevine module (decision 1)."
+  echo "skip: widevine. Only Linux gets Google's Widevine module."
   return 0
 fi
 serve

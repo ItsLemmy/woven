@@ -13,7 +13,15 @@ const JOBS = {
     SPLIT_KEYS,
   ],
   core_linux: [/^core\//, /^engine\//, /^\.github\/workflows\/core-linux\.yml$/],
-  app_linux: [/^app\//, /^core\/public\//, SPLIT_KEYS, /^\.github\/workflows\/app-linux\.yml$/],
+  app_linux: [
+    /^app\//,
+    /^core\/public\//,
+    SPLIT_KEYS,
+    /^tools\/(headless|parity)\.sh$/,
+    /^\.github\/workflows\/app-linux\.yml$/,
+    /^\.github\/actions\/apt-install\//,
+    /^\.github\/scripts\/apt-mirrors\.sh$/,
+  ],
   app_mac: [
     /^app\/(?!check\/)/,
     /^core\/public\//,
@@ -35,13 +43,37 @@ const JOBS = {
     /^\.github\/workflows\/mobile-ios\.yml$/,
   ],
   site: [/^site\//, /^\.github\/workflows\/site\.yml$/],
+  check_scripts: [
+    /^app\/check\.sh$/,
+    /^app\/check\/([^/]+\/)?[^/]+\.sh$/,
+    /^app\/check\/quarantine\./,
+    /^app\/src\//,
+    /^app\/platform\//,
+    /^core\//,
+    /^tools\//,
+    /^\.github\/workflows\//,
+    /^\.github\/sparkle-mac-proof\/[^/]+\.sh$/,
+    /^\.github\/scripts\/runs\.sh$/,
+  ],
+  browser: [
+    /^app\/(?!platform\/windows\/|windows\/|check\/[^/]+\.sh$)/,
+    /^app\/check\/(lib|load|tabs|keys|blank|everyday|quarantine)\.sh$/,
+    /^core\/public\//,
+    SPLIT_KEYS,
+    /^engine\/(fetch\.sh|prebuilt\.ini)$/,
+    /^tools\/(window-screenshot\.(sh|swift)|headless\.sh)$/,
+    /^\.github\/workflows\/check-(mac|linux)\.yml$/,
+    /^\.github\/scripts\/(runs|main-check|app-artifact)\.sh$/,
+  ],
 };
+
+const CORE_IMPL = [/^core\/(?!public\/|split_keys_layouts\.txt$)/, /^engine\/series$/];
 
 const RUNS_EVERYTHING = [
   /^\.github\/workflows\/ci\.yml$/,
   /^\.github\/scripts\/tree-proven\.sh$/,
   /^\.github\/actions\/tree-proof\//,
-  /^\.github\/scripts\/ci-changes\.cjs$/,
+  /^\.github\/scripts\/ci-changes\.(cjs|sh)$/,
   /^\.github\/actions\/ci-changes\//,
   /^tools\/core-same\.sh$/,
 ];
@@ -58,16 +90,21 @@ const INERT = [
 
 function decide(files) {
   const needed = Object.fromEntries(Object.keys(JOBS).map((job) => [job, files === null]));
+  let runsAll = files === null;
+  let touchesCoreImpl = false;
   for (const file of files ?? []) {
     if (file.endsWith(".md")) continue;
+    if (CORE_IMPL.some((rule) => rule.test(file))) touchesCoreImpl = true;
     const owners = Object.keys(JOBS).filter((job) => JOBS[job].some((rule) => rule.test(file)));
-    if (owners.length > 0) {
+    if (owners.length > 0 && !RUNS_EVERYTHING.some((rule) => rule.test(file))) {
       for (const job of owners) needed[job] = true;
     } else if (RUNS_EVERYTHING.some((rule) => rule.test(file)) || !INERT.some((rule) => rule.test(file))) {
       console.error(`Runs everything: ${file}`);
+      runsAll = true;
       for (const job of Object.keys(needed)) needed[job] = true;
     }
   }
+  if (!runsAll && touchesCoreImpl) needed.browser = false;
   return needed;
 }
 

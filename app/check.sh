@@ -111,7 +111,7 @@ if windows; then
 elif [ -n "${BROWSER_FLATPAK:-}" ]; then
   app=/app/ilo
   flatpak_browser() {
-    set -- app.ilo.browser "$@"
+    set -- app.woven.browser "$@"
     for name in $(env | sed -n 's/^\(BROWSER_[A-Z0-9_]*\)=.*/\1/p'); do
       eval "set -- \"--env=$name=\${$name}\" \"\$@\""
     done

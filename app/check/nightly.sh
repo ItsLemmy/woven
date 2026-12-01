@@ -149,7 +149,7 @@ nightly_logged() {
 }
 nightly_registry() {
   WHAT="$1" powershell.exe -NoProfile -NonInteractive -Command '
-    $key = "HKCU:\Software\ilo\Updates (check)"
+    $key = "HKCU:\Software\woven\Updates (check)"
     if ($env:WHAT -eq "remove") {
       Remove-Item -Path $key -Recurse -Force -ErrorAction SilentlyContinue
       exit 0

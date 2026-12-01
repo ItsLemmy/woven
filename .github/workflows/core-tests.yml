@@ -21,7 +21,7 @@ concurrency:
 jobs:
   wait:
     name: Releases first
-    if: github.repository == 'MartinPTielemans/ilo'
+    if: (github.repository == 'MartinPTielemans/ilo' || github.repository == 'MartinPTielemans/woven')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.yielded && 310 || 5 }}
     permissions:

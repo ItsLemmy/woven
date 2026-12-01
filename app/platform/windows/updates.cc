@@ -48,7 +48,7 @@ constexpr bool kCheckBuild = false;
 
 constexpr ULONGLONG kInterval = 8ULL * 60 * 60 * 10'000'000;
 constexpr const wchar_t* kSettings =
-    kCheckBuild ? L"Software\\ilo\\Updates (check)" : L"Software\\ilo\\Updates";
+    kCheckBuild ? L"Software\\woven\\Updates (check)" : L"Software\\woven\\Updates";
 constexpr wchar_t kInstalling[] = L"Installing";
 constexpr wchar_t kInstallingNotes[] = L"InstallingNotes";
 constexpr size_t kMostFeed = 4 << 20;
@@ -119,7 +119,7 @@ std::wstring DownloadFolder() {
   PWSTR local = nullptr;
   std::wstring folder;
   if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-    folder = std::wstring(local) + L"\\ilo\\Updates\\";
+    folder = std::wstring(local) + L"\\woven\\Updates\\";
   }
   CoTaskMemFree(local);
   return folder;
@@ -194,7 +194,7 @@ bool Get(const std::string& url, const std::function<bool(const uint8_t*, DWORD)
   const std::wstring path = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) +
                             std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
   bool done = false;
-  HINTERNET session = WinHttpOpen(L"ilo/" WIDE(APP_VERSION), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+  HINTERNET session = WinHttpOpen(L"woven/" WIDE(APP_VERSION), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   HINTERNET connection =
       session ? WinHttpConnect(session, host.c_str(), parts.nPort, 0) : nullptr;
@@ -372,7 +372,7 @@ bool Download(const Update& update) {
   for (char c : update.version) {
     name += isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' ? c : '_';
   }
-  const std::wstring installer = folder + L"ilo-" + Wide(name) + L"-x64-setup.exe";
+  const std::wstring installer = folder + L"woven-" + Wide(name) + L"-x64-setup.exe";
   const std::wstring part = installer + L".part";
   HANDLE file = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                             FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -604,7 +604,7 @@ void host_finish_update(void) {
     fprintf(stderr, "browser: update didn't start installing (%lu)\n", GetLastError());
     return;
   }
-  fprintf(stderr, "browser: update installing as ilo quits%s\n",
+  fprintf(stderr, "browser: update installing as woven quits%s\n",
           g_relaunch ? ", then relaunching" : "");
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
