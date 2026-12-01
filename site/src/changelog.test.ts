@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
-import { CLIPS, RELEASES, isOut, published } from "./changelog";
+import { CLIPS, RELEASES, anchor, isOut, published, titled } from "./changelog";
 
 describe("the changelog", () => {
   it("has every file each clip it names needs", () => {
@@ -12,9 +12,18 @@ describe("the changelog", () => {
   });
 
   it("gives each release one anchor, its version, which the app's update notes link to", () => {
-    const versions = RELEASES.map((release) => release.version);
-    expect(new Set(versions).size).toBe(versions.length);
-    for (const version of versions) expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    const anchors = RELEASES.map(anchor);
+    expect(new Set(anchors).size).toBe(anchors.length);
+    for (const release of RELEASES) expect(release.version).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it("names ilo's releases apart from woven's, which started again at 0.1.0", () => {
+    const ilo = { version: "0.1.0", name: "ilo" as const, summary: "", changes: [] };
+    const woven = { version: "0.1.0", summary: "", changes: [] };
+    expect([anchor(woven), anchor(ilo)]).toEqual(["0.1.0", "ilo-0.1.0"]);
+    expect([titled(woven), titled(ilo)]).toEqual(["0.1.0", "ilo 0.1.0"]);
+    expect(isOut({ ...ilo, date: "1 November 2026" }, "0.1.0")).toBe(true);
+    expect(isOut({ ...ilo, date: "1 November 2026" }, "0.2.0")).toBe(true);
   });
 
   it("shows a release once it has its day and, where the deploy lists them, is published", () => {

@@ -10,17 +10,15 @@ body:
         woven is its own browser. Proposals are judged on the problem they solve and how cleanly
         they fit woven rather than on matching another browser.
 
-        Before asking, read:
+        Off the table: Electron as the product, WebKit or Gecko as the desktop engine, closed
+        source, paid features, ads and license checks.
 
-        - [docs/decisions.md](https://github.com/MartinPTielemans/ilo/blob/main/docs/decisions.md):
-          settled choices. What's off the table stays off: Electron as the product, WebKit or
-          Gecko as the desktop engine, closed source, paid features, ads and license checks.
-          A decision reopens only with the evidence its "Revisit" line names.
-        - [docs/ux-principles.md](https://github.com/MartinPTielemans/ilo/blob/main/docs/ux-principles.md):
-          woven's design principles for layout, motion and interaction.
+        Before asking, read
+        [docs/ux-principles.md](https://github.com/MartinPTielemans/woven/blob/main/docs/ux-principles.md):
+        woven's design principles for layout, motion and interaction.
 
         Asking for something isn't asking for a PR. Agree on direction here first
-        ([CONTRIBUTING.md](https://github.com/MartinPTielemans/ilo/blob/main/CONTRIBUTING.md)).
+        ([CONTRIBUTING.md](https://github.com/MartinPTielemans/woven/blob/main/CONTRIBUTING.md)).
 
   - type: checkboxes
     id: checks
@@ -28,8 +26,6 @@ body:
       label: Before submitting
       options:
         - label: I searched existing issues and found no duplicate.
-          required: true
-        - label: I read docs/decisions.md and this doesn't reopen a settled decision without the evidence it asks for.
           required: true
 
   - type: textarea

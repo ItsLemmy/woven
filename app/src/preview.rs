@@ -2702,11 +2702,6 @@ fn main() {
                             (id, name.into(), color, 0, icon.into(), agent, "".into())
                         })
                         .collect();
-                    let moved_rich =
-                        states::var("PREVIEW_ONBOARDING_MOVED").as_deref() == Ok("rich");
-                    if moved_rich {
-                        spaces[0].2 = Some(MORE_COLORS[0]);
-                    }
                     if let Some(theme) = preview_theme() {
                         spaces[0].2 = Some(theme.main_color());
                         spaces[0].6 = theme.to_text().into();
@@ -2772,10 +2767,7 @@ fn main() {
                     });
                     browser.report_archive(cx);
                     browser.report_downloads(cx);
-                    let moved = states::var("PREVIEW_ONBOARDING_MOVED").ok();
-                    let onboarding_step = states::var("PREVIEW_ONBOARDING_STEP")
-                        .ok()
-                        .or(moved.as_ref().map(|_| "m1".into()));
+                    let onboarding_step = states::var("PREVIEW_ONBOARDING_STEP").ok();
                     let onboarding = states::var("PREVIEW_ONBOARDING")
                         .ok()
                         .or(onboarding_step.as_ref().map(|_| "1".into()));
@@ -3131,9 +3123,6 @@ fn main() {
                     if welcome {
                         shell.set_welcome(cx);
                     }
-                    if moved.as_deref() == Some("sparse") {
-                        shell.onboarding_sparse(cx);
-                    }
                     if let Some(given) = &onboarding {
                         let mut parts = given.split(':');
                         let appearance = parts.next();
@@ -3375,7 +3364,46 @@ fn main() {
                 })
                 .detach();
             }
-            if let Some(shell) = shell_window.filter(|_| states::var_os("PREVIEW_SWIPE").is_some())
+            let swipe = states::var("PREVIEW_SWIPE").ok();
+            if let Some(shell) = shell_window.filter(|_| swipe.as_deref() == Some("space")) {
+                cx.spawn(async move |cx| {
+                    let executor = cx.background_executor().clone();
+                    let wait = |ms| executor.timer(Duration::from_millis(ms));
+                    wait(1000).await;
+                    let fingers = |phase, x| {
+                        move |shell: &mut Shell,
+                              window: &mut gpui::Window,
+                              cx: &mut gpui::Context<Shell>| {
+                            shell.preview_fingers(x, phase, window, cx)
+                        }
+                    };
+                    for (stage, way, steps) in
+                        [("on", -0.7, 90), ("short", 0.25, 45), ("past", -0.25, 45)]
+                    {
+                        log!("browser: preview swipe {stage}");
+                        shell.update(cx, fingers(TouchPhase::Started, 0.)).ok();
+                        for _ in 0..steps {
+                            wait(16).await;
+                            let x = way * browser::shell::SIDEBAR_WIDTH / steps as f32 / 0.5;
+                            shell.update(cx, fingers(TouchPhase::Moved, x)).ok();
+                        }
+                        wait(200).await;
+                        shell.update(cx, fingers(TouchPhase::Ended, 0.)).ok();
+                        wait(1500).await;
+                    }
+                    log!("browser: preview swipe by key");
+                    shell
+                        .update(cx, |shell, _, cx| {
+                            shell.run(Command::SelectSpace(0), "preview", cx)
+                        })
+                        .ok();
+                    wait(2000).await;
+                    log!("browser: preview swipe done");
+                })
+                .detach();
+            }
+            if let Some(shell) =
+                shell_window.filter(|_| swipe.as_deref().is_some_and(|swipe| swipe != "space"))
             {
                 cx.spawn(async move |cx| {
                     let executor = cx.background_executor().clone();

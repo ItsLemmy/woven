@@ -1,0 +1,105 @@
+#!/bin/bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")/../.." && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+mkdir -p "$scratch/.github/scripts" "$scratch/tools" "$scratch/core/public" "$scratch/site" "$scratch/app"
+cp "$here/.github/scripts/ci-changes.sh" "$scratch/.github/scripts/"
+cp "$here/.github/scripts/ci-changes.cjs" "$scratch/.github/scripts/"
+cp "$here/tools/core-same.sh" "$scratch/tools/"
+cp "$here/core/public/browser_core.h" "$scratch/core/public/"
+printf 'site\n' > "$scratch/site/index.html"
+printf 'app\n' > "$scratch/app/main.rs"
+printf 'int x = 1;\n' > "$scratch/core/tab.cc"
+
+cd "$scratch"
+git init -q -b main
+git config user.name check
+git config user.email check@example.test
+git add -A
+git commit -q -m init
+m0=$(git rev-parse HEAD)
+git update-ref refs/remotes/origin/main "$m0"
+
+run_case() {
+  local name=$1 want_jobs=$2 want_abi=$3
+  shift 3
+  local out=$scratch/out
+  rm -f "$out"
+  env "$@" GITHUB_OUTPUT="$out" bash .github/scripts/ci-changes.sh >/dev/null
+  local got_jobs got_abi
+  got_jobs=$(awk -F= '$1 != "abi_breaking" && $2 == "true" { print $1 }' "$out" | LC_ALL=C sort | paste -sd, -)
+  got_abi=$(awk -F= '$1 == "abi_breaking" { print $2 }' "$out")
+  if [ "$got_jobs" != "$want_jobs" ] || [ "$got_abi" != "$want_abi" ]; then
+    echo "FAIL: $name: got jobs=[$got_jobs] abi=[$got_abi], want jobs=[$want_jobs] abi=[$want_abi]" >&2
+    exit 1
+  fi
+  echo "ok: $name"
+}
+
+git checkout -q -b feat/site "$m0"
+printf 'v1\n' >> site/index.html
+git commit -q -am 'site v1'
+b1=$(git rev-parse HEAD)
+
+git checkout -q main
+printf 'app v2\n' >> app/main.rs
+printf 'int y = 2;\n' >> core/tab.cc
+perl -0777 -i -pe 's/BC_EXPORT void bc_quit\(void\);/BC_EXPORT void bc_quit(void);\nBC_EXPORT void bc_probe_break(void);/' core/public/browser_core.h
+git commit -q -am 'main changes app and core ABI'
+m1=$(git rev-parse HEAD)
+git update-ref refs/remotes/origin/main "$m1"
+
+git checkout -q feat/site
+git merge -q --no-edit main
+b2=$(git rev-parse HEAD)
+printf 'v2\n' >> site/index.html
+git commit -q -am 'site v2'
+b3=$(git rev-parse HEAD)
+
+run_case "branch push merging main and touching site runs site only and ignores main's ABI break" \
+  "site" "false" \
+  EVENT_NAME=push GITHUB_REF=refs/heads/feat/site BEFORE_SHA="$m0"
+
+run_case "branch push after earlier site commit merging main and touching site runs site only" \
+  "site" "false" \
+  EVENT_NAME=push GITHUB_REF=refs/heads/feat/site BEFORE_SHA="$b1"
+
+git checkout -q "$b2"
+run_case "branch push that only merges main runs nothing and ignores main's ABI break" \
+  "" "false" \
+  EVENT_NAME=push GITHUB_REF=refs/heads/feat/site BEFORE_SHA="$b1"
+
+run_case "first push to branch that touched site and merged main runs site only" \
+  "site" "false" \
+  EVENT_NAME=push GITHUB_REF=refs/heads/feat/site BEFORE_SHA=0000000000000000000000000000000000000000
+
+git checkout -q main
+git checkout -q -b pr-merge "$m1"
+git merge -q --no-ff --no-edit "$b3"
+run_case "pull_request merge commit runs site only" \
+  "site" "false" \
+  EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge BEFORE_SHA=""
+
+git checkout -q main
+run_case "push to main still diffs BEFORE_SHA..HEAD" \
+  "app_linux,app_mac,check_scripts,core_linux,engine_windows" "true" \
+  EVENT_NAME=push GITHUB_REF=refs/heads/main BEFORE_SHA="$m0"
+
+git checkout -q -b feat/abi-break "$m0"
+perl -0777 -i -pe 's/BC_EXPORT void bc_quit\(void\);/BC_EXPORT void bc_quit(void);\nBC_EXPORT void bc_branch_break(void);/' core/public/browser_core.h
+git commit -q -am 'branch breaks ABI'
+a1=$(git rev-parse HEAD)
+git checkout -q main
+printf 'main doc\n' > site/from-main.html
+git add site/from-main.html
+git commit -q -m 'main adds site file'
+m2=$(git rev-parse HEAD)
+git update-ref refs/remotes/origin/main "$m2"
+git checkout -q feat/abi-break
+git merge -q --no-edit -X ours main
+run_case "branch that broke ABI stays abi_breaking after merging main" \
+  "" "true" \
+  EVENT_NAME=push GITHUB_REF=refs/heads/feat/abi-break BEFORE_SHA="$a1"

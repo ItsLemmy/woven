@@ -37,7 +37,7 @@ pub(crate) fn preview_account(state: &str, cx: &mut App) {
         server: match (&own, no_server) {
             (_, true) => "".into(),
             (Some(own), false) => own.clone().into(),
-            (None, false) => "https://sync.ilo.app".into(),
+            (None, false) => env!("SYNC_SERVER").into(),
         },
         default_server: !no_server && own.is_none(),
         email: "sam@example.com".into(),

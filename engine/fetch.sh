@@ -71,7 +71,7 @@ status=0
 ../tools/core-same.sh --abi "$commit" - core/public/browser_core.h || status=$?
 case $status in
 0) ;;
-1) none "core/public/browser_core.h has changed since the prebuilt engine (${commit:0:12}) other than by appending to bc_host or bc_api. Build the engine with engine/build.sh." ;;
+1) none "core/public/browser_core.h has changed since the prebuilt engine (${commit:0:12}) other than by additions an older engine can take (tools/core-same.sh --abi). Build the engine with engine/build.sh." ;;
 *) fail "couldn't compare core/public/browser_core.h with the prebuilt engine's (${commit:0:12})." ;;
 esac
 

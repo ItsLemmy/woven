@@ -53,9 +53,9 @@ rerun)
   while [ "$attempt" -lt "$GITHUB_RUN_ATTEMPT" ]; do
     jobs="repos/$repo/actions/runs/$GITHUB_RUN_ID/attempts/$attempt/jobs"
     failed=$(gh api "$jobs" --jq 'any(.jobs[];
-      (.name | startswith("check") or startswith("build")) and .conclusion == "failure"
+      (.name | sub("^.* / "; "") | startswith("check") or startswith("build")) and .conclusion == "failure"
         and (any(.steps[]; .name == "Engine" and .conclusion == "failure") | not))')
-    for job in $(gh api "$jobs" --jq '.jobs[] | select((.name | startswith("check")) and .conclusion == "success") | .id'); do
+    for job in $(gh api "$jobs" --jq '.jobs[] | select((.name | sub("^.* / "; "") | startswith("check")) and .conclusion == "success") | .id'); do
       [ "$failed" != true ] || break
       failed=$(gh api "repos/$repo/check-runs/$job/annotations" --jq 'any(.[]; .annotation_level == "failure")')
     done

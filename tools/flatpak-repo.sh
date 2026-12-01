@@ -4,7 +4,7 @@ fail() {
   echo "flatpak-repo: $*" >&2
   exit 1
 }
-[ $# -eq 4 ] || fail "usage: tools/flatpak-repo.sh <ilo.flatpak> <repo> <URL> <out>"
+[ $# -eq 4 ] || fail "usage: tools/flatpak-repo.sh <woven.flatpak> <repo> <URL> <out>"
 bundle=$1
 repo=$2
 url=${3%/}/
@@ -13,7 +13,7 @@ out=$4
 for tool in flatpak ostree gpg; do
   command -v "$tool" >/dev/null || fail "needs flatpak, ostree and gpg: no $tool."
 done
-id=app.ilo.browser
+id=app.woven.browser
 name=$(cat "$(dirname "$0")/../app/branding/name")
 flathub=https://dl.flathub.org/repo/flathub.flatpakrepo
 
@@ -37,8 +37,8 @@ branch=${ref##*/}
 
 mkdir -p "$out"
 flatpak build-bundle --repo-url="$url" --gpg-keys="$gpghome/public.gpg" --runtime-repo="$flathub" \
-  "$repo" "$out/ilo-linux-x86_64.flatpak" "$id" "$branch"
-cat >"$out/ilo.flatpakref" <<EOF
+  "$repo" "$out/woven-linux-x86_64.flatpak" "$id" "$branch"
+cat >"$out/woven.flatpakref" <<EOF
 [Flatpak Ref]
 Name=$id
 Branch=$branch

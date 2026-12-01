@@ -70,7 +70,9 @@ case "$(uname -s)" in
     cp -al .deps/engine build/Browser
     cp target/release/Browser.dll target/release/mcp-bridge.exe build/Browser/
     mkdir build/Browser/bin
-    cp target/release/ilo-command.exe "build/Browser/bin/$(cat branding/product).exe"
+    command=$(cat branding/product)
+    [ "${1:-}" = prod ] || command="$command-dev"
+    cp target/release/ilo-command.exe "build/Browser/bin/$command.exe"
     cp -R "$(./fetch-ublock.sh)" build/Browser/ublock
     ./copy-board.sh build/Browser/board
     # shellcheck disable=SC2086
@@ -193,9 +195,9 @@ plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 plutil -replace CFBundleVersion -string "$build" "$plist"
 plutil -replace LSMinimumSystemVersion -string 15.0 "$plist"
 rm -f "$app/Contents/Resources/scripting.sdef"
-cp platform/mac/ilo.sdef "$app/Contents/Resources/"
+cp platform/mac/woven.sdef "$app/Contents/Resources/"
 plutil -replace NSAppleScriptEnabled -bool YES "$plist"
-plutil -replace OSAScriptingDefinition -string ilo.sdef "$plist"
+plutil -replace OSAScriptingDefinition -string woven.sdef "$plist"
 rm "$app/Contents/Resources/app.icns"
 cp branding/Assets.car "branding/$icon.icns" "$app/Contents/Resources/"
 plutil -replace CFBundleIconFile -string "$icon" "$plist"

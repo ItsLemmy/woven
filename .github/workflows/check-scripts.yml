@@ -1,23 +1,11 @@
 name: Check scripts
 
 on:
-  push:
-    branches: ['**']
-    paths: [app/check.sh, 'app/check/*.sh', 'app/check/*/*.sh', 'app/check/quarantine.*',
-      'app/src/**', 'app/platform/**', 'core/**', 'tools/**', '.github/workflows/**',
-      '.github/sparkle-mac-proof/*.sh', .github/scripts/runs.sh]
-  pull_request:
-    paths: [app/check.sh, 'app/check/*.sh', 'app/check/*/*.sh', 'app/check/quarantine.*',
-      'app/src/**', 'app/platform/**', 'core/**', 'tools/**', '.github/workflows/**',
-      '.github/sparkle-mac-proof/*.sh', .github/scripts/runs.sh]
+  workflow_call:
   schedule:
     - cron: '53 4 * * *'
 
 permissions: {}
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
-  cancel-in-progress: true
 
 jobs:
   bash32:
@@ -156,7 +144,7 @@ jobs:
 
   quarantine:
     name: quarantine
-    if: github.event_name != 'schedule' || github.repository == 'MartinPTielemans/ilo'
+    if: github.event_name != 'schedule' || (github.repository == 'MartinPTielemans/ilo' || github.repository == 'MartinPTielemans/woven')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -174,8 +162,14 @@ jobs:
       - name: Lint the quarantine lists
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
-          sh app/check/quarantine.sh lint
+          if [ "$EVENT" = schedule ] || [ "$REF" = refs/heads/main ]; then
+            sh app/check/quarantine.sh lint
+          else
+            sh app/check/quarantine.sh lint --format
+          fi
           for os in mac windows linux; do
             sh app/check/quarantine.sh list "$os"
             echo

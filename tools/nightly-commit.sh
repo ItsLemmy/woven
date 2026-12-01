@@ -31,7 +31,7 @@ engine() {
 }
 fits() {
   local built
-  built=$(engine "$1" "$2") && tools/core-same.sh "$built" "$2" core engine
+  built=$(engine "$1" "$2") && tools/core-same.sh "$built" "$2" core engine ':(exclude)*.md'
 }
 
 head=$(git rev-parse HEAD)
@@ -47,8 +47,8 @@ while :; do
   done
   changed=
   if [ -n "$start" ]; then
-    for each in "$start" $(git rev-list --first-parent --reverse "$start..$head" -- core engine); do
-      tools/core-same.sh "$mac" "$each" core engine 2> /dev/null || { changed=$each; break; }
+    for each in "$start" $(git rev-list --first-parent --reverse "$start..$head" -- core engine ':(exclude)*.md'); do
+      tools/core-same.sh "$mac" "$each" core engine ':(exclude)*.md' 2> /dev/null || { changed=$each; break; }
     done
   fi
   if [ -z "$changed" ]; then

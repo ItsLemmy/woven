@@ -1,7 +1,7 @@
-"""ilo's icon where an engine would carry Chromium's logo (#1350): written into the tree, and read
+"""woven's icon where an engine would carry Chromium's logo (#1350): written into the tree, and read
 back from a build. On Windows, Explorer, Task Manager and shortcuts show an executable's first icon
 group, and the browser windows take chrome.dll's IDR_MAINFRAME (#101). On Linux the windows' icon
-and the logos Chromium shows are PNGs in its .pak files. tree.sh puts ilo.ico's images in place of
+and the logos Chromium shows are PNGs in its .pak files. tree.sh puts woven.ico's images in place of
 Chromium's logo files, and each engine's package.sh reads them back. Runs anywhere, on any engine.
 
     icons.py groups <exe|dll>               lists its icon groups, each with its images

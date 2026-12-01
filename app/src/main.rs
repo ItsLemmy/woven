@@ -373,22 +373,14 @@ fn restore_spaces(window: bc::bc_id, shell: WindowHandle<Shell>, cx: &mut App) -
     let due = browser::shell::first_run_due(&profile_dir(), restored);
     let onboarding = std::env::var("BROWSER_ONBOARDING").ok();
     let url = std::env::var("BROWSER_URL").ok();
-    let moving = due == Some(browser::shell::FirstRunFlow::Moved)
-        && url.is_none()
-        && links.is_empty()
-        && onboarding.as_deref() != Some("skip");
-    let notes = notes.filter(|_| !moving);
     match (url, due) {
         (Some(url), _) => open_tab(window, &url),
-        (None, Some(flow)) if links.is_empty() && notes.is_none() => {
-            let new = flow == browser::shell::FirstRunFlow::New;
+        (None, true) if links.is_empty() && notes.is_none() => {
             shell
                 .update(cx, |shell, _, cx| {
-                    if new {
-                        shell.set_welcome(cx);
-                    }
+                    shell.set_welcome(cx);
                     if onboarding.as_deref() != Some("skip") {
-                        shell.start_first_run(flow, onboarding.as_deref(), cx);
+                        shell.start_onboarding(onboarding.as_deref(), cx);
                     }
                 })
                 .ok();
@@ -832,6 +824,102 @@ fn profile_dir() -> String {
     browser::profile_dir()
 }
 
+fn carry_over_profile() -> bool {
+    use browser::carry_over::{self, FROM};
+    use browser::product::PRODUCT;
+    let Some(from) = carry_over::source() else {
+        return true;
+    };
+    let to = std::path::PathBuf::from(profile_dir());
+    while carry_over::due(&from, &to) {
+        let (title, message) = if carry_over::in_use(&from) {
+            (
+                format!("Quit {FROM} to bring it over to {PRODUCT}"),
+                format!(
+                    "{PRODUCT} brings your tabs, sign-ins and settings over from {FROM}, which is \
+                     still open. Quit {FROM}, then try again."
+                ),
+            )
+        } else if !carry_keychain_key(&from) {
+            (
+                format!("{PRODUCT} needs {FROM}'s key in your Keychain"),
+                format!(
+                    "{FROM} keeps the key to your cookies and saved passwords in your Keychain, \
+                     as \"{FROM} Safe Storage\". Without it, websites would sign you out. When \
+                     macOS asks, enter your password and choose Always Allow."
+                ),
+            )
+        } else {
+            match carry_over::carry(&from, &to) {
+                Ok(()) => {
+                    log!("browser: profile carried over from {}", from.display());
+                    return true;
+                }
+                Err(error) => {
+                    log!("browser: the profile couldn't be carried over: {error}");
+                    (
+                        format!("{PRODUCT} couldn't bring {FROM}'s profile over"),
+                        format!(
+                            "Your tabs, sign-ins and settings in {FROM} are as they were. \
+                             {error}."
+                        ),
+                    )
+                }
+            }
+        };
+        if !ask_to_try_again(&title, &message) {
+            return false;
+        }
+    }
+    true
+}
+
+fn carry_keychain_key(from: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    if cfg!(feature = "prod")
+        && std::env::var_os("BROWSER_PROFILE_DIR").is_none()
+        && let Some(name) = from
+            .file_name()
+            .and_then(|name| CString::new(name.as_encoded_bytes()).ok())
+    {
+        return unsafe { platform::host_carry_keychain_key(name.as_ptr()) } != platform::KEY_FAILED;
+    }
+    _ = from;
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn ask_to_try_again(title: &str, message: &str) -> bool {
+    let (Ok(title), Ok(message)) = (CString::new(title), CString::new(message)) else {
+        return false;
+    };
+    unsafe { platform::host_ask_to_try_again(title.as_ptr(), message.as_ptr()) }
+}
+
+#[cfg(target_os = "windows")]
+fn ask_to_try_again(title: &str, message: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDRETRY, MB_ICONWARNING, MB_RETRYCANCEL, MessageBoxW,
+    };
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (title, message) = (wide(title), wide(message));
+    let style = MB_RETRYCANCEL | MB_ICONWARNING;
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            style,
+        ) == IDRETRY
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ask_to_try_again(title: &str, message: &str) -> bool {
+    log!("browser: {title}. {message}");
+    false
+}
+
 fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
     browser::palette::set_window_material(unsafe { platform::host_has_window_material() });
     #[cfg(target_os = "macos")]
@@ -1091,6 +1179,9 @@ fn main() {
     log!("browser: main at {:.1} ms", unsafe {
         platform::host_since_launch()
     });
+    if !carry_over_profile() {
+        return;
+    }
     if cfg!(feature = "prod") {
         if !unsafe { platform::host_keep_keychain_key() } {
             return;
@@ -1135,6 +1226,9 @@ pub extern "C" fn bc_app_host(
     if std::env::var_os("CHROME_DESKTOP").is_none_or(|desktop| desktop.is_empty()) {
         let desktop = format!("{}.desktop", include_str!("../branding/id").trim());
         unsafe { std::env::set_var("CHROME_DESKTOP", desktop) };
+    }
+    if !carry_over_profile() {
+        std::process::exit(1);
     }
     let (args, host) = switches_and_host(given.collect());
     let pointers: Vec<*const c_char> = args.leak().iter().map(|arg| arg.as_ptr()).collect();
