@@ -1329,6 +1329,7 @@ bc_id Window::GiveFavorite(bc_id tab, bc_id space) {
     CloseTab(keeper, true);
     return 0;
   }
+  TrackExtensionScriptsAsItsSpaceSays(tab);
   PanesChanged();
   giving->StateChanged();
   return keeper;
@@ -1350,6 +1351,7 @@ bool Window::ReturnFavorite(bc_id tab, bc_id keeper) {
   FollowMove(tab, tab, in->id(), 0, next, false);
   tiles::End(tab);
   CloseTab(keeper, true);
+  TrackExtensionScriptsAsItsSpaceSays(tab);
   PanesChanged();
   returning->StateChanged();
   return true;
@@ -1635,6 +1637,9 @@ void Window::MoveToSpace(bc_id tab, bc_id space, bool to_agent, bool follows) {
   }
   if (moved != tab) {
     CloseTab(tab);
+  }
+  if (from->agent().has_value() != to->agent().has_value()) {
+    TrackExtensionScriptsAsItsSpaceSays(moved);
   }
   PanesChanged();
 }
