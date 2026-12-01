@@ -1,4 +1,4 @@
-import { KINDS, type Release, published } from "./changelog";
+import { KINDS, type Release, anchor, published, titled } from "./changelog";
 import { PLATFORMS } from "./downloads";
 import { FEED, SITE } from "./seo";
 
@@ -24,7 +24,7 @@ export function dayOf(date: string) {
   return `${year}-${String(number).padStart(2, "0")}-${day?.padStart(2, "0")}T12:00:00Z`;
 }
 
-const escape = (text: string) =>
+export const escape = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 function notes(release: Release) {
@@ -44,10 +44,10 @@ export function changelogFeed(releases?: Release[], listed?: string) {
   const out = published(releases, listed);
   const page = `${SITE}/changelog`;
   const entries = out.map((release) => {
-    const url = `${page}#${release.version}`;
+    const url = `${page}#${anchor(release)}`;
     return `  <entry>
     <id>${url}</id>
-    <title>woven ${release.version}</title>
+    <title>${titled(release)}</title>
     <link href="${url}"/>
     <updated>${dayOf(release.date ?? "")}</updated>
     <summary>${escape(release.summary)}</summary>
@@ -57,7 +57,7 @@ export function changelogFeed(releases?: Release[], listed?: string) {
   return `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <id>${page}</id>
-  <title>woven's changelog</title>
+  <title>woven’s changelog</title>
   <subtitle>What changed in each version of woven, the free, open-source browser.</subtitle>
   <link href="${page}"/>
   <link rel="self" href="${SITE}${FEED}"/>

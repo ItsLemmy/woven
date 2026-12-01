@@ -17,10 +17,10 @@ body:
         ```
 
         **Crash on Linux.** woven writes a minidump of the crash, a `.dmp` file, in the `Crashpad`
-        folder of its profile: `~/.var/app/app.ilo.browser/config/ilo/Crashpad` for the Flatpak,
+        folder of its profile: `~/.var/app/app.woven.browser/config/woven/Crashpad` for the Flatpak,
         `~/.cache/browser-app/Crashpad` built from source. Take the one from the time of the crash:
         ```
-        find ~/.var/app/app.ilo.browser/config/ilo/Crashpad -name '*.dmp'
+        find ~/.var/app/app.woven.browser/config/woven/Crashpad -name '*.dmp'
         ```
 
         **Hang on Linux.** While it's stuck, have the browser write a minidump of where it's stuck,
@@ -30,7 +30,7 @@ body:
         ```
 
         **Crash on Windows.** woven writes a minidump of the crash, a `.dmp` file, in
-        `%LOCALAPPDATA%\ilo\User Data\Crashpad`. Take the one from the time of the crash: File
+        `%LOCALAPPDATA%\woven\User Data\Crashpad`. Take the one from the time of the crash: File
         Explorer's search in that folder finds `*.dmp`.
 
         **Hang on Windows.** Say whether Windows shows woven as Not responding, and for how long. A

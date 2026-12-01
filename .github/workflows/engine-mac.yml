@@ -136,6 +136,7 @@ jobs:
           github-token: ${{ github.token }}
       - if: ${{ join(needs.*.outputs.finished) != 'true' && steps.tree.outputs.run != '' }}
         run: |
+          mkdir -p /Users/runner/work/ilo && ln -sfn "$GITHUB_WORKSPACE" /Users/runner/work/ilo/ilo
           zstd -dc "$RUNNER_TEMP/tree/tree.tar.zst" | tar -xf - -C engine
           rm -rf "$RUNNER_TEMP/tree"
           version=$(git config -f engine/pins.ini chromium.version)
@@ -168,7 +169,7 @@ jobs:
           status=0
           gtimeout -k 5m -s INT $(( start + 315 * 60 - $(date +%s) )) engine/build.sh >"$log" 2>&1 || status=$?
           kill "$sampler" || true
-          steps=$(grep -ao '^\[[0-9]*/[0-9]*\]' "$log" | tail -1)
+          steps=$(grep -ao '^\[[0-9]*/[0-9]*\]' "$log" | tail -1 || true)
           case $status in
           0) finished=true ;;
           124) finished=false ;;

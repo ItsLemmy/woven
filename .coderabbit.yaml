@@ -69,7 +69,7 @@ reviews:
     - "!**/*.mp4"
     - "!**/*.ttf"
     - "!**/*.pen"
-    - "!app/branding/ilo.icon/**"
+    - "!app/branding/woven.icon/**"
     - "!app/src/agents/runner/answers/**"
     - "!app/src/import/fixture/**"
     - "!app/src/import/fixture-cra/**"

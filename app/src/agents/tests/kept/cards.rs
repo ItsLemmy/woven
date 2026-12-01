@@ -342,7 +342,7 @@ fn a_picture_is_kept_only_while_an_agent_could_have_had_it(cx: &mut TestAppConte
     };
     let new_document = |url: &str, cx: &mut TestAppContext| {
         state(url, true, cx);
-        (run.agents).update(cx, |agents, _| agents.tab_loaded(tab));
+        (run.agents).update(cx, |agents, cx| agents.tab_loaded(tab, url, cx));
         state(url, false, cx);
     };
     state("https://www.example.com/timetable", false, cx);

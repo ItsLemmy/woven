@@ -19,7 +19,7 @@ ditto "$app" "$src/$name.app"
 ln -s /Applications "$src/Applications"
 tiffutil -cathidpicheck "$here/dmg/background.png" "$here/dmg/background@2x.png" \
   -out "$src/.background/background.tiff" 2> /dev/null
-cp "$here/../app/branding/ilo.icns" "$src/.VolumeIcon.icns"
+cp "$here/../app/branding/woven.icns" "$src/.VolumeIcon.icns"
 
 size=$(($(du -sm "$src" | cut -f1) + 16))
 hdiutil create -quiet -volname "$name" -fs HFS+ -srcfolder "$src" -size "${size}m" -format UDRW \

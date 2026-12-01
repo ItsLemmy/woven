@@ -11,7 +11,7 @@ Blossom is OAI_OpenAI-Blossom_Black.svg from https://openai.com/brand/, and the 
 "Claude Spark - Clay.svg" from https://www.anthropic.com/press-kit.
 
 Ardia (https://github.com/mantrakp04/ardia), Apache License 2.0
-Used in docs/ux-spec.md, docs/ux-parity/, core/browser_window_stand_in.{h,cc},
+Used in docs/ux-spec.md, docs/ux-parity.md, core/browser_window_stand_in.{h,cc},
 engine/patches/ours/chromium-core-browser-window.patch,
 engine/patches/ours/chromium-core-embedded-view.patch and the patches in engine/patches/ardia/.
 
@@ -480,7 +480,7 @@ commit b57a5ad77a981e743f4167ab2f7927a55c1e82a8.
 
 zypak (https://github.com/refi64/zypak), BSD 3-Clause License
 In the Flatpak, unchanged: release v2025.09 (commit 693a71c5ffa80ec9c9ce2ae03b1ccc493c698e53),
-built by app/platform/linux/flatpak/app.ilo.browser.yml. It runs Chromium's sandbox inside
+built by app/platform/linux/flatpak/app.woven.browser.yml. It runs Chromium's sandbox inside
 Flatpak's.
 
   Copyright 2019 Endless Mobile, Inc.

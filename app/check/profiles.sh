@@ -22,7 +22,7 @@ onkeydown = e => {
 cookie_page="$(echo "$site" | sed 's/127\.0\.0\.1/localhost/')profile.html"
 log="$out/profiles.log"
 step=0
-rm -f "$saved" "$launch_frame" "$(dirname "$saved")/Little ilo profiles" "$(dirname "$saved")/Link rules"
+rm -f "$saved" "$launch_frame" "$(dirname "$saved")/Little woven profiles" "$(dirname "$saved")/Link rules"
 BROWSER_DRIVE=1 BROWSER_URL="$cookie_page" "$browser" \
   < "$out/drive" > "$log" 2>&1 &
 pid=$!
@@ -200,8 +200,8 @@ expect "^browser: window closed $little\$" "the first profile's Little ilo windo
 expect "^browser: little window opened $moved profile $work home $second\$" \
   "the new Little ilo window isn't in Profile 2, for its Space"
 expect "^browser: title [0-9]* cookie none\$" "the page in Profile 2 saw the first profile's cookie"
-grep -q "^localhost	Profile 2\$" "$(dirname "$saved")/Little ilo profiles" ||
-  fail "Profile 2 wasn't kept for the site: $(cat "$(dirname "$saved")/Little ilo profiles" 2>&1)"
+grep -q "^localhost	Profile 2\$" "$(dirname "$saved")/Little woven profiles" ||
+  fail "Profile 2 wasn't kept for the site: $(cat "$(dirname "$saved")/Little woven profiles" 2>&1)"
 send key w cmd
 expect "^browser: window closed $moved\$" "the Profile 2 Little ilo window didn't come to the front: ⌘W didn't close it"
 send window 1

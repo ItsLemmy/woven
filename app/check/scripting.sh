@@ -122,10 +122,10 @@ EOF
   }
 
   plist="$app/Contents/Info.plist"
-  [ "$(/usr/libexec/PlistBuddy -c 'Print :OSAScriptingDefinition' "$plist" 2>/dev/null)" = ilo.sdef ] ||
-    fail "the app's Info.plist doesn't declare ilo's dictionary"
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :OSAScriptingDefinition' "$plist" 2>/dev/null)" = woven.sdef ] ||
+    fail "the app's Info.plist doesn't declare woven's dictionary"
   [ ! -e "$app/Contents/Resources/scripting.sdef" ] || fail "the app has Chromium's scripting.sdef"
-  dictionary="$app/Contents/Resources/ilo.sdef"
+  dictionary="$app/Contents/Resources/woven.sdef"
   xmllint --noout --nonet "$dictionary" 2> "$out/scripting-sdef.txt" ||
     fail "the app's dictionary, $dictionary, isn't XML that parses: $(head -3 "$out/scripting-sdef.txt")"
   ! grep -qE 'xi:include|XInclude' "$dictionary" ||
