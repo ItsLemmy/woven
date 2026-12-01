@@ -1039,6 +1039,7 @@ close-box = 26.0
 sidebar-width = 228.0
 card-inset = 8.0
 card-radius = 10.0
+window-radius = 12.0
 own-page = 0x1d1d21a8
 light-own-page = 0xfafa_fba8
 edge-strip = 3.0

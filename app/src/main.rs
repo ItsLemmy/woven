@@ -51,6 +51,9 @@ mod browser_windows;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/clock.rs"]
 mod clock;
+#[cfg(target_os = "linux")]
+#[path = "../platform/linux/corners.rs"]
+mod corners;
 mod daily_count_host;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/drive.rs"]

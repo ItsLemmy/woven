@@ -1575,6 +1575,16 @@ impl Browser for Engine {
         return cfg!(target_os = "linux") && unsafe { bc::bc_window_is_maximized(self.window) };
     }
 
+    fn window_translucent(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return unsafe {
+            let (mut width, mut height) = (0., 0.);
+            !bc::bc_window_wayland_surface(self.window, &mut width, &mut height).is_null()
+        };
+        #[cfg(not(target_os = "linux"))]
+        return false;
+    }
+
     fn window_full_screen(&self) -> bool {
         cfg!(any(target_os = "linux", target_os = "windows"))
             && unsafe { bc::bc_window_is_full_screen(self.window) }

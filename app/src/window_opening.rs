@@ -239,6 +239,7 @@ pub(crate) fn open_window_as(
                 }
                 #[cfg(target_os = "linux")]
                 {
+                    frames::round_window(ui_view);
                     panels::place(ui_view);
                     overlays::place_dialog(ui_view);
                     menu_window::resized(ui_view);

@@ -320,7 +320,12 @@ impl Shell {
 
     pub(super) fn window_background(&self) -> gpui::Div {
         let pages = self.paged_weights();
-        let background = div().absolute().size_full().bg(self.space_color());
+        let corner = self.window_corner();
+        let background = div()
+            .absolute()
+            .size_full()
+            .rounded(px(corner))
+            .bg(self.space_color());
         let dimmed = if self.window_active {
             1.
         } else {

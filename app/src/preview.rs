@@ -53,6 +53,9 @@ unsafe extern "C" {
     fn host_preview_frameless();
 }
 
+#[cfg(target_os = "linux")]
+#[path = "../platform/linux/corners.rs"]
+mod corners;
 #[path = "preview/states/mod.rs"]
 mod states;
 use states::*;
@@ -1726,6 +1729,10 @@ impl Browser for Fake {
         false
     }
 
+    fn window_translucent(&self) -> bool {
+        cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
+    }
+
     fn window_full_screen(&self) -> bool {
         false
     }
@@ -2661,6 +2668,11 @@ fn main() {
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(12.), px(16.))),
                 }),
+                #[cfg(target_os = "linux")]
+                window_background: match std::env::var_os("WAYLAND_DISPLAY") {
+                    Some(_) => WindowBackgroundAppearance::Transparent,
+                    None => WindowBackgroundAppearance::Opaque,
+                },
                 ..Default::default()
             };
             let window = cx.open_window(options, |window, cx| {
@@ -3133,6 +3145,16 @@ fn main() {
                     shell
                 });
                 window.focus(&shell.focus_handle(cx), cx);
+                #[cfg(target_os = "linux")]
+                if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+                    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                    if let Ok(RawWindowHandle::Xcb(handle)) =
+                        HasWindowHandle::window_handle(&*window).map(|handle| handle.as_raw())
+                    {
+                        let radius = browser::tokens::shell::WINDOW_RADIUS;
+                        corners::clip(handle.window.get(), radius.round() as u16);
+                    }
+                }
                 shell
             });
             let shell_window = window.as_ref().ok().copied();

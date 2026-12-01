@@ -378,6 +378,9 @@ pub trait Browser {
     fn start_window_resize(&self, right: bool, cx: &mut App);
     fn window_maximized(&self) -> bool;
     fn window_full_screen(&self) -> bool;
+    fn window_translucent(&self) -> bool {
+        false
+    }
     fn show_reveal(&self, width: f32, cx: &mut App);
     fn saved_sidebar_width(&self) -> Option<f32>;
     fn set_sidebar_width(&self, width: f32, cx: &mut App);

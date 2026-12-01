@@ -66,6 +66,29 @@ pub(crate) fn size_of(ui_view: *mut c_void) -> Option<[f64; 2]> {
     })
 }
 
+pub(crate) fn round_window(ui_view: *mut c_void) {
+    if on_x11() != Some(true) {
+        return;
+    }
+    let Some(id) = window_of(ui_view) else {
+        return;
+    };
+    let floating = unsafe { !bc::bc_window_is_maximized(id) && !bc::bc_window_is_full_screen(id) };
+    let radius = match floating {
+        true => browser::tokens::shell::WINDOW_RADIUS * unsafe { bc::bc_display_scale() } as f32,
+        false => 0.,
+    };
+    let Some(x) = server() else {
+        return;
+    };
+    let parent = (x.0.query_tree(ui_view as usize as u32).ok())
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|tree| tree.parent);
+    if let Some(parent) = parent {
+        crate::corners::clip(parent, radius.round() as u16);
+    }
+}
+
 pub(crate) fn forget_window(ui_view: *mut c_void) {
     SIZES.with_borrow_mut(|sizes| sizes.retain(|(each, _)| *each != ui_view));
 }
