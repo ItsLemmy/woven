@@ -4,7 +4,7 @@ out=$1 from=$2 to=$3
 mkdir -p "$out/shots"
 out=$(cd "$out" && pwd)
 repo=$GITHUB_REPOSITORY
-installed=/Applications/ilo.app
+installed=/Applications/woven.app
 pid=
 server=
 mounted=
@@ -25,7 +25,7 @@ fail() {
     echo "FAIL: $*"
   fi
   [ -z "$pid" ] || shot fail
-  ps -axo pid,ppid,command | grep -i -E 'ilo\.app|Autoupdate|Sparkle' | grep -v grep > "$out/fail-processes.txt"
+  ps -axo pid,ppid,command | grep -i -E 'woven\.app|Autoupdate|Sparkle' | grep -v grep > "$out/fail-processes.txt"
   exit 1
 }
 cleanup() {
@@ -80,11 +80,11 @@ quit_ilo() {
 }
 
 note "downloads: $from's DMG, $to's appcast, DMG and Mac deltas"
-gh release download "$from" -R "$repo" -p ilo-mac-arm64.dmg -D "$out/from" || fail "no Mac DMG in $from"
+gh release download "$from" -R "$repo" -p woven-mac-arm64.dmg -D "$out/from" || fail "no Mac DMG in $from"
 case $to in
   release:*)
-    gh release download "${to#release:}" -R "$repo" -p appcast.xml -p ilo-mac-arm64.dmg \
-      -p 'ilo-mac-arm64-*.delta' -D "$out/to" || fail "no appcast or Mac DMG in ${to#release:}"
+    gh release download "${to#release:}" -R "$repo" -p appcast.xml -p woven-mac-arm64.dmg \
+      -p 'woven-mac-arm64-*.delta' -D "$out/to" || fail "no appcast or Mac DMG in ${to#release:}"
     ;;
   run:*)
     gh run download "${to#run:}" -R "$repo" -n mac -D "$out/to" &&
@@ -135,11 +135,11 @@ note "1. $from installs"
 [ ! -e "$installed" ] || fail "$installed is already there"
 [ -w /Applications ] || fail "/Applications isn't writable without an administrator's password"
 mounted=$out/from-volume
-hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mounted" "$out/from/ilo-mac-arm64.dmg" \
+hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mounted" "$out/from/woven-mac-arm64.dmg" \
   > "$out/hdiutil.log" 2>&1 || fail "$from's DMG didn't mount: $(tail -3 "$out/hdiutil.log")"
 ls -la "$mounted"
-[ -d "$mounted/ilo.app" ] || fail "$from's DMG has no ilo.app"
-ditto "$mounted/ilo.app" "$installed" || fail "ilo.app didn't copy to /Applications"
+[ -d "$mounted/woven.app" ] || fail "$from's DMG has no woven.app"
+ditto "$mounted/woven.app" "$installed" || fail "woven.app didn't copy to /Applications"
 hdiutil detach "$mounted" > /dev/null 2>&1 || hdiutil detach -force "$mounted" > /dev/null 2>&1
 mounted=
 was=$(plist CFBundleShortVersionString)
@@ -150,7 +150,7 @@ echo "bundle id $id, build $from_build, feed $(plist SUFeedURL)"
 offered=$(awk -v b="$from_build" 'NR > 1 && $1 == b { print $2, $3 }' "$out/entry.txt")
 [ "$(plist SUFeedURL)" = "$feed" ] || fail "$from's feed is $(plist SUFeedURL), not $feed"
 codesign --verify --deep --strict "$installed" 2> "$out/codesign-from.txt" ||
-  fail "$from's ilo.app isn't signed whole: $(tail -3 "$out/codesign-from.txt")"
+  fail "$from's woven.app isn't signed whole: $(tail -3 "$out/codesign-from.txt")"
 codesign -dvv "$installed" 2>&1 | grep -E '^(Authority|TeamIdentifier)=' | head -2
 ok "$from ($was) installed in /Applications from its DMG, signed, with Sparkle on $feed"
 
@@ -221,7 +221,7 @@ grep -q "^browser: update stage downloading $version\$" "$out/from.log" ||
   note "the stage never said downloading"
 await "^browser: update $build prewarmed" "$out/from.log" 120 &&
   grep "^browser: update $build \(signature checked\|prewarmed\)" "$out/from.log"
-profile=$(find "$HOME/Library/Application Support" -maxdepth 3 -name "Local State" -path "*ilo*" 2>/dev/null | head -1)
+profile=$(find "$HOME/Library/Application Support" -maxdepth 3 -name "Local State" -path "*woven*" 2>/dev/null | head -1)
 [ -n "$profile" ] || fail "$from made no profile"
 profile=$(dirname "$profile")
 echo "profile: $profile"
@@ -268,6 +268,6 @@ for entry in $kept; do
 done
 [ "$(stat -f %m "$profile/Local State")" -ge "$started" ] ||
   fail "$version didn't write $from's Local State, so it didn't run on that profile"
-others=$(find "$HOME/Library/Application Support" -maxdepth 3 -name "Local State" -path "*ilo*" | grep -v -F "$profile/Local State")
+others=$(find "$HOME/Library/Application Support" -maxdepth 3 -name "Local State" -path "*woven*" | grep -v -F "$profile/Local State")
 [ -z "$others" ] || fail "$version made another profile: $others"
 ok "$version launched on $from's profile ($profile, its $(echo "$kept" | sed 's/:[^ ]*//g; s/^ //') kept), and its own updater finds nothing newer than build $build"

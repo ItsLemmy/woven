@@ -1436,7 +1436,7 @@ if [ "$driven" = 1 ] && [ "$major" -ge 157 ]; then
   esac
   closed=$(call close_tab "{\"tab\":$linked}")
   case "$closed" in "Closed tab $linked."*) ;; *) fail "closing the link's tab answered: $closed" ;; esac
-  went="The click went through. Its page then went on to a site with no secure connection, which ilo doesn't open for a task, so the tab closed. Don't repeat the click."
+  went="The click went through. Its page then went on to a site with no secure connection, which woven doesn't open for a task, so the tab closed. Don't repeat the click."
   printf '%s' "<!doctype html><title>Leaving page</title>
 <a href=\"#\" onclick=\"location.replace('http://$plain/split-a.html'); return false\">Leave page</a>" > "$out/site/replace-plain.html"
   opened=$(call open_tab "{\"url\":\"localhost:$port/replace-plain.html\"}")
@@ -1453,7 +1453,7 @@ if [ "$driven" = 1 ] && [ "$major" -ge 157 ]; then
   one_stopped "a click whose page put it in its own place"
   await_log "^browser: tab $replaced closed\$" \
     "the agent's tab $replaced, with no page behind the one that never opened, stayed open: $(grep "^browser: page $replaced " "$log" | tail -1)"
-  stepped="The step went through. The page then went on to a site with no secure connection, which ilo doesn't open for a task, so the tab closed. Don't repeat the step."
+  stepped="The step went through. The page then went on to a site with no secure connection, which woven doesn't open for a task, so the tab closed. Don't repeat the step."
   printf '%s' "<!doctype html><title>Leaving form</title>
 <form onsubmit=\"location.replace('http://$plain/split-a.html'); return false\">
 <input aria-label=\"Leaving field\"><button>Send</button></form>" > "$out/site/submit-plain.html"
@@ -1478,7 +1478,7 @@ if [ "$driven" = 1 ] && [ "$major" -ge 157 ]; then
 <script>location.replace('http://$plain/split-a.html')</script>" > "$out/site/goes-plain.html"
   count_stopped
   answer=$(call open_tab "{\"url\":\"localhost:$port/goes-plain.html\"}")
-  [ "$answer" = "error: Not opened: the page went on to a site with no secure connection, which ilo doesn't open for a task." ] ||
+  [ "$answer" = "error: Not opened: the page went on to a site with no secure connection, which woven doesn't open for a task." ] ||
     fail "open_tab of a page that went on to http://$plain by itself as it loaded answered: $answer"
   one_stopped "an open whose page went on to it by itself"
   gone=$(sed -n "s/.*browser: tab \([0-9]*\) not secure, not opened: an agent's tab\$/\1/p" "$log" | tail -1)

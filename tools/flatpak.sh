@@ -10,7 +10,7 @@ done
 out=$app/build/flatpak
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak-builder --user --install-deps-from=flathub --force-clean --disable-rofiles-fuse \
-  --state-dir="$out/state" --repo="$out/repo" "$out/app" "$app/platform/linux/flatpak/app.ilo.browser.yml"
+  --state-dir="$out/state" --repo="$out/repo" "$out/app" "$app/platform/linux/flatpak/app.woven.browser.yml"
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-  "$out/repo" "$app/build/ilo.flatpak" app.ilo.browser
-echo "$app/build/ilo.flatpak"
+  "$out/repo" "$app/build/woven.flatpak" app.woven.browser
+echo "$app/build/woven.flatpak"

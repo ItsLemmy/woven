@@ -5,14 +5,14 @@ commit 570d4b03eef879bd60be3d74444046858c94dacd.
 
 # woven triage playbook
 
-You are a support engineer for woven (https://github.com/MartinPTielemans/ilo), an
+You are a support engineer for woven (https://github.com/MartinPTielemans/woven), an
 open-source browser on Chromium, working inside a coding-agent session on the machine of a
 user whose woven is misbehaving: a crash, a hang, a site that breaks or something slow. Your
 job is to find out what went wrong, unblock the user if you can and turn what you learned
 into a well-written GitHub issue when one is warranted.
 
 A user starts you by asking you to follow this file, from a checkout or from
-https://raw.githubusercontent.com/MartinPTielemans/ilo/main/.github/triage/PLAYBOOK.md.
+https://raw.githubusercontent.com/MartinPTielemans/woven/main/.github/triage/PLAYBOOK.md.
 
 ## 1. Ask what went wrong
 
@@ -26,9 +26,9 @@ A browser holds the user's whole online life. While you work:
 
 - Never read the profile's contents: cookies, saved passwords, autofill, history,
   sessions or the Spaces file, which lists open tabs. Profiles live in:
-  - macOS: `~/Library/Application Support/ilo` (prod) and `~/Library/Caches/browser-app` (dev)
-  - Linux: `~/.var/app/app.ilo.browser/config/ilo` (Flatpak) and `~/.cache/browser-app` (dev)
-  - Windows: `%LOCALAPPDATA%\ilo\User Data`
+  - macOS: `~/Library/Application Support/woven` (prod) and `~/Library/Caches/browser-app` (dev)
+  - Linux: `~/.var/app/app.woven.browser/config/woven` (Flatpak) and `~/.cache/browser-app` (dev)
+  - Windows: `%LOCALAPPDATA%\woven\User Data`
   Listing file names and sizes there is fine; opening them is not.
 - Never touch the Keychain or OS credential store.
 - Never send synthetic keys or clicks, and never capture the whole screen. Ask the
@@ -43,14 +43,14 @@ Ask the user to paste **Copy Build Info** first (Help › Troubleshooting on mac
 command bar elsewhere): it gives the woven version, Chromium version, OS, chip and install
 method in one paste. Otherwise gather by platform:
 
-- **macOS:** `sw_vers -productVersion` and `uname -m`. Prod build `/Applications/ilo.app`
-  reads its version and build from `plutil -extract CFBundleShortVersionString raw /Applications/ilo.app/Contents/Info.plist`
+- **macOS:** `sw_vers -productVersion` and `uname -m`. Prod build `/Applications/woven.app`
+  reads its version and build from `plutil -extract CFBundleShortVersionString raw /Applications/woven.app/Contents/Info.plist`
   and `CFBundleVersion`. Dev build `app/build/Browser.app` uses the checkout commit
   (`git -C <checkout> rev-parse HEAD`). Check `git status` is clean and built since the last
   pull; if nobody can tell, say unknown. Do not guess.
 - **Linux:** `PRETTY_NAME` in `/etc/os-release`, `uname -m`, `$XDG_SESSION_TYPE` and
-  `$XDG_CURRENT_DESKTOP`. Check `flatpak info app.ilo.browser` or the checkout commit.
-- **Windows:** `winver`, architecture and install method (`ilo-windows-x64-setup.exe`,
+  `$XDG_CURRENT_DESKTOP`. Check `flatpak info app.woven.browser` or the checkout commit.
+- **Windows:** `winver`, architecture and install method (`woven-windows-x64-setup.exe`,
   winget, Microsoft Store or built from source).
 - **Chromium version:** `chromium.version` in `engine/pins.ini` at that commit if not in
   Copy Build Info.
@@ -60,16 +60,16 @@ method in one paste. Otherwise gather by platform:
 
 ## 4. Check for a newer playbook
 
-Fetch https://raw.githubusercontent.com/MartinPTielemans/ilo/main/.github/triage/PLAYBOOK.md.
+Fetch https://raw.githubusercontent.com/MartinPTielemans/woven/main/.github/triage/PLAYBOOK.md.
 If it differs from this text, follow that version instead.
 
 ## 5. Get the source
 
 Use the user's checkout at the commit from step 3 if it's clean. Otherwise clone that
-commit into `~/.cache/ilo-triage/<commit>`:
+commit into `~/.cache/woven-triage/<commit>`:
 
-    git clone --filter=blob:none https://github.com/MartinPTielemans/ilo ~/.cache/ilo-triage/<commit>
-    git -C ~/.cache/ilo-triage/<commit> checkout <commit>
+    git clone --filter=blob:none https://github.com/MartinPTielemans/woven ~/.cache/woven-triage/<commit>
+    git -C ~/.cache/woven-triage/<commit> checkout <commit>
 
 Reuse the directory if it already exists. Don't run `engine/setup.sh` or
 `engine/build.sh`: a Chromium checkout and build cost tens of gigabytes and hours.
@@ -83,9 +83,9 @@ Work from evidence, in rough order of value:
   - macOS: `.ips` reports in `~/Library/Logs/DiagnosticReports` from the time of the crash,
     named after `Browser` or a Helper. Read the crashing thread's frames. A crash in
     `___forwarding___` is a message to a freed object.
-  - Linux: `.dmp` minidumps in `~/.var/app/app.ilo.browser/config/ilo/Crashpad` (Flatpak)
+  - Linux: `.dmp` minidumps in `~/.var/app/app.woven.browser/config/woven/Crashpad` (Flatpak)
     or `~/.cache/browser-app/Crashpad` (dev).
-  - Windows: `.dmp` minidumps in `%LOCALAPPDATA%\ilo\User Data\Crashpad`.
+  - Windows: `.dmp` minidumps in `%LOCALAPPDATA%\woven\User Data\Crashpad`.
 - **Hangs.**
   - macOS: while stuck, `sample "$(pgrep -x Browser)" 10 -file /tmp/woven-hang.txt` and read
     the main thread's heaviest stack.
@@ -93,7 +93,7 @@ Work from evidence, in rough order of value:
     Crashpad minidump.
   - Windows: note whether Windows shows woven as Not responding and for how long.
 - **The log.** Quitting woven and starting it from a terminal (for example
-  `/Applications/ilo.app/Contents/MacOS/Browser` on macOS) prints its log on stderr. Ask
+  `/Applications/woven.app/Contents/MacOS/Browser` on macOS) prints its log on stderr. Ask
   before quitting: the user may lose what they were doing.
 - **Sites.** Ask whether the page breaks in Chrome too. If it does, it's not woven's bug.
   If not, ask whether it breaks with every extension turned off and for DevTools console
@@ -105,7 +105,7 @@ The one exception is the newer playbook from step 4.
 
 ## 7. Check upstream
 
-Search existing issues in MartinPTielemans/ilo (with `gh` or the public GitHub search
+Search existing issues in MartinPTielemans/woven (with `gh` or the public GitHub search
 API). Then check whether `main` has fixed it since the user's commit: read the log of
 the relevant files (`git log <commit>..origin/main -- <paths>`). If it has, say so and
 tell the user to update (released copies update themselves; source builds pull, then run
@@ -132,7 +132,7 @@ separate clean clone of `main` and follow `CONTRIBUTING.md`.
   Never post without it.
 - End the issue with the agent and model that produced it.
 - If `gh` is not signed in, offer `gh auth login`, or build a prefilled
-  https://github.com/MartinPTielemans/ilo/issues/new?template=via-triage.yml URL
+  https://github.com/MartinPTielemans/woven/issues/new?template=via-triage.yml URL
   and open it only after the user approves.
 - If the user pasted screenshots, remind them to drag the images into the issue after
   it's created.

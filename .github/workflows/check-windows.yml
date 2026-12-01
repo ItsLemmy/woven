@@ -44,7 +44,7 @@ permissions:
 
 jobs:
   gate:
-    if: github.event_name != 'schedule' || github.repository == 'MartinPTielemans/ilo'
+    if: github.event_name != 'schedule' || (github.repository == 'MartinPTielemans/ilo' || github.repository == 'MartinPTielemans/woven')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -557,7 +557,7 @@ jobs:
         run: |
           out=$RUNNER_TEMP/check
           mkdir -p "$out"
-          key='HKCU\SOFTWARE\Policies\ilo'
+          key='HKCU\SOFTWARE\Policies\woven'
           chromium='HKCU\SOFTWARE\Policies\Chromium'
           export MSYS2_ARG_CONV_EXCL='*'
           trap 'for k in "$key" "$chromium"; do reg delete "$k" /v CloudAPAuthEnabled /f > /dev/null 2>&1 || true; done' EXIT
@@ -692,7 +692,7 @@ jobs:
 
   report:
     needs: [gate, engine, build, check, complete]
-    if: ${{ always() && needs.gate.outputs.check == 'true' && github.ref == 'refs/heads/main' && github.repository == 'MartinPTielemans/ilo' && inputs.runs == '' && !(github.event.schedule == '23 7 * * *' || inputs.runner == 'windows-2025') }}
+    if: ${{ always() && needs.gate.outputs.check == 'true' && github.ref == 'refs/heads/main' && (github.repository == 'MartinPTielemans/ilo' || github.repository == 'MartinPTielemans/woven') && inputs.runs == '' && !(github.event.schedule == '23 7 * * *' || inputs.runner == 'windows-2025') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

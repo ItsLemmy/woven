@@ -862,7 +862,7 @@ exec 3>&-
 quit
 
 if [ "$(uname)" = Linux ]; then
-  entry=platform/linux/flatpak/app.ilo.browser.desktop
+  entry=platform/linux/flatpak/app.woven.browser.desktop
   grep -q '^Actions=.*new-little-window;' "$entry" || fail "the desktop entry lists no new-little-window action"
   action=$(sed -n '/^\[Desktop Action new-little-window\]$/,/^\[/p' "$entry")
   echo "$action" | grep -qx 'Name=New Little Window' || fail "the action isn't called New Little Window"
