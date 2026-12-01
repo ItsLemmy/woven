@@ -37,6 +37,11 @@ std::vector<bc_id>& SpaceOrder() {
   return *order;
 }
 
+std::set<bc_id>& ChangesToReport() {
+  static base::NoDestructor<std::set<bc_id>> spaces;
+  return *spaces;
+}
+
 void Order(const std::vector<Space::Node*>& nodes) {
   constexpr size_t kNone = SIZE_MAX;
   std::vector<size_t> ends;
@@ -1194,9 +1199,13 @@ void Space::ReportChanged() {
   PlaceRows();
   SessionChanged();
   ScheduleAutoArchive();
+  if (!ChangesToReport().insert(id_).second) {
+    return;
+  }
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(
                      [](bc_id id) {
+                       ChangesToReport().erase(id);
                        BoostSpacesChanged();
                        PageLogsSpacesChanged();
                        PageInFieldsSpacesChanged();

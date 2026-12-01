@@ -581,8 +581,7 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
           ++it;
           continue;
         }
-        Put(*it, index);
-        index = Index();
+        Place(*it, index);
         it = put.erase(it);
         progress = true;
       }
@@ -590,8 +589,7 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
     for (Entity& entity : put) {
       if (index.contains(entity.space())) {
         entity.clear_parent();
-        Put(entity, index);
-        index = Index();
+        Place(entity, index);
       } else {
         waiting_.insert(entity.id());
       }
@@ -656,7 +654,19 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
     }
   }
 
-  void Put(const Entity& entity, const std::map<std::string, Local>& index) {
+  void Place(const Entity& entity, std::map<std::string, Local>& index) {
+    auto here = index.find(NodeKey(entity.id()));
+    const bool elsewhere = here != index.end() && entity.kind() != Entity::SPACE &&
+                           here->second.space != index.at(entity.space()).space;
+    const Local placed = Put(entity, index);
+    if (elsewhere) {
+      index = Index();
+    } else if (placed.space && (placed.row || entity.kind() == Entity::SPACE)) {
+      index[NodeKey(entity.id())] = placed;
+    }
+  }
+
+  Local Put(const Entity& entity, const std::map<std::string, Local>& index) {
     const std::string node_key = NodeKey(entity.id());
     const Space::Node node{base::Uuid::ParseLowercase(node_key), PositionOf(entity)};
     auto here = index.find(node_key);
@@ -671,20 +681,19 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
       space->SetIcon(entity.icon());
       space->SetTheme(entity.theme());
       space->RestoreNodes(node, {});
-      return;
+      return {space, 0};
     }
     Space* space = index.at(entity.space()).space;
     if (entity.kind() == Entity::TODAY_FOLDER) {
       PutTodayFolder(entity, space, here != index.end() ? here->second : Local());
-      return;
+      return {};
     }
     if (here != index.end() && here->second.space != space && entity.kind() == Entity::TODAY &&
         IsToday(*here->second.space, here->second.row)) {
       Window::MoveToSpace(here->second.row, space->id());
       const std::map<std::string, Local> moved = Index();
       if (auto now = moved.find(node_key); now != moved.end() && now->second.space == space) {
-        PutToday(entity, space, now->second.row, moved);
-        return;
+        return {space, PutToday(entity, space, now->second.row, moved)};
       }
     }
     if (here != index.end() && here->second.space != space) {
@@ -693,8 +702,7 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
     }
     bc_id row = here != index.end() ? here->second.row : 0;
     if (entity.kind() == Entity::TODAY) {
-      PutToday(entity, space, row, index);
-      return;
+      return {space, PutToday(entity, space, row, index)};
     }
     const bc_id folder = entity.parent().empty() ? 0 : index.at(entity.parent()).row;
     size_t at = 0;
@@ -722,7 +730,7 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
       saved.icon = entity.icon();
       row = Tab::Restore(space->profile(), saved);
       if (!row) {
-        return;
+        return {};
       }
       space->AddPinned(row, folder, at, url);
     } else {
@@ -745,6 +753,7 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
       }
     }
     space->RestoreNodes(space->node(), {{row, node}});
+    return {space, row};
   }
 
   void PutTodayFolder(const Entity& entity, Space* space, const Local& here) {
@@ -765,10 +774,10 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
                                 PositionOf(entity)}}});
   }
 
-  void PutToday(const Entity& entity,
-                Space* space,
-                bc_id row,
-                const std::map<std::string, Local>& index) {
+  bc_id PutToday(const Entity& entity,
+                 Space* space,
+                 bc_id row,
+                 const std::map<std::string, Local>& index) {
     const Space::Node node{base::Uuid::ParseLowercase(NodeKey(entity.id())), PositionOf(entity)};
     const GURL url(entity.url());
     const std::u16string title = base::UTF8ToUTF16(entity.title());
@@ -791,7 +800,7 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
         entity.has_seen() ? base::Time::FromTimeT(entity.seen()) : base::Time::Now();
     if (!row) {
       if (!Syncs(url)) {
-        return;
+        return 0;
       }
       SavedTab saved;
       sessions::SerializedNavigationEntry& page = saved.history.emplace_back();
@@ -806,7 +815,7 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
       saved.last_seen = seen;
       row = Tab::Restore(space->profile(), saved);
       if (!row) {
-        return;
+        return 0;
       }
       if (folder) {
         space->AddAt(row, 0);
@@ -837,6 +846,7 @@ class Bridge : public syncer::DataTypeSyncBridge, public ProfileObserver {
       LOG(ERROR) << "browser: synced today " << row << " in space " << space->id() << " at " << at
                  << (tab && tab->web_contents() ? " loaded " : " unloaded ") << url.spec();
     }
+    return row;
   }
 
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};

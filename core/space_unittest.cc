@@ -23,8 +23,17 @@ bc_id NewId() {
   return ++last;
 }
 
+std::map<bc_id, int>& SpaceChangesTold() {
+  static base::NoDestructor<std::map<bc_id, int>> told;
+  return *told;
+}
+
 const bc_host& Host() {
-  static const bc_host host{};
+  static const bc_host host = [] {
+    bc_host counting{};
+    counting.space_changed = [](void*, bc_id space) { ++SpaceChangesTold()[space]; };
+    return counting;
+  }();
   return host;
 }
 
@@ -97,6 +106,23 @@ class SpaceTest : public testing::Test {
   bc_id docs_ = 0;
   bc_id notes_ = 0;
 };
+
+TEST_F(SpaceTest, ManyChangesInOneTaskTellTheAppOncePerSpace) {
+  task_environment_.RunUntilIdle();
+  SpaceChangesTold().clear();
+  for (bc_id tab = 1; tab <= 300; ++tab) {
+    work_->AddAt(tab, work_->today().size());
+    work_->RestoreNodes(Space::Node(), {});
+  }
+  home_->AddAt(301, 0);
+  task_environment_.RunUntilIdle();
+  EXPECT_EQ(SpaceChangesTold(), (std::map<bc_id, int>{{work_->id(), 1}, {home_->id(), 1}}));
+
+  work_->Remove(1);
+  task_environment_.RunUntilIdle();
+  EXPECT_EQ(SpaceChangesTold()[work_->id()], 2);
+  EXPECT_EQ(work_->today().size(), 299u);
+}
 
 TEST_F(SpaceTest, AnExpectedTabIsTheSpacesFromWhenItsMadeUntilItsPlacedOrGone) {
   work_->Expect(7);
