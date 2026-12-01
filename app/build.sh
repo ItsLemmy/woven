@@ -70,7 +70,9 @@ case "$(uname -s)" in
     cp -al .deps/engine build/Browser
     cp target/release/Browser.dll target/release/mcp-bridge.exe build/Browser/
     mkdir build/Browser/bin
-    cp target/release/ilo-command.exe "build/Browser/bin/$(cat branding/product).exe"
+    command=$(cat branding/product)
+    [ "${1:-}" = prod ] || command="$command-dev"
+    cp target/release/ilo-command.exe "build/Browser/bin/$command.exe"
     cp -R "$(./fetch-ublock.sh)" build/Browser/ublock
     ./copy-board.sh build/Browser/board
     # shellcheck disable=SC2086
