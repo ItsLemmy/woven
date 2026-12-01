@@ -26,6 +26,19 @@ pub(super) type Stream = pipe::Pipe;
 
 pub(super) const END: &str = r#"{"end":true}"#;
 
+pub const CONVERSATIONS: u64 = 1 << 32;
+
+static TALKED: std::sync::LazyLock<Mutex<HashMap<String, u64>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn conversation(key: &str) -> u64 {
+    let mut talked = TALKED.lock().unwrap();
+    let next = CONVERSATIONS + talked.len() as u64;
+    *talked.entry(key.into()).or_insert(next)
+}
+
+const MAX_KEY: usize = 256;
+
 pub type Tokens = Arc<Mutex<HashMap<String, String>>>;
 
 #[derive(Clone)]
@@ -95,6 +108,7 @@ struct Connection {
     stream: Stream,
     agent: String,
     initialized: bool,
+    conversation: Option<u64>,
     answering: usize,
     stopping: bool,
 }
@@ -298,6 +312,7 @@ fn welcome(mut stream: Stream, shared: &Arc<Shared>) {
             stream: kept,
             agent: String::new(),
             initialized: false,
+            conversation: None,
             answering: 0,
             stopping: false,
         };
@@ -658,13 +673,20 @@ fn initialize(shared: &Shared, number: u64, agent: &str, params: &Value) -> Valu
     let client = named("/clientInfo/title")
         .or_else(|| named("/clientInfo/name"))
         .unwrap_or_default();
+    let conversation = (super::clients::Client::from_id(agent)
+        == Some(super::clients::Client::Command))
+    .then(|| named("/conversation"))
+    .flatten()
+    .filter(|key| key.len() <= MAX_KEY)
+    .map(conversation);
     if let Some(connection) = shared.connections.lock().unwrap().get_mut(&number) {
         connection.initialized = true;
+        connection.conversation = conversation;
     }
     _ = shared.events.unbounded_send(Event::Hello {
         agent: agent.into(),
         client: client.into(),
-        connection: number,
+        connection: conversation.unwrap_or(number),
     });
     json!({
         "protocolVersion": version,
@@ -683,24 +705,24 @@ pub(super) fn next_call() -> u64 {
 fn call(shared: &Shared, number: u64, agent: &str, tool: &str, arguments: Value) -> ToolResult {
     let (reply, answer) = mpsc::channel();
     let id = NEXT_CALL.fetch_add(1, Ordering::Relaxed);
-    let call = Call {
-        id,
-        agent: agent.into(),
-        connection: number,
-        tool: tool.into(),
-        arguments,
-        reply,
-        at: Instant::now(),
-    };
     {
         let connections = shared.connections.lock().unwrap();
-        match connections.get(&number) {
+        let session = match connections.get(&number) {
             None => return ToolResult::failed(Kind::Stopped, "The connection closed."),
             Some(connection) if connection.stopping => {
                 return ToolResult::failed(Kind::Stopped, super::STOPPED);
             }
-            Some(_) => {}
-        }
+            Some(connection) => connection.conversation.unwrap_or(number),
+        };
+        let call = Call {
+            id,
+            agent: agent.into(),
+            connection: session,
+            tool: tool.into(),
+            arguments,
+            reply,
+            at: Instant::now(),
+        };
         if shared.events.unbounded_send(Event::Call(call)).is_err() {
             return ToolResult::failed(Kind::Stopped, OFF);
         }

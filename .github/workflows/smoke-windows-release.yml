@@ -178,18 +178,19 @@ jobs:
           esac
           capture page
 
+          product=$(tr -d '[:space:]' < app/branding/product)
           echo "key q cmd" >&3
           asked=
           for _ in $(seq 50); do
             kill -0 "$pid" 2>/dev/null || break
-            grep -q '^browser: dialog shown Quit ilo?$' "$log" && asked=1 && break
+            grep -q "^browser: dialog shown Quit $product?\$" "$log" && asked=1 && break
             sleep 0.1
           done
           if [ -n "$asked" ]; then
             await '^browser: dialog settled$' || fail "the quit dialog didn't settle"
             capture quit-dialog
             echo "key return" >&3
-            quit="Ctrl+Q asked \"Quit ilo?\", and Return quit it"
+            quit="Ctrl+Q asked \"Quit $product?\", and Return quit it"
           else
             quit="Ctrl+Q quit it without asking"
           fi
@@ -197,7 +198,7 @@ jobs:
             kill -0 "$pid" 2>/dev/null || break
             sleep 0.1
           done
-          kill -0 "$pid" 2>/dev/null && fail "ilo didn't quit in 20 s after Ctrl+Q${asked:+ and Return on \"Quit ilo?\"}; its log's end: $(tail -5 "$log" | tr '\n' ' ')"
+          kill -0 "$pid" 2>/dev/null && fail "$product didn't quit in 20 s after Ctrl+Q${asked:+ and Return on \"Quit $product?\"}; its log's end: $(tail -5 "$log" | tr '\n' ' ')"
           summary "- $quit. Captures and logs: the smoke-windows artifact."
 
       - if: ${{ always() }}
@@ -319,7 +320,7 @@ jobs:
           }
           $version = (Get-Item $app).VersionInfo.ProductVersion
           "- winget install --manifest downloaded the setup, checked its hash and installed $app, version $version" >> $env:GITHUB_STEP_SUMMARY
-          winget list --name ilo --disable-interactivity
+          winget list --name woven --disable-interactivity
           exit 0
 
       - if: ${{ always() }}

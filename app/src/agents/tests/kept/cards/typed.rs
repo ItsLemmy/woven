@@ -103,7 +103,7 @@ impl Typing {
         let tab = self.tab;
         (self.run.agents).update(cx, |agents, cx| {
             agents.tab_state(tab, url, true, true, cx);
-            agents.tab_loaded(tab);
+            agents.tab_loaded(tab, url, cx);
             agents.tab_state(tab, url, false, true, cx);
         });
     }

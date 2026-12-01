@@ -205,7 +205,7 @@ jobs:
         scripting: AppleScript is the Mac's alone
         filled: it hides the Dock and the menu bar, so it runs only in a Mac check VM
         later-launch: a lock left on the keyboard is the X server's
-        widevine: only Linux gets Google's Widevine module (decision 1)
+        widevine: only Linux gets Google's Widevine module
         tab-drag: it checks Wayland's drag; the windows run checks the drag on Windows
         updates: Windows' updater is only in a release build, which check.sh doesn't make
     steps:
@@ -557,7 +557,7 @@ jobs:
         run: |
           out=$RUNNER_TEMP/check
           mkdir -p "$out"
-          key='HKCU\SOFTWARE\Policies\ilo'
+          key='HKCU\SOFTWARE\Policies\woven'
           chromium='HKCU\SOFTWARE\Policies\Chromium'
           export MSYS2_ARG_CONV_EXCL='*'
           trap 'for k in "$key" "$chromium"; do reg delete "$k" /v CloudAPAuthEnabled /f > /dev/null 2>&1 || true; done' EXIT

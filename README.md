@@ -61,7 +61,6 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Focused b
 
 ## Documentation
 
-- [Decisions](docs/decisions.md): why woven is built the way it is.
 - [Roadmap](docs/roadmap.md): phases and the performance gate.
 - [Building the engine](engine/README.md): Chromium pins and woven's patches.
 - [Releasing](docs/releasing.md): release branches, nightlies, and packaging.

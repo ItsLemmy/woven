@@ -336,7 +336,7 @@ fn done_tool() -> Value {
     json!({
         "name": "done",
         "title": "Done",
-        "description": "Say your task is done: the user's card for it says so. Pages of yours still open stay for the user to open. Call it once nothing of yours is under way, such as a hand_off the user hasn't answered. Your next call starts a new task.",
+        "description": "Say your task is done: the user's card for it says so. Pages of yours still open stay for the user to open. Call it once nothing of yours is under way, such as a hand_off the user hasn't answered. Your next call starts a new task, unless it comes from the same conversation, which carries this one on.",
         "inputSchema": { "type": "object", "properties": {} },
         "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
     })

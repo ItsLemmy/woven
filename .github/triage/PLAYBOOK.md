@@ -85,7 +85,7 @@ Work from evidence, in rough order of value:
     `___forwarding___` is a message to a freed object.
   - Linux: `.dmp` minidumps in `~/.var/app/app.woven.browser/config/woven/Crashpad` (Flatpak)
     or `~/.cache/browser-app/Crashpad` (dev).
-  - Windows: `.dmp` minidumps in `%LOCALAPPDATA%\ilo\User Data\Crashpad`.
+  - Windows: `.dmp` minidumps in `%LOCALAPPDATA%\woven\User Data\Crashpad`.
 - **Hangs.**
   - macOS: while stuck, `sample "$(pgrep -x Browser)" 10 -file /tmp/woven-hang.txt` and read
     the main thread's heaviest stack.

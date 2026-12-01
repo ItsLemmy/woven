@@ -228,7 +228,7 @@ pub(crate) unsafe extern "C" fn tab_loaded(_: *mut c_void, tab: bc::bc_id, url: 
     update_app_later(move |cx| {
         crate::sign_in_close::tab_loaded(tab, &owned, cx);
         browser::agents::tab_at(tab, &owned, cx);
-        browser::agents::tab_loaded(tab, cx);
+        browser::agents::tab_loaded(tab, &owned, cx);
     });
     sample_foot_bar(tab);
     sample_mini_bar(tab);

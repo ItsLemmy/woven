@@ -30,7 +30,7 @@ body:
         ```
 
         **Crash on Windows.** woven writes a minidump of the crash, a `.dmp` file, in
-        `%LOCALAPPDATA%\ilo\User Data\Crashpad`. Take the one from the time of the crash: File
+        `%LOCALAPPDATA%\woven\User Data\Crashpad`. Take the one from the time of the crash: File
         Explorer's search in that folder finds `*.dmp`.
 
         **Hang on Windows.** Say whether Windows shows woven as Not responding, and for how long. A
