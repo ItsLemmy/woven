@@ -409,7 +409,8 @@ impl Shell {
         if let Some(old) = self.task_area.as_mut().and_then(|area| area.page.take()) {
             self.let_go_of_watch(old, true);
         }
-        let tile = self.watch_tile(tab, from, tiles, matches!(zoom, Zoom::Out(_)));
+        let grows = matches!(zoom, Zoom::Out(_)) && !by_ilo;
+        let tile = self.watch_tile(tab, from, tiles, grows);
         let guarded = by_ilo && !tile.as_ref().is_some_and(|tile| tile.shown);
         self.show_watched(
             Watched {
@@ -441,7 +442,7 @@ impl Shell {
             if was.is_some() {
                 self.browser.end_tile(tab);
             }
-            return (was.is_some() || tiles.shown_any()).then_some(WatchTile {
+            return Some(WatchTile {
                 tiles,
                 shown: false,
                 placed: None,
@@ -756,11 +757,6 @@ impl Shell {
             && (tiled || self.task_core == area.space)
             && !page.guarded;
         live.then_some(page.tab)
-    }
-
-    fn task_page_in_window(&self) -> Option<u64> {
-        let tab = self.task_page_live()?;
-        (self.watch_tile_shown() != Some(tab)).then_some(tab)
     }
 
     pub(super) fn task_page_place(&self) -> Option<(u64, Bounds<Pixels>)> {
@@ -1097,14 +1093,9 @@ impl Shell {
             return false;
         }
         let live = self.task_page_live();
-        let in_window = self.task_page_in_window();
         match command {
-            Command::Find
-            | Command::Print
-            | Command::ActualSize
-            | Command::ZoomIn
-            | Command::ZoomOut
-                if live.is_some() && in_window.is_none() => {}
+            Command::Find | Command::FindNext | Command::FindPrevious if live.is_some() => {}
+            Command::Print if live.is_some() => self.browser.print(live.unwrap_or(0), cx),
             Command::Stop if matches!(from, "ui" | "page") => self.task_step_back(cx),
             Command::CloseTab if self.watched_task_page().is_none() && self.leave_talk(cx) => {}
             Command::CloseTab => self.task_step_back(cx),

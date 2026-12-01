@@ -1038,7 +1038,9 @@ impl Browser for Recorder {
         }
     }
 
-    fn print(&self, _: u64, _: &mut App) {}
+    fn print(&self, tab: u64, _: &mut App) {
+        self.record(format!("print {tab}"));
+    }
 
     fn devtools(&self, tab: u64, what: i32, _: &mut App) {
         self.record(format!("devtools {tab} {what}"));
@@ -1899,7 +1901,9 @@ impl Browser for Recorder {
         Default::default()
     }
 
-    fn find(&self, _: u64, _: &mut App) {}
+    fn find(&self, tab: u64, _: &mut App) {
+        self.record(format!("find {tab}"));
+    }
 
     fn site_controls(
         &self,
@@ -2063,7 +2067,9 @@ impl Browser for Recorder {
         self.record(format!("task picture {tab}"));
     }
 
-    fn find_next(&self, _: u64, _: bool, _: &mut App) {}
+    fn find_next(&self, tab: u64, forward: bool, _: &mut App) {
+        self.record(format!("find next {tab} {forward}"));
+    }
 
     fn jump_to_selection(&self, _: u64, _: &mut App) {}
 

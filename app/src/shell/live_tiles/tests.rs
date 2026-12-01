@@ -167,7 +167,7 @@ fn a_lent_tile_is_left_to_the_watch_and_taken_back_where_it_is(cx: &mut TestAppC
     let picture = bounds(120., 120., 200., 150.);
     cx.update(|cx| tiles.place(&[(30, picture)], area(), false, cx));
     host.take();
-    assert!(tiles.shown_any());
+    assert_eq!(tiles.lent(), None);
 
     assert_eq!(tiles.lend(30), Some(page_in(picture)));
     cx.update(|cx| tiles.place(&[(30, picture)], area(), false, cx));

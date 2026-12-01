@@ -14,7 +14,6 @@ pub(super) struct LiveTiles {
     live: RefCell<HashMap<u64, Bounds<Pixels>>>,
     refused: RefCell<HashMap<u64, Bounds<Pixels>>>,
     lent: Cell<Option<u64>>,
-    ever: Cell<bool>,
     asked: RefCell<HashMap<u64, u64>>,
 }
 
@@ -27,7 +26,6 @@ impl LiveTiles {
             live: RefCell::default(),
             refused: RefCell::default(),
             lent: Cell::new(None),
-            ever: Cell::new(false),
             asked: RefCell::default(),
         })
     }
@@ -86,7 +84,6 @@ impl LiveTiles {
                 continue;
             }
             if self.browser.show_tile(tab, at, TILE_RADIUS, false) {
-                self.ever.set(true);
                 self.refused.borrow_mut().remove(&tab);
                 if self.live.borrow_mut().insert(tab, at).is_none() {
                     log!("browser: task tile {tab} live");
@@ -101,8 +98,9 @@ impl LiveTiles {
         }
     }
 
-    pub(super) fn shown_any(&self) -> bool {
-        self.ever.get()
+    #[cfg(test)]
+    pub(super) fn lent(&self) -> Option<u64> {
+        self.lent.get()
     }
 
     pub(super) fn lend(&self, tab: u64) -> Option<Bounds<Pixels>> {

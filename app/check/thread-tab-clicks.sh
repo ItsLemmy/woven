@@ -91,6 +91,7 @@ send key tab
 expect '^browser: command bar asks an agent$' "⇥ didn't make what was typed a thread"
 await "^browser: task agent claude is SignedIn at $home/bin/claude\$" ||
   fail "the ask didn't find the stand-in signed in: $(grep '^browser: task agent claude ' "$log")"
+expect '^browser: command bar agents: Claude$' "the bar didn't list the stand-in it found"
 send key return
 expect '^browser: command bar runs a task on claude$' "↩ didn't run the thread on the stand-in"
 expect_late '^browser: task task-[0-9]* on claude asked from space ' "the thread didn't start"
@@ -110,7 +111,7 @@ PICTURE
   expect "^browser: task $thread page $tab\$" "$1: a click on the thread's picture didn't open its page"
   expect "^browser: task page $tab out of its tile\$" "$1: the page opened stayed in its tile, which takes no click"
   expect "^browser: task page $tab in place\$" "$1: the page opened didn't come to rest"
-  at=$(grep "^browser: task page $tab at " "$log" | tail -1 | cut -d' ' -f5-)
+  at=$(grep "^browser: task page $tab at " "$log" | tail -1 | cut -d' ' -f6-)
   read -r gx gy gw gh << PLACE
 $at
 PLACE

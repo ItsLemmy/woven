@@ -1849,6 +1849,99 @@ fn a_press_on_the_growing_tile_gives_its_page_the_keyboard_once_the_window_has_i
 }
 
 #[gpui::test]
+fn find_and_print_on_a_watched_page_keep_it_watched(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    host.take();
+    for command in [
+        Command::Find,
+        Command::FindNext,
+        Command::FindPrevious,
+        Command::Print,
+    ] {
+        shell.update(cx, |shell, cx| shell.run(command, "ui", cx));
+    }
+    draw(&shell, cx);
+    assert_eq!(host.take(), ["print 30"]);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.task_shown()),
+        Some((3, Some(30))),
+        "find or print left the thread for the user's own tab"
+    );
+}
+
+#[gpui::test]
+fn a_page_watched_with_no_motion_lends_its_rail_tile_until_it_goes_back(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    still(cx);
+    host.shows_tiles.set(Some(true));
+    let tiles = LiveTiles::new(host.clone());
+    let view = conversation(cx);
+    shell.update(cx, |shell, cx| {
+        shell.open_task(3, view, cx);
+        shell.set_agent_status(at_work(Vec::new()), cx);
+    });
+    assert!(shell.update(cx, |shell, cx| {
+        shell.watch_task_page_from(30, THUMB, None, false, Some(tiles.clone()), cx)
+    }));
+    core_shows_task(&shell, cx, 30);
+    draw(&shell, cx);
+    assert_eq!(
+        tiles.lent(),
+        Some(30),
+        "the rail would tile the page the window shows"
+    );
+
+    shell.update(cx, |shell, cx| shell.task_page_back(cx));
+    draw(&shell, cx);
+    assert_eq!(tiles.lent(), None, "the rail never tiles the page again");
+}
+
+#[gpui::test]
+fn a_page_ilo_opens_grows_in_no_tile_and_takes_no_click_at_first(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    host.shows_tiles.set(Some(true));
+    let tiles = LiveTiles::new(host.clone());
+    let view = conversation(cx);
+    shell.update(cx, |shell, cx| {
+        shell.open_task(3, view, cx);
+        shell.set_agent_status(at_work(Vec::new()), cx);
+        shell.agent_acted("task-1".into(), 30, cx);
+    });
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    assert!(shell.update(cx, |shell, cx| {
+        shell.watch_task_page_from(30, THUMB, None, true, Some(tiles), cx)
+    }));
+    set_zoom(
+        &shell,
+        cx,
+        Zoom::Out(Instant::now() + Duration::from_secs(60)),
+    );
+    draw(&shell, cx);
+    let asked = host.take();
+    assert!(
+        !asked.iter().any(|line| line.starts_with("tile 30 at ")),
+        "the page ilo opened grows in a tile, unguarded: {asked:?}"
+    );
+
+    let at = crate::shell::live_tiles::page_in(THUMB);
+    cx.simulate_click(at.center(), gpui::Modifiers::none());
+    grown(&shell, cx);
+    core_shows_task(&shell, cx, 30);
+    draw(&shell, cx);
+    let asked = host.take();
+    assert!(
+        !(asked.iter()).any(|line| line.starts_with("focus page")),
+        "a click as it grew gave the page the keyboard: {asked:?}"
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.task_page_live()),
+        None,
+        "in place before ARM"
+    );
+}
+
+#[gpui::test]
 fn a_page_grown_from_its_tile_that_died_shows_its_card_where_it_is(cx: &mut TestAppContext) {
     let (shell, host, cx) = shell_with_task(cx);
     watching_tile(&shell, &host, cx);
