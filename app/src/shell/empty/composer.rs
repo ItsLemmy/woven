@@ -104,7 +104,7 @@ impl Shell {
     }
 
     pub(in crate::shell) fn keys_to_resting(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.rests_on_bar() {
+        if !self.rests_on_bar() || self.task_area.is_some() {
             return false;
         }
         let Some(resting) = &mut self.resting else {

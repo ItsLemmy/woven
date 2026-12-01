@@ -11,7 +11,7 @@ use gpui::{
 use crate::agents::task::{ArchivedTask, Card, Dot};
 use crate::command_bar::PLACEHOLDER_TEXT;
 use crate::shell::{
-    Folders, Page, ROW_HEIGHT, SECONDARY, Shell, Slot,
+    Command, Folders, Page, ROW_HEIGHT, SECONDARY, Shell, Slot,
     empty::{
         FADE,
         composer::group_top,
@@ -887,6 +887,37 @@ fn return_in_ask_opens_the_started_task(cx: &mut TestAppContext) {
         Some("task-2".into()),
         "the started task's view didn't open"
     );
+}
+
+#[gpui::test]
+fn cmd_t_and_cmd_l_open_the_bar_over_a_thread_asked_from_an_empty_space(cx: &mut TestAppContext) {
+    let keys = [("cmd-t", Command::NewTab), ("cmd-l", Command::EditUrl)];
+    for ((key, command), from_page) in keys.into_iter().flat_map(|key| [(key, false), (key, true)])
+    {
+        let (shell, cx, host) = composed(&mut *cx);
+        cx.update(|_, cx| crate::shell::commands::bind_keys(cx));
+        let started = card(2, Dot::Working);
+        made(std::slice::from_ref(&started), &shell, &host, cx);
+        assert_eq!(opened(&shell, vec![started], cx), Some("task-2".into()));
+        host.bar_open.set(false);
+        match from_page {
+            true => _ = shell.update(cx, |shell, cx| shell.run_for_page(command, cx)),
+            false => cx.simulate_keystrokes(key),
+        }
+        cx.run_until_parked();
+        let route = format!("{key}, from the page {from_page}");
+        assert!(
+            host.bar_open.take(),
+            "{route}: no bar opened over the thread"
+        );
+        assert_eq!(
+            host.bar_edits.borrow().last().cloned().flatten(),
+            None,
+            "{route}: the bar edits the thread in place of a new tab"
+        );
+        let agent = shell.read_with(&*cx, |shell, _| shell.talk_agent());
+        assert_eq!(agent.as_deref(), Some("task-2"), "{route}: the thread went");
+    }
 }
 
 #[gpui::test]
