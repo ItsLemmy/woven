@@ -23,11 +23,11 @@
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/size.h"
-#include "ui/views/widget/widget.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
 #include "browser_core/platform/focus_ring_aura.h"
+#include "ui/views/widget/widget.h"
 #endif
 
 using browser_core::api::OpenWidget;
