@@ -91,8 +91,14 @@ list)
   done
   ;;
 lint)
+  format_only=
+  case ${2:-} in
+  '') ;;
+  --format) format_only=1 ;;
+  *) echo "usage: quarantine.sh lint [--format]" >&2; exit 2 ;;
+  esac
   status=0
-  now=$(day "$(date -u +%Y-%m-%d)")
+  [ -n "$format_only" ] || now=$(day "$(date -u +%Y-%m-%d)")
   all=" $(sh "$dir/../check.sh" --runs) "
   named=
   bad() {
@@ -133,8 +139,10 @@ lint)
       '#'*:*[!0-9]* | *: | [!#]*) bad "$file" "$n" "the second field is the issue that owns it, such as #2197, not \"$issue\"" ;;
       *)
         named="$named $number"
-        state_of "$number"
-        [ "$state" = OPEN ] || bad "$file" "$n" "its issue $issue isn't open ($state): a fixed run leaves the list"
+        if [ -z "$format_only" ]; then
+          state_of "$number"
+          [ "$state" = OPEN ] || bad "$file" "$n" "its issue $issue isn't open ($state): a fixed run leaves the list"
+        fi
         ;;
       esac
       case $added in
@@ -143,24 +151,26 @@ lint)
       esac
       if [ -z "$since" ]; then
         bad "$file" "$n" "the third field is the day it went in, YYYY-MM-DD, not \"$added\""
-      elif [ "$since" -gt "$now" ]; then
+      elif [ -z "$format_only" ] && [ "$since" -gt "$now" ]; then
         bad "$file" "$n" "it went in on $added, after today"
-      elif [ $(((now - since) / 86400)) -gt "$days" ]; then
+      elif [ -z "$format_only" ] && [ $(((now - since) / 86400)) -gt "$days" ]; then
         bad "$file" "$n" "it has been listed $(((now - since) / 86400)) days, over $days: fix $run, or renew the line with a new day if $issue says why it waits"
       fi
     done < "$dir/$file"
   done
-  clock=$(date -u +%s)
-  gh issue list --repo "$repo" --state open --search 'in:title "fails on main twice running"' \
-    --json number,title,createdAt -q '.[] | "\(.number) \(.createdAt) \(.title)"' > "${TMPDIR:-/tmp}/twice.$$" ||
-    { echo "quarantine.sh: couldn't list the issues of runs red twice running" >&2; status=1; }
-  while read -r number opened title; do
-    case " $named " in *" $number "*) continue ;; esac
-    since=$(stamp "$opened") || continue
-    [ $((clock - since)) -lt 3600 ] ||
-      bad quarantine.sh 1 "#$number, $title, is open an hour on and no quarantine line names it: fix the run or quarantine it"
-  done < "${TMPDIR:-/tmp}/twice.$$"
-  rm -f "${TMPDIR:-/tmp}/twice.$$"
+  if [ -z "$format_only" ]; then
+    clock=$(date -u +%s)
+    gh issue list --repo "$repo" --state open --search 'in:title "fails on main twice running"' \
+      --json number,title,createdAt -q '.[] | "\(.number) \(.createdAt) \(.title)"' > "${TMPDIR:-/tmp}/twice.$$" ||
+      { echo "quarantine.sh: couldn't list the issues of runs red twice running" >&2; status=1; }
+    while read -r number opened title; do
+      case " $named " in *" $number "*) continue ;; esac
+      since=$(stamp "$opened") || continue
+      [ $((clock - since)) -lt 3600 ] ||
+        bad quarantine.sh 1 "#$number, $title, is open an hour on and no quarantine line names it: fix the run or quarantine it"
+    done < "${TMPDIR:-/tmp}/twice.$$"
+    rm -f "${TMPDIR:-/tmp}/twice.$$"
+  fi
   exit "$status"
   ;;
 weeks)
