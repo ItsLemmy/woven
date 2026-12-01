@@ -867,7 +867,7 @@ if [ "$(uname)" = Linux ]; then
   action=$(sed -n '/^\[Desktop Action new-little-window\]$/,/^\[/p' "$entry")
   echo "$action" | grep -qx 'Name=New Little Window' || fail "the action isn't called New Little Window"
   command=$(echo "$action" | sed -n 's/^Exec=//p')
-  [ "${command%% *}" = ilo ] || fail "the action doesn't run ilo: $command"
+  [ "${command%% *}" = "$(cat branding/product)" ] || fail "the action doesn't run $(cat branding/product): $command"
   arguments=${command#* }
   log="$out/little-action.log"
   step=0
