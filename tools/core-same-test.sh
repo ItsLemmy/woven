@@ -62,6 +62,20 @@ abi() {
   check abi "$@"
 }
 
+pair() {
+  local want=$1 old=$2 new=$3 what=$4 status=0 got
+  printf '%b\n' "$old" > "$scratch/pair-old.h"
+  printf '%b\n' "$new" > "$scratch/pair-new.h"
+  tools/core-same.sh --abi-files "$scratch/pair-old.h" "$scratch/pair-new.h" 2> /dev/null || status=$?
+  case $status in 0) got=fits ;; 1) got=refused ;; *) got="can't tell ($status)" ;; esac
+  if [ "$got" = "$want" ]; then
+    echo "ok: abi: $what: $got (files)"
+  else
+    echo "core-same-test: abi: $what: $got against files, not $want"
+    failed=1
+  fi
+}
+
 try same 's#//#// A reworded comment:#' "a line comment reworded"
 try same 's#\n(typedef )#\n/* A block comment\n   over two lines. */\n$1#' "a block comment added"
 try same 's#\n#\n\n\n#' "blank lines added"
@@ -150,6 +164,24 @@ abi refused 's#\#ifdef __cplusplus(\nextern "C")#\#if 0$1#; s#\#ifdef __cplusplu
   "extern \"C\" disabled"
 abi refused 's#(\ntypedef struct bc_api \{)#\n\#define BC_ADDED int unused; BC_EXPORT void bc_added(void)\ntypedef BC_ADDED;\n$1#' \
   "a macro hiding a new export"
+abi fits 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_SPACE = 017777777777,\n#' \
+  "an octal enumerator appended at INT_MAX"
+abi refused 's#(\n  BC_CLOSED_NEXT_WINDOW = 2,\n)#$1  BC_CLOSED_NEXT_HUGE = 020000000000,\n#' \
+  "an octal enumerator appended past INT_MAX"
+abi refused 's#(\n\#define BC_MODIFIER_META 8\n)#$1\#define BC_MODIFIER_ADDED(x) ((x) + 16)\n#' \
+  "a function-like macro added"
+abi refused 's#(\n\#define BC_MODIFIER_META 8\n)#$1\#define BC_ALIGNED __attribute__((aligned(64)))\n#; s#(\n)(\} bc_api;)#$1  BC_ALIGNED void (*added)(void);\n$2#' \
+  "a macro aligning an entry appended to bc_api"
+abi refused 's#(\n)(\} bc_host;)#$1  _Pragma("pack(1)") void (*added)(void* context);\n$2#' \
+  "a _Pragma on a callback appended to bc_host"
+abi refused 's#\nBC_EXPORT void bc_restart\(void\);\n#\n#; s#(\n\#ifdef __cplusplus\n\}\n\#endif\n)#$1BC_EXPORT void bc_restart(void);\n#' \
+  "an export moved past extern \"C\"'s end"
+pair fits 'typedef enum e {\n  A = -1,\n  B = 0,\n} e;' 'typedef enum e {\n  A = -1,\n  B = 0,\n  C = -5,\n} e;' \
+  "a negative enumerator appended to an enum with one"
+pair refused 'typedef enum e {\n  A = -1,\n  B = 0,\n} e;' 'typedef enum e {\n  A = -1,\n  B = 0,\n  C = -0x80000000,\n} e;' \
+  "a negated unsigned hexadecimal enumerator appended to an enum with a negative one"
+pair refused 'typedef enum e {\n  A = -1,\n  B = 0,\n} e;' 'typedef enum e {\n  A = -1,\n  B = 0,\n  C = -020000000000,\n} e;' \
+  "a negated unsigned octal enumerator appended to an enum with a negative one"
 abi refused 's#\nBC_EXPORT void bc_quit\(void\);\n#\n\#ifdef _WIN32\nBC_EXPORT void bc_quit(void);\n\#endif\n#' \
   "an export moved under #ifdef"
 abi refused 's#(\#include <stdint.h>\n)#$1\#include <stdio.h>\n#' "an include added"

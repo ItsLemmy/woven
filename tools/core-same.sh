@@ -75,12 +75,13 @@ abi() {
     }
     sub items {
       my ($source) = @_;
-      my (@items, @context);
+      my (@items, @context, @linkage);
       my ($buffer, $depth) = ("", 0);
+      my $where = sub { join " ", @context, map { "extern \"C\" from [$_]" } @linkage };
       for my $line (split /\n/, $source) {
         if ($depth == 0 && $buffer !~ /\S/ && $line =~ /^#\s*(\w+)\s*(.*)$/) {
           my ($directive, $rest) = ($1, $2);
-          my $context = join " ", @context;
+          my $context = $where->();
           if ($directive =~ /^if/) {
             push @context, $line;
           } elsif ($directive =~ /^(?:elif|else)$/) {
@@ -95,12 +96,12 @@ abi() {
           next;
         }
         if ($line =~ /^#/) {
-          push @items, {key => join(" ", @context) . "|$buffer|$line", text => $line, kind => "directive"};
+          push @items, {key => $where->() . "|$buffer|$line", text => $line, kind => "directive"};
           next;
         }
         for my $token ("$line\n" =~ /$literal|./gs) {
           if ($token eq "}" && $depth == 0 && $buffer !~ /\S/) {
-            push @items, {key => join(" ", @context) . "|}", text => "}", kind => "directive"};
+            push @items, {key => $where->() . "|}", text => "}", kind => "directive"} unless pop @linkage;
             $buffer = "";
             next;
           }
@@ -108,19 +109,18 @@ abi() {
           if ($token eq "{") {
             $depth++;
             if ($depth == 1 && tidy($buffer) eq "extern \"C\" {") {
-              push @items, {key => join(" ", @context) . "|extern \"C\" {", text => "extern \"C\" {",
-                            kind => "directive"};
+              push @linkage, join " ", @context;
               ($buffer, $depth) = ("", 0);
             }
           } elsif ($token eq "}") {
             $depth-- if $depth > 0;
           } elsif ($token eq ";" && $depth == 0) {
-            push @items, item(join(" ", @context), $buffer);
+            push @items, item($where->(), $buffer);
             $buffer = "";
           }
         }
       }
-      push @items, item(join(" ", @context), $buffer) if $buffer =~ /\S/;
+      push @items, item($where->(), $buffer) if $buffer =~ /\S/;
       return @items;
     }
     sub number {
@@ -128,7 +128,7 @@ abi() {
       return undef unless defined $given &&
         $given =~ /^([+-]?) ?(0[xX]0*[0-9a-fA-F]{1,8}|0[0-3]?[0-7]{0,10}|[1-9]\d{0,9})([uUlL]*)$/;
       my ($sign, $digits, $suffix) = ($1, $2, $3);
-      return undef if $sign eq "-" && $suffix =~ /u/i;
+      return undef if $sign eq "-" && ($suffix =~ /u/i || $digits =~ /^0/ && oct($digits) > 2147483647);
       my $value = $digits =~ /^0/ ? oct($digits) : $digits;
       return $sign eq "-" ? -$value : $value;
     }
@@ -137,8 +137,9 @@ abi() {
       my ($value) = $line =~ /^#\s*define \w+(?: (.*))?$/ or return 0;
       $value //= "";
       $value =~ s/$literal/0/g;
+      return 0 if $value =~ /[,;{}#\[\]]|\b(?:_\w*|alignas|asm)\b/;
       1 while $value =~ s/\([^()]*\)/ /;
-      return $value !~ /[(),;{}#\[\]]/;
+      return $value !~ /[()]/;
     }
     sub enumerators {
       my ($before, $after) = @_;
@@ -177,8 +178,8 @@ abi() {
           push @why, "$old->{tag} $old->{name} changed other than at its end";
           next;
         }
-        if ($old->{name} eq "bc_api") {
-          push @why, "an entry of bc_api that isn\x27t a function pointer: $_"
+        if ($grows{$old->{name}}) {
+          push @why, "an entry of $old->{name} that isn\x27t a function pointer: $_"
             for grep { !/^[\w\s*]+\(\* ?\w+\) ?(\((?:[^()]|(?1))*\))$/ } @after[@before .. $#after];
         }
         push @why, enumerators(\@before, \@after) if $old->{tag} eq "enum";
