@@ -164,19 +164,19 @@ fn failures_over(
         .iter()
         .map(|&at| over(at, palette.card, palette.card.a))
         .collect();
-    let white = Hsla::from(WHITE);
+    let picker = palette.tone.picker_ink();
     check(
         "picker hint",
-        on(white.opacity(rgba(CARD_HINT).a), &cards),
+        on(Hsla::from(picker.hint), &cards),
         TEXT,
     );
     let segments: Vec<Rgba> = cards
         .iter()
-        .map(|&at| over(at, WHITE, rgba(CARD_SEGMENTS).a))
+        .map(|&at| over(at, picker.segments, picker.segments.a))
         .collect();
     let label = segments
         .iter()
-        .map(|&at| contrast(rgb(CARD_LABEL), at))
+        .map(|&at| contrast(picker.label, at))
         .fold(f32::MAX, f32::min);
     check("picker segment label", label, TEXT);
     let card = palette.window().to_vec();
@@ -449,10 +449,10 @@ fn states(palette: &Palette, window: &[Rgba], gray: f32) -> Vec<(String, Hsla, f
         .collect();
     let track: Vec<Rgba> = cards
         .iter()
-        .map(|&at| over(at, WHITE, rgba(CARD_SEGMENTS).a))
+        .map(|&at| over(at, palette.tone.picker_ink().segments, palette.tone.picker_ink().segments.a))
         .collect();
-    let label = Hsla::from(rgb(icon_picker::LABEL));
-    let chosen = Rgba::from(gpui::rgba(icon_picker::CHOSEN)).a;
+    let label = Hsla::from(palette.tone.picker_ink().label);
+    let chosen = palette.tone.picker_ink().chosen.a;
     states.extend([
         (
             "find bar button",
@@ -475,7 +475,10 @@ fn states(palette: &Palette, window: &[Rgba], gray: f32) -> Vec<(String, Hsla, f
             GLYPH,
             cards
                 .iter()
-                .flat_map(|&at| lay_dark(at, 0., &[STATE_PRESSED, STATE_HOVERED, chosen]))
+                .flat_map(|&at| {
+                    [STATE_PRESSED, STATE_HOVERED, chosen]
+                        .map(|state| over(at, palette.tone.picker_ink().label, state))
+                })
                 .collect(),
         ),
     ]);
@@ -974,7 +977,7 @@ fn full_sweep() {
         .flat_map(|t| [Tone::Dark, Tone::Light].map(|tone| Palette::of(Some(t), tone)))
         .collect();
     let card = (palettes.iter())
-        .filter(|p| p.card != Float::Picker.card())
+        .filter(|p| p.card != Float::Picker.card(p.tone))
         .count();
     let faded = (themes.iter().flat_map(|t| [t, t]))
         .zip(&palettes)
@@ -2084,9 +2087,10 @@ fn the_pickers_hint_and_labels_read_on_their_card_at_every_level() {
         for tone in [Tone::Dark, Tone::Light] {
             let fill = Float::Picker.fill_at(tone, level);
             let card = over(float_worst(Tone::Dark, level), fill, fill.a);
-            let segments = over(card, WHITE, rgba(CARD_SEGMENTS).a);
-            let hint = contrast(over(card, WHITE, rgba(CARD_HINT).a), card);
-            let label = contrast(rgb(CARD_LABEL), segments);
+            let ink = tone.picker_ink();
+            let segments = over(card, ink.segments, ink.segments.a);
+            let hint = contrast(over(card, ink.hint, ink.hint.a), card);
+            let label = contrast(ink.label, segments);
             assert!(
                 hint >= TEXT && label >= TEXT,
                 "{tone:?} at {level:?}: hint {hint:.2}, label {label:.2}"
@@ -2371,4 +2375,23 @@ fn a_waiting_threads_amber_reads_as_words_on_the_sidebar() {
             }
         }
     }
+}
+
+#[test]
+fn the_pickers_card_and_ink_follow_the_windows_tone() {
+    for tone in [Tone::Dark, Tone::Light] {
+        let palette = Palette::of(None, tone);
+        let ink = tone.picker_ink();
+        assert_eq!(Float::Picker.fill_at(tone, None).a, 1., "{tone:?}");
+        assert_eq!(
+            luminance(ink.label) > luminance(Float::Picker.colour(tone)),
+            tone == Tone::Dark,
+            "{tone:?}: the picker's ink is the opposite of its card"
+        );
+        assert_eq!(palette.tone, tone);
+    }
+    assert!(
+        luminance(Float::Picker.card(Tone::Light)) > luminance(Float::Picker.card(Tone::Dark)),
+        "a Light window's picker card is lighter than a Dark one's"
+    );
 }

@@ -6,9 +6,6 @@ use gpui::{
 use crate::space_transparency::solid_share;
 use crate::theme::{self, DEFAULT_INTENSITY, GRAIN_STRENGTH, Theme};
 
-use crate::tokens::icon_picker::{
-    HINT as CARD_HINT, LABEL as CARD_LABEL, SEGMENTS_FILL as CARD_SEGMENTS,
-};
 use crate::tokens::palette::LIGHT_PLATE_GRAY;
 use crate::tokens::palette::NEEDS_YOU;
 pub use crate::tokens::palette::SECOND_AT;
@@ -89,7 +86,45 @@ pub enum Tone {
     Light,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PickerInk {
+    pub label: Rgba,
+    pub hint: Rgba,
+    pub segments: Rgba,
+    pub chosen: Rgba,
+    pub hovered: Rgba,
+    pub caret: Rgba,
+}
+
+impl PickerInk {
+    pub fn state(&self, alpha: f32) -> Hsla {
+        Hsla::from(self.label).opacity(alpha)
+    }
+}
+
 impl Tone {
+    pub fn picker_ink(self) -> PickerInk {
+        use crate::tokens::icon_picker as t;
+        match self {
+            Tone::Dark => PickerInk {
+                label: rgb(t::LABEL),
+                hint: rgba(t::HINT),
+                segments: rgba(t::SEGMENTS_FILL),
+                chosen: rgba(t::CHOSEN),
+                hovered: rgba(t::HOVERED),
+                caret: rgb(t::CARET),
+            },
+            Tone::Light => PickerInk {
+                label: rgb(t::LIGHT_LABEL),
+                hint: rgba(t::LIGHT_HINT),
+                segments: rgba(t::LIGHT_SEGMENTS_FILL),
+                chosen: rgba(t::LIGHT_CHOSEN),
+                hovered: rgba(t::LIGHT_HOVERED),
+                caret: rgb(t::LIGHT_CARET),
+            },
+        }
+    }
+
     pub fn ink(self) -> Rgba {
         match self {
             Tone::Dark => rgb(PAPER),
@@ -455,13 +490,13 @@ impl Float {
 
     fn tone(self, tone: Tone) -> Tone {
         match self {
-            Float::FindBar | Float::Tooltip | Float::Picker => Tone::Dark,
+            Float::FindBar | Float::Tooltip => Tone::Dark,
             _ => tone,
         }
     }
 
-    fn card(self) -> Rgba {
-        self.floating(Tone::Dark).unwrap_or(rgb(OVERLAY_DARK))
+    fn card(self, tone: Tone) -> Rgba {
+        self.floating(tone).unwrap_or(rgb(OVERLAY_DARK))
     }
 
     fn colour(self, tone: Tone) -> Rgba {
@@ -623,7 +658,7 @@ impl Palette {
             float_shades: [0.; 3],
             page: tone.page(),
             own_page: tone.own_page(),
-            card: Float::Picker.card(),
+            card: Float::Picker.card(tone),
             swatch: Swatch::of(None, window),
             ground_shades: [0.; Ground::ALL.len()],
             pointed_shade: 0.,
@@ -893,9 +928,17 @@ impl Palette {
     }
 
     pub fn accent_on_dark(&self) -> (Rgba, Rgba) {
+        self.accent_on_tone(Tone::Dark)
+    }
+
+    pub fn accent_on_card(&self) -> (Rgba, Rgba) {
+        self.accent_on_tone(self.tone)
+    }
+
+    fn accent_on_tone(&self, tone: Tone) -> (Rgba, Rgba) {
         match self.shown {
             Some(_) => (self.accent, self.accent_label),
-            None => (Tone::Dark.ink(), label_on(Tone::Dark.ink())),
+            None => (tone.ink(), label_on(tone.ink())),
         }
     }
 
@@ -1106,7 +1149,11 @@ impl Palette {
     }
 
     fn solve_card(&self, window: &Window) -> Rgba {
-        let (measured, opaque) = (Float::Picker.card(), Float::Picker.colour(self.tone));
+        let (measured, opaque) = (
+            Float::Picker.card(self.tone),
+            Float::Picker.colour(self.tone),
+        );
+        let ink = self.tone.picker_ink();
         let behind = window.samples(self.layer_alpha);
         let steps = (1. / SHADE_STEP).round() as i32;
         let toward = |t: f32| Rgba {
@@ -1120,9 +1167,9 @@ impl Palette {
             .find(|&fill| {
                 behind.iter().all(|&at| {
                     let card = over(at, fill, fill.a);
-                    let segments = over(card, WHITE, rgba(CARD_SEGMENTS).a);
-                    contrast(over(card, WHITE, rgba(CARD_HINT).a), card) >= TEXT + BETWEEN
-                        && contrast(rgb(CARD_LABEL), segments) >= TEXT + BETWEEN
+                    let segments = over(card, ink.segments, ink.segments.a);
+                    contrast(over(card, ink.hint, ink.hint.a), card) >= TEXT + BETWEEN
+                        && contrast(ink.label, segments) >= TEXT + BETWEEN
                 })
             })
             .unwrap_or(opaque)

@@ -358,7 +358,7 @@ pub fn show(
                 keyed: None,
                 drawn: false,
                 drawn_handles: None,
-                palette: Palette::of(theme.as_ref(), Tone::Dark),
+                palette: Palette::of(theme.as_ref(), crate::palette::current(cx).tone),
             });
             window.focus(&picker.focus, cx);
             picker.host.show(over, x, top, &corners(left));
@@ -1265,10 +1265,14 @@ impl Render for ThemePicker {
             .relative()
             .size_full()
             .child(listener);
+        let tone = crate::palette::current(cx).tone;
+        let inline = self.rest.is_some();
         let Some(editing) = &mut self.editing else {
             return root.child(picker);
         };
-        let inline = self.rest.is_some();
+        if !inline && editing.palette.tone != tone {
+            editing.palette = Palette::of(editing.theme.as_ref(), tone);
+        }
         if editing.open && !editing.drawn && !inline {
             if window.is_visible() {
                 editing.drawn = true;

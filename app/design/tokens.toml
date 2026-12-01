@@ -401,6 +401,12 @@ chosen = 0xffff_ff40
 hovered = 0xffff_ff1f
 hint = 0xffff_ff99
 caret = 0xffffff
+light-segments-fill = 0x1616_181a
+light-label = 0x161618
+light-chosen = 0x1616_1829
+light-hovered = 0x1616_1814
+light-hint = 0x1616_18a8
+light-caret = 0x161618
 
 [icon-picker.emoji]
 search-top = 44.0

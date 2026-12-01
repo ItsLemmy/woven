@@ -198,10 +198,13 @@ pub fn open_at(
     };
     let window = cx.open_window(options, |_, cx| {
         let search = cx.new(|cx| {
-            TextInput::new("Search", cx).follows(|_| Colors {
-                placeholder: rgba(HINT).into(),
-                caret: Some(rgb(CARET).into()),
-                selection: Some(rgba(HOVERED).into()),
+            TextInput::new("Search", cx).follows(|cx| {
+                let ink = crate::palette::current(cx).tone.picker_ink();
+                Colors {
+                placeholder: ink.hint.into(),
+                caret: Some(ink.caret.into()),
+                selection: Some(ink.hovered.into()),
+                }
             })
         });
         cx.new(|cx| IconPicker {
@@ -461,7 +464,8 @@ impl IconPicker {
 
     fn tone_button(&self, picking: &Picking, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let a11y = self.a11y;
-        let plate = |id: (&'static str, usize), tone: SkinTone| {
+        let ink = crate::palette::current(cx).tone.picker_ink();
+        let plate = move |id: (&'static str, usize), tone: SkinTone| {
             div()
                 .id(id)
                 .size(px(emoji::TONE_PLATE))
@@ -470,8 +474,8 @@ impl IconPicker {
                 .items_center()
                 .justify_center()
                 .rounded(px(SEGMENTS_RADIUS))
-                .hover(|plate| plate.bg(Palette::on_dark(STATE_HOVERED)))
-                .active(|plate| plate.bg(Palette::on_dark(STATE_PRESSED)))
+                .hover(|plate| plate.bg(ink.state(STATE_HOVERED)))
+                .active(|plate| plate.bg(ink.state(STATE_PRESSED)))
                 .text_size(px(emoji::TONE_EMOJI))
                 .child(emoji::hand(tone))
         };
@@ -487,7 +491,7 @@ impl IconPicker {
                             .aria_label(name)
                             .aria_selected(tone == shown)
                     })
-                    .when(tone == shown, |plate| plate.bg(rgba(CHOSEN)))
+                    .when(tone == shown, |plate| plate.bg(ink.chosen))
                     .on_click(cx.listener(move |picker, _, window, cx| {
                         picker.pick_tone(tone, cx);
                         window.focus(&picker.search.focus_handle(cx), cx);
@@ -588,7 +592,9 @@ impl IconPicker {
             Tab::Emoji => "Emoji",
             Tab::Icon => "Icon",
         };
-        let (fill, ink) = crate::palette::current(cx).accent_on_dark();
+        let palette = crate::palette::current(cx);
+        let (fill, label_ink) = palette.accent_on_card();
+        let ink = palette.tone.picker_ink();
         let segment = div()
             .id(label)
             .when(a11y, |segment| {
@@ -604,7 +610,7 @@ impl IconPicker {
             .justify_center()
             .rounded(px(SEGMENTS_RADIUS))
             .bg(fill)
-            .text_color(ink)
+            .text_color(label_ink)
             .child(label);
         let shows = match picking.subject {
             Subject::Space(_) => space_icon::has_glyph(&picking.icon),
@@ -621,13 +627,13 @@ impl IconPicker {
                 .items_center()
                 .justify_center()
                 .rounded(px(SEGMENTS_RADIUS))
-                .hover(|trash| trash.bg(Palette::on_dark(STATE_HOVERED)))
-                .active(|trash| trash.bg(Palette::on_dark(STATE_PRESSED)))
+                .hover(|trash| trash.bg(ink.state(STATE_HOVERED)))
+                .active(|trash| trash.bg(ink.state(STATE_PRESSED)))
                 .child(
                     svg()
                         .path("icons/trash.svg")
                         .size(px(TRASH_GLYPH))
-                        .text_color(rgb(LABEL)),
+                        .text_color(ink.label),
                 )
                 .child(placed(&picking.placed, "trash".to_string()))
                 .on_click(cx.listener(|picker, _, _, cx| picker.pick("", cx)))
@@ -650,7 +656,7 @@ impl IconPicker {
                     .h_full()
                     .flex()
                     .rounded(px(SEGMENTS_RADIUS))
-                    .bg(rgba(SEGMENTS_FILL))
+                    .bg(ink.segments)
                     .child(segment),
             )
             .children(trash)
@@ -662,10 +668,11 @@ impl IconPicker {
             _ => None,
         };
         let a11y = self.a11y;
+        let ink = crate::palette::current(cx).tone.picker_ink();
         let cells = GLYPHS.iter().enumerate().map(|(index, &(name, path))| {
-            let glyph = svg().path(path).size(px(GLYPH_SIZE)).text_color(rgb(LABEL));
+            let glyph = svg().path(path).size(px(GLYPH_SIZE)).text_color(ink.label);
             let chosen = chosen == Some(index);
-            cell(("glyph", index), chosen, glyph)
+            cell(("glyph", index), chosen, glyph, ink)
                 .when(a11y, |cell| {
                     cell.role(Role::ListBoxOption)
                         .aria_label(name)
@@ -688,13 +695,14 @@ impl IconPicker {
     }
 
     fn emoji_grid(&self, picking: &Picking, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let ink = crate::palette::current(cx).tone.picker_ink();
         let list = if picking.grid.items.is_empty() {
             div()
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(rgba(HINT))
+                .text_color(ink.hint)
                 .child("No emoji found")
                 .into_any_element()
         } else {
@@ -725,7 +733,7 @@ impl IconPicker {
                     .flex()
                     .items_center()
                     .rounded(px(emoji::SEARCH_RADIUS))
-                    .bg(rgba(SEGMENTS_FILL))
+                    .bg(ink.segments)
                     .child(div().flex_1().min_w_0().child(self.search.clone()))
                     .child(self.tone_button(picking, cx)),
             )
@@ -754,6 +762,7 @@ impl IconPicker {
         let Some(picking) = &self.picking else {
             return Vec::new();
         };
+        let ink = crate::palette::current(cx).tone.picker_ink();
         rows.filter_map(|index| picking.grid.rows.get(index))
             .map(|row| match row {
                 Row::Header(title) => div()
@@ -763,7 +772,7 @@ impl IconPicker {
                     .pl(px(emoji::HEADER_LEFT))
                     .pb(px(emoji::HEADER_BOTTOM))
                     .text_size(px(emoji::HEADER_TEXT))
-                    .text_color(rgba(HINT))
+                    .text_color(ink.hint)
                     .child(*title)
                     .into_any_element(),
                 Row::Cells(items) => div()
@@ -773,7 +782,7 @@ impl IconPicker {
                         let emoji = picking.grid.items[item].as_str();
                         let glyph = div().text_size(px(emoji::EMOJI_SIZE)).child(emoji);
                         let selected = picking.selected == Some(item);
-                        cell(("emoji", item), selected, glyph)
+                        cell(("emoji", item), selected, glyph, ink)
                             .when(self.a11y, |cell| {
                                 cell.role(Role::ListBoxOption)
                                     .aria_label(emoji)
@@ -789,7 +798,12 @@ impl IconPicker {
     }
 }
 
-fn cell(id: (&'static str, usize), chosen: bool, content: impl IntoElement) -> Stateful<Div> {
+fn cell(
+    id: (&'static str, usize),
+    chosen: bool,
+    content: impl IntoElement,
+    ink: crate::palette::PickerInk,
+) -> Stateful<Div> {
     div()
         .id(id)
         .size(px(PITCH))
@@ -804,11 +818,11 @@ fn cell(id: (&'static str, usize), chosen: bool, content: impl IntoElement) -> S
                 .items_center()
                 .justify_center()
                 .rounded(px(PLATE_RADIUS))
-                .when(chosen, |plate| plate.bg(rgba(CHOSEN)))
+                .when(chosen, |plate| plate.bg(ink.chosen))
                 .when(!chosen, |plate| {
                     plate
-                        .hover(|plate| plate.bg(Palette::on_dark(STATE_HOVERED)))
-                        .active(|plate| plate.bg(Palette::on_dark(STATE_PRESSED)))
+                        .hover(|plate| plate.bg(ink.state(STATE_HOVERED)))
+                        .active(|plate| plate.bg(ink.state(STATE_PRESSED)))
                 })
                 .child(content),
         )
