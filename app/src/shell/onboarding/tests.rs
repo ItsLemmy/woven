@@ -3629,3 +3629,133 @@ fn a_launch_plays_onboarding_for_a_new_profile_or_one_left_under_way(cx: &mut Te
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[gpui::test]
+fn the_main_buttons_return_cap_is_a_square_with_even_margins(cx: &mut TestAppContext) {
+    let (shell, cx, host) = first_window(cx);
+    host.threads.set(Some(false));
+    let _ = cx.update(|_, cx| crate::agents::tests::stand_in(Vec::new(), cx));
+    started(&shell, cx);
+    super::card::CAP_BOUNDS.set(None);
+    shell.update(cx, |shell, cx| shell.onboarding_at(Some("dark"), "4", cx));
+    settle(&shell, cx);
+    let main = placed("main", cx).expect("the main button is drawn");
+    let cap = super::card::CAP_BOUNDS
+        .get()
+        .expect("the main button draws its return cap");
+    let [cap_size, _, _, _] = t::CAP;
+    let near =
+        |a: f32, b: f32, what: &str| assert!((a - b).abs() <= 0.5, "{what}: {a} against {b}");
+    near(f32::from(cap.size.width), cap_size, "cap width");
+    near(f32::from(cap.size.height), cap_size, "cap height");
+    near(
+        f32::from(main.right() - cap.right()),
+        t::MAIN_END,
+        "right margin",
+    );
+    near(f32::from(cap.top() - main.top()), t::MAIN_END, "top margin");
+    near(
+        f32::from(main.bottom() - cap.bottom()),
+        t::MAIN_END,
+        "bottom margin",
+    );
+}
+
+#[gpui::test]
+fn a_text_key_cap_keeps_side_padding_balanced_with_the_labels_inset(cx: &mut TestAppContext) {
+    use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
+    use std::cell::Cell;
+    struct ButtonHost {
+        key: super::card::MainKey,
+        button: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+        label: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+        text: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    }
+    impl Render for ButtonHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let button_box = self.button.clone();
+            let label_box = self.label.clone();
+            let text_box = self.text.clone();
+            let bare = match &self.key {
+                super::card::MainKey::Text(label) => Some(
+                    div()
+                        .relative()
+                        .text_size(px(t::CAP[2]))
+                        .font_weight(gpui::FontWeight::NORMAL)
+                        .child(label.clone())
+                        .child(
+                            gpui::canvas(
+                                move |bounds, _, _| text_box.set(Some(bounds)),
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        ),
+                ),
+                super::card::MainKey::Return => None,
+            };
+            let control = div()
+                .id("test-main-button")
+                .child(
+                    div().relative().child("Open a new tab").child(
+                        gpui::canvas(
+                            move |bounds, _, _| label_box.set(Some(bounds)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+                )
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| button_box.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            div()
+                .flex()
+                .items_start()
+                .child(super::card::main_button(
+                    control,
+                    Some(self.key.clone()),
+                    super::card::Inks::of(false),
+                ))
+                .children(bare)
+        }
+    }
+    let [cap_size, _, _, _] = t::CAP;
+    for shortcut in ["⌘T", "Ctrl+T"] {
+        super::card::CAP_BOUNDS.set(None);
+        let button_box = Rc::new(Cell::new(None));
+        let label_box = Rc::new(Cell::new(None));
+        let text_box = Rc::new(Cell::new(None));
+        let (_, cx) = cx.add_window_view(|_, _| ButtonHost {
+            key: super::card::MainKey::Text(shortcut.into()),
+            button: button_box.clone(),
+            label: label_box.clone(),
+            text: text_box.clone(),
+        });
+        cx.run_until_parked();
+        let button = button_box.get().expect("button drawn");
+        let label = label_box.get().expect("label drawn");
+        let text = text_box.get().expect("bare shortcut text drawn");
+        let cap = super::card::CAP_BOUNDS.get().expect("cap drawn");
+        assert!(
+            (f32::from(cap.size.height) - cap_size).abs() <= 0.5,
+            "{shortcut}: cap height"
+        );
+        assert!(
+            (f32::from(button.right() - cap.right()) - t::MAIN_END).abs() <= 0.5,
+            "{shortcut}: right margin"
+        );
+        let label_left = f32::from(label.left() - button.left());
+        let cap_text_right = f32::from(button.right() - cap.right())
+            + f32::from(cap.size.width - text.size.width) / 2.;
+        assert!(
+            (cap_text_right - label_left).abs() <= 1.0,
+            "{shortcut}: cap text right inset {cap_text_right} against label left inset {label_left}",
+        );
+    }
+}
