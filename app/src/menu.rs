@@ -122,6 +122,13 @@ impl Look {
         Look::plain(false)
     }
 
+    pub fn of(palette: &crate::palette::Palette) -> Self {
+        Look {
+            light: palette.tone == crate::palette::Tone::Light,
+            accent: Highlight::of(palette),
+        }
+    }
+
     pub fn plain(light: bool) -> Self {
         Look {
             light,
