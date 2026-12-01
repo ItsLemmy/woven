@@ -1114,6 +1114,10 @@ impl Shell {
         })
     }
 
+    fn first_run_room(&self) -> crate::elevation::Reach {
+        window::room(self.browser.draws_first_run_shadow())
+    }
+
     pub(super) fn holds_first_run_frame(&self) -> bool {
         self.onboarding.as_ref().is_some_and(|o| o.holding)
     }
@@ -1151,8 +1155,12 @@ impl Shell {
         let glass = self.blurred;
         let still = crate::motion::still(cx);
         let grown_fill = self.window_tint();
+        let shadowed = self.browser.draws_first_run_shadow();
         let viewport = window.viewport_size();
-        let viewport = (f32::from(viewport.width), f32::from(viewport.height));
+        let viewport = window::inside(
+            (f32::from(viewport.width), f32::from(viewport.height)),
+            self.first_run_room(),
+        );
         let onboarding = self.onboarding.as_mut()?;
         let light = onboarding.light.unwrap_or_else(|| {
             matches!(
@@ -1213,7 +1221,7 @@ impl Shell {
                 div()
                     .absolute()
                     .inset_0()
-                    .child(card::plate(plate, grown_fill, inks.rim()))
+                    .child(card::plate(plate, grown_fill, inks, shadowed))
                     .into_any_element()
             });
         }
@@ -1395,7 +1403,7 @@ impl Shell {
                 .when(exiting.is_none(), |card| {
                     card.on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
                 })
-                .child(card::plate(plate, fill, inks.rim()).children(self.place(step, "card")))
+                .child(card::plate(plate, fill, inks, shadowed).children(self.place(step, "card")))
                 .child(match exit.as_ref().map(|exit| exit.offset) {
                     Some((left, top)) => card::at(left, top)
                         .w(px(t::WIDTH))

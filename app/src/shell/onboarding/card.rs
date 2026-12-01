@@ -57,6 +57,16 @@ impl Inks {
         )
     }
 
+    fn shadow(&self, in_window: bool) -> Vec<BoxShadow> {
+        match in_window {
+            true => {
+                let (color, y, blur) = drop(self.light);
+                vec![crate::elevation::box_shadow(color, y, blur)]
+            }
+            false => Vec::new(),
+        }
+    }
+
     pub(super) fn group(&self) -> Rgba {
         self.text(if self.light { t::LIGHT_GROUP } else { t::GROUP })
     }
@@ -92,6 +102,11 @@ impl Inks {
     pub(super) fn on_main(&self) -> Rgba {
         rgb(self.on_main)
     }
+}
+
+pub(super) fn drop(light: bool) -> (u32, f32, f32) {
+    let [y, blur, alpha] = if light { t::LIGHT_SHADOW } else { t::SHADOW };
+    ((alpha * 255.).round() as u32, y, blur)
 }
 
 pub(super) fn card_ring(inks: Inks) -> impl FnOnce(StyleRefinement) -> StyleRefinement {
@@ -289,20 +304,26 @@ pub(super) fn knot(size: f32, fraction: f32, ink: Rgba) -> gpui::Svg {
         .text_color(ink)
 }
 
-pub(super) fn plate(plate: super::exit::Plate, fill: Rgba, rim: Rgba) -> gpui::Div {
+pub(super) fn plate(
+    plate: super::exit::Plate,
+    fill: Rgba,
+    inks: Inks,
+    shadow_in_window: bool,
+) -> gpui::Div {
     let (x, y, w, h, radius) = plate;
     at(x, y)
         .w(px(w))
         .h(px(h))
         .rounded(px(radius))
         .bg(fill)
+        .shadow(inks.shadow(shadow_in_window))
         .child(
             div()
                 .absolute()
                 .inset_0()
                 .rounded(px(radius))
                 .border_1()
-                .border_color(rim),
+                .border_color(inks.rim()),
         )
 }
 

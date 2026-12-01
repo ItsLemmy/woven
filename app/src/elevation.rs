@@ -47,7 +47,7 @@ fn invisible_past(color: u32, blur: f32) -> f32 {
     distance
 }
 
-fn box_shadow(color: u32, y: f32, blur: f32) -> BoxShadow {
+pub(crate) fn box_shadow(color: u32, y: f32, blur: f32) -> BoxShadow {
     BoxShadow {
         color: rgba(color).into(),
         offset: point(px(0.), px(y)),
@@ -57,7 +57,7 @@ fn box_shadow(color: u32, y: f32, blur: f32) -> BoxShadow {
     }
 }
 
-fn reach_of(color: u32, y: f32, blur: f32) -> Reach {
+pub(crate) fn reach_of(color: u32, y: f32, blur: f32) -> Reach {
     let sides = invisible_past(color, blur);
     Reach {
         above: (sides - y).max(0.),
