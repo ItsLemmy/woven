@@ -30,6 +30,7 @@ runs:
       env:
         EVENT_NAME: ${{ github.event_name }}
         BEFORE_SHA: ${{ github.event.before }}
+        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         GH_TOKEN: ${{ github.token }}
       run: bash .github/scripts/ci-changes.sh
 

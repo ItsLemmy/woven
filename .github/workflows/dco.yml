@@ -2,8 +2,10 @@ name: DCO
 
 on:
   push:
-    branches-ignore: [main]
+    branches-ignore: [main, 'gh-readonly-queue/**']
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions: {}
@@ -30,7 +32,8 @@ jobs:
                 per_page: 100,
               });
             } else {
-              const basehead = `${context.payload.repository.default_branch}...${context.sha}`;
+              const base = context.payload.merge_group?.base_sha ?? context.payload.repository.default_branch;
+              const basehead = `${base}...${context.sha}`;
               commits = [];
               for (let page = 1; ; page++) {
                 const { data } = await github.rest.repos.compareCommitsWithBasehead({

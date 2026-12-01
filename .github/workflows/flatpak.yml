@@ -2,7 +2,7 @@ name: Flatpak
 
 on:
   push:
-    branches: ['**']
+    branches-ignore: ['gh-readonly-queue/**']
     paths:
       - app/platform/linux/flatpak/**
       - tools/flatpak.sh

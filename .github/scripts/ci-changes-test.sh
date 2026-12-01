@@ -83,6 +83,17 @@ run_case "pull_request merge commit runs site only" \
   "site" "false" \
   EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge BEFORE_SHA=""
 
+git checkout -q -b feat/app "$m1"
+printf 'app v3\n' >> app/main.rs
+git commit -q -am 'app v3'
+p2=$(git rev-parse HEAD)
+git checkout -q -b gh-readonly-queue/main/pr-2 "$m1"
+git merge -q --no-ff --no-edit "$b3"
+git merge -q --no-ff --no-edit "$p2"
+run_case "merge group diffs its base, so it covers every PR in the batch" \
+  "app_linux,app_mac,browser,site" "false" \
+  EVENT_NAME=merge_group GITHUB_REF=refs/heads/gh-readonly-queue/main/pr-2 BEFORE_SHA="" MERGE_GROUP_BASE_SHA="$m1"
+
 git checkout -q main
 run_case "push to main still diffs BEFORE_SHA..HEAD" \
   "app_linux,app_mac,check_scripts,core_linux,engine_windows" "true" \

@@ -2,7 +2,7 @@ name: DMG window
 
 on:
   push:
-    branches: ['**']
+    branches-ignore: ['gh-readonly-queue/**']
     paths: [tools/dmg.sh, tools/dmg/**, app/branding/woven.icns, app/branding/Assets.car, .github/workflows/dmg-window.yml]
   workflow_dispatch:
 
