@@ -60,7 +60,7 @@ fn a_watched_page_has_the_pages_own_outline_in_both_tones(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn a_page_watched_in_its_tile_has_the_pages_own_outline_in_both_tones(cx: &mut TestAppContext) {
+fn a_page_grown_from_its_tile_has_the_pages_own_outline_in_both_tones(cx: &mut TestAppContext) {
     let (shell, host, cx) = shell_with_task(cx);
     watching_tile(&shell, &host, cx);
     for tone in [Tone::Dark, Tone::Light] {
@@ -74,22 +74,6 @@ fn a_page_watched_in_its_tile_has_the_pages_own_outline_in_both_tones(cx: &mut T
 fn a_driven_page_has_its_own_outline_alone(cx: &mut TestAppContext) {
     let (shell, _, cx) = shell_with_task(cx);
     watching_working(&shell, cx);
-    for tone in [Tone::Dark, Tone::Light] {
-        toned(&shell, tone, cx);
-        let card = page_card(&shell, cx);
-        outlined(&shell, card, tone, cx);
-    }
-}
-
-#[gpui::test]
-fn a_page_driven_in_its_tile_has_its_own_outline_alone(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell_with_task(cx);
-    host.shows_tiles.set(Some(true));
-    watching_working(&shell, cx);
-    assert_eq!(
-        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
-        Some(30)
-    );
     for tone in [Tone::Dark, Tone::Light] {
         toned(&shell, tone, cx);
         let card = page_card(&shell, cx);

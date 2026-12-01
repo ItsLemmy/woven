@@ -1678,9 +1678,18 @@ fn an_agents_split_never_shows_its_pages_dialogs(cx: &mut TestAppContext) {
         .collect();
     assert!(shown.is_empty(), "{shown:?}");
 }
+const THUMB: Bounds<Pixels> = Bounds {
+    origin: gpui::Point {
+        x: px(400.),
+        y: px(300.),
+    },
+    size: gpui::Size {
+        width: px(160.),
+        height: px(100.),
+    },
+};
 
-fn watching_tile(shell: &Entity<Shell>, host: &Rc<Recorder>, cx: &mut VisualTestContext) {
-    still(cx);
+fn growing_tile(shell: &Entity<Shell>, host: &Rc<Recorder>, cx: &mut VisualTestContext) {
     host.shows_tiles.set(Some(true));
     let tiles = LiveTiles::new(host.clone());
     let view = conversation(cx);
@@ -1689,10 +1698,31 @@ fn watching_tile(shell: &Entity<Shell>, host: &Rc<Recorder>, cx: &mut VisualTest
         shell.set_agent_status(at_work(Vec::new()), cx);
         shell.agent_acted("task-1".into(), 30, cx);
     });
-    let thumb = Bounds::new(point(px(400.), px(300.)), size(px(160.), px(100.)));
+    cx.update(|_, cx| cx.set_reduce_motion(false));
     assert!(shell.update(cx, |shell, cx| {
-        shell.watch_task_page_from(30, thumb, None, false, Some(tiles), cx)
+        shell.watch_task_page_from(30, THUMB, None, false, Some(tiles), cx)
     }));
+    set_zoom(
+        shell,
+        cx,
+        Zoom::Out(Instant::now() + Duration::from_secs(60)),
+    );
+    draw(shell, cx);
+}
+
+fn grown(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    set_zoom(
+        shell,
+        cx,
+        Zoom::Out(Instant::now() - Duration::from_secs(1)),
+    );
+    draw(shell, cx);
+}
+
+fn watching_tile(shell: &Entity<Shell>, host: &Rc<Recorder>, cx: &mut VisualTestContext) {
+    growing_tile(shell, host, cx);
+    grown(shell, cx);
+    core_shows_task(shell, cx, 30);
     draw(shell, cx);
 }
 
@@ -1733,122 +1763,93 @@ fn page_untouched(asked: &[String]) {
 }
 
 #[gpui::test]
-fn a_watched_page_is_its_tile_grown_to_the_area(cx: &mut TestAppContext) {
+fn a_watched_page_grows_in_its_tile_then_is_the_windows_page_to_click(cx: &mut TestAppContext) {
     let (shell, host, cx) = shell_with_task(cx);
-    watching_tile(&shell, &host, cx);
+    growing_tile(&shell, &host, cx);
     let asked = host.take();
-    let thumb = Bounds::new(point(px(400.), px(300.)), size(px(160.), px(100.)));
-    let from = crate::shell::live_tiles::page_in(thumb);
-    let tiles: Vec<_> = (asked.iter())
-        .filter(|line| line.starts_with("tile"))
-        .collect();
-    assert!(tiles[0].starts_with(&tile_line(from)), "{asked:?}");
-    let place = tile_place(&shell, cx);
+    let from = crate::shell::live_tiles::page_in(THUMB);
     assert!(
-        asked.iter().any(|line| line.starts_with(&tile_line(place))),
+        asked.iter().any(|line| line.starts_with(&tile_line(from))),
         "{asked:?}"
     );
     page_untouched(&asked);
-    let (card, _) = shell.read_with(cx, |shell, _| shell.page_frame(shell.viewport));
-    assert_eq!(place, split(card).0);
+    assert!(host.tiles_taking_wheel.borrow().contains(&30));
+    let tiled =
+        |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.watch_tile_shown());
+    assert_eq!(tiled(cx), Some(30), "no tile while it grows");
+
+    grown(&shell, cx);
+    let asked = host.take();
+    assert_eq!(asked[..2], ["end tile 30", "select 30"], "{asked:?}");
+    assert!(
+        !(asked.iter()).any(|line| line.starts_with("focus page") || line == "focus ui"),
+        "the page took the keyboard by itself: {asked:?}"
+    );
     assert!(
         !asked.iter().any(|line| line.starts_with("agent page size")),
-        "watching told the core another size: {asked:?}"
+        "the window's page has another size than its tile's: {asked:?}"
     );
-}
-
-#[gpui::test]
-fn a_watched_page_takes_the_wheel_until_it_is_taken_over(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell_with_task(cx);
-    watching_tile(&shell, &host, cx);
-    let asked = host.take();
-    assert!(
-        asked.iter().any(|line| line.starts_with("tile 30 ")),
-        "{asked:?}"
-    );
-    assert!(host.tiles_taking_wheel.borrow().contains(&30));
-
-    let place = tile_place(&shell, cx);
-    cx.simulate_click(place.center(), gpui::Modifiers::none());
-    shell.update(cx, |shell, cx| {
-        shell.set_agent_status(at_work(vec![(30, "".into())]), cx)
-    });
-    shell.update(cx, |shell, _| shell.age_watch_press());
-    draw(&shell, cx);
-    assert!(host.take().contains(&"end tile 30".to_string()));
-    assert!(host.tiles_taking_wheel.borrow().is_empty());
-}
-
-#[gpui::test]
-fn a_resize_moves_only_the_tile(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell_with_task(cx);
-    watching_tile(&shell, &host, cx);
-    host.take();
-    cx.simulate_resize(size(px(1000.), px(640.)));
-    draw(&shell, cx);
-    let asked = host.take();
-    let place = tile_place(&shell, cx);
-    assert!(
-        asked.iter().any(|line| line.starts_with(&tile_line(place))),
-        "{asked:?}"
-    );
-    page_untouched(&asked);
-    assert!(
-        !asked.iter().any(|line| line.starts_with("end tile")),
-        "{asked:?}"
-    );
-}
-
-#[gpui::test]
-fn a_page_in_its_tile_is_logged_where_the_tile_is_once_in_place(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell_with_task(cx);
-    watching_tile(&shell, &host, cx);
-    cx.simulate_resize(size(px(1000.), px(640.)));
-    draw(&shell, cx);
-    let place = tile_place(&shell, cx);
-    let logged =
-        |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.task_page_at.get());
-    assert_eq!(logged(cx), Some(place));
-
-    cx.update(|_, cx| cx.set_reduce_motion(false));
-    set_zoom(
-        &shell,
-        cx,
-        Zoom::Out(Instant::now() + Duration::from_secs(60)),
-    );
-    shell.update(cx, |shell, _| shell.task_page_at.set(None));
-    draw(&shell, cx);
-    assert_eq!(logged(cx), None, "logged on its way out of its picture");
-    set_zoom(&shell, cx, Zoom::Rest);
-    draw(&shell, cx);
-    assert_eq!(logged(cx), Some(place));
-
-    host.take();
-    cx.simulate_click(place.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["focus page"]);
-}
-
-#[gpui::test]
-fn a_press_on_the_tile_uses_its_page_and_leaves_it_in_its_tile(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell_with_task(cx);
-    watching_tile(&shell, &host, cx);
-    host.take();
-    let place = tile_place(&shell, cx);
-    cx.simulate_click(place.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["focus page"]);
-    draw(&shell, cx);
-    shell.update(cx, |shell, _| shell.age_watch_press());
-    draw(&shell, cx);
-    let asked = host.take();
-    assert!(!asked.contains(&"end tile 30".to_string()), "{asked:?}");
     assert_eq!(
-        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+        tiled(cx),
+        None,
+        "the grown page is still a tile, which takes no click"
+    );
+    assert!(host.tiles_taking_wheel.borrow().is_empty());
+
+    core_shows_task(&shell, cx, 30);
+    draw(&shell, cx);
+    let place = tile_place(&shell, cx);
+    let (card, _) = shell.read_with(cx, |shell, _| shell.page_frame(shell.viewport));
+    assert_eq!(place, split(card).0);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.page_laid().expect("laid out").0),
+        place,
+        "the window's page isn't where the tile grew to"
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.task_page_live()),
         Some(30)
     );
 }
 
 #[gpui::test]
-fn a_watched_tiles_page_that_died_shows_its_card_where_the_tile_is(cx: &mut TestAppContext) {
+fn a_page_grown_from_its_tile_is_logged_where_it_is_once_in_place(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    let logged =
+        |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.task_page_at.get());
+    growing_tile(&shell, &host, cx);
+    assert_eq!(logged(cx), None, "logged on its way out of its picture");
+    grown(&shell, cx);
+    core_shows_task(&shell, cx, 30);
+    cx.simulate_resize(size(px(1000.), px(640.)));
+    draw(&shell, cx);
+    assert_eq!(logged(cx), Some(tile_place(&shell, cx)));
+}
+
+#[gpui::test]
+fn a_press_on_the_growing_tile_gives_its_page_the_keyboard_once_the_window_has_it(
+    cx: &mut TestAppContext,
+) {
+    let (shell, host, cx) = shell_with_task(cx);
+    growing_tile(&shell, &host, cx);
+    host.take();
+    let at = crate::shell::live_tiles::page_in(THUMB);
+    cx.simulate_click(at.center(), gpui::Modifiers::none());
+    draw(&shell, cx);
+    let asked = host.take();
+    assert_eq!(
+        asked,
+        ["end tile 30", "select 30", "focus page"],
+        "{asked:?}"
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+        None
+    );
+}
+
+#[gpui::test]
+fn a_page_grown_from_its_tile_that_died_shows_its_card_where_it_is(cx: &mut TestAppContext) {
     let (shell, host, cx) = shell_with_task(cx);
     watching_tile(&shell, &host, cx);
     let page = |trouble| Page {
@@ -1867,34 +1868,22 @@ fn a_watched_tiles_page_that_died_shows_its_card_where_the_tile_is(cx: &mut Test
         shell.set_page(30, page(crate::shell::Trouble::Crashed), cx)
     });
     cx.run_until_parked();
-    let reload =
-        reload_drawn(cx).expect("the watched tile's page that died shows the card's Reload");
+    let reload = reload_drawn(cx).expect("the watched page that died shows the card's Reload");
     let place = tile_place(&shell, cx);
     assert!(
         place.contains(&reload.center()),
-        "{reload:?} is where the tile is, {place:?}"
+        "{reload:?} is where the page is, {place:?}"
     );
-    let asked = host.take();
-    page_untouched(&asked);
-    assert!(!asked.contains(&"end tile 30".to_string()), "{asked:?}");
 
+    host.take();
     cx.simulate_click(reload.center(), gpui::Modifiers::none());
     assert_eq!(host.take(), ["focus page", "reload 30"]);
-    assert_eq!(
-        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
-        Some(30),
-        "a tile still, as its page loads again"
-    );
 
     shell.update(cx, |shell, cx| {
         shell.set_page(30, page(crate::shell::Trouble::Fine), cx)
     });
     cx.run_until_parked();
     assert_eq!(reload_drawn(cx), None, "no card once the page is fine");
-    assert_eq!(
-        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
-        Some(30)
-    );
 }
 
 #[gpui::test]
@@ -1934,7 +1923,7 @@ fn a_click_on_the_conversation_while_the_tile_goes_back_reaches_it(cx: &mut Test
 }
 
 #[gpui::test]
-fn a_handoff_while_a_tile_is_watched_asks_no_focus_page(cx: &mut TestAppContext) {
+fn a_handoff_while_a_page_is_watched_asks_no_focus_page(cx: &mut TestAppContext) {
     for why in ["Sign in to continue", ""] {
         let (shell, host, cx) = shell_with_task(cx);
         watching_tile(&shell, &host, cx);
@@ -1948,30 +1937,11 @@ fn a_handoff_while_a_tile_is_watched_asks_no_focus_page(cx: &mut TestAppContext)
         let asked = host.take();
         assert!(!keyboard(&asked), "{why:?}: {asked:?}");
         page_untouched(&asked);
-        assert_eq!(
-            shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
-            Some(30),
-            "{why:?}: a tile still, in the ARM"
-        );
-
-        shell.update(cx, |shell, _| shell.age_watch_press());
-        draw(&shell, cx);
-        let asked = host.take();
-        assert_eq!(
-            asked[..2],
-            ["end tile 30", "select 30"],
-            "{why:?}: {asked:?}"
-        );
-        assert!(!keyboard(&asked), "{why:?}: {asked:?}");
-        assert_eq!(
-            shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
-            None
-        );
     }
 }
 
 #[gpui::test]
-fn a_page_ilo_opens_in_its_tile_or_the_window_leaves_the_keyboard(cx: &mut TestAppContext) {
+fn a_page_ilo_opens_leaves_the_keyboard_handed_or_not(cx: &mut TestAppContext) {
     for handed in [false, true] {
         let (shell, host, cx) = shell_with_task(cx);
         still(cx);
@@ -1993,23 +1963,20 @@ fn a_page_ilo_opens_in_its_tile_or_the_window_leaves_the_keyboard(cx: &mut TestA
         assert!(shell.update(cx, |shell, cx| {
             shell.watch_task_page_from(30, thumb, None, true, Some(tiles), cx)
         }));
-        if handed {
-            core_shows_task(&shell, cx, 30);
-        }
+        core_shows_task(&shell, cx, 30);
         draw(&shell, cx);
         let asked = host.take();
         assert!(
             !(asked.iter()).any(|call| call == "focus page" || call == "focus ui"),
             "handed {handed}: the page ilo opened moved the keyboard: {asked:?}"
         );
-        assert_eq!(
+        assert!(
             (asked.iter()).any(|call| call == "select 30"),
-            handed,
             "handed {handed}: {asked:?}"
         );
         let live =
             |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.task_page_live());
-        assert_eq!(live(cx), (!handed).then_some(30), "handed {handed}");
+        assert_eq!(live(cx), None, "handed {handed}: in place before ARM");
         cx.executor()
             .advance_clock(std::time::Duration::from_secs_f32(ARM + 0.1));
         draw(&shell, cx);
@@ -2051,24 +2018,6 @@ fn a_held_page_opens_as_the_real_page(cx: &mut TestAppContext) {
         shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
         None
     );
-}
-
-#[gpui::test]
-fn find_zoom_and_print_do_nothing_on_a_tile(cx: &mut TestAppContext) {
-    let (shell, host, cx) = shell_with_task(cx);
-    watching_tile(&shell, &host, cx);
-    host.take();
-    for command in [
-        Command::Find,
-        Command::Print,
-        Command::ActualSize,
-        Command::ZoomIn,
-        Command::ZoomOut,
-    ] {
-        shell.update(cx, |shell, cx| shell.run(command, "ui", cx));
-    }
-    draw(&shell, cx);
-    assert_eq!(host.take(), Vec::<String>::new());
 }
 
 #[gpui::test]

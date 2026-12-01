@@ -3599,12 +3599,8 @@ fn its_pages_are_live_in_the_rail_and_end_as_it_goes(cx: &mut TestAppContext) {
         Some((3, Some(30)))
     );
     assert!(
-        did.iter().any(|line| line.starts_with("tile 30 at ")),
-        "the watch didn't grow the tile: {did:?}"
-    );
-    assert!(
-        !did.contains(&"end tile 30".to_string()) && !did.contains(&"select 30".to_string()),
-        "the watched page left its tile: {did:?}"
+        did.contains(&"end tile 30".to_string()) && did.contains(&"select 30".to_string()),
+        "the watched page isn't the window's: {did:?}"
     );
 
     cx.simulate_keystrokes("escape");
@@ -3674,26 +3670,20 @@ fn standing_on_a_page_ends_the_conversations_other_tiles(cx: &mut TestAppContext
         "the other page's tile stayed live beside the page stood on: {did:?}"
     );
     assert!(
-        shown(&did, 30) && !ended(&did, 30),
-        "the watched page left its tile: {did:?}"
+        did.contains(&"select 30".to_string()),
+        "the watched page isn't the window's: {did:?}"
     );
-    assert!(untouched(&did), "a page was the window's: {did:?}");
 
     assert!(shell.update(cx, |shell, cx| shell.stand_on_task_page(31, None, None, cx)));
     let did = draw(cx);
-    assert!(
-        ended(&did, 30),
-        "the page left behind kept its tile: {did:?}"
-    );
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.task_shown()),
         Some((3, Some(31)))
     );
     assert!(
-        shown(&did, 31) && !ended(&did, 31),
-        "the page stood on isn't in its tile: {did:?}"
+        did.contains(&"select 31".to_string()) && !shown(&did, 31),
+        "the page stood on isn't the window's: {did:?}"
     );
-    assert!(untouched(&did), "a page was the window's: {did:?}");
     let did = draw(cx);
     assert!(
         !did.iter().any(|line| line.contains("tile")),
@@ -3702,7 +3692,7 @@ fn standing_on_a_page_ends_the_conversations_other_tiles(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn a_refused_close_brings_the_watched_tile_back(cx: &mut TestAppContext) {
+fn a_refused_close_brings_the_watched_page_back(cx: &mut TestAppContext) {
     use crate::shell::{DialogKind, PageDialog, PageReply};
     let (shell, host, cx) = shown(cx);
     host.shows_tiles.set(Some(true));
@@ -3755,12 +3745,8 @@ fn a_refused_close_brings_the_watched_tile_back(cx: &mut TestAppContext) {
         "Stay didn't bring the page watched back: {did:?}"
     );
     assert!(
-        did.iter().any(|line| line.starts_with("tile 30 at ")),
-        "the page watched isn't its tile again: {did:?}"
-    );
-    assert!(
-        !did.contains(&"select 30".to_string()),
-        "the window showed the agent's tab: {did:?}"
+        did.contains(&"select 30".to_string()),
+        "the page watched isn't the window's again: {did:?}"
     );
 }
 
@@ -3807,7 +3793,9 @@ fn only_a_picture_wholly_in_the_rails_view_is_live(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_watch_from_any_door_is_a_tile_and_a_handoff_leaves_the_reply_field(cx: &mut TestAppContext) {
+fn a_watch_from_any_door_shows_the_page_and_a_handoff_leaves_the_reply_field(
+    cx: &mut TestAppContext,
+) {
     use crate::agents::Status;
     let (shell, host, cx) = shown(cx);
     host.shows_tiles.set(Some(true));
@@ -3828,12 +3816,8 @@ fn a_watch_from_any_door_is_a_tile_and_a_handoff_leaves_the_reply_field(cx: &mut
     }));
     let did = draw(cx);
     assert!(
-        did.iter().any(|line| line.starts_with("tile 30 at ")),
-        "the watch didn't grow the tile: {did:?}"
-    );
-    assert!(
-        !did.contains(&"select 30".to_string()),
-        "a page only watched is the window's: {did:?}"
+        did.contains(&"select 30".to_string()),
+        "the watched page isn't the window's: {did:?}"
     );
 
     let reply = view.read_with(cx, |view, cx| view.reply.focus_handle(cx));
@@ -3848,9 +3832,7 @@ fn a_watch_from_any_door_is_a_tile_and_a_handoff_leaves_the_reply_field(cx: &mut
         held: vec![(30, "Sign in".into())],
     };
     shell.update(cx, |shell, cx| shell.set_agent_status(vec![held], cx));
-    let mut did = draw(cx);
-    shell.update(cx, |shell, _| shell.age_watch_press());
-    did.extend(draw(cx));
+    let did = draw(cx);
     assert!(
         !did.iter().any(|line| line.starts_with("focus page")),
         "{did:?}"
@@ -4080,7 +4062,10 @@ fn a_rail_tile_whose_page_died_has_the_cards_glyph_until_it_loads_again(cx: &mut
         shell.read_with(cx, |shell, _| shell.crash_cards.contains_key(&30)),
         "shown large, the dead page has no card"
     );
-    assert!(!asked(&did, "end tile 30"), "the tile ended: {did:?}");
+    assert!(
+        asked(&did, "select 30"),
+        "shown large, the dead page isn't the window's: {did:?}"
+    );
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(

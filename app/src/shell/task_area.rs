@@ -51,8 +51,7 @@ struct WatchTile {
     tiles: Rc<LiveTiles>,
     shown: bool,
     placed: Option<(Bounds<Pixels>, f32)>,
-    pressed: Option<Instant>,
-    handed: Option<Instant>,
+    pressed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -410,7 +409,7 @@ impl Shell {
         if let Some(old) = self.task_area.as_mut().and_then(|area| area.page.take()) {
             self.let_go_of_watch(old, true);
         }
-        let tile = self.watch_tile(tab, from, tiles);
+        let tile = self.watch_tile(tab, from, tiles, matches!(zoom, Zoom::Out(_)));
         let guarded = by_ilo && !tile.as_ref().is_some_and(|tile| tile.shown);
         self.show_watched(
             Watched {
@@ -434,10 +433,11 @@ impl Shell {
         tab: u64,
         from: Bounds<Pixels>,
         tiles: Option<Rc<LiveTiles>>,
+        grows: bool,
     ) -> Option<WatchTile> {
         let tiles = tiles?;
         let was = tiles.lend(tab);
-        if self.task_page_held(tab) {
+        if !grows || self.task_page_held(tab) {
             if was.is_some() {
                 self.browser.end_tile(tab);
             }
@@ -445,8 +445,7 @@ impl Shell {
                 tiles,
                 shown: false,
                 placed: None,
-                pressed: None,
-                handed: None,
+                pressed: false,
             });
         }
         let at = page_in(from);
@@ -455,8 +454,7 @@ impl Shell {
                 tiles,
                 shown: true,
                 placed: Some((at, TILE_RADIUS)),
-                pressed: None,
-                handed: None,
+                pressed: false,
             });
         }
         tiles.take_back(tab, was);
@@ -483,7 +481,7 @@ impl Shell {
             return true;
         }
         let tiles = tiles.or_else(|| self.talk.as_ref().map(|talk| talk.tiles(cx)));
-        let tile = self.watch_tile(tab, thumb, tiles);
+        let tile = self.watch_tile(tab, thumb, tiles, false);
         self.show_watched(
             Watched {
                 tab,
@@ -604,55 +602,23 @@ impl Shell {
         let Some(page) = self.task_area.as_ref().and_then(|area| area.page.as_ref()) else {
             return;
         };
-        let Some(tile) = &page.tile else {
+        let Some(tile) = page.tile.as_ref().filter(|tile| tile.shown) else {
             return;
         };
-        let (tab, zoom, shown, pressed, handed) =
-            (page.tab, page.zoom, tile.shown, tile.pressed, tile.handed);
-        let within = |at: Option<Instant>| {
-            at.is_some_and(|at| now.saturating_duration_since(at).as_secs_f32() < ARM)
-        };
-        let held = self.task_page_held(tab);
-        let users = pressed.is_some();
-        if shown && held && !users && handed.is_none() {
-            if let Some(tile) = self.watch_tile_mut() {
-                tile.handed = Some(now);
-            }
-            cx.spawn(async move |shell, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_secs_f32(ARM))
-                    .await;
-                shell.update(cx, |_, cx| cx.notify()).ok();
-            })
-            .detach();
+        if page.zoom != Zoom::Rest {
             return self.place_watch_tile(now, cx);
         }
-        if shown && held && !within(pressed) && (users || !within(handed)) {
-            if let Some(tile) = self.watch_tile_mut() {
-                (tile.shown, tile.placed, tile.pressed, tile.handed) = (false, None, None, None);
-            }
-            self.browser.end_tile(tab);
-            log!("browser: task page {tab} out of its tile");
-            self.browser.select(tab, cx);
-            self.lay_out_page(cx);
-            if users {
-                self.browser.focus_page(cx);
-            }
-            return;
+        let (tab, pressed) = (page.tab, tile.pressed);
+        if let Some(tile) = self.watch_tile_mut() {
+            (tile.shown, tile.placed, tile.pressed) = (false, None, false);
         }
-        if !shown && !held && zoom == Zoom::Rest {
-            if let Some(tile) = self.watch_tile_mut() {
-                tile.shown = true;
-            }
-            self.show_users_page(cx);
+        self.browser.end_tile(tab);
+        log!("browser: task page {tab} out of its tile");
+        self.browser.select(tab, cx);
+        self.lay_out_page(cx);
+        if pressed {
+            self.page_pressed(tab, cx);
         }
-        if !held
-            && !within(pressed)
-            && let Some(tile) = self.watch_tile_mut()
-        {
-            (tile.pressed, tile.handed) = (None, None);
-        }
-        self.place_watch_tile(now, cx);
     }
 
     fn place_watch_tile(&mut self, now: Instant, cx: &mut Context<Self>) {
@@ -684,37 +650,15 @@ impl Shell {
     }
 
     pub(super) fn press_watch_tile(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
         let Some(page) = self.task_area.as_mut().and_then(|area| area.page.as_mut()) else {
             return;
         };
         if matches!(page.zoom, Zoom::Out(_)) {
             page.zoom = Zoom::Rest;
         }
-        let tab = page.tab;
-        let Some(tile) = page.tile.as_mut().filter(|tile| tile.shown) else {
-            return;
-        };
-        cx.notify();
-        if tile.pressed.is_some() {
-            return;
-        }
-        tile.pressed = Some(now);
-        self.page_pressed(tab, cx);
-        cx.spawn(async move |shell, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs_f32(ARM))
-                .await;
-            shell.update(cx, |_, cx| cx.notify()).ok();
-        })
-        .detach();
-    }
-
-    #[cfg(test)]
-    pub(super) fn age_watch_press(&mut self) {
-        if let Some(tile) = self.watch_tile_mut() {
-            let aged = |at: Option<Instant>| at.map(|at| at - Duration::from_secs_f32(ARM + 1.));
-            (tile.pressed, tile.handed) = (aged(tile.pressed), aged(tile.handed));
+        if let Some(tile) = page.tile.as_mut().filter(|tile| tile.shown) {
+            tile.pressed = true;
+            cx.notify();
         }
     }
 
@@ -1030,7 +974,7 @@ impl Shell {
             (Some(page), Some(space)) if self.task_tabs(space).contains(&page.tab) => {
                 self.task_core = space;
                 let tiles = self.talk.as_ref().map(|talk| talk.tiles(cx));
-                let tile = self.watch_tile(page.tab, page.thumb, tiles);
+                let tile = self.watch_tile(page.tab, page.thumb, tiles, false);
                 let page = Watched {
                     zoom: Zoom::Rest,
                     tile,
