@@ -59,6 +59,18 @@ use crate::sort_by_site;
 
 pub use clients::{Client, Clients, Entry, System};
 
+pub const SAVED: &str = "Agents";
+
+pub fn asked_again(saved: &str) -> Option<String> {
+    let mut saved: Value = serde_json::from_str(saved).ok()?;
+    for agent in saved.get_mut("agents")?.as_array_mut()? {
+        if let Some(agent) = agent.as_object_mut() {
+            agent.remove("name");
+        }
+    }
+    Some(saved.to_string())
+}
+
 pub fn server_name() -> String {
     listed_as(env!("COMMAND_NAME"))
 }
@@ -66,7 +78,7 @@ pub fn server_name() -> String {
 pub fn old_server_name() -> String {
     match cfg!(feature = "rework") {
         true => server_name(),
-        false => listed_as(env!("APP_NAME")),
+        false => listed_as(crate::carry_over::FROM),
     }
 }
 

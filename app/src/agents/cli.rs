@@ -15,7 +15,7 @@ pub const FILE: &str = concat!(env!("COMMAND_NAME"), "-command");
 pub const OLD_LINK: &str = if cfg!(feature = "rework") {
     LINK
 } else {
-    env!("APP_NAME")
+    crate::carry_over::FROM
 };
 
 pub fn renamed(old: &str, new: &str) -> bool {
