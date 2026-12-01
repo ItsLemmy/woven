@@ -18,7 +18,7 @@ on:
       - engine/tree.sh
       - engine/windows/cross/**
       - engine/icons.py
-      - app/platform/windows/package/Assets/ilo.ico
+      - app/platform/windows/package/Assets/woven.ico
 
 concurrency:
   group: >-
@@ -29,7 +29,7 @@ concurrency:
 jobs:
   changes:
     name: Changes
-    if: github.repository == 'MartinPTielemans/ilo'
+    if: (github.repository == 'MartinPTielemans/ilo' || github.repository == 'MartinPTielemans/woven')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.yielded && 310 || 10 }}
     permissions:

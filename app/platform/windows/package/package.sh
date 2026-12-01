@@ -54,7 +54,7 @@ if [ -z "$alone" ]; then
   cp -r "$engine/." "$stage/app/"
   rm -f "$stage/app/chrome.dll.lib" "$stage/app/.from"
 fi
-cp "$dll" "$bridge" "$here/Assets/ilo.ico" "$stage/app/"
+cp "$dll" "$bridge" "$here/Assets/woven.ico" "$stage/app/"
 mkdir "$stage/app/bin"
 cp "$command" "$stage/app/bin/$product.exe"
 cp -R "$("$app/fetch-ublock.sh")" "$stage/app/ublock"
@@ -69,7 +69,7 @@ iscc=$(command -v iscc || echo "/c/Program Files (x86)/Inno Setup 6/ISCC.exe")
 [ -x "$iscc" ] || fail "no ISCC.exe: install Inno Setup 6."
 MSYS2_ARG_CONV_EXCL='*' "$iscc" /Q "/DAppName=$name" "/DProduct=$product" "/DAppPublisher=$publisher" \
   "/DAppVersion=$version" "/DFileVersion=$file_version" "/DSuffix=$alone" "/DSource=$(cygpath -w "$stage/app")" \
-  "/DOutput=$(cygpath -w "$out")" "$(cygpath -w "$here/ilo.iss")"
+  "/DOutput=$(cygpath -w "$out")" "$(cygpath -w "$here/woven.iss")"
 
 cd "$out"
 sha256sum -- *.msix *.exe >SHA256SUMS

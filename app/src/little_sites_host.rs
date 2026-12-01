@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 
 use browser::little_sites::Sites;
 use browser::log;
+use browser::product::PRODUCT;
 
 use crate::{bc, ids, name};
 
@@ -12,7 +13,7 @@ thread_local! {
 }
 
 fn path() -> String {
-    format!("{}/Little ilo profiles", crate::profile_dir())
+    format!("{}/Little {PRODUCT} profiles", crate::profile_dir())
 }
 
 fn read() {
@@ -26,7 +27,7 @@ fn read() {
 fn save() {
     let text = SITES.with_borrow(Sites::to_text);
     if let Err(error) = std::fs::write(path(), text) {
-        log!("couldn't save Little ilo's profiles: {error}");
+        log!("couldn't save Little {PRODUCT}'s profiles: {error}");
     }
 }
 

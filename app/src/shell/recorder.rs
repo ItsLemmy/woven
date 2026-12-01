@@ -65,6 +65,7 @@ pub(crate) struct Recorder {
     pub(super) tab_windows: RefCell<HashMap<u64, u64>>,
     pub(super) default_browser: Cell<bool>,
     pub(super) grows_first_run: Cell<bool>,
+    pub(super) draws_first_run_shadow: Cell<bool>,
     pub(super) asked_to_grow: Cell<u32>,
     pub(super) first_run_end: RefCell<Option<FirstRunEnd>>,
     pub(super) os: Cell<Option<crate::default_browser::Os>>,
@@ -85,6 +86,8 @@ pub(crate) struct Recorder {
     pub(super) field_focused: Cell<bool>,
     pub(super) import: RefCell<Option<std::rc::Rc<dyn crate::import::Host>>>,
     pub(super) full_screen: Cell<bool>,
+    pub(super) translucent: Cell<bool>,
+    pub(super) maximized: Cell<bool>,
     pub(super) no_stay_on_top: Cell<bool>,
     pub(super) crash_reports: Cell<Option<bool>>,
     pub(super) threads: Cell<Option<bool>>,
@@ -1581,7 +1584,11 @@ impl Browser for Recorder {
     }
 
     fn window_maximized(&self) -> bool {
-        false
+        self.maximized.get()
+    }
+
+    fn window_translucent(&self) -> bool {
+        self.translucent.get()
     }
 
     fn window_full_screen(&self) -> bool {
@@ -2087,6 +2094,10 @@ impl Browser for Recorder {
     fn grows_first_run(&self) -> bool {
         self.asked_to_grow.set(self.asked_to_grow.get() + 1);
         self.grows_first_run.get()
+    }
+
+    fn draws_first_run_shadow(&self) -> bool {
+        self.draws_first_run_shadow.get()
     }
 
     fn shows_first_run_at_open(&self) -> bool {

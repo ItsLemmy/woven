@@ -420,13 +420,14 @@ fn ending_a_run_does_not_wait_for_what_holds_its_output() {
         while !ready.exists() {
             std::thread::sleep(Duration::from_millis(5));
         }
+        let ended = Instant::now();
         ender.end();
+        ended
     });
-    let started = Instant::now();
     let answer = run.answer(&stand_in.program(), &handed(&tabs(FEWEST)).unwrap(), FEWEST);
-    ends.join().unwrap();
+    let ended = ends.join().unwrap();
     assert_eq!(answer.err(), Some(Failed::Ended));
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(ended.elapsed() < Duration::from_secs(5));
 }
 
 #[cfg(unix)]

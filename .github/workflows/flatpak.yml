@@ -2,7 +2,7 @@ name: Flatpak
 
 on:
   push:
-    branches: ['**']
+    branches-ignore: ['gh-readonly-queue/**']
     paths:
       - app/platform/linux/flatpak/**
       - tools/flatpak.sh
@@ -113,7 +113,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ilo-flatpak
-          path: app/build/ilo.flatpak
+          path: app/build/woven.flatpak
           retention-days: ${{ inputs.try && 1 || 14 }}
 
       - name: Catch the app's cores
@@ -125,11 +125,11 @@ jobs:
       - name: Install and start
         if: ${{ steps.engine.outputs.found == 'true' }}
         run: |
-          flatpak install --user -y --noninteractive app/build/ilo.flatpak
+          flatpak install --user -y --noninteractive app/build/woven.flatpak
           mkdir -p app/build/flatpak-start
           cd app/build/flatpak-start
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
-            flatpak run app.ilo.browser > ilo.log 2>&1 &
+            flatpak run app.woven.browser > ilo.log 2>&1 &
             pid=$!
             for _ in $(seq 120); do
               grep -q "browser: UI shown" ilo.log && break
@@ -137,7 +137,7 @@ jobs:
               sleep 1
             done
             import -window root started.png || true
-            flatpak kill app.ilo.browser || true
+            flatpak kill app.woven.browser || true
             wait $pid || true'
           cat ilo.log
           grep -q "browser: UI shown" ilo.log
@@ -146,7 +146,7 @@ jobs:
         id: command
         if: ${{ steps.engine.outputs.found == 'true' && !inputs.release }}
         run: |
-          profile="$HOME/.var/app/app.ilo.browser/config/$(cat app/branding/name)"
+          profile="$HOME/.var/app/app.woven.browser/config/$(cat app/branding/name)"
           product=$(cat app/branding/product)
           token=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
           mkdir -p "$profile" app/build/flatpak-command
@@ -158,7 +158,7 @@ jobs:
           status=0
           TOKEN=$token PROFILE=$profile PRODUCT=$product dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
             set -u
-            flatpak run --env=BROWSER_CHECK=1 --env=BROWSER_ONBOARDING=skip app.ilo.browser > ilo.log 2>&1 &
+            flatpak run --env=BROWSER_CHECK=1 --env=BROWSER_ONBOARDING=skip app.woven.browser > ilo.log 2>&1 &
             pid=$!
             for _ in $(seq 120); do
               grep -q "^browser: agents server on " ilo.log && break
@@ -172,7 +172,7 @@ jobs:
               status=1
             else
               (umask 077 && printf "%s\n%s\n" "$address" "$TOKEN" > "$PROFILE/$PRODUCT-command")
-              ilo() { flatpak run --command=/app/ilo/ilo-command app.ilo.browser "$@"; }
+              ilo() { flatpak run --command=/app/ilo/ilo-command app.woven.browser "$@"; }
               help=$(ilo help 2>&1) || { echo "::error::ilo help failed ($?): $help"; status=1; }
               case $help in *"$PRODUCT click <ref>"*) ;; *) echo "::error::ilo help listed no click: $help"; status=1 ;; esac
               opened=$(ilo open http://127.0.0.1:8765/ --as Checker 2>&1) ||
@@ -181,7 +181,7 @@ jobs:
               # A shot without -o, saved under ~/Downloads, is checked once the Flatpak pictures a page (#3788).
               import -window root command.png || true
             fi
-            flatpak kill app.ilo.browser || true
+            flatpak kill app.woven.browser || true
             wait $pid || true
             exit $status' || status=$?
           kill $server || true

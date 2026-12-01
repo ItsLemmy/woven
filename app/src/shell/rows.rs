@@ -1863,7 +1863,7 @@ impl Shell {
 
     pub(super) fn new_tab_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (plus, label) = new_tab_label(&self.palette);
-        let line = (!self.today().is_empty()).then(|| {
+        let line = (self.shown_space().is_some_and(Space::has_today)).then(|| {
             let broom = self.browser.broom();
             let clear = match broom {
                 Some(Broom::Failed) => self.sort_failed(cx).into_any_element(),

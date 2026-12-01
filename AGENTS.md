@@ -1,13 +1,14 @@
 # woven
 
-An open-source, Arc-style browser: ungoogled-chromium underneath, a GPUI (Rust) interface on top, faster to use than Chrome, and built to be the browser AI agents work in. Mac first, portable above a thin platform layer; the iPhone app, `mobile/ios`, is Swift on WebKit. Pre-alpha. [docs/decisions.md](docs/decisions.md) says why the stack is what it is; [docs/roadmap.md](docs/roadmap.md) gives each phase's exit check.
+An open-source, Arc-style browser: ungoogled-chromium underneath, a GPUI (Rust) interface on top, faster to use than Chrome, and built to be the browser AI agents work in. Mac first, portable above a thin platform layer; the iPhone app, `mobile/ios`, is Swift on WebKit. Pre-alpha. [docs/roadmap.md](docs/roadmap.md) gives each phase's exit check.
 
 ## What we never compromise on
 
 1. **Speed is the product.** The performance gate in `docs/roadmap.md` is the bar for every hot path: tab switch, new tab, command bar, launch. It's broken by hot-path UI running in a JavaScript runtime (Ardia's React Native UI costs 40 ms per tab switch against Chrome's 8), by rendering pages off-screen instead of in Chromium's native views, by timers and polling that wake an idle browser, and by per-tab work that could be done once.
-2. **The browser can't be taken away.** Everything woven ships is GPL. The client has no license or entitlement checks, no paid features, no ads and no data selling. Services that hold user data are self-hostable. Official builds differ from forks only in branding, signing keys and default service URLs.
+2. **The browser can't be taken away.** Everything woven ships is GPL-3.0-or-later. The client has no license or entitlement checks, no paid features, no ads and no data selling. Services that hold user data are self-hostable. Official builds differ from forks only in branding, signing keys and default service URLs.
 3. **Agents get sessions, never secrets.** An agent acts inside the user's logged-in sessions and never reads passwords, cookies or autofill data. That's why agents get no tool that runs their own JavaScript in a page and no pages outside http(s): either would read them. The browser enforces the rules itself, in the client, so a new agent capability ships with its permission check, confirmation UI and activity-log entry in the same change.
-4. **Arc's feel, woven's look.** Arc's structure, behavior, layout and timings, with Dia's command bar and its motion, are where every surface starts (decision 6); the command bar itself opens instantly: their measured values hold unless a change is better in every way, and its PR says why for each difference, for the owner's review. The look (colour, material, radii, type, icons, shadows) is woven's own. [docs/ux-principles.md](docs/ux-principles.md) says why they work: what Arc wasn't recorded doing and what it never had follow it, and a recording that teaches something new adds to it. Their icons, fonts, sounds, images and names never come in.
+4. **Arc's feel, woven's look.** Arc's structure, behavior, layout and timings, with Dia's command bar and its motion, are where every surface starts; the command bar itself opens instantly: their measured values hold unless a change is better in every way, and its PR says why for each difference, for the owner's review. The look (colour, material, radii, type, icons, shadows) is woven's own. [docs/ux-principles.md](docs/ux-principles.md) says why they work: what Arc wasn't recorded doing and what it never had follow it, and a recording that teaches something new adds to it. Their icons, fonts, sounds, images and names never come in.
+5. **Privacy is opt-in and strict by default.** Crash reports are opt-in and go to Sentry's EU region; the daily usage count is anonymous and off until turned on. WebRTC reveals no address that HTTP doesn't give a page (`default_public_interface_only`, or relay-only behind a proxy). Web platform defaults stay stricter than Chrome's where the spec is (such as requiring a user gesture for `getDisplayMedia()`).
 
 ## A note on taste
 
@@ -15,7 +16,7 @@ Ambitious ideas, simple systems, obvious software. Don't keep complexity just be
 
 ## Glossary
 
-- **Space** and **profile** are different things (decision 5). A Space is a tab container: pinned tabs, Today tabs, a color. A profile holds cookies, history, logins and extensions. Several Spaces share one profile.
+- **Space** and **profile** are different things. A Space is a tab container: pinned tabs, Today tabs, a color. A profile holds cookies, history, logins and extensions. Several Spaces share one profile.
 - **Agent** means an AI client driving the browser through its built-in MCP server: one from outside (Claude Code, Codex, any MCP client), working in its own **Agent Space**, or the user's own `claude` or `codex` CLI that woven runs for a task they asked from ⌘T. It's never an assistant of woven's own, and it's not you.
 - **Handoff**: the agent's tab pauses at a sign-in, 2FA or CAPTCHA, and the user does that step.
 - **Engine**: Chromium built as Chrome's framework, from ungoogled-chromium plus `engine/series`. **Core**: our portable C++ inside Chromium (`//browser_core`), with each native window holding a Chrome `Browser` per profile. **UI**: GPUI, calling the core through the plain C API in `core/public/browser_core.h`, since the app and Chromium build with different C++ standard libraries. **Platform layer**: the only per-OS code.
@@ -36,7 +37,7 @@ Ambitious ideas, simple systems, obvious software. Don't keep complexity just be
 
 The most common defect is a change that works on the path you tested and is missing everywhere else. Before calling work done, walk this list and say which entries applied.
 
-- **UI and agents.** The UI and agents call one core API (decision 8). A user action with no agent path is half-built, and an agent path needs its permission rule and activity-log entry.
+- **UI and agents.** The UI and agents call one core API. A user action with no agent path is half-built, and an agent path needs its permission rule and activity-log entry.
 - **Keyboard with the page focused.** Keys go to whichever has focus, the page or GPUI. AppKit offers ⌘ shortcuts to every view in the window, so our GPUI patch makes GPUI pass them on while the page has the keyboard: a GPUI key binding alone stops working once the user clicks into a page. Chromium hands the browser's shortcuts back as Chrome does: reserved ones (⌘T, ⌘W, ⌘Q) and Prefer woven ones before the page sees them, the rest if the page doesn't keep them (Docs keeps ⌘F) or on a second press. The core asks the app about each key through `tab_key_before_page` and `tab_key_unhandled`, for both engines' pages. Test with focus in the page and in the UI.
 - **Over the page.** GPUI can't draw over the native page view, so the command bar, menus, Peek and anything else floating over a page is a child window. While one has the keyboard the browser window isn't key, and the page ignores a click that makes its window key, so a click outside the overlay must close it before the click is dispatched. Chromium makes its window key by itself when a committing page's view replaces the focused one, so an overlay closes only when the user leaves it (a click outside, another window, another app) and otherwise takes the keyboard back. A hidden overlay also keeps the last frame it drew, and GPUI can't draw while it's handling the shortcut that opens one, so the host draws it before putting it on screen. The command bar in `app/` does all three. GPUI draws a window only once AppKit reports it visible, some frames after it's put on screen, so an overlay's motion starts at its first frame with `window.is_visible()`, as the dialog's does, or its start is never seen. Other apps take an app's first window at the normal level, front to back, for its window in front (T3 Code's window capture does), and a child window is ahead of its parent, so the host puts each over the browser window with `AddOver`, a level above it while it's the active app's main window.
 - **Text input.** Japanese IME, in GPUI fields and in pages.
@@ -45,7 +46,7 @@ The most common defect is a change that works on the path you tested and is miss
 - **Platforms.** Mac ships first, but the core compiles on Linux (`engine/check-linux.sh`) and per-OS code stays in the platform layer. A PR touching it (`app/platform/`, `host.h`) or what the OS draws (window material, overlay corners and shadows, window controls, key routing, IME, scaling) shows before and after on each OS.
 - **Hot paths.** A change to tab switch, new tab, the command bar or launch comes with before-and-after numbers against the performance gate.
 - **The look.** A visual change goes through `app/design/tokens.toml`, and the design file follows with `tools/design-sync.md`.
-- **Docs.** A changed decision rewrites `docs/decisions.md`. Parity and roadmap ticks go in a daily ticks PR; name rows on `Parity:`.
+- **Docs.** Parity and roadmap ticks go in a daily ticks PR; name rows on `Parity:`.
 - **Reverse states.** If you added a way in, add the way out and the way to see it. A one-way door is a bug: a permission an agent can be granted needs a revoke and a place where it's listed.
 
 ## Dev
@@ -76,7 +77,7 @@ The most common defect is a change that works on the path you tested and is miss
 
 - Most changes need no doc update; agents read the code.
 - Docs hold decisions and reasons, cross-cutting constraints, and non-obvious traps; rewrite or remove when changed, never append a second account.
-- Decisions in `docs/decisions.md` are settled; reopen only with the owner and the evidence its "revisit if" names. Electron, WebKit/Gecko on desktop, and closed source are off the table.
+- Electron, WebKit/Gecko on desktop, and closed source are off the table.
 - Keep working notes, research dumps, and scratch files out of the repo. The roadmap is the plan; merged PRs are the record.
 
 ## Where code lives

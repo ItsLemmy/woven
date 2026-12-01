@@ -6,18 +6,18 @@ on:
   release:
     types: [published]
   schedule:
-    - cron: '0 6 * * *'
+    - cron: '0 */6 * * *'
   workflow_dispatch:
     inputs:
       tag:
-        description: The release's tag, v<version>, or nightly, or nightly-<name> to try the nightly
+        description: The release's tag, v<version>, or woven-nightly, or woven-nightly-<name> to try the nightly
         required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ (github.event_name == 'schedule' || startsWith(inputs.tag, 'nightly')) && format('release-{0}', inputs.tag || 'nightly') || 'release' }}
+  group: ${{ (github.event_name == 'schedule' || startsWith(inputs.tag, 'woven-nightly')) && format('release-{0}', inputs.tag || 'woven-nightly') || 'release' }}
 
 jobs:
   version:
@@ -39,17 +39,17 @@ jobs:
 
       - id: check
         env:
-          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag || 'nightly' }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag || 'woven-nightly' }}
         run: |
           mkdir -p "$RUNNER_TEMP/notes"
           notes=$RUNNER_TEMP/notes/notes.md
-          case $TAG in nightly | nightly-*)
-            if ! [[ $TAG =~ ^nightly(-[a-z0-9][a-z0-9.-]*)?$ ]]; then
-              echo "::error::$TAG isn't nightly or nightly-<name>."
+          case $TAG in woven-nightly | woven-nightly-*)
+            if ! [[ $TAG =~ ^woven-nightly(-[a-z0-9][a-z0-9.-]*)?$ ]]; then
+              echo "::error::$TAG isn't woven-nightly or woven-nightly-<name>."
               exit 1
             fi
-            if [ "$TAG" = nightly ] && [ "$GITHUB_REF" != refs/heads/main ]; then
-              echo "::error::The nightly is main's. Try another branch's with -f tag=nightly-<name>."
+            if [ "$TAG" = woven-nightly ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+              echo "::error::The nightly is main's. Try another branch's with -f tag=woven-nightly-<name>."
               exit 1
             fi
             tools/nightly-commit.sh > "$RUNNER_TEMP/night"
@@ -59,7 +59,7 @@ jobs:
             feed=$(cat app/branding/update-feed)
             url=${feed%%/releases/*}/releases/download/$TAG/appcast.xml
             go=true
-            if [ "$TAG" = nightly ] && [ "$(git show "$commit:app/branding/update-feed-nightly" 2>/dev/null)" != "$url" ]; then
+            if [ "$TAG" = woven-nightly ] && [ "$(git show "$commit:app/branding/update-feed-nightly" 2>/dev/null)" != "$url" ]; then
               echo "::notice::${commit:0:12}'s app/branding/update-feed-nightly doesn't name $url, so the nightly track is off and nothing was built (docs/releasing.md)."
               go=false
             fi
@@ -73,7 +73,7 @@ jobs:
               404) ;;
               *) echo "::error::Couldn't fetch $url." && exit 1 ;;
             esac
-            printf '%s\n' "ilo $version, nightly build $build, from $GITHUB_REF_NAME at ${commit:0:12}." > "$notes"
+            printf '%s\n' "woven $version, nightly build $build, from $GITHUB_REF_NAME at ${commit:0:12}." > "$notes"
             {
               cat "$RUNNER_TEMP/night"
               printf '%s\n' nightly=true trial=false "tag=$TAG" "version=$version" "build=$build" "go=$go"
@@ -86,7 +86,7 @@ jobs:
               exit 1
             fi
             version=$(sed -n 's/^version = "\(.*\)"$/\1/p' app/Cargo.toml | head -1)
-            printf '%s\n' "ilo $version, built by hand from $GITHUB_REF_NAME (${GITHUB_SHA:0:12}) to try the release. Not for publishing." > "$notes"
+            printf '%s\n' "woven $version, built by hand from $GITHUB_REF_NAME (${GITHUB_SHA:0:12}) to try the release. Not for publishing." > "$notes"
             printf '%s\n' nightly=false trial=true "commit=$GITHUB_SHA" go=true windows=true "tag=$TAG" "version=$version" >> "$GITHUB_OUTPUT"
             exit 0
             ;;
@@ -110,7 +110,7 @@ jobs:
             echo "::error::$TAG is a lightweight tag. A release's notes are its tag's message: git tag -a $TAG"
             exit 1
           else
-            printf '%s\n' "ilo $version, built by hand from $GITHUB_REF_NAME (${GITHUB_SHA:0:12}) to try the release. Not for publishing." > "$notes"
+            printf '%s\n' "woven $version, built by hand from $GITHUB_REF_NAME (${GITHUB_SHA:0:12}) to try the release. Not for publishing." > "$notes"
             echo "trial=true" >> "$GITHUB_OUTPUT"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -168,7 +168,7 @@ jobs:
           APP_TRACK: ${{ needs.version.outputs.nightly == 'true' && 'nightly' || '' }}
         run: |
           if [ -z "$UPDATE_PUBLIC_KEY" ] && [ -z "$(tr -d '[:space:]' < ../branding/update-key)" ]; then
-            echo "::error::app/branding/update-key is empty, so ilo couldn't update itself (docs/releasing.md)."
+            echo "::error::app/branding/update-key is empty, so woven couldn't update itself (docs/releasing.md)."
             exit 1
           fi
           cargo build --release --features prod
@@ -183,22 +183,22 @@ jobs:
           if [ "$NIGHTLY" = true ]; then
             platform/windows/package/package.sh "$RUNNER_TEMP/packages"
             mkdir "$RUNNER_TEMP/windows"
-            cp "$RUNNER_TEMP/packages/ilo-$version-x64-setup.exe" "$RUNNER_TEMP/windows/ilo-windows-x64-setup.exe"
+            cp "$RUNNER_TEMP/packages/woven-$version-x64-setup.exe" "$RUNNER_TEMP/windows/woven-windows-x64-setup.exe"
             exit 0
           fi
           if [ "$TRIAL" = true ]; then
             platform/windows/package/package.sh "$RUNNER_TEMP/packages"
-            msix=$(ls "$RUNNER_TEMP/packages/ilo-$version-x64"*.msix)
+            msix=$(ls "$RUNNER_TEMP/packages/woven-$version-x64"*.msix)
             case $msix in *-placeholder-identity*)
               echo "::notice title=Skipped: the Store's identity::branding/windows-store.ini holds placeholders, not Partner Center's identity, which the owner reserves, so this try's MSIX is a test package the Store would refuse." ;;
             esac
           else
             platform/windows/package/package.sh --release "$RUNNER_TEMP/packages"
-            msix=$RUNNER_TEMP/packages/ilo-$version-x64.msix
+            msix=$RUNNER_TEMP/packages/woven-$version-x64.msix
           fi
           mkdir "$RUNNER_TEMP/windows"
-          mv "$msix" "$RUNNER_TEMP/windows/ilo-windows-x64.msix"
-          cp "$RUNNER_TEMP/packages/ilo-$version-x64-setup.exe" "$RUNNER_TEMP/windows/ilo-windows-x64-setup.exe"
+          mv "$msix" "$RUNNER_TEMP/windows/woven-windows-x64.msix"
+          cp "$RUNNER_TEMP/packages/woven-$version-x64-setup.exe" "$RUNNER_TEMP/windows/woven-windows-x64-setup.exe"
 
       - name: winget manifests
         if: ${{ needs.version.outputs.nightly != 'true' }}
@@ -206,8 +206,8 @@ jobs:
           version: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          ../tools/winget.sh "$RUNNER_TEMP/packages/ilo-$version-x64-setup.exe" \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/ilo-windows-x64-setup.exe" \
+          ../tools/winget.sh "$RUNNER_TEMP/packages/woven-$version-x64-setup.exe" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/woven-windows-x64-setup.exe" \
             "$RUNNER_TEMP/winget"
 
       - uses: actions/upload-artifact@v4
@@ -310,25 +310,25 @@ jobs:
           else
             GNUPGHOME=$(mktemp -d)
             export GNUPGHOME
-            gpg --batch --quiet --passphrase '' --quick-gen-key "ilo's trial Flatpak repository" rsa3072 sign never
+            gpg --batch --quiet --passphrase '' --quick-gen-key "woven's trial Flatpak repository" rsa3072 sign never
             key=$(gpg --batch --armor --export-secret-keys)
             url=http://localhost:8123/
           fi
-          FLATPAK_GPG_KEY=$key tools/flatpak-repo.sh "$RUNNER_TEMP/bundle/ilo.flatpak" "$repo" "$url" "$RUNNER_TEMP/linux"
+          FLATPAK_GPG_KEY=$key tools/flatpak-repo.sh "$RUNNER_TEMP/bundle/woven.flatpak" "$repo" "$url" "$RUNNER_TEMP/linux"
 
       - name: Install and update
         run: |
           (cd "$RUNNER_TEMP/repo" && exec python3 -m http.server 8123 --bind 127.0.0.1 > /dev/null 2>&1) &
           ref=$RUNNER_TEMP/local.flatpakref
-          sed 's#^Url=.*#Url=http://localhost:8123/#' "$RUNNER_TEMP/linux/ilo.flatpakref" > "$ref"
+          sed 's#^Url=.*#Url=http://localhost:8123/#' "$RUNNER_TEMP/linux/woven.flatpakref" > "$ref"
           flatpak install --user -y --noninteractive --from "$ref"
-          flatpak uninstall --user -y --noninteractive app.ilo.browser
-          flatpak install --user -y --noninteractive "$RUNNER_TEMP/linux/ilo-linux-x86_64.flatpak"
-          origin=$(flatpak info --user --show-origin app.ilo.browser)
+          flatpak uninstall --user -y --noninteractive app.woven.browser
+          flatpak install --user -y --noninteractive "$RUNNER_TEMP/linux/woven-linux-x86_64.flatpak"
+          origin=$(flatpak info --user --show-origin app.woven.browser)
           flatpak remotes --user --show-details | grep "^$origin\b"
           flatpak remote-modify --user --url=http://localhost:8123/ "$origin"
-          flatpak remote-ls --user "$origin" | grep -q app.ilo.browser
-          flatpak update --user -y --noninteractive app.ilo.browser
+          flatpak remote-ls --user "$origin" | grep -q app.woven.browser
+          flatpak update --user -y --noninteractive app.woven.browser
 
       - name: Stage
         if: ${{ steps.secrets.outputs.sync == 'true' }}
@@ -483,13 +483,13 @@ jobs:
 
       - name: Start the signed app
         if: ${{ steps.secrets.outputs.signed == 'true' }}
-        run: ../tools/start-signed.sh build/release/ilo.dmg
+        run: ../tools/start-signed.sh build/release/woven.dmg
 
       - name: DMG
         if: ${{ steps.secrets.outputs.signed == 'true' }}
         run: |
           mkdir "$RUNNER_TEMP/mac"
-          mv build/release/ilo.dmg "$RUNNER_TEMP/mac/ilo-mac-arm64.dmg"
+          mv build/release/woven.dmg "$RUNNER_TEMP/mac/woven-mac-arm64.dmg"
 
       - uses: actions/upload-artifact@v4
         if: ${{ steps.secrets.outputs.signed == 'true' }}
@@ -543,35 +543,35 @@ jobs:
           BUILD: ${{ needs.version.outputs.build }}
         run: |
           mkdir -p build/release
-          mv "$RUNNER_TEMP/mac/ilo-mac-arm64.dmg" build/release/ilo.dmg
+          mv "$RUNNER_TEMP/mac/woven-mac-arm64.dmg" build/release/woven.dmg
           volume=$RUNNER_TEMP/volume
-          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$volume" build/release/ilo.dmg
-          ditto "$volume/ilo.app" build/release/ilo.app
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$volume" build/release/woven.dmg
+          ditto "$volume/woven.app" build/release/woven.app
           hdiutil detach -quiet "$volume"
-          installer=$RUNNER_TEMP/windows/ilo-windows-x64-setup.exe
+          installer=$RUNNER_TEMP/windows/woven-windows-x64-setup.exe
           args=()
           [ ! -f "$installer" ] || args+=(--windows "$installer")
           [ "$NIGHTLY" != true ] || args+=(--nightly "$TAG")
           ../tools/appcast.sh "$RUNNER_TEMP/notes/notes.md" "${args[@]}"
           appcast=build/release/appcast/appcast.xml
           if [ "$NIGHTLY" = true ]; then
-            dmg=/releases/download/$TAG/ilo-mac-arm64-$BUILD.dmg
+            dmg=/releases/download/$TAG/woven-mac-arm64-$BUILD.dmg
             if [ "$(grep -cF "$dmg\"" "$appcast")" != 1 ]; then
               echo "::error::The appcast doesn't name $dmg once."
               exit 1
             fi
             mkdir "$RUNNER_TEMP/appcast"
-            mv "$appcast" build/release/appcast/ilo-* "$RUNNER_TEMP/appcast/"
+            mv "$appcast" build/release/appcast/woven-* "$RUNNER_TEMP/appcast/"
             exit 0
           fi
           url=/releases/download/v$version
-          if [ "$(grep -cF "$url/ilo.dmg\"" "$appcast")" != 1 ]; then
-            echo "::error::The appcast doesn't name $url/ilo.dmg once, which the release renames."
+          if [ "$(grep -cF "$url/woven.dmg\"" "$appcast")" != 1 ]; then
+            echo "::error::The appcast doesn't name $url/woven.dmg once, which the release renames."
             exit 1
           fi
           mkdir "$RUNNER_TEMP/appcast"
-          sed "s#$url/ilo\.dmg\"#$url/ilo-mac-arm64.dmg\"#" "$appcast" > "$RUNNER_TEMP/appcast/appcast.xml"
-          find build/release/appcast -name 'ilo-*.delta' -exec mv {} "$RUNNER_TEMP/appcast/" \;
+          sed "s#$url/woven\.dmg\"#$url/woven-mac-arm64.dmg\"#" "$appcast" > "$RUNNER_TEMP/appcast/appcast.xml"
+          find build/release/appcast -name 'woven-*.delta' -exec mv {} "$RUNNER_TEMP/appcast/" \;
 
       - uses: actions/upload-artifact@v4
         with:
@@ -671,15 +671,15 @@ jobs:
           fi
 
       - run: |
-          (cd assets && sha256sum -- ilo-* > SHA256SUMS)
+          (cd assets && sha256sum -- woven-* > SHA256SUMS)
           printf '\nThe Mac build needs macOS 15 (Sequoia) or later, on Apple silicon.\n' >> notes/notes.md
-          if [ ! -f assets/ilo-windows-x64-setup.exe ]; then
+          if [ ! -f assets/woven-windows-x64-setup.exe ]; then
             printf '\nThe Windows packages are not in this release yet.\n' >> notes/notes.md
             echo "No Windows packages: the Windows job failed. The draft has the Mac's and Linux's." >> "$GITHUB_STEP_SUMMARY"
           fi
           [ ! -f notes/contributors.md ] || cat notes/contributors.md >> notes/notes.md
           if [ "$TRIAL" = true ]; then
-            [ -f assets/ilo-mac-arm64.dmg ] || echo "No Mac DMG: the try signed ad hoc." >> "$GITHUB_STEP_SUMMARY"
+            [ -f assets/woven-mac-arm64.dmg ] || echo "No Mac DMG: the try signed ad hoc." >> "$GITHUB_STEP_SUMMARY"
             echo "::notice title=Skipped: the draft release::$TAG has no tag yet, so this is a try: its packages and SHA256SUMS are the run's artifact release-try, and no release was made."
             exit 0
           fi
@@ -688,7 +688,7 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "ilo $VERSION" --notes-file notes/notes.md assets/*
+            --title "woven $VERSION" --notes-file notes/notes.md assets/*
           echo "Draft $TAG: $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url -q .url)" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
@@ -724,14 +724,14 @@ jobs:
       - run: |
           r=(--repo "$GITHUB_REPOSITORY")
           {
-            echo "Each night's build of ilo's main branch, ahead of the next release. A copy with Get nightly builds on, in Settings › About, updates from this release's appcast.xml, which keeps each OS's newest three builds."
+            echo "Each night's build of woven's main branch, ahead of the next release. A copy with Get nightly builds on, in Settings › About, updates from this release's appcast.xml, which keeps each OS's newest three builds."
             echo
             echo "Newest: $(cat notes/notes.md)"
           } > "$RUNNER_TEMP/body.md"
           gh release view "$TAG" "${r[@]}" > /dev/null 2>&1 ||
             gh release create "$TAG" "${r[@]}" --prerelease --latest=false --target "$COMMIT" \
               --title "$TAG" --notes-file "$RUNNER_TEMP/body.md"
-          packages=(assets/ilo-*)
+          packages=(assets/woven-*)
           gh release upload "$TAG" "${r[@]}" --clobber "${packages[@]}"
           gh release upload "$TAG" "${r[@]}" --clobber assets/appcast.xml
           for name in $(gh release view "$TAG" "${r[@]}" --json assets -q '.assets[].name'); do
@@ -747,8 +747,8 @@ jobs:
   report:
     needs: [version, windows, linux, mac, appcast, nightly]
     if: >-
-      ${{ always() && (github.event_name == 'schedule' || inputs.tag == 'nightly') &&
-      github.ref == 'refs/heads/main' && github.repository == 'MartinPTielemans/ilo' }}
+      ${{ always() && (github.event_name == 'schedule' || inputs.tag == 'woven-nightly') &&
+      github.ref == 'refs/heads/main' && (github.repository == 'MartinPTielemans/ilo' || github.repository == 'MartinPTielemans/woven') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -782,8 +782,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p appcast.xml -D "$RUNNER_TEMP/feed"
-          gh release upload updates "$RUNNER_TEMP/feed/appcast.xml" -R "$GITHUB_REPOSITORY" --clobber
-          echo "$TAG's appcast.xml is the updates feed." >> "$GITHUB_STEP_SUMMARY"
+          gh release view woven-updates -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create woven-updates -R "$GITHUB_REPOSITORY" --prerelease --latest=false --title "Updates" \
+              --notes "The appcast every copy of woven checks for updates (app/branding/update-feed)."
+          gh release upload woven-updates "$RUNNER_TEMP/feed/appcast.xml" -R "$GITHUB_REPOSITORY" --clobber
+          echo "$TAG's appcast.xml is the woven-updates feed." >> "$GITHUB_STEP_SUMMARY"
 
       - env:
           TAG: ${{ github.event.release.tag_name }}

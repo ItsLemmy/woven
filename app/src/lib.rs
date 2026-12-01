@@ -148,32 +148,33 @@ pub fn log_handover(stage: &str, detail: &str) {
 }
 
 pub fn profile_dir() -> String {
+    std::env::var("BROWSER_PROFILE_DIR").unwrap_or_else(|_| profile_dir_named(env!("APP_NAME")))
+}
+
+pub fn profile_dir_named(name: &str) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
-    let name = env!("APP_NAME");
-    std::env::var("BROWSER_PROFILE_DIR").unwrap_or_else(|_| {
-        if cfg!(target_os = "windows") {
-            let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-            if cfg!(feature = "prod") {
-                format!(r"{local}\{name}\User Data")
-            } else {
-                format!(r"{local}\browser-app")
-            }
-        } else if cfg!(target_os = "linux") {
-            if cfg!(feature = "prod") {
-                let config = std::env::var("XDG_CONFIG_HOME")
-                    .ok()
-                    .filter(|dir| !dir.is_empty())
-                    .unwrap_or_else(|| format!("{home}/.config"));
-                format!("{config}/{name}")
-            } else {
-                format!("{home}/.cache/browser-app")
-            }
-        } else if cfg!(feature = "prod") {
-            format!("{home}/Library/Application Support/{name}")
+    if cfg!(target_os = "windows") {
+        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        if cfg!(feature = "prod") {
+            format!(r"{local}\{name}\User Data")
         } else {
-            format!("{home}/Library/Caches/browser-app")
+            format!(r"{local}\browser-app")
         }
-    })
+    } else if cfg!(target_os = "linux") {
+        if cfg!(feature = "prod") {
+            let config = std::env::var("XDG_CONFIG_HOME")
+                .ok()
+                .filter(|dir| !dir.is_empty())
+                .unwrap_or_else(|| format!("{home}/.config"));
+            format!("{config}/{name}")
+        } else {
+            format!("{home}/.cache/browser-app")
+        }
+    } else if cfg!(feature = "prod") {
+        format!("{home}/Library/Application Support/{name}")
+    } else {
+        format!("{home}/Library/Caches/browser-app")
+    }
 }
 
 pub mod account;
@@ -189,6 +190,7 @@ pub mod boosts;
 pub mod broom;
 pub mod build_info;
 pub mod capture;
+pub mod carry_over;
 pub mod child;
 pub mod clipboard;
 pub mod clock;

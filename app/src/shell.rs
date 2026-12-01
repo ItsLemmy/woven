@@ -144,8 +144,12 @@ mod space_order_tests;
 mod tab_picks;
 mod task_cards;
 #[cfg(test)]
+mod today_line_tests;
+#[cfg(test)]
 #[cfg(test)]
 mod undo_tests;
+#[cfg(test)]
+mod window_corner_tests;
 #[cfg(test)]
 mod window_move_tests;
 pub use conversation::{bind_keys as bind_conversation_keys, send_agents, send_past_stand_ins};
@@ -236,7 +240,7 @@ pub use menu_bar::{MenuBar, ProfileChoice, SidebarBackup};
 use menus::MenuAction;
 pub use menus::profile_goes_with;
 pub use menus::{MakerMark, MenuEntry, new_profile_name, profile_kept};
-pub use onboarding::{Flow as FirstRunFlow, first_run_due, first_run_waiting};
+pub use onboarding::{first_run_due, first_run_waiting};
 pub use page_dialog::{DialogKind, PageDialog, PageReply, ShownPageDialog};
 pub use page_menu::{PageMenuItem, made_up as made_up_page_menu};
 pub use pair::{Pair, PairKind};
@@ -264,6 +268,7 @@ pub use crate::tokens::shell::CARD_INSET;
 pub use crate::tokens::shell::CARD_RADIUS;
 pub use crate::tokens::shell::SIDEBAR_WIDTH;
 use crate::tokens::shell::SPLIT_GAP;
+use crate::tokens::shell::WINDOW_RADIUS;
 
 const MAX_PANES: usize = 3;
 use crate::tokens::shell::FOCUS_GLOW;
@@ -288,8 +293,6 @@ const REVEAL_IN_DAMPING: f32 = 0.8;
 const REVEAL_OUT_RESPONSE: f32 = 0.175;
 const REVEAL_OUT_DAMPING: f32 = 0.76;
 const REVEAL_OVERSHOOT: f32 = 8.;
-
-const BLURRED: bool = cfg!(target_os = "macos");
 
 use crate::tokens::shell::EDGE_STRIP;
 
@@ -512,6 +515,8 @@ struct Tab {
     page: Page,
     favicon: Option<Arc<Image>>,
     colour: Option<[f32; 3]>,
+    site_colour: Option<Option<[f32; 3]>>,
+    site_pinned_url: String,
     left_pinned_host: bool,
     background: Option<u32>,
 }
@@ -527,6 +532,12 @@ impl Tab {
             self.colour = self.favicon.as_deref().and_then(tile_theme::main_colour);
         }
         changed
+    }
+
+    fn take_site_colour(&mut self) {
+        if self.favicon.is_some() && !self.page.away_from_pinned_url && !self.page.loading {
+            self.site_colour = Some(self.colour);
+        }
     }
 
     fn keep_page(&mut self, page: Page) -> bool {
@@ -794,6 +805,10 @@ impl Space {
     fn expanded(&self, tab: u64) -> u64 {
         let split = self.splits.iter().find(|split| split.tabs.contains(&tab));
         split.map_or(0, |split| split.expanded)
+    }
+
+    fn has_today(&self) -> bool {
+        !self.today.is_empty() || !self.placed.is_empty()
     }
 
     fn slots(&self, head: f32) -> HashMap<Slot, f32> {
@@ -1232,6 +1247,7 @@ pub struct Shell {
     live_reask: HashSet<u64>,
     live_after_switch: bool,
     swiped: bool,
+    swept_to: Option<u64>,
     wheel: Option<(f32, Instant)>,
     wheel_paged: Option<Instant>,
     hovered_favicon: Option<u64>,
@@ -1253,6 +1269,8 @@ pub struct Shell {
     on_top: bool,
     escapes: full_screen_escape::EscapeToLeave,
     maximized: bool,
+    translucent: bool,
+    window_fills: bool,
     window_for_page: bool,
     page_held: Option<Size<Pixels>>,
     full_screen_timing: Option<FullScreenTiming>,
@@ -1489,6 +1507,8 @@ impl Shell {
         let sidebar_width = browser
             .saved_sidebar_width()
             .map_or(SIDEBAR_WIDTH, |width| width.clamp(SIDEBAR_MIN, SIDEBAR_MAX));
+        let translucent = browser.window_translucent();
+        let maximized = browser.window_maximized();
         Self {
             browser,
             focus_handle: cx.focus_handle(),
@@ -1615,6 +1635,7 @@ impl Shell {
             live_reask: HashSet::new(),
             live_after_switch: false,
             swiped: false,
+            swept_to: None,
             wheel: None,
             wheel_paged: None,
             hovered_favicon: None,
@@ -1635,7 +1656,9 @@ impl Shell {
             opening: None,
             on_top: false,
             escapes: Default::default(),
-            maximized: false,
+            maximized,
+            translucent,
+            window_fills: false,
             window_for_page: false,
             page_held: None,
             full_screen_timing: None,
@@ -1849,7 +1872,7 @@ impl Shell {
             lone_header: false,
             right: false,
             forced_tone: None,
-            blurred: BLURRED,
+            blurred: crate::palette::window_material(),
             window_active: true,
             window_main: true,
             nav_dimmed_drawn: Cell::new(None),
@@ -2169,7 +2192,8 @@ impl Shell {
     }
 
     pub fn card_radius(&self) -> f32 {
-        CARD_RADIUS * self.rim_shown()
+        let rim = self.rim_shown();
+        CARD_RADIUS * rim + self.window_corner() * (1. - rim)
     }
 
     pub fn card_rim(&self) -> f32 {
@@ -2537,11 +2561,11 @@ impl Shell {
         let in_place = self.pulled_space_shown(space) || self.library_moving();
         let index = |id| self.spaces.iter().position(|other| other.id == id);
         let width = self.width();
-        if !self
-            .settle
-            .as_ref()
-            .is_some_and(|settle| settle.space == space)
-            && !in_place
+        let swept = self.swept_to.take() == Some(space);
+        let settling = (self.settle.as_ref()).is_some_and(|settle| settle.space == space);
+        let followed = in_place || settling || swept;
+        if !in_place
+            && !settling
             && let (Some(from), Some(to)) = (index(before), index(space))
             && from != to
         {
@@ -2558,7 +2582,7 @@ impl Shell {
         if let (Some(from), Some(to)) = (index(before), index(space))
             && from != to
         {
-            self.switch_space_button(before, to > from);
+            self.switch_space_button(before, !followed && crate::motion::still(cx));
         }
         self.slides.clear();
         self.opened = None;
@@ -2750,6 +2774,9 @@ impl Shell {
         let tiles = self.drawn();
         self.all_favorites = favorites.iter().map(|&(tab, _)| tab).collect();
         self.favorite_holders = favorites.into_iter().collect();
+        for tab in self.all_favorites.clone() {
+            self.sync_site(tab);
+        }
         self.show_favorites();
         self.log_favorites();
         self.end_drag(true);
@@ -3050,10 +3077,11 @@ impl Shell {
 
     pub fn set_favicon(&mut self, tab: u64, favicon: Option<Arc<Image>>, cx: &mut Context<Self>) {
         let changed = self.tabs.entry(tab).or_default().keep_favicon(favicon);
+        let site = self.sync_site(tab);
         if changed {
             self.card_changed(tab, cx);
         }
-        self.tab_changed(tab, changed, cx);
+        self.tab_changed(tab, changed || site, cx);
     }
 
     pub fn set_tab_background(&mut self, tab: u64, color: Option<u32>, cx: &mut Context<Self>) {
@@ -3065,6 +3093,31 @@ impl Shell {
         let each = self.tabs.get(&tab).filter(|_| self.panes(tab).len() == 1)?;
         each.colour
             .filter(|_| !crate::space_icon::has_icon(&each.page.icon))
+    }
+
+    pub(super) fn site_colour(&self, tab: u64) -> Option<[f32; 3]> {
+        let each = self.tabs.get(&tab).filter(|_| self.panes(tab).len() == 1)?;
+        each.site_colour?
+            .filter(|_| !crate::space_icon::has_icon(&each.page.icon))
+    }
+
+    fn sync_site(&mut self, tab: u64) -> bool {
+        if !self.all_favorites.contains(&tab) {
+            return false;
+        }
+        let pinned = self.browser.pinned_url(tab);
+        let Some(entry) = self.tabs.get_mut(&tab) else {
+            return false;
+        };
+        let before = entry.site_colour;
+        if entry.site_pinned_url != pinned {
+            entry.site_pinned_url = pinned;
+            entry.site_colour = None;
+        }
+        if entry.site_colour.is_none() {
+            entry.take_site_colour();
+        }
+        before != entry.site_colour
     }
 
     pub fn tab_background(&self, tab: u64) -> Option<u32> {
@@ -3198,6 +3251,7 @@ impl Shell {
         let committed = url_changed.then(|| page.url.clone());
         let changed =
             entry.keep_page(page) | replace(&mut entry.left_pinned_host, left_pinned_host);
+        let site = self.sync_site(tab);
         if card_changed {
             self.card_changed(tab, cx);
         }
@@ -3207,7 +3261,7 @@ impl Shell {
         if changed && tab == self.selected {
             self.update_title(cx);
         }
-        self.tab_changed(tab, changed, cx);
+        self.tab_changed(tab, changed || site, cx);
         if media_changed && self.lists(tab) {
             self.media_players();
             cx.notify();
@@ -3298,7 +3352,18 @@ impl Shell {
         }
     }
 
+    pub(crate) fn window_corner(&self) -> f32 {
+        match self.translucent && !self.maximized && !self.full_screen && !self.window_fills {
+            true => WINDOW_RADIUS,
+            false => 0.,
+        }
+    }
+
     pub fn bounds_changed(&mut self, cx: &mut Context<Self>) {
+        let translucent = self.browser.window_translucent();
+        if translucent != std::mem::replace(&mut self.translucent, translucent) {
+            cx.notify();
+        }
         let maximized = self.browser.window_maximized();
         if maximized != std::mem::replace(&mut self.maximized, maximized) {
             log!("browser: window maximized {maximized}");
@@ -3772,6 +3837,11 @@ impl Focusable for Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::text_input::drawing(window);
+        let fills = self.translucent && (window.is_fullscreen() || window.is_maximized());
+        if fills != std::mem::replace(&mut self.window_fills, fills) {
+            log!("browser: window fills {fills}");
+            cx.notify();
+        }
         self.a11y = window.is_a11y_active();
         self.watch_appearance(window, cx);
         if std::mem::take(&mut self.root_name_due) {
@@ -4106,6 +4176,9 @@ impl Render for Shell {
             .size_full()
             .relative()
             .font_family(crate::face::UI)
+            .when(self.window_corner() > 0., |root| {
+                root.rounded(px(self.window_corner())).overflow_hidden()
+            })
             .bg(self.window_tint())
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.leave_keys("press", cx)))
             .on_mouse_down(
@@ -4491,11 +4564,11 @@ impl Shell {
                     .child(div().truncate().child(space.name.clone())),
             )
             .children(pinned.into_iter().map(row))
-            .when(!today.is_empty(), |page| {
+            .when(space.has_today(), |page| {
                 page.child(div().flex_none().h(px(TODAY_GAP)))
             })
             .child(
-                row_box().child(plate(plus, new_tab).when(!today.is_empty(), |plate| {
+                row_box().child(plate(plus, new_tab).when(space.has_today(), |plate| {
                     let clear = clear_label(&self.palette, self.palette.tertiary()).opacity(0.);
                     plate.child(today_line(
                         &self.palette,
@@ -4535,7 +4608,7 @@ impl Shell {
                 rows.push((None, self.live_block(folder, run, cx)));
             }
         }
-        if !today.is_empty() {
+        if self.shown_space().is_some_and(Space::has_today) {
             rows.push((None, self.today_gap(cx).into_any_element()));
         }
         rows.push((None, self.new_tab_row(cx).into_any_element()));
@@ -4996,7 +5069,7 @@ fn slots(
                 .map(|&(_, folder, run, room)| (Slot::Live(folder, run), room));
             std::iter::once((Slot::Tab(tab), ROW_PITCH)).chain(live)
         })
-        .chain((!today.is_empty()).then_some((Slot::Divider, TODAY_GAP)))
+        .chain((!today.is_empty() || !cards.is_empty()).then_some((Slot::Divider, TODAY_GAP)))
         .chain([(Slot::NewTab, ROW_PITCH)])
         .chain((0..=today.len()).flat_map(|at| {
             let cards = (cards.iter())

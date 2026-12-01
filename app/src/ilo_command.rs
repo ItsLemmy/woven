@@ -14,7 +14,13 @@ fn main() {
                 _ = std::io::stdin().read_to_string(&mut text);
                 text
             };
-            command::run(std::env::args().skip(1).collect(), named, agent, input)
+            command::run(
+                std::env::args().skip(1).collect(),
+                named,
+                command::conversation(),
+                agent,
+                input,
+            )
         }
     };
     _ = std::io::stdout().write_all(printed.out.as_bytes());

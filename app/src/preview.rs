@@ -53,6 +53,9 @@ unsafe extern "C" {
     fn host_preview_frameless();
 }
 
+#[cfg(target_os = "linux")]
+#[path = "../platform/linux/corners.rs"]
+mod corners;
 #[path = "preview/states/mod.rs"]
 mod states;
 use states::*;
@@ -1726,6 +1729,10 @@ impl Browser for Fake {
         false
     }
 
+    fn window_translucent(&self) -> bool {
+        cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
+    }
+
     fn window_full_screen(&self) -> bool {
         false
     }
@@ -2661,6 +2668,11 @@ fn main() {
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(12.), px(16.))),
                 }),
+                #[cfg(target_os = "linux")]
+                window_background: match std::env::var_os("WAYLAND_DISPLAY") {
+                    Some(_) => WindowBackgroundAppearance::Transparent,
+                    None => WindowBackgroundAppearance::Opaque,
+                },
                 ..Default::default()
             };
             let window = cx.open_window(options, |window, cx| {
@@ -2690,11 +2702,6 @@ fn main() {
                             (id, name.into(), color, 0, icon.into(), agent, "".into())
                         })
                         .collect();
-                    let moved_rich =
-                        states::var("PREVIEW_ONBOARDING_MOVED").as_deref() == Ok("rich");
-                    if moved_rich {
-                        spaces[0].2 = Some(MORE_COLORS[0]);
-                    }
                     if let Some(theme) = preview_theme() {
                         spaces[0].2 = Some(theme.main_color());
                         spaces[0].6 = theme.to_text().into();
@@ -2760,10 +2767,7 @@ fn main() {
                     });
                     browser.report_archive(cx);
                     browser.report_downloads(cx);
-                    let moved = states::var("PREVIEW_ONBOARDING_MOVED").ok();
-                    let onboarding_step = states::var("PREVIEW_ONBOARDING_STEP")
-                        .ok()
-                        .or(moved.as_ref().map(|_| "m1".into()));
+                    let onboarding_step = states::var("PREVIEW_ONBOARDING_STEP").ok();
                     let onboarding = states::var("PREVIEW_ONBOARDING")
                         .ok()
                         .or(onboarding_step.as_ref().map(|_| "1".into()));
@@ -3119,9 +3123,6 @@ fn main() {
                     if welcome {
                         shell.set_welcome(cx);
                     }
-                    if moved.as_deref() == Some("sparse") {
-                        shell.onboarding_sparse(cx);
-                    }
                     if let Some(given) = &onboarding {
                         let mut parts = given.split(':');
                         let appearance = parts.next();
@@ -3144,6 +3145,16 @@ fn main() {
                     shell
                 });
                 window.focus(&shell.focus_handle(cx), cx);
+                #[cfg(target_os = "linux")]
+                if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+                    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                    if let Ok(RawWindowHandle::Xcb(handle)) =
+                        HasWindowHandle::window_handle(&*window).map(|handle| handle.as_raw())
+                    {
+                        let radius = browser::tokens::shell::WINDOW_RADIUS;
+                        corners::clip(handle.window.get(), radius.round() as u16);
+                    }
+                }
                 shell
             });
             let shell_window = window.as_ref().ok().copied();
@@ -3242,13 +3253,14 @@ fn main() {
                 }
             }
             if states::var_os("PREVIEW_THEME_PICKER").is_some() {
+                let height = theme_picker::height();
                 let bounds = Bounds::new(
                     point(px(x as f32 + 230.), px(y as f32 + 100.)),
-                    size(px(theme_picker::WIDTH), px(theme_picker::HEIGHT)),
+                    size(px(theme_picker::WIDTH), px(height)),
                 );
                 if theme_picker::open_at(Rc::new(PreviewPicker), bounds, true, cx).is_some() {
                     let changed: theme_picker::Changed = Rc::new(|_, _, _| {});
-                    let anchor = point(0., theme_picker::HEIGHT / 2. + 8.);
+                    let anchor = point(0., height / 2. + 8.);
                     let at = theme_picker::At::Row(anchor);
                     theme_picker::show(0, 1, preview_theme(), at, false, f32::MAX, changed, cx);
                 }
@@ -3353,7 +3365,46 @@ fn main() {
                 })
                 .detach();
             }
-            if let Some(shell) = shell_window.filter(|_| states::var_os("PREVIEW_SWIPE").is_some())
+            let swipe = states::var("PREVIEW_SWIPE").ok();
+            if let Some(shell) = shell_window.filter(|_| swipe.as_deref() == Some("space")) {
+                cx.spawn(async move |cx| {
+                    let executor = cx.background_executor().clone();
+                    let wait = |ms| executor.timer(Duration::from_millis(ms));
+                    wait(1000).await;
+                    let fingers = |phase, x| {
+                        move |shell: &mut Shell,
+                              window: &mut gpui::Window,
+                              cx: &mut gpui::Context<Shell>| {
+                            shell.preview_fingers(x, phase, window, cx)
+                        }
+                    };
+                    for (stage, way, steps) in
+                        [("on", -0.7, 90), ("short", 0.25, 45), ("past", -0.25, 45)]
+                    {
+                        log!("browser: preview swipe {stage}");
+                        shell.update(cx, fingers(TouchPhase::Started, 0.)).ok();
+                        for _ in 0..steps {
+                            wait(16).await;
+                            let x = way * browser::shell::SIDEBAR_WIDTH / steps as f32 / 0.5;
+                            shell.update(cx, fingers(TouchPhase::Moved, x)).ok();
+                        }
+                        wait(200).await;
+                        shell.update(cx, fingers(TouchPhase::Ended, 0.)).ok();
+                        wait(1500).await;
+                    }
+                    log!("browser: preview swipe by key");
+                    shell
+                        .update(cx, |shell, _, cx| {
+                            shell.run(Command::SelectSpace(0), "preview", cx)
+                        })
+                        .ok();
+                    wait(2000).await;
+                    log!("browser: preview swipe done");
+                })
+                .detach();
+            }
+            if let Some(shell) =
+                shell_window.filter(|_| swipe.as_deref().is_some_and(|swipe| swipe != "space"))
             {
                 cx.spawn(async move |cx| {
                     let executor = cx.background_executor().clone();

@@ -23,6 +23,13 @@ use crate::transparency;
 const SERVER: &str = "https://sync.example.org";
 
 fn first_window(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext, Rc<Recorder>) {
+    first_window_drawing(cx, false)
+}
+
+fn first_window_drawing(
+    cx: &mut TestAppContext,
+    own_shadow: bool,
+) -> (Entity<Shell>, &mut VisualTestContext, Rc<Recorder>) {
     let dir = std::env::temp_dir().join(format!(
         "ilo-onboarding-{}-{}",
         std::process::id(),
@@ -33,6 +40,7 @@ fn first_window(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestConte
     cx.update(|cx| transparency::kept_in(dir.to_string_lossy().into_owned(), cx));
     cx.update(|cx| super::resume::kept_in(dir.to_string_lossy().into_owned(), cx));
     let host = Rc::new(Recorder::default());
+    host.draws_first_run_shadow.set(own_shadow);
     let browser = host.clone();
     let (shell, cx) = cx.add_window_view(|_, cx| Shell::new(browser, cx));
     shell.update(cx, |shell, cx| {
@@ -257,185 +265,6 @@ fn the_steps_are_those_with_something_to_ask(cx: &mut TestAppContext) {
     assert!(!shown.contains(&Step::Import), "no browser found");
     assert!(!shown.contains(&Step::OtherApps), "no agent program found");
     assert_eq!(shown.last(), Some(&Step::Done));
-}
-
-fn moved(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
-    shell.update(cx, |shell, cx| {
-        shell.start_first_run(super::Flow::Moved, None, cx)
-    });
-    cx.run_until_parked();
-    shell.update(cx, |shell, cx| {
-        shell.onboarding.as_mut().unwrap().end_entry();
-        cx.notify();
-    });
-    settle(shell, cx);
-}
-
-#[gpui::test]
-fn a_moved_profile_is_asked_only_whats_new_to_it(cx: &mut TestAppContext) {
-    use crate::agents::Client;
-    let under_ilo =
-        |client: Client| format!(r#"{{ "client": "{}", "token": "before" }}"#, client.id());
-    let under_ours = |client: Client| {
-        format!(
-            r#"{{ "client": "{}", "token": "now", "name": "{}" }}"#,
-            client.id(),
-            crate::product::PRODUCT
-        )
-    };
-    for (saved, threads, shown) in [
-        (vec![], true, vec![Step::Moved, Step::Assistant]),
-        (
-            vec![under_ilo(Client::Codex)],
-            true,
-            vec![Step::Moved, Step::Assistant, Step::Reconnect],
-        ),
-        (
-            vec![under_ilo(Client::Command)],
-            true,
-            vec![Step::Moved, Step::Assistant, Step::Reconnect],
-        ),
-        (
-            vec![under_ours(Client::ClaudeCode), under_ours(Client::Command)],
-            true,
-            vec![Step::Moved, Step::Assistant],
-        ),
-        (vec![], false, vec![Step::Moved]),
-        (
-            vec![under_ilo(Client::ClaudeCode)],
-            false,
-            vec![Step::Moved, Step::Reconnect],
-        ),
-    ] {
-        let (shell, cx, host) = first_window(cx);
-        host.sync_server.set(true);
-        synced(cx, Status::SignedOut);
-        host.threads.set(threads.then_some(false));
-        host.default_browser.set(false);
-        let (agents, _) = cx.update(|_, cx| {
-            crate::agents::tests::stand_in_with(Vec::new(), vec![Client::ClaudeCode], cx)
-        });
-        let file = format!(r#"{{ "agents": [{}] }}"#, saved.join(", "));
-        agents.update(cx, |agents, cx| agents.load(&file, cx));
-        moved(&shell, cx);
-        assert_eq!(
-            steps(&shell, cx),
-            shown,
-            "saved {saved:?}, threads {threads}"
-        );
-        assert_eq!(
-            step(&shell, cx),
-            Some(Step::Moved),
-            "it starts at the move's Welcome"
-        );
-    }
-}
-
-#[gpui::test]
-fn a_launch_plays_the_move_once_on_a_profile_ilo_last_opened(cx: &mut TestAppContext) {
-    use super::{Flow, first_run_due as due};
-    let dir = kept_dir(cx);
-    let (shell, cx, _host) = first_window(cx);
-    let at = dir.to_string_lossy().into_owned();
-    assert_eq!(
-        due(&at, true),
-        Some(Flow::Moved),
-        "Spaces ilo kept, no mark"
-    );
-    moved(&shell, cx);
-    assert_eq!(
-        due(&at, true),
-        Some(Flow::Moved),
-        "left under way, it resumes"
-    );
-    on_to(&shell, cx, Step::Moved);
-    cx.simulate_keystrokes("enter");
-    later(&shell, cx, END_FADE);
-    assert_eq!(step(&shell, cx), None);
-    assert_eq!(due(&at, true), None, "once ended, never again");
-    assert_eq!(
-        due(&at, false),
-        Some(Flow::New),
-        "no Spaces at all is a new profile's"
-    );
-
-    let new = dir.join("new");
-    std::fs::create_dir_all(&new).unwrap();
-    let new = new.to_string_lossy().into_owned();
-    assert_eq!(due(&new, false), Some(Flow::New));
-    assert_eq!(
-        due(&new, true),
-        None,
-        "a new profile is never taken for ilo's"
-    );
-    std::fs::write(std::path::Path::new(&new).join("first-run-step"), "4").unwrap();
-    assert_eq!(
-        due(&new, true),
-        Some(Flow::New),
-        "left under way, its own resumes"
-    );
-}
-
-#[gpui::test]
-fn the_move_lands_on_the_users_own_tabs_and_connects_only_on_a_press(cx: &mut TestAppContext) {
-    use crate::agents::Client;
-    let (shell, cx, host) = first_window(cx);
-    let (agents, heard, _) = cx
-        .update(|_, cx| crate::agents::tests::stand_in_failing(vec![Client::ClaudeCode], None, cx));
-    let file = format!(
-        r#"{{ "agents": [{{ "client": "{}", "token": "before" }}, {{ "client": "{}", "token": "before" }}] }}"#,
-        Client::Codex.id(),
-        Client::Command.id()
-    );
-    agents.update(cx, |agents, cx| agents.load(&file, cx));
-    moved(&shell, cx);
-    assert_eq!(steps(&shell, cx), [Step::Moved, Step::Reconnect]);
-    cx.simulate_keystrokes("enter");
-    settle(&shell, cx);
-    assert_eq!(step(&shell, cx), Some(Step::Reconnect));
-    assert_eq!(
-        heard(),
-        (vec![], vec![]),
-        "the step connected something itself"
-    );
-    click(Client::Codex.id(), cx);
-    settle(&shell, cx);
-    assert_eq!(
-        heard().0,
-        [Client::Codex],
-        "Connect Again connects its app alone"
-    );
-    agents.read_with(cx, |agents, _| {
-        assert_eq!(
-            super::reconnect::progress(agents, Client::Codex),
-            super::other_apps::Progress::Done
-        );
-        assert!(
-            agents.is_stale(Client::Command),
-            "the command waits for its own press"
-        );
-    });
-    host.take();
-    cx.simulate_keystrokes("enter");
-    assert!(
-        card(&shell, cx, |o| o.ending.is_some()),
-        "Start Browsing ends it"
-    );
-    later(&shell, cx, END_FADE);
-    assert_eq!(step(&shell, cx), None);
-    assert!(host.take().contains(&"first run ended".to_string()));
-    assert!(
-        host.command_bars.borrow().is_empty(),
-        "no bar over the user's tabs"
-    );
-    assert!(
-        !shell.read_with(cx, |shell, _| shell.in_hint),
-        "no hint either"
-    );
-    assert!(
-        !shell.read_with(cx, |shell, _| shell.welcome),
-        "nor the empty card's welcome"
-    );
 }
 
 #[test]
@@ -759,9 +588,9 @@ fn the_space_steps_sidebar_piece_follows_each_control(cx: &mut TestAppContext) {
     use crate::tokens::theme_panel::{SEGMENT_HEIGHT, SEGMENT_WIDTH};
     use gpui::MouseButton;
     let (shell, cx, _host) = first_window(cx);
+    shell.update(cx, |shell, _| shell.blurred = true);
     started(&shell, cx);
     on_to(&shell, cx, Step::Space);
-    shell.update(cx, |shell, _| shell.blurred = true);
     let form = super::space::FORM;
     let (editor, plane) = (placed("editor", cx).unwrap(), placed("plane", cx).unwrap());
     let shown_row = placed("piece-shown", cx).expect("a Today tab is the one shown");
@@ -827,7 +656,7 @@ fn the_space_steps_sidebar_piece_follows_each_control(cx: &mut TestAppContext) {
         (Bar::Transparency, 0.95),
         (Bar::Grain, 0.9),
     ] {
-        let at = on_editor(form.thumb_x(value), form.track_y(bar), cx);
+        let at = on_editor(form.thumb_x(value), form.track_y(bar).unwrap(), cx);
         cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
         let drawn = piece(&shell, cx);
         cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
@@ -857,6 +686,67 @@ fn the_space_steps_sidebar_piece_follows_each_control(cx: &mut TestAppContext) {
         crate::palette::Tone::Dark => dark,
     };
     assert_eq!(auto, expected, "Auto: the system's, {system:?}");
+}
+
+#[gpui::test]
+fn without_window_material_the_space_step_hides_the_transparency_bar(cx: &mut TestAppContext) {
+    use crate::theme_picker::Bar;
+    use gpui::{MouseButton, accesskit::Role};
+    let (shell, cx, host) = first_window(cx);
+    shell.update(cx, |shell, cx| {
+        shell.set_spaces(
+            vec![(
+                1,
+                "Space 1".into(),
+                None,
+                0,
+                "".into(),
+                "".into(),
+                "transparency=0.250".into(),
+            )],
+            cx,
+        );
+    });
+    started(&shell, cx);
+    on_to(&shell, cx, Step::Space);
+    assert!(
+        shell.read_with(cx, |shell, _| !shell.blurred
+            && shell.glass_preview.is_none()),
+        "no glass preview without window material"
+    );
+    cx.simulate_a11y_activation();
+    cx.run_until_parked();
+    let tree = cx.a11y_tree().expect("no accessibility tree");
+    let sliders: Vec<&str> = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == Role::Slider)
+        .filter_map(|(_, node)| node.label())
+        .collect();
+    assert_eq!(sliders, ["Intensity", "Grain"]);
+
+    let form = super::space::FORM.with_glass(false);
+    let before = piece(&shell, cx);
+    let at = on_editor(form.thumb_x(0.8), form.track_y(Bar::Grain).unwrap(), cx);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    let drawn = piece(&shell, cx);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_ne!(
+        drawn.grain, before.grain,
+        "Grain sits in the second bar's place"
+    );
+    let themes: Vec<String> = host
+        .take_edits()
+        .into_iter()
+        .filter(|edit| edit.starts_with("theme 1 "))
+        .collect();
+    assert!(
+        themes
+            .last()
+            .is_some_and(|edit| edit.ends_with(" transparency=0.250")),
+        "the Space's stored transparency stayed as is: {themes:?}"
+    );
 }
 
 #[gpui::test]
@@ -1424,8 +1314,7 @@ fn the_preview_opens_the_card_at_a_step_by_number(cx: &mut TestAppContext) {
     };
     assert_eq!(at("4", cx), Some(Step::Space));
     assert_eq!(at("6", cx), Some(Step::Done));
-    assert_eq!(at("m1", cx), Some(Step::Moved), "the move's card");
-    let numbers = ["1", "2", "3", "3b", "4", "5", "6", "m1", "m3"];
+    let numbers = ["1", "2", "3", "3b", "4", "5", "6"];
     for number in numbers {
         let step = at(number, cx);
         assert_eq!(step.map(Step::number), Some(number), "{number}");
@@ -1441,10 +1330,6 @@ fn the_preview_opens_the_card_at_a_step_by_number(cx: &mut TestAppContext) {
     shell.read_with(cx, |shell, _| {
         let steps = &shell.onboarding.as_ref().unwrap().steps;
         assert!(steps.ends_with(&[Step::OtherApps, Step::Done]), "{steps:?}");
-    });
-    at("m3", cx);
-    shell.read_with(cx, |shell, _| {
-        assert!(!shell.onboarding.as_ref().unwrap().reconnect.is_empty());
     });
     let _ = host;
 }
@@ -3667,65 +3552,6 @@ fn a_google_sign_in_that_didnt_finish_brings_the_form_back(cx: &mut TestAppConte
     assert!(account_calls(&host).is_empty(), "nothing to stop");
     assert_eq!(step(&shell, cx), Some(Step::Import));
 }
-
-#[gpui::test]
-fn the_moves_welcome_counts_only_what_the_user_kept(cx: &mut TestAppContext) {
-    let (shell, cx, _host) = first_window(cx);
-    let extension = |id: &str, removable: bool| crate::shell::Extension {
-        id: id.to_string().into(),
-        name: id.to_string().into(),
-        enabled: true,
-        pinned: false,
-        options: "".into(),
-        commands: Vec::new(),
-        removable,
-        incognito: false,
-        crashed: false,
-    };
-    shell.update(cx, |shell, cx| {
-        let space = |id: u64, agent: &str| {
-            let name = format!("Space {id}");
-            (
-                id,
-                name.into(),
-                None,
-                0,
-                "".into(),
-                agent.to_string().into(),
-                "".into(),
-            )
-        };
-        shell.set_spaces(
-            vec![space(1, ""), space(2, ""), space(3, "Claude Code")],
-            cx,
-        );
-        let mut folders = Folders::default();
-        folders.folders.insert(20, ("Work".into(), true));
-        folders.parents.insert(11, 20);
-        shell.set_tabs(1, vec![10, 20, 11], vec![1], Vec::new(), folders, cx);
-        shell.set_tabs(2, vec![12], Vec::new(), Vec::new(), Folders::default(), cx);
-        shell.set_tabs(3, vec![13], Vec::new(), Vec::new(), Folders::default(), cx);
-        let profile = vec![extension("a", true), extension("blocker", false)];
-        shell.set_extensions(0, profile, cx);
-        shell.set_extensions(1, vec![extension("a", true)], cx);
-    });
-    let kept = shell.update(cx, |shell, cx| shell.kept(cx));
-    let words = super::moved::chips(kept);
-    assert_eq!(
-        words,
-        ["2 Spaces", "3 pinned tabs", "1 extension", "History"],
-        "signed out, so no Sync; {kept:?}"
-    );
-    cx.update(|_, cx| {
-        cx.set_global(account::Synced(State {
-            status: Status::On,
-            ..State::default()
-        }))
-    });
-    let kept = shell.update(cx, |shell, cx| shell.kept(cx));
-    assert!(kept.sync, "sync is on, so its chip shows");
-}
-
 fn foot_ends(
     cx: &mut VisualTestContext,
 ) -> Option<(
@@ -3801,32 +3627,10 @@ fn the_foots_plates_sit_alike_and_the_knot_between_them(cx: &mut TestAppContext)
         measured.contains(&Step::Import) && measured.contains(&Step::Space),
         "a centred step and a split one were measured: {measured:?}"
     );
-    shell.update(cx, |shell, _| shell.onboarding = None);
-    moved(&shell, cx);
-    click("main", cx);
-    settle(&shell, cx);
-    assert_eq!(step(&shell, cx), Some(Step::Assistant));
-    let (back, across, knot) = foot_ends(cx).expect("Back and Just the Browser");
-    let card = placed("card", cx).expect("the card is drawn");
-    let left = f32::from(back.left()) - f32::from(card.left());
-    let right = f32::from(card.right()) - f32::from(across.right());
-    near(left, t::FOOT_SIDE, "Back's inset");
-    near(right, t::FOOT_SIDE, "Just the Browser's inset");
-    near(
-        f32::from(back.size.height),
-        f32::from(across.size.height),
-        "their heights",
-    );
-    near(
-        f32::from(knot.center().x),
-        f32::from(card.center().x),
-        "the knot between them",
-    );
 }
 
 #[gpui::test]
 fn the_main_button_sits_in_one_place_on_every_step(cx: &mut TestAppContext) {
-    use crate::agents::Client;
     let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() <= 1., "{what}: {a} against {b}");
     let mut frames: Vec<(Step, gpui::Bounds<gpui::Pixels>)> = Vec::new();
     let mut measure = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
@@ -3847,7 +3651,6 @@ fn the_main_button_sits_in_one_place_on_every_step(cx: &mut TestAppContext) {
                 Step::Account => click("not-now", cx),
                 Step::Assistant => click("just-the-browser", cx),
                 Step::Import if placed("skip", cx).is_some() => click("skip", cx),
-                Step::Reconnect => click("main", cx),
                 _ => cx.simulate_keystrokes("enter"),
             }
             settle(shell, cx);
@@ -3858,20 +3661,8 @@ fn the_main_button_sits_in_one_place_on_every_step(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::agents::tests::stand_in(Vec::new(), cx));
     started(&shell, cx);
     measure(&shell, cx);
-    let (shell, cx, host) = first_window(cx);
-    host.threads.set(Some(false));
-    let (agents, _) = cx.update(|_, cx| {
-        crate::agents::tests::stand_in_with(Vec::new(), vec![Client::ClaudeCode], cx)
-    });
-    let saved = format!(
-        r#"{{ "agents": [{{ "client": "{}", "token": "before" }}] }}"#,
-        Client::ClaudeCode.id()
-    );
-    agents.update(cx, |agents, cx| agents.load(&saved, cx));
-    moved(&shell, cx);
-    measure(&shell, cx);
     let steps: Vec<Step> = frames.iter().map(|(step, _)| *step).collect();
-    for needed in [Step::Moved, Step::Reconnect, Step::Done, Step::Space] {
+    for needed in [Step::Done, Step::Space] {
         assert!(
             steps.contains(&needed),
             "{needed:?} was measured: {steps:?}"
@@ -3891,340 +3682,147 @@ fn the_main_button_sits_in_one_place_on_every_step(cx: &mut TestAppContext) {
             &format!("{step:?}'s button on the foot's line"),
         );
     }
-    let of = |wanted: Step| frames.iter().find(|(step, _)| *step == wanted).unwrap().1;
-    assert_eq!(
-        of(Step::Done),
-        of(Step::Reconnect),
-        "Start Browsing, the same frame"
-    );
-}
-
-fn picture_at(
-    shell: &Entity<Shell>,
-    cx: &mut VisualTestContext,
-    seconds: f32,
-) -> super::moved::Drawn {
-    shell.update(cx, |shell, cx| {
-        let onboarding = shell.onboarding.as_mut().expect("the card shows");
-        let now = onboarding.clock.now();
-        onboarding.since = now - Duration::from_secs_f32(t::STEP_FADE + seconds);
-        cx.notify();
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| window.simulate_next_frame(cx));
-    cx.run_until_parked();
-    super::moved::DRAWN.with_borrow(Clone::clone)
-}
-
-fn rich(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
-    shell.update(cx, |shell, cx| {
-        let space = |id: u64, agent: &str| {
-            let name = format!("Space {id}");
-            let agent = agent.to_string();
-            (
-                id,
-                name.into(),
-                Some(0x3366cc * id as u32 % 0xffffff),
-                0,
-                "".into(),
-                agent.into(),
-                "".into(),
-            )
-        };
-        shell.set_spaces(
-            vec![
-                space(1, ""),
-                space(2, ""),
-                space(3, ""),
-                space(4, "Claude Code"),
-            ],
-            cx,
-        );
-        shell.set_tabs(1, Vec::new(), vec![1], Vec::new(), Folders::default(), cx);
-        shell.set_tabs(
-            2,
-            vec![10, 11],
-            vec![12, 13],
-            Vec::new(),
-            Folders::default(),
-            cx,
-        );
-        shell.set_tabs(4, vec![14], Vec::new(), Vec::new(), Folders::default(), cx);
-        for (tab, title) in [(10, "Mail"), (11, "Calendar"), (12, "Notes"), (13, "Plans")] {
-            shell.set_title(tab, title.into(), cx);
-        }
-    });
 }
 
 #[gpui::test]
-fn the_moves_chips_count_every_space_and_its_picture_the_front_one(cx: &mut TestAppContext) {
-    let (shell, cx, _host) = first_window(cx);
-    rich(&shell, cx);
-    shell.update(cx, |shell, cx| {
-        let folders = Folders {
-            folders: [(20, ("Docs".into(), true))].into(),
-            parents: [(21, 20)].into(),
-            ..Default::default()
-        };
-        shell.set_tabs(
-            2,
-            vec![10, 20, 21, 11],
-            vec![12, 13],
-            Vec::new(),
-            folders,
-            cx,
-        );
-        shell.set_tabs(3, vec![15], Vec::new(), Vec::new(), Folders::default(), cx);
-        shell.set_title(21, "Hacker News".into(), cx);
-        shell.set_favorites(vec![(30, 0), (31, 0), (32, 0)], cx);
-    });
-    moved(&shell, cx);
-    let drawn = picture_at(&shell, cx, 0.);
-    let words: Vec<&str> = drawn
-        .chips
-        .iter()
-        .map(|(words, _)| words.as_str())
-        .collect();
-    assert_eq!(
-        words[..2],
-        ["3 Spaces", "4 pinned tabs"],
-        "every Space of the user's, not the agent's"
+fn a_launch_plays_onboarding_for_a_new_profile_or_one_left_under_way(cx: &mut TestAppContext) {
+    let dir = kept_dir(cx);
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = dir.to_string_lossy().into_owned();
+    assert!(super::first_run_due(&at, false), "nothing restored is new");
+    assert!(!super::first_run_due(&at, true), "Spaces and no step left");
+    std::fs::write(dir.join("first-run-step"), "4").unwrap();
+    assert!(
+        super::first_run_due(&at, true),
+        "left under way, it resumes"
     );
-    let spaces: Vec<u64> = drawn.spaces.iter().map(|(space, _)| *space).collect();
-    assert_eq!(spaces, [1, 2], "the next Space behind the front one");
-    assert_eq!(drawn.pinned, 3, "the front Space's pinned tabs only");
-    assert_eq!(drawn.folders, ["Docs"], "the folder they're in");
-    let favorites = shell.read_with(cx, |shell, _| shell.favorites.len());
-    assert_eq!(drawn.tiles.len(), favorites, "every favourite");
-    let rows: Vec<&str> = drawn.rows.iter().map(|(title, _)| title.as_ref()).collect();
-    assert_eq!(
-        rows[..3],
-        ["Mail", "Hacker News", "Calendar"],
-        "in the sidebar's order"
-    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[gpui::test]
-fn the_moves_back_sheet_is_a_strip_above_the_front_window(cx: &mut TestAppContext) {
-    let (shell, cx, _host) = first_window(cx);
-    moved(&shell, cx);
-    assert!(picture_at(&shell, cx, 0.).sheets.is_empty(), "one Space");
-    shell.update(cx, |shell, _| shell.onboarding = None);
-    rich(&shell, cx);
-    moved(&shell, cx);
-    let drawn = picture_at(&shell, cx, 0.);
-    let [inset, _, _] = t::SPACE_PIECE;
-    let [_, side, rise] = t::MOVED_SHEETS;
-    assert_eq!([side, rise], [8., 8.]);
-    let [left, top, right] = match drawn.sheets[..] {
-        [(1, frame)] => frame,
-        ref other => panic!("exactly one sheet, the next Space's: {other:?}"),
-    };
-    assert_eq!(left, inset + 8., "8 pt in at the left");
-    assert_eq!(right, 8., "8 pt in at the right");
-    assert_eq!(top, inset - 8., "8 pt above the front's top");
-    assert!(left > inset, "nothing of it shows left of the front");
-    let colour = |space| shell.read_with(cx, |shell, _| shell.space_swatch(space).from);
-    assert_ne!(colour(1), colour(2), "its own colour, not the front's");
-}
-
-#[gpui::test]
-fn the_moves_picture_plays_once_and_holds(cx: &mut TestAppContext) {
-    let (shell, cx, _host) = first_window(cx);
-    rich(&shell, cx);
-    moved(&shell, cx);
-    let finished = shell.read_with(cx, |shell, _| {
-        shell.moved_picture_parts().unwrap().finished_at()
-    });
-    let level = |drawn: &super::moved::Drawn| {
-        let parts = drawn.spaces.iter().chain(&drawn.tiles).map(|(_, at)| *at);
-        let rows = drawn.rows.iter().map(|(_, at)| *at);
-        parts.chain(rows).chain([drawn.knot]).collect::<Vec<f32>>()
-    };
-    picture_at(&shell, cx, finished / 2.);
-    assert!(
-        asks_for_frames(&shell, cx),
-        "it plays on frames as it arrives"
-    );
-    let mut last = level(&picture_at(&shell, cx, 0.));
-    for index in 1..=80 {
-        let at = 4. * finished * index as f32 / 80.;
-        let now = level(&picture_at(&shell, cx, at));
-        assert!(
-            now.iter().zip(&last).all(|(now, before)| now >= before),
-            "nothing goes back, at {at}: {now:?} after {last:?}"
-        );
-        if at >= finished {
-            assert!(now.iter().all(|&at| at == 1.), "finished at {at}: {now:?}");
-        }
-        last = now;
-    }
-    picture_at(&shell, cx, finished + 60.);
-    assert!(
-        !asks_for_frames(&shell, cx),
-        "finished, it holds without a frame"
-    );
-    assert!(
-        level(&picture_at(&shell, cx, finished + 600.))
-            .iter()
-            .all(|&at| at == 1.)
-    );
-}
-
-#[gpui::test]
-fn the_moves_picture_names_its_space_only_where_the_sidebar_does(cx: &mut TestAppContext) {
-    let (shell, cx, _host) = first_window(cx);
-    moved(&shell, cx);
-    let lone = picture_at(&shell, cx, 0.);
-    assert!(shell.read_with(cx, |shell, _| shell.name_row_hidden()));
-    assert_eq!(lone.name, None, "one Space: no name, as the sidebar");
-    shell.update(cx, |shell, _| shell.onboarding = None);
-    rich(&shell, cx);
-    moved(&shell, cx);
-    let many = picture_at(&shell, cx, 0.);
-    assert!(!shell.read_with(cx, |shell, _| shell.name_row_hidden()));
-    assert_eq!(many.name.as_deref(), Some("Space 2"));
-}
-
-#[gpui::test]
-fn the_moves_welcome_fills_its_picture_even_for_an_almost_empty_profile(cx: &mut TestAppContext) {
-    let (shell, cx, _host) = first_window(cx);
-    shell.update(cx, |shell, cx| {
-        shell.set_title(1, "Island Ferries".into(), cx)
-    });
-    moved(&shell, cx);
-    assert_eq!(step(&shell, cx), Some(Step::Moved));
-    let at_start = picture_at(&shell, cx, 0.);
-    assert_eq!(at_start.spaces, [(1, 0.)], "its Space is about to arrive");
-    let [arrive, stagger, _] = t::MOVED_ARRIVE;
-    let drawn = picture_at(&shell, cx, stagger + arrive);
-    assert_eq!(drawn.spaces, [(1, 1.)], "its Space is there");
-    assert_eq!(
-        drawn.rows,
-        [("Island Ferries".into(), 1.)],
-        "and its Today tab"
-    );
-    assert_eq!(
-        drawn
-            .chips
-            .iter()
-            .map(|(words, _)| words.as_str())
-            .collect::<Vec<_>>(),
-        ["1 Space", "History"]
-    );
-    let (column, plane) = (placed("words", cx).unwrap(), placed("plane", cx).unwrap());
-    assert!(
-        column.right() <= plane.left(),
-        "the words are left of the picture"
-    );
-    let card = placed("card", cx).unwrap();
-    let middle = |bounds: gpui::Bounds<gpui::Pixels>| f32::from(bounds.center().y);
-    assert!(
-        (middle(column) - middle(card)).abs() <= 1.,
-        "the column is centred down the card"
-    );
-    assert!(
-        f32::from(plane.right()) > f32::from(card.center().x) + t::WIDTH / 4.,
-        "the picture is at the right"
-    );
-}
-
-#[gpui::test]
-fn the_moves_chips_come_up_as_their_parts_arrive(cx: &mut TestAppContext) {
-    let (shell, cx, _host) = first_window(cx);
-    rich(&shell, cx);
-    moved(&shell, cx);
-    let chip = |drawn: &super::moved::Drawn, words: &str| {
-        (drawn.chips.iter().find(|(each, _)| each == words)).map(|(_, lit)| *lit)
-    };
-    let [arrive, stagger, _] = t::MOVED_ARRIVE;
-    let first = picture_at(&shell, cx, 0.);
-    assert_eq!(
-        first
-            .spaces
-            .iter()
-            .map(|(space, _)| *space)
-            .collect::<Vec<_>>(),
-        [1, 2]
-    );
-    let mut checked = 0;
-    for step in 0..24 {
-        let drawn = picture_at(&shell, cx, step as f32 * stagger / 2.);
-        assert_eq!(
-            chip(&drawn, "3 Spaces"),
-            Some(drawn.spaces[0].1),
-            "with the first Space"
-        );
-        let pinned = drawn
-            .rows
-            .iter()
-            .find(|(title, _)| title == "Mail")
-            .unwrap()
-            .1;
-        assert_eq!(
-            chip(&drawn, "2 pinned tabs"),
-            Some(pinned),
-            "with the first pinned tab"
-        );
-        if drawn.knot == 0. {
-            assert_eq!(
-                chip(&drawn, "History"),
-                Some(0.),
-                "History waits for the knot"
-            );
-        }
-        checked += usize::from(pinned > 0. && pinned < 1.);
-    }
-    assert!(checked > 0, "a chip was seen coming up");
-    let tie = 6. * stagger + arrive;
-    let tied = picture_at(&shell, cx, tie + arrive);
-    assert_eq!(
-        chip(&tied, "History"),
-        Some(1.),
-        "History is up once the knot ties"
-    );
-    assert!(tied.knot > 0.);
-    let held = picture_at(&shell, cx, tie + t::MOVED_TIE + 30.);
-    assert!(held.spaces.iter().all(|(_, at)| *at == 1.));
-    assert!(
-        held.chips.iter().all(|(_, lit)| *lit == 1.),
-        "{:?}",
-        held.chips
-    );
-}
-
-#[gpui::test]
-fn with_reduce_motion_the_moves_welcome_is_the_finished_sidebar_still(cx: &mut TestAppContext) {
+fn the_main_buttons_return_cap_is_a_square_with_even_margins(cx: &mut TestAppContext) {
     let (shell, cx, host) = first_window(cx);
     host.threads.set(Some(false));
-    cx.update(|_, cx| crate::agents::tests::stand_in(Vec::new(), cx));
-    rich(&shell, cx);
-    moved(&shell, cx);
-    assert!(asks_for_frames(&shell, cx), "the picture plays on frames");
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    for seconds in [0., 1., 3.] {
-        let drawn = picture_at(&shell, cx, seconds);
-        assert!(
-            drawn.spaces.iter().all(|(_, shown)| *shown == 1.),
-            "{drawn:?}"
-        );
-        assert!(
-            drawn.rows.iter().all(|(_, shown)| *shown == 1.),
-            "{drawn:?}"
-        );
-        assert_eq!(drawn.knot, 1.);
-        assert!(drawn.chips.iter().all(|(_, lit)| *lit == 1.));
+    let _ = cx.update(|_, cx| crate::agents::tests::stand_in(Vec::new(), cx));
+    started(&shell, cx);
+    super::card::CAP_BOUNDS.set(None);
+    shell.update(cx, |shell, cx| shell.onboarding_at(Some("dark"), "4", cx));
+    settle(&shell, cx);
+    let main = placed("main", cx).expect("the main button is drawn");
+    let cap = super::card::CAP_BOUNDS
+        .get()
+        .expect("the main button draws its return cap");
+    let [cap_size, _, _, _] = t::CAP;
+    let near =
+        |a: f32, b: f32, what: &str| assert!((a - b).abs() <= 0.5, "{what}: {a} against {b}");
+    near(f32::from(cap.size.width), cap_size, "cap width");
+    near(f32::from(cap.size.height), cap_size, "cap height");
+    near(
+        f32::from(main.right() - cap.right()),
+        t::MAIN_END,
+        "right margin",
+    );
+    near(f32::from(cap.top() - main.top()), t::MAIN_END, "top margin");
+    near(
+        f32::from(main.bottom() - cap.bottom()),
+        t::MAIN_END,
+        "bottom margin",
+    );
+}
+
+#[gpui::test]
+fn a_text_key_cap_keeps_side_padding_balanced_with_the_labels_inset(cx: &mut TestAppContext) {
+    use gpui::{
+        Context, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*,
+        px,
+    };
+    use std::cell::Cell;
+    struct ButtonHost {
+        key: SharedString,
+        button: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+        label: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+        text: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     }
-    assert!(
-        !asks_for_frames(&shell, cx),
-        "nothing moves, so no frame is asked for"
-    );
-    cx.update(|_, cx| cx.set_reduce_motion(false));
-    click("main", cx);
-    later(&shell, cx, 5.);
-    assert_eq!(step(&shell, cx), Some(Step::Assistant));
-    assert!(
-        !asks_for_frames(&shell, cx),
-        "once the Welcome has gone, its picture asks for no frame"
-    );
+    impl Render for ButtonHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let button_box = self.button.clone();
+            let label_box = self.label.clone();
+            let text_box = self.text.clone();
+            let bare = div()
+                .relative()
+                .text_size(px(t::CAP[2]))
+                .font_weight(gpui::FontWeight::NORMAL)
+                .child(self.key.clone())
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| text_box.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            let control = div()
+                .id("test-main-button")
+                .child(
+                    div().relative().child("Open a new tab").child(
+                        gpui::canvas(
+                            move |bounds, _, _| label_box.set(Some(bounds)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+                )
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| button_box.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            div()
+                .flex()
+                .items_start()
+                .child(super::card::main_button(
+                    control,
+                    Some(self.key.clone()),
+                    super::card::Inks::of(false),
+                ))
+                .child(bare)
+        }
+    }
+    let [cap_size, _, _, _] = t::CAP;
+    for shortcut in ["⌘T", "Ctrl+T"] {
+        super::card::CAP_BOUNDS.set(None);
+        let button_box = Rc::new(Cell::new(None));
+        let label_box = Rc::new(Cell::new(None));
+        let text_box = Rc::new(Cell::new(None));
+        let (_, cx) = cx.add_window_view(|_, _| ButtonHost {
+            key: shortcut.into(),
+            button: button_box.clone(),
+            label: label_box.clone(),
+            text: text_box.clone(),
+        });
+        cx.run_until_parked();
+        let button = button_box.get().expect("button drawn");
+        let label = label_box.get().expect("label drawn");
+        let text = text_box.get().expect("bare shortcut text drawn");
+        let cap = super::card::CAP_BOUNDS.get().expect("cap drawn");
+        assert!(
+            (f32::from(cap.size.height) - cap_size).abs() <= 0.5,
+            "{shortcut}: cap height"
+        );
+        assert!(
+            (f32::from(button.right() - cap.right()) - t::MAIN_END).abs() <= 0.5,
+            "{shortcut}: right margin"
+        );
+        let label_left = f32::from(label.left() - button.left());
+        let cap_text_right = f32::from(button.right() - cap.right())
+            + f32::from(cap.size.width - text.size.width) / 2.;
+        assert!(
+            (cap_text_right - label_left).abs() <= 1.0,
+            "{shortcut}: cap text right inset {cap_text_right} against label left inset {label_left}",
+        );
+    }
 }

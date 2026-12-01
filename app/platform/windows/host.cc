@@ -3257,7 +3257,7 @@ void host_watch_active(void (*became_active)(void)) {
   WatchForeground();
 }
 
-constexpr wchar_t kProgId[] = L"IloHTML";
+constexpr wchar_t kProgId[] = L"WovenHTML";
 
 bool ChoiceIsOurs(const wchar_t* scheme) {
   std::wstring path =
@@ -3307,7 +3307,7 @@ bool host_is_default_browser(void) {
 }
 
 void host_make_default_browser(void (*answered)(void)) {
-  ShellExecuteW(nullptr, L"open", L"ms-settings:defaultapps?registeredAppUser=ilo", nullptr,
+  ShellExecuteW(nullptr, L"open", L"ms-settings:defaultapps?registeredAppUser=woven", nullptr,
                 nullptr, SW_SHOWNORMAL);
   Later([answered] { answered(); });
 }
@@ -4731,6 +4731,12 @@ void host_add_first_run(void* first_run_view) {
   ShowWindow(g_first_run, SW_HIDE);
   LONG_PTR style = GetWindowLongPtrW(g_first_run, GWL_STYLE);
   SetWindowLongPtrW(g_first_run, GWL_STYLE, style & ~(WS_THICKFRAME | WS_MAXIMIZEBOX));
+  SetWindowSubclass(g_first_run, FramelessProc, 1, 0);
+  RECT client{};
+  GetClientRect(g_first_run, &client);
+  SetWindowPos(g_first_run, nullptr, 0, 0, client.right, client.bottom,
+               SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  OwnShadow(g_first_run);
 }
 
 void host_show_first_run(void) {

@@ -1,4 +1,5 @@
-import { PLATFORMS, downloadUrl, platformIdFor, runsWoven } from "./downloads";
+import { PLATFORMS, cantRun, downloadUrl, platformIdFor, runsWoven } from "./downloads";
+import { field } from "./field";
 import { SEND, SEND_LABEL, type Sent, mailFor } from "./send";
 
 type Downloads = Record<string, { name: string; url: string }>;
@@ -6,12 +7,18 @@ type Downloads = Record<string, { name: string; url: string }>;
 export function page(
   runs: (agent: string, touches: number) => boolean,
   idFor: (agent: string) => string | undefined,
+  cantRun: (
+    id: string,
+    hints: { platformVersion?: string; architecture?: string; bitness?: string },
+  ) => string | undefined,
   mail: (sent: Sent) => string,
+  alive: (card: HTMLElement, art: HTMLElement) => void,
   downloads: Downloads,
   send: { label: typeof SEND_LABEL; sent: Sent },
 ) {
   const here = runs(navigator.userAgent, navigator.maxTouchPoints);
-  const mine = downloads[idFor(navigator.userAgent) ?? ""];
+  const id = idFor(navigator.userAgent) ?? "";
+  const mine = downloads[id];
   const address = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href;
   for (const link of document.querySelectorAll<HTMLAnchorElement>("a[data-get]")) {
     const own = !link.dataset.get;
@@ -31,6 +38,178 @@ export function page(
       navigator.share(sent).catch(() => {});
     });
   }
+
+  const agent = (
+    navigator as Navigator & {
+      userAgentData?: { getHighEntropyValues(hints: string[]): Promise<Record<string, string>> };
+    }
+  ).userAgentData;
+  if (here && mine && agent)
+    agent
+      .getHighEntropyValues(["platformVersion", "architecture", "bitness"])
+      .then((hints) => {
+        const why = cantRun(id, hints);
+        if (!why) return;
+        for (const link of document.querySelectorAll<HTMLAnchorElement>("a[data-get]")) {
+          if (link.dataset.get && link.dataset.get !== id) continue;
+          link.removeAttribute("href");
+          link.setAttribute("aria-disabled", "true");
+          link.classList.add("off");
+          link.textContent = why;
+        }
+      })
+      .catch(() => {});
+
+  const home = document.querySelector<HTMLAnchorElement>(".sheet:has(.home) .brand");
+  home?.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;
+    event.preventDefault();
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" });
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  });
+
+  const repo = document.querySelector<HTMLAnchorElement>("a:has(> .repo)");
+  if (repo && "IntersectionObserver" in window) {
+    const near = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        near.disconnect();
+        fetch("/github.json")
+          .then((answer) => (answer.ok ? answer.json() : undefined))
+          .then((now?: { stars: unknown; contributors: unknown; faces: unknown }) => {
+            const { stars, contributors, faces } = now ?? {};
+            if (!Number.isInteger(stars) || !Number.isInteger(contributors)) return;
+            if (!Array.isArray(faces) || !faces.every((one) => typeof one === "string")) return;
+            const many = (n: number, one: string) =>
+              `${n.toLocaleString("en")} ${n === 1 ? one : `${one}s`}`;
+            const [starCount, people] = [stars as number, contributors as number];
+            const number = document.createElement("b");
+            number.textContent = starCount.toLocaleString("en");
+            repo
+              .querySelector(".repo-stars")
+              ?.replaceChildren(number, ` ${starCount === 1 ? "star" : "stars"}`);
+            const drawn = repo.querySelector(".faces");
+            const had = new Map(
+              [...(drawn?.children ?? [])].map((one) => [(one as HTMLElement).dataset.login, one]),
+            );
+            drawn?.replaceChildren(
+              ...(faces as string[]).map((login) => {
+                const old = had.get(login);
+                if (old?.tagName === "IMG") return old;
+                const face = document.createElement("img");
+                Object.assign(face, { alt: "", width: 64, height: 64, decoding: "async" });
+                face.dataset.login = login;
+                face.src = `/github/faces/${encodeURIComponent(login)}`;
+                return face;
+              }),
+            );
+            const count = repo.querySelector(".repo-count");
+            if (count) count.textContent = many(people, "contributor");
+            repo.setAttribute(
+              "aria-label",
+              `woven on GitHub: ${many(starCount, "star")}, ${many(people, "contributor")}`,
+            );
+          })
+          .catch(() => {});
+      },
+      { rootMargin: "100% 0px" },
+    );
+    near.observe(repo);
+  }
+
+  const knot = document.querySelector<SVGElement>(".close-knot");
+  if (
+    knot &&
+    "IntersectionObserver" in window &&
+    !matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    knot.classList.add("ready");
+    const sight = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        knot.classList.add("in");
+        sight.disconnect();
+      },
+      { threshold: 1 },
+    );
+    sight.observe(knot);
+  }
+
+  const tiles = document.querySelector<HTMLElement>(".tiles");
+  const turns = [...document.querySelectorAll<HTMLElement>(".tiles [data-turn]")].sort(
+    (a, b) => Number(a.dataset.turn) - Number(b.dataset.turn),
+  );
+  if (tiles && turns.length > 2) {
+    const width = document.documentElement.clientWidth;
+    const ask = (tile: HTMLElement) => tile.querySelector("i")!.getBoundingClientRect();
+    const fits = (tile: HTMLElement, beside?: HTMLElement) => {
+      const box = ask(tile);
+      if (box.left < 8 || box.right > width - 8) return false;
+      if (!beside) return true;
+      const other = ask(beside);
+      return (
+        box.right + 8 < other.left ||
+        other.right + 8 < box.left ||
+        box.bottom + 8 < other.top ||
+        other.bottom + 8 < box.top
+      );
+    };
+    const shown: HTMLElement[] = [];
+    let at = -1;
+    const next = () => {
+      for (let step = 1; step <= turns.length; step++) {
+        const tile = turns[(at + step) % turns.length]!;
+        if (shown.includes(tile) || !fits(tile, shown.at(-1))) continue;
+        at = turns.indexOf(tile);
+        return tile;
+      }
+    };
+    for (const tile of turns) tile.classList.remove("shown");
+    while (shown.length < 2) {
+      const tile = next();
+      if (!tile) break;
+      shown.push(tile);
+    }
+    for (const tile of shown) tile.classList.add("shown");
+
+    if (
+      "IntersectionObserver" in window &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      let timer = 0;
+      let seen = false;
+      const plan = () => {
+        clearTimeout(timer);
+        if (seen && !tiles.matches(":hover") && !document.hidden)
+          timer = window.setTimeout(turn, 1700);
+      };
+      const turn = () => {
+        const old = shown.shift();
+        old?.classList.remove("shown");
+        const tile = next();
+        if (tile) {
+          shown.push(tile);
+          tile.classList.add("shown");
+        } else if (old) {
+          shown.unshift(old);
+          old.classList.add("shown");
+        }
+        plan();
+      };
+      new IntersectionObserver(([entry]) => {
+        seen = !!entry?.isIntersecting;
+        plan();
+      }).observe(tiles);
+      tiles.addEventListener("pointerleave", plan);
+      tiles.addEventListener("pointerenter", () => clearTimeout(timer));
+      document.addEventListener("visibilitychange", plan);
+    }
+  }
+
+  const card = document.querySelector<HTMLElement>(".end");
+  const art = card?.querySelector<HTMLElement>(".end-art");
+  if (card && art) alive(card, art);
 
   const marks = new Map<Element, HTMLAnchorElement>();
   for (const link of document.querySelectorAll<HTMLAnchorElement>(".side a")) {
@@ -61,64 +240,44 @@ export function page(
   }
 
   const releases = [...document.querySelectorAll<HTMLElement>(".release")];
-  const label = (release: HTMLElement) => {
-    const more = release.querySelector<HTMLButtonElement>(".more");
-    if (!more) return;
-    const folded = release.classList.contains("folded");
-    more.textContent = folded ? `Show all ${more.dataset.n} changes` : "Show highlights";
-    more.setAttribute("aria-expanded", String(!folded));
-  };
-  for (const more of document.querySelectorAll<HTMLButtonElement>(".more")) {
-    more.addEventListener("click", () => {
-      const release = more.closest<HTMLElement>(".release");
-      if (!release) return;
-      const top = more.getBoundingClientRect().top;
-      release.classList.toggle("folded");
-      label(release);
-      if (release.classList.contains("folded")) {
-        scrollBy({ top: more.getBoundingClientRect().top - top, behavior: "instant" });
-      }
-    });
-  }
   const unfold = () => {
-    const release = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-    if (release?.classList.contains("folded")) {
-      release.classList.remove("folded");
-      label(release);
+    const id = decodeURIComponent(location.hash.slice(1));
+    if (id && !document.getElementById(id) && document.getElementById(`ilo-${id}`)) {
+      location.replace(`#ilo-${id}`);
+      return;
     }
+    const release = document.getElementById(id);
+    if (!release?.classList.contains("release")) return;
+    for (const fold of release.querySelectorAll("details")) fold.open = true;
   };
   if (releases.length) {
     addEventListener("hashchange", unfold);
     unfold();
   }
 
+  const within = (areas: string[]) =>
+    areas.length > 3
+      ? `in ${areas.slice(0, 3).join(", ")} and ${areas.length - 3} more`
+      : `in ${areas.length > 1 ? `${areas.slice(0, -1).join(", ")} and ${areas.at(-1)}` : (areas[0] ?? "")}`;
   const picks = [...document.querySelectorAll<HTMLButtonElement>(".filter button")];
   for (const pick of picks) {
     pick.addEventListener("click", () => {
       const os = pick.dataset.os ?? "";
       for (const each of picks) each.setAttribute("aria-pressed", String(each === pick));
-      for (const release of releases) {
-        let left = 0;
-        for (const kind of release.querySelectorAll<HTMLElement>(".kind")) {
-          let inKind = 0;
-          for (const area of kind.querySelectorAll<HTMLElement>("dl > div")) {
-            let inArea = 0;
-            for (const change of area.querySelectorAll<HTMLElement>("li")) {
-              const only = change.dataset.os;
-              change.hidden = !!os && !!only && !only.split(" ").includes(os);
-              if (!change.hidden) inArea++;
-            }
-            area.hidden = !inArea;
-            inKind += inArea;
-          }
-          kind.hidden = !inKind;
-          const count = kind.querySelector("h3 span");
-          if (count) count.textContent = String(inKind);
-          left += inKind;
+      for (const kind of document.querySelectorAll<HTMLElement>(".release .kind")) {
+        const areas: string[] = [];
+        for (const change of kind.querySelectorAll<HTMLElement>("li")) {
+          const only = change.dataset.os;
+          change.hidden = !!os && !!only && !only.split(" ").includes(os);
+          const area = change.dataset.area;
+          if (!change.hidden && area && !areas.includes(area)) areas.push(area);
         }
-        const more = release.querySelector<HTMLButtonElement>(".more");
-        if (more) more.dataset.n = String(left);
-        label(release);
+        const left = [...kind.querySelectorAll("li")].filter((change) => !change.hidden).length;
+        kind.hidden = !left;
+        const count = kind.querySelector("h3 span");
+        if (count) count.textContent = String(left);
+        const where = kind.querySelector(".in");
+        if (where) where.textContent = within(areas);
       }
     });
   }
@@ -164,7 +323,7 @@ export function page(
       view.showModal();
     };
     for (const figure of document.querySelectorAll<HTMLElement>(".clips figure")) {
-      figure.querySelector(".zoom")?.addEventListener("click", () => stand(figure));
+      figure.querySelector(".enlarge")?.addEventListener("click", () => stand(figure));
       figure.querySelector("video")?.addEventListener("click", (event) => {
         if (!(event.currentTarget as HTMLVideoElement).controls) stand(figure);
       });
@@ -192,4 +351,4 @@ const DOWNLOADS: Downloads = Object.fromEntries(
 
 const data = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
-export const PAGE = `(${String(page)})(${[runsWoven, platformIdFor, mailFor].map(String).join(",")},${data(DOWNLOADS)},${data({ label: SEND_LABEL, sent: SEND })})`;
+export const PAGE = `(${String(page)})(${[runsWoven, platformIdFor, cantRun, mailFor, field].map(String).join(",")},${data(DOWNLOADS)},${data({ label: SEND_LABEL, sent: SEND })})`;

@@ -2502,7 +2502,7 @@ void host_set_little_status_item(void (*clicked)(void)) {
   if (image) {
     item.button.image = image;
   } else {
-    item.button.title = @"ilo";
+    item.button.title = @"woven";
   }
   item.button.toolTip = @"New Little Window";
   item.button.target = g_little_status_target;

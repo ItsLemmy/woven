@@ -21,7 +21,7 @@ const RESTART: &str = r#"lock=$1; shift; i=0
 while [ -L "$lock" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 exec "$@""#;
 
-const COMMAND: &str = "ilo";
+const COMMAND: &str = crate::product::PRODUCT;
 
 pub fn in_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()

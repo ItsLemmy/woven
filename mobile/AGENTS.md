@@ -6,7 +6,7 @@ It's native Swift in `mobile/ios`, and paths below start there. This file adds t
 
 ## What differs from the desktop
 
-- **The engine is WebKit**, in `WKWebView`, because iOS gives an app no other outside the EU and Japan (`docs/decisions.md`, decision 1). The root's Chromium, core and GPUI rules have nothing here to apply to; the rest of it holds.
+- **The engine is WebKit**, in `WKWebView`, because iOS gives an app no other outside the EU and Japan. The root's Chromium, core and GPUI rules have nothing here to apply to; the rest of it holds.
 - **No agent drives the phone app**, so the root's "UI and agents" surface has no phone side yet.
 - **The phone's look has its own source**, `App/Look/Look.swift`, which follows `app/design/tokens.toml` by hand: sizes, colours and motion come from it, never from a view.
 

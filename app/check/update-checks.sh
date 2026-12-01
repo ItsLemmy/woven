@@ -9,7 +9,7 @@ update_checks_launch() {
   step=0
   if windows; then
     AGO="$1" powershell.exe -NoProfile -NonInteractive -Command '
-      $key = "HKCU:\Software\ilo\Updates (check)"
+      $key = "HKCU:\Software\woven\Updates (check)"
       New-Item -Path $key -Force | Out-Null
       $last = [DateTime]::UtcNow.AddSeconds(-[int]$env:AGO).ToFileTimeUtc()
       New-ItemProperty -Path $key -Name LastCheck -PropertyType QWord -Force -Value $last |
@@ -176,7 +176,7 @@ update_checks_check() {
 
   if windows; then
     powershell.exe -NoProfile -NonInteractive -Command \
-      'Remove-Item -Path "HKCU:\Software\ilo\Updates (check)" -Recurse -Force -ErrorAction SilentlyContinue' ||
+      'Remove-Item -Path "HKCU:\Software\woven\Updates (check)" -Recurse -Force -ErrorAction SilentlyContinue' ||
       true
   else
     defaults delete "$app_id" > /dev/null 2>&1 || true

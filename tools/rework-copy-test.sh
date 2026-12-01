@@ -51,7 +51,6 @@ echo asked >>"$GH_ASKED"
 for arg; do case $prev in --workflow) workflow=$arg ;; esac; prev=$arg; done
 case $workflow in
 ci.yml) printf '%s\n' $GREEN_CI ;;
-app-linux.yml) printf '%s\n' $GREEN_UI ;;
 esac
 EOF
 chmod +x "$scratch"/bin/* "$scratch"/tools/*.sh
@@ -135,40 +134,40 @@ refresh() {
 }
 
 rm -f "$GH_ASKED"
-RUNNING=$copy/Contents GREEN_CI="c3 c2" GREEN_UI="c2" refresh --dry-run || fail "the refresh failed while running"
+RUNNING=$copy/Contents GREEN_CI="c2" refresh --dry-run || fail "the refresh failed while running"
 grep -q "skipped: woven Rework is running" "$scratch/out" || fail "the running refresh said: $(cat "$scratch/out")"
 [ ! -e "$GH_ASKED" ] || fail "the refresh asked GitHub while the copy ran"
 
-GREEN_CI="c3 c2 c1" GREEN_UI="c2 c1" refresh --dry-run || fail "the dry run failed: $(cat "$scratch/out")"
+GREEN_CI="c2 c1" refresh --dry-run || fail "the dry run failed: $(cat "$scratch/out")"
 grep -q "would build dev/rework at c2 " "$scratch/out" || fail "the dry run picked: $(cat "$scratch/out")"
 grep -q "as $copy" "$scratch/out" || fail "the dry run's target: $(cat "$scratch/out")"
 [ ! -e "$scratch/work" ] || fail "the dry run made its work folder"
 [ "$(cat "$copy/Contents/mark")" = rework-2 ] || fail "the dry run changed woven.app"
 daily_kept "the refresh's dry run"
 
-LOOK=c1 GREEN_CI="c3 c2 c1" GREEN_UI="c2 c1" refresh --dry-run || fail "the look dry run failed"
+LOOK=c1 GREEN_CI="c2 c1" refresh --dry-run || fail "the look dry run failed"
 grep -q "would build dev/rework at c1 (look-build marked it green)" "$scratch/out" || fail "the look dry run picked: $(cat "$scratch/out")"
 ! grep -q "would skip now" "$scratch/out" || fail "a free slot was held: $(cat "$scratch/out")"
 
 mkdir -p "$scratch/locks/192.168.64.7" && echo "engine lane" >"$scratch/locks/192.168.64.7/who"
-GREEN_CI="c2" GREEN_UI="c2" refresh || fail "the refresh with the VM lock held failed"
+GREEN_CI="c2" refresh || fail "the refresh with the VM lock held failed"
 grep -q "skipped: the check VM's lock 192.168.64.7 is held (engine lane)" "$scratch/out" || fail "the VM lock said: $(cat "$scratch/out")"
-GREEN_CI="c2" GREEN_UI="c2" refresh --dry-run || fail "the dry run with the VM lock held failed"
+GREEN_CI="c2" refresh --dry-run || fail "the dry run with the VM lock held failed"
 grep -q "would skip now: the check VM's lock" "$scratch/out" || fail "the held dry run said: $(cat "$scratch/out")"
 rm -r "$scratch/locks/192.168.64.7"
 for heavy in "tart run" "engine/build.sh" "cargo build"; do
-  HEAVY=$heavy GREEN_CI="c2" GREEN_UI="c2" refresh || fail "the refresh beside $heavy failed"
+  HEAVY=$heavy GREEN_CI="c2" refresh || fail "the refresh beside $heavy failed"
   grep -q "skipped: a heavy job runs ($heavy)" "$scratch/out" || fail "beside $heavy it said: $(cat "$scratch/out")"
 done
-FREE_GB=59 GREEN_CI="c2" GREEN_UI="c2" refresh || fail "the refresh on a full disk failed"
+FREE_GB=59 GREEN_CI="c2" refresh || fail "the refresh on a full disk failed"
 grep -q "skipped: the disk has 59 GB free, under 60" "$scratch/out" || fail "the full disk said: $(cat "$scratch/out")"
 [ ! -e "$scratch/work" ] || fail "a skipped refresh made its work folder"
 
-GREEN_CI="c3" GREEN_UI="c2" refresh --dry-run || fail "the refresh with nothing green failed"
+GREEN_CI= refresh --dry-run || fail "the refresh with nothing green failed"
 grep -q "skipped: no commit" "$scratch/out" || fail "the refresh with nothing green said: $(cat "$scratch/out")"
 
 mkdir -p "$scratch/work" && echo c2 >"$scratch/work/installed"
-GREEN_CI="c2" GREEN_UI="c2" refresh || fail "the refresh with nothing new failed"
+GREEN_CI="c2" refresh || fail "the refresh with nothing new failed"
 grep -q "skipped: .* is c2 already" "$scratch/out" || fail "the refresh with nothing new said: $(cat "$scratch/out")"
 
 ! grep -nE '^[^#]*\b(open|launchctl)\b +[^>]' "$here/tools/install.sh" "$here/tools/rework-refresh.sh" |
