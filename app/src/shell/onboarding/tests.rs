@@ -23,6 +23,13 @@ use crate::transparency;
 const SERVER: &str = "https://sync.example.org";
 
 fn first_window(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext, Rc<Recorder>) {
+    first_window_drawing(cx, false)
+}
+
+fn first_window_drawing(
+    cx: &mut TestAppContext,
+    own_shadow: bool,
+) -> (Entity<Shell>, &mut VisualTestContext, Rc<Recorder>) {
     let dir = std::env::temp_dir().join(format!(
         "ilo-onboarding-{}-{}",
         std::process::id(),
@@ -33,6 +40,7 @@ fn first_window(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestConte
     cx.update(|cx| transparency::kept_in(dir.to_string_lossy().into_owned(), cx));
     cx.update(|cx| super::resume::kept_in(dir.to_string_lossy().into_owned(), cx));
     let host = Rc::new(Recorder::default());
+    host.draws_first_run_shadow.set(own_shadow);
     let browser = host.clone();
     let (shell, cx) = cx.add_window_view(|_, cx| Shell::new(browser, cx));
     shell.update(cx, |shell, cx| {

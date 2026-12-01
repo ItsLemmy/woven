@@ -4731,6 +4731,12 @@ void host_add_first_run(void* first_run_view) {
   ShowWindow(g_first_run, SW_HIDE);
   LONG_PTR style = GetWindowLongPtrW(g_first_run, GWL_STYLE);
   SetWindowLongPtrW(g_first_run, GWL_STYLE, style & ~(WS_THICKFRAME | WS_MAXIMIZEBOX));
+  SetWindowSubclass(g_first_run, FramelessProc, 1, 0);
+  RECT client{};
+  GetClientRect(g_first_run, &client);
+  SetWindowPos(g_first_run, nullptr, 0, 0, client.right, client.bottom,
+               SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  OwnShadow(g_first_run);
 }
 
 void host_show_first_run(void) {
