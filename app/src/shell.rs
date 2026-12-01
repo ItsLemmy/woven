@@ -1272,6 +1272,7 @@ pub struct Shell {
     escapes: full_screen_escape::EscapeToLeave,
     maximized: bool,
     translucent: bool,
+    window_fills: bool,
     window_for_page: bool,
     page_held: Option<Size<Pixels>>,
     full_screen_timing: Option<FullScreenTiming>,
@@ -1659,6 +1660,7 @@ impl Shell {
             escapes: Default::default(),
             maximized,
             translucent,
+            window_fills: false,
             window_for_page: false,
             page_held: None,
             full_screen_timing: None,
@@ -3353,7 +3355,7 @@ impl Shell {
     }
 
     pub(crate) fn window_corner(&self) -> f32 {
-        match self.translucent && !self.maximized && !self.full_screen {
+        match self.translucent && !self.maximized && !self.full_screen && !self.window_fills {
             true => WINDOW_RADIUS,
             false => 0.,
         }
@@ -3837,6 +3839,11 @@ impl Focusable for Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::text_input::drawing(window);
+        let fills = window.is_fullscreen() || window.is_maximized();
+        if fills != std::mem::replace(&mut self.window_fills, fills) {
+            log!("browser: window fills {fills}");
+            cx.notify();
+        }
         self.a11y = window.is_a11y_active();
         self.watch_appearance(window, cx);
         if std::mem::take(&mut self.root_name_due) {

@@ -61,3 +61,21 @@ fn a_page_that_fills_a_floating_window_takes_its_corner(cx: &mut TestAppContext)
         WINDOW_RADIUS
     );
 }
+
+#[gpui::test]
+fn the_window_manager_filling_the_window_squares_it_and_leaving_rounds_it_again(
+    cx: &mut TestAppContext,
+) {
+    let host = Rc::new(Recorder::default());
+    host.translucent.set(true);
+    let (shell, cx) = cx.add_window_view(|_, cx| Shell::new(host.clone(), cx));
+    let corner = |shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        shell.read_with(cx, |shell, _| shell.window_corner())
+    };
+    assert_eq!(corner(&shell, cx), WINDOW_RADIUS);
+    cx.update(|window, _| window.toggle_fullscreen());
+    assert_eq!(corner(&shell, cx), 0.);
+    cx.update(|window, _| window.toggle_fullscreen());
+    assert_eq!(corner(&shell, cx), WINDOW_RADIUS);
+}
