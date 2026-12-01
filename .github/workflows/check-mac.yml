@@ -116,10 +116,13 @@ jobs:
         name: Engine
         run: |
           status=0
-          ../engine/fetch.sh > /dev/null 2> "$RUNNER_TEMP/fetch.log" || status=$?
+          engine=$(../engine/fetch.sh 2> "$RUNNER_TEMP/fetch.log") || status=$?
           cat "$RUNNER_TEMP/fetch.log" >&2
           case $status in
-          0) echo "found=true" >> "$GITHUB_OUTPUT" ;;
+          0)
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "path=$engine" >> "$GITHUB_OUTPUT"
+            ;;
           2)
             why=$(tail -1 "$RUNNER_TEMP/fetch.log")
             echo "found=false" >> "$GITHUB_OUTPUT"
@@ -160,8 +163,10 @@ jobs:
         run: ./setup.sh prebuilt && ./build.sh ${{ inputs.runs == 'keychain' && 'prod' || '' }}
 
       - if: ${{ steps.build.outcome == 'success' }}
+        env:
+          ENGINE: ${{ steps.engine.outputs.path }}
         run: |
-          ../.github/scripts/app-artifact.sh pack "$(../engine/fetch.sh)" "$RUNNER_TEMP/app.tar"
+          ../.github/scripts/app-artifact.sh pack "$ENGINE" "$RUNNER_TEMP/app.tar"
           tar -cf "$RUNNER_TEMP/sparkle.tar" -C .deps Sparkle
       - if: ${{ steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v4
@@ -185,10 +190,12 @@ jobs:
       - id: prod
         if: ${{ inputs.runs == 'all' }}
         continue-on-error: true
+        env:
+          ENGINE: ${{ steps.engine.outputs.path }}
         run: |
           [ -e .deps/Chromium.app ] || ./setup.sh prebuilt
           ./build.sh prod
-          ../.github/scripts/app-artifact.sh pack "$(../engine/fetch.sh)" "$RUNNER_TEMP/prod.tar"
+          ../.github/scripts/app-artifact.sh pack "$ENGINE" "$RUNNER_TEMP/prod.tar"
       - if: ${{ steps.prod.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:

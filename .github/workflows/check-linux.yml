@@ -159,10 +159,13 @@ jobs:
         name: Engine
         run: |
           status=0
-          ../engine/fetch.sh > /dev/null 2> "$RUNNER_TEMP/fetch.log" || status=$?
+          engine=$(../engine/fetch.sh 2> "$RUNNER_TEMP/fetch.log") || status=$?
           cat "$RUNNER_TEMP/fetch.log" >&2
           case $status in
-          0) echo "found=true" >> "$GITHUB_OUTPUT" ;;
+          0)
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "path=$engine" >> "$GITHUB_OUTPUT"
+            ;;
           2)
             why=$(tail -1 "$RUNNER_TEMP/fetch.log")
             echo "found=false" >> "$GITHUB_OUTPUT"
@@ -209,7 +212,9 @@ jobs:
             app/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - if: ${{ steps.build.outcome == 'success' }}
-        run: ../.github/scripts/app-artifact.sh pack "$(../engine/fetch.sh)" "$RUNNER_TEMP/app.tar"
+        env:
+          ENGINE: ${{ steps.engine.outputs.path }}
+        run: ../.github/scripts/app-artifact.sh pack "$ENGINE" "$RUNNER_TEMP/app.tar"
       - id: upload
         if: ${{ steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v4
@@ -254,10 +259,13 @@ jobs:
         name: Engine
         run: |
           status=0
-          ../engine/fetch.sh > /dev/null 2> "$RUNNER_TEMP/fetch.log" || status=$?
+          engine=$(../engine/fetch.sh 2> "$RUNNER_TEMP/fetch.log") || status=$?
           cat "$RUNNER_TEMP/fetch.log" >&2
           case $status in
-          0) echo "found=true" >> "$GITHUB_OUTPUT" ;;
+          0)
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "path=$engine" >> "$GITHUB_OUTPUT"
+            ;;
           2)
             why=$(tail -1 "$RUNNER_TEMP/fetch.log")
             echo "found=false" >> "$GITHUB_OUTPUT"
@@ -319,7 +327,9 @@ jobs:
           run-id: ${{ needs.build.outputs.run }}
           github-token: ${{ github.token }}
       - if: ${{ steps.engine.outputs.found == 'true' && steps.own.outputs.own != 'true' }}
-        run: ../.github/scripts/app-artifact.sh unpack "$(../engine/fetch.sh)" "$RUNNER_TEMP/app/app.tar"
+        env:
+          ENGINE: ${{ steps.engine.outputs.path }}
+        run: ../.github/scripts/app-artifact.sh unpack "$ENGINE" "$RUNNER_TEMP/app/app.tar"
 
       - id: cache
         if: ${{ steps.own.outputs.own == 'true' || (steps.engine.outputs.found == 'true' && contains(format(' {0} ', matrix.runs), ' updates ')) }}
