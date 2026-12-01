@@ -286,7 +286,9 @@ fn a_restart_spawns_the_flatpaks_command_in_the_newest_build_once_the_profile_is
         "{spawn}"
     );
     assert!(
-        spawn.ends_with(r#""sh", "/home/u/.var/app/ilo/SingletonLock", "ilo"]"#),
+        spawn.ends_with(&format!(
+            r#""sh", "/home/u/.var/app/ilo/SingletonLock", "{COMMAND}"]"#
+        )),
         "{spawn}"
     );
 }

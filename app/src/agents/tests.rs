@@ -2503,12 +2503,11 @@ fn a_connection_from_before_the_products_name_connects_again(cx: &mut TestAppCon
         agents.update(cx, |agents, cx| agents.connect(client, cx));
         cx.run_until_parked();
     }
+    let renamed = crate::agents::cli::renamed(&old_server_name(), &server_name());
+    let old = [Client::Codex, Client::ClaudeCode].map(|client| (client, old_server_name()));
     assert_eq!(
         *configs.disconnected.lock().unwrap(),
-        [
-            (Client::Codex, old_server_name()),
-            (Client::ClaudeCode, old_server_name())
-        ]
+        if renamed { &old[..] } else { &[] }
     );
     let connected: Vec<_> = (configs.connected.lock().unwrap().iter())
         .map(|(client, entry)| (*client, entry.name.clone()))
@@ -4787,8 +4786,10 @@ fn a_click_whose_tab_closed_as_its_page_went_on_to_http_is_told_it_went(cx: &mut
     let told = answer.recv().unwrap();
     assert_eq!(
         told.text,
-        "The click went through. Its page then went on to a site with no secure connection, \
-         which ilo doesn't open for a task, so the tab closed. Don't repeat the click."
+        format!(
+            "The click went through. Its page then went on to a site with no secure connection, \
+             which {PRODUCT} doesn't open for a task, so the tab closed. Don't repeat the click."
+        )
     );
     assert!(
         !told.error,
@@ -4823,9 +4824,11 @@ fn a_run_ends_at_a_click_whose_tab_closed_as_its_page_went_on_to_http(cx: &mut T
     let ran = page_done(&agents, &browser, answer, closed, cx);
     assert_eq!(
         ran.text,
-        "Ran 2 steps.\n1. Scrolled down.\n2. The click went through. Its page then went on to a \
-         site with no secure connection, which ilo doesn't open for a task, so the tab closed. \
-         Don't repeat the click."
+        format!(
+            "Ran 2 steps.\n1. Scrolled down.\n2. The click went through. Its page then went on to a \
+             site with no secure connection, which {PRODUCT} doesn't open for a task, so the tab \
+             closed. Don't repeat the click."
+        )
     );
     assert!(!ran.error, "the run was answered as one that failed");
     assert_eq!(
@@ -4862,8 +4865,10 @@ fn a_step_thats_no_click_whose_tab_closed_as_its_page_went_on_to_http_is_told_it
         let told = answer.recv().unwrap();
         assert_eq!(
             told.text,
-            "The step went through. The page then went on to a site with no secure connection, \
-             which ilo doesn't open for a task, so the tab closed. Don't repeat the step.",
+            format!(
+                "The step went through. The page then went on to a site with no secure connection, \
+                 which {PRODUCT} doesn't open for a task, so the tab closed. Don't repeat the step."
+            ),
             "{tool}"
         );
         assert!(
@@ -4898,9 +4903,11 @@ fn a_run_ends_at_a_key_whose_tab_closed_as_its_page_went_on_to_http(cx: &mut Tes
     let ran = page_done(&agents, &browser, answer, closed, cx);
     assert_eq!(
         ran.text,
-        "Ran 2 steps.\n1. Scrolled down.\n2. The step went through. The page then went on to a \
-         site with no secure connection, which ilo doesn't open for a task, so the tab closed. \
-         Don't repeat the step."
+        format!(
+            "Ran 2 steps.\n1. Scrolled down.\n2. The step went through. The page then went on to a \
+             site with no secure connection, which {PRODUCT} doesn't open for a task, so the tab \
+             closed. Don't repeat the step."
+        )
     );
     assert!(!ran.error, "the run was answered as one that failed");
     assert_eq!(
@@ -4922,10 +4929,10 @@ fn an_open_whose_page_went_on_to_http_is_told_it_wasnt_opened(cx: &mut TestAppCo
     });
     assert_eq!(
         answer.recv().unwrap(),
-        ToolResult::error(
-            "Not opened: the page went on to a site with no secure connection, which ilo \
+        ToolResult::error(format!(
+            "Not opened: the page went on to a site with no secure connection, which {PRODUCT} \
              doesn't open for a task."
-        )
+        ))
     );
     agents.update(cx, |agents, cx| {
         let ended = "The agent's session with the tab ended.".to_string();
@@ -14746,26 +14753,26 @@ mod sessions {
             "Claude Code.".into(),
             "Claude Code 2".into(),
             "My Codex".into(),
-            "ilo-CLI".into(),
+            format!("{app}-CLI"),
             format!("the-{PRODUCT}-Command"),
             "Cl\u{0430}ude Code".into(),
-            "\u{0456}lo agent".into(),
+            "w\u{043E}ven agent".into(),
             "\u{0421}\u{043E}\u{0501}\u{0435}\u{0445}".into(),
-            "\u{0131}lo agent".into(),
-            "\u{FF49}\u{FF4C}\u{FF4F} agent".into(),
+            "wov\u{0435}n agent".into(),
+            "\u{FF57}\u{FF4F}\u{FF56}\u{FF45}\u{FF4E} agent".into(),
             "\u{FF23}\u{FF4F}\u{FF44}\u{FF45}\u{FF58}".into(),
             "\u{1D402}\u{1D428}\u{1D41D}\u{1D41E}\u{1D431}".into(),
             "Clau\u{200D}de Code".into(),
             "Co\u{200B}dex".into(),
-            "i\u{034F}lo agent".into(),
+            "wo\u{034F}ven agent".into(),
             "Cla\u{0301}ude Code".into(),
             "cLaUdE cOdE".into(),
             "CODEX".into(),
-            "\u{00ED}lo agent".into(),
+            "w\u{00F3}ven agent".into(),
             "C\u{0049}aude Code".into(),
             "C\u{0031}aude Code".into(),
-            "\u{006C}\u{006C}o agent".into(),
-            "\u{0031}lo agent".into(),
+            "\u{0461}oven agent".into(),
+            "w\u{0030}ven agent".into(),
         ] {
             hello(&agents, "mcp-client", &posing, cx);
             assert_eq!(named(&agents, cx).0, "Another app", "{posing} passed");

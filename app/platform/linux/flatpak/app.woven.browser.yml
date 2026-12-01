@@ -1,10 +1,10 @@
-app-id: app.ilo.browser
+app-id: app.woven.browser
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 base: org.chromium.Chromium.BaseApp
 base-version: '25.08'
-command: ilo
+command: woven
 separate-locales: false
 build-options:
   no-debuginfo: true
@@ -53,7 +53,7 @@ finish-args:
   - --filesystem=xdg-config/librewolf/librewolf:ro
   - --filesystem=~/.var/app/io.gitlab.librewolf-community/.librewolf:ro
 add-extensions:
-  app.ilo.browser.Extension:
+  app.woven.browser.Extension:
     version: '1'
     directory: ilo/extensions
     merge-dirs: policies/managed;policies/recommended
@@ -68,29 +68,29 @@ modules:
         tag: v2025.09
         commit: 693a71c5ffa80ec9c9ce2ae03b1ccc493c698e53
 
-  - name: ilo
+  - name: woven
     buildsystem: simple
     build-commands:
       - cp -a Browser /app/ilo
       - mkdir -p /app/ilo/extensions /app/ilo/policies/managed /app/ilo/policies/recommended
       - ln -s /app/ilo/policies /app/ilo/extensions/policies
       - touch /app/ilo/extensions/no-mount-stamp
-      - install -Dm755 ilo.sh /app/bin/ilo
+      - install -Dm755 woven.sh /app/bin/woven
       - install -Dm644 -t /app/etc cobalt.ini
-      - install -Dm644 -t /app/share/applications app.ilo.browser.desktop
-      - install -Dm644 -t /app/share/icons/hicolor/scalable/apps app.ilo.browser.svg
-      - install -Dm644 -t /app/share/metainfo app.ilo.browser.metainfo.xml
+      - install -Dm644 -t /app/share/applications app.woven.browser.desktop
+      - install -Dm644 -t /app/share/icons/hicolor/scalable/apps app.woven.browser.svg
+      - install -Dm644 -t /app/share/metainfo app.woven.browser.metainfo.xml
     sources:
       - type: dir
         path: ../../../build/Browser
         dest: Browser
       - type: file
-        path: ilo.sh
+        path: woven.sh
       - type: file
         path: cobalt.ini
       - type: file
-        path: app.ilo.browser.desktop
+        path: app.woven.browser.desktop
       - type: file
-        path: app.ilo.browser.svg
+        path: app.woven.browser.svg
       - type: file
-        path: app.ilo.browser.metainfo.xml
+        path: app.woven.browser.metainfo.xml

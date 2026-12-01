@@ -51,8 +51,8 @@ Darwin)
       "$handled" > "$out/handback.applescript"
     osacompile -o "$handback_applet" "$out/handback.applescript" || fail "osacompile didn't make the stand-in"
     plist="$handback_applet/Contents/Info.plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier app.ilo.check.handback" "$plist" 2> /dev/null ||
-      /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string app.ilo.check.handback" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier app.woven.check.handback" "$plist" 2> /dev/null ||
+      /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string app.woven.check.handback" "$plist"
     /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" \
       -c "Add :CFBundleURLTypes:0 dict" \
       -c "Add :CFBundleURLTypes:0:CFBundleURLName string Handback" \
@@ -263,7 +263,7 @@ close_little() {
 
 back_from_standin() {
   [ "$standin" = mac ] || return 0
-  seen '^browser: app activated app.ilo.check.handback,' 5 "$started" || true
+  seen '^browser: app activated app.woven.check.handback,' 5 "$started" || true
   for _ in $(seq 100); do
     pgrep -f "$handback_applet/Contents/MacOS/" > /dev/null || break
     sleep 0.1

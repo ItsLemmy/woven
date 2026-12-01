@@ -1781,9 +1781,21 @@ pub const NOT_SECURE_ACTION: &str = "open_page";
 const NOT_SECURE_REASON: &str = "not_secure";
 pub const NOT_SECURE: &str = "Not opened: no secure connection";
 pub const CLOSED_NOT_SECURE: &str = "not_secure";
-pub const WENT_ON_CLICKED: &str = "The click went through. Its page then went on to a site with no secure connection, which ilo doesn't open for a task, so the tab closed. Don't repeat the click.";
-pub const WENT_ON_STEPPED: &str = "The step went through. The page then went on to a site with no secure connection, which ilo doesn't open for a task, so the tab closed. Don't repeat the step.";
-pub const WENT_ON_NOT_OPENED: &str = "Not opened: the page went on to a site with no secure connection, which ilo doesn't open for a task.";
+pub const WENT_ON_CLICKED: &str = concat!(
+    "The click went through. Its page then went on to a site with no secure connection, which ",
+    env!("PRODUCT_NAME"),
+    " doesn't open for a task, so the tab closed. Don't repeat the click."
+);
+pub const WENT_ON_STEPPED: &str = concat!(
+    "The step went through. The page then went on to a site with no secure connection, which ",
+    env!("PRODUCT_NAME"),
+    " doesn't open for a task, so the tab closed. Don't repeat the step."
+);
+pub const WENT_ON_NOT_OPENED: &str = concat!(
+    "Not opened: the page went on to a site with no secure connection, which ",
+    env!("PRODUCT_NAME"),
+    " doesn't open for a task."
+);
 const NOT_SECURE_HANDED_BACK: &str = "handed_back_page";
 
 pub fn not_secure(action: &str, refused: &str) -> bool {
