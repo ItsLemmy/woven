@@ -144,6 +144,7 @@ pub struct IconPicker {
     drawable: Option<Drawable>,
     picking: Option<Picking>,
     a11y: bool,
+    _palette: Subscription,
 }
 
 struct IconPickerWindow(WindowHandle<IconPicker>);
@@ -208,6 +209,7 @@ pub fn open_at(
             drawable: None,
             picking: None,
             a11y: false,
+            _palette: cx.observe_global::<crate::palette::Palette>(|_, cx| cx.notify()),
         })
     });
     match window {

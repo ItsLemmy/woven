@@ -5,7 +5,7 @@ use std::{cell::Cell, cell::RefCell, rc::Rc, sync::Arc};
 use gpui::{
     App, Bounds, Context, DispatchPhase, Div, Entity, FocusHandle, Focusable, FontWeight, Global,
     Hsla, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
-    Pixels, Point, RenderImage, SharedString, Stateful, TitlebarOptions, Window,
+    Pixels, Point, RenderImage, SharedString, Stateful, Subscription, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
     accesskit::{Action, Role, Toggled},
     actions, canvas, div, fill, linear_color_stop, linear_gradient, point,
@@ -124,6 +124,7 @@ pub struct ThemePicker {
     form: Form,
     rest: Option<FocusHandle>,
     origin: Rc<Cell<Point<Pixels>>>,
+    _palette: Subscription,
 }
 
 struct ThemePickerWindow(WindowHandle<ThemePicker>);
@@ -180,6 +181,7 @@ fn open_at_form(
             form,
             rest: None,
             origin: Rc::default(),
+            _palette: cx.observe_global::<Palette>(|_, cx| cx.notify()),
         })
     });
     match window {
@@ -244,17 +246,13 @@ pub fn inline(
         form,
         rest: Some(rest),
         origin: Rc::default(),
+        _palette: cx.observe_global::<Palette>(|_, cx| cx.notify()),
     })
 }
 
-fn pad_ink(palette: &Palette, theme: Option<&Theme>, inline: bool) -> Hsla {
-    match inline {
-        true => {
-            let dark = Palette::of(theme, Tone::Dark);
-            dark.on_overlay(dark.secondary())
-        }
-        false => palette.on_overlay(palette.secondary()),
-    }
+fn pad_ink(theme: Option<&Theme>) -> Hsla {
+    let dark = Palette::of(theme, Tone::Dark);
+    dark.on_overlay(dark.secondary())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -948,7 +946,7 @@ impl ThemePicker {
             return;
         };
         let shown = theme.colors().get(editing.chosen).copied().unwrap_or(0);
-        let palette = editing.palette;
+        let palette = Palette::of(editing.theme.as_ref(), Tone::Dark);
         let input = cx.new(|cx| {
             TextInput::new("Color value", cx)
                 .follows(move |_: &App| Colors::placeholder(palette.on_overlay(palette.tertiary())))
@@ -1337,7 +1335,7 @@ impl Render for ThemePicker {
         let text = palette.on_overlay(1.);
         let text_2 = palette.on_overlay(palette.secondary());
         let text_3 = palette.on_overlay(palette.tertiary());
-        let pad_text = pad_ink(&palette, theme.as_ref(), inline);
+        let pad_text = pad_ink(theme.as_ref());
         let ring_color = palette.plate(KEYED);
         let ring = |x: f32, y: f32, width: f32, height: f32| {
             let reach = 2. * (RING_GAP + KEYED_RING);

@@ -2088,7 +2088,7 @@ fn the_pickers_hint_and_labels_read_on_their_card_at_every_level() {
     for level in FLOAT_LEVELS {
         for tone in [Tone::Dark, Tone::Light] {
             let fill = Float::Picker.fill_at(tone, level);
-            let card = over(float_worst(Tone::Dark, level), fill, fill.a);
+            let card = over(float_worst(tone, level), fill, fill.a);
             let ink = tone.picker_ink();
             let segments = over(card, ink.segments, ink.segments.a);
             let hint = contrast(over(card, ink.hint, ink.hint.a), card);

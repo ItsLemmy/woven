@@ -1049,19 +1049,10 @@ fn the_panels_own_form_sets_its_parts_where_they_were() {
 }
 
 #[test]
-fn the_panels_pad_keeps_its_own_ink_on_either_sheet() {
+fn the_panels_pad_keeps_its_dark_ink_on_either_sheet() {
     let theme = layout::palette_theme(1, None);
-    for tone in [Tone::Light, Tone::Dark] {
-        let palette = Palette::of(theme.as_ref(), tone);
-        let own = palette.on_overlay(palette.secondary());
-        assert_eq!(pad_ink(&palette, theme.as_ref(), false), own, "{tone:?}");
-    }
-    let light = Palette::of(theme.as_ref(), Tone::Light);
     let dark = Palette::of(theme.as_ref(), Tone::Dark);
-    assert_eq!(
-        pad_ink(&light, theme.as_ref(), true),
-        dark.on_overlay(dark.secondary())
-    );
+    assert_eq!(pad_ink(theme.as_ref()), dark.on_overlay(dark.secondary()));
 }
 
 #[gpui::test]

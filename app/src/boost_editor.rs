@@ -981,7 +981,7 @@ impl Render for BoostEditor {
         let (arrow_y, left) = (editing.arrow_y, editing.left);
         let card_left = theme_picker::card_x(left);
         let card_x = |x: f32| px(card_left + x);
-        let card_fill = palette::current(cx).card_drawn();
+        let card_fill = palette.card_drawn();
         let card_height = height_of(style);
         let below = below(style);
         let card = canvas(
