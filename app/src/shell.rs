@@ -45,6 +45,8 @@ mod bar_usage_tests;
 mod battery;
 mod beside;
 #[cfg(test)]
+mod today_line_tests;
+#[cfg(test)]
 mod blank_tests;
 #[cfg(test)]
 mod board_title_tests;
@@ -794,6 +796,10 @@ impl Space {
     fn expanded(&self, tab: u64) -> u64 {
         let split = self.splits.iter().find(|split| split.tabs.contains(&tab));
         split.map_or(0, |split| split.expanded)
+    }
+
+    fn has_today(&self) -> bool {
+        !self.today.is_empty() || !self.placed.is_empty()
     }
 
     fn slots(&self, head: f32) -> HashMap<Slot, f32> {
@@ -4491,11 +4497,11 @@ impl Shell {
                     .child(div().truncate().child(space.name.clone())),
             )
             .children(pinned.into_iter().map(row))
-            .when(!today.is_empty(), |page| {
+            .when(space.has_today(), |page| {
                 page.child(div().flex_none().h(px(TODAY_GAP)))
             })
             .child(
-                row_box().child(plate(plus, new_tab).when(!today.is_empty(), |plate| {
+                row_box().child(plate(plus, new_tab).when(space.has_today(), |plate| {
                     let clear = clear_label(&self.palette, self.palette.tertiary()).opacity(0.);
                     plate.child(today_line(
                         &self.palette,
@@ -4535,7 +4541,7 @@ impl Shell {
                 rows.push((None, self.live_block(folder, run, cx)));
             }
         }
-        if !today.is_empty() {
+        if self.shown_space().is_some_and(Space::has_today) {
             rows.push((None, self.today_gap(cx).into_any_element()));
         }
         rows.push((None, self.new_tab_row(cx).into_any_element()));
@@ -4996,7 +5002,7 @@ fn slots(
                 .map(|&(_, folder, run, room)| (Slot::Live(folder, run), room));
             std::iter::once((Slot::Tab(tab), ROW_PITCH)).chain(live)
         })
-        .chain((!today.is_empty()).then_some((Slot::Divider, TODAY_GAP)))
+        .chain((!today.is_empty() || !cards.is_empty()).then_some((Slot::Divider, TODAY_GAP)))
         .chain([(Slot::NewTab, ROW_PITCH)])
         .chain((0..=today.len()).flat_map(|at| {
             let cards = (cards.iter())
