@@ -16,7 +16,7 @@ use super::{
 const INCOMING: u64 = 0;
 const EDGE: f32 = 24.;
 pub(super) const EDGE_WAIT: Duration = Duration::from_millis(500);
-pub(super) const SPLIT_REST: Duration = Duration::from_millis(400);
+pub(super) const SPLIT_REST: Duration = Duration::from_millis(800);
 
 impl Shell {
     pub(super) fn move_rows(&mut self, before: HashMap<Slot, f32>, curve: Curve, cx: &gpui::App) {
@@ -674,7 +674,7 @@ impl Shell {
             let Slot::Tab(row) = slot else {
                 return None;
             };
-            let middle = top + ROW_HEIGHT / 4. <= y && y <= top + ROW_HEIGHT * 3. / 4.;
+            let middle = top + ROW_HEIGHT / 3. <= y && y <= top + ROW_HEIGHT * 2. / 3.;
             let room = !self.is_folder(row) && self.panes(row).len() < super::MAX_PANES;
             (row != tab && middle && room).then_some(row)
         })

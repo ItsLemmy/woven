@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use gpui::{AppContext, TestAppContext};
 
@@ -78,7 +78,8 @@ fn a_row_held_at_the_edge_over_another_rests_on_no_split(cx: &mut TestAppContext
     drag_to(&shell, cx, X, three);
     cx.executor().advance_clock(SPLIT_REST / 2);
     drag_to(&shell, cx, width - 10., three);
-    cx.executor().advance_clock(SPLIT_REST);
+    cx.executor()
+        .advance_clock(EDGE_WAIT - Duration::from_millis(1));
     cx.run_until_parked();
     assert_eq!(onto(cx), None, "joined 3 at the edge");
     wait(cx);
