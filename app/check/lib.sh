@@ -130,7 +130,13 @@ cleanup() {
   [ -z "${buses:-}" ] || kill $buses 2>/dev/null || true
   [ -z "${run_undo:-}" ] || $run_undo || true
   [ -z "${scratch:-}" ] || rm -rf "$scratch"
-  [ -z "${dark_mode:-}" ] || appearance "$dark_mode" || true
+  if [ -n "${dark_mode:-}" ]; then
+    if appearance "$dark_mode"; then
+      rm -f "$appearance_found"
+    else
+      echo "the check couldn't put the Mac's appearance back to dark mode $dark_mode, so the next check puts it back from $appearance_found" >&2
+    fi
+  fi
   [ -z "${bars:-}" ] || show_bars || true
   for _ in $(seq 60); do
     ls "$profile_dir"/Crashpad/new/*.dmp > /dev/null 2>&1 || break

@@ -174,11 +174,20 @@ setup_step() {
   [ -z "$said" ] || printf '%s\n' "$said" >&2
 }
 if [ "$(uname)" = Darwin ] && [ "$(sysctl -n kern.hv_vmm_present)" = 1 ]; then
-  said=$(dark_mode_now 2>&1) && { [ "$said" = true ] || [ "$said" = false ]; } || {
-    failed=1
-    echo "FAIL: the check couldn't read the Mac's appearance: $said" >&2
-    exit 1
-  }
+  appearance_found="$PWD/build/check-appearance"
+  said=$(cat "$appearance_found" 2> /dev/null) || said=
+  if [ "$said" != true ] && [ "$said" != false ]; then
+    said=$(dark_mode_now 2>&1) && { [ "$said" = true ] || [ "$said" = false ]; } || {
+      failed=1
+      echo "FAIL: the check couldn't read the Mac's appearance: $said" >&2
+      exit 1
+    }
+    said=$({ printf '%s\n' "$said" > "$appearance_found"; } 2>&1 && echo "$said") || {
+      failed=1
+      echo "FAIL: the check couldn't note the Mac's appearance in $appearance_found: $said" >&2
+      exit 1
+    }
+  fi
   dark_mode=$said
   said=$(appearance true 2>&1) || {
     failed=1
