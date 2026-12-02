@@ -232,12 +232,12 @@ pub extern "C" fn host_show_overlay(
             with_overlay(other, |other| later(other.dismissed));
         }
     }
-    if with_overlay(overlay, |o| o.over != ui_view) == Some(true) {
-        hide_at_once(overlay);
-    }
     let Some(content) = gpui_linux::embedder_size(ui_view) else {
         return;
     };
+    if with_overlay(overlay, |o| o.over != ui_view) == Some(true) {
+        hide_at_once(overlay);
+    }
     let (content_width, content_height) = (f64::from(content.width), f64::from(content.height));
     let (left, top, width) = match centered {
         true => (
@@ -438,10 +438,14 @@ pub(crate) fn restack(overlay: c_int) {
 }
 
 fn hide(overlay: c_int) -> bool {
+    hide_shrinking(overlay, true)
+}
+
+fn hide_shrinking(overlay: c_int, may_shrink: bool) -> bool {
     crate::floats::overlay_hiding(overlay);
     let Some(Some((view, window, shrinks, growth))) = with_overlay(overlay, |o| {
         let shown = o.shown.take()?;
-        let goes = o.shrinks || o.motion.out.is_some();
+        let goes = may_shrink && (o.shrinks || o.motion.out.is_some());
         let shrinks = o.growth.filter(|_| goes && gpui_linux::overlays_blend());
         o.shrinking = shrinks.map(|_| Instant::now());
         Some((
@@ -525,7 +529,7 @@ fn hide(overlay: c_int) -> bool {
 }
 
 fn hide_at_once(overlay: c_int) -> bool {
-    let hidden = hide(overlay);
+    let hidden = hide_shrinking(overlay, false);
     if let Some(Some(view)) = with_overlay(overlay, |o| o.shrinking.take().map(|_| o.view)) {
         gpui_linux::hide_overlay(view, || {});
         gpui_linux::set_overlay_pointer(view, None);
