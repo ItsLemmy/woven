@@ -1400,6 +1400,41 @@ fn the_selected_plate_reads_apart_from_the_hovered_one_at_every_level() {
 }
 
 #[test]
+fn the_selected_forms_rim_is_brighter_at_the_top_than_at_the_bottom() {
+    use crate::tokens::selected::pane;
+    for tone in [Tone::Dark, Tone::Light] {
+        let [rim_top, rim_bottom] = tone.rim();
+        let pane = match tone {
+            Tone::Dark => [pane::DARK_TOP, pane::DARK_BOTTOM],
+            Tone::Light => [pane::LIGHT_TOP, pane::LIGHT_BOTTOM],
+        }
+        .map(gpui::rgba);
+        for theme in [None, Some(0x3b6fd6), Some(0xd9577e)].map(|c| c.map(Theme::of_color)) {
+            for level in Transparency::ALL {
+                let palette = Palette::at(theme.as_ref(), tone, of_level(level));
+                for hover in [0., 1.] {
+                    let plate = Rgba::from(palette.shown(hover));
+                    for (form, [top, bottom]) in
+                        [("plate", [sheened(plate), plate]), ("pane", pane)]
+                    {
+                        for at in fine_window(&palette) {
+                            let lit = composite(composite(at, top), rim_top);
+                            let low = composite(composite(at, bottom), rim_bottom);
+                            assert!(
+                                luminance(lit) > luminance(low),
+                                "{tone:?} {level:?} {form}: top {:06x}, bottom {:06x}",
+                                hex(lit),
+                                hex(low)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_window_reckoned_over_greys_is_the_one_drawn() {
     for (theme, tone) in [
         (None, Tone::Dark),

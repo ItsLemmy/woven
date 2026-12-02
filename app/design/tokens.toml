@@ -279,12 +279,20 @@ window-margin = 40.0
 [selected.plate]
 dark = 0.2
 light = 0.16
+sheen = 0.12
+
+[selected.rim]
+dark-top = 0xffffff66
+dark-bottom = 0xffffff14
+light-top = 0xffffffff
+light-bottom = 0xffffff73
+width = 1.0
 
 [selected.pane]
 dark-top = 0xffffff2e
 dark-bottom = 0xffffff1c
-dark-edge = 0xffffff29
-light-fill = 0xffffffd9
+light-top = 0xffffffe6
+light-bottom = 0xffffffb3
 hovered = 0.04
 glow-reach = 42.0
 glow-dark = 0.33

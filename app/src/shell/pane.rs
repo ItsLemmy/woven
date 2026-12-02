@@ -1,12 +1,14 @@
 use gpui::{
-    Div, Hsla, Rgba, Styled, div, linear_color_stop, linear_gradient, prelude::*, px, rgba,
+    BoxShadow, Div, Hsla, Rgba, Styled, div, linear_color_stop, linear_gradient, prelude::*, px,
+    rgba,
 };
 
 use crate::elevation::Level;
 use crate::palette::Tone;
 use crate::tokens::selected::pane::{
-    DARK_BOTTOM, DARK_EDGE, DARK_TOP, GLOW_DARK, GLOW_LIGHT, GLOW_REACH, HOVERED, LIGHT_FILL,
+    DARK_BOTTOM, DARK_TOP, GLOW_DARK, GLOW_LIGHT, GLOW_REACH, HOVERED, LIGHT_BOTTOM, LIGHT_TOP,
 };
+use crate::tokens::selected::rim::WIDTH as RIM;
 
 #[cfg(test)]
 thread_local! {
@@ -30,32 +32,22 @@ pub(super) struct Pane {
 pub(super) fn pane(look: Pane, corner: f32, opacity: f32) -> Div {
     let step = HOVERED * look.hovered;
     let stronger = |color: u32| stronger(color, look.hovered, opacity);
+    let [top, bottom] = fill(look.tone);
     let mut shadow = Level::Resting.drop_shadow();
     shadow.color = shadow.color.opacity(opacity);
     let base = div()
         .absolute()
         .inset_0()
         .rounded(px(corner))
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(stronger(top), 0.),
+            linear_color_stop(stronger(bottom), 1.),
+        ))
         .shadow(vec![shadow]);
-    let (base, glow_at) = match look.tone {
-        Tone::Dark => (
-            base.bg(linear_gradient(
-                180.,
-                linear_color_stop(stronger(DARK_TOP), 0.),
-                linear_color_stop(stronger(DARK_BOTTOM), 1.),
-            ))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(corner))
-                    .right(px(corner))
-                    .h(px(1.))
-                    .bg(Hsla::from(rgba(DARK_EDGE)).opacity(opacity)),
-            ),
-            GLOW_DARK,
-        ),
-        Tone::Light => (base.bg(stronger(LIGHT_FILL)), GLOW_LIGHT),
+    let glow_at = match look.tone {
+        Tone::Dark => GLOW_DARK,
+        Tone::Light => GLOW_LIGHT,
     };
     #[cfg(test)]
     let base = base.child(
@@ -90,20 +82,36 @@ pub(super) fn pane(look: Pane, corner: f32, opacity: f32) -> Div {
                 linear_color_stop(color(0.), 1.),
             ))
     }))
+    .child(
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(px(corner))
+            .shadow(rim(look.tone, opacity)),
+    )
+}
+
+fn fill(tone: Tone) -> [u32; 2] {
+    match tone {
+        Tone::Dark => [DARK_TOP, DARK_BOTTOM],
+        Tone::Light => [LIGHT_TOP, LIGHT_BOTTOM],
+    }
 }
 
 pub(super) fn lift(tone: Tone, hovered: f32) -> Rgba {
-    let fill = match tone {
-        Tone::Dark => Rgba {
-            a: (rgba(DARK_TOP).a + rgba(DARK_BOTTOM).a) / 2.,
-            ..rgba(DARK_TOP)
-        },
-        Tone::Light => rgba(LIGHT_FILL),
-    };
+    let [top, bottom] = fill(tone).map(rgba);
     Rgba {
-        a: fill.a + HOVERED * hovered,
-        ..fill
+        a: (top.a + bottom.a) / 2. + HOVERED * hovered,
+        ..top
     }
+}
+
+pub(super) fn rim(tone: Tone, opacity: f32) -> Vec<BoxShadow> {
+    let [top, bottom] = tone.rim();
+    let edge = |color: Rgba, y: f32| {
+        BoxShadow::new(px(0.), px(y), Hsla::from(color).opacity(opacity)).inset()
+    };
+    vec![edge(top, RIM), edge(bottom, -RIM)]
 }
 
 pub(super) fn stronger(color: u32, hovered: f32, opacity: f32) -> Hsla {

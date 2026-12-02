@@ -181,6 +181,15 @@ impl Tone {
         }
     }
 
+    pub fn rim(self) -> [Rgba; 2] {
+        use crate::tokens::selected::rim;
+        match self {
+            Tone::Dark => [rim::DARK_TOP, rim::DARK_BOTTOM],
+            Tone::Light => [rim::LIGHT_TOP, rim::LIGHT_BOTTOM],
+        }
+        .map(rgba)
+    }
+
     fn shown(self) -> (f32, f32) {
         match self {
             Tone::Dark => (SHOWN, SHOWN_HOVERED),
@@ -1564,6 +1573,16 @@ pub fn composite(under: Rgba, top: Rgba) -> Rgba {
         b: mix(under.b, top.b),
         a,
     }
+}
+
+pub fn sheened(fill: Rgba) -> Rgba {
+    composite(
+        fill,
+        Rgba {
+            a: crate::tokens::selected::plate::SHEEN,
+            ..WHITE
+        },
+    )
 }
 
 pub fn darker(fill: Rgba, by: f32) -> Rgba {

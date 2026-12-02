@@ -15,13 +15,13 @@ use gpui::{
     Entity, FocusHandle, Focusable, FontWeight, Global, HitboxBehavior, Hsla, Image,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, Pixels, Point, ResizeEdge, Rgba, Role, ScrollHandle, SharedString,
-    Size, Subscription, Task, Window, WindowTextSystem, canvas, div, point, prelude::*, px, rgb,
-    rgba, size, svg,
+    Size, Subscription, Task, Window, WindowTextSystem, canvas, div, linear_color_stop,
+    linear_gradient, point, prelude::*, px, rgb, rgba, size, svg,
 };
 
 use crate::{
     icon_picker::Subject,
-    palette::{Palette, Tone},
+    palette::{self, Palette, Tone},
     passwords::Key,
     space_icon::SpaceIcon,
     text_input::{self, TextInput},
@@ -5317,7 +5317,13 @@ fn selected_plate(palette: &Palette, plate: gpui::Div, opacity: f32, hover: f32)
     let fill = palette.shown(hover).opacity(opacity);
     #[cfg(test)]
     SHOWN_FILL.set(Some(fill));
-    plate.bg(fill)
+    plate
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(palette::sheened(fill.into()), 0.),
+            linear_color_stop(fill, 1.),
+        ))
+        .shadow(pane::rim(palette.tone, opacity))
 }
 
 #[cfg(test)]

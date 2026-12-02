@@ -13,7 +13,7 @@ use crate::{
         tile_theme::{MAIN_COLOURS_FOUND, main_colour},
     },
     theme::{self, Appearance},
-    tokens::selected::pane::{DARK_TOP, HOVERED, LIGHT_FILL},
+    tokens::selected::pane::{DARK_TOP, HOVERED, LIGHT_TOP},
     tokens::shell::{
         FAVICON_SIZE, FAVICON_X, PAGE_OUTLINE, PAGE_OUTLINE_LIGHT, PLATE_HEIGHT, PLATE_INSET,
         TILE_TINT,
@@ -234,7 +234,7 @@ fn switching_tabs_decodes_each_icon_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn under_the_pointer_the_pane_is_a_step_stronger(_: &mut TestAppContext) {
-    for color in [DARK_TOP, LIGHT_FILL] {
+    for color in [DARK_TOP, LIGHT_TOP] {
         let rest = stronger(color, 0., 1.);
         let under = stronger(color, 1., 1.);
         assert_eq!(Hsla::from(gpui::rgba(color)), rest);
