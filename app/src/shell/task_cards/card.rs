@@ -252,6 +252,7 @@ impl Shell {
                 let look = crate::shell::pane::Pane {
                     tone: self.palette.tone,
                     glow: None,
+                    tint: None,
                     hovered: 0.,
                 };
                 let shape = crate::shell::pane::pane(look, RADIUS, 1.);

@@ -539,12 +539,10 @@ impl Shell {
         let look = Pane {
             tone: self.palette.tone,
             glow: None,
+            tint: self.tile_tint(tab),
             hovered: hover,
         };
-        let tint = self
-            .tile_tint(tab)
-            .map(|tint| div().absolute().inset_0().rounded(px(TILE_RADIUS)).bg(tint));
-        pane(look, TILE_RADIUS, 1.).children(tint)
+        pane(look, TILE_RADIUS, 1.)
     }
 
     #[cfg(test)]

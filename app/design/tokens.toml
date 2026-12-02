@@ -279,7 +279,7 @@ window-margin = 40.0
 [selected.plate]
 dark = 0.2
 light = 0.16
-sheen = 0.12
+depth = 0.12
 
 [selected.rim]
 dark-top = 0xffffff66

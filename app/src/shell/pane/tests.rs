@@ -459,6 +459,11 @@ fn the_shown_favorite_is_tinted_by_its_icon_and_the_others_are_plain(cx: &mut Te
             )
         });
         let case = format!("{appearance:?} {colour:?}");
+        let panes = drawn(&shell, cx).0;
+        assert!(
+            panes.iter().any(|pane| pane.look.tint.is_some()),
+            "{case}: the shown favourite's tint is its pane's, under the rim: {panes:?}"
+        );
         assert_eq!(shown.2.a, 0., "{case}: the shown favourite has no ring");
         assert_eq!(other.0, idle, "{case}: a favourite not shown is plain");
         assert_ne!(shown.0, plain, "{case}: the shown favourite is tinted");

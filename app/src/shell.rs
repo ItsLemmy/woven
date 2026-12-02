@@ -21,7 +21,7 @@ use gpui::{
 
 use crate::{
     icon_picker::Subject,
-    palette::{self, Palette, Tone},
+    palette::{Palette, Tone},
     passwords::Key,
     space_icon::SpaceIcon,
     text_input::{self, TextInput},
@@ -5314,14 +5314,14 @@ fn split_plate(segments: impl IntoIterator<Item = impl IntoElement>) -> gpui::Di
 }
 
 fn selected_plate(palette: &Palette, plate: gpui::Div, opacity: f32, hover: f32) -> gpui::Div {
-    let fill = palette.shown(hover).opacity(opacity);
     #[cfg(test)]
-    SHOWN_FILL.set(Some(fill));
+    SHOWN_FILL.set(Some(palette.shown(hover).opacity(opacity)));
+    let [top, bottom] = palette.selected_glass(hover, opacity);
     plate
         .bg(linear_gradient(
             180.,
-            linear_color_stop(palette::sheened(fill.into()), 0.),
-            linear_color_stop(fill, 1.),
+            linear_color_stop(top, 0.),
+            linear_color_stop(bottom, 1.),
         ))
         .shadow(pane::rim(palette.tone, opacity))
 }

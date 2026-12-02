@@ -26,6 +26,7 @@ pub(super) struct Drawn {
 pub(super) struct Pane {
     pub tone: Tone,
     pub glow: Option<([f32; 3], f32)>,
+    pub tint: Option<Rgba>,
     pub hovered: f32,
 }
 
@@ -81,6 +82,13 @@ pub(super) fn pane(look: Pane, corner: f32, opacity: f32) -> Div {
                 linear_color_stop(color(strength), middle / width),
                 linear_color_stop(color(0.), 1.),
             ))
+    }))
+    .children(look.tint.map(|tint| {
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(px(corner))
+            .bg(Hsla::from(tint).opacity(opacity))
     }))
     .child(
         div()

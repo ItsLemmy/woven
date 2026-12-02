@@ -268,7 +268,7 @@ impl Shell {
         let plate = content
             .relative()
             .children(ring)
-            .when(selected && !open_pane, |plate| {
+            .when(selected && !open_pane && !ghost, |plate| {
                 selected_plate(&self.palette, plate, plate_in, hover.unwrap_or(0.))
             })
             .when(developer && !ghost, |plate| {
@@ -388,6 +388,7 @@ impl Shell {
         let look = super::pane::Pane {
             tone: self.palette.tone,
             glow,
+            tint: None,
             hovered: hover,
         };
         div()

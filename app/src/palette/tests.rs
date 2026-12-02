@@ -1373,10 +1373,35 @@ fn reduce_transparency_holds_the_windows_text_at_every_level() {
     }
 }
 
+fn glass_over(palette: &Palette, hover: f32, at: Rgba) -> [Rgba; 3] {
+    let [top, bottom] = palette.selected_glass(hover, 1.).map(Rgba::from);
+    let [top, bottom] = [composite(at, top), composite(at, bottom)];
+    [top, over(top, bottom, 0.5), bottom]
+}
+
+fn glass_palettes() -> impl Iterator<Item = (String, Palette)> {
+    let themes = [
+        None,
+        Some(0x3b6fd6),
+        Some(0xd9577e),
+        Some(0xa8c8f0),
+        Some(0xf0b8cc),
+    ];
+    [Tone::Dark, Tone::Light].into_iter().flat_map(move |tone| {
+        themes.into_iter().flat_map(move |colour| {
+            Transparency::ALL.into_iter().map(move |level| {
+                let theme = colour.map(Theme::of_color);
+                let said = format!("{tone:?} {colour:06x?} {level:?}");
+                (said, Palette::at(theme.as_ref(), tone, of_level(level)))
+            })
+        })
+    })
+}
+
 #[test]
 fn the_selected_plate_reads_apart_from_the_hovered_one_at_every_level() {
     const APART: f32 = 1.15;
-    for tone in [Tone::Dark] {
+    for tone in [Tone::Dark, Tone::Light] {
         for level in Transparency::ALL {
             set_transparency(level);
             let palette = Palette::of(None, tone);
@@ -1384,17 +1409,80 @@ fn the_selected_plate_reads_apart_from_the_hovered_one_at_every_level() {
             let hovered = Rgba::from(palette.hovered_row());
             let bright = (tone, level) == (Tone::Dark, Transparency::More);
             for at in fine_window(&palette) {
-                let (selected, hovered) =
-                    (over(at, selected, selected.a), over(at, hovered, hovered.a));
-                let apart = luminance(selected) > luminance(hovered)
-                    && contrast(selected, hovered) >= APART;
+                let flat = over(at, selected, selected.a);
+                let hovered = over(at, hovered, hovered.a);
+                let [top, middle, _] = glass_over(&palette, 0., at);
+                for (stop, plate) in [("flat", flat), ("top", top), ("middle", middle)] {
+                    let apart = match tone {
+                        Tone::Dark => {
+                            luminance(plate) > luminance(hovered)
+                                && contrast(plate, hovered) >= APART
+                                || bright && contrast(plate, hovered) < 1.02
+                        }
+                        Tone::Light => {
+                            luminance(plate) < luminance(hovered)
+                                && contrast(plate, hovered) >= contrast(flat, hovered) - 1e-4
+                        }
+                    };
+                    assert!(
+                        apart,
+                        "{tone:?} {level:?} {stop}: {:06x} beside {:06x}",
+                        hex(plate),
+                        hex(hovered)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_selected_title_reads_over_the_whole_glass_plate() {
+    for (said, palette) in glass_palettes() {
+        let text = Rgba::from(palette.text(1.));
+        for hover in [0., 1.] {
+            for at in fine_window(&palette) {
+                for (stop, plate) in ["top", "middle", "bottom"]
+                    .into_iter()
+                    .zip(glass_over(&palette, hover, at))
+                {
+                    let reads = contrast(over(plate, text, text.a), plate);
+                    assert!(reads >= TEXT - 1e-4, "{said} {hover} {stop}: {reads:.2}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_glass_plate_tells_from_the_window_no_less_than_its_flat_fill() {
+    for (said, palette) in glass_palettes() {
+        let flat = Rgba::from(palette.shown(0.));
+        for at in fine_window(&palette) {
+            let tells = contrast(composite(at, flat), at);
+            for (stop, plate) in ["top", "middle", "bottom"]
+                .into_iter()
+                .zip(glass_over(&palette, 0., at))
+            {
+                let glass = contrast(plate, at);
                 assert!(
-                    apart || (bright && contrast(selected, hovered) < 1.02),
-                    "{tone:?} {level:?}: {:06x} beside {:06x}",
-                    hex(selected),
-                    hex(hovered)
+                    glass >= tells - 1e-4,
+                    "{said} {stop}: {glass:.3} < {tells:.3}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn a_faded_out_selected_plate_draws_nothing() {
+    for (said, palette) in glass_palettes() {
+        for hover in [0., 1.] {
+            let stops = palette.selected_glass(hover, 0.);
+            assert!(
+                stops.iter().all(|stop| stop.a == 0.),
+                "{said} {hover}: {stops:?}"
+            );
         }
     }
 }
@@ -1413,10 +1501,8 @@ fn the_selected_forms_rim_is_brighter_at_the_top_than_at_the_bottom() {
             for level in Transparency::ALL {
                 let palette = Palette::at(theme.as_ref(), tone, of_level(level));
                 for hover in [0., 1.] {
-                    let plate = Rgba::from(palette.shown(hover));
-                    for (form, [top, bottom]) in
-                        [("plate", [sheened(plate), plate]), ("pane", pane)]
-                    {
+                    let plate = palette.selected_glass(hover, 1.).map(Rgba::from);
+                    for (form, [top, bottom]) in [("plate", plate), ("pane", pane)] {
                         for at in fine_window(&palette) {
                             let lit = composite(composite(at, top), rim_top);
                             let low = composite(composite(at, bottom), rim_bottom);

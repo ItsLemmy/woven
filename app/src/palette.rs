@@ -34,6 +34,7 @@ use crate::tokens::palette::{LIGHT_SHOWN, LIGHT_SHOWN_HOVERED, SHOWN, SHOWN_HOVE
 use crate::tokens::palette::{LIGHT_TEXT_SECONDARY, LIGHT_TEXT_TERTIARY};
 pub use crate::tokens::palette::{STATE_HOVERED, STATE_PRESSED, STATE_SELECTED_HOVERED};
 pub use crate::tokens::selected::plate::DARK as STATE_SELECTED;
+use crate::tokens::selected::plate::DEPTH;
 use crate::tokens::selected::plate::LIGHT as LIGHT_STATE_SELECTED;
 use crate::tokens::shell::library::{COLUMN, LIBRARY_PLATE};
 use crate::tokens::shell::{
@@ -65,6 +66,7 @@ const CLEAR: Rgba = Rgba {
     a: 0.,
 };
 const SHADE_STEP: f32 = 0.05;
+const DEPTH_STEP: f32 = 0.005;
 const FLOAT_HOVERED: f32 = state_alpha(OVERLAY_REST, STATE_HOVERED);
 pub const TEXT: f32 = 4.5;
 pub const GLYPH: f32 = 3.;
@@ -178,6 +180,20 @@ impl Tone {
         match self {
             Tone::Dark => (rgb(PAPER), STATE_SELECTED, STATE_SELECTED_HOVERED),
             Tone::Light => (rgb(INK), LIGHT_STATE_SELECTED, LIGHT_STATE_SELECTED),
+        }
+    }
+
+    pub fn glass(self, fill: Rgba, depth: f32) -> [Rgba; 2] {
+        let far = composite(
+            fill,
+            Rgba {
+                a: depth,
+                ..self.end()
+            },
+        );
+        match self {
+            Tone::Dark => [far, fill],
+            Tone::Light => [fill, far],
         }
     }
 
@@ -517,6 +533,7 @@ pub struct Palette {
     pub swatch: Swatch,
     pub ground_shades: [f32; Ground::ALL.len()],
     pub pointed_shade: f32,
+    pub depth: f32,
     pub needs_you: Rgba,
 }
 
@@ -636,6 +653,7 @@ impl Palette {
             swatch: Swatch::of(None, window),
             ground_shades: [0.; Ground::ALL.len()],
             pointed_shade: 0.,
+            depth: 0.,
             needs_you: rgb(NEEDS_YOU),
         };
         let float = float_ink_now(tone);
@@ -649,6 +667,7 @@ impl Palette {
         palette.ground_shades = shades;
         palette.pointed_shade = palette.solve_pointed(window);
         palette.ground_shades[Ground::Selected as usize] = palette.solve_selected(window);
+        palette.depth = palette.solve_depth(window);
         let grounds = palette.grounds(window);
         palette.text_floor = least_alpha(ink, &grounds, TEXT + BETWEEN);
         palette.glyph_floor = least_alpha(ink, &grounds, GLYPH + BETWEEN);
@@ -793,6 +812,30 @@ impl Palette {
         least
     }
 
+    fn solve_depth(&self, window: &Window) -> f32 {
+        let plain = window.samples(self.layer_alpha);
+        let reads = |depth: f32| {
+            [0., 1.].iter().all(|&hover| {
+                let stops = self.tone.glass(self.shown(hover).into(), depth);
+                (stops.iter()).all(|&stop| {
+                    (plain.iter())
+                        .all(|&at| contrast(self.ink, composite(at, stop)) >= TEXT + BETWEEN)
+                })
+            })
+        };
+        let steps = (DEPTH / DEPTH_STEP).round() as i32;
+        (0..=steps)
+            .rev()
+            .map(|step| DEPTH.min(step as f32 * DEPTH_STEP))
+            .find(|&depth| reads(depth))
+            .unwrap_or(0.)
+    }
+
+    pub fn selected_glass(&self, hover: f32, opacity: f32) -> [Hsla; 2] {
+        let fill = Rgba::from(self.shown(hover));
+        (self.tone.glass(fill, self.depth)).map(|stop| Hsla::from(stop).opacity(opacity))
+    }
+
     pub fn on_ground(&self, ground: Ground, plate: Hsla) -> Hsla {
         self.shaded(plate, self.ground_shades[ground as usize])
     }
@@ -875,6 +918,7 @@ impl Palette {
                 from + (to - from) * t
             }),
             pointed_shade: self.pointed_shade + (other.pointed_shade - self.pointed_shade) * t,
+            depth: self.depth + (other.depth - self.depth) * t,
             needs_you: near.needs_you,
         }
     }
@@ -1573,16 +1617,6 @@ pub fn composite(under: Rgba, top: Rgba) -> Rgba {
         b: mix(under.b, top.b),
         a,
     }
-}
-
-pub fn sheened(fill: Rgba) -> Rgba {
-    composite(
-        fill,
-        Rgba {
-            a: crate::tokens::selected::plate::SHEEN,
-            ..WHITE
-        },
-    )
 }
 
 pub fn darker(fill: Rgba, by: f32) -> Rgba {
