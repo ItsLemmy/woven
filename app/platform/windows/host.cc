@@ -5292,7 +5292,9 @@ void host_open_elsewhere(const char* url) {
   if (GetEnvironmentVariableW(L"BROWSER_DRIVE", nullptr, 0) > 0) {
     return;
   }
-  ShellExecuteW(nullptr, L"open", Wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  Later([page = Wide(url)] {
+    ShellExecuteW(nullptr, L"open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  });
 }
 
 void host_share(void* ui_view,
