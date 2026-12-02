@@ -1271,7 +1271,7 @@ const seen = [];
 const note = (what) => seen.push(Math.round(performance.now()) + "ms-" + what + "-" + document.visibilityState +
   "-dpr" + devicePixelRatio + "-vv" + visualViewport.width + "x" + visualViewport.height);
 const say = (what, drew) => fetch("/size?" + what + "=" + innerWidth + "x" + innerHeight + "&resized=" + resized +
-  "&drew=" + drew + "&seen=" + encodeURIComponent(seen.join("_")));
+  "&dpr=" + devicePixelRatio + "&drew=" + drew + "&seen=" + encodeURIComponent(seen.join("_")));
 const press = () => {
   const what = presses++ ? "watched" : "before";
   let said = false;
@@ -1288,7 +1288,7 @@ addEventListener("load", () => say("made", 0));
   [ -n "$sized_tab" ] || fail "open_tab sized.html answered: $opened"
   served "localhost:$port/size?made=" "the agent's sized.html never sent its size as it loaded"
   sent_size() { sed -n "s|.*localhost:$port/size?$1=\([0-9]*x[0-9]*&resized=[0-9]*\).*|\1|p" "$out/site.log" | tail -1; }
-  sent_resizes() { sed -n "s|.*localhost:$port/size?$1=.*&drew=\([01]\)&seen=\([^ ]*\).*|drew \1, resizes \2|p" "$out/site.log" | tail -1; }
+  sent_resizes() { sed -n "s|.*localhost:$port/size?$1=.*&dpr=\([0-9.]*\)&drew=\([01]\)&seen=\([^ ]*\).*|dpr \1, drew \2, resizes \3|p" "$out/site.log" | tail -1; }
   made=$(sent_size made)
   for when in before watched; do
     [ "$when" = before ] || watch "$sized_tab"
@@ -1303,7 +1303,7 @@ addEventListener("load", () => say("made", 0));
   [ "$before" = "$made" ] ||
     fail "the agent's page was laid out again before it was watched: loaded at ${made%%&*} after ${made##*=} resizes, at ${before%%&*} after ${before##*=} before the watch ($(sent_resizes before))"
   [ "$watched_size" = "$before" ] ||
-    fail "the agent's page was laid out again as it was watched: at ${before%%&*} after ${before##*=} resizes before the watch, watched at ${watched_size%%&*} after ${watched_size##*=} ($(sent_resizes watched))"
+    fail "the agent's page was laid out again as it was watched: at ${before%%&*} after ${before##*=} resizes before the watch, watched at ${watched_size%%&*} after ${watched_size##*=} (before: $(sent_resizes before); watched: $(sent_resizes watched))"
   to_pages "tab $sized_tab"
   closed=$(call close_tab "{\"tab\":$sized_tab}")
   case "$closed" in "Closed tab $sized_tab."*) ;; *) fail "close_tab on sized.html answered: $closed" ;; esac
