@@ -833,6 +833,28 @@ void Tab::LoadWhenShown(content::NavigationController::LoadURLParams load) {
   waiting_ = std::make_unique<content::NavigationController::LoadURLParams>(std::move(load));
   StateChanged();
   FindFavicon(waiting_->url);
+  FindTitle(waiting_->url);
+}
+
+void Tab::FindTitle(const GURL& url) {
+  history::HistoryService* history =
+      profile() ? HistoryServiceFactory::GetForProfile(profile(), ServiceAccessType::EXPLICIT_ACCESS)
+                : nullptr;
+  if (!history) {
+    return;
+  }
+  history->QueryURL(
+      url,
+      base::BindOnce(
+          [](base::WeakPtr<Tab> tab, const GURL& url, history::QueryURLResult result) {
+            if (tab && tab->waiting_ && tab->waiting_->url == url && result.success &&
+                !result.row.title().empty()) {
+              tab->waiting_title_ = result.row.title();
+              tab->ReportTitle();
+            }
+          },
+          weak_factory_.GetWeakPtr(), url),
+      &history_tracker_);
 }
 
 void Tab::FindFavicon(const GURL& url) {
@@ -1703,6 +1725,9 @@ void Tab::SetIcon(const std::string& icon) {
 std::string Tab::Title() {
   if (!name_.empty()) {
     return name_;
+  }
+  if (waiting_) {
+    return base::UTF16ToUTF8(waiting_title_);
   }
   if (web_contents()) {
     return base::UTF16ToUTF8(system_page_ ? system_page_->title() : web_contents()->GetTitle());

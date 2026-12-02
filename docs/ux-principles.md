@@ -72,9 +72,9 @@ Each principle gives what was **seen**, our **reading** of why, and how it **app
 
 ## Pay when it's looked at
 
-- **Seen.** A tab opened in the background loads only when first shown, displaying its address and favicon until then.
-- **Reading.** Opening ten links to read later must never slow the current page. Move cost to when the user looks while keeping the row informative.
-- **Applies.** Defer work for unseen surfaces until viewed while marking their place. Run explicit user-initiated work (such as form submissions) immediately.
+- **Seen.** Tabs brought back at launch, back or forward opened behind, and the command bar's `⌘↩` tab load only when first shown. Until then the row shows the page's title, kept with the tab or found in history, or the address of a page never visited, with the site's favicon, dimmed. A link a page opens behind (`⌘`-click, middle-click, Open Link in New Tab) loads at once, as in Chrome (owner, #4549).
+- **Reading.** A link opened behind from a page is usually read next, so it should be ready by the time the user gets there; a row waiting for a click read as broken. Tabs a relaunch brings back, and ones put behind from the browser's own controls, can wait: hundreds of tabs cost nothing at launch, and their rows still say what they hold.
+- **Applies.** A page's links opened behind and a form sent run at once. Other work for surfaces not yet seen waits until they're viewed, their place marked with what is already known about them.
 
 ## Not known yet
 
