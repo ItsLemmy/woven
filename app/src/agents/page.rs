@@ -1259,7 +1259,7 @@ pub fn pressing_risk(
         (None, Some(outline)) => outline.focus.clone(),
         (None, None) => Focus::Unknown,
     };
-    let form = match &focus {
+    let (form, submits) = match &focus {
         Focus::Page => return None,
         Focus::On(control) => {
             let role = control.role.as_str();
@@ -1278,18 +1278,19 @@ pub fn pressing_risk(
                         surely: false,
                     });
                 }
-                (false, _) => control.form,
+                (false, _) => (control.form, true),
             }
         }
-        Focus::Unknown => None,
+        Focus::Unknown => (None, false),
     };
     let elements = outline.map(|outline| outline.elements.as_slice());
-    let mut elements = elements.unwrap_or_default().iter();
-    match form {
-        Some(form) => (elements.filter(|each| each.form.is_none_or(|each| each == form)))
-            .find_map(asks(false)),
-        None => elements.find_map(asks(false)),
-    }
+    let counts = |each: &&Element| match (form, each.form) {
+        (Some(form), Some(each)) => each == form,
+        _ => !submits || each.role == "button",
+    };
+    (elements.unwrap_or_default().iter())
+        .filter(counts)
+        .find_map(asks(false))
 }
 
 pub const ORDER: &str = "It looks like a payment or an order.";
@@ -2319,6 +2320,113 @@ mod tests {
             }
         }
         assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+
+    fn entered(nodes: &mut [Value], field: &str, typed: bool) -> (Outline, Option<Pressing>) {
+        for each in nodes.iter_mut() {
+            let id: i64 = each["nodeId"].as_str().unwrap().parse().unwrap();
+            each["backendDOMNodeId"] = json!(id * 10);
+            if each["name"]["value"] == field {
+                let focused = json!({ "type": "booleanOrUndefined", "value": !typed });
+                each["properties"] = json!([{ "name": "focused", "value": focused }]);
+            }
+        }
+        let outline = outline(&tab(), nodes, &mut Refs::default(), None);
+        let field = (outline.elements.iter()).find(|each| each.name == field);
+        let field = field.filter(|_| typed).cloned();
+        let pressing = pressing_risk(
+            "shop.example",
+            false,
+            Some(&outline),
+            "Enter",
+            field.as_ref(),
+        );
+        (outline, pressing)
+    }
+
+    fn refused_for(nodes: &mut [Value], field: &str) -> Vec<Option<String>> {
+        [true, false]
+            .map(|typed| entered(nodes, field, typed).1)
+            .map(|pressing| pressing.map(|pressing| pressing.control.name))
+            .to_vec()
+    }
+
+    #[test]
+    fn enter_in_a_field_never_follows_a_risky_link_outside_its_form() {
+        for link in ["Buy now", "Online Purchase", "Order Shipping Supplies"] {
+            let mut form = [
+                node("1", "RootWebArea", "Shop", &["2", "5"]),
+                node("2", "form", "", &["3", "4"]),
+                node("3", "textbox", "Search", &[]),
+                node("4", "button", "Go", &[]),
+                node("5", "link", link, &[]),
+            ];
+            assert_eq!(refused_for(&mut form, "Search"), [None, None], "{link}");
+            let mut formless = [
+                node("1", "RootWebArea", "Shop", &["3", "5"]),
+                node("3", "searchbox", "Search", &[]),
+                node("5", "link", link, &[]),
+            ];
+            assert_eq!(refused_for(&mut formless, "Search"), [None, None], "{link}");
+        }
+    }
+
+    #[test]
+    fn enter_in_a_field_asks_as_an_order_button_it_may_submit() {
+        let pay = || [Some("Pay now".to_string()), Some("Pay now".to_string())];
+        let mut checkout = [
+            node("1", "RootWebArea", "Checkout", &["2", "5"]),
+            node("2", "form", "", &["3", "4"]),
+            node("3", "textbox", "Address", &[]),
+            node("4", "button", "Pay now", &[]),
+            node("5", "link", "Help", &[]),
+        ];
+        assert_eq!(refused_for(&mut checkout, "Address"), pay());
+        let mut formless = [
+            node("1", "RootWebArea", "Checkout", &["3", "4"]),
+            node("3", "textbox", "Address", &[]),
+            node("4", "button", "Pay now", &[]),
+        ];
+        assert_eq!(refused_for(&mut formless, "Address"), pay());
+        let mut searchbox = [
+            node("1", "RootWebArea", "Checkout", &["3", "4"]),
+            node("3", "searchbox", "Shipping address", &[]),
+            node("4", "button", "Pay now", &[]),
+        ];
+        assert_eq!(refused_for(&mut searchbox, "Shipping address"), pay());
+        let mut promo = [
+            node("1", "RootWebArea", "Checkout", &["2", "6"]),
+            node("2", "form", "", &["3", "4"]),
+            node("3", "textbox", "Card number", &[]),
+            node("4", "button", "Apply promo code", &[]),
+            node("6", "contentinfo", "", &["7"]),
+            node("7", "button", "Pay now", &[]),
+        ];
+        assert_eq!(refused_for(&mut promo, "Card number"), pay());
+        let mut landmark = [
+            node("1", "RootWebArea", "Checkout", &["2"]),
+            node("2", "form", "", &["3", "5"]),
+            node("3", "search", "", &["4"]),
+            node("4", "textbox", "Delivery address", &[]),
+            node("5", "button", "Pay now", &[]),
+        ];
+        assert_eq!(refused_for(&mut landmark, "Delivery address"), pay());
+    }
+
+    #[test]
+    fn a_search_landmark_in_a_form_that_moves_money_keeps_its_form() {
+        let mut nodes = [
+            node("1", "RootWebArea", "Transfer", &["2"]),
+            node("2", "form", "", &["3", "5", "6"]),
+            node("3", "search", "", &["4"]),
+            node("4", "textbox", "Amount", &[]),
+            node("5", "textbox", "IBAN", &[]),
+            node("6", "button", "Continue", &[]),
+        ];
+        let (outline, pressing) = entered(&mut nodes, "Amount", true);
+        assert_eq!(pressing.map(|pressing| pressing.why), Some(ORDER));
+        let button = outline.elements.iter().find(|each| each.name == "Continue");
+        assert!(moves_money(Some(&outline), button.unwrap()));
     }
 
     fn composed(send: &str, rich: bool, contents: Option<&str>) -> (Outline, Element) {
