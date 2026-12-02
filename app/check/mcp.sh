@@ -1341,10 +1341,22 @@ addEventListener("load", () => {
       state=$(grep -o "/tile?state=[a-z]*" "$out/site.log" | tail -1 | sed 's/.*=//')
       [ "$state" = hidden ] || miss "the page, $1, was ${state:-silent}, not hidden"
     }
-    await "^browser: task tile $tile_tab live\$" || fail "the tile of tab $tile_tab didn't go live"
-    read -r rx ry rw rh <<PICTURE
+    in_rail() {
+      read -r rx ry rw rh <<PICTURE
 $(picture "$tile_tab")
 PICTURE
+      rail_top=$(grep '^browser: task picture [0-9]* at ' "$log" | head -1 | cut -d' ' -f7)
+      [ "$ry" = "$rail_top" ] && return 0
+      places=$(grep -c "^browser: task picture $tile_tab at " "$log" || true)
+      send scroll $((rx + rw / 2)) $((rail_top + rh / 2)) $((ry - rail_top)) 1
+      await_more "^browser: task picture $tile_tab at " "$places" || true
+      read -r rx ry rw rh <<PICTURE
+$(picture "$tile_tab")
+PICTURE
+    }
+    in_rail
+    await "^browser: task tile $tile_tab live\$" ||
+      fail "the tile of tab $tile_tab didn't go live with its picture at $rx $ry $rw $rh"
     send layout
     tile_mid=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -m1 '^browser: layout content ' |
       sed 's/^browser: layout content \([0-9]*\)x\([0-9]*\),.*/\1 \2/' |
@@ -1428,6 +1440,7 @@ TILE
     esac
     lives=$(grep -c "^browser: task tile $tile_tab live\$" "$log" || true)
     to_pages "tab $tile_tab"
+    in_rail
     await_more "^browser: task tile $tile_tab live\$" "$lives" ||
       fail "the tile of tab $tile_tab didn't go live again once the user handed it back"
     reported "handed back to its live tile"
