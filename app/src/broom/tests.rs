@@ -426,7 +426,10 @@ fn ending_a_run_does_not_wait_for_what_holds_its_output() {
     std::fs::write(stand_in.at("claude.release"), "").unwrap();
     ends.join().unwrap();
     assert_eq!(answer.err(), Some(Failed::Ended));
-    assert!(still_held, "it answered while something else held its output");
+    assert!(
+        still_held,
+        "it answered while something else held its output"
+    );
 }
 
 #[cfg(unix)]
