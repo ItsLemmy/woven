@@ -1358,8 +1358,7 @@ class Account : public syncer::SyncServiceObserver,
       RunRefreshWaiters(true);
       return;
     }
-    const std::string* error = json ? json->FindString("error") : nullptr;
-    if ((status == 400 && error && *error == "invalid_grant") || status == 401) {
+    if (sync_sign_in::RefreshRefused(status, json ? &*json : nullptr)) {
       Forget(BC_SYNC_PROBLEM_REMOVED);
       return;
     }
