@@ -280,19 +280,26 @@ window-margin = 40.0
 dark = 0.2
 light = 0.16
 depth = 0.12
+light-top = 0xffffff8c
+light-bottom = 0xffffff47
 
 [selected.rim]
-dark-top = 0xffffff66
-dark-bottom = 0xffffff14
+dark-top = 0xffffff7a
+dark-bottom = 0xffffff24
 light-top = 0xffffffff
 light-bottom = 0xffffff73
 width = 1.0
 
+[selected.hairline]
+dark = 0x00000060
+light = 0x0000001c
+width = 1.0
+
 [selected.pane]
-dark-top = 0xffffff2e
-dark-bottom = 0xffffff1c
-light-top = 0xffffffe6
-light-bottom = 0xffffffb3
+dark-top = 0xffffff33
+dark-bottom = 0xffffff14
+light-top = 0xffffffa6
+light-bottom = 0xffffff59
 hovered = 0.04
 glow-reach = 42.0
 glow-dark = 0.33

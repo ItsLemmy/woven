@@ -519,7 +519,7 @@ impl Shell {
             let rim = Level::Resting.rim_in(&self.palette).into();
             return (tile_fill(&self.palette, developer, hover), HAIRLINE, rim);
         }
-        let shown = lift(self.palette.tone, hover);
+        let shown = lift(&self.palette, hover);
         let fill = match self.tile_tint(tab) {
             Some(tint) => composite(shown, tint),
             None => shown,
@@ -538,6 +538,7 @@ impl Shell {
     fn shown_tile_pane(&self, tab: u64, hover: f32) -> gpui::Div {
         let look = Pane {
             tone: self.palette.tone,
+            fill: self.palette.tile_glass(hover),
             glow: None,
             tint: self.tile_tint(tab),
             hovered: hover,
@@ -723,10 +724,7 @@ pub(super) fn favorite_tint(
     backdrops: [Rgba; 2],
 ) -> Option<f32> {
     let colour = Rgba { r, g, b, a: 1. };
-    let (shown, idle) = (
-        lift(palette.tone, 0.),
-        tile_fill(palette, false, 0.).to_rgb(),
-    );
+    let (shown, idle) = (lift(palette, 0.), tile_fill(palette, false, 0.).to_rgb());
     let grounds = backdrops.map(|backdrop| {
         let floor = luminance(composite(backdrop, idle));
         (composite(backdrop, shown), floor)

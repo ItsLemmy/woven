@@ -2,7 +2,7 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui::{Entity, Hsla, Image, TestAppContext, VisualTestContext};
 
-use super::{Drawn, PANES, lift, stronger};
+use super::{Drawn, PANES, lift};
 use crate::{
     palette::{Tone, composite, luminance, over},
     shell::{
@@ -13,7 +13,7 @@ use crate::{
         tile_theme::{MAIN_COLOURS_FOUND, main_colour},
     },
     theme::{self, Appearance},
-    tokens::selected::pane::{DARK_TOP, HOVERED, LIGHT_TOP},
+    tokens::selected::pane::HOVERED,
     tokens::shell::{
         FAVICON_SIZE, FAVICON_X, PAGE_OUTLINE, PAGE_OUTLINE_LIGHT, PLATE_HEIGHT, PLATE_INSET,
         TILE_TINT,
@@ -234,12 +234,14 @@ fn switching_tabs_decodes_each_icon_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn under_the_pointer_the_pane_is_a_step_stronger(_: &mut TestAppContext) {
-    for color in [DARK_TOP, LIGHT_TOP] {
-        let rest = stronger(color, 0., 1.);
-        let under = stronger(color, 1., 1.);
-        assert_eq!(Hsla::from(gpui::rgba(color)), rest);
-        assert!((under.a - rest.a - HOVERED).abs() < 1e-6);
-        assert_eq!((under.h, under.s, under.l), (rest.h, rest.s, rest.l));
+    for tone in [Tone::Dark, Tone::Light] {
+        let palette = crate::palette::Palette::of(None, tone);
+        let rest = palette.tile_glass(0.);
+        let under = palette.tile_glass(1.);
+        for (rest, under) in rest.into_iter().zip(under) {
+            assert!((under.a - rest.a - HOVERED).abs() < 1e-6, "{tone:?}");
+            assert_eq!((under.r, under.g, under.b), (rest.r, rest.g, rest.b));
+        }
     }
 }
 
@@ -418,7 +420,7 @@ fn a_favorite_restored_away_takes_its_colour_on_returning_to_its_pinned_page(
     });
     let tile =
         |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.resting_tile(20).0);
-    let plain = shell.read_with(cx, |shell, _| Hsla::from(lift(shell.palette.tone, 0.)));
+    let plain = shell.read_with(cx, |shell, _| Hsla::from(lift(&shell.palette, 0.)));
     assert_eq!(tile(cx), plain);
     shell.update(cx, |shell, cx| away(shell, 20, false, cx));
     assert_ne!(tile(cx), plain);
@@ -453,7 +455,7 @@ fn the_shown_favorite_is_tinted_by_its_icon_and_the_others_are_plain(cx: &mut Te
             (
                 shell.resting_tile(20),
                 shell.resting_tile(21),
-                Hsla::from(lift(shell.palette.tone, 0.)),
+                Hsla::from(lift(&shell.palette, 0.)),
                 tile_fill(&shell.palette, false, 0.),
                 shell.palette.over_backdrops(shell.space_color()),
             )
@@ -497,7 +499,7 @@ fn the_shown_favorite_is_tinted_by_its_icon_and_the_others_are_plain(cx: &mut Te
     let (shown, plain) = shell.read_with(cx, |shell, _| {
         (
             shell.resting_tile(20).0,
-            Hsla::from(lift(shell.palette.tone, 0.)),
+            Hsla::from(lift(&shell.palette, 0.)),
         )
     });
     assert_eq!(shown, plain);
@@ -551,7 +553,7 @@ fn every_tint_leaves_the_tile_lifted_and_red_lights_a_dark_tile_fully(cx: &mut T
         shell.read_with(cx, |shell, _| {
             let palette = &shell.palette;
             let backdrops = palette.over_backdrops(shell.space_color());
-            let (shown, idle) = (lift(palette.tone, 0.), tile_fill(palette, false, 0.));
+            let (shown, idle) = (lift(palette, 0.), tile_fill(palette, false, 0.));
             let mut tinted = 0;
             for hue in 0..36 {
                 for (s, l) in [(1., 0.5), (0.7, 0.4), (0.9, 0.65), (0.5, 0.3)] {

@@ -33,6 +33,7 @@ pub use crate::tokens::palette::{INK, OVERLAY_DARK, PAPER};
 use crate::tokens::palette::{LIGHT_SHOWN, LIGHT_SHOWN_HOVERED, SHOWN, SHOWN_HOVERED};
 use crate::tokens::palette::{LIGHT_TEXT_SECONDARY, LIGHT_TEXT_TERTIARY};
 pub use crate::tokens::palette::{STATE_HOVERED, STATE_PRESSED, STATE_SELECTED_HOVERED};
+use crate::tokens::selected::pane::HOVERED as GLASS_HOVERED;
 pub use crate::tokens::selected::plate::DARK as STATE_SELECTED;
 use crate::tokens::selected::plate::DEPTH;
 use crate::tokens::selected::plate::LIGHT as LIGHT_STATE_SELECTED;
@@ -183,18 +184,12 @@ impl Tone {
         }
     }
 
-    pub fn glass(self, fill: Rgba, depth: f32) -> [Rgba; 2] {
-        let far = composite(
-            fill,
-            Rgba {
-                a: depth,
-                ..self.end()
-            },
-        );
-        match self {
-            Tone::Dark => [far, fill],
-            Tone::Light => [fill, far],
-        }
+    pub fn hairline(self) -> Rgba {
+        use crate::tokens::selected::hairline;
+        rgba(match self {
+            Tone::Dark => hairline::DARK,
+            Tone::Light => hairline::LIGHT,
+        })
     }
 
     pub fn rim(self) -> [Rgba; 2] {
@@ -812,28 +807,50 @@ impl Palette {
         least
     }
 
-    fn solve_depth(&self, window: &Window) -> f32 {
+    fn reads_on(&self, window: &Window, stops: impl Fn(f32) -> [Rgba; 2]) -> bool {
         let plain = window.samples(self.layer_alpha);
-        let reads = |depth: f32| {
-            [0., 1.].iter().all(|&hover| {
-                let stops = self.tone.glass(self.shown(hover).into(), depth);
-                (stops.iter()).all(|&stop| {
-                    (plain.iter())
-                        .all(|&at| contrast(self.ink, composite(at, stop)) >= TEXT + BETWEEN)
-                })
+        [0., 1.].iter().all(|&hover| {
+            (stops(hover).iter()).all(|&stop| {
+                (plain.iter()).all(|&at| contrast(self.ink, composite(at, stop)) >= TEXT + BETWEEN)
             })
-        };
+        })
+    }
+
+    fn solve_depth(&self, window: &Window) -> f32 {
         let steps = (DEPTH / DEPTH_STEP).round() as i32;
         (0..=steps)
             .rev()
             .map(|step| DEPTH.min(step as f32 * DEPTH_STEP))
-            .find(|&depth| reads(depth))
+            .find(|&depth| {
+                self.reads_on(window, |hover| lit(self.shown(hover).into(), depth))
+                    && self.reads_on(window, |_| lit(self.selected(0.).into(), depth))
+            })
             .unwrap_or(0.)
     }
 
     pub fn selected_glass(&self, hover: f32, opacity: f32) -> [Hsla; 2] {
-        let fill = Rgba::from(self.shown(hover));
-        (self.tone.glass(fill, self.depth)).map(|stop| Hsla::from(stop).opacity(opacity))
+        use crate::tokens::selected::plate::{LIGHT_BOTTOM, LIGHT_TOP};
+        let stops = match self.tone {
+            Tone::Dark => lit(self.shown(hover).into(), self.depth),
+            Tone::Light => [LIGHT_TOP, LIGHT_BOTTOM].map(|stop| stronger(rgba(stop), hover)),
+        };
+        stops.map(|stop| Hsla::from(stop).opacity(opacity))
+    }
+
+    pub fn pane_glass(&self, hover: f32) -> [Rgba; 2] {
+        match self.tone {
+            Tone::Dark => lit(self.selected(0.).into(), self.depth),
+            Tone::Light => self.tile_glass(hover),
+        }
+    }
+
+    pub fn tile_glass(&self, hover: f32) -> [Rgba; 2] {
+        use crate::tokens::selected::pane::{DARK_BOTTOM, DARK_TOP, LIGHT_BOTTOM, LIGHT_TOP};
+        match self.tone {
+            Tone::Dark => [DARK_TOP, DARK_BOTTOM],
+            Tone::Light => [LIGHT_TOP, LIGHT_BOTTOM],
+        }
+        .map(|stop| stronger(rgba(stop), hover))
     }
 
     pub fn on_ground(&self, ground: Ground, plate: Hsla) -> Hsla {
@@ -1616,6 +1633,17 @@ pub fn composite(under: Rgba, top: Rgba) -> Rgba {
         g: mix(under.g, top.g),
         b: mix(under.b, top.b),
         a,
+    }
+}
+
+fn lit(fill: Rgba, depth: f32) -> [Rgba; 2] {
+    [composite(fill, Rgba { a: depth, ..WHITE }), fill]
+}
+
+fn stronger(stop: Rgba, hover: f32) -> Rgba {
+    Rgba {
+        a: stop.a + GLASS_HOVERED * hover,
+        ..stop
     }
 }
 

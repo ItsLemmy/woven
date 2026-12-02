@@ -387,6 +387,7 @@ impl Shell {
             .map(|colour| (colour, FAVICON_X - PLATE_INSET + FAVICON_SIZE / 2.));
         let look = super::pane::Pane {
             tone: self.palette.tone,
+            fill: self.palette.pane_glass(hover),
             glow,
             tint: None,
             hovered: hover,

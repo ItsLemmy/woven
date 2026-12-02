@@ -5324,6 +5324,7 @@ fn selected_plate(palette: &Palette, plate: gpui::Div, opacity: f32, hover: f32)
             linear_color_stop(bottom, 1.),
         ))
         .shadow(pane::rim(palette.tone, opacity))
+        .child(pane::hairline(palette.tone, PLATE_RADIUS, opacity))
 }
 
 #[cfg(test)]

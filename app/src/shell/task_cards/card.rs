@@ -251,6 +251,7 @@ impl Shell {
             Framed::Own => {
                 let look = crate::shell::pane::Pane {
                     tone: self.palette.tone,
+                    fill: self.palette.pane_glass(0.),
                     glow: None,
                     tint: None,
                     hovered: 0.,
