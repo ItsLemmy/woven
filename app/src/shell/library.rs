@@ -4621,12 +4621,13 @@ mod tests {
             cx.simulate_mouse_up(section, MouseButton::Right, Modifiers::none());
             cx.run_until_parked();
             shell.update(cx, |shell, cx| {
-                shell.capture_menu("/tmp/capture.png".into(), section, cx)
+                shell.capture_menu("/tmp/capture.png".into(), section, cx);
+                shell.board_menu("board".into(), section, cx);
             });
             let looks = host.menu_looks.take();
             assert_eq!(
                 looks.iter().map(|look| look.light).collect::<Vec<_>>(),
-                [tone == crate::palette::Tone::Light; 2],
+                [tone == crate::palette::Tone::Light; 3],
                 "{tone:?}"
             );
         }
