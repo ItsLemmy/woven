@@ -1290,7 +1290,7 @@ const seen = [];
 const note = (what) => seen.push(Math.round(performance.now()) + "ms-" + what + "-" + document.visibilityState +
   "-dpr" + devicePixelRatio + "-vv" + visualViewport.width + "x" + visualViewport.height);
 const say = (what, drew) => fetch("/size?" + what + "=" + innerWidth + "x" + innerHeight + "&resized=" + resized +
-  "&drew=" + drew + "&seen=" + encodeURIComponent(seen.join("_")));
+  "&dpr=" + devicePixelRatio + "&drew=" + drew + "&seen=" + encodeURIComponent(seen.join("_")));
 const press = () => {
   const what = presses++ ? "watched" : "before";
   let said = false;
@@ -1307,7 +1307,7 @@ addEventListener("load", () => say("made", 0));
   [ -n "$sized_tab" ] || fail "open_tab sized.html answered: $opened"
   served "localhost:$port/size?made=" "the agent's sized.html never sent its size as it loaded"
   sent_size() { sed -n "s|.*localhost:$port/size?$1=\([0-9]*x[0-9]*&resized=[0-9]*\).*|\1|p" "$out/site.log" | tail -1; }
-  sent_resizes() { sed -n "s|.*localhost:$port/size?$1=.*&drew=\([01]\)&seen=\([^ ]*\).*|drew \1, resizes \2|p" "$out/site.log" | tail -1; }
+  sent_resizes() { sed -n "s|.*localhost:$port/size?$1=.*&dpr=\([0-9.]*\)&drew=\([01]\)&seen=\([^ ]*\).*|dpr \1, drew \2, resizes \3|p" "$out/site.log" | tail -1; }
   made=$(sent_size made)
   for when in before watched; do
     [ "$when" = before ] || watch "$sized_tab"
@@ -1322,14 +1322,21 @@ addEventListener("load", () => say("made", 0));
   [ "$before" = "$made" ] ||
     fail "the agent's page was laid out again before it was watched: loaded at ${made%%&*} after ${made##*=} resizes, at ${before%%&*} after ${before##*=} before the watch ($(sent_resizes before))"
   [ "$watched_size" = "$before" ] ||
-    fail "the agent's page was laid out again as it was watched: at ${before%%&*} after ${before##*=} resizes before the watch, watched at ${watched_size%%&*} after ${watched_size##*=} ($(sent_resizes watched))"
+    fail "the agent's page was laid out again as it was watched: at ${before%%&*} after ${before##*=} resizes before the watch, watched at ${watched_size%%&*} after ${watched_size##*=} (before: $(sent_resizes before); watched: $(sent_resizes watched))"
   to_pages "tab $sized_tab"
   closed=$(call close_tab "{\"tab\":$sized_tab}")
   case "$closed" in "Closed tab $sized_tab."*) ;; *) fail "close_tab on sized.html answered: $closed" ;; esac
   if [ "$(uname)" = Darwin ]; then
     {
-      printf '%s' '<!doctype html><title>Tile page</title><style>body{font:15px/1.4 -apple-system,sans-serif;margin:24px}</style>
-<script>addEventListener("scroll", () => fetch("/tile?y=" + Math.round(scrollY)));</script><h1>Tile page</h1>'
+      printf '%s' '<!doctype html><title>Tile page</title><style>body{font:15px/1.4 -apple-system,sans-serif;margin:24px;background:#fff}
+p{max-width:50%}body.dark{background:#000}</style><script>addEventListener("scroll", () => fetch("/tile?y=" + Math.round(scrollY)));
+const say = (what) => fetch("/tile?" + what + "=" + document.visibilityState + "&at=" + location.hostname);
+addEventListener("visibilitychange", () => say("visibility"));
+addEventListener("load", () => {
+  say("loaded");
+  setTimeout(() => { document.body.className = "dark"; requestAnimationFrame(() => say("dark")); }, 40000);
+});
+</script><h1>Tile page</h1><button onclick="say(&quot;state&quot;)">Report</button>'
       for row in $(seq 80); do
         printf '<p>Row %s. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua, quis nostrud exercitation.</p>' "$row"
       done
@@ -1337,9 +1344,72 @@ addEventListener("load", () => say("made", 0));
     opened=$(call open_tab "{\"url\":\"localhost:$port/tile.html\"}")
     tile_tab=$(printf '%s\n' "$opened" | sed -n '1s/^Opened tab \([0-9]*\)\..*/\1/p')
     [ -n "$tile_tab" ] || fail "open_tab tile.html answered: $opened"
-    watch "$tile_tab"
     misses=
     miss() { misses="${misses:+$misses; }$1"; }
+    heard() { grep -o "/tile?$1=[a-z]*&at=[0-9a-z.]*" "$out/site.log" | sed 's|^/tile?||' | tr '\n' ' '; }
+    reported() {
+      reports=$(grep -c "/tile?state=" "$out/site.log" || true)
+      ref=$(call snapshot "{\"tab\":$tile_tab}" | sed -n 's/.*- button "Report" \[\(e[0-9]*\)\].*/\1/p' | head -1)
+      [ -n "$ref" ] || fail "the snapshot of the agent's tile.html, $1, had no Report button"
+      clicked=$(call click "{\"tab\":$tile_tab,\"ref\":\"$ref\"}")
+      case "$clicked" in "error: "*) fail "the agent's click on tile.html's Report, $1, answered: $clicked" ;; esac
+      for _ in $(seq 100); do
+        [ "$(grep -c "/tile?state=" "$out/site.log" || true)" -gt "$reports" ] && break
+        sleep 0.1
+      done
+      state=$(grep -o "/tile?state=[a-z]*" "$out/site.log" | tail -1 | sed 's/.*=//')
+      [ "$state" = hidden ] || miss "the page, $1, was ${state:-silent}, not hidden"
+    }
+    in_rail() {
+      read -r rx ry rw rh <<PICTURE
+$(picture "$tile_tab")
+PICTURE
+      rail_top=$(grep '^browser: task picture [0-9]* at ' "$log" | head -1 | cut -d' ' -f7)
+      [ "$ry" = "$rail_top" ] && return 0
+      places=$(grep -c "^browser: task picture $tile_tab at " "$log" || true)
+      send scroll $((rx + rw / 2)) $((rail_top + rh / 2)) $((ry - rail_top)) 1
+      await_more "^browser: task picture $tile_tab at " "$places" || true
+      read -r rx ry rw rh <<PICTURE
+$(picture "$tile_tab")
+PICTURE
+    }
+    in_rail
+    await "^browser: task tile $tile_tab live\$" ||
+      fail "the tile of tab $tile_tab didn't go live with its picture at $rx $ry $rw $rh"
+    send layout
+    tile_mid=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -m1 '^browser: layout content ' |
+      sed 's/^browser: layout content \([0-9]*\)x\([0-9]*\),.*/\1 \2/' |
+      awk -v x=$((rx + rw * 3 / 4)) -v y=$((ry + rh * 3 / 4)) '{ print x / $1, y / $2 }')
+    tile_shows() {
+      for _ in $(seq 20); do
+        ../tools/window-screenshot.sh "$pid" "$out/tile-live-$1.png" || fail "no window to capture"
+        seen=$(pixel "$out/tile-live-$1.png" $tile_mid)
+        case $1 in
+          light) echo "$seen" | awk '{ exit !($1 >= 192 && $2 >= 192 && $3 >= 192) }' && return 0 ;;
+          dark) dark "$seen" && return 0 ;;
+        esac
+        sleep 0.1
+      done
+      return 1
+    }
+    tile_shows light || fail "the live tile of tab $tile_tab doesn't show its white page: $seen (tile-live-light.png)"
+    for _ in $(seq 600); do
+      grep -q "localhost:$port/tile?dark=" "$out/site.log" && break
+      sleep 0.1
+    done
+    grep -q "localhost:$port/tile?dark=" "$out/site.log" ||
+      fail "tile.html, resting in its live tile, didn't draw its dark frame: $(heard '[a-z]*')"
+    [ "$(heard dark)" = "dark=hidden&at=localhost " ] || miss "the page drew its dark frame $(heard dark), not hidden"
+    tile_shows dark ||
+      miss "the live tile kept the page's old frame, $seen, as the page darkened hidden with its agent at rest (tile-live-dark.png)"
+    navigated=$(call navigate "{\"tab\":$tile_tab,\"url\":\"127.0.0.1:$port/tile.html?cross\"}")
+    case "$navigated" in "error: "*) fail "the agent's navigate to another site in its live tile answered: $navigated" ;; esac
+    served "127.0.0.1:$port/tile?loaded=" "tile.html on another site, navigated to in its live tile, didn't load"
+    [ "$(heard loaded)" = "loaded=hidden&at=localhost loaded=hidden&at=127.0.0.1 " ] ||
+      miss "the page loaded $(heard loaded), not hidden each time, in its live tile"
+    reported "in its live tile on another site"
+    [ -z "$(heard visibility)" ] || miss "the page heard its live tile: $(heard visibility)"
+    watch "$tile_tab"
     said="^browser: tile $tile_tab page [0-9.]*x[0-9.]* dsf [0-9.]* in tile [0-9.]*x[0-9.]* at ([0-9.-]*,[0-9.-]*) window scale [0-9.]*\$"
     await "$said" || fail "the core said nothing of tab $tile_tab's tile: $(grep "^browser: tile $tile_tab " "$log" | tail -2 | tr '\n' ' ')"
     send state
@@ -1377,10 +1447,25 @@ TILE
     still_its "$tile_tab" "a click on the tile"
     since "$click_step" | grep -q "^browser: task page $tile_tab out of its tile\$" &&
       miss "a click on the tile took its page out of it"
+    request hand_off "{\"tab\":$tile_tab,\"reason\":\"Sign in over the tile\"}" >&4
+    await_log "^browser: agent mcp-client hands off $tile_tab: Sign in over the tile\$" \
+      "hand_off didn't hand the tile's page to the user"
+    moved_on "$tile_tab" "localhost:$port/tile.html?back" "the tile's page"
+    tile_handed=$(next_answer) || fail "the browser didn't answer the tile page's hand_off"
+    tile_handed=$(printf '%s\n' "$tile_handed" | answered hand_off)
+    case "$tile_handed" in
+      "The user handed tab $tile_tab back."*) ;;
+      *) fail "the tile page's hand_off answered: $tile_handed" ;;
+    esac
+    lives=$(grep -c "^browser: task tile $tile_tab live\$" "$log" || true)
     to_pages "tab $tile_tab"
+    in_rail
+    await_more "^browser: task tile $tile_tab live\$" "$lives" ||
+      fail "the tile of tab $tile_tab didn't go live again once the user handed it back"
+    reported "handed back to its live tile"
     closed=$(call close_tab "{\"tab\":$tile_tab}")
     case "$closed" in "Closed tab $tile_tab."*) ;; *) fail "close_tab on tile.html answered: $closed" ;; esac
-    [ -z "$misses" ] || fail "a page in its tile (#4441): $misses"
+    [ -z "$misses" ] || fail "a page in its tile (#4441, #4206): $misses"
   fi
   watch "$agent_tab"
 fi
