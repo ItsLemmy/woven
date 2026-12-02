@@ -223,3 +223,23 @@ fn a_drag_another_space_ends_is_put_back(cx: &mut TestAppContext) {
     shell.update(cx, |shell, cx| shell.drop_row(cx));
     assert!(host.take_edits().is_empty());
 }
+
+#[gpui::test]
+fn a_row_paged_to_another_space_rests_on_no_split(cx: &mut TestAppContext) {
+    let (shell, host) = shell(cx);
+    let y = press(&shell, cx, 4);
+    let width = shell.read_with(cx, |shell, _| shell.width());
+    drag_to(&shell, cx, X, y + 10.);
+    drag_to(&shell, cx, width - 10., y + 10.);
+    wait(cx);
+    assert_eq!(host.shown.take(), [2]);
+    shell.update(cx, |shell, cx| shell.set_space(2, cx));
+    let six = shell.read_with(cx, |shell, _| row_y(shell, 6));
+    drag_to(&shell, cx, X, six);
+    cx.executor().advance_clock(SPLIT_REST * 2);
+    cx.run_until_parked();
+    let onto = shell.read_with(cx, |shell, _| {
+        shell.drag.as_ref().and_then(|drag| drag.onto)
+    });
+    assert_eq!(onto, None, "joined 6 in the Space it was paged to");
+}
