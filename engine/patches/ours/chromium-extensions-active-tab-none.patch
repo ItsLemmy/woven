@@ -1,0 +1,21 @@
+Lets extensions find the active tabs while a window of the core holds none.
+ExtensionTabUtil::GetAllActiveWebContentsForContext() takes every Browser of
+the profile to have an active tab, as Chrome closes a window whose last tab
+goes. A window of the core keeps its Browser with no tabs, while its Space is
+empty or after its tabs went to another window, so a call through it, such as
+declarativeNetRequest.setExtensionActionOptions() clearing the badge counts,
+read a null tab and crashed the browser (#4550).
+
+--- a/chrome/browser/extensions/extension_tab_util.cc
++++ b/chrome/browser/extensions/extension_tab_util.cc
+@@ -1034,7 +1034,9 @@
+         if (browser_profile == profile ||
+             browser_profile == incognito_profile) {
+           TabListInterface* tab_list = TabListInterface::From(browser);
+-          if (tab_list) {
++          // browser_core: a window of the core keeps its Browser while it
++          // holds no tabs, as in an empty Space, so it has no active tab.
++          if (tab_list && tab_list->GetActiveTab()) {
+             content::WebContents* tab_contents =
+                 tab_list->GetActiveTab()->GetContents();
+             CHECK(tab_contents);
