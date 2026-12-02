@@ -6,8 +6,10 @@ them to, so the page keeps its size and the core scales its layer into the tile.
 of the tile's window, as any page does of its window's, so a 2x window has a 2x page. Its select
 opens no menu, which would open over the user's window at the tile and take the pointer and keys.
 Its window doesn't change its visibility, so the page can't tell when its tile is on screen (#4206):
-the core keeps it drawing while hidden, and content::EndPageTile gives it its window's visibility
-once the tile ends. A hook only: the core decides which pages are tiles.
+the core keeps it drawing while hidden, and gives it its window's visibility once it has placed the
+page out of the tile (content::UpdatePageVisibility). A document a navigation or crash reload makes
+while the page is hidden but painting starts that way, as Chrome's initially hidden but painting
+pages do, not visible. A hook only: the core decides which pages are tiles.
 
 --- a/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
 +++ b/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
@@ -188,6 +190,19 @@ once the tile ends. A hook only: the core decides which pages are tiles.
    // When a web contents is marked something other than occluded, we want
    // to act on that right away. For the occluded state, the urgency is
    // lower and the cost of prematurely switching to the occluded state is
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -11734,7 +11734,9 @@ bool WebContentsImpl::CreateRenderViewForRenderManager(
+   }
+   // `CreateRenderView` initializes visibility from `IsHidden`, which cannot
+   // represent `kHiddenButPainting`. Set the full visibility state explicitly.
+-  if (!did_first_set_visible_ && initially_hidden_but_painting_) {
++  // browser_core: and whenever the page is hidden but painting, as an agent's page in a tile is,
++  // so a document a navigation or reload makes there starts hidden too (#4206).
++  if (GetPageVisibilityState() == PageVisibilityState::kHiddenButPainting) {
+     rvh_impl->SetFrameTreeVisibility(PageVisibilityState::kHiddenButPainting);
+   }
+ 
 --- a/content/browser/web_contents/web_contents_view_mac.mm
 +++ b/content/browser/web_contents/web_contents_view_mac.mm
 @@ -12,6 +12,7 @@
@@ -224,7 +239,7 @@ once the tile ends. A hook only: the core decides which pages are tiles.
    popup_menu_helper_ = std::make_unique<PopupMenuHelper>(
        this, render_frame_host, std::move(popup_client));
    popup_menu_helper_->ShowPopupMenu(bounds, item_font_size, selected_item,
-@@ -896,4 +905,24 @@ WebContentsViewMac::ViewsHostableGetAccessibilityElement() {
+@@ -896,4 +905,20 @@ WebContentsViewMac::ViewsHostableGetAccessibilityElement() {
    return rwhv->GetNativeViewAccessible();
  }
  
@@ -236,15 +251,11 @@ once the tile ends. A hook only: the core decides which pages are tiles.
 +  view.browserCoreTile = tile;
 +}
 +
-+void EndPageTile(WebContents* contents) {
++void UpdatePageVisibility(WebContents* contents) {
 +  WebContentsViewCocoa* view =
 +      contents ? base::apple::ObjCCast<WebContentsViewCocoa>(
 +                     contents->GetNativeView().GetNativeNSView())
 +               : nil;
-+  if (!view.browserCoreTile) {
-+    return;
-+  }
-+  view.browserCoreTile = NO;
 +  [view updateWebContentsVisibility];
 +}
 +
@@ -279,9 +290,9 @@ once the tile ends. A hook only: the core decides which pages are tiles.
 +// can't tell when the tile is on screen. Set before the core moves the view into the tile.
 +CONTENT_EXPORT void SetPageTile(WebContents* contents, bool tile);
 +
-+// Ends |contents|' tile and gives its page the visibility of the window its view is in, if any.
-+// Called after the core moves the view out of the tile, or leaves it where a window shows it.
-+CONTENT_EXPORT void EndPageTile(WebContents* contents);
++// Gives |contents|' page the visibility of the window its view is in, if any, unless it's a tile:
++// for the core once it has placed a page that was one, which a move within a window doesn't tell.
++CONTENT_EXPORT void UpdatePageVisibility(WebContents* contents);
 +
 +}  // namespace content
 +

@@ -2037,8 +2037,11 @@ void Window::Show(content::WebContents* contents, const gfx::Rect& frame) {
       Seen(pane);
     }
   }
+  std::vector<bc_id> taken;
   for (bc_id pane : panes) {
-    tiles::TakenByWindow(pane);
+    if (tiles::TakenByWindow(pane)) {
+      taken.push_back(pane);
+    }
   }
   panes_ = std::move(panes);
   const bool newly_shown = shown_.get() != contents;
@@ -2050,6 +2053,9 @@ void Window::Show(content::WebContents* contents, const gfx::Rect& frame) {
   }
   if (!platform::PagesHeldForResize(widget_.get())) {
     LayOutPage();
+  }
+  for (bc_id pane : taken) {
+    tiles::PlacedByWindow(pane);
   }
   if (newly_shown && !IsAgentTab(contents)) {
     tabs::TabFeatures* features = tabs::TabInterface::GetFromContents(contents)->GetTabFeatures();

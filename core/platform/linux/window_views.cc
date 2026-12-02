@@ -1862,6 +1862,8 @@ std::string DescribeTile(content::WebContents*) {
 
 void EndTile(content::WebContents*, bool) {}
 
+void PlacedOutOfTile(content::WebContents*) {}
+
 void ParkTile(content::WebContents*) {}
 
 void HideTile(content::WebContents*, bool) {}

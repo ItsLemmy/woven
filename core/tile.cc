@@ -196,11 +196,18 @@ void End(bc_id tab) {
   LetDialog(tab, false);
 }
 
-void TakenByWindow(bc_id tab) {
+bool TakenByWindow(bc_id tab) {
   const bool parked = Rule().Parked(tab);
-  Out(tab, Rule().Left(tab), parked, false);
-  StopDrawing(tab);
+  const bool was_tile = Out(tab, Rule().Left(tab), parked, false);
   LetDialog(tab, true);
+  return was_tile;
+}
+
+void PlacedByWindow(bc_id tab) {
+  if (content::WebContents* contents = Tab::FromId(tab)) {
+    platform::PlacedOutOfTile(contents);
+  }
+  StopDrawing(tab);
 }
 
 void EndTile(bc_id tab) {
