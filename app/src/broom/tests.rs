@@ -405,29 +405,28 @@ fn the_cap_kills_the_run_with_all_it_started() {
 #[cfg(unix)]
 #[test]
 fn ending_a_run_does_not_wait_for_what_holds_its_output() {
-    let folder = super::folder().unwrap();
-    let ready = folder.join("ready");
     let stand_in = StandIn::new(
         "2.1.332",
-        &format!(
-            "python3 -c \"import os, time; os.setsid(); open('{}', 'w').close(); time.sleep(20)\" &\nsleep 20",
-            ready.display()
-        ),
+        "python3 -c \"import os, time\nos.setsid()\nopen('$0.held', 'w').close()\n\
+         given_up = time.time() + 20\n\
+         while not os.path.exists('$0.release') and time.time() < given_up: time.sleep(0.01)\n\
+         open('$0.let-go', 'w').close()\" &\nsleep 20",
     );
+    let held = stand_in.at("claude.held");
     let run = Arc::new(Run::new(Duration::from_secs(60)).unwrap());
     let ender = Arc::clone(&run);
     let ends = std::thread::spawn(move || {
-        while !ready.exists() {
+        while !held.exists() {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let ended = Instant::now();
         ender.end();
-        ended
     });
     let answer = run.answer(&stand_in.program(), &handed(&tabs(FEWEST)).unwrap(), FEWEST);
-    let ended = ends.join().unwrap();
+    let still_held = !stand_in.at("claude.let-go").exists();
+    std::fs::write(stand_in.at("claude.release"), "").unwrap();
+    ends.join().unwrap();
     assert_eq!(answer.err(), Some(Failed::Ended));
-    assert!(ended.elapsed() < Duration::from_secs(5));
+    assert!(still_held, "it answered while something else held its output");
 }
 
 #[cfg(unix)]
