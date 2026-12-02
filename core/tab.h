@@ -203,6 +203,7 @@ class Tab : public content::WebContentsObserver,
   void UpdateInField();
   void FindFavicon(const GURL& url);
   void FindTitle(const GURL& url);
+  void StopWaiting();
 
   void DidStartNavigation(content::NavigationHandle* navigation) override;
   void DidRedirectNavigation(content::NavigationHandle* navigation) override;

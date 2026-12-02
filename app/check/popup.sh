@@ -214,28 +214,6 @@ expect "^browser: selected $popup\( in .*\)\{0,1\}\$" \
   "closing the page didn't show the tab it opened first"
 expect '^browser: window left full screen$' "the window didn't leave full screen as its page closed"
 check_layout "after closing a full-screen page's tab"
-exec 3>&-
-quit
-
-log="$out/popup-relaunch.log"
-step=0
-BROWSER_DRIVE=1 "$browser" < "$out/drive" > "$log" 2>&1 &
-pid=$!
-exec 3> "$out/drive"
-await '^browser: restored in ' || fail "the relaunch didn't restore the Spaces"
-await '^browser: today [0-9]* [0-9]* [0-9]* [0-9]* [0-9]*$' ||
-  fail "the relaunch didn't bring back the popup's, the links', the page's window and the other tab"
-waited=$(today | cut -d' ' -f3)
-await "^browser: page $waited back 0 forward 0 loading 0 http://localhost:$port/two.html\$" ||
-  fail "the link's tab didn't come back with its address after the relaunch"
-grep -q "^browser: loaded $waited " "$log" &&
-  fail "the link's tab loaded after the relaunch before it was shown"
-await "^browser: loaded [0-9]* http://localhost:$port/one.html\$" ||
-  fail "the shown tab didn't load after the relaunch"
-send key 3 cmd
-expect "^browser: selected $waited\( in .*\)\{0,1\}\$" "⌘3 didn't show the link's tab"
-expect "^browser: loaded $waited http://localhost:$port/two.html\$" \
-  "the link's tab didn't load once shown after the relaunch"
 send key t cmd
 expect '^browser: command bar shown$' "⌘T didn't open the command bar"
 before=$(today)
@@ -249,6 +227,36 @@ expect "^browser: title $kept Two\$" "⌘↩'s tab waiting to load didn't take t
 send key escape
 expect '^browser: command bar hidden$' "escape didn't close the command bar after ⌘↩"
 grep -q "^browser: loaded $kept " "$log" && fail "⌘↩'s tab loaded before it was shown"
+exec 3>&-
+quit
+
+log="$out/popup-relaunch.log"
+step=0
+BROWSER_DRIVE=1 "$browser" < "$out/drive" > "$log" 2>&1 &
+pid=$!
+exec 3> "$out/drive"
+await '^browser: restored in ' || fail "the relaunch didn't restore the Spaces"
+await '^browser: today [0-9]* [0-9]* [0-9]* [0-9]* [0-9]* [0-9]*$' ||
+  fail "the relaunch didn't bring back ⌘↩'s, the popup's, the links', the page's window and the other tab"
+kept=$(today | cut -d' ' -f1)
+waited=$(today | cut -d' ' -f4)
+await "^browser: page $kept unloaded 1\$" || fail "⌘↩'s tab waiting at the quit didn't come back unloaded"
+await "^browser: title $kept Two\$" || fail "⌘↩'s tab waiting at the quit didn't come back with its title"
+await "^browser: page $waited back 0 forward 0 loading 0 http://localhost:$port/two.html\$" ||
+  fail "the link's tab didn't come back with its address after the relaunch"
+grep -q "^browser: loaded $waited " "$log" &&
+  fail "the link's tab loaded after the relaunch before it was shown"
+await "^browser: loaded [0-9]* http://localhost:$port/one.html\$" ||
+  fail "the shown tab didn't load after the relaunch"
+send key 4 cmd
+expect "^browser: selected $waited\( in .*\)\{0,1\}\$" "⌘4 didn't show the link's tab"
+expect "^browser: loaded $waited http://localhost:$port/two.html\$" \
+  "the link's tab didn't load once shown after the relaunch"
+grep -q "^browser: loaded $kept " "$log" && fail "⌘↩'s tab loaded after the relaunch before it was shown"
+send key 1 cmd
+expect "^browser: selected $kept\( in .*\)\{0,1\}\$" "⌘1 didn't show ⌘↩'s tab"
+expect "^browser: loaded $kept http://localhost:$port/two.html\$" \
+  "⌘↩'s tab didn't load once shown after the relaunch"
 exec 3>&-
 quit
 
@@ -324,4 +332,4 @@ expect "^browser: today $page\$" "the popup's tab stayed in Today: $(today)"
 ../tools/window-screenshot.sh "$pid" "$out/signed-in.png" || fail "no window to capture"
 exec 3>&-
 quit
-echo "ok: a page's popup opens as a tab in the window, under the page. The page's context menu leaves out what the window can't do and shows in ilo's menu at the click, a dismiss leaves the page free to show the next, and a text field's has its spelling and writing direction items and a Select All that works. Open Link in New Tab opens tabs under the page, after the ones it opened and above the others, which load at once behind and come back after a quit unloaded, a ⌘↩ tab of a page visited before waits to load with the page's title from history, while a window the page makes behind loads at once, and closing one shows the nearest other tab the page opened. Print and ⌘P show print preview centred over the page, at its top, which takes the keys typed and escape closes. Switching or closing a full-screen page's tab ends its full screen and the window's, and closing it shows the tab it opened first. A sign-in popup keeps its opener through the identity site and back, sends the page what it got and closes itself, which the page sees, and the page shows again. Windows: $out/popup.png, $out/link-menu.png, $out/links-behind.png, $out/page-menu.png, $out/print.png, $out/print-key.png, $out/print-key-typed.png, $out/field-page-menu.png, $out/sign-in.png, $out/signed-in.png. The text field's menu: $(grep '^browser: menu shown .*Select All' "$log" | tail -1 | cut -d' ' -f4-)"
+echo "ok: a page's popup opens as a tab in the window, under the page. The page's context menu leaves out what the window can't do and shows in ilo's menu at the click, a dismiss leaves the page free to show the next, and a text field's has its spelling and writing direction items and a Select All that works. Open Link in New Tab opens tabs under the page, after the ones it opened and above the others, which load at once behind and come back after a quit unloaded, a ⌘↩ tab of a page visited before waits to load with the page's title from history, after a quit too, while a window the page makes behind loads at once, and closing one shows the nearest other tab the page opened. Print and ⌘P show print preview centred over the page, at its top, which takes the keys typed and escape closes. Switching or closing a full-screen page's tab ends its full screen and the window's, and closing it shows the tab it opened first. A sign-in popup keeps its opener through the identity site and back, sends the page what it got and closes itself, which the page sees, and the page shows again. Windows: $out/popup.png, $out/link-menu.png, $out/links-behind.png, $out/page-menu.png, $out/print.png, $out/print-key.png, $out/print-key-typed.png, $out/field-page-menu.png, $out/sign-in.png, $out/signed-in.png. The text field's menu: $(grep '^browser: menu shown .*Select All' "$log" | tail -1 | cut -d' ' -f4-)"
