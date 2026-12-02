@@ -408,23 +408,35 @@ fn ending_a_run_does_not_wait_for_what_holds_its_output() {
     let stand_in = StandIn::new(
         "2.1.332",
         "python3 -c \"import os, time\nos.setsid()\nopen('$0.held', 'w').close()\n\
-         given_up = time.time() + 20\n\
-         while not os.path.exists('$0.release') and time.time() < given_up: time.sleep(0.01)\n\
+         given_up = time.monotonic() + 20\n\
+         while os.path.exists('$0.held') and not os.path.exists('$0.release') \
+         and time.monotonic() < given_up: time.sleep(0.01)\n\
          open('$0.let-go', 'w').close()\" &\nsleep 20",
     );
     let held = stand_in.at("claude.held");
     let run = Arc::new(Run::new(Duration::from_secs(60)).unwrap());
+    let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let ender = Arc::clone(&run);
+    let waiting = Arc::clone(&answered);
     let ends = std::thread::spawn(move || {
         while !held.exists() {
+            if waiting.load(Ordering::SeqCst) {
+                return false;
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
         ender.end();
+        true
     });
     let answer = run.answer(&stand_in.program(), &handed(&tabs(FEWEST)).unwrap(), FEWEST);
+    answered.store(true, Ordering::SeqCst);
     let still_held = !stand_in.at("claude.let-go").exists();
     std::fs::write(stand_in.at("claude.release"), "").unwrap();
-    ends.join().unwrap();
+    assert!(
+        ends.join().unwrap(),
+        "the run answered {:?} before anything held its output",
+        answer.as_ref().err()
+    );
     assert_eq!(answer.err(), Some(Failed::Ended));
     assert!(
         still_held,
