@@ -11,33 +11,18 @@ use crate::agents::wall::Runs;
 use crate::broom::{Program, Run};
 
 impl Agents {
-    fn namer(&self, agent: &str) -> Option<(Cli, Program)> {
-        let task = self.task(agent).filter(|_| self.threads())?;
-        let own = task.cli();
-        let cli = (own.into_iter())
-            .chain(self.default_task_agent())
-            .chain(Cli::ALL)
-            .find(|&cli| {
-                let found = self.tasks.found.get(&cli);
-                let ready = found
-                    .is_some_and(|found| found.ready == Ready::SignedIn && found.program.is_some());
-                ready && self.runs(cli) != Runs::Not
-            })?;
-        let found = self.tasks.found.get(&cli)?;
-        let program = Program {
+    fn namer(&self, agent: &str) -> Option<Program> {
+        self.task(agent)
+            .filter(|task| !task.private && self.threads())?;
+        let runs = self.runs(Cli::Claude);
+        let found = (self.tasks.found.get(&Cli::Claude))
+            .filter(|found| found.ready == Ready::SignedIn && runs != Runs::Not)?;
+        Some(Program {
             program: found.program.clone()?,
             path: found.path.clone(),
-            model: (cli == Cli::Claude).then(|| namer::CLAUDE_MODEL.to_string()),
-            boxed: cli == Cli::Claude && self.runs(cli) == Runs::Boxed,
-            sets: match cli {
-                Cli::Claude => Vec::new(),
-                Cli::Codex => vec![(
-                    super::super::codex::HOME_VAR,
-                    super::super::codex::home().into(),
-                )],
-            },
-        };
-        Some((cli, program))
+            model: None,
+            boxed: runs == Runs::Boxed,
+        })
     }
 
     pub fn names_thread(&self, agent: &str) -> bool {
@@ -72,19 +57,17 @@ impl Agents {
         if self.naming(agent) {
             return;
         }
-        let (Some((cli, program)), Some(thread)) = (self.namer(agent), self.handed_thread(agent))
-        else {
+        let (Some(program), Some(thread)) = (self.namer(agent), self.handed_thread(agent)) else {
             return;
         };
         let Ok(run) = Run::new(namer::CAP).map(Arc::new) else {
             return;
         };
-        log!("browser: task {agent} naming with {}", cli.id());
+        log!("browser: task {agent} naming");
         self.tasks.naming.insert(agent.to_string(), run.clone());
         cx.notify();
         let running = run.clone();
-        let named =
-            cx.background_spawn(async move { namer::name(&running, cli, &program, &thread) });
+        let named = cx.background_spawn(async move { namer::name(&running, &program, &thread) });
         let agent = agent.to_string();
         cx.spawn(async move |agents, cx| {
             let named = named.await;
@@ -107,6 +90,12 @@ impl Agents {
 
     pub(super) fn stop_naming(&mut self, agent: &str) {
         if let Some(run) = self.tasks.naming.remove(agent) {
+            run.end();
+        }
+    }
+
+    pub(in crate::agents) fn stop_all_naming(&mut self) {
+        for (_, run) in self.tasks.naming.drain() {
             run.end();
         }
     }

@@ -214,17 +214,21 @@ const KEPT: [&str; 18] = [
 
 fn environment(
     var: impl Fn(&str) -> Option<OsString>,
-    program: &Program,
+    path: Option<&str>,
     folder: &Path,
+    boxed: bool,
 ) -> Vec<(OsString, OsString)> {
+    let own_config = |name: &&str| boxed && *name == crate::agents::runner::CLAUDE_CONFIG_DIR;
     let mut set: Vec<(OsString, OsString)> = (KEPT.iter())
+        .filter(|name| !own_config(name))
         .filter_map(|name| Some((OsString::from(name), var(name)?)))
         .collect();
-    if let Some(path) = &program.path {
+    if let Some(path) = path {
         set.push(("PATH".into(), path.into()));
     }
-    for (name, value) in &program.sets {
-        set.push((name.into(), value.clone()));
+    if boxed {
+        let homes = crate::agents::wall::claude_sets().into_iter();
+        set.extend(homes.map(|(name, home)| (name.into(), home.into())));
     }
     for name in crate::agents::runner::CLAUDE_WALLED {
         set.push((name.into(), "1".into()));
@@ -240,7 +244,6 @@ pub struct Program {
     pub path: Option<String>,
     pub model: Option<String>,
     pub boxed: bool,
-    pub sets: Vec<(&'static str, OsString)>,
 }
 
 pub struct Run {
@@ -334,8 +337,9 @@ impl Run {
         command.args(args).current_dir(&self.folder).env_clear();
         command.envs(environment(
             |name| std::env::var_os(name),
-            program,
+            program.path.as_deref(),
             wall.as_ref().and_then(Wall::tmp).unwrap_or(&self.folder),
+            wall.is_some(),
         ));
         if let Some(port) = wall.as_ref().and_then(Wall::port) {
             let proxy = format!("http://127.0.0.1:{port}");

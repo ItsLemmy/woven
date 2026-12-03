@@ -1170,6 +1170,7 @@ impl Agents {
         match on {
             true => self.start(cx),
             false => {
+                self.stop_all_naming();
                 self.end_threads(cx);
                 if !self.other_apps() {
                     self.stop(cx);

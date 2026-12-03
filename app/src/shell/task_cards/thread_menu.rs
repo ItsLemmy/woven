@@ -155,6 +155,7 @@ impl Shell {
         if name.is_empty() || *name == *title {
             return;
         }
+        self.names_asked.remove(&agent);
         self.browser
             .task(agent.clone(), TaskAction::Rename(name.into()), cx);
         self.keep(
@@ -174,17 +175,29 @@ impl Shell {
         };
         let (title, user_named) = (card.title.clone(), card.user_named);
         log!("browser: command generate-name via thread menu");
-        self.browser
-            .task(agent.clone(), TaskAction::GenerateName, cx);
-        self.keep(
-            What::RENAME_THREAD,
-            Some(Edit::RenameThread {
-                agent,
-                title,
-                user_named,
-            }),
-            cx,
-        );
+        self.names_asked.insert(agent.clone(), (title, user_named));
+        self.browser.task(agent, TaskAction::GenerateName, cx);
+    }
+
+    pub(in crate::shell) fn names_landed(&mut self, cards: &[Card]) -> Vec<Edit> {
+        let mut landed = Vec::new();
+        self.names_asked.retain(|agent, (title, user_named)| {
+            let Some(card) = cards.iter().find(|card| card.agent == *agent) else {
+                return false;
+            };
+            if card.naming {
+                return true;
+            }
+            if card.title != *title {
+                landed.push(Edit::RenameThread {
+                    agent: agent.clone(),
+                    title: title.clone(),
+                    user_named: *user_named,
+                });
+            }
+            false
+        });
+        landed
     }
 
     pub(in crate::shell) fn thread_renaming(&self, n: u64) -> Option<&Renaming> {

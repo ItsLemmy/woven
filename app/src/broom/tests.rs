@@ -223,14 +223,7 @@ fn a_run_takes_the_users_sign_in_and_nothing_of_a_session() {
         }
         _ => None,
     };
-    let program = Program {
-        program: "/found/bin/claude".into(),
-        path: Some("/found/bin".into()),
-        model: None,
-        boxed: false,
-        sets: Vec::new(),
-    };
-    let set = environment(user, &program, Path::new("/run"));
+    let set = environment(user, Some("/found/bin"), Path::new("/run"), false);
     let value = |name: &str| {
         set.iter()
             .find(|(set, _)| set == name)
@@ -247,6 +240,26 @@ fn a_run_takes_the_users_sign_in_and_nothing_of_a_session() {
     ] {
         assert!(value(name).is_none(), "{name}");
     }
+}
+
+#[test]
+fn a_boxed_run_signs_in_from_the_claude_home_the_wall_lets_it_read() {
+    let user = |name: &str| match name {
+        "CLAUDE_CONFIG_DIR" => Some(OsString::from("/home/someone/.claude-work")),
+        _ => None,
+    };
+    let configs = |boxed: bool| -> Vec<OsString> {
+        (environment(user, None, Path::new("/run"), boxed).into_iter())
+            .filter(|(name, _)| name == "CLAUDE_CONFIG_DIR")
+            .map(|(_, value)| value)
+            .collect()
+    };
+    let home = crate::agents::wall::claude_home();
+    assert_eq!(configs(true), [home.into_os_string()]);
+    assert_eq!(
+        configs(false),
+        [OsString::from("/home/someone/.claude-work")]
+    );
 }
 
 #[cfg(unix)]
@@ -293,7 +306,6 @@ impl StandIn {
             path: Some(path),
             model: None,
             boxed: false,
-            sets: Vec::new(),
         }
     }
 

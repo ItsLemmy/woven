@@ -3,6 +3,10 @@ use super::*;
 const ASKED: &str = "Find me a flight to Lisbon in May";
 
 fn namer_cli(answer: &str) -> PathBuf {
+    namer_cli_after(answer, 0)
+}
+
+fn namer_cli_after(answer: &str, seconds: u64) -> PathBuf {
     let program = fake_cli("namer");
     let said = json!({
         "type": "result",
@@ -12,7 +16,7 @@ fn namer_cli(answer: &str) -> PathBuf {
     let script = format!(
         "#!/bin/sh\ncase \"$1\" in\n\
          --version) echo '2.1.400 (Claude Code)'; exit 0;;\n\
-         --print) echo \"$*\" > \"$0.args\"; cat > \"$0.handed\"; echo '{said}'; exit 0;;\n\
+         --print) echo \"$*\" > \"$0.args\"; cat > \"$0.handed\"; sleep {seconds}; echo '{said}'; exit 0;;\n\
          esac\nexec cat > \"$0.in\"\n"
     );
     std::fs::write(&program, script).unwrap();
@@ -115,4 +119,69 @@ fn no_signed_in_cli_names_no_thread(cx: &mut TestAppContext) {
     set_found(&agents, Ready::SignedIn, cx);
     agents.update(cx, |agents, cx| agents.set_threads(false, cx));
     assert!(!agents.read_with(cx, |agents, _| agents.names_thread(&agent)));
+}
+
+fn settled(agents: &Entity<Agents>, cx: &mut TestAppContext) {
+    for _ in 0..300 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(agents.read_with(cx, |agents, _| agents.tasks.naming.is_empty()));
+}
+
+#[gpui::test]
+fn archiving_a_thread_stops_its_naming_and_drops_the_name(cx: &mut TestAppContext) {
+    let program = namer_cli_after("Flights to Lisbon", 1);
+    let (agents, _browser) = ready(Some(program), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+    let before = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().title.clone());
+
+    generate(&agents, &agent, cx);
+    agents.update(cx, |agents, cx| agents.dismiss_task(&agent, cx));
+    assert!(!naming(&agents, &agent, cx));
+    settled(&agents, cx);
+    let title = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().title.clone());
+    assert_eq!(title, before);
+}
+
+#[gpui::test]
+fn quitting_stops_every_naming(cx: &mut TestAppContext) {
+    let program = namer_cli_after("Flights to Lisbon", 1);
+    let (agents, _browser) = ready(Some(program), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+
+    generate(&agents, &agent, cx);
+    agents.update(cx, |agents, cx| agents.end_tasks(false, cx));
+    assert!(agents.read_with(cx, |agents, _| agents.tasks.naming.is_empty()));
+}
+
+#[gpui::test]
+fn turning_threads_off_stops_their_naming(cx: &mut TestAppContext) {
+    let program = namer_cli_after("Flights to Lisbon", 1);
+    let (agents, _browser) = ready(Some(program), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+
+    generate(&agents, &agent, cx);
+    agents.update(cx, |agents, cx| agents.set_threads(false, cx));
+    assert!(!naming(&agents, &agent, cx));
+}
+
+#[gpui::test]
+fn a_private_windows_thread_is_never_handed_to_be_named(cx: &mut TestAppContext) {
+    const PRIVATE: u64 = 9;
+    let program = namer_cli("Flights to Lisbon");
+    let (agents, browser) = ready(Some(program), cx);
+    browser.private.borrow_mut().push(PRIVATE);
+    let agent = agents
+        .update(cx, |agents, cx| {
+            agents.start_task(Cli::Claude, ASKED, page(), PRIVATE, Tier::default(), cx)
+        })
+        .expect("started");
+    cx.run_until_parked();
+    assert!(!agents.read_with(cx, |agents, _| agents.names_thread(&agent)));
+    generate(&agents, &agent, cx);
+    assert!(!naming(&agents, &agent, cx));
 }

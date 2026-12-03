@@ -2296,19 +2296,58 @@ fn generate_name_asks_for_a_name_and_undoes_to_the_one_before(cx: &mut TestAppCo
     cx.run_until_parked();
     assert_eq!(thread_calls(&host), ["task task-1 GenerateName"]);
 
-    shell.update(cx, |shell, cx| {
-        let named = Card {
-            title: "Flights to Lisbon".into(),
+    let set = |card: Card, cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| shell.set_task_cards(vec![card], cx));
+    };
+    set(
+        Card {
+            naming: true,
             ..card(1, Dot::Done)
-        };
-        shell.set_task_cards(vec![named], cx)
-    });
+        },
+        cx,
+    );
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(
+        thread_calls(&host),
+        Vec::<String>::new(),
+        "nothing named yet"
+    );
+
+    let named = Card {
+        title: "Flights to Lisbon".into(),
+        user_named: true,
+        ..card(1, Dot::Done)
+    };
+    set(named, cx);
     cx.simulate_keystrokes("cmd-z");
     cx.run_until_parked();
     assert_eq!(
         thread_calls(&host),
         ["task task-1 GiveBackName(\"Find a flight to Lisbon\")"]
     );
+}
+
+#[gpui::test]
+fn a_name_that_never_came_leaves_nothing_to_undo(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    keyed(&shell, cx);
+    host.names_threads.set(true);
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Generate Name", cx));
+    cx.run_until_parked();
+    host.take();
+    shell.update(cx, |shell, cx| {
+        let naming = Card {
+            naming: true,
+            ..card(1, Dot::Done)
+        };
+        shell.set_task_cards(vec![naming], cx);
+        shell.set_task_cards(vec![card(1, Dot::Done)], cx);
+    });
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(thread_calls(&host), Vec::<String>::new());
 }
 
 #[test]

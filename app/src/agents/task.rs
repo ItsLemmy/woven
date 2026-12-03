@@ -1764,7 +1764,6 @@ impl Agents {
             path: found.path.clone(),
             model: Some(self.task_model(Cli::Claude).to_string()).filter(|model| !model.is_empty()),
             boxed: self.runs(Cli::Claude) == super::wall::Runs::Boxed,
-            sets: Vec::new(),
         })
     }
 
@@ -3182,6 +3181,7 @@ impl Agents {
 
     pub fn dismiss_task(&mut self, agent: &str, cx: &mut Context<Self>) {
         self.stop_task(agent, cx);
+        self.stop_naming(agent);
         let Some(task) = self.task_mut(agent) else {
             return;
         };
@@ -3337,6 +3337,7 @@ impl Agents {
     }
 
     pub fn end_tasks(&mut self, spaces: bool, cx: &mut Context<Self>) {
+        self.stop_all_naming();
         self.keep_at_quit();
         let sessions = (self.tasks.tasks.iter())
             .filter(|task| task.session.is_some())

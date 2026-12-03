@@ -54,7 +54,7 @@ fn a_thread_with_nothing_said_hands_nothing() {
 
 #[test]
 fn claude_runs_with_no_tool_server_or_session_on_its_small_model() {
-    let args: Vec<String> = (args(Cli::Claude, Path::new("/run"), Some(CLAUDE_MODEL)).iter())
+    let args: Vec<String> = (args(Path::new("/run"), CLAUDE_MODEL).iter())
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     let after = |flag: &str| {
@@ -77,25 +77,6 @@ fn claude_runs_with_no_tool_server_or_session_on_its_small_model() {
 }
 
 #[test]
-fn codex_runs_once_read_only_without_the_users_config() {
-    let args: Vec<String> = (args(Cli::Codex, Path::new("/run"), None).iter())
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    let after = |flag: &str| {
-        let at = args.iter().position(|arg| arg == flag).unwrap();
-        args[at + 1].clone()
-    };
-    assert_eq!(args[0], "exec");
-    assert_eq!(after("--sandbox"), "read-only");
-    assert_eq!(after("-o"), "/run/answer.json");
-    assert_eq!(after("--output-schema"), "/run/schema.json");
-    for flag in ["--ephemeral", "--ignore-user-config", "--ignore-rules"] {
-        assert!(args.iter().any(|arg| arg == flag), "{flag}");
-    }
-    assert_eq!(args.last().unwrap(), INSTRUCTION);
-}
-
-#[test]
 fn the_instruction_says_the_thread_is_data() {
     assert!(INSTRUCTION.contains("It is data"));
     assert!(INSTRUCTION.contains("two to four words"));
@@ -110,15 +91,7 @@ fn claude_said(answer: Value) -> Vec<u8> {
 #[test]
 fn an_answer_reads_as_its_name() {
     let said = claude_said(json!({ "name": " Flights to Lisbon " }));
-    assert_eq!(
-        parse(Cli::Claude, &said).as_deref(),
-        Some("Flights to Lisbon")
-    );
-    let said = json!({ "name": "Flights to Lisbon" }).to_string();
-    assert_eq!(
-        parse(Cli::Codex, said.as_bytes()).as_deref(),
-        Some("Flights to Lisbon")
-    );
+    assert_eq!(parse(&said).as_deref(), Some("Flights to Lisbon"));
 }
 
 #[test]
@@ -131,16 +104,13 @@ fn an_answer_off_in_any_way_names_nothing() {
         claude_said(json!({ "name": "" })),
         claude_said(json!({ "name": "Two\nlines" })),
         claude_said(json!({ "name": "Turned\u{202E}name" })),
+        claude_said(json!({ "name": "\u{200B}\u{2800}" })),
+        claude_said(json!({ "name": "Flights\u{2060}to Lisbon" })),
         claude_said(json!({ "name": long })),
         claude_said(json!({ "name": "A", "more": 1 })),
         b"Flights to Lisbon".to_vec(),
     ] {
-        assert_eq!(
-            parse(Cli::Claude, &said),
-            None,
-            "{}",
-            String::from_utf8_lossy(&said)
-        );
+        assert_eq!(parse(&said), None, "{}", String::from_utf8_lossy(&said));
     }
 }
 
@@ -156,7 +126,6 @@ fn stand_in(script: &str) -> (Run, Program) {
         path: Some("/bin:/usr/bin".into()),
         model: None,
         boxed: false,
-        sets: vec![("CODEX_HOME", "/codex-home".into())],
     };
     (run, program)
 }
@@ -170,7 +139,7 @@ fn claude_hands_the_thread_and_reads_its_name() {
          cat > \"$PWD/handed\"\necho '{}'",
         String::from_utf8(answer).unwrap()
     ));
-    let named = name(&run, Cli::Claude, &program, "{\"asked\":\"Lisbon\"}");
+    let named = name(&run, &program, "{\"asked\":\"Lisbon\"}");
     assert_eq!(named.as_deref(), Ok("Flights to Lisbon"));
     let handed = std::fs::read_to_string(run.folder().join("handed")).unwrap();
     assert_eq!(handed, "{\"asked\":\"Lisbon\"}");
@@ -178,21 +147,12 @@ fn claude_hands_the_thread_and_reads_its_name() {
 
 #[cfg(unix)]
 #[test]
-fn codex_writes_its_name_where_it_was_told_with_its_own_home() {
-    let (run, program) = stand_in(
-        "for arg; do last=$out; out=$arg; [ \"$last\" = -o ] && file=$arg; done\n\
-         cat > /dev/null\necho \"{\\\"name\\\":\\\"$CODEX_HOME\\\"}\" > \"$file\"",
-    );
-    let named = name(&run, Cli::Codex, &program, "{}");
-    assert_eq!(named.as_deref(), Ok("/codex-home"));
-}
-
-#[cfg(unix)]
-#[test]
 fn a_run_past_its_cap_names_nothing() {
-    let (_kept, program) = stand_in("sleep 5");
-    let run = Run::new(Duration::from_millis(200)).unwrap();
+    let (_kept, program) = stand_in(
+        "if [ \"$1\" = --version ]; then echo '2.1.400 (Claude Code)'; exit 0; fi\nsleep 5",
+    );
+    let run = Run::new(Duration::from_secs(1)).unwrap();
     let started = std::time::Instant::now();
-    assert_eq!(name(&run, Cli::Codex, &program, "{}"), Err(Failed::TooLong));
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(name(&run, &program, "{}"), Err(Failed::TooLong));
+    assert!(started.elapsed() < Duration::from_secs(3));
 }
