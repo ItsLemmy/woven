@@ -142,8 +142,10 @@ pub(crate) fn show_window_held_for_first_run(cx: &mut App) {
         });
         #[cfg(target_os = "macos")]
         if let Some(handle) = handle {
-            cx.update_window(handle, |_, window, cx| window.draw_and_present(cx))
-                .ok();
+            cx.update_window(handle, |_, window, cx| {
+                browser::glass::plain(|| window.draw_and_present(cx))
+            })
+            .ok();
         }
         unsafe { platform::host_show_window(ui_view) };
         if let Some(handle) = handle {
@@ -375,7 +377,9 @@ pub(crate) fn open_window_as(
     #[cfg(target_os = "macos")]
     let drawn = !first
         && cx
-            .update_window(window.into(), |_, window, cx| window.draw_and_present(cx))
+            .update_window(window.into(), |_, window, cx| {
+                browser::glass::plain(|| window.draw_and_present(cx))
+            })
             .is_ok();
     #[cfg(not(target_os = "macos"))]
     let drawn = false;

@@ -207,7 +207,10 @@ pub fn placed() -> impl IntoElement {
             (host.in_step)(window);
             if (host.place)(window, &placed.plates) {
                 log!("browser: glass placed in step, {}", placed.plates.len());
-                PLACED.with_borrow_mut(|was| was.insert(window_id, placed));
+                PLACED.with_borrow_mut(|was| match placed.plates.is_empty() {
+                    true => was.remove(&window_id),
+                    false => was.insert(window_id, placed),
+                });
             } else {
                 log!("browser: glass not placed, the window isn't ready");
             }

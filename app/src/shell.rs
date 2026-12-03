@@ -3375,6 +3375,7 @@ impl Shell {
         if !entered || !self.page_fullscreen {
             self.browser.full_screen_note(entered, cx);
         }
+        cx.notify();
     }
 
     pub(crate) fn window_corner(&self) -> f32 {
