@@ -5323,6 +5323,7 @@ const NO_EDGE_REVEAL: &str = "no-edge-reveal";
 const NO_RECENT: &str = "no-recent-in-cards";
 const RECENT_SITES_OFF: &str = "recent-off-sites";
 const SIDEBAR_RIGHT: &str = "sidebar-right";
+const TILES_WIDTH: &str = "tiles-width";
 
 fn off(name: &str) -> bool {
     std::path::Path::new(&format!("{}/{name}", crate::profile_dir())).exists()
@@ -5339,6 +5340,9 @@ fn set_off(name: &str, is_off: bool) {
 pub fn read_switches(cx: &mut App) {
     cx.set_global(shell::SidebarEdge(!off(NO_EDGE_REVEAL)));
     cx.set_global(shell::SidebarRight(off(SIDEBAR_RIGHT)));
+    if let Some(width) = kept_tiles_width() {
+        cx.set_global(shell::TilesWidth(width));
+    }
     browser::recent::set_switches(!off(NO_RECENT), recent_sites_off(), cx);
 }
 
@@ -5369,6 +5373,20 @@ pub fn set_recent_site(site: &str, on: bool, cx: &mut App) {
     _ = match sites.is_empty() {
         true => std::fs::remove_file(path),
         false => std::fs::write(path, sites.join("\n") + "\n"),
+    };
+}
+
+fn kept_tiles_width() -> Option<f32> {
+    std::fs::read_to_string(format!("{}/{TILES_WIDTH}", crate::profile_dir()))
+        .ok()
+        .and_then(|width| width.trim().parse().ok())
+}
+
+pub fn keep_tiles_width(width: f32) {
+    let path = format!("{}/{TILES_WIDTH}", crate::profile_dir());
+    _ = match width == browser::tokens::shell::task::RAIL_WIDTH {
+        true => std::fs::remove_file(path),
+        false => std::fs::write(path, format!("{width}\n")),
     };
 }
 

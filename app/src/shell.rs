@@ -152,7 +152,9 @@ mod undo_tests;
 mod window_corner_tests;
 #[cfg(test)]
 mod window_move_tests;
-pub use conversation::{bind_keys as bind_conversation_keys, send_agents, send_past_stand_ins};
+pub use conversation::{
+    TilesWidth, bind_keys as bind_conversation_keys, send_agents, send_past_stand_ins,
+};
 mod picture;
 mod recent_downloads;
 mod recent_tabs;

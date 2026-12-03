@@ -1603,6 +1603,10 @@ impl Browser for Recorder {
 
     fn set_sidebar_width(&self, _: f32, _: &mut App) {}
 
+    fn keep_tiles_width(&self, width: f32, _: &mut App) {
+        self.record(format!("keep tiles width {width}"));
+    }
+
     fn hide_reveal(&self, _: &mut App) {}
 
     fn show_edge_knot(&self, top: f32, width: f32, height: f32, _: &mut App) {

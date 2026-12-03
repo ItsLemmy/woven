@@ -1621,6 +1621,10 @@ impl Browser for Engine {
         unsafe { bc::bc_window_set_sidebar_width(self.window, width.into()) };
     }
 
+    fn keep_tiles_width(&self, width: f32, _: &mut App) {
+        crate::settings::keep_tiles_width(width);
+    }
+
     fn detent(&self, _: &mut App) {
         if unsafe { bc::bc_haptics() } {
             unsafe { platform::host_detent() };

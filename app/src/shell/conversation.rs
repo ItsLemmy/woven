@@ -92,6 +92,9 @@ use crate::tokens::toast::{CHIP_FILL, CHIP_GAP, CHIP_HEIGHT, CHIP_RADIUS, CHIP_X
 
 actions!(conversation, [SendReply, SendReplyOtherWay, StopTask]);
 
+pub use divider::TilesWidth;
+
+mod divider;
 mod ilo_keys;
 mod markdown;
 mod motion;
@@ -322,6 +325,7 @@ pub struct TalkView {
     drawn_pages: Cell<Option<bool>>,
     rail_slide: Cell<Option<(bool, Instant)>>,
     rail_held: Cell<bool>,
+    rail_drag: Option<divider::RailDrag>,
     a11y: bool,
     spoken: Option<(usize, SharedString)>,
     answer_due: bool,
@@ -529,6 +533,7 @@ impl Shell {
                         drawn_pages: Cell::default(),
                         rail_slide: Cell::default(),
                         rail_held: Cell::default(),
+                        rail_drag: None,
                         a11y: false,
                         spoken: None,
                         answer_due: false,
@@ -1837,12 +1842,18 @@ impl TalkView {
         })
     }
 
-    fn rail(&self, across: bool, look: &Look, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn rail(
+        &self,
+        across: bool,
+        width: f32,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         self.drawn.borrow_mut().clear();
         self.crashed_drawn.borrow_mut().clear();
         let palette = look.palette;
         let tabs = (self.shown.as_ref()).map_or_else(Vec::new, |shown| shown.tabs.clone());
-        let high = RAIL_WIDTH * PICTURE_HEIGHT / PICTURE_WIDTH;
+        let high = width * PICTURE_HEIGHT / PICTURE_WIDTH;
         let shell = self.shell.upgrade();
         let tiles = tabs.iter().enumerate().map(|(index, (tab, site))| {
             let tab = *tab;
@@ -1925,7 +1936,7 @@ impl TalkView {
             let picture = div()
                 .relative()
                 .w_full()
-                .h(px(TILE_PICTURE))
+                .h(px(TILE_PICTURE * width / RAIL_WIDTH))
                 .overflow_hidden()
                 .children(blank)
                 .child(paint)
@@ -2090,7 +2101,7 @@ impl TalkView {
                 .id(("conversation-page", tab))
                 .relative()
                 .flex_none()
-                .w(px(RAIL_WIDTH))
+                .w(px(width))
                 .rounded(px(TILE_RADIUS))
                 .bg(rgba(fill))
                 .overflow_hidden()
@@ -5237,9 +5248,9 @@ fn drawn_as(rows: &RowsDrawn, name: String) -> impl IntoElement {
     .size_full()
 }
 
-fn slid_column(wide: f32, open: f32) -> (f32, f32) {
+fn slid_column(wide: f32, open: f32, rail: f32) -> (f32, f32) {
     let rest = |open: f32| {
-        let room = wide - (RAIL_WIDTH + RAIL_EDGE) * open;
+        let room = wide - (rail + RAIL_EDGE) * open;
         let inset = ((room - COLUMN) / 2.).max(INSET);
         let lines = (COLUMN + 2. * TRACE_HANG).min(room - 2. * INSET);
         (inset, (room - lines) / 2. - inset)
@@ -5626,8 +5637,9 @@ impl Render for TalkView {
             now,
             still,
         );
-        let slid =
-            (sliding && !standing && !across).then(|| slid_column(f32::from(wide), rail_open));
+        let width = self.rail_width(f32::from(wide), cx);
+        let slid = (sliding && !standing && !across)
+            .then(|| slid_column(f32::from(wide), rail_open, width));
         let middle = shut(
             div()
                 .flex_1()
@@ -5674,10 +5686,11 @@ impl Render for TalkView {
                     .flex_none()
                     .w_full()
                     .mb(px(RAIL_GAP))
-                    .child(
-                        self.tiles
-                            .over(self.rail(true, &look, cx), self.drawn.clone(), held),
-                    )
+                    .child(self.tiles.over(
+                        self.rail(true, RAIL_WIDTH, &look, cx),
+                        self.drawn.clone(),
+                        held,
+                    ))
             }))
             .child(middle)
             .children(
@@ -5694,19 +5707,19 @@ impl Render for TalkView {
         let rail = (rail_open > 0.).then(|| {
             div()
                 .flex_none()
-                .w(px((RAIL_WIDTH + RAIL_EDGE) * rail_open))
+                .w(px((width + RAIL_EDGE) * rail_open))
                 .h_full()
                 .overflow_hidden()
                 .child(
                     div()
-                        .w(px(RAIL_WIDTH))
+                        .w(px(width))
                         .h_full()
                         .py(px(RAIL_EDGE))
                         .flex()
                         .flex_col()
                         .children(beside.then(|| {
                             (self.tiles).over(
-                                self.rail(false, &look, cx),
+                                self.rail(false, width, &look, cx),
                                 self.drawn.clone(),
                                 held || sliding,
                             )
@@ -5723,12 +5736,24 @@ impl Render for TalkView {
         } else if standing {
             self.tiles.end_all(cx);
         }
+        if !beside {
+            self.rail_drag = None;
+        }
+        let divider = (beside && !sliding && !look.behind).then(|| {
+            let right = width + RAIL_EDGE + slid.map_or(INSET, |(inset, _)| inset) / 2.;
+            let divider = self.divider(right, f32::from(wide), |ink| palette.text(ink), cx);
+            #[cfg(test)]
+            let divider = divider.child(drawn_as(&look.rows_drawn, "conversation-divider".into()));
+            divider
+        });
         let column = div()
+            .relative()
             .size_full()
             .flex()
             .when(opacity < 1., |column| column.opacity(opacity))
             .child(column)
-            .children(rail);
+            .children(rail)
+            .children(divider);
         let drawn = self.drawn_at.clone();
         let root = div()
             .id("conversation")
