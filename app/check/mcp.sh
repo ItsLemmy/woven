@@ -798,9 +798,12 @@ taken_over() {
     fail "after $2, the agent's call on tab $1 answered: $refused"
   asks="^browser: agent mcp-client asks for $1 back: To finish the check\$"
   asked=$(grep -c "$asks" "$log" || true)
+  offered=$(grep -c '^browser: ilo line [0-9]* Hand Back at ' "$log" || true)
   request ask_for_tab "{\"tab\":$1,\"reason\":\"To finish the check\"}" >&4
   await_more "$asks" "$asked" ||
     fail "ask_for_tab for tab $1, taken over by $2, didn't ask on ilo's line"
+  await_more '^browser: ilo line [0-9]* Hand Back at ' "$offered" ||
+    fail "ask_for_tab for tab $1, taken over by $2, drew no Hand Back on ilo's line"
   ilo_press "Hand Back"
   back=$(next_answer) || fail "the browser didn't answer ask_for_tab for tab $1, taken over by $2"
   back=$(printf '%s\n' "$back" | answered ask_for_tab)

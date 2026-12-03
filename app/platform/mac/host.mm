@@ -270,10 +270,11 @@ void (*g_ui_keyboard_left)(void* ui_view);
 
 bool OverWatchedTile(NSView* ui_view, NSPoint in_window) {
   Class tile = NSClassFromString(@"BrowserCoreTileView");
+  SEL watched = NSSelectorFromString(@"watched");
   for (NSView* each in ui_view.subviews) {
     if ([each isKindOfClass:tile] && !each.hidden && each.alphaValue > 0 &&
-        [[each valueForKey:@"watched"] boolValue] &&
-        NSPointInRect([each convertPoint:in_window fromView:nil], each.bounds)) {
+        NSPointInRect([each convertPoint:in_window fromView:nil], each.bounds) &&
+        [each respondsToSelector:watched] && [[each valueForKey:@"watched"] boolValue]) {
       return true;
     }
   }
