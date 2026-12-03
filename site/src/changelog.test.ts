@@ -42,4 +42,14 @@ describe("the changelog", () => {
       if (release.urgent) expect(release.changes.some((one) => one.kind === "security")).toBe(true);
     }
   });
+
+  it("never opens a platform-scoped change with a redundant OS prefix", () => {
+    for (const release of RELEASES) {
+      for (const change of release.changes) {
+        if (change.only) {
+          expect(change.text).not.toMatch(/^On (?:the Mac|Windows|Linux)\b/i);
+        }
+      }
+    }
+  });
 });

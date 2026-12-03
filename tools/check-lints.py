@@ -2,6 +2,7 @@
 
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
@@ -428,10 +429,273 @@ def quiet_host_lines():
     return found
 
 
+CPP_IN_C = re.compile(r"\b(?:class|namespace|template)\b|\bstd::")
+
+
+def c_header_syntax():
+    path = "core/public/browser_core.h"
+    if not (ROOT / path).exists():
+        return []
+    found = []
+    text = read(path)
+    code = blank(text)
+    cpp_depth = 0
+    for n, line in enumerate(code.splitlines(), 1):
+        stripped = line.strip()
+        if re.match(r"#\s*if(?:def\s+__cplusplus|\s+.*__cplusplus)", stripped):
+            cpp_depth += 1
+            continue
+        if cpp_depth > 0:
+            if re.match(r"#\s*if", stripped):
+                cpp_depth += 1
+            elif re.match(r"#\s*endif\b", stripped):
+                cpp_depth -= 1
+            continue
+        if CPP_IN_C.search(line):
+            found.append((path, n, "C++ syntax outside `#ifdef __cplusplus`: core/public/browser_core.h "
+                          "crosses two C++ standard libraries and must remain plain C"))
+    cc = shutil.which("cc")
+    if cc and not found:
+        res = subprocess.run([cc, "-fsyntax-only", "-x", "c", "-std=c11", "-I",
+                              str(ROOT / "core/public"), str(ROOT / path)],
+                             capture_output=True, text=True)
+        if res.returncode != 0:
+            msg = (res.stderr or res.stdout).strip().splitlines()[0]
+            found.append((path, 1, f"core/public/browser_core.h fails plain C11 syntax check: {msg}"))
+    return found
+
+
+SPIKE_REF = re.compile(r"(?<![A-Za-z0-9_-])spikes/")
+
+
+def spikes_isolation():
+    found = []
+    for path in tracked("app", "core", "mobile", "site", "engine", "tools"):
+        if path.endswith(".md") or path in ("tools/check-lints.py", "tools/check-lints-test.py"):
+            continue
+        text = read(path)
+        for n, line in enumerate(text.splitlines(), 1):
+            if SPIKE_REF.search(line):
+                found.append((path, n, "code outside spikes/ references spikes/: rewrite proven "
+                              "spike code into the real tree instead of depending on spikes/"))
+    return found
+
+
+GLASS_API = re.compile(r"\.glassEffect(?:Transition)?\s*\(")
+GLASS_ID = re.compile(r"\.glassEffectID\s*\(")
+GLASS_INTERACTIVE = re.compile(r"\.interactive\s*\(")
+
+
+def mobile_glass_boundaries():
+    found = []
+    glass_home = "mobile/ios/App/Look/Glass.swift"
+    for path in tracked("mobile/ios/App"):
+        if not path.endswith(".swift"):
+            continue
+        code = blank(read(path))
+        for m in GLASS_ID.finditer(code):
+            line = code.count("\n", 0, m.start()) + 1
+            found.append((path, line, "SwiftUI's glassEffectID redraws glass every frame: use "
+                          "Morphed (App/Look/Morphed.swift) instead"))
+        if path != glass_home:
+            for m in GLASS_API.finditer(code):
+                line = code.count("\n", 0, m.start()) + 1
+                found.append((path, line, f"glassEffect outside {glass_home}: every Liquid Glass "
+                              "surface belongs in Glass.swift"))
+        else:
+            for m in GLASS_INTERACTIVE.finditer(code):
+                line = code.count("\n", 0, m.start()) + 1
+                found.append((path, line, "SwiftUI glass must not be interactive in Glass.swift"))
+    return found
+
+
+DESKTOP_PATH_REF = re.compile(r"(?:\.\./)+((?:app|core|engine|tools)/[A-Za-z0-9_./-]+)|"
+                              r'appending\(path:\s*"((?:app|core|engine|tools)/[^"]+)"\)')
+
+
+def mobile_desktop_triggers():
+    ci_changes = ROOT / ".github/scripts/ci-changes.cjs"
+    if not ci_changes.exists():
+        return []
+    all_tracked = set(tracked("app", "core", "engine", "tools"))
+    refs = []
+    for path in tracked("mobile"):
+        if path.endswith(".md"):
+            continue
+        text = read(path)
+        for m in DESKTOP_PATH_REF.finditer(text):
+            target = m.group(1) or m.group(2)
+            if target in all_tracked:
+                refs.append((path, text.count("\n", 0, m.start()) + 1, target))
+    if not refs:
+        return []
+    node = shutil.which("node")
+    if not node:
+        return []
+    targets = sorted({t for _, _, t in refs})
+    script = (
+        "const { decide } = require(process.argv[1]);"
+        "for (const f of process.argv.slice(2)) {"
+        "  if (!decide([f]).mobile_ios) console.log(f);"
+        "}"
+    )
+    res = subprocess.run([node, "-e", script, str(ci_changes), *targets],
+                         capture_output=True, text=True, check=True)
+    uncovered = set(res.stdout.splitlines())
+    return [
+        (path, line, f"mobile/ reads desktop file {target} without a matching rule in "
+         "JOBS.mobile_ios (.github/scripts/ci-changes.cjs)")
+        for path, line, target in refs if target in uncovered
+    ]
+
+
+SITE_REACT_HOOK = re.compile(
+    r"\b(?:useState|useEffect|useLayoutEffect|useReducer|useRef|useCallback|useMemo)\b"
+)
+SITE_JSX_HANDLER = re.compile(
+    r"\bon(?:Click|Change|Submit|Input|KeyDown|KeyUp|MouseDown|MouseUp)\s*="
+)
+SITE_HASH_LINK = re.compile(r'href\s*=\s*"(/[^"#]+#[^"]+)"')
+SITE_VIDEO_TAG = re.compile(r"<video\b[^>]*>", re.S)
+SITE_EXT_SCRIPT = re.compile(r"""<script\b[^>]*\bsrc\s*=\s*["']https?://""", re.I)
+
+
+def site_static_rules():
+    found = []
+    for path in tracked("site/src"):
+        if not path.endswith((".ts", ".tsx")) or ".test." in path or path.endswith("routeTree.gen.ts"):
+            continue
+        text = read(path)
+        code = blank(text)
+        for m in SITE_REACT_HOOK.finditer(code):
+            line = code.count("\n", 0, m.start()) + 1
+            found.append((path, line, f"{m.group(0)} never runs on prerendered static pages: "
+                          "put browser behavior in site/src/page.ts"))
+        for m in SITE_JSX_HANDLER.finditer(code):
+            line = code.count("\n", 0, m.start()) + 1
+            found.append((path, line, f"JSX handler {m.group(0)} never runs without client React: "
+                          "wire interactions in site/src/page.ts"))
+        for m in SITE_HASH_LINK.finditer(text):
+            line = text.count("\n", 0, m.start()) + 1
+            found.append((path, line, f"internal hash link {m.group(1)!r} makes the prerender "
+                          "crawler emit a bogus page: link to the page path without #"))
+        for m in SITE_VIDEO_TAG.finditer(text):
+            if not re.search(r"\bmuted\b", m.group(0)):
+                line = text.count("\n", 0, m.start()) + 1
+                found.append((path, line, "<video> on site/ must carry muted"))
+        for m in SITE_EXT_SCRIPT.finditer(text):
+            line = text.count("\n", 0, m.start()) + 1
+            found.append((path, line, "external <script> URL forbidden on site/ (no third-party scripts)"))
+        if path.startswith("site/src/routes/") and path.endswith(".tsx") and not path.endswith(
+                ("__root.tsx", "$.tsx")):
+            if "pageHead(" not in code and "platformHead(" not in code:
+                found.append((path, 1, "site route does not set its head via pageHead or platformHead "
+                              "(site/src/seo.ts)"))
+    return found
+
+
+OURS_PATCH_NAME = re.compile(r"^chromium-[a-z0-9]+-[a-z0-9.-]+\.patch$")
+UPSTREAM_REF = re.compile(r"(?:https?://|\bcommit\b|[0-9a-f]{7,40}\b|upstream|chromium|helium|ardia)", re.I)
+
+
+def engine_patch_rules():
+    series_path = "engine/series"
+    if not (ROOT / series_path).exists():
+        return []
+    found = []
+    series = []
+    for n, raw in enumerate(read(series_path).splitlines(), 1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        rel = stripped.split()[0]
+        series.append(rel)
+        if not (ROOT / "engine/patches" / rel).exists():
+            found.append((series_path, n, f"engine/series lists missing patch engine/patches/{rel}"))
+    series_set = set(series)
+    for folder in ("engine/patches/ours", "engine/patches/mac", "engine/patches/helium",
+                   "engine/patches/ardia", "engine/patches/upstream"):
+        for path in tracked(folder):
+            if not path.endswith(".patch"):
+                continue
+            rel = path.removeprefix("engine/patches/")
+            if rel not in series_set:
+                found.append((path, 1, f"{path} is not listed in engine/series"))
+            if folder in ("engine/patches/ours", "engine/patches/mac"):
+                name = pathlib.PurePath(path).name
+                if not OURS_PATCH_NAME.fullmatch(name):
+                    found.append((path, 1, f"{name} must match chromium-<area>-<what>.patch"))
+            else:
+                header = read(path).split("\n--- ")[0].split("\ndiff --git")[0]
+                if not UPSTREAM_REF.search(header):
+                    found.append((path, 1, "copied/upstream patch must name its source and commit "
+                                  "in its header"))
+    return found
+
+
+STABLE_RELEASE_CMD = re.compile(r'gh release create\s+(?:"?v\$version"?|"\$TAG")')
+
+
+def non_release_latest_false():
+    found = []
+    for path in tracked(".github/workflows", "tools", "engine"):
+        if not path.endswith((".yml", ".yaml", ".sh")) or path.endswith("-test.sh"):
+            continue
+        lines = read(path).splitlines()
+        i = 0
+        while i < len(lines):
+            if "gh release create " in lines[i] and not lines[i].lstrip().startswith("#"):
+                start = i + 1
+                cmd = lines[i]
+                while cmd.rstrip().endswith("\\") and i + 1 < len(lines):
+                    i += 1
+                    cmd = cmd.rstrip()[:-1] + " " + lines[i].strip()
+                if not STABLE_RELEASE_CMD.search(cmd) and "--latest=false" not in cmd:
+                    found.append((path, start, "non-release `gh release create` must pass "
+                                  "--latest=false so download links never point to it"))
+            i += 1
+    return found
+
+
+def workflow_security_rules():
+    found = []
+    for path in tracked(".github/workflows"):
+        if not path.endswith((".yml", ".yaml")):
+            continue
+        text = read(path)
+        if re.search(r"runs-on:.*self-hosted", text) and re.search(
+                r"^\s*pull_request(?:_target)?\s*:", text, re.M):
+            found.append((path, 1, "workflow using self-hosted runner must not trigger on "
+                          "pull_request / pull_request_target"))
+        lines = text.splitlines()
+        in_run, run_indent = False, 0
+        for idx, line in enumerate(lines, 1):
+            m = re.match(r"^(\s*)(?:-\s*)?run:\s*(.*)$", line)
+            if m:
+                if re.search(r"\$\{\{[^}]*\bsecrets\.", m.group(2)):
+                    found.append((path, idx, "pass secrets through env:, never inline in run:"))
+                if m.group(2).strip() in ("|", "|-", ">", ">-"):
+                    in_run, run_indent = True, len(m.group(1))
+                else:
+                    in_run = False
+                continue
+            if in_run:
+                if not line.strip():
+                    continue
+                if len(line) - len(line.lstrip()) <= run_indent:
+                    in_run = False
+                elif re.search(r"\$\{\{[^}]*\bsecrets\.", line):
+                    found.append((path, idx, "pass secrets through env:, never inline in run:"))
+    return found
+
+
 def main():
     found = (bare_sleeps() + quiet_after_send() + run_places() +
              openbox_takes() + dollar_before_choice() +
-             mac_outside_platform() + quiet_log_lines() + quiet_host_lines())
+             mac_outside_platform() + quiet_log_lines() + quiet_host_lines() +
+             c_header_syntax() + spikes_isolation() + mobile_glass_boundaries() +
+             mobile_desktop_triggers() + site_static_rules() + engine_patch_rules() +
+             non_release_latest_false() + workflow_security_rules())
     for path, line, message in found:
         print(f"::error file={path},line={line}::{message}")
     print(f"{len(found)} found")
