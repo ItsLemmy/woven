@@ -1,5 +1,5 @@
 diff --git a/crates/gpui/src/app/async_context.rs b/crates/gpui/src/app/async_context.rs
-index 7190dff709..d8d98d7440 100644
+index 7190dff..d8d98d7 100644
 --- a/crates/gpui/src/app/async_context.rs
 +++ b/crates/gpui/src/app/async_context.rs
 @@ -179,6 +179,12 @@ impl AsyncApp {
@@ -16,7 +16,7 @@ index 7190dff709..d8d98d7440 100644
      /// The callback is provided a handle to the emitting entity and a reference to the emitted event.
      pub fn subscribe<T, Event>(
 diff --git a/crates/gpui/src/app/test_context.rs b/crates/gpui/src/app/test_context.rs
-index 54b72a63ec..98a3325d1c 100644
+index 54b72a6..98a3325 100644
 --- a/crates/gpui/src/app/test_context.rs
 +++ b/crates/gpui/src/app/test_context.rs
 @@ -223,6 +223,11 @@ impl TestAppContext {
@@ -72,7 +72,7 @@ index 54b72a63ec..98a3325d1c 100644
      pub fn simulate_resize(&self, size: Size<Pixels>) {
          self.simulate_window_resize(self.window, size)
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index 11f0b72406..6a1e603113 100644
+index 11f0b72..9dc2070 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
 @@ -1565,6 +1565,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
@@ -99,7 +99,47 @@ index 11f0b72406..6a1e603113 100644
      pub(crate) hover_style: Option<Box<StyleRefinement>>,
      pub(crate) group_hover_style: Option<GroupStyle>,
      pub(crate) active_style: Option<Box<StyleRefinement>>,
-@@ -2610,6 +2620,9 @@ impl Interactivity {
+@@ -2434,22 +2444,24 @@ impl Interactivity {
+                     }
+                 }
+ 
+-                window.with_text_style(style.text_style().cloned(), |window| {
+-                    window.with_content_mask(
+-                        style.overflow_mask(bounds, window.rem_size()),
+-                        |window| {
+-                            let hitbox = if self.should_insert_hitbox(&style, window, cx) {
+-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+-                            } else {
+-                                None
+-                            };
++                window.with_element_opacity(style.opacity, |window| {
++                    window.with_text_style(style.text_style().cloned(), |window| {
++                        window.with_content_mask(
++                            style.overflow_mask(bounds, window.rem_size()),
++                            |window| {
++                                let hitbox = if self.should_insert_hitbox(&style, window, cx) {
++                                    Some(window.insert_hitbox(bounds, self.hitbox_behavior))
++                                } else {
++                                    None
++                                };
+ 
+-                            let scroll_offset =
+-                                self.clamp_scroll_position(bounds, &style, window, cx);
+-                            let result = f(&style, scroll_offset, hitbox, window, cx);
+-                            (result, element_state)
+-                        },
+-                    )
++                                let scroll_offset =
++                                    self.clamp_scroll_position(bounds, &style, window, cx);
++                                let result = f(&style, scroll_offset, hitbox, window, cx);
++                                (result, element_state)
++                            },
++                        )
++                    })
+                 })
+             },
+         )
+@@ -2610,6 +2622,9 @@ impl Interactivity {
                                          // to the first item in the whole window instead of its own.
                                          if let Some(focus_handle) = &self.tracked_focus_handle {
                                              window.next_frame.tab_stops.insert(focus_handle);
@@ -109,7 +149,7 @@ index 11f0b72406..6a1e603113 100644
                                          }
                                          if let Some(hitbox) = hitbox {
                                              #[cfg(debug_assertions)]
-@@ -2823,7 +2836,11 @@ impl Interactivity {
+@@ -2823,7 +2838,11 @@ impl Interactivity {
          // If this element can be focused, register a mouse down listener
          // that will automatically transfer focus when hitting the element.
          // This behavior can be suppressed by using `cx.prevent_default()`.
@@ -122,7 +162,7 @@ index 11f0b72406..6a1e603113 100644
              let hitbox = hitbox.clone();
              window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                  if phase == DispatchPhase::Bubble
-@@ -3147,6 +3164,10 @@ impl Interactivity {
+@@ -3147,6 +3166,10 @@ impl Interactivity {
                          // so that it happens even if another event handler stops
                          // propagation.
                          DispatchPhase::Capture => {
@@ -134,7 +174,7 @@ index 11f0b72406..6a1e603113 100644
                              if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
                                  captured_mouse_down = pending_mouse_down.take();
 diff --git a/crates/gpui/src/interactive.rs b/crates/gpui/src/interactive.rs
-index cfb1410c78..1e34d82e6b 100644
+index cfb1410..1e34d82 100644
 --- a/crates/gpui/src/interactive.rs
 +++ b/crates/gpui/src/interactive.rs
 @@ -895,6 +895,59 @@ impl PlatformInput {
@@ -198,7 +238,7 @@ index cfb1410c78..1e34d82e6b 100644
  mod test {
  
 diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
-index a875ee0f37..555e75dfc6 100644
+index a875ee0..555e75d 100644
 --- a/crates/gpui/src/platform.rs
 +++ b/crates/gpui/src/platform.rs
 @@ -399,6 +399,12 @@ pub trait Platform: 'static {
@@ -476,7 +516,7 @@ index a875ee0f37..555e75dfc6 100644
      /// Set to `None` to disable inactive-window animation frame throttling.
      pub inactive_frame_interval: Option<Duration>,
 diff --git a/crates/gpui/src/platform/app_menu.rs b/crates/gpui/src/platform/app_menu.rs
-index 27c20c00ba..2835e76b38 100644
+index 27c20c0..2835e76 100644
 --- a/crates/gpui/src/platform/app_menu.rs
 +++ b/crates/gpui/src/platform/app_menu.rs
 @@ -318,6 +318,9 @@ pub enum OsAction {
@@ -490,7 +530,7 @@ index 27c20c00ba..2835e76b38 100644
      SelectAll,
  
 diff --git a/crates/gpui/src/platform/keystroke.rs b/crates/gpui/src/platform/keystroke.rs
-index aa89e62f3c..eafa9276c6 100644
+index aa89e62..eafa927 100644
 --- a/crates/gpui/src/platform/keystroke.rs
 +++ b/crates/gpui/src/platform/keystroke.rs
 @@ -803,3 +803,22 @@ fn unparse(modifiers: &Modifiers, key: &str, os: OperatingSystem) -> String {
@@ -517,7 +557,7 @@ index aa89e62f3c..eafa9276c6 100644
 +        .collect()
 +}
 diff --git a/crates/gpui/src/platform/test/platform.rs b/crates/gpui/src/platform/test/platform.rs
-index b5c081009a..a34b59b46c 100644
+index b5c0810..a34b59b 100644
 --- a/crates/gpui/src/platform/test/platform.rs
 +++ b/crates/gpui/src/platform/test/platform.rs
 @@ -34,6 +34,7 @@ pub(crate) struct TestPlatform {
@@ -559,7 +599,7 @@ index b5c081009a..a34b59b46c 100644
          self.active_window
              .borrow()
 diff --git a/crates/gpui/src/platform/test/window.rs b/crates/gpui/src/platform/test/window.rs
-index 5692b1e7cb..97632c7ab2 100644
+index 5692b1e..97632c7 100644
 --- a/crates/gpui/src/platform/test/window.rs
 +++ b/crates/gpui/src/platform/test/window.rs
 @@ -58,6 +58,10 @@ pub(crate) struct TestWindowState {
@@ -619,7 +659,7 @@ index 5692b1e7cb..97632c7ab2 100644
          let state = self.0.lock();
          state
 diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
-index 6cb33874b2..0066ba74a2 100644
+index 6cb3387..0066ba7 100644
 --- a/crates/gpui/src/scene.rs
 +++ b/crates/gpui/src/scene.rs
 @@ -50,6 +50,8 @@ pub struct Scene {
@@ -755,7 +795,7 @@ index 6cb33874b2..0066ba74a2 100644
  
  #[cfg_attr(
 diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
-index f0bf121111..81868c97d9 100644
+index f0bf121..81868c9 100644
 --- a/crates/gpui/src/text_system/line_layout.rs
 +++ b/crates/gpui/src/text_system/line_layout.rs
 @@ -200,6 +200,10 @@ impl LineLayout {
@@ -791,7 +831,7 @@ index f0bf121111..81868c97d9 100644
                      last_boundary = boundary;
                      last_boundary_x = x;
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index c559412e56..d0d40dd300 100644
+index c559412..3507f42 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -147,7 +147,7 @@ struct FrameDirtyAccumulator {
@@ -1343,6 +1383,15 @@ index c559412e56..d0d40dd300 100644
      /// When you call this method during [`Element::prepaint`], containing elements will attempt to
      /// scroll to cause the specified bounds to become visible. When they decide to autoscroll, they will call
      /// [`Element::prepaint`] again with a new set of bounds. See [`crate::List`] for an example of an element
+@@ -4320,7 +4619,7 @@ impl Window {
+     /// Obtain the current element opacity. This method should only be called during the
+     /// prepaint phase of element drawing.
+     #[inline]
+-    pub(crate) fn element_opacity(&self) -> f32 {
++    pub fn element_opacity(&self) -> f32 {
+         self.invalidator.debug_assert_paint_or_prepaint();
+         self.element_opacity
+     }
 @@ -5417,7 +5716,9 @@ impl Window {
          if focus_handle.is_focused(self) {
              let cx = self.to_async(cx);
@@ -1636,7 +1685,7 @@ index c559412e56..d0d40dd300 100644
      fn test_window_reports_no_raw_handle_instead_of_panicking(cx: &mut TestAppContext) {
          use raw_window_handle::{HandleError, HasDisplayHandle as _, HasWindowHandle as _};
 diff --git a/crates/gpui/src/window/a11y.rs b/crates/gpui/src/window/a11y.rs
-index 5b63821232..cb7d8413de 100644
+index 5b63821..cb7d841 100644
 --- a/crates/gpui/src/window/a11y.rs
 +++ b/crates/gpui/src/window/a11y.rs
 @@ -360,6 +360,18 @@ impl<'a> A11ySubtreeBuilder<'a> {

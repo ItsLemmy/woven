@@ -64,6 +64,10 @@ void host_set_window_light(void* ui_view, bool light);
 
 bool host_has_window_material(void);
 
+bool host_has_liquid_glass(void);
+
+void host_set_liquid_glass(void* view, const double* plates, size_t count);
+
 void host_set_app_appearance(int appearance);
 
 void host_activate(void* ui_view);

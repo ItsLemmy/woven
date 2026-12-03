@@ -20,7 +20,7 @@ use super::{
     STATUS_LOADING, Shell, Slot, Swapped, TITLE_END_INSET, TODAY_GAP, URL_BUTTON_GLYPH,
     clear_label, cubic_bezier, developer_outline, favicon, favicon_source, folder_icon, host,
     icon_placeholder, icon_slot, name_box, new_tab_label, plate, row_box, row_spring,
-    scaled::scaled_from_middle, selected_plate, space_icon, split_plate, swap::folder_glyph, title,
+    scaled::scaled_from_middle, sidebar_plate, space_icon, split_plate, swap::folder_glyph, title,
     today_line,
 };
 use super::{PaneList, Space};
@@ -269,7 +269,7 @@ impl Shell {
             .relative()
             .children(ring)
             .when(selected && !open_pane && !ghost, |plate| {
-                selected_plate(&self.palette, plate, plate_in, hover.unwrap_or(0.))
+                sidebar_plate(&self.palette, plate, plate_in, hover.unwrap_or(0.))
             })
             .when(developer && !ghost, |plate| {
                 plate.child(self.logged_developer_outline(self.selected, PLATE_RADIUS))
@@ -391,6 +391,7 @@ impl Shell {
             glow,
             tint: None,
             hovered: hover,
+            liquid: crate::glass::liquid(),
         };
         div()
             .absolute()

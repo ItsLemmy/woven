@@ -192,6 +192,14 @@ impl Tone {
         })
     }
 
+    pub fn glass_tint(self) -> Rgba {
+        use crate::tokens::selected::glass;
+        rgba(match self {
+            Tone::Dark => glass::DARK_TINT,
+            Tone::Light => glass::LIGHT_TINT,
+        })
+    }
+
     pub fn rim(self) -> [Rgba; 2] {
         use crate::tokens::selected::rim;
         match self {

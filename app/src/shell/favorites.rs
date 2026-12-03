@@ -542,6 +542,7 @@ impl Shell {
             glow: None,
             tint: self.tile_tint(tab),
             hovered: hover,
+            liquid: false,
         };
         pane(look, TILE_RADIUS, 1.)
     }

@@ -255,6 +255,7 @@ impl Shell {
                     glow: None,
                     tint: None,
                     hovered: 0.,
+                    liquid: false,
                 };
                 let shape = crate::shell::pane::pane(look, RADIUS, 1.);
                 frame.child(div().absolute().inset_0().child(shape))

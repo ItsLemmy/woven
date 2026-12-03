@@ -1,6 +1,10 @@
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
+#include <algorithm>
+
+#include "../host.h"
 #include "glass.h"
 
 namespace {
@@ -71,4 +75,274 @@ bool host_set_glass(void* ui_view,
   glass.appearance =
       [NSAppearance appearanceNamed:light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
   return true;
+}
+
+@interface TopDownView : NSView
+@end
+
+@implementation TopDownView
+- (BOOL)isFlipped {
+  return YES;
+}
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
+
+@interface LiquidGlass : NSObject
+@property(nonatomic, strong) NSMutableArray<NSView*>* clips;
+@property(nonatomic, strong) CALayer* mask;
+@property(nonatomic, strong) CAShapeLayer* around;
+@property(nonatomic, strong) NSMutableArray<CAShapeLayer*>* insides;
+@end
+
+@implementation LiquidGlass
+@end
+
+namespace {
+
+char g_liquid_key;
+constexpr size_t kPlateValues = 16;
+
+NSDictionary* Still() {
+  return @{
+    @"path" : NSNull.null,
+    @"fillColor" : NSNull.null,
+    @"position" : NSNull.null,
+    @"bounds" : NSNull.null,
+    @"frame" : NSNull.null,
+    @"contentsScale" : NSNull.null,
+    @"hidden" : NSNull.null,
+  };
+}
+
+CAShapeLayer* StillShape() {
+  CAShapeLayer* shape = [CAShapeLayer layer];
+  shape.actions = Still();
+  return shape;
+}
+
+NSRect InHolder(NSView* view, NSRect rect) {
+  const NSRect frame = view.frame;
+  const CGFloat y = view.superview.isFlipped ? NSMinY(frame) + NSMinY(rect)
+                                             : NSMaxY(frame) - NSMaxY(rect);
+  return NSMakeRect(NSMinX(frame) + NSMinX(rect), y, NSWidth(rect), NSHeight(rect));
+}
+
+CGPathRef CopySeen(NSRect plate, double radius, NSRect clip) {
+  const CGFloat round = std::min<CGFloat>(radius, std::min(NSWidth(plate), NSHeight(plate)) / 2);
+  CGPathRef rounded = CGPathCreateWithRoundedRect(NSRectToCGRect(plate), round, round, nullptr);
+  CGPathRef area = CGPathCreateWithRect(NSRectToCGRect(clip), nullptr);
+  CGPathRef seen = CGPathCreateCopyByIntersectingPath(rounded, area, false);
+  CGPathRelease(rounded);
+  CGPathRelease(area);
+  return seen;
+}
+
+NSVisualEffectView* WindowMaterialBeside(NSView* view) {
+  for (NSView* sibling in view.superview.subviews) {
+    if ([sibling.identifier isEqualToString:kWindowMaterial]) {
+      return (NSVisualEffectView*)sibling;
+    }
+  }
+  return nil;
+}
+
+void CutMaterial(LiquidGlass* liquid, NSView* view, const double* plates, size_t count) {
+  NSVisualEffectView* material = WindowMaterialBeside(view);
+  if (!material) {
+    return;
+  }
+  CALayer* layer = material.layer;
+  if (count == 0) {
+    if (layer.mask == liquid.mask) {
+      layer.mask = nil;
+    }
+    return;
+  }
+  if (!liquid.mask) {
+    liquid.mask = [CALayer layer];
+    liquid.mask.actions = Still();
+    liquid.mask.geometryFlipped = YES;
+    liquid.around = StillShape();
+    liquid.around.fillRule = kCAFillRuleEvenOdd;
+    liquid.around.fillColor = NSColor.blackColor.CGColor;
+    [liquid.mask addSublayer:liquid.around];
+    liquid.insides = [NSMutableArray array];
+  }
+  const CGFloat scale = view.window.backingScaleFactor ?: 2;
+  const NSRect frame = view.frame;
+  const NSRect under = material.frame;
+  const CGFloat dx = NSMinX(frame) - NSMinX(under);
+  const CGFloat dy = view.superview.isFlipped ? NSMinY(frame) - NSMinY(under)
+                                              : NSMaxY(under) - NSMaxY(frame);
+  liquid.mask.frame = layer.bounds;
+  liquid.mask.contentsScale = scale;
+  CGMutablePathRef around = CGPathCreateMutable();
+  CGPathAddRect(around, nullptr, CGRectMake(-1e5, -1e5, 2e5, 2e5));
+  for (size_t index = 0; index < count; index++) {
+    const double* at = &plates[kPlateValues * index];
+    const NSRect plate = NSOffsetRect(NSMakeRect(at[0], at[1], at[2], at[3]), dx, dy);
+    const NSRect clip = NSOffsetRect(NSMakeRect(at[7], at[8], at[9], at[10]), dx, dy);
+    CGPathRef seen = CopySeen(plate, at[4], clip);
+    CGPathAddPath(around, nullptr, seen);
+    if (index == liquid.insides.count) {
+      CAShapeLayer* inside = StillShape();
+      [liquid.mask addSublayer:inside];
+      [liquid.insides addObject:inside];
+    }
+    CAShapeLayer* inside = liquid.insides[index];
+    inside.path = seen;
+    inside.fillColor = [NSColor colorWithWhite:0 alpha:1 - at[5] * at[15]].CGColor;
+    inside.contentsScale = scale;
+    inside.hidden = NO;
+    CGPathRelease(seen);
+  }
+  for (size_t index = count; index < liquid.insides.count; index++) {
+    liquid.insides[index].hidden = YES;
+  }
+  liquid.around.path = around;
+  liquid.around.contentsScale = scale;
+  CGPathRelease(around);
+  if (layer.mask != liquid.mask) {
+    layer.mask = liquid.mask;
+  }
+  NSWindow* window = view.window;
+  if (window.opaque) {
+    window.opaque = NO;
+    window.backgroundColor = NSColor.clearColor;
+  }
+}
+
+}
+
+bool host_has_liquid_glass(void) {
+  if (@available(macOS 26.0, *)) {
+    return true;
+  }
+  return false;
+}
+
+void host_set_liquid_glass(void* ui_view, const double* plates, size_t count) {
+  if (@available(macOS 26.0, *)) {
+    NSView* view = (__bridge NSView*)ui_view;
+    NSView* holder = view.superview;
+    if (!holder) {
+      return;
+    }
+    LiquidGlass* liquid = objc_getAssociatedObject(view, &g_liquid_key);
+    if (!liquid) {
+      liquid = [LiquidGlass new];
+      liquid.clips = [NSMutableArray array];
+      objc_setAssociatedObject(view, &g_liquid_key, liquid, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (size_t index = 0; index < count; index++) {
+      const double* at = &plates[kPlateValues * index];
+      const NSRect plate = NSMakeRect(at[0], at[1], at[2], at[3]);
+      const NSRect clip = NSMakeRect(at[7], at[8], at[9], at[10]);
+      if (index == liquid.clips.count) {
+        TopDownView* clipper = [[TopDownView alloc] initWithFrame:NSZeroRect];
+        clipper.wantsLayer = YES;
+        clipper.layer.masksToBounds = YES;
+        [clipper addSubview:[[NSGlassEffectView alloc] initWithFrame:NSZeroRect]];
+        [holder addSubview:clipper positioned:NSWindowBelow relativeTo:view];
+        [liquid.clips addObject:clipper];
+      }
+      NSView* clipper = liquid.clips[index];
+      NSGlassEffectView* glass = clipper.subviews.firstObject;
+      clipper.frame = InHolder(view, clip);
+      glass.frame = NSOffsetRect(plate, -NSMinX(clip), -NSMinY(clip));
+      glass.cornerRadius = at[4];
+      glass.alphaValue = at[5];
+      glass.appearance =
+          [NSAppearance appearanceNamed:at[6] != 0 ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+      glass.tintColor = [NSColor colorWithSRGBRed:at[11] green:at[12] blue:at[13] alpha:at[14]];
+      clipper.hidden = NO;
+    }
+    for (size_t index = count; index < liquid.clips.count; index++) {
+      liquid.clips[index].hidden = YES;
+    }
+    CutMaterial(liquid, view, plates, count);
+  }
+}
+
+void host_preview_material(void* ui_view, bool light) {
+  NSView* view = (__bridge NSView*)ui_view;
+  NSWindow* window = view.window;
+  NSView* holder = view.superview;
+  if (!window || !holder) {
+    return;
+  }
+  window.opaque = NO;
+  window.backgroundColor = NSColor.clearColor;
+  NSVisualEffectView* material = [[NSVisualEffectView alloc] initWithFrame:view.frame];
+  material.identifier = kWindowMaterial;
+  material.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  material.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+  material.state = NSVisualEffectStateActive;
+  material.emphasized = YES;
+  material.material = NSVisualEffectMaterialHUDWindow;
+  material.appearance =
+      [NSAppearance appearanceNamed:light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+  [holder addSubview:material positioned:NSWindowBelow relativeTo:view];
+}
+
+@interface PreviewBackdropView : NSView
+@end
+
+@implementation PreviewBackdropView
+- (void)drawRect:(NSRect)dirty {
+  const NSRect bounds = self.bounds;
+  [[NSColor colorWithSRGBRed:0.96 green:0.93 blue:0.86 alpha:1] setFill];
+  NSRectFill(bounds);
+  NSArray<NSColor*>* colors = @[
+    [NSColor colorWithSRGBRed:0.93 green:0.27 blue:0.22 alpha:1],
+    [NSColor colorWithSRGBRed:0.13 green:0.45 blue:0.93 alpha:1],
+    [NSColor colorWithSRGBRed:0.98 green:0.75 blue:0.10 alpha:1],
+    [NSColor colorWithSRGBRed:0.10 green:0.65 blue:0.42 alpha:1],
+    [NSColor colorWithSRGBRed:0.55 green:0.25 blue:0.80 alpha:1],
+    [NSColor colorWithSRGBRed:0.05 green:0.05 blue:0.08 alpha:1],
+  ];
+  const CGFloat stripe = 22;
+  for (int i = 0; NSMinX(bounds) + i * stripe < NSMaxX(bounds) + NSHeight(bounds); i++) {
+    NSBezierPath* path = [NSBezierPath bezierPath];
+    const CGFloat x = i * stripe * 2;
+    [path moveToPoint:NSMakePoint(x, 0)];
+    [path lineToPoint:NSMakePoint(x + stripe, 0)];
+    [path lineToPoint:NSMakePoint(x + stripe - NSHeight(bounds), NSHeight(bounds))];
+    [path lineToPoint:NSMakePoint(x - NSHeight(bounds), NSHeight(bounds))];
+    [path closePath];
+    [colors[i % colors.count] setFill];
+    [path fill];
+  }
+  for (int i = 0; i < 14; i++) {
+    const CGFloat size = 90 + (i * 37) % 120;
+    const NSRect circle = NSMakeRect((i * 173) % (int)NSWidth(bounds),
+                                     (i * 97) % (int)NSHeight(bounds), size, size);
+    [[colors[(i + 2) % colors.count] colorWithAlphaComponent:0.9] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:circle] fill];
+  }
+  NSDictionary* type = @{
+    NSFontAttributeName : [NSFont boldSystemFontOfSize:30],
+    NSForegroundColorAttributeName : NSColor.blackColor,
+  };
+  for (int row = 0; row * 44 < NSHeight(bounds); row++) {
+    [@"backdrop BACKDROP backdrop BACKDROP backdrop BACKDROP"
+           drawAtPoint:NSMakePoint(-row * 37 % 200, row * 44)
+        withAttributes:type];
+  }
+}
+@end
+
+void host_preview_backdrop(void* ui_view) {
+  NSView* view = (__bridge NSView*)ui_view;
+  NSView* holder = view.superview;
+  if (!holder) {
+    return;
+  }
+  NSVisualEffectView* material = WindowMaterialBeside(view);
+  material.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+  PreviewBackdropView* backdrop = [[PreviewBackdropView alloc] initWithFrame:view.frame];
+  backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [holder addSubview:backdrop positioned:NSWindowBelow relativeTo:material ?: view];
 }

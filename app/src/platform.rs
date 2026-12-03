@@ -36,6 +36,8 @@ pub fn overlay_moves_small(overlay: c_int, from: f64) {
 
 unsafe extern "C" {
     pub fn host_has_window_material() -> bool;
+    pub fn host_has_liquid_glass() -> bool;
+    pub fn host_set_liquid_glass(view: *mut c_void, plates: *const f64, count: usize);
     #[cfg(target_os = "macos")]
     pub fn host_set_scripting(scripting: *const host_scripting);
     #[cfg(target_os = "macos")]

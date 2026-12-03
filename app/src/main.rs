@@ -938,6 +938,19 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
             )
         }
     });
+    if unsafe { platform::host_has_liquid_glass() } {
+        browser::glass::set_liquid_host(browser::glass::LiquidHost {
+            place: |window, plates| {
+                let flat = browser::glass::flat(plates);
+                let view = browser_windows::ns_view(window);
+                unsafe { platform::host_set_liquid_glass(view, flat.as_ptr(), plates.len()) }
+            },
+            in_step: |_window, _in_step| {
+                #[cfg(target_os = "macos")]
+                gpui_macos::present_in_step(browser_windows::ns_view(_window), _in_step);
+            },
+        });
+    }
     let profile = profile_dir();
     #[cfg(target_os = "linux")]
     let portal_camera = flatpak::in_flatpak();

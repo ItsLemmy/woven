@@ -3,6 +3,7 @@ use gpui::{
 };
 
 use crate::palette::{Palette, Tone};
+use crate::tokens::selected::glass::{CUT as GLASS_CUT, HOVERED as GLASS_HOVERED};
 use crate::tokens::selected::hairline::WIDTH as HAIRLINE;
 use crate::tokens::selected::pane::{GLOW_DARK, GLOW_LIGHT, GLOW_REACH, HOVERED};
 use crate::tokens::selected::rim::WIDTH as RIM;
@@ -26,21 +27,24 @@ pub(super) struct Pane {
     pub glow: Option<([f32; 3], f32)>,
     pub tint: Option<Rgba>,
     pub hovered: f32,
+    pub liquid: bool,
 }
 
 pub(super) fn pane(look: Pane, corner: f32, opacity: f32) -> Div {
     let step = HOVERED * look.hovered;
     let [top, bottom] = look.fill.map(|stop| Hsla::from(stop).opacity(opacity));
-    let base = div()
-        .absolute()
-        .inset_0()
-        .rounded(px(corner))
-        .bg(linear_gradient(
+    let base = div().absolute().inset_0().rounded(px(corner));
+    let base = match look.liquid {
+        true => base
+            .bg(liquid_hovered(look.hovered, opacity))
+            .child(liquid(look.tone, corner, opacity)),
+        false => base.bg(linear_gradient(
             180.,
             linear_color_stop(top, 0.),
             linear_color_stop(bottom, 1.),
-        ))
-        .child(hairline(look.tone, corner, opacity));
+        )),
+    }
+    .child(hairline(look.tone, corner, opacity));
     let glow_at = match look.tone {
         Tone::Dark => GLOW_DARK,
         Tone::Light => GLOW_LIGHT,
@@ -100,6 +104,15 @@ pub(super) fn lift(palette: &Palette, hovered: f32) -> Rgba {
         a: (top.a + bottom.a) / 2.,
         ..top
     }
+}
+
+pub(super) fn liquid(tone: Tone, corner: f32, opacity: f32) -> impl IntoElement {
+    let light = tone == Tone::Light;
+    crate::glass::liquid_under(corner, opacity, light, tone.glass_tint(), GLASS_CUT)
+}
+
+pub(super) fn liquid_hovered(hovered: f32, opacity: f32) -> Hsla {
+    Hsla::white().opacity(GLASS_HOVERED * hovered * opacity)
 }
 
 pub(super) fn hairline(tone: Tone, corner: f32, opacity: f32) -> Div {

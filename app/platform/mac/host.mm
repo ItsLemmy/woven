@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "../host.h"
+#include "glass.h"
 
 static bool Checked() {
   static const bool checked = getenv("BROWSER_DRIVE") || getenv("BROWSER_CHECK");
@@ -1263,6 +1264,7 @@ NSVisualEffectView* WindowMaterial(NSRect frame, bool light) {
   material.blendingMode = NSVisualEffectBlendingModeBehindWindow;
   material.state = NSVisualEffectStateActive;
   material.emphasized = YES;
+  material.identifier = kWindowMaterial;
   SetWindowMaterialLight(material, light);
   return material;
 }

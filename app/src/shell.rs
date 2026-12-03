@@ -4179,7 +4179,10 @@ impl Render for Shell {
             .when(self.window_corner() > 0., |root| {
                 root.rounded(px(self.window_corner())).overflow_hidden()
             })
-            .bg(self.window_tint())
+            .child(crate::glass::holed(
+                self.window_tint(),
+                self.window_corner(),
+            ))
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.leave_keys("press", cx)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -4245,6 +4248,7 @@ impl Render for Shell {
                     .children(self.resize_bands(cx))
                     .children(self.task_announcer()),
             )
+            .child(crate::glass::placed())
     }
 }
 
@@ -4517,7 +4521,7 @@ impl Shell {
                 return row.child(
                     split_plate(segments)
                         .when(panes.contains(&selected), |plate| {
-                            selected_plate(&self.palette, plate, 1., 0.)
+                            sidebar_plate(&self.palette, plate, 1., 0.)
                         })
                         .when(developer, |plate| {
                             plate.child(developer_outline(&self.palette, PLATE_RADIUS))
@@ -4543,7 +4547,7 @@ impl Shell {
                     title(&self.palette, self.title(tab), bright).pr(px(TITLE_END_INSET)),
                 )
                 .when(tab == selected, |plate| {
-                    selected_plate(&self.palette, plate, 1., 0.)
+                    sidebar_plate(&self.palette, plate, 1., 0.)
                 })
                 .when(developer, |plate| {
                     plate.child(developer_outline(&self.palette, PLATE_RADIUS))
@@ -5323,6 +5327,17 @@ fn selected_plate(palette: &Palette, plate: gpui::Div, opacity: f32, hover: f32)
             linear_color_stop(top, 0.),
             linear_color_stop(bottom, 1.),
         ))
+        .shadow(pane::rim(palette.tone, opacity))
+        .child(pane::hairline(palette.tone, PLATE_RADIUS, opacity))
+}
+
+fn sidebar_plate(palette: &Palette, plate: gpui::Div, opacity: f32, hover: f32) -> gpui::Div {
+    if !crate::glass::liquid() {
+        return selected_plate(palette, plate, opacity, hover);
+    }
+    plate
+        .bg(pane::liquid_hovered(hover, opacity))
+        .child(pane::liquid(palette.tone, PLATE_RADIUS, opacity))
         .shadow(pane::rim(palette.tone, opacity))
         .child(pane::hairline(palette.tone, PLATE_RADIUS, opacity))
 }

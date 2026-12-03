@@ -39,6 +39,18 @@ enum Origin {
     Middle,
 }
 
+impl Scaled {
+    fn scale(&self, bounds: Bounds<Pixels>, cx: &App) -> Option<(f32, Point<Pixels>)> {
+        let factor = crate::motion::scale(self.factor, cx);
+        let origin = match self.origin {
+            Origin::At(origin) => origin,
+            Origin::Top => point(bounds.center().x, bounds.top()),
+            Origin::Middle => bounds.center(),
+        };
+        (factor != 1.).then_some((factor, origin))
+    }
+}
+
 impl IntoElement for Scaled {
     type Element = Self;
 
@@ -73,12 +85,16 @@ impl Element for Scaled {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.child.prepaint(window, cx);
+        let Some((factor, origin)) = self.scale(bounds, cx) else {
+            self.child.prepaint(window, cx);
+            return;
+        };
+        crate::glass::scaled(factor, origin, || self.child.prepaint(window, cx));
     }
 
     fn paint(
@@ -91,14 +107,8 @@ impl Element for Scaled {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let factor = crate::motion::scale(self.factor, cx);
-        if factor == 1. {
+        let Some((factor, origin)) = self.scale(bounds, cx) else {
             return self.child.paint(window, cx);
-        }
-        let origin = match self.origin {
-            Origin::At(origin) => origin,
-            Origin::Top => point(bounds.center().x, bounds.top()),
-            Origin::Middle => bounds.center(),
         };
         crate::glass::scaled(factor, origin, || {
             window.with_scale(factor, origin, |window| self.child.paint(window, cx))

@@ -295,6 +295,12 @@ dark = 0x00000060
 light = 0x0000001c
 width = 1.0
 
+[selected.glass]
+dark-tint = 0x00000066
+light-tint = 0xffffff80
+cut = 0.6
+hovered = 0.06
+
 [selected.pane]
 dark-top = 0xffffff33
 dark-bottom = 0xffffff14

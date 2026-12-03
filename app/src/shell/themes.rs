@@ -324,8 +324,7 @@ impl Shell {
         let background = div()
             .absolute()
             .size_full()
-            .rounded(px(corner))
-            .bg(self.space_color());
+            .child(crate::glass::holed(self.space_color(), corner));
         let dimmed = if self.window_active {
             1.
         } else {
