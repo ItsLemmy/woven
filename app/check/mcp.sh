@@ -1136,8 +1136,11 @@ $(grep "^browser: task page $agent_tab at " "$log" | tail -1 | cut -d' ' -f6-)
 PAGE
   [ -n "$ph" ] || fail "the page Show Page showed was never placed"
   shown_press_step=$step
+  offered=$(grep -c '^browser: ilo line [0-9]* Hand Back at ' "$log" || true)
   send click $((px + pw / 2)) $((py + ph / 2))
   [ "$(uname)" != Darwin ] || [ "$focus" = RenderWidgetHostViewCocoa ] || fail "a click in the page Show Page showed left focus on $focus"
+  await_more '^browser: ilo line [0-9]* Hand Back at ' "$offered" ||
+    fail "a click in the page Show Page showed put no Hand Back on ilo's line"
   ons=$(grep -c '^browser: ilo keys on ' "$log" || true)
   readies=$(grep -c '^browser: ilo keys ready on ' "$log" || true)
   send key $card_key

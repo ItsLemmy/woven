@@ -86,10 +86,8 @@ impl Shell {
         if self.page_dialogs.contains_key(&tab) {
             return;
         }
-        if !self.task_page_held(tab) {
-            self.browser.take_over(tab, cx);
-        }
-        if self.watch_pressed(tab, cx) {
+        let users = self.task_page_held(tab) || self.browser.take_over(tab, cx);
+        if self.watch_pressed(tab, users, cx) {
             return;
         }
         if tab != shown {

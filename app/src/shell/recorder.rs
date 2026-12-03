@@ -80,6 +80,7 @@ pub(crate) struct Recorder {
     pub(super) drags_tabs: Cell<bool>,
     pub(super) shows_tiles: Cell<Option<bool>>,
     pub(super) tiles_take_presses: Cell<bool>,
+    pub(super) refuses_take_over: Cell<bool>,
     pub(super) tiles_taking_wheel: RefCell<HashSet<u64>>,
     pub(super) tab_windows: RefCell<HashMap<u64, u64>>,
     pub(super) default_browser: Cell<bool>,
@@ -2052,8 +2053,9 @@ impl Browser for Recorder {
         self.record(format!("stop agent {agent}"));
     }
 
-    fn take_over(&self, tab: u64, _: &mut App) {
+    fn take_over(&self, tab: u64, _: &mut App) -> bool {
         self.record(format!("take over {tab}"));
+        !self.refuses_take_over.get()
     }
 
     fn task(&self, agent: SharedString, action: crate::agents::task::TaskAction, _: &mut App) {

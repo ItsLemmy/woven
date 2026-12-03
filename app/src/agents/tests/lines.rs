@@ -390,6 +390,29 @@ fn a_tab_taken_over_is_the_users_until_they_hand_it_back(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_tab_held_keeps_one_hand_back_line_whatever_else_happens(cx: &mut TestAppContext) {
+    let (run, agent) = started("held-once", 1, cx);
+    let tab = PAGES[0].0;
+    run.browser.held.borrow_mut().insert(tab);
+    (run.agents).update(cx, |agents, cx| {
+        agents.session_ended(&agent, tab, "taken back", cx);
+        for event in [
+            held::Event::Stop { holder: true },
+            held::Event::Gone { holder: true },
+            held::Event::Timer,
+        ] {
+            agents.let_go(tab, event, cx);
+        }
+    });
+    let lines = lines(&run, &agent, cx);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(
+        hand_back_lines(&run, &agent, cx),
+        [IloKind::TakenOver { tab }]
+    );
+}
+
+#[gpui::test]
 fn hand_back_on_an_ask_answers_it_with_the_tab(cx: &mut TestAppContext) {
     let (run, agent) = started("asked-back", 1, cx);
     let tab = PAGES[0].0;

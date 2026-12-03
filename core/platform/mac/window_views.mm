@@ -247,6 +247,21 @@
 }
 @end
 
+NSTimeInterval AppActiveSince() {
+  static NSTimeInterval since = 0;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    [NSNotificationCenter.defaultCenter
+        addObserverForName:NSApplicationDidBecomeActiveNotification
+                    object:nil
+                     queue:nil
+                usingBlock:^(NSNotification*) {
+                  since = NSProcessInfo.processInfo.systemUptime;
+                }];
+  });
+  return since;
+}
+
 @interface BrowserCoreTileView : NSView
 @property(nonatomic) BOOL watched;
 @property(nonatomic) BOOL pressed;
@@ -279,7 +294,7 @@
     case NSEventTypeLeftMouseDown:
     case NSEventTypeRightMouseDown:
     case NSEventTypeOtherMouseDown: {
-      if (!NSApp.isActive || !self.window.isKeyWindow) {
+      if (!NSApp.isActive || !self.window.isKeyWindow || event.timestamp <= AppActiveSince()) {
         return nil;
       }
       const NSPoint at = [self.superview convertPoint:event.locationInWindow fromView:nil];
@@ -680,6 +695,7 @@ void ShowTile(content::WebContents* contents,
   if (!tile && page_view.superview) {
     [page_view removeFromSuperview];
   }
+  AppActiveSince();
   if (!takes_wheel) {
     tile.pressed = NO;
   }
@@ -741,13 +757,18 @@ void ResizeTilePage(content::WebContents* contents, const gfx::Size& size) {
   }
   NSView* scale = page_view.superview;
   [scale setBoundsSize:scale.frame.size];
-  content::SetPageTile(contents, false);
+  const bool tiled = !tile.pressed;
+  if (tiled) {
+    content::SetPageTile(contents, false);
+  }
   [page_view setFrameSize:own];
   NSView* view = widget->GetNativeView().GetNativeNSView();
   if (view.superview == page_view && !NSEqualRects(view.frame, page_view.bounds)) {
     view.frame = page_view.bounds;
   }
-  content::SetPageTile(contents, true);
+  if (tiled) {
+    content::SetPageTile(contents, true);
+  }
   FitTile(tile, page_view);
 }
 

@@ -621,7 +621,7 @@ pub trait Browser {
     ) {
     }
     fn stop_agent(&self, agent: SharedString, cx: &mut App);
-    fn take_over(&self, tab: u64, cx: &mut App);
+    fn take_over(&self, tab: u64, cx: &mut App) -> bool;
     fn find_next(&self, tab: u64, forward: bool, cx: &mut App);
     fn jump_to_selection(&self, tab: u64, cx: &mut App);
     fn quit(&self, going: Rc<dyn Fn(&mut App)>, cx: &mut App);

@@ -657,8 +657,8 @@ impl Browser for Engine {
         });
     }
 
-    fn take_over(&self, tab: u64, _: &mut App) {
-        unsafe { bc::bc_tab_take_back(tab) };
+    fn take_over(&self, tab: u64, _: &mut App) -> bool {
+        unsafe { bc::bc_tab_take_back(tab) || bc::bc_tab_held(tab) }
     }
 
     fn task(&self, agent: SharedString, action: browser::agents::task::TaskAction, _: &mut App) {

@@ -1950,6 +1950,31 @@ fn a_page_in_its_tile_is_logged_where_the_tile_is_once_in_place(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn a_press_the_core_doesnt_take_over_leaves_the_tile_as_it_was(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    host.refuses_take_over.set(true);
+    shell.update(cx, |shell, cx| {
+        shell.set_agent_status(at_work(Vec::new()), cx)
+    });
+    draw(&shell, cx);
+    host.take();
+    let place = tile_place(&shell, cx);
+    cx.simulate_click(place.center(), gpui::Modifiers::none());
+    draw(&shell, cx);
+    assert_eq!(host.take(), ["take over 30"]);
+    shell.update(cx, |shell, cx| {
+        shell.set_agent_status(at_work(vec![(30, "You took this tab over.".into())]), cx)
+    });
+    draw(&shell, cx);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+        Some(30),
+        "a press that took nothing over ended the tile at once when a hold came later"
+    );
+}
+
+#[gpui::test]
 fn a_press_that_reaches_the_ground_under_a_native_tile_takes_nothing_over(cx: &mut TestAppContext) {
     let (shell, host, cx) = shell_with_task(cx);
     watching_tile(&shell, &host, cx);

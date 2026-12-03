@@ -177,6 +177,11 @@ impl Agents {
         });
     }
 
+    fn standing(&self, kind: Happened) -> bool {
+        (self.tasks.tasks.iter())
+            .any(|task| (task.placed.iter()).any(|placed| !placed.settled && placed.kind == kind))
+    }
+
     pub(super) fn settle_placed(&mut self, tab: u64) {
         for task in &mut self.tasks.tasks {
             for placed in (task.placed.iter_mut()).filter(|placed| placed.kind.tab() == Some(tab)) {
@@ -191,9 +196,12 @@ impl Agents {
             (E::HandOff, L::HandedOff) | (E::Passkey, L::Held) => Happened::Yours { tab },
             (E::Ask { holder: true }, L::Asked) => Happened::TabBack { tab },
             (E::TakeOver, L::Held)
-            | (E::Keep | E::Timer | E::NotNow | E::Stop { .. } | E::Gone { .. }, L::Held) => {
+            | (E::Keep | E::Timer | E::NotNow | E::Stop { .. } | E::Gone { .. }, L::Held)
+                if !self.standing(Happened::TakenOver { tab }) =>
+            {
                 Happened::TakenOver { tab }
             }
+            (_, L::Held) => return,
             (_, L::Free) => return self.settle_placed(tab),
             _ => return,
         };

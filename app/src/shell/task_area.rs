@@ -711,7 +711,10 @@ impl Shell {
         let within = |at: Option<Instant>| {
             at.is_some_and(|at| now.saturating_duration_since(at).as_secs_f32() < ARM)
         };
-        let held = (self.watch_panes(tab).into_iter()).find(|&pane| self.task_page_held(pane));
+        let held = match self.task_page_held(tab) {
+            true => Some(tab),
+            false => (self.watch_panes(tab).into_iter()).find(|&pane| self.task_page_held(pane)),
+        };
         let (held, held_tab) = (held.is_some(), held.unwrap_or(tab));
         let users = pressed;
         if shown && held && !users && handed.is_none() {
@@ -818,7 +821,7 @@ impl Shell {
         self.lay_out_page(cx);
     }
 
-    pub(super) fn watch_pressed(&mut self, tab: u64, cx: &mut Context<Self>) -> bool {
+    pub(super) fn watch_pressed(&mut self, tab: u64, users: bool, cx: &mut Context<Self>) -> bool {
         let Some(page) = self.task_area.as_mut().and_then(|area| area.page.as_mut()) else {
             return false;
         };
@@ -827,6 +830,9 @@ impl Shell {
         else {
             return false;
         };
+        if !users {
+            return true;
+        }
         tile.pressed = true;
         page.tab = tab;
         if matches!(page.zoom, Zoom::Out(_)) {

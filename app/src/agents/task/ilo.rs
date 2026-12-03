@@ -134,7 +134,10 @@ pub enum IloButton {
 
 impl IloButton {
     pub fn widens(self) -> bool {
-        matches!(self, IloButton::Raise(_) | IloButton::PagesBack)
+        matches!(
+            self,
+            IloButton::Raise(_) | IloButton::PagesBack | IloButton::HandBack
+        )
     }
 }
 
