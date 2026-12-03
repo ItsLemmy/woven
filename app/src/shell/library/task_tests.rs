@@ -65,6 +65,7 @@ fn card() -> Card {
         retry: false,
         fix: None,
         kept: Vec::new(),
+        user_named: false,
     }
 }
 

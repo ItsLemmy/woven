@@ -322,7 +322,9 @@ fn a_finished_task_is_there_after_a_quit_and_takes_a_reply(cx: &mut TestAppConte
     keys.sort();
     assert_eq!(
         keys,
-        ["card", "cli", "ended", "id", "profile", "state", "title"]
+        [
+            "card", "cli", "ended", "id", "profile", "space", "state", "title"
+        ]
     );
     assert_eq!(saved[0]["id"], json!(id.as_str()));
     let card = saved[0]["card"].as_str().unwrap();
@@ -805,7 +807,9 @@ fn a_task_at_work_when_the_browser_went_comes_back_interrupted(cx: &mut TestAppC
     keys.sort();
     assert_eq!(
         keys,
-        ["card", "cli", "ended", "id", "profile", "state", "title"]
+        [
+            "card", "cli", "ended", "id", "profile", "space", "state", "title"
+        ]
     );
     assert_eq!(saved[0]["title"], json!("Lisbon seats"));
     assert_eq!(saved[0]["state"], json!("failed"));
@@ -1621,4 +1625,50 @@ fn a_thread_the_user_renamed_and_moved_comes_back_so(cx: &mut TestAppContext) {
         assert_eq!((task.home, task.title.as_ref()), (3, "Lisbon weekend"));
         assert_eq!(agents.cards(3, cx).len(), 1);
     });
+}
+
+#[gpui::test]
+fn a_thread_comes_back_to_a_long_named_space(cx: &mut TestAppContext) {
+    let long: &'static str = Box::leak(format!("Travel {}", "x".repeat(90)).into_boxed_str());
+    let travel = |run: &Run| {
+        let notes = (40, 3, "Notes", "https://www.example.com/notes");
+        run.browser.tabs.borrow_mut().push(notes);
+        run.browser.space_names.borrow_mut().insert(3, long);
+    };
+    let run = Run::new("long-space", cx);
+    travel(&run);
+    let agent = run.start(Cli::Claude, cx);
+    run.ran(1);
+    act(&run, &agent, TaskAction::MoveTo(3), cx);
+    run.finish(&agent, cx);
+    quit(&run, cx);
+
+    let next = next(&run, cx);
+    travel(&next);
+    let past = archive(&next, cx)[0].0.clone();
+    restore(&next, &past, cx);
+    (next.agents).read_with(cx, |agents, _| {
+        assert_eq!(agents.task(&past).unwrap().home, 3);
+    });
+}
+
+#[gpui::test]
+fn a_threads_space_is_kept_as_it_is_named_when_it_ends(cx: &mut TestAppContext) {
+    let run = Run::new("space-at-end", cx);
+    let notes = (40, 3, "Notes", "https://www.example.com/notes");
+    run.browser.tabs.borrow_mut().push(notes);
+    run.browser.space_names.borrow_mut().insert(3, "Travel");
+    let moved = run.start(Cli::Claude, cx);
+    run.ran(1);
+    act(&run, &moved, TaskAction::MoveTo(3), cx);
+    run.browser.space_names.borrow_mut().insert(3, "Trips");
+    let id = run.id(&moved, cx);
+    run.finish(&moved, cx);
+    assert_eq!(row(&run, &id)["space"], json!("Trips"));
+
+    let stayed = run.start(Cli::Claude, cx);
+    run.ran(2);
+    let id = run.id(&stayed, cx);
+    run.finish(&stayed, cx);
+    assert_eq!(row(&run, &id)["space"], json!("Space 1"));
 }

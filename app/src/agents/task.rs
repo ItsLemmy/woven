@@ -618,6 +618,7 @@ pub struct Card {
     pub retry: bool,
     pub fix: Option<(Cli, Offer)>,
     pub kept: Vec<u64>,
+    pub user_named: bool,
 }
 
 impl Card {
@@ -761,6 +762,7 @@ pub enum TaskAction {
     Delete,
     Undelete,
     Rename(SharedString),
+    GiveBackName(SharedString),
     MoveTo(u64),
     SignIn,
     CancelSignIn,
@@ -1185,7 +1187,8 @@ impl Agents {
             TaskAction::OpenTab(tab) => return (self.open_result(agent, Some(tab), cx), None),
             TaskAction::Delete => self.delete_task(agent, true, cx),
             TaskAction::Undelete => self.delete_task(agent, false, cx),
-            TaskAction::Rename(name) => self.rename_task(agent, &name, cx),
+            TaskAction::Rename(name) => self.rename_task(agent, &name, true, cx),
+            TaskAction::GiveBackName(name) => self.rename_task(agent, &name, false, cx),
             TaskAction::MoveTo(space) => self.move_task(agent, space, cx),
             TaskAction::SignIn => self.sign_in_for_task(agent, cx),
             TaskAction::CancelSignIn => self.cancel_sign_in_for_task(agent),
@@ -1608,6 +1611,7 @@ impl Agents {
                 _ => None,
             },
             kept: task.kept_tabs.clone(),
+            user_named: task.user_named,
         }
     }
 

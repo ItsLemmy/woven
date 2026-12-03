@@ -163,6 +163,12 @@ impl End {
 
 const TITLE: usize = 80;
 
+pub fn space_key(name: &str) -> String {
+    (name.chars().filter(|each| !each.is_control()))
+        .take(TITLE)
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Past {
     pub title: String,
@@ -413,10 +419,7 @@ impl Kept {
                     .take(TITLE)
                     .collect();
                 record.past = Some(Past { title, end, at });
-                record.space = (text("space").unwrap_or_default().chars())
-                    .filter(|each| !each.is_control())
-                    .take(TITLE)
-                    .collect();
+                record.space = space_key(text("space").unwrap_or_default());
                 record.named = each.get("named").and_then(Value::as_bool) == Some(true);
                 let left = (each
                     .get("left")

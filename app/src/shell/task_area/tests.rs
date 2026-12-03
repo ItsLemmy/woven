@@ -1522,6 +1522,7 @@ fn watching_working(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
         retry: false,
         fix: None,
         kept: Vec::new(),
+        user_named: false,
     };
     shell.update(cx, |shell, cx| {
         shell.set_task_cards(vec![card], cx);

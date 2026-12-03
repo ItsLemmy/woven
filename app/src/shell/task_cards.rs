@@ -22,7 +22,7 @@ use gpui::{
 
 use super::page_ends::StripStop;
 use super::{
-    Curve as RowCurve, Edit, FAVICON_X, HOVERED, PLATE_HEIGHT, PLATE_INSET, PLATE_RADIUS,
+    Curve as RowCurve, Edit, FAVICON_X, HOVERED, Naming, PLATE_HEIGHT, PLATE_INSET, PLATE_RADIUS,
     ROW_HEIGHT, Shell, Slot, TITLE, TITLE_END_INSET, TITLE_GAP, What, title,
 };
 use crate::agents::runner::Cli;
@@ -394,6 +394,11 @@ impl Shell {
             }
         }
         let before = std::mem::replace(&mut self.task_cards, cards);
+        if let Some(Naming::Thread(n)) = self.renaming.as_ref().map(|renaming| renaming.naming)
+            && !(self.task_cards.iter()).any(|card| number(&card.agent) == n)
+        {
+            self.renaming = None;
+        }
         self.note_waiting();
         self.keep_plates(&before);
         self.area_takes_space();

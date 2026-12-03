@@ -141,12 +141,14 @@ impl Agents {
         };
         if let Some(record) = self.tasks.kept.of_mut(agent) {
             (record.road, record.id) = (road, id.clone());
+            self.placed_changed(agent);
             return self.tasks.kept.write(&root);
         }
         let (home, started) =
             (self.task(agent)).map_or((0, SystemTime::now()), |task| (task.home, task.started));
         let profile = self.browser.space_profile(home);
         (self.tasks.kept).hold(agent, road, id.clone(), &profile, seconds(started));
+        self.placed_changed(agent);
         self.tasks.kept.write(&root);
     }
 
@@ -330,10 +332,11 @@ impl Agents {
             return;
         };
         let past = past_of(task);
+        let placed = self.placed_changed(agent);
         let (Some(past), Some(record)) = (past, self.tasks.kept.of_mut(agent)) else {
             return;
         };
-        if record.past == past {
+        if record.past == past && !placed {
             return;
         }
         record.past = past;
@@ -346,7 +349,13 @@ impl Agents {
             return;
         };
         let now = seconds(SystemTime::now());
+        let agents: Vec<String> = (self.tasks.tasks.iter())
+            .map(|task| task.agent.clone())
+            .collect();
         let mut changed = false;
+        for agent in &agents {
+            changed |= self.placed_changed(agent);
+        }
         for task in &self.tasks.tasks {
             if ended(task) || task.deleted {
                 continue;
@@ -418,6 +427,7 @@ impl Agents {
 
     pub fn profiles_are(&mut self, profiles: Vec<String>, cx: &mut Context<Self>) {
         self.profiles_loaded(cx);
+        self.rehome_orphans(cx);
         if profiles.is_empty() {
             return;
         }

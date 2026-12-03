@@ -866,6 +866,7 @@ fn sample(name: SharedString, dot: Dot) -> Card {
         retry: false,
         fix: None,
         kept: Vec::new(),
+        user_named: false,
     }
 }
 

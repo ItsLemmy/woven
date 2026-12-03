@@ -71,6 +71,7 @@ fn card(agent: &str, name: &str, dot: Dot) -> Card {
         retry: false,
         fix: None,
         kept: Vec::new(),
+        user_named: false,
     }
 }
 

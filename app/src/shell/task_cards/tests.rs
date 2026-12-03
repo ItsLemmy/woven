@@ -42,6 +42,7 @@ pub(in crate::shell) fn card(n: u64, dot: Dot) -> Card {
         retry: false,
         fix: None,
         kept: Vec::new(),
+        user_named: false,
     }
 }
 
@@ -2136,7 +2137,7 @@ fn rename_names_the_thread_in_its_line_and_undoes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         thread_calls(&host),
-        ["task task-1 Rename(\"Find a flight to Lisbon\")"]
+        ["task task-1 GiveBackName(\"Find a flight to Lisbon\")"]
     );
 
     open_thread_menu(&shell, &host, cx);
@@ -2257,5 +2258,110 @@ fn redoing_clear_leaves_a_thread_that_runs_again(cx: &mut TestAppContext) {
     assert!(
         !calls.iter().any(|call| call.starts_with("task ")),
         "{calls:?}"
+    );
+}
+
+#[gpui::test]
+fn move_to_lists_the_spaces_of_the_threads_own_profile(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    shell.update(cx, |shell, cx| {
+        let space = |id: u64, name: &str, profile: u64, agent: &str| {
+            let (name, agent) = (name.to_string().into(), agent.to_string().into());
+            (id, name, None, profile, "".into(), agent, "".into())
+        };
+        shell.set_spaces(
+            vec![
+                space(1, "Space 1", 5, ""),
+                space(2, "Travel", 0, ""),
+                space(3, "Work", 5, ""),
+                space(4, "Beach", 0, ""),
+                space(101, "Find a flight to Lisbon", 0, "Claude"),
+            ],
+            cx,
+        );
+    });
+    let menu = open_thread_menu(&shell, &host, cx);
+    assert_eq!(
+        titles(&menu),
+        [
+            "Rename…",
+            "Move to",
+            "Travel",
+            "Beach",
+            "",
+            "Archive Thread"
+        ]
+    );
+}
+
+#[gpui::test]
+fn a_rename_ends_when_its_thread_leaves_the_sidebar(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    keyed(&shell, cx);
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Rename…", cx));
+    draw(&shell, cx);
+    assert!(shell.read_with(cx, |shell, _| shell.renaming.is_some()));
+    shell.update(cx, |shell, cx| shell.set_task_cards(Vec::new(), cx));
+    assert!(shell.read_with(cx, |shell, _| shell.renaming.is_none()));
+}
+
+#[gpui::test]
+fn undoing_a_move_to_a_space_since_deleted_moves_nothing(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    keyed(&shell, cx);
+    with_travel(&shell, cx);
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Travel", cx));
+    cx.run_until_parked();
+    assert_eq!(thread_calls(&host), ["task task-1 MoveTo(2)"]);
+    shell.update(cx, |shell, cx| {
+        let space = |id: u64, name: &str, agent: &str| {
+            let (name, agent) = (name.to_string().into(), agent.to_string().into());
+            (id, name, None, 0, "".into(), agent, "".into())
+        };
+        shell.set_spaces(
+            vec![
+                space(2, "Travel", ""),
+                space(4, "Home", ""),
+                space(101, "Find a flight to Lisbon", "Claude"),
+            ],
+            cx,
+        );
+        let moved = Card {
+            home: 2,
+            ..card(1, Dot::Done)
+        };
+        shell.set_task_cards(vec![moved], cx)
+    });
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert!(thread_calls(&host).is_empty(), "moved to a deleted Space");
+}
+
+#[gpui::test]
+fn undoing_a_first_rename_gives_the_agent_its_name_back(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    keyed(&shell, cx);
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Rename…", cx));
+    draw(&shell, cx);
+    cx.simulate_input("Lisbon weekend");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    host.take();
+    shell.update(cx, |shell, cx| {
+        let named = Card {
+            title: "Lisbon weekend".into(),
+            user_named: true,
+            ..card(1, Dot::Done)
+        };
+        shell.set_task_cards(vec![named], cx)
+    });
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(
+        thread_calls(&host),
+        ["task task-1 GiveBackName(\"Find a flight to Lisbon\")"]
     );
 }

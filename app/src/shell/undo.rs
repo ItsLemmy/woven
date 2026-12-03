@@ -241,6 +241,7 @@ pub(super) enum Edit {
     RenameThread {
         agent: SharedString,
         title: SharedString,
+        user_named: bool,
     },
     MoveThread {
         agent: SharedString,
@@ -474,14 +475,29 @@ impl Edit {
                     .task(agent.clone(), crate::agents::task::TaskAction::Restore, cx);
                 Some(Edit::DismissTask(agent))
             }
-            Edit::RenameThread { agent, title } => {
-                let now = shell.thread_card(&agent)?.title.clone();
-                let action = crate::agents::task::TaskAction::Rename(title);
+            Edit::RenameThread {
+                agent,
+                title,
+                user_named,
+            } => {
+                let card = shell.thread_card(&agent)?;
+                let (now, now_named) = (card.title.clone(), card.user_named);
+                let action = match user_named {
+                    true => crate::agents::task::TaskAction::Rename(title),
+                    false => crate::agents::task::TaskAction::GiveBackName(title),
+                };
                 shell.browser.task(agent.clone(), action, cx);
-                Some(Edit::RenameThread { agent, title: now })
+                Some(Edit::RenameThread {
+                    agent,
+                    title: now,
+                    user_named: now_named,
+                })
             }
             Edit::MoveThread { agent, home } => {
                 let now = shell.thread_card(&agent)?.home;
+                if !shell.moves_thread_to(&agent, home) {
+                    return None;
+                }
                 let action = crate::agents::task::TaskAction::MoveTo(home);
                 shell.browser.task(agent.clone(), action, cx);
                 Some(Edit::MoveThread { agent, home: now })

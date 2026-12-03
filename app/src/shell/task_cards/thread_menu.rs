@@ -71,7 +71,8 @@ impl Shell {
         let Some(card) = self.thread_card(agent).filter(|_| !self.one_space()) else {
             return Vec::new();
         };
-        let profile_of = |id: u64| self.spaces.iter().find(|space| space.id == id);
+        let profile_of =
+            |id: u64| (self.spaces.iter().chain(&self.task_spaces)).find(|space| space.id == id);
         let Some(profile) =
             (profile_of(card.space).or_else(|| profile_of(card.home))).map(|space| space.profile)
         else {
@@ -92,6 +93,9 @@ impl Shell {
         let Some(home) = self.thread_card(&agent).map(|card| card.home) else {
             return;
         };
+        if !self.moves_thread_to(&agent, space) {
+            return;
+        }
         log!("browser: command move-thread via thread menu");
         self.browser
             .task(agent.clone(), TaskAction::MoveTo(space), cx);
@@ -100,6 +104,10 @@ impl Shell {
             Some(Edit::MoveThread { agent, home }),
             cx,
         );
+    }
+
+    pub(in crate::shell) fn moves_thread_to(&self, agent: &str, space: u64) -> bool {
+        (self.thread_homes(agent).into_iter()).any(|(each, _, home)| each == space && !home)
     }
 
     pub(in crate::shell) fn rename_thread(&mut self, agent: SharedString, cx: &mut Context<Self>) {
@@ -129,7 +137,9 @@ impl Shell {
 
     pub(in crate::shell) fn name_thread(&mut self, n: u64, name: String, cx: &mut Context<Self>) {
         let card = (self.task_cards.iter()).find(|card| super::number(&card.agent) == n);
-        let Some((agent, title)) = card.map(|card| (card.agent.clone(), card.title.clone())) else {
+        let Some((agent, title, user_named)) =
+            card.map(|card| (card.agent.clone(), card.title.clone(), card.user_named))
+        else {
             return;
         };
         if name.is_empty() || *name == *title {
@@ -139,7 +149,11 @@ impl Shell {
             .task(agent.clone(), TaskAction::Rename(name.into()), cx);
         self.keep(
             What::RENAME_THREAD,
-            Some(Edit::RenameThread { agent, title }),
+            Some(Edit::RenameThread {
+                agent,
+                title,
+                user_named,
+            }),
             cx,
         );
     }
