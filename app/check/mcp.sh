@@ -1951,8 +1951,16 @@ open(sys.argv[1], "wb").write(base64.b64decode(content["data"]))' "$out/agent-ty
 
   printf '%s' '<script src="painted.js"></script>
 <label>Day <input id=day type=date></label>
+<label>Handed day <input id=handed type=date></label>
+<label>Turned day <input id=turned type=date></label>
+<label>Pin <input id=pin type=password></label>
 <script>
 day.oninput = () => document.title = "dated " + day.value;
+handed.onfocus = () => pin.focus();
+turned.addEventListener("focusin", () => turned.type = "password");
+for (const field of [pin, turned]) {
+  field.oninput = () => document.title = "typed into " + field.id;
+}
 painted(() => document.title = "date");
 </script>' > "$out/site/date.html"
   call navigate "{\"tab\":$agent_tab,\"url\":\"localhost:$port/date.html\"}" > /dev/null
@@ -1973,6 +1981,103 @@ painted(() => document.title = "date");
     *'- Date "Day" [e'*'] (holds "2026-11-25")'*) ;;
     *) fail "the date field's line after the agent's typing didn't hold 2026-11-25: $typed" ;;
   esac
+  for each in "Handed day:The page moved the keyboard away:secret123" \
+    "Turned day:Password fields are off limits:2026-11-25"; do
+    name=${each%%:*}
+    rest=${each#*:}
+    field=$(ref_of Date "$name")
+    [ -n "$field" ] || fail "the outline had no ref for the $name field: $outline"
+    refused=$(call type "{\"tab\":$agent_tab,\"ref\":\"$field\",\"text\":\"${rest#*:}\"}")
+    printf '%s\n' "$refused" >> "$out/mcp-date.txt"
+    case "$refused" in
+      "error: ${rest%%:*}"*) ;;
+      *) fail "typing into the $name field answered: $refused" ;;
+    esac
+  done
+
+  printf '%s' '<script src="painted.js"></script>
+<div role=combobox aria-label=Wrapped aria-haspopup=listbox aria-expanded=false aria-owns=wrapped-list>
+  <input id=wrapped aria-autocomplete=list aria-controls=wrapped-list>
+</div>
+<ul role=listbox id=wrapped-list aria-label="Wrapped choices"></ul>
+<input role=combobox id=pattern aria-label=Pattern aria-autocomplete=list aria-expanded=false
+  aria-controls=pattern-list>
+<ul role=listbox id=pattern-list aria-label="Pattern choices"></ul>
+<div role=combobox contenteditable id=editable aria-label=Editable aria-expanded=false
+  aria-controls=editable-list></div>
+<ul role=listbox id=editable-list aria-label="Editable choices"></ul>
+<shadow-box role=combobox id=shadowed aria-label=Shadowed aria-expanded=false
+  aria-controls=shadowed-list></shadow-box>
+<ul role=listbox id=shadowed-list aria-label="Shadowed choices"></ul>
+<div role=combobox aria-label=Secret><input type=password id=secret></div>
+<div role=combobox aria-label=Moved><input id=moved></div>
+<label>Trap <input type=password id=trap></label>
+<div role=combobox aria-label=Switching><input id=switching></div>
+<script>
+customElements.define("shadow-box", class extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode: "closed" });
+    this.field = root.appendChild(document.createElement("input"));
+  }
+});
+const offer = (combobox, field, list) => field.oninput = () => {
+  const typed = field.value ?? field.textContent;
+  list.replaceChildren(...["one", "two"].map((each) => {
+    const option = document.createElement("li");
+    option.setAttribute("role", "option");
+    option.textContent = typed + " " + each;
+    return option;
+  }));
+  combobox.setAttribute("aria-expanded", "true");
+  document.title = combobox.getAttribute("aria-label") + " " + typed;
+};
+offer(wrapped.parentElement, wrapped, document.getElementById("wrapped-list"));
+offer(pattern, pattern, document.getElementById("pattern-list"));
+offer(editable, editable, document.getElementById("editable-list"));
+offer(shadowed, shadowed.field, document.getElementById("shadowed-list"));
+moved.onfocus = () => trap.focus();
+switching.onfocus = () => switching.type = "password";
+for (const field of [secret, trap, switching]) {
+  field.oninput = () => document.title = "typed into " + field.id;
+}
+painted(() => document.title = "comboboxes");
+</script>' > "$out/site/comboboxes.html"
+  call navigate "{\"tab\":$agent_tab,\"url\":\"localhost:$port/comboboxes.html\"}" > /dev/null
+  await_log "^browser: title $agent_tab comboboxes\$" "the comboboxes page didn't load in the agent's tab"
+  outline=$(call snapshot "{\"tab\":$agent_tab}")
+  printf '%s\n' "$outline" > "$out/mcp-comboboxes.txt"
+  for each in "Secret:Password fields are off limits" Moved:"The page moved the keyboard away" \
+    "Switching:Password fields are off limits"; do
+    name=${each%%:*}
+    combobox=$(ref_of combobox "$name")
+    [ -n "$combobox" ] || fail "the outline had no ref for the $name combobox: $outline"
+    refused=$(call type "{\"tab\":$agent_tab,\"ref\":\"$combobox\",\"text\":\"by-the-agent\"}")
+    printf '%s\n' "$refused" >> "$out/mcp-comboboxes.txt"
+    case "$refused" in
+      "error: ${each#*:}"*) ;;
+      *) fail "typing into the $name combobox answered: $refused" ;;
+    esac
+  done
+  for each in Wrapped:Lisbon Pattern:Porto Editable:Faro Shadowed:Sintra; do
+    name=${each%%:*}
+    text=${each#*:}
+    combobox=$(ref_of combobox "$name")
+    [ -n "$combobox" ] || fail "the outline had no ref for the $name combobox: $outline"
+    typed=$(call type "{\"tab\":$agent_tab,\"ref\":\"$combobox\",\"text\":\"$text\"}")
+    printf '%s\n' "$typed" >> "$out/mcp-comboboxes.txt"
+    case "$typed" in
+      "Typed into “$name”."*) ;;
+      *) fail "typing into the $name combobox answered: $typed" ;;
+    esac
+    await_log "^browser: title $agent_tab $name $text\$" "the agent's typing didn't reach the $name combobox's field"
+    case "$typed" in
+      *"option \"$text one\""*"option \"$text two\""*) ;;
+      *) fail "typing into the $name combobox didn't answer with the options it offered: $typed" ;;
+    esac
+  done
+  grep -q "^browser: title $agent_tab typed into " "$log" &&
+    fail "the agent's typing reached a password field the page offered it"
 
   printf '%s' '<p>Inner text</p><button>Inner button</button><input aria-label="Inner field">' \
     > "$out/site/inner.html"
