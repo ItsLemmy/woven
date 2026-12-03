@@ -148,13 +148,17 @@ CGPathRef CopySeen(NSRect plate, double radius, NSRect clip) {
   return seen;
 }
 
-NSVisualEffectView* WindowMaterialBeside(NSView* view) {
-  for (NSView* sibling in view.superview.subviews) {
-    if ([sibling.identifier isEqualToString:kWindowMaterial]) {
-      return (NSVisualEffectView*)sibling;
+NSVisualEffectView* WindowMaterialIn(NSView* holder) {
+  for (NSView* child in holder.subviews) {
+    if ([child.identifier isEqualToString:kWindowMaterial]) {
+      return (NSVisualEffectView*)child;
     }
   }
   return nil;
+}
+
+NSVisualEffectView* WindowMaterialBeside(NSView* view) {
+  return WindowMaterialIn(view.superview);
 }
 
 void ClearWindow(LiquidGlass* liquid, NSWindow* window) {
@@ -187,12 +191,12 @@ void RestoreWindow(LiquidGlass* liquid, NSWindow* window) {
   }
 }
 
-void Uncut(LiquidGlass* liquid, NSView* view) {
-  CALayer* layer = WindowMaterialBeside(view).layer;
+void Uncut(LiquidGlass* liquid, NSView* holder) {
+  CALayer* layer = WindowMaterialIn(holder).layer;
   if (liquid.mask && layer.mask == liquid.mask) {
     layer.mask = nil;
   }
-  RestoreWindow(liquid, view.window);
+  RestoreWindow(liquid, holder.window);
 }
 
 API_AVAILABLE(macos(26.0))
@@ -270,13 +274,13 @@ bool host_set_liquid_glass(void* ui_view, const double* plates, size_t count) {
   if (@available(macOS 26.0, *)) {
     NSView* view = (__bridge NSView*)ui_view;
     NSView* holder = view.superview;
-    LiquidGlass* liquid = objc_getAssociatedObject(view, &g_liquid_key);
+    LiquidGlass* liquid = holder ? objc_getAssociatedObject(holder, &g_liquid_key) : nil;
     if (count == 0) {
       for (NSView* clipper in liquid.clips) {
         clipper.hidden = YES;
       }
       if (liquid) {
-        Uncut(liquid, view);
+        Uncut(liquid, holder);
       }
       return true;
     }
@@ -292,7 +296,7 @@ bool host_set_liquid_glass(void* ui_view, const double* plates, size_t count) {
     if (!liquid) {
       liquid = [LiquidGlass new];
       liquid.clips = [NSMutableArray array];
-      objc_setAssociatedObject(view, &g_liquid_key, liquid, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(holder, &g_liquid_key, liquid, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     for (size_t index = 0; index < count; index++) {
       const double* at = &plates[kPlateValues * index];
@@ -321,7 +325,7 @@ bool host_set_liquid_glass(void* ui_view, const double* plates, size_t count) {
       liquid.clips[index].hidden = YES;
     }
     if (view.window.styleMask & NSWindowStyleMaskFullScreen) {
-      Uncut(liquid, view);
+      Uncut(liquid, holder);
     } else {
       CutMaterial(liquid, view, layer, plates, count);
     }
@@ -330,23 +334,18 @@ bool host_set_liquid_glass(void* ui_view, const double* plates, size_t count) {
   return false;
 }
 
-static void ForgetLiquidGlassOf(NSView* view, LiquidGlass* liquid) {
+void ForgetLiquidGlass(void* ui_view) {
+  NSView* holder = (__bridge NSView*)ui_view;
+  LiquidGlass* liquid = objc_getAssociatedObject(holder, &g_liquid_key);
+  if (!liquid) {
+    return;
+  }
   for (NSView* clipper in liquid.clips) {
     [clipper removeFromSuperview];
   }
   [liquid.clips removeAllObjects];
-  Uncut(liquid, view);
-  objc_setAssociatedObject(view, &g_liquid_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
-void ForgetLiquidGlass(void* ui_view) {
-  NSView* holder = (__bridge NSView*)ui_view;
-  for (NSView* view in [@[ holder ] arrayByAddingObjectsFromArray:holder.subviews]) {
-    LiquidGlass* liquid = objc_getAssociatedObject(view, &g_liquid_key);
-    if (liquid) {
-      ForgetLiquidGlassOf(view, liquid);
-    }
-  }
+  Uncut(liquid, holder);
+  objc_setAssociatedObject(holder, &g_liquid_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 void host_preview_material(void* ui_view, bool light) {
