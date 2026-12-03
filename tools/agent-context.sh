@@ -33,7 +33,7 @@ rev=${1:-HEAD}
 files=$(
   {
     echo AGENTS.md
-    git show "$rev:AGENTS.md" | grep -o '](\([^)#]*\.md\)' | sed 's/^](//'
+    git show "$rev:AGENTS.md" | { grep -o '](\([^)#]*\.md\)' || true; } | sed 's/^](//'
   } | grep -v '://' | awk '!seen[$0]++'
 )
 total=0

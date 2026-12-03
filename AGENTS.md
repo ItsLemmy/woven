@@ -4,10 +4,10 @@ Open-source Arc-style browser: ungoogled-chromium (`engine/`, C++ core in `core/
 
 ## Product invariants
 
-1. **Speed is the product.** Meet [docs/roadmap.md](docs/roadmap.md)'s hot-path gate (tab switch, new tab, command bar, launch): no JS UI runtime, no off-screen page rendering, no idle polling timers, no avoidable per-tab work.
+1. **Speed is the product.** Meet `docs/roadmap.md`'s hot-path gate (tab switch, new tab, command bar, launch): no JS UI runtime, no off-screen page rendering, no idle polling timers, no avoidable per-tab work.
 2. **Cannot be taken away.** GPL-3.0-or-later (`site/` is MIT). No license/entitlement checks, paid features, ads, or data selling; user-data services stay self-hostable.
 3. **Agents get sessions, never secrets.** Agents act inside logged-in http(s) sessions and never read passwords, cookies, or autofill, and never execute arbitrary page JS. New agent capabilities ship with permission check, confirmation UI, and activity-log entry in the same change.
-4. **Arc's feel, woven's look.** Arc's structure/behavior/timings (with Dia's command bar & motion, opening in 1 frame) are the baseline unless a change is strictly better and justified in its PR. Look (colour, material, radii, type, icons, shadows) is woven's own (`app/design/tokens.toml`); never import other browsers' assets or names. Follow [docs/ux-principles.md](docs/ux-principles.md) for unmeasured surfaces.
+4. **Arc's feel, woven's look.** Arc's structure/behavior/timings (with Dia's command bar & motion, opening in 1 frame) are the baseline unless a change is strictly better and justified in its PR. Look (colour, material, radii, type, icons, shadows) is woven's own (`app/design/tokens.toml`); never import other browsers' assets or names. Follow `docs/ux-principles.md` for unmeasured surfaces.
 5. **Privacy strict by default.** Crash reports (EU Sentry) and daily counts are opt-in; WebRTC uses `default_public_interface_only` (or relay behind proxy); web platform defaults stay strict.
 
 ## Glossary
@@ -42,5 +42,5 @@ Walk before calling work done:
 
 - `app/`: `./setup.sh` (`./setup.sh ui` for UI-only, `./setup.sh dev` for dev engine), `cargo test --profile fast --lib` (`--release` before push), `./build.sh`, `./check.sh [runs...]`, `cargo run --profile fast --bin preview`, `BROWSER_CHECK=1`. Stop every spawned process (`pgrep -fl Browser.app` empty). Report skipped driven checks when app cannot activate.
 - Resize captures (`sips -Z 1000`) before inspecting. Run `python3 -I tools/check-lints.py`.
-- Taste: simple systems, smallest unsurprising model, zero speculative complexity. No comments except what a tool or the law requires; put the why in the commit message.
+- Taste: simple systems, smallest unsurprising model, zero speculative complexity; put the why in the commit message.
 - Commit (`git commit -s`, conventional title, human authorship only) and open PRs only when asked; one issue per scoped worktree from `origin/main`; keep scratch notes out of the repo. If a rule conflicts with the task, ask before breaking it.

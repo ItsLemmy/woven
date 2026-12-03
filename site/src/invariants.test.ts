@@ -55,4 +55,11 @@ describe("site invariants", () => {
     }
     expect(dupes).toEqual([]);
   });
+
+  it("suppresses CSS transitions globally under prefers-reduced-motion: reduce", () => {
+    const css = readFileSync(new URL("./styles.css", SRC), "utf8");
+    expect(css).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*transition-duration:\s*0\.01ms\s*!important/,
+    );
+  });
 });

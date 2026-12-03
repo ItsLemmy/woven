@@ -16,9 +16,9 @@ QUERIES = {"state", "layout", "screen", "order", "title", "pasteboard", "pip", "
 
 
 def tracked(*paths):
-    out = subprocess.run(["git", "ls-files", "-z", "--", *paths], cwd=ROOT, capture_output=True,
-                         text=True, check=True)
-    return [p for p in out.stdout.split("\0") if p]
+    out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                          "--", *paths], cwd=ROOT, capture_output=True, text=True, check=True)
+    return [p for p in out.stdout.split("\0") if p and (ROOT / p).is_file()]
 
 
 def read(path):
@@ -689,13 +689,47 @@ def workflow_security_rules():
     return found
 
 
+LICENSE_HEADER = re.compile(r"\b(?:Copyright|Licensed under|Adapted from|License,|SPDX-License-Identifier)\b", re.I)
+
+
+def no_prose_comments():
+    found = []
+    for path in tracked("app/src"):
+        if not path.endswith(".rs"):
+            continue
+        lines = read(path).splitlines()
+        in_header = bool(lines and lines[0].lstrip().startswith("//"))
+        header_end = 0
+        if in_header:
+            while header_end < len(lines) and lines[header_end].lstrip().startswith("//"):
+                header_end += 1
+            if not LICENSE_HEADER.search("\n".join(lines[:header_end])):
+                header_end = 0
+        in_safety = False
+        for n, line in enumerate(lines, 1):
+            stripped = line.lstrip()
+            if n <= header_end:
+                continue
+            if not stripped.startswith("//"):
+                in_safety = False
+                continue
+            if stripped.startswith("// SAFETY:"):
+                in_safety = True
+                continue
+            if in_safety and not stripped.startswith("///"):
+                continue
+            found.append((path, n, "prose comment in app/src/: name things so code explains "
+                          "itself and keep comments to // SAFETY: or license headers"))
+    return found
+
+
 def main():
     found = (bare_sleeps() + quiet_after_send() + run_places() +
              openbox_takes() + dollar_before_choice() +
              mac_outside_platform() + quiet_log_lines() + quiet_host_lines() +
              c_header_syntax() + spikes_isolation() + mobile_glass_boundaries() +
              mobile_desktop_triggers() + site_static_rules() + engine_patch_rules() +
-             non_release_latest_false() + workflow_security_rules())
+             non_release_latest_false() + workflow_security_rules() + no_prose_comments())
     for path, line, message in found:
         print(f"::error file={path},line={line}::{message}")
     print(f"{len(found)} found")

@@ -221,7 +221,45 @@ def main():
         LINTS.workflow_security_rules,
     )
 
-    print("check-lints-test: all 23 cases passed.")
+    assert_catches(
+        "no_prose_comments catches // prose comment in app/src",
+        {"app/src/example.rs": "fn f() {\n    // explain obvious code\n}\n"},
+        LINTS.no_prose_comments,
+        "prose comment",
+    )
+    assert_catches(
+        "no_prose_comments catches /// doc comment in app/src",
+        {"app/src/example.rs": "/// helper doc\nfn f() {}\n"},
+        LINTS.no_prose_comments,
+        "prose comment",
+    )
+    assert_clean(
+        "no_prose_comments allows top license header and SAFETY blocks",
+        {
+            "app/src/example.rs": (
+                "// Adapted from Upstream.\n"
+                "// Copyright 2026 Author. Licensed under Apache-2.0.\n"
+                "fn f() {\n"
+                "    // SAFETY: pointer is valid for this call,\n"
+                "    // and never outlives the stack frame.\n"
+                "    unsafe {}\n"
+                "}\n"
+            )
+        },
+        LINTS.no_prose_comments,
+    )
+
+    tmp, root = make_repo({})
+    try:
+        untracked = root / "site/src/routes/new.tsx"
+        untracked.parent.mkdir(parents=True, exist_ok=True)
+        untracked.write_text('export const Route = createFileRoute("/new")({ head: () => pageHead({}), component: () => <a href="/privacy#x" /> });\n')
+        found = run_with_root(root, LINTS.site_static_rules)
+        assert any("/privacy#x" in msg for _, _, msg in found), f"untracked file not linted: {found!r}"
+    finally:
+        tmp.cleanup()
+
+    print("check-lints-test: all 27 cases passed.")
 
 
 if __name__ == "__main__":
