@@ -246,6 +246,35 @@ fn a_users_move_to_a_space_since_gone_doesnt_hold_the_card(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn an_agent_filing_a_card_whose_user_space_is_gone_frees_it_before_the_rehome(
+    cx: &mut TestAppContext,
+) {
+    let (agents, browser) = at_work(cx);
+    with_travel(&browser);
+    let key = cards(&agents, cx)[0].agent.to_string();
+    agents.update(cx, |agents, cx| {
+        _ = agents.task_action(&key, TaskAction::MoveTo(3), cx)
+    });
+    browser.tabs.borrow_mut().retain(|tab| tab.1 != 3);
+    let more = (44, 5, "Beach", "https://www.example.com/beach");
+    browser.tabs.borrow_mut().push(more);
+    browser.space_names.borrow_mut().insert(5, "Beach");
+    _ = title(
+        &agents,
+        3,
+        json!({ "text": "Coupon", "space": "Beach" }),
+        cx,
+    );
+    assert_eq!(card(&agents, &key, cx).home, 5);
+    agents.update(cx, |agents, cx| {
+        agents.profiles_are(vec!["Default".into()], cx)
+    });
+    let moved = title(&agents, 4, json!({ "text": "Coupon", "space": "Home" }), cx);
+    assert!(!moved.text.contains("The user moved"), "{}", moved.text);
+    assert_eq!(card(&agents, &key, cx).home, 1);
+}
+
+#[gpui::test]
 fn a_client_gone_before_its_card_leaves_no_spaces_told(cx: &mut TestAppContext) {
     let (agents, browser, _) = connected(cx);
     with_travel(&browser);

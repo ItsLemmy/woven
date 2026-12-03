@@ -170,6 +170,7 @@ impl Agents {
             return Ok(format!("Your card is in the Space “{shown}”."));
         }
         task.home = space;
+        task.user_placed = false;
         log!("browser: task {key} filed in space {space} by its agent");
         self.kept_placed(key);
         self.note_on(agent, connection, FILED, "", &shown, "");
