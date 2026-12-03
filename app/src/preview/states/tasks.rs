@@ -259,6 +259,7 @@ pub(crate) fn task_cards(home: u64) -> Vec<TaskCard> {
         fix: None,
         kept: Vec::new(),
         user_named: false,
+        naming: false,
     };
     let mut cards: Vec<TaskCard> = (FIRST_TASK..).zip(TASKS).map(card).collect();
     if let Ok(which) = states::var("PREVIEW_SESSION") {

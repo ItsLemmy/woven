@@ -233,6 +233,9 @@ impl Shell {
         let close = (hovered && !renaming).then(|| self.thread_close(n, agent.clone(), cx));
         let body = self.card_line_with(card, placed.form, framed == Framed::Own, close, field);
         let mut name = card.title.to_string();
+        if card.naming {
+            name = format!("{name}, {}", super::thread_menu::NAMING);
+        }
         if outside(card) {
             name = format!("{name}, {}", card.name);
         }
@@ -399,7 +402,7 @@ impl Shell {
                 let n = super::number(&card.agent);
                 move || format!("title task-{n}")
             }))
-            .child(card.title.clone())
+            .child(shown_title(card))
     }
 
     pub(in crate::shell) fn card_line(&self, card: &Card, form: Form, shown: bool) -> AnyElement {
@@ -484,5 +487,12 @@ impl Shell {
             .child(first)
             .children(needs)
             .into_any_element()
+    }
+}
+
+pub(super) fn shown_title(card: &Card) -> SharedString {
+    match card.naming {
+        true => super::thread_menu::NAMING.into(),
+        false => card.title.clone(),
     }
 }

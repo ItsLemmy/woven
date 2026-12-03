@@ -223,7 +223,14 @@ fn a_run_takes_the_users_sign_in_and_nothing_of_a_session() {
         }
         _ => None,
     };
-    let set = environment(user, Some("/found/bin"), Path::new("/run"));
+    let program = Program {
+        program: "/found/bin/claude".into(),
+        path: Some("/found/bin".into()),
+        model: None,
+        boxed: false,
+        sets: Vec::new(),
+    };
+    let set = environment(user, &program, Path::new("/run"));
     let value = |name: &str| {
         set.iter()
             .find(|(set, _)| set == name)
@@ -286,6 +293,7 @@ impl StandIn {
             path: Some(path),
             model: None,
             boxed: false,
+            sets: Vec::new(),
         }
     }
 

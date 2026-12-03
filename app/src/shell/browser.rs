@@ -607,6 +607,9 @@ pub trait Browser {
     fn show_autofill(&self, tab: u64, logins: bool) -> bool;
     fn task(&self, agent: SharedString, action: crate::agents::task::TaskAction, cx: &mut App);
     fn show_task(&self, agent: SharedString, cx: &mut App);
+    fn names_thread(&self, _agent: &str, _cx: &App) -> bool {
+        false
+    }
     fn ask_again(&self, _asked: SharedString, _cx: &mut App) {}
     fn task_picture(&self, tab: u64, request: u64, cx: &mut App);
     fn keeps_picture(&self, _tab: u64, _url: &str, _cx: &App) -> bool {

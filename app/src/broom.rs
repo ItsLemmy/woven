@@ -127,7 +127,11 @@ pub fn parse(said: &[u8], handed: usize) -> Option<Vec<Folder>> {
 }
 
 pub fn name_fits(name: &str) -> bool {
-    !name.is_empty() && name.chars().count() <= LONGEST_NAME && name.chars().all(plain)
+    plain_name(name, LONGEST_NAME)
+}
+
+pub fn plain_name(name: &str, longest: usize) -> bool {
+    !name.is_empty() && name.chars().count() <= longest && name.chars().all(plain)
 }
 
 fn plain(c: char) -> bool {
@@ -210,14 +214,17 @@ const KEPT: [&str; 18] = [
 
 fn environment(
     var: impl Fn(&str) -> Option<OsString>,
-    path: Option<&str>,
+    program: &Program,
     folder: &Path,
 ) -> Vec<(OsString, OsString)> {
     let mut set: Vec<(OsString, OsString)> = (KEPT.iter())
         .filter_map(|name| Some((OsString::from(name), var(name)?)))
         .collect();
-    if let Some(path) = path {
+    if let Some(path) = &program.path {
         set.push(("PATH".into(), path.into()));
+    }
+    for (name, value) in &program.sets {
+        set.push((name.into(), value.clone()));
     }
     for name in crate::agents::runner::CLAUDE_WALLED {
         set.push((name.into(), "1".into()));
@@ -233,6 +240,7 @@ pub struct Program {
     pub path: Option<String>,
     pub model: Option<String>,
     pub boxed: bool,
+    pub sets: Vec<(&'static str, OsString)>,
 }
 
 pub struct Run {
@@ -264,7 +272,24 @@ impl Run {
         list: &str,
         handed: usize,
     ) -> Result<Vec<Folder>, Failed> {
-        let deadline = Instant::now() + self.cap;
+        let deadline = self.deadline();
+        self.fits_version(program, deadline)?;
+        let instruction = self.folder.join("instruction.md");
+        std::fs::write(&instruction, INSTRUCTION).map_err(|_| Failed::NotStarted)?;
+        let args = args(&instruction, program.model.as_deref());
+        let said = self.run(program, &args, Some(list), deadline, program.boxed)?;
+        parse(&said, handed).ok_or(Failed::Unread)
+    }
+
+    pub(crate) fn deadline(&self) -> Instant {
+        Instant::now() + self.cap
+    }
+
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    pub(crate) fn fits_version(&self, program: &Program, deadline: Instant) -> Result<(), Failed> {
         let version = (self.run(
             program,
             &[OsString::from("--version")],
@@ -276,17 +301,13 @@ impl Run {
             Failed::Ended => Failed::Ended,
             _ => Failed::NotStarted,
         })?;
-        if !fits(&String::from_utf8_lossy(&version)) {
-            return Err(Failed::TooOld);
+        match fits(&String::from_utf8_lossy(&version)) {
+            true => Ok(()),
+            false => Err(Failed::TooOld),
         }
-        let instruction = self.folder.join("instruction.md");
-        std::fs::write(&instruction, INSTRUCTION).map_err(|_| Failed::NotStarted)?;
-        let args = args(&instruction, program.model.as_deref());
-        let said = self.run(program, &args, Some(list), deadline, program.boxed)?;
-        parse(&said, handed).ok_or(Failed::Unread)
     }
 
-    fn run(
+    pub(crate) fn run(
         &self,
         program: &Program,
         args: &[OsString],
@@ -313,7 +334,7 @@ impl Run {
         command.args(args).current_dir(&self.folder).env_clear();
         command.envs(environment(
             |name| std::env::var_os(name),
-            program.path.as_deref(),
+            program,
             wall.as_ref().and_then(Wall::tmp).unwrap_or(&self.folder),
         ));
         if let Some(port) = wall.as_ref().and_then(Wall::port) {

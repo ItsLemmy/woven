@@ -8,6 +8,8 @@ use crate::shell::{MenuEntry, Naming, Renaming, Shell, field_opens};
 use crate::text_input::TextInput;
 
 pub(in crate::shell) const RENAME: &str = "Rename…";
+pub(in crate::shell) const GENERATE_NAME: &str = "Generate Name";
+pub(in crate::shell) const NAMING: &str = "Naming…";
 pub(in crate::shell) const MOVE_TO: &str = "Move to";
 pub(in crate::shell) const STOP: &str = "Stop";
 
@@ -29,6 +31,14 @@ impl Shell {
             MenuEntry::new(RENAME, true),
             Box::new(move |shell, cx| shell.rename_thread(named, cx)),
         ));
+        let naming = self.thread_card(&agent).is_some_and(|card| card.naming);
+        if !naming && self.browser.names_thread(&agent, cx) {
+            let named = agent.clone();
+            items.push((
+                MenuEntry::new(GENERATE_NAME, true),
+                Box::new(move |shell, cx| shell.generate_name(named, cx)),
+            ));
+        }
         let homes = self.thread_homes(&agent);
         if homes.len() > 1 {
             let parent = items.len();
@@ -147,6 +157,25 @@ impl Shell {
         }
         self.browser
             .task(agent.clone(), TaskAction::Rename(name.into()), cx);
+        self.keep(
+            What::RENAME_THREAD,
+            Some(Edit::RenameThread {
+                agent,
+                title,
+                user_named,
+            }),
+            cx,
+        );
+    }
+
+    pub(in crate::shell) fn generate_name(&mut self, agent: SharedString, cx: &mut Context<Self>) {
+        let Some(card) = self.thread_card(&agent) else {
+            return;
+        };
+        let (title, user_named) = (card.title.clone(), card.user_named);
+        log!("browser: command generate-name via thread menu");
+        self.browser
+            .task(agent.clone(), TaskAction::GenerateName, cx);
         self.keep(
             What::RENAME_THREAD,
             Some(Edit::RenameThread {

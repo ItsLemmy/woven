@@ -43,6 +43,7 @@ pub(in crate::shell) fn card(n: u64, dot: Dot) -> Card {
         fix: None,
         kept: Vec::new(),
         user_named: false,
+        naming: false,
     }
 }
 
@@ -2258,6 +2259,68 @@ fn redoing_clear_leaves_a_thread_that_runs_again(cx: &mut TestAppContext) {
     assert!(
         !calls.iter().any(|call| call.starts_with("task ")),
         "{calls:?}"
+    );
+}
+
+#[gpui::test]
+fn generate_name_shows_only_with_a_cli_to_name_it(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    let menu = open_thread_menu(&shell, &host, cx);
+    assert_eq!(titles(&menu), ["Rename…", "", "Archive Thread"]);
+
+    host.names_threads.set(true);
+    let menu = open_thread_menu(&shell, &host, cx);
+    assert_eq!(
+        titles(&menu),
+        ["Rename…", "Generate Name", "", "Archive Thread"]
+    );
+
+    shell.update(cx, |shell, cx| {
+        let naming = Card {
+            naming: true,
+            ..card(1, Dot::Done)
+        };
+        shell.set_task_cards(vec![naming], cx)
+    });
+    let menu = open_thread_menu(&shell, &host, cx);
+    assert_eq!(titles(&menu), ["Rename…", "", "Archive Thread"]);
+}
+
+#[gpui::test]
+fn generate_name_asks_for_a_name_and_undoes_to_the_one_before(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    keyed(&shell, cx);
+    host.names_threads.set(true);
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Generate Name", cx));
+    cx.run_until_parked();
+    assert_eq!(thread_calls(&host), ["task task-1 GenerateName"]);
+
+    shell.update(cx, |shell, cx| {
+        let named = Card {
+            title: "Flights to Lisbon".into(),
+            ..card(1, Dot::Done)
+        };
+        shell.set_task_cards(vec![named], cx)
+    });
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(
+        thread_calls(&host),
+        ["task task-1 GiveBackName(\"Find a flight to Lisbon\")"]
+    );
+}
+
+#[test]
+fn a_thread_being_named_says_so_in_its_line() {
+    let naming = Card {
+        naming: true,
+        ..card(1, Dot::Done)
+    };
+    assert_eq!(super::card::shown_title(&naming), "Naming…");
+    assert_eq!(
+        super::card::shown_title(&card(1, Dot::Done)),
+        "Find a flight to Lisbon"
     );
 }
 

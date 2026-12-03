@@ -1,0 +1,118 @@
+use super::*;
+
+const ASKED: &str = "Find me a flight to Lisbon in May";
+
+fn namer_cli(answer: &str) -> PathBuf {
+    let program = fake_cli("namer");
+    let said = json!({
+        "type": "result",
+        "is_error": false,
+        "structured_output": { "name": answer },
+    });
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n\
+         --version) echo '2.1.400 (Claude Code)'; exit 0;;\n\
+         --print) echo \"$*\" > \"$0.args\"; cat > \"$0.handed\"; echo '{said}'; exit 0;;\n\
+         esac\nexec cat > \"$0.in\"\n"
+    );
+    std::fs::write(&program, script).unwrap();
+    run_once_free(&program);
+    program
+}
+
+fn naming(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) -> bool {
+    agents.read_with(cx, |agents, _| agents.naming(agent))
+}
+
+fn named(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) {
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if !naming(agents, agent, cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the thread was still being named after five seconds");
+}
+
+fn generate(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) {
+    agents.update(cx, |agents, cx| {
+        agents.task_action(agent, TaskAction::GenerateName, cx)
+    });
+}
+
+#[gpui::test]
+fn generate_name_names_a_thread_from_what_it_was_asked(cx: &mut TestAppContext) {
+    let program = namer_cli("Flights to Lisbon");
+    let (agents, _browser) = ready(Some(program.clone()), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+    assert!(agents.read_with(cx, |agents, _| agents.names_thread(&agent)));
+
+    generate(&agents, &agent, cx);
+    assert!(card_of(&agents, cx).naming, "its line shows no progress");
+    named(&agents, &agent, cx);
+
+    let card = card_of(&agents, cx);
+    assert_eq!(
+        (card.title.as_ref(), card.naming),
+        ("Flights to Lisbon", false)
+    );
+    let user_named = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().user_named);
+    assert!(user_named, "a generated name isn't kept as the user's");
+    let handed = std::fs::read_to_string(program.with_extension("handed")).unwrap();
+    assert!(handed.contains(ASKED), "{handed}");
+    let args = std::fs::read_to_string(program.with_extension("args")).unwrap();
+    assert!(args.contains("--model haiku"), "{args}");
+    assert!(args.contains("--strict-mcp-config"), "{args}");
+    assert!(!args.contains("--mcp-config"), "{args}");
+}
+
+#[gpui::test]
+fn a_users_rename_while_naming_wins(cx: &mut TestAppContext) {
+    let program = namer_cli("Flights to Lisbon");
+    let (agents, _browser) = ready(Some(program), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+
+    generate(&agents, &agent, cx);
+    agents.update(cx, |agents, cx| {
+        agents.task_action(&agent, TaskAction::Rename("Lisbon in May".into()), cx)
+    });
+    assert!(!naming(&agents, &agent, cx));
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(card_of(&agents, cx).title.as_ref(), "Lisbon in May");
+}
+
+#[gpui::test]
+fn an_answer_that_isnt_a_name_leaves_the_title(cx: &mut TestAppContext) {
+    let program = namer_cli(&"x".repeat(crate::agents::task::TITLE_KEPT + 1));
+    let (agents, _browser) = ready(Some(program), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+    let before = card_of(&agents, cx).title;
+
+    generate(&agents, &agent, cx);
+    named(&agents, &agent, cx);
+    assert_eq!(card_of(&agents, cx).title, before);
+}
+
+#[gpui::test]
+fn no_signed_in_cli_names_no_thread(cx: &mut TestAppContext) {
+    let program = namer_cli("Flights to Lisbon");
+    let (agents, _browser) = ready(Some(program), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+
+    set_found(&agents, Ready::SignedOut, cx);
+    assert!(!agents.read_with(cx, |agents, _| agents.names_thread(&agent)));
+    generate(&agents, &agent, cx);
+    assert!(!naming(&agents, &agent, cx));
+
+    set_found(&agents, Ready::SignedIn, cx);
+    agents.update(cx, |agents, cx| agents.set_threads(false, cx));
+    assert!(!agents.read_with(cx, |agents, _| agents.names_thread(&agent)));
+}

@@ -12,6 +12,9 @@ impl Agents {
         cx: &mut Context<Self>,
     ) {
         let name = name.trim();
+        if !name.is_empty() {
+            self.stop_naming(agent);
+        }
         let Some(task) = self.task_mut(agent).filter(|_| !name.is_empty()) else {
             return;
         };

@@ -1230,6 +1230,10 @@ impl Browser for Engine {
         agents_core::update(move |agents, cx| agents.remove_kept_threads_of(&folder, cx));
     }
 
+    fn names_thread(&self, agent: &str, cx: &App) -> bool {
+        browser::agents::global(cx).is_some_and(|agents| agents.read(cx).names_thread(agent))
+    }
+
     fn agent_answers(&self, key: &str, cx: &App) -> Vec<(String, bool)> {
         let Some(agents) = browser::agents::global(cx) else {
             return Vec::new();

@@ -16,6 +16,7 @@ pub mod keep;
 pub mod kept;
 mod lines;
 pub mod model;
+pub mod namer;
 pub mod notes;
 pub mod page;
 pub mod picture;

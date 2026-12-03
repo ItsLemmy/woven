@@ -7570,6 +7570,9 @@ mod tasks {
     mod from_send;
 
     #[cfg(unix)]
+    mod generated;
+
+    #[cfg(unix)]
     fn fake_cli(name: &str) -> PathBuf {
         static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

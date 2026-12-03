@@ -90,6 +90,7 @@ pub(crate) struct Recorder {
     pub(super) search_engines: RefCell<(Vec<(SharedString, SharedString)>, SharedString)>,
     pub(super) pointer: Cell<Option<Point<Pixels>>>,
     pub(super) broom: Cell<Option<super::Broom>>,
+    pub(super) names_threads: Cell<bool>,
     pub(super) today_folders_from: Cell<u64>,
     pub(super) over_page_opaque: Cell<bool>,
     pub(super) safe_start: Cell<bool>,
@@ -2053,6 +2054,10 @@ impl Browser for Recorder {
 
     fn task(&self, agent: SharedString, action: crate::agents::task::TaskAction, _: &mut App) {
         self.record(format!("task {agent} {action:?}"));
+    }
+
+    fn names_thread(&self, _: &str, _: &App) -> bool {
+        self.names_threads.get()
     }
 
     fn show_task(&self, agent: SharedString, _: &mut App) {

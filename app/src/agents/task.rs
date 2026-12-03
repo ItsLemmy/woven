@@ -23,6 +23,7 @@ use crate::shell::{MakerMark, MenuEntry};
 pub(in crate::agents) mod added;
 pub(super) mod boxed;
 pub(super) mod filed;
+mod generated;
 pub mod handed;
 pub mod ilo;
 mod log_of;
@@ -623,6 +624,7 @@ pub struct Card {
     pub fix: Option<(Cli, Offer)>,
     pub kept: Vec<u64>,
     pub user_named: bool,
+    pub naming: bool,
 }
 
 impl Card {
@@ -767,6 +769,7 @@ pub enum TaskAction {
     Undelete,
     Rename(SharedString),
     GiveBackName(SharedString),
+    GenerateName,
     MoveTo(u64),
     SignIn,
     CancelSignIn,
@@ -949,6 +952,7 @@ pub struct Tasks {
     pub(super) named_last: HashMap<String, u64>,
     pub(super) nameless: HashSet<(String, u64)>,
     pub(super) spaces_told: HashSet<(String, u64)>,
+    pub(super) naming: HashMap<String, std::sync::Arc<crate::broom::Run>>,
     pub found: HashMap<Cli, Found>,
     pub(super) looking: bool,
     pub(super) asked_once: bool,
@@ -1194,6 +1198,7 @@ impl Agents {
             TaskAction::Undelete => self.delete_task(agent, false, cx),
             TaskAction::Rename(name) => self.rename_task(agent, &name, true, cx),
             TaskAction::GiveBackName(name) => self.rename_task(agent, &name, false, cx),
+            TaskAction::GenerateName => self.generate_name(agent, cx),
             TaskAction::MoveTo(space) => self.move_task(agent, space, cx),
             TaskAction::SignIn => self.sign_in_for_task(agent, cx),
             TaskAction::CancelSignIn => self.cancel_sign_in_for_task(agent),
@@ -1617,6 +1622,7 @@ impl Agents {
             },
             kept: task.kept_tabs.clone(),
             user_named: task.user_named,
+            naming: self.naming(&task.agent),
         }
     }
 
@@ -1758,6 +1764,7 @@ impl Agents {
             path: found.path.clone(),
             model: Some(self.task_model(Cli::Claude).to_string()).filter(|model| !model.is_empty()),
             boxed: self.runs(Cli::Claude) == super::wall::Runs::Boxed,
+            sets: Vec::new(),
         })
     }
 

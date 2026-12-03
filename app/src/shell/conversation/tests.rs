@@ -59,6 +59,7 @@ pub(super) fn card() -> Card {
         fix: None,
         kept: Vec::new(),
         user_named: false,
+        naming: false,
     }
 }
 
