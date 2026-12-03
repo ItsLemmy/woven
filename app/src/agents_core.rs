@@ -840,7 +840,9 @@ fn start_reading(now: bool, cx: &mut App) {
             .with_borrow(|windows| windows.iter().map(|window| window.shell.clone()).collect());
         let conversation = |agent: &str, cx: &App| agents.read(cx).conversation(agent, cx);
         let stood = agents.read(cx).past_stand_ins();
+        let names_ended = agents.update(cx, |agents, _| agents.take_names_ended());
         browser::shell::send_agents(status, cards, archived, kept, conversation, &shells, cx);
+        browser::shell::send_names_ended(&names_ended, &shells, cx);
         browser::shell::send_past_stand_ins(&stood, &shells, cx);
         browser::command_bar::task_agents_changed(cx);
     })

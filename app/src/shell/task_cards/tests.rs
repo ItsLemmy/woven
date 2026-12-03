@@ -9,8 +9,8 @@ use super::card::{Look, look, second_line, spoken};
 use super::glyph::Mark;
 use super::{Card, Chip, Cli, Dot, Form, Offer, PageMark, PageWord, chip};
 use crate::agents::Step;
-use crate::agents::task::Wait;
 use crate::agents::task::{FINDING_KEPT, Message, Who, Word, finding};
+use crate::agents::task::{NameEnded, Wait};
 use crate::agents::tier::{Pause, Tier, Why};
 use crate::shell::page_ends::{STOPS_DRAWN, StripStop};
 use crate::shell::{Command, Folders, Naming, ROW_HEIGHT, Shell, Slot, recorder::Recorder};
@@ -2286,44 +2286,65 @@ fn generate_name_shows_only_with_a_cli_to_name_it(cx: &mut TestAppContext) {
     assert_eq!(titles(&menu), ["Rename…", "", "Archive Thread"]);
 }
 
+fn ask_for_a_name(shell: &Entity<Shell>, host: &Recorder, cx: &mut VisualTestContext) {
+    keyed(shell, cx);
+    host.names_threads.set(true);
+    open_thread_menu(shell, host, cx);
+    cx.update(|_, cx| host.choose("Generate Name", cx));
+    cx.run_until_parked();
+    assert_eq!(thread_calls(host), ["task task-1 GenerateName"]);
+}
+
+fn name_ended(
+    shell: &Entity<Shell>,
+    undo: Option<(&str, bool)>,
+    card: Card,
+    cx: &mut VisualTestContext,
+) {
+    let ended = NameEnded {
+        agent: card.agent.clone(),
+        undo: undo.map(|(title, user_named)| (title.into(), user_named)),
+    };
+    shell.update(cx, |shell, cx| {
+        shell.set_task_cards(vec![card], cx);
+        shell.names_ended(&[ended], cx);
+    });
+}
+
+fn undone(host: &Recorder, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    thread_calls(host)
+}
+
 #[gpui::test]
 fn generate_name_asks_for_a_name_and_undoes_to_the_one_before(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
-    keyed(&shell, cx);
-    host.names_threads.set(true);
-    open_thread_menu(&shell, &host, cx);
-    cx.update(|_, cx| host.choose("Generate Name", cx));
-    cx.run_until_parked();
-    assert_eq!(thread_calls(&host), ["task task-1 GenerateName"]);
+    ask_for_a_name(&shell, &host, cx);
 
     let set = |card: Card, cx: &mut VisualTestContext| {
         shell.update(cx, |shell, cx| shell.set_task_cards(vec![card], cx));
     };
-    set(
-        Card {
-            naming: true,
-            ..card(1, Dot::Done)
-        },
-        cx,
-    );
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
-    assert_eq!(
-        thread_calls(&host),
-        Vec::<String>::new(),
-        "nothing named yet"
-    );
+    let busy = Card {
+        dot: Dot::Working,
+        ..card(1, Dot::Done)
+    };
+    set(busy, cx);
+    let naming = Card {
+        naming: true,
+        ..card(1, Dot::Done)
+    };
+    set(naming, cx);
+    assert_eq!(undone(&host, cx), Vec::<String>::new(), "nothing named yet");
 
     let named = Card {
         title: "Flights to Lisbon".into(),
         user_named: true,
         ..card(1, Dot::Done)
     };
-    set(named, cx);
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
+    name_ended(&shell, Some(("Find a flight to Lisbon", false)), named, cx);
     assert_eq!(
-        thread_calls(&host),
+        undone(&host, cx),
         ["task task-1 GiveBackName(\"Find a flight to Lisbon\")"]
     );
 }
@@ -2331,23 +2352,33 @@ fn generate_name_asks_for_a_name_and_undoes_to_the_one_before(cx: &mut TestAppCo
 #[gpui::test]
 fn a_name_that_never_came_leaves_nothing_to_undo(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
-    keyed(&shell, cx);
-    host.names_threads.set(true);
-    open_thread_menu(&shell, &host, cx);
-    cx.update(|_, cx| host.choose("Generate Name", cx));
-    cx.run_until_parked();
-    host.take();
+    ask_for_a_name(&shell, &host, cx);
     shell.update(cx, |shell, cx| {
         let naming = Card {
             naming: true,
             ..card(1, Dot::Done)
         };
         shell.set_task_cards(vec![naming], cx);
-        shell.set_task_cards(vec![card(1, Dot::Done)], cx);
     });
-    cx.simulate_keystrokes("cmd-z");
-    cx.run_until_parked();
-    assert_eq!(thread_calls(&host), Vec::<String>::new());
+    let titled_by_its_agent = Card {
+        title: "Lisbon flights".into(),
+        ..card(1, Dot::Done)
+    };
+    name_ended(&shell, None, titled_by_its_agent, cx);
+    assert_eq!(undone(&host, cx), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn a_name_asked_for_in_another_window_leaves_nothing_to_undo_here(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    keyed(&shell, cx);
+    let named = Card {
+        title: "Flights to Lisbon".into(),
+        user_named: true,
+        ..card(1, Dot::Done)
+    };
+    name_ended(&shell, Some(("Find a flight to Lisbon", false)), named, cx);
+    assert_eq!(undone(&host, cx), Vec::<String>::new());
 }
 
 #[test]

@@ -62,6 +62,7 @@ fn claude_runs_with_no_tool_server_or_session_on_its_small_model() {
         args[at + 1].clone()
     };
     assert_eq!(after("--tools"), "");
+    assert_eq!(after("--setting-sources"), "");
     assert_eq!(after("--model"), "haiku");
     assert_eq!(after("--system-prompt-file"), "/run/instruction.md");
     for flag in [
@@ -106,6 +107,9 @@ fn an_answer_off_in_any_way_names_nothing() {
         claude_said(json!({ "name": "Turned\u{202E}name" })),
         claude_said(json!({ "name": "\u{200B}\u{2800}" })),
         claude_said(json!({ "name": "Flights\u{2060}to Lisbon" })),
+        claude_said(json!({ "name": "Flights\u{2028}to Lisbon" })),
+        claude_said(json!({ "name": "Flights to\u{2029}Lisbon" })),
+        claude_said(json!({ "name": "Flights\u{A0}to Lisbon" })),
         claude_said(json!({ "name": long })),
         claude_said(json!({ "name": "A", "more": 1 })),
         b"Flights to Lisbon".to_vec(),

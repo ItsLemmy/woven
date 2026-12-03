@@ -317,9 +317,6 @@ impl Shell {
         if cards == self.task_cards {
             return;
         }
-        for landed in self.names_landed(&cards) {
-            self.keep(What::RENAME_THREAD, Some(landed), cx);
-        }
         let (mut told, mut answered) = (None, false);
         let read = self.a11y && self.window_main;
         let drawn = (read.then(|| self.talk_agent()).flatten())

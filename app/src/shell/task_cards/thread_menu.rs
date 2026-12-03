@@ -1,7 +1,7 @@
 use gpui::{Context, Pixels, Point, SharedString, prelude::*};
 
 use super::card::ARCHIVE_THREAD;
-use crate::agents::task::{Card, TaskAction};
+use crate::agents::task::{Card, NameEnded, TaskAction};
 use crate::shell::menus::MenuAction;
 use crate::shell::undo::{Edit, What};
 use crate::shell::{MenuEntry, Naming, Renaming, Shell, field_opens};
@@ -155,7 +155,6 @@ impl Shell {
         if name.is_empty() || *name == *title {
             return;
         }
-        self.names_asked.remove(&agent);
         self.browser
             .task(agent.clone(), TaskAction::Rename(name.into()), cx);
         self.keep(
@@ -170,34 +169,30 @@ impl Shell {
     }
 
     pub(in crate::shell) fn generate_name(&mut self, agent: SharedString, cx: &mut Context<Self>) {
-        let Some(card) = self.thread_card(&agent) else {
+        if self.thread_card(&agent).is_none() {
             return;
-        };
-        let (title, user_named) = (card.title.clone(), card.user_named);
+        }
         log!("browser: command generate-name via thread menu");
-        self.names_asked.insert(agent.clone(), (title, user_named));
+        self.names_asked.insert(agent.clone());
         self.browser.task(agent, TaskAction::GenerateName, cx);
     }
 
-    pub(in crate::shell) fn names_landed(&mut self, cards: &[Card]) -> Vec<Edit> {
-        let mut landed = Vec::new();
-        self.names_asked.retain(|agent, (title, user_named)| {
-            let Some(card) = cards.iter().find(|card| card.agent == *agent) else {
-                return false;
+    pub fn names_ended(&mut self, ended: &[NameEnded], cx: &mut Context<Self>) {
+        for NameEnded { agent, undo } in ended {
+            if !self.names_asked.remove(agent) {
+                continue;
+            }
+            let Some((title, user_named)) = undo.clone() else {
+                continue;
             };
-            if card.naming {
-                return true;
-            }
-            if card.title != *title {
-                landed.push(Edit::RenameThread {
-                    agent: agent.clone(),
-                    title: title.clone(),
-                    user_named: *user_named,
-                });
-            }
-            false
-        });
-        landed
+            let agent = agent.clone();
+            let undo = Edit::RenameThread {
+                agent,
+                title,
+                user_named,
+            };
+            self.keep(What::RENAME_THREAD, Some(undo), cx);
+        }
     }
 
     pub(in crate::shell) fn thread_renaming(&self, n: u64) -> Option<&Renaming> {

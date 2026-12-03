@@ -152,7 +152,9 @@ mod undo_tests;
 mod window_corner_tests;
 #[cfg(test)]
 mod window_move_tests;
-pub use conversation::{bind_keys as bind_conversation_keys, send_agents, send_past_stand_ins};
+pub use conversation::{
+    bind_keys as bind_conversation_keys, send_agents, send_names_ended, send_past_stand_ins,
+};
 mod picture;
 mod recent_downloads;
 mod recent_tabs;
@@ -1142,7 +1144,7 @@ pub struct Shell {
     form_going: Option<SpaceForm>,
     focus_form: bool,
     renaming: Option<Renaming>,
-    names_asked: HashMap<SharedString, (SharedString, bool)>,
+    names_asked: HashSet<SharedString>,
     focus_renaming: bool,
     outline_changed: bool,
     dots_drawn: Vec<(u64, u64)>,
@@ -1531,7 +1533,7 @@ impl Shell {
             form_going: None,
             focus_form: false,
             renaming: None,
-            names_asked: HashMap::new(),
+            names_asked: HashSet::new(),
             focus_renaming: false,
             outline_changed: false,
             dots_drawn: Vec::new(),

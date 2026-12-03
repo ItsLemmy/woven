@@ -76,6 +76,8 @@ pub fn args(folder: &Path, model: &str) -> Vec<OsString> {
         "--output-format",
         "json",
         "--safe-mode",
+        "--setting-sources",
+        "",
         "--tools",
         "",
         "--strict-mcp-config",
@@ -108,7 +110,9 @@ pub fn parse(said: &[u8]) -> Option<String> {
         return None;
     }
     let name = answer.get("name")?.as_str()?.trim();
-    let unseen = |c: char| super::request::invisible(c) || super::request::blank(c);
+    let unseen = |c: char| {
+        super::request::invisible(c) || super::request::blank(c) || (c.is_whitespace() && c != ' ')
+    };
     let seen = !name.chars().any(unseen);
     (seen && crate::broom::plain_name(name, LONGEST_NAME)).then(|| name.to_owned())
 }

@@ -33,6 +33,7 @@ mod placed;
 pub(super) mod revoke;
 pub(super) mod switched;
 pub use filed::FILED;
+pub use generated::NameEnded;
 pub use revoke::FolderInUse;
 
 pub const ANSWERS: usize = 3;
@@ -953,6 +954,7 @@ pub struct Tasks {
     pub(super) nameless: HashSet<(String, u64)>,
     pub(super) spaces_told: HashSet<(String, u64)>,
     pub(super) naming: HashMap<String, std::sync::Arc<crate::broom::Run>>,
+    pub(super) names_ended: Vec<generated::NameEnded>,
     pub found: HashMap<Cli, Found>,
     pub(super) looking: bool,
     pub(super) asked_once: bool,

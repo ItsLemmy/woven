@@ -200,6 +200,19 @@ pub fn send_agents(
     }
 }
 
+pub fn send_names_ended(
+    ended: &[crate::agents::task::NameEnded],
+    shells: &[WeakEntity<Shell>],
+    cx: &mut gpui::App,
+) {
+    if ended.is_empty() {
+        return;
+    }
+    for shell in shells.iter().filter_map(WeakEntity::upgrade) {
+        shell.update(cx, |shell, cx| shell.names_ended(ended, cx));
+    }
+}
+
 pub fn send_past_stand_ins(
     titles: &[(String, gpui::SharedString)],
     shells: &[WeakEntity<Shell>],

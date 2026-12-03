@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Context};
+use gpui::{AppContext as _, Context, SharedString};
 
 use super::{Who, last_steps};
 use crate::agents::Agents;
@@ -9,6 +9,12 @@ use crate::agents::ready::Ready;
 use crate::agents::runner::Cli;
 use crate::agents::wall::Runs;
 use crate::broom::{Program, Run};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NameEnded {
+    pub agent: SharedString,
+    pub undo: Option<(SharedString, bool)>,
+}
 
 impl Agents {
     fn namer(&self, agent: &str) -> Option<Program> {
@@ -78,25 +84,46 @@ impl Agents {
                     return;
                 }
                 agents.tasks.naming.remove(&agent);
-                match named {
-                    Ok(name) => agents.rename_task(&agent, &name, true, cx),
-                    Err(failed) => log!("browser: task {agent} wasn't named: {failed:?}"),
-                }
+                let before =
+                    (agents.task(&agent)).map(|task| (task.shown_title(), task.user_named));
+                let undo = match named {
+                    Ok(name) => {
+                        agents.rename_task(&agent, &name, true, cx);
+                        before
+                    }
+                    Err(failed) => {
+                        log!("browser: task {agent} wasn't named: {failed:?}");
+                        None
+                    }
+                };
+                agents.name_ended(&agent, undo);
                 cx.notify();
             });
         })
         .detach();
     }
 
+    fn name_ended(&mut self, agent: &str, undo: Option<(SharedString, bool)>) {
+        let agent = agent.to_string().into();
+        self.tasks.names_ended.push(NameEnded { agent, undo });
+    }
+
+    pub fn take_names_ended(&mut self) -> Vec<NameEnded> {
+        std::mem::take(&mut self.tasks.names_ended)
+    }
+
     pub(super) fn stop_naming(&mut self, agent: &str) {
         if let Some(run) = self.tasks.naming.remove(agent) {
             run.end();
+            self.name_ended(agent, None);
         }
     }
 
     pub(in crate::agents) fn stop_all_naming(&mut self) {
-        for (_, run) in self.tasks.naming.drain() {
+        let stopped: Vec<_> = self.tasks.naming.drain().collect();
+        for (agent, run) in stopped {
             run.end();
+            self.name_ended(&agent, None);
         }
     }
 }

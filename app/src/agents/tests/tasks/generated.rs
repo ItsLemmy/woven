@@ -1,4 +1,7 @@
+use std::path::Path;
+
 use super::*;
+use crate::agents::task::NameEnded;
 
 const ASKED: &str = "Find me a flight to Lisbon in May";
 
@@ -39,6 +42,18 @@ fn named(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) {
     panic!("the thread was still being named after five seconds");
 }
 
+fn names_ended(agents: &Entity<Agents>, cx: &mut TestAppContext) -> Vec<NameEnded> {
+    agents.update(cx, |agents, _| agents.take_names_ended())
+}
+
+fn ended(agent: &str, undo: Option<(&str, bool)>) -> Vec<NameEnded> {
+    let undo = undo.map(|(title, user_named)| (title.into(), user_named));
+    vec![NameEnded {
+        agent: agent.to_string().into(),
+        undo,
+    }]
+}
+
 fn generate(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) {
     agents.update(cx, |agents, cx| {
         agents.task_action(agent, TaskAction::GenerateName, cx)
@@ -62,6 +77,10 @@ fn generate_name_names_a_thread_from_what_it_was_asked(cx: &mut TestAppContext) 
         (card.title.as_ref(), card.naming),
         ("Flights to Lisbon", false)
     );
+    assert_eq!(
+        names_ended(&agents, cx),
+        ended(&agent, Some((ASKED, false)))
+    );
     let user_named = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().user_named);
     assert!(user_named, "a generated name isn't kept as the user's");
     let handed = std::fs::read_to_string(program.with_extension("handed")).unwrap();
@@ -84,6 +103,7 @@ fn a_users_rename_while_naming_wins(cx: &mut TestAppContext) {
         agents.task_action(&agent, TaskAction::Rename("Lisbon in May".into()), cx)
     });
     assert!(!naming(&agents, &agent, cx));
+    assert_eq!(names_ended(&agents, cx), ended(&agent, None));
     for _ in 0..20 {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));
@@ -102,6 +122,7 @@ fn an_answer_that_isnt_a_name_leaves_the_title(cx: &mut TestAppContext) {
     generate(&agents, &agent, cx);
     named(&agents, &agent, cx);
     assert_eq!(card_of(&agents, cx).title, before);
+    assert_eq!(names_ended(&agents, cx), ended(&agent, None));
 }
 
 #[gpui::test]
@@ -121,12 +142,22 @@ fn no_signed_in_cli_names_no_thread(cx: &mut TestAppContext) {
     assert!(!agents.read_with(cx, |agents, _| agents.names_thread(&agent)));
 }
 
-fn settled(agents: &Entity<Agents>, cx: &mut TestAppContext) {
-    for _ in 0..300 {
+fn run_folder(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) -> PathBuf {
+    agents.read_with(cx, |agents, _| {
+        agents.tasks.naming[agent].folder().to_path_buf()
+    })
+}
+
+fn settled(folder: &Path, agents: &Entity<Agents>, cx: &mut TestAppContext) {
+    for _ in 0..500 {
         cx.run_until_parked();
+        if !folder.exists() {
+            assert!(agents.read_with(cx, |agents, _| agents.tasks.naming.is_empty()));
+            return;
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(agents.read_with(cx, |agents, _| agents.tasks.naming.is_empty()));
+    panic!("the naming still ran after five seconds");
 }
 
 #[gpui::test]
@@ -138,9 +169,12 @@ fn archiving_a_thread_stops_its_naming_and_drops_the_name(cx: &mut TestAppContex
     let before = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().title.clone());
 
     generate(&agents, &agent, cx);
+    let folder = run_folder(&agents, &agent, cx);
     agents.update(cx, |agents, cx| agents.dismiss_task(&agent, cx));
     assert!(!naming(&agents, &agent, cx));
-    settled(&agents, cx);
+    assert_eq!(names_ended(&agents, cx), ended(&agent, None));
+    settled(&folder, &agents, cx);
+    assert_eq!(names_ended(&agents, cx), Vec::new());
     let title = agents.read_with(cx, |agents, _| agents.task(&agent).unwrap().title.clone());
     assert_eq!(title, before);
 }
@@ -167,6 +201,7 @@ fn turning_threads_off_stops_their_naming(cx: &mut TestAppContext) {
     generate(&agents, &agent, cx);
     agents.update(cx, |agents, cx| agents.set_threads(false, cx));
     assert!(!naming(&agents, &agent, cx));
+    assert_eq!(names_ended(&agents, cx), ended(&agent, None));
 }
 
 #[gpui::test]
