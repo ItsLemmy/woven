@@ -2574,6 +2574,7 @@ impl Shell {
         self.live_after_switch |= before != space;
         if before != space {
             self.unchoose(cx);
+            self.end_rename_of_thread_not_shown();
         }
         if before != space && self.full_screen && !self.page_fullscreen {
             self.browser.full_screen_note(true, cx);

@@ -3547,6 +3547,7 @@ impl Agents {
         let fallback = fallback(&task.trace);
         if let Some(session) = &mut task.session
             && task.named.is_none()
+            && !task.user_named
             && let Some(title) = fallback
             && task.title != title
             && session
@@ -4211,7 +4212,9 @@ impl Agents {
             let over = steps.len().saturating_sub(crate::agent_history::STEPS);
             steps.drain(..over);
             let title = match (&task.session, task.named) {
-                (Some(_), None) => fallback(&task.trace).unwrap_or_else(|| task.name.to_string()),
+                (Some(_), None) if !task.user_named => {
+                    fallback(&task.trace).unwrap_or_else(|| task.name.to_string())
+                }
                 _ => task.title.to_string(),
             };
             let end = match task.state {

@@ -2307,6 +2307,32 @@ fn a_rename_ends_when_its_thread_leaves_the_sidebar(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_rename_ends_when_its_thread_moves_to_another_space(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    keyed(&shell, cx);
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Rename…", cx));
+    draw(&shell, cx);
+    let moved = Card {
+        home: 2,
+        ..card(1, Dot::Done)
+    };
+    shell.update(cx, |shell, cx| shell.set_task_cards(vec![moved], cx));
+    assert!(shell.read_with(cx, |shell, _| shell.renaming.is_none()));
+}
+
+#[gpui::test]
+fn a_rename_ends_when_the_window_shows_another_space(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    keyed(&shell, cx);
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Rename…", cx));
+    draw(&shell, cx);
+    shell.update(cx, |shell, cx| shell.set_space(2, cx));
+    assert!(shell.read_with(cx, |shell, _| shell.renaming.is_none()));
+}
+
+#[gpui::test]
 fn undoing_a_move_to_a_space_since_deleted_moves_nothing(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
     keyed(&shell, cx);

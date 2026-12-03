@@ -94,6 +94,20 @@ fn undoing_the_users_first_name_gives_the_name_back_to_the_agent(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn an_agent_names_its_thread_right_after_the_user_gives_the_name_back(cx: &mut TestAppContext) {
+    let (agents, _) = at_work(cx);
+    let key = cards(&agents, cx)[0].agent.to_string();
+    let before = titled(&agents, cx);
+    act(&agents, &key, TaskAction::Rename("Spring sale".into()), cx);
+    act(&agents, &key, TaskAction::GiveBackName(before.into()), cx);
+    let now = std::time::Instant::now();
+    let answer = call_at(&agents, 3, "title", json!({ "text": "Basket" }), now, cx);
+    let answer = answer.recv().unwrap();
+    assert!(!answer.error, "{answer:?}");
+    assert_eq!(titled(&agents, cx), "Basket");
+}
+
+#[gpui::test]
 fn a_thread_whose_space_is_deleted_goes_to_the_first_one_left(cx: &mut TestAppContext) {
     let (agents, browser) = at_work(cx);
     let key = cards(&agents, cx)[0].agent.to_string();

@@ -830,7 +830,7 @@ fn ended(task: &Task) -> bool {
 }
 
 fn title_of(task: &Task) -> String {
-    let named = task.named.is_some() || task.from_before();
+    let named = task.named.is_some() || task.user_named || task.from_before();
     match named {
         true => task.title.to_string(),
         false => String::new(),

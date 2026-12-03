@@ -215,6 +215,20 @@ fn kept_order(was: &[u64], today: &[u64]) -> Vec<u64> {
     run
 }
 
+impl Shell {
+    pub(super) fn end_rename_of_thread_not_shown(&mut self) {
+        let Some(Naming::Thread(n)) = self.renaming.as_ref().map(|renaming| renaming.naming) else {
+            return;
+        };
+        let homes: Vec<u64> = self.spaces.iter().map(|space| space.id).collect();
+        let shown = (self.task_cards.iter())
+            .any(|card| number(&card.agent) == n && lists_in(card, self.space, &homes));
+        if !shown {
+            self.renaming = None;
+        }
+    }
+}
+
 pub(super) fn lists_in(card: &Card, space: u64, homes: &[u64]) -> bool {
     homes.contains(&card.home) && (card.home == space || card.dot == Dot::Waiting)
 }
@@ -394,11 +408,7 @@ impl Shell {
             }
         }
         let before = std::mem::replace(&mut self.task_cards, cards);
-        if let Some(Naming::Thread(n)) = self.renaming.as_ref().map(|renaming| renaming.naming)
-            && !(self.task_cards.iter()).any(|card| number(&card.agent) == n)
-        {
-            self.renaming = None;
-        }
+        self.end_rename_of_thread_not_shown();
         self.note_waiting();
         self.keep_plates(&before);
         self.area_takes_space();

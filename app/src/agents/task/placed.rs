@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use gpui::Context;
 
 use super::{Task, as_title};
@@ -19,10 +17,10 @@ impl Agents {
         };
         task.title = as_title(name).into();
         task.user_named = by_user;
-        if by_user {
-            task.named = Some(Instant::now());
+        match by_user {
+            true => log!("browser: task {agent} renamed by the user"),
+            false => log!("browser: task {agent} given back its agent's name"),
         }
-        log!("browser: task {agent} renamed by the user");
         self.kept_named(agent);
         self.kept_placed(agent);
         cx.notify();
@@ -32,8 +30,17 @@ impl Agents {
         let Some(task) = self.task(agent).filter(|task| !task.private) else {
             return Vec::new();
         };
-        let profile = self.browser.space_profile(own_space(task));
+        let profile = self.profile_of(task);
         self.browser.user_spaces(&profile)
+    }
+
+    fn profile_of(&self, task: &Task) -> String {
+        let kept = (self.tasks.kept.of(&task.agent)).filter(|record| !record.profile.is_empty());
+        match (task.space, kept) {
+            (0, Some(record)) => record.profile.clone(),
+            (0, None) => self.browser.space_profile(task.home),
+            (space, _) => self.browser.space_profile(space),
+        }
     }
 
     pub(super) fn move_task(&mut self, agent: &str, space: u64, cx: &mut Context<Self>) {
@@ -98,12 +105,5 @@ impl Agents {
         if !orphans.is_empty() {
             cx.notify();
         }
-    }
-}
-
-fn own_space(task: &Task) -> u64 {
-    match task.space {
-        0 => task.home,
-        space => space,
     }
 }

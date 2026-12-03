@@ -16138,6 +16138,38 @@ mod sessions {
     }
 
     #[gpui::test]
+    fn a_session_the_user_named_is_titled_by_its_sites_only_once_given_back(
+        cx: &mut TestAppContext,
+    ) {
+        let (agents, _, _) = connected(cx);
+        hello(&agents, "claude-code", "claude-code", cx);
+        let start = std::time::Instant::now();
+        let go = |id: u64, url: &str, after: Duration, cx: &mut TestAppContext| {
+            let to = json!({ "tab": 20, "url": url });
+            call_at(&agents, id, "navigate", to, start + after, cx);
+            answered(&agents, id, cx);
+        };
+        call_at(&agents, 1, "snapshot", json!({}), start, cx);
+        answered(&agents, 1, cx);
+        let key = agents.read_with(cx, |agents, cx| agents.cards(1, cx)[0].agent.to_string());
+        let act = |action: TaskAction, cx: &mut TestAppContext| {
+            agents.update(cx, |agents, cx| _ = agents.task_action(&key, action, cx));
+        };
+        act(TaskAction::Rename("Guide notes".into()), cx);
+        go(2, "https://docs.example/guide", Duration::from_secs(1), cx);
+        assert_eq!(titled(&agents, cx), "Guide notes");
+
+        act(TaskAction::GiveBackName("Claude Code".into()), cx);
+        go(3, "https://shop.example/", RENAMING * 2, cx);
+        assert_eq!(titled(&agents, cx), "docs.example and 1 more");
+
+        act(TaskAction::Rename("Guide notes".into()), cx);
+        bye(&agents, cx);
+        let kept = agents.update(cx, |agents, cx| agents.take_ended(cx));
+        assert_eq!(kept[0].1.title, "Guide notes");
+    }
+
+    #[gpui::test]
     fn a_sessions_title_is_never_where_ilo_or_the_user_speaks(cx: &mut TestAppContext) {
         use crate::needs_you::{self, Host};
         #[derive(Default)]

@@ -1672,3 +1672,48 @@ fn a_threads_space_is_kept_as_it_is_named_when_it_ends(cx: &mut TestAppContext) 
     run.finish(&stayed, cx);
     assert_eq!(row(&run, &id)["space"], json!("Space 1"));
 }
+
+#[gpui::test]
+fn a_past_thread_whose_space_is_deleted_stays_in_its_profile(cx: &mut TestAppContext) {
+    let run = Run::new("past-space-gone", cx);
+    let agent = run.start(Cli::Claude, cx);
+    run.ran(1);
+    let id = run.id(&agent, cx);
+    run.finish(&agent, cx);
+    quit(&run, cx);
+    let mut saved = rows(&run);
+    for row in &mut saved {
+        if row["id"] == json!(id.as_str()) {
+            row["profile"] = json!("Profile 2");
+            row["space"] = json!("Faro");
+        }
+    }
+    std::fs::write(index(&run), serde_json::to_vec(&saved).unwrap()).unwrap();
+
+    let next = next(&run, cx);
+    let profile_two = [(2, "Faro"), (4, "Algarve")];
+    for (space, name) in profile_two {
+        next.browser
+            .profiles
+            .borrow_mut()
+            .push((space, "Profile 2"));
+        next.browser.space_names.borrow_mut().insert(space, name);
+        let tab = (40 + space, space, name, "https://www.example.com/");
+        next.browser.tabs.borrow_mut().push(tab);
+    }
+    let past = archive(&next, cx)[0].0.clone();
+    restore(&next, &past, cx);
+    let home = |cx: &mut TestAppContext| {
+        (next.agents).read_with(cx, |agents, _| agents.task(&past).unwrap().home)
+    };
+    assert_eq!(home(cx), 2);
+
+    next.browser.tabs.borrow_mut().retain(|tab| tab.1 != 2);
+    next.browser
+        .profiles
+        .borrow_mut()
+        .retain(|each| each.0 != 2);
+    let both = vec!["Default".to_string(), "Profile 2".to_string()];
+    (next.agents).update(cx, |agents, cx| agents.profiles_are(both, cx));
+    assert_eq!(home(cx), 4);
+}
