@@ -240,7 +240,10 @@ pub(super) struct Talk {
 
 impl Talk {
     pub(super) fn end_tiles(&self, cx: &mut gpui::App) {
-        let tiles = self.view.read(cx).tiles.clone();
+        let tiles = self.view.update(cx, |view, _| {
+            view.drop_rail_drag();
+            view.tiles.clone()
+        });
         tiles.end_all(cx);
     }
 
@@ -269,6 +272,7 @@ pub struct TalkView {
     pictures: Vec<(u64, u64, Option<PagePicture>)>,
     keeps_asked: Vec<u64>,
     unpictured: Vec<u64>,
+    pictured_at: f32,
     drawn: Rc<RefCell<Vec<(u64, Bounds<Pixels>)>>>,
     crashed_drawn: Rc<RefCell<Vec<(u64, Bounds<Pixels>)>>>,
     tiles: Rc<LiveTiles>,
@@ -477,6 +481,7 @@ impl Shell {
                         pictures: Vec::new(),
                         keeps_asked: Vec::new(),
                         unpictured: Vec::new(),
+                        pictured_at: f32::INFINITY,
                         drawn: Rc::default(),
                         crashed_drawn: Rc::default(),
                         tiles: LiveTiles::new(self.browser.clone()),
@@ -749,6 +754,7 @@ impl TalkView {
                 ));
                 browser.task_picture(*tab, request, divider::picture_width(cx), cx);
             }
+            self.pictured_at = divider::picture_width(cx);
             let gone = std::mem::replace(&mut self.pictures, pictures);
             stale.extend(
                 gone.into_iter()
@@ -5640,7 +5646,13 @@ impl Render for TalkView {
             now,
             still,
         );
+        let beside = pages && !across && !standing;
+        let divided = beside && !sliding && !held;
+        if !divided {
+            self.drop_rail_drag();
+        }
         let width = self.rail_width((f32::from(wide), f32::from(room.height)), cx);
+        self.follow_kept_width(cx);
         let slid = (sliding && !standing && !across)
             .then(|| slid_column(f32::from(wide), rail_open, width));
         let middle = shut(
@@ -5707,7 +5719,6 @@ impl Render for TalkView {
                 (self.replies || !standing)
                     .then(|| shut(foot(on_column(self.composer(&look, window, cx))))),
             );
-        let beside = pages && !across && !standing;
         let rail = (rail_open > 0.).then(|| {
             div()
                 .flex_none()
@@ -5740,10 +5751,6 @@ impl Render for TalkView {
             self.tiles.end_all(cx);
         } else if standing {
             self.tiles.end_all(cx);
-        }
-        let divided = beside && !sliding && !look.behind;
-        if !divided {
-            self.drop_rail_drag();
         }
         let divider = divided.then(|| {
             let right = width + RAIL_EDGE + INSET / 2.;
@@ -5798,7 +5805,7 @@ impl Render for TalkView {
                 canvas(
                     move |bounds, window, _| {
                         let was = drawn.replace(Some(bounds));
-                        if was.is_some_and(|was| was.size != bounds.size) {
+                        if was.map_or(window.viewport_size(), |was| was.size) != bounds.size {
                             window.on_next_frame(move |_, cx| cx.notify(view));
                         }
                     },

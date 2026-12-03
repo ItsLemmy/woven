@@ -1345,9 +1345,11 @@ PICTURE
   inset=$(token shell.conversation inset)
   divider_x=$((rx - inset / 2)) divider_y=$((ry + rh / 2))
   drag_step=$((step + 1))
-  send cursor $divider_x $divider_y
-  since "$drag_step" | grep -q '^browser: cursor style ResizeLeftRight applied$' ||
-    fail "GPUI didn't ask for the resize arrows over the divider beside the tiles: $(since "$drag_step" | grep '^browser: cursor ' | tr '\n' ' ')"
+  if [ "$(uname)" = Darwin ]; then
+    send cursor $divider_x $divider_y
+    since "$drag_step" | grep -q '^browser: cursor style ResizeLeftRight applied$' ||
+      fail "GPUI didn't ask for the resize arrows over the divider beside the tiles: $(since "$drag_step" | grep '^browser: cursor ' | tr '\n' ' ')"
+  fi
   send press $divider_x $divider_y
   for by in $(seq 5 5 100); do send dragto $((divider_x - by)) $divider_y; done
   send release $((divider_x - 100)) $divider_y

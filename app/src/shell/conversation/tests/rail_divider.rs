@@ -82,6 +82,13 @@ fn width(view: &View, cx: &mut VisualTestContext) -> f32 {
     width
 }
 
+fn keeps(host: &Recorder) -> Vec<String> {
+    let calls = host.take().into_iter();
+    calls
+        .filter(|call| call.starts_with("keep tiles"))
+        .collect()
+}
+
 fn widest(wide: f32) -> f32 {
     wide - COLUMN_LEAST - 2. * INSET - RAIL_EDGE
 }
@@ -138,7 +145,7 @@ fn dragging_the_divider_left_widens_the_tiles_between_today_and_a_readable_colum
     redraw(&shell, &view, cx);
     release(at, &shell, &view, cx);
     assert_eq!(width(&view, cx), kept, "after the release");
-    assert_eq!(host.take(), vec![format!("keep tiles width {kept}")]);
+    assert_eq!(keeps(&host), vec![format!("keep tiles width {kept}")]);
 }
 
 #[gpui::test]
@@ -187,7 +194,7 @@ fn a_double_click_on_the_divider_puts_the_tiles_back_to_their_width(cx: &mut Tes
     cx.simulate_mouse_up(line, MouseButton::Left, Modifiers::none());
     redraw(&shell, &view, cx);
     assert_eq!(width(&view, cx), RAIL_WIDTH);
-    assert_eq!(host.take(), vec![format!("keep tiles width {RAIL_WIDTH}")]);
+    assert_eq!(keeps(&host), vec![format!("keep tiles width {RAIL_WIDTH}")]);
 }
 
 #[gpui::test]
@@ -272,7 +279,7 @@ fn a_move_with_the_button_up_ends_the_drag_where_it_was(cx: &mut TestAppContext)
     assert!(!dragging(&view, cx), "still dragging with the button up");
     assert_eq!(kept(cx), Some(RAIL_WIDTH + 100.));
     assert_eq!(
-        host.take(),
+        keeps(&host),
         vec![format!("keep tiles width {}", RAIL_WIDTH + 100.)]
     );
 }
@@ -325,7 +332,7 @@ fn a_drag_let_go_after_the_window_narrows_keeps_what_fits_now(cx: &mut TestAppCo
     release(at, &shell, &view, cx);
     assert_eq!(kept(cx), Some(widest(narrow)));
     assert_eq!(
-        host.take(),
+        keeps(&host),
         vec![format!("keep tiles width {}", widest(narrow))]
     );
 }
@@ -344,13 +351,10 @@ fn tiles_dragged_wide_in_a_short_window_stay_inside_the_rail(cx: &mut TestAppCon
     let tall =
         (f32::from(room.size.height) - 2. * RAIL_EDGE - RAIL_HEAD) * RAIL_WIDTH / TILE_PICTURE;
     assert!(tall < widest(WIDE), "the window isn't short: {room:?}");
-    assert!(
-        (width(&view, cx) - tall).abs() < 0.5,
-        "{} for {tall}",
-        width(&view, cx)
-    );
+    assert_eq!(width(&view, cx), tall.floor());
     let tile = tiles(&view, cx)[0];
-    assert!(tile.bottom() <= room.bottom(), "{tile:?} below {room:?}");
+    let bottom = room.bottom() - px(RAIL_EDGE);
+    assert!(tile.bottom() <= bottom, "{tile:?} below {bottom:?}");
     release(at, &shell, &view, cx);
 }
 
@@ -365,7 +369,7 @@ fn the_tiles_fit_a_narrower_window_a_frame_after_it_narrows(cx: &mut TestAppCont
     let narrow = RAIL_BREAKPOINT + 120.;
     cx.simulate_resize(gpui::size(px(narrow + beside), window.height));
     cx.update(|window, cx| {
-        window.draw(cx);
+        let _ = window.draw(cx);
         window.simulate_next_frame(cx);
     });
     cx.run_until_parked();
@@ -422,4 +426,108 @@ fn pictures_are_taken_for_the_kept_width_and_again_when_it_outgrows_them(cx: &mu
         host.picture_widths.take().is_empty(),
         "taken again narrower"
     );
+}
+
+#[gpui::test]
+fn the_conversation_going_behind_a_page_ends_the_drag_at_the_kept_width(cx: &mut TestAppContext) {
+    let (shell, host, view, cx) = staged(cx);
+    stage_drawn(WIDE, &shell, &view, cx);
+    host.take();
+    drag(-200., &shell, &view, cx);
+    assert_eq!(width(&view, cx), RAIL_WIDTH + 200.);
+    let thumb = Bounds::new(point(px(400.), px(300.)), gpui::size(px(160.), px(100.)));
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.watch_task_page(30, thumb, None, false, cx);
+            shell.hold_task_page_going_back();
+        });
+        view.update(cx, |view, _| view.drawn.borrow_mut().clear());
+        let _ = window.draw(cx);
+    });
+    assert!(!dragging(&view, cx), "still dragging behind the page");
+    assert_eq!(divider(&view, cx), None, "a divider behind the page");
+    assert_eq!(width(&view, cx), RAIL_WIDTH);
+    assert!(
+        host.take()
+            .iter()
+            .all(|call| !call.starts_with("keep tiles"))
+    );
+}
+
+#[gpui::test]
+fn a_page_taking_the_whole_task_area_ends_the_drag(cx: &mut TestAppContext) {
+    let (shell, host, view, cx) = staged(cx);
+    stage_drawn(WIDE, &shell, &view, cx);
+    host.take();
+    drag(-200., &shell, &view, cx);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_needing_page(30, cx);
+            shell.page_fullscreen = true;
+        });
+        view.update(cx, |view, _| view.drawn.borrow_mut().clear());
+        let _ = window.draw(cx);
+    });
+    assert!(tiles(&view, cx).is_empty(), "the conversation was drawn");
+    assert!(!dragging(&view, cx), "the drag outlived the conversation");
+    assert!(
+        host.take()
+            .iter()
+            .all(|call| !call.starts_with("keep tiles"))
+    );
+}
+
+#[gpui::test]
+fn pictures_still_coming_and_other_windows_are_taken_again_for_a_wider_kept_width(
+    cx: &mut TestAppContext,
+) {
+    use crate::tokens::shell::conversation::PICTURE_WIDTH;
+    let (shell, host, view, cx) = staged(cx);
+    stage_drawn(WIDE, &shell, &view, cx);
+    assert!(!host.picture_widths.take().is_empty());
+    let unpictured = view.read_with(cx, |view, _| view.pictures[1].1);
+    shell.update(cx, |shell, cx| shell.page_pictured(unpictured, None, cx));
+    redraw(&shell, &view, cx);
+
+    let at = drag(-200., &shell, &view, cx);
+    release(at, &shell, &view, cx);
+    assert_eq!(host.picture_widths.take(), vec![(30, RAIL_WIDTH + 200.)]);
+
+    cx.update(|_, cx| {
+        cx.set_global(TilesWidth(RAIL_WIDTH + 300.));
+        cx.refresh_windows();
+    });
+    cx.run_until_parked();
+    assert_eq!(host.picture_widths.take(), vec![(30, RAIL_WIDTH + 300.)]);
+
+    cx.update(|_, cx| {
+        cx.set_global(TilesWidth(RAIL_WIDTH));
+        cx.refresh_windows();
+    });
+    cx.run_until_parked();
+    assert!(
+        host.picture_widths.take().is_empty(),
+        "taken again narrower"
+    );
+    assert!(PICTURE_WIDTH > RAIL_WIDTH);
+}
+
+#[gpui::test]
+fn tiles_kept_wider_than_a_new_conversation_has_room_for_fit_it_a_frame_later(
+    cx: &mut TestAppContext,
+) {
+    let (shell, _, cx) = shown(cx);
+    cx.simulate_resize(gpui::size(px(1250.), px(900.)));
+    cx.run_until_parked();
+    cx.update(|_, cx| cx.set_global(TilesWidth(600.)));
+    let view = talk(&shell, cx);
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+        window.simulate_next_frame(cx);
+    });
+    cx.run_until_parked();
+    let room = f32::from(area(&view, cx).size.width);
+    assert!(widest(room) < 600., "the window has room for 600: {room}");
+    assert_eq!(width(&view, cx), widest(room));
 }

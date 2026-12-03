@@ -37,7 +37,7 @@ pub(crate) fn picture_width(cx: &App) -> f32 {
 
 pub(super) fn fit(width: f32, (wide, high): (f32, f32)) -> f32 {
     let beside = wide - COLUMN_LEAST - 2. * INSET - RAIL_EDGE;
-    let tall = (high - 2. * RAIL_EDGE - RAIL_HEAD) * RAIL_WIDTH / TILE_PICTURE;
+    let tall = ((high - 2. * RAIL_EDGE - RAIL_HEAD) * RAIL_WIDTH / TILE_PICTURE).floor();
     width.clamp(RAIL_WIDTH, beside.min(tall).max(RAIL_WIDTH))
 }
 
@@ -182,23 +182,29 @@ impl TalkView {
         if let Some(shell) = self.shell.upgrade() {
             let browser = shell.read(cx).browser.clone();
             browser.keep_tiles_width(width, cx);
-            self.retake_small_pictures(&*browser, cx);
         }
         cx.refresh_windows();
     }
 
-    fn retake_small_pictures(&mut self, browser: &dyn super::Browser, cx: &mut Context<Self>) {
-        let wanted = 2. * picture_width(cx);
+    pub(super) fn follow_kept_width(&mut self, cx: &mut Context<Self>) {
+        let wanted = picture_width(cx);
+        let grew = wanted > self.pictured_at;
+        self.pictured_at = wanted;
+        let Some(shell) = self.shell.upgrade().filter(|_| grew) else {
+            return;
+        };
+        let browser = shell.read(cx).browser.clone();
         for (tab, request, picture) in &mut self.pictures {
-            if picture
-                .as_ref()
-                .is_some_and(|picture| picture.size().0 < wanted)
-            {
+            let small = match picture {
+                Some(picture) => picture.size().0 < 2. * wanted,
+                None => !self.unpictured.contains(tab),
+            };
+            if small {
                 let was = std::mem::replace(request, next_request());
                 if self.keeps_asked.contains(&was) {
                     self.keeps_asked.push(*request);
                 }
-                browser.task_picture(*tab, *request, picture_width(cx), cx);
+                browser.task_picture(*tab, *request, wanted, cx);
             }
         }
     }
