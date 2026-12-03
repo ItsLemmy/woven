@@ -692,7 +692,7 @@ fn initialize(shared: &Shared, number: u64, agent: &str, params: &Value) -> Valu
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": { "name": crate::product::PRODUCT, "version": env!("CARGO_PKG_VERSION") },
-        "instructions": tools::INSTRUCTIONS,
+        "instructions": tools::instructions(agent),
     })
 }
 

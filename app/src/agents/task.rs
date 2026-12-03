@@ -948,6 +948,7 @@ pub struct Tasks {
     pub(super) names: HashMap<(String, u64), SharedString>,
     pub(super) named_last: HashMap<String, u64>,
     pub(super) nameless: HashSet<(String, u64)>,
+    pub(super) spaces_told: HashSet<(String, u64)>,
     pub found: HashMap<Cli, Found>,
     pub(super) looking: bool,
     pub(super) asked_once: bool,
@@ -3602,11 +3603,20 @@ impl Agents {
             Some(space) => Some(self.file_in_space(&key, agent, connection, space)),
             None => self.spaces_untold(&key).map(Ok),
         };
+        let kept = || {
+            let title = self
+                .task(&key)
+                .map(|task| task.title.clone())
+                .unwrap_or_default();
+            format!("The task keeps its name “{title}” for now.")
+        };
         _ = reply.send(match (named, filed) {
             (Ok(named), None) => ToolResult::text(named),
             (Ok(named), Some(Ok(filed))) => ToolResult::text(format!("{named} {filed}")),
             (Ok(named), Some(Err(why))) => ToolResult::error(format!("{named} {why}")),
-            (Err(why), _) => ToolResult::error(why),
+            (Err(why), None) => ToolResult::error(why),
+            (Err(_), Some(Ok(filed))) => ToolResult::text(format!("{} {filed}", kept())),
+            (Err(_), Some(Err(why))) => ToolResult::error(format!("{} {why}", kept())),
         });
         cx.notify();
     }
@@ -4035,7 +4045,7 @@ impl Agents {
             quiet: None,
             last: None,
             renamed: None,
-            spaces_told: false,
+            spaces_told: (self.tasks.spaces_told).remove(&(call.agent.clone(), call.connection)),
             passed: false,
             stopped: None,
             withheld: false,

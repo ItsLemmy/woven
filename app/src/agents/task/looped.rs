@@ -108,7 +108,7 @@ impl Agents {
         let your_tabs = self.your_tabs();
         let instructions = format!(
             "{}\n\n{}",
-            tools::INSTRUCTIONS,
+            tools::instructions(agent),
             tools::task_instructions(task.tier, your_tabs)
         );
         let effort = task.effort.clone();

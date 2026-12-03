@@ -280,6 +280,21 @@ fn connections_that_send_no_token_give_way() {
 }
 
 #[test]
+fn a_thread_is_not_told_to_pick_a_space() {
+    let (server, tokens, _handed) = server();
+    tokens.lock().unwrap().insert("own".into(), "task-1".into());
+    let (mut thread, _) = Client::with(&server, "own");
+    let told = thread.initialize()["result"]["instructions"].to_string();
+    assert!(
+        told.contains("tabs of your own") && !told.contains("list_spaces"),
+        "{told}"
+    );
+    let mut outside = Client::connect(&server);
+    let told = outside.initialize()["result"]["instructions"].to_string();
+    assert!(told.contains("list_spaces"), "{told}");
+}
+
+#[test]
 fn initialize_begins_a_session() {
     let (server, _, mut handed) = server();
     let mut client = Client::connect(&server);

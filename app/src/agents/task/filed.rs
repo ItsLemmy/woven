@@ -48,24 +48,28 @@ impl Agents {
         let (home, choices) = match key.as_deref().and_then(|key| self.task(key)) {
             Some(task) => (task.home, self.thread_choices(&task.agent)),
             None => {
-                let own = match self.browser.agent_space(agent) {
-                    0 => self.browser.front_space(),
-                    space => space,
+                let (profile, home) = match self.browser.agent_space(agent) {
+                    0 => {
+                        let allowed = self.allowed_profiles(agent).into_iter().next();
+                        let profile = allowed.map(|profile| profile.folder).unwrap_or_default();
+                        let home = self.browser.profile_space(&profile);
+                        (profile, home)
+                    }
+                    space => (self.browser.space_profile(space), self.session_home(space)),
                 };
-                let home = self.session_home(own);
-                let profile = self.browser.space_profile(home);
-                let spaces = match home {
-                    0 => Vec::new(),
-                    _ => self.browser.user_spaces(&profile),
+                let spaces = match profile.is_empty() {
+                    true => Vec::new(),
+                    false => self.browser.user_spaces(&profile),
                 };
                 (home, self.choices(spaces))
             }
         };
-        if let Some(session) = (key.as_deref())
+        match (key.as_deref())
             .and_then(|key| self.task_mut(key))
             .and_then(|task| task.session.as_mut())
         {
-            session.spaces_told = true;
+            Some(session) => session.spaces_told = true,
+            None => _ = (self.tasks.spaces_told).insert((agent.to_string(), connection)),
         }
         self.note(agent, connection, "list_spaces", "", "");
         cx.notify();
@@ -148,14 +152,18 @@ impl Agents {
             session.spaces_told = true;
         }
         let task = self.task_mut(key).expect("a task, as found");
-        if task.user_placed && task.home != space {
-            let home = task.home;
-            let here = (choices.iter().find(|choice| choice.space == home))
-                .map_or(String::new(), |choice| choice.shown.clone());
+        let home = task.home;
+        let placed = (choices.iter().find(|choice| choice.space == home))
+            .filter(|_| task.user_placed && home != space);
+        if let Some(here) = placed {
+            let here = here.shown.clone();
             self.note(agent, connection, FILED, "", USER_PLACED);
             return Ok(format!(
                 "The user moved this task to “{here}”, so it stays there."
             ));
+        }
+        if home == space {
+            return Ok(format!("Your card is in the Space “{shown}”."));
         }
         task.home = space;
         log!("browser: task {key} filed in space {space} by its agent");

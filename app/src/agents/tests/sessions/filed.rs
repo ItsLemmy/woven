@@ -148,3 +148,94 @@ fn a_spaces_name_reaches_an_agent_as_plain_text(cx: &mut TestAppContext) {
     assert!(!listed.contains(['\u{202E}']), "{listed:?}");
     assert_eq!(listed.lines().count(), 2, "{listed:?}");
 }
+
+#[gpui::test]
+fn before_its_card_an_agent_sees_the_spaces_of_the_profile_it_may_use(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    with_travel(&browser);
+    *browser.profile_list.borrow_mut() = vec![(1, "Default", "Default"), (2, "Profile 2", "Work")];
+    browser
+        .profiles
+        .borrow_mut()
+        .extend([(7, "Profile 2"), (8, "Profile 2")]);
+    browser.tabs.borrow_mut().extend([
+        (42, 7, "Desk", "https://www.example.com/desk"),
+        (43, 8, "Mail", "https://www.example.com/mail"),
+    ]);
+    browser.space_names.borrow_mut().insert(7, "Office");
+    browser.space_names.borrow_mut().insert(8, "Desk");
+    agents.update(cx, |agents, cx| {
+        agents.set_profile_allowed("claude-code", "Default", false, cx)
+    });
+    hello(&agents, "claude-code", "claude-code", cx);
+    let listed = call_as(&agents, 1, "list_spaces", json!({}), cx);
+    assert_eq!(listed.recv().unwrap().text, "* Office\nDesk");
+}
+
+#[gpui::test]
+fn a_space_named_right_after_a_title_files_the_card_and_keeps_the_name(cx: &mut TestAppContext) {
+    let (agents, browser) = at_work(cx);
+    with_travel(&browser);
+    let key = cards(&agents, cx)[0].agent.to_string();
+    _ = title(&agents, 3, json!({ "text": "Coupon" }), cx);
+    let named = title(
+        &agents,
+        4,
+        json!({ "text": "Basket", "space": "Travel" }),
+        cx,
+    );
+    assert!(!named.error, "{named:?}");
+    assert!(
+        named.text.contains("keeps its name “Coupon”"),
+        "{}",
+        named.text
+    );
+    assert!(named.text.contains("“Travel”"), "{}", named.text);
+    assert_eq!(card(&agents, &key, cx).home, 3);
+}
+
+#[gpui::test]
+fn spaces_listed_before_the_card_are_not_told_again(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    with_travel(&browser);
+    hello(&agents, "claude-code", "claude-code", cx);
+    _ = call_as(&agents, 1, "list_spaces", json!({}), cx).recv();
+    let named = title(&agents, 2, json!({ "text": "Coupon" }), cx);
+    assert!(!named.error, "{named:?}");
+    assert!(!named.text.contains("their others"), "{}", named.text);
+}
+
+#[gpui::test]
+fn naming_the_space_a_card_is_in_moves_and_logs_nothing(cx: &mut TestAppContext) {
+    let (agents, browser) = at_work(cx);
+    with_travel(&browser);
+    let named = title(&agents, 3, json!({ "text": "Coupon", "space": "Home" }), cx);
+    assert!(
+        named.text.ends_with("Your card is in the Space “Home”."),
+        "{}",
+        named.text
+    );
+    assert!(filed(&agents, cx).is_empty(), "{:?}", filed(&agents, cx));
+}
+
+#[gpui::test]
+fn a_users_move_to_a_space_since_gone_doesnt_hold_the_card(cx: &mut TestAppContext) {
+    let (agents, browser) = at_work(cx);
+    with_travel(&browser);
+    let key = cards(&agents, cx)[0].agent.to_string();
+    agents.update(cx, |agents, cx| {
+        _ = agents.task_action(&key, TaskAction::MoveTo(3), cx)
+    });
+    browser.tabs.borrow_mut().retain(|tab| tab.1 != 3);
+    let more = (44, 5, "Beach", "https://www.example.com/beach");
+    browser.tabs.borrow_mut().push(more);
+    browser.space_names.borrow_mut().insert(5, "Beach");
+    let named = title(
+        &agents,
+        3,
+        json!({ "text": "Coupon", "space": "Beach" }),
+        cx,
+    );
+    assert!(!named.text.contains("“”"), "{}", named.text);
+    assert_eq!(card(&agents, &key, cx).home, 5);
+}

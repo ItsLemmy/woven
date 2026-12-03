@@ -53,6 +53,16 @@ pub const INSTRUCTIONS: &str = concat!(
      When your task is finished, call done: the user's card says it's done. Closing your last \
      page ends your task too, unless you call again within 60 seconds."
 );
+pub const SPACE_TOLD: &str = ", with space: the user's Space the task fits best, from \
+     list_spaces, such as Work or Home";
+
+pub fn instructions(agent: &str) -> String {
+    match super::is_task(agent) {
+        true => INSTRUCTIONS.replace(SPACE_TOLD, ""),
+        false => INSTRUCTIONS.to_string(),
+    }
+}
+
 pub static TASK_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
     format!(
         concat!(
@@ -1979,6 +1989,21 @@ mod note_tests {
         for tier in Tier::ALL {
             assert!(task_instructions(tier, true).contains(never), "{tier:?}");
         }
+    }
+
+    #[test]
+    fn only_an_outside_agent_is_told_to_pick_a_space() {
+        assert_eq!(instructions("claude-code"), INSTRUCTIONS);
+        assert!(INSTRUCTIONS.contains(SPACE_TOLD));
+        let told = instructions("task-1");
+        assert!(
+            !told.contains("list_spaces") && !told.contains("space:"),
+            "{told}"
+        );
+        assert!(
+            told.contains("alongside your first call. Call title again"),
+            "{told}"
+        );
     }
 
     #[test]
