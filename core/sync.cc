@@ -29,6 +29,8 @@
 #include "base/no_destructor.h"
 #include "base/observer_list.h"
 #include "base/path_service.h"
+#include "base/power_monitor/power_monitor.h"
+#include "base/power_monitor/power_observer.h"
 #include "base/scoped_observation.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_split.h"
@@ -53,6 +55,7 @@
 #include "browser_core/sync_spaces.h"
 #include "browser_core/sync_trouble.h"
 #include "browser_core/sync_relay.h"
+#include "browser_core/sync_relay_wait.h"
 #include "browser_core/sync_words.h"
 #include "browser_core/window.h"
 #include "build/build_config.h"
@@ -94,6 +97,7 @@
 #include "components/web_modal/web_contents_modal_dialog_manager_delegate.h"
 #include "content/public/browser/focused_node_details.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/network_service_instance.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -104,9 +108,11 @@
 #include "google_apis/gaia/gaia_id.h"
 #include "google_apis/gaia/google_service_auth_error.h"
 #include "net/base/net_errors.h"
+#include "net/base/network_change_notifier.h"
 #include "net/base/url_util.h"
 #include "net/http/http_response_headers.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/network_connection_tracker.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
@@ -498,7 +504,9 @@ struct Asked {
 
 class Account : public syncer::SyncServiceObserver,
                 public syncer::ProtocolEventObserver,
-                public SyncRelay::Delegate {
+                public SyncRelay::Delegate,
+                public network::NetworkConnectionTracker::NetworkConnectionObserver,
+                public base::PowerSuspendObserver {
  public:
   static Account& Get() {
     static base::NoDestructor<Account> account;
@@ -571,12 +579,14 @@ class Account : public syncer::SyncServiceObserver,
   GURL SyncUrl() { return Server(); }
 
   void Start() {
+    base::PowerMonitor::GetInstance()->AddPowerSuspendObserver(this);
     device_name_ = SyncDeviceLabel(std::string());
     base::SysInfo::GetHardwareInfo(base::BindOnce([](base::SysInfo::HardwareInfo info) {
       Get().device_name_ = SyncDeviceLabel(info.model);
     }));
     g_browser_process->os_crypt_async()->GetInstance(
         base::BindOnce(&Account::GotEncryptor, weak_factory_.GetWeakPtr()));
+    content::GetNetworkConnectionTracker()->AddNetworkConnectionObserver(this);
   }
 
   bool SetServer(const std::string& server) {
@@ -586,7 +596,7 @@ class Account : public syncer::SyncServiceObserver,
       return false;
     }
     if (SignedIn() || signing_in_) {
-      SignOut();
+      SignOutNow();
     }
     server_ = server.empty() ? GURL() : url.DeprecatedGetOriginAsURL();
     problem_ = BC_SYNC_PROBLEM_NONE;
@@ -654,6 +664,26 @@ class Account : public syncer::SyncServiceObserver,
   }
 
   void SignOut() {
+    if (leaving_) {
+      return;
+    }
+    if (!SignedIn()) {
+      SignOutNow();
+      return;
+    }
+    leaving_ = true;
+    sync_spaces::StopShowing(
+        base::BindOnce(&Account::Left, weak_factory_.GetWeakPtr(), generation_));
+  }
+
+  void Left(int generation) {
+    leaving_ = false;
+    if (generation == generation_) {
+      SignOutNow();
+    }
+  }
+
+  void SignOutNow() {
     if (SignedIn()) {
       Fetch("POST", Server().Resolve("/revoke"), std::string(),
             "token=" + base::EscapeUrlEncodedData(refresh_, true), base::DoNothing());
@@ -741,7 +771,7 @@ class Account : public syncer::SyncServiceObserver,
     request_ = std::make_unique<Request>();
     request_->wait.Start(relay_open_, base::BindOnce(&Account::SendRequest, base::Unretained(this)),
                          base::BindOnce(&Account::RelayDidntOpen, base::Unretained(this)));
-    if (relay_retry_.IsRunning()) {
+    if (!relay_ && !connecting_) {
       relay_retry_.Stop();
       ConnectRelay();
     }
@@ -868,6 +898,7 @@ class Account : public syncer::SyncServiceObserver,
     if (asked_ && !asked_->accepted) {
       Accept();
     }
+    WakeRelay();
   }
 
   void Choose(int what, bool on) {
@@ -1091,6 +1122,8 @@ class Account : public syncer::SyncServiceObserver,
     if (SignedIn()) {
       StartSyncing();
       ConnectRelay();
+    } else {
+      sync_spaces::Off();
     }
     Notify();
   }
@@ -1358,10 +1391,14 @@ class Account : public syncer::SyncServiceObserver,
       RunRefreshWaiters(true);
       return;
     }
-    const std::string* error = json ? json->FindString("error") : nullptr;
-    if ((status == 400 && error && *error == "invalid_grant") || status == 401) {
+    if (sync_sign_in::RefreshRefused(status, json ? &*json : nullptr)) {
       Forget(BC_SYNC_PROBLEM_REMOVED);
       return;
+    }
+    if (Status() == BC_SYNC_ON) {
+      const base::Time now = base::Time::Now();
+      trouble_cycles_.Ended(sync_trouble::FailedRefresh(status), sync_trouble::Refused(), now, now);
+      Notify();
     }
     RunRefreshWaiters(false);
   }
@@ -1394,6 +1431,7 @@ class Account : public syncer::SyncServiceObserver,
   void Forget(int problem) {
     ++generation_;
     relay_retry_.Stop();
+    relay_wait_.Reset();
     relay_open_ = false;
     if (relay_) {
       base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(relay_));
@@ -1411,6 +1449,8 @@ class Account : public syncer::SyncServiceObserver,
     trouble_cycles_.Reset();
     cycle_refused_ = sync_trouble::Refused();
     commit_request_.reset();
+    answered_.Clear();
+    sync_spaces::Off();
     refresh_.clear();
     access_.clear();
     SetSecret(std::nullopt);
@@ -1434,6 +1474,7 @@ class Account : public syncer::SyncServiceObserver,
   }
 
   void StartSyncing() {
+    sync_spaces::Away();
     syncer::SyncService* service = Service();
     if (service && !sync_observation_.IsObserving()) {
       ObserveService(service);
@@ -1554,6 +1595,8 @@ class Account : public syncer::SyncServiceObserver,
     } else if (*type == "Commit Response") {
       CountRefused(value);
       commit_request_.reset();
+    } else if (*type == "GetUpdates Response") {
+      answered_.PutAll(sync_trouble::Answered(value));
     }
   }
 
@@ -1592,6 +1635,8 @@ class Account : public syncer::SyncServiceObserver,
 
   void OnStateChanged(syncer::SyncService* sync) override {
     LogState(sync);
+    sync_spaces::SyncActive(sync->GetTransportState() ==
+                            syncer::SyncService::TransportState::ACTIVE);
     if (starting_over_ && sync->IsEngineInitialized()) {
       starting_over_ = HasPassphrase().value_or(true);
       if (!starting_over_ && !setup_ &&
@@ -1609,7 +1654,24 @@ class Account : public syncer::SyncServiceObserver,
                                                cycle.commit_result, cycle_refused_);
     trouble_cycles_.Ended(trouble, cycle_refused_, snapshot.sync_start_time(), base::Time::Now());
     cycle_refused_ = sync_trouble::Refused();
+    const bool downloaded =
+        cycle.last_download_updates_result.type() == syncer::SyncerError::Type::kSuccess &&
+        !sync->GetUserSettings()->IsPassphraseRequired();
+    const auto up_to_date = [&](syncer::DataType type) {
+      return downloaded && answered_.Has(type) &&
+             sync->GetDownloadStatusFor(type) ==
+                 syncer::SyncService::DataTypeDownloadStatus::kUpToDate;
+    };
+    sync_spaces::Downloaded(snapshot.sync_start_time(), up_to_date(syncer::ILO_SPACE),
+                            up_to_date(syncer::DEVICE_INFO));
+    answered_.Clear();
     OnStateChanged(sync);
+  }
+
+  void OnResume() override {
+    if (SignedIn()) {
+      sync_spaces::Away();
+    }
   }
   void OnSyncShutdown(syncer::SyncService* sync) override {
     setup_.reset();
@@ -1649,15 +1711,33 @@ class Account : public syncer::SyncServiceObserver,
   }
 
   void RetryRelay() {
-    relay_backoff_ = std::min(relay_backoff_.is_zero() ? base::Seconds(2) : relay_backoff_ * 2,
-                              base::Minutes(5));
-    relay_retry_.Start(FROM_HERE, relay_backoff_,
-                       base::BindOnce(&Account::ConnectRelay, base::Unretained(this)));
+    if (std::optional<base::TimeDelta> wait = relay_wait_.Next()) {
+      relay_retry_.Start(FROM_HERE, *wait,
+                         base::BindOnce(&Account::ConnectRelay, base::Unretained(this)));
+    }
+  }
+
+  void WakeRelay() {
+    if (relay_ || connecting_ || relay_retry_.IsRunning()) {
+      return;
+    }
+    relay_wait_.Reset();
+    ConnectRelay();
+  }
+
+  void OnConnectionChanged(net::NetworkChangeNotifier::ConnectionType type) override {
+    if (type != net::NetworkChangeNotifier::CONNECTION_NONE) {
+      WakeRelay();
+    }
   }
 
   void OnRelayOpen() override {
+    if (!relay_) {
+      return;
+    }
+    sync_spaces::Away();
     relay_open_ = true;
-    relay_backoff_ = base::TimeDelta();
+    relay_wait_.Opened(base::TimeTicks::Now());
     if (request_) {
       request_->wait.Opened();
     }
@@ -1670,6 +1750,7 @@ class Account : public syncer::SyncServiceObserver,
   }
 
   void OnRelayClosed(uint16_t code, int response_code) override {
+    relay_wait_.Closed(base::TimeTicks::Now());
     relay_open_ = false;
     base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(relay_));
     if (request_ && !request_->wait.waiting()) {
@@ -1686,9 +1767,9 @@ class Account : public syncer::SyncServiceObserver,
     if (code == 4001 || response_code == 401) {
       access_.clear();
       Refresh(base::BindOnce(
-          [](base::WeakPtr<Account> account, bool ok) {
+          [](base::WeakPtr<Account> account, bool) {
             if (account && account->SignedIn()) {
-              ok ? account->ConnectRelay() : account->RetryRelay();
+              account->RetryRelay();
             }
           },
           weak_factory_.GetWeakPtr()));
@@ -1976,6 +2057,7 @@ class Account : public syncer::SyncServiceObserver,
   }
 
   bool loaded_ = false;
+  bool leaving_ = false;
   scoped_refptr<os_crypt_async::Encryptor> encryptor_;
   GURL server_;
   GURL google_;
@@ -2006,7 +2088,7 @@ class Account : public syncer::SyncServiceObserver,
   std::unique_ptr<SyncRelay> relay_;
   bool relay_open_ = false;
   bool connecting_ = false;
-  base::TimeDelta relay_backoff_;
+  RelayWait relay_wait_;
   base::OneShotTimer relay_retry_;
 
   std::unique_ptr<Request> request_;
@@ -2032,6 +2114,7 @@ class Account : public syncer::SyncServiceObserver,
   sync_trouble::Cycles trouble_cycles_;
   sync_trouble::Refused cycle_refused_;
   std::unique_ptr<syncer::ProtocolEvent> commit_request_;
+  syncer::DataTypeSet answered_;
   std::string logged_state_;
 
   base::WeakPtrFactory<Account> weak_factory_{this};

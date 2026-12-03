@@ -28,6 +28,24 @@ source_set("ad_block_page_agent") {
   ]
 }
 
+mojom("extension_tracking") {
+  sources = [ "extension_tracking.mojom" ]
+}
+
+source_set("extension_tracking_agent") {
+  sources = [
+    "extension_tracking_agent.cc",
+    "extension_tracking_agent.h",
+  ]
+  deps = [
+    ":extension_tracking",
+    "//base",
+    "//content/public/renderer",
+    "//mojo/public/cpp/bindings",
+    "//third_party/blink/public:blink",
+  ]
+}
+
 source_set("error_page") {
   sources = [
     "error_page.cc",
@@ -179,6 +197,14 @@ source_set("sync_trouble") {
   public_deps = [ "//components/sync" ]
 }
 
+source_set("sync_relay_wait") {
+  sources = [
+    "sync_relay_wait.cc",
+    "sync_relay_wait.h",
+  ]
+  deps = [ "//base" ]
+}
+
 source_set("sync_sign_in") {
   sources = [
     "sync_sign_in.cc",
@@ -205,6 +231,18 @@ source_set("sync_spaces_handed") {
     "sync_spaces_handed.h",
   ]
   public_deps = [ ":sync_spaces_proto" ]
+}
+
+source_set("sync_shown") {
+  sources = [
+    "sync_shown.cc",
+    "sync_shown.h",
+  ]
+  deps = [ "//base" ]
+  public_deps = [
+    ":sync_spaces_proto",
+    "//components/sync",
+  ]
 }
 
 source_set("sync_today_folders") {
@@ -1162,6 +1200,7 @@ source_set("browser_core") {
     ":system_engine_choices",
     ":system_engine_cookies",
     ":ad_block_page",
+    ":extension_tracking",
     ":saved_read",
     ":saved_read_rule",
     ":archive_rule",
@@ -1226,10 +1265,12 @@ source_set("browser_core") {
     ":split_view",
     ":sync_guard",
     ":sync_keys",
+    ":sync_shown",
     ":sync_spaces_handed",
     ":sync_spaces_newer",
     ":sync_sign_in",
     ":sync_today_folders",
+    ":sync_relay_wait",
     ":sync_trouble",
     ":link_card_rule",
     ":launch_space_rule",
@@ -1407,6 +1448,7 @@ source_set("browser_core") {
     "//ui/accessibility",
     "//ui/base",
     "//ui/base/clipboard",
+    "//ui/base/idle",
     "//ui/compositor",
     "//ui/content_accelerators",
     "//ui/display",
@@ -1617,6 +1659,8 @@ test("browser_core_unittests") {
     "split_view_unittest.cc",
     "sync_guard_unittest.cc",
     "sync_pairing_unittest.cc",
+    "sync_relay_wait_unittest.cc",
+    "sync_shown_unittest.cc",
     "sync_sign_in_unittest.cc",
     "sync_spaces_handed_unittest.cc",
     "sync_spaces_index.cc",
@@ -1709,10 +1753,12 @@ test("browser_core_unittests") {
     ":split_view",
     ":sync_guard",
     ":sync_keys",
+    ":sync_shown",
     ":sync_spaces_handed",
     ":sync_spaces_newer",
     ":sync_sign_in",
     ":sync_today_folders",
+    ":sync_relay_wait",
     ":sync_trouble",
     ":link_card_rule",
     ":share_snapshot",

@@ -1,5 +1,6 @@
 #include "browser_core/sync_trouble.h"
 
+#include "base/strings/string_number_conversions.h"
 #include "components/sync/engine/polling_constants.h"
 
 namespace browser_core::sync_trouble {
@@ -40,6 +41,25 @@ int Trouble(const syncer::SyncerError& error, const Refused& refused) {
 
 }
 
+syncer::DataTypeSet Answered(const base::DictValue& response) {
+  syncer::DataTypeSet answered;
+  const base::ListValue* markers =
+      response.FindListByDottedPath("proto.get_updates.new_progress_marker");
+  if (!markers) {
+    return answered;
+  }
+  for (const base::Value& each : *markers) {
+    const base::DictValue* marker = each.GetIfDict();
+    const std::string* id = marker ? marker->FindString("data_type_id") : nullptr;
+    for (syncer::DataType type : {syncer::ILO_SPACE, syncer::DEVICE_INFO}) {
+      if (id && *id == base::NumberToString(syncer::GetSpecificsFieldNumberFromDataType(type))) {
+        answered.Put(type);
+      }
+    }
+  }
+  return answered;
+}
+
 int KindOfField(std::string_view field) {
   if (field == "ilo_space") {
     return BC_SYNC_KIND_SPACES;
@@ -73,6 +93,10 @@ int Classify(const syncer::SyncerError& download,
              const Refused& refused) {
   const int downloaded = Trouble(download, refused);
   return downloaded != BC_SYNC_TROUBLE_NONE ? downloaded : Trouble(commit, refused);
+}
+
+int FailedRefresh(int status) {
+  return status == 0 ? BC_SYNC_TROUBLE_OFFLINE : BC_SYNC_TROUBLE_SERVER;
 }
 
 bool Cycles::Ended(int trouble, const Refused& refused, base::Time started, base::Time ended) {

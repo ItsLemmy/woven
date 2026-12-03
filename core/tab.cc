@@ -9,6 +9,7 @@
 
 #include "base/auto_reset.h"
 #include "base/barrier_callback.h"
+#include "base/barrier_closure.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/ref_counted_memory.h"
@@ -31,6 +32,7 @@
 #include "browser_core/handed.h"
 #include "browser_core/held_keys.h"
 #include "browser_core/host.h"
+#include "browser_core/leave_dialog.h"
 #include "browser_core/link_target.h"
 #include "browser_core/page_press.h"
 #include "browser_core/page_translate.h"
@@ -57,6 +59,7 @@
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
@@ -97,6 +100,7 @@
 #include "content/public/browser/web_contents_view_delegate.h"
 #include "content/public/common/drop_data.h"
 #include "content/public/common/result_codes.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "services/data_decoder/public/cpp/decode_image.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
@@ -567,12 +571,12 @@ std::string Tab::KeyName(const input::NativeWebKeyboardEvent& event,
 #else
   constexpr KeysPlatform kPlatform = KeysPlatform::kLinux;
 #endif
+  const std::string code =
+      ui::KeycodeConverter::DomCodeToCodeString(static_cast<ui::DomCode>(event.dom_code));
   const std::string split =
-      SplitKeysHeld(keys, kPlatform)
-          ? SplitKeyName(ui::KeycodeConverter::DomCodeToCodeString(
-                             static_cast<ui::DomCode>(event.dom_code)),
-                         platform::SplitLayoutOf(event))
-          : std::string();
+      SplitKeysHeld(keys, kPlatform) ? SplitKeyName(code, platform::SplitLayoutOf(event))
+      : TabKeysHeld(keys, kPlatform) ? TabKeyName(code, platform::TabKeysOf(event))
+                                     : std::string();
   if (split_key) {
     *split_key = !split.empty();
   }
@@ -830,9 +834,33 @@ void Tab::Restored() {
 }
 
 void Tab::LoadWhenShown(content::NavigationController::LoadURLParams load) {
+  StopWaiting();
   waiting_ = std::make_unique<content::NavigationController::LoadURLParams>(std::move(load));
   StateChanged();
   FindFavicon(waiting_->url);
+  FindTitle(waiting_->url);
+}
+
+void Tab::FindTitle(const GURL& url) {
+  history::HistoryService* history =
+      profile() ? HistoryServiceFactory::GetForProfile(profile(), ServiceAccessType::EXPLICIT_ACCESS)
+                : nullptr;
+  if (!history) {
+    return;
+  }
+  history->QueryURL(
+      url,
+      base::BindOnce(
+          [](base::WeakPtr<Tab> tab, const GURL& url, history::QueryURLResult result) {
+            if (tab && tab->waiting_ && tab->waiting_->url == url && result.success &&
+                !result.row.title().empty()) {
+              tab->waiting_title_ = result.row.title();
+              SessionChanged();
+              tab->ReportTitle();
+            }
+          },
+          weak_factory_.GetWeakPtr(), url),
+      &history_tracker_);
 }
 
 void Tab::FindFavicon(const GURL& url) {
@@ -861,8 +889,15 @@ void Tab::LoadWaiting() {
     return;
   }
   const std::unique_ptr<content::NavigationController::LoadURLParams> load = std::move(waiting_);
+  StopWaiting();
   web_contents()->GetController().LoadURLWithParams(*load);
   StateChanged();
+}
+
+void Tab::StopWaiting() {
+  waiting_.reset();
+  waiting_title_.clear();
+  history_tracker_.TryCancelAll();
 }
 
 void Tab::SetPageMayClose(bool may) {
@@ -903,7 +938,7 @@ bool Tab::UseSystemEngine(const GURL& url) {
   if (!page) {
     return false;
   }
-  waiting_.reset();
+  StopWaiting();
   system_page_ = std::move(page);
   if (web_contents()->IsAudioMuted()) {
     system_page_->SetMuted(true);
@@ -1390,6 +1425,7 @@ void Tab::DidOpenRequestedURL(content::WebContents* new_contents,
 
 void Tab::DidStartNavigation(content::NavigationHandle* navigation) {
   if (navigation->IsInPrimaryMainFrame()) {
+    StopWaiting();
     if (forgetting_) {
       forgetting_->Asked(navigation->GetURL());
     }
@@ -1418,6 +1454,7 @@ void Tab::DidFinishNavigation(content::NavigationHandle* navigation) {
   }
   user_load_.Finished(navigation->GetNavigationId(), navigation->HasCommitted());
   if (navigation->HasCommitted() && !navigation->IsSameDocument()) {
+    CloseEnded();
     net_error_ = navigation->IsErrorPage() ? navigation->GetNetErrorCode() : 0;
     if (net_error_) {
       LOG(ERROR) << "browser: tab " << id_ << " error " << net_error_;
@@ -1703,6 +1740,9 @@ void Tab::SetIcon(const std::string& icon) {
 std::string Tab::Title() {
   if (!name_.empty()) {
     return name_;
+  }
+  if (waiting_) {
+    return base::UTF16ToUTF8(waiting_title_);
   }
   if (web_contents()) {
     return base::UTF16ToUTF8(system_page_ ? system_page_->title() : web_contents()->GetTitle());
@@ -2171,7 +2211,56 @@ void Tab::CaptureChanged(content::WebContents* contents) {
 
 void Tab::BeforeUnloadFired(bool proceed) {
   if (!proceed) {
+    LOG(ERROR) << "browser: close kept by page " << id_;
+    CloseEnded();
     Window::ClosingKept(id_);
+    return;
+  }
+  LOG(ERROR) << "browser: close of page " << id_ << " went on";
+  AwaitHandlers();
+  LeaveDialog::Withdraw(web_contents());
+}
+
+void Tab::AwaitHandlers() {
+  content::RenderFrameHost* main = web_contents()->GetPrimaryMainFrame();
+  std::vector<content::RenderFrameHost*> roots;
+  main->ForEachRenderFrameHostWithAction([main, &roots](content::RenderFrameHost* frame) {
+    if (&frame->GetPage() != &main->GetPage()) {
+      return content::RenderFrameHost::FrameIterationAction::kSkipChildren;
+    }
+    content::RenderFrameHost* parent = frame->GetParent();
+    if (!parent || parent->GetRenderWidgetHost() != frame->GetRenderWidgetHost()) {
+      roots.push_back(frame);
+    }
+    return content::RenderFrameHost::FrameIterationAction::kContinue;
+  });
+  unreturned_close_ = ++closes_;
+  const base::RepeatingClosure returned = base::BarrierClosure(
+      roots.size(),
+      base::BindOnce(&Tab::HandlersReturned, weak_factory_.GetWeakPtr(), unreturned_close_));
+  for (content::RenderFrameHost* root : roots) {
+    root->GetCanonicalUrl(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+        base::BindOnce([](const base::RepeatingClosure& returned,
+                          const std::optional<GURL>&) { returned.Run(); },
+                       returned),
+        std::optional<GURL>()));
+  }
+}
+
+void Tab::HandlersReturned(int close) {
+  if (unreturned_close_ == close) {
+    unreturned_close_ = 0;
+  }
+}
+
+void Tab::ClosesStopped() {
+  for (Tab* tab : All()) {
+    content::WebContents* contents = tab->web_contents();
+    tabs::TabInterface* in = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    BrowserWindowInterface* browser = in ? in->GetBrowserWindowInterface() : nullptr;
+    if (!browser || !browser->capabilities()->IsAttemptingToCloseBrowser()) {
+      tab->CloseEnded();
+    }
   }
 }
 
@@ -2184,6 +2273,7 @@ void Tab::WebContentsDestroyed() {
   infobar_observation_.Reset();
   media_observer_.reset();
   audible_subscription_ = {};
+  CloseEnded();
   if (unloading_) {
     system_page_.reset();
     Observe(nullptr);

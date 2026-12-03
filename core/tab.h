@@ -67,6 +67,7 @@ class Tab : public content::WebContentsObserver,
   static Tab* Get(bc_id id);
   static content::WebContents* FromId(bc_id id);
   static std::vector<Tab*> All();
+  static void ClosesStopped();
   static void InFieldsMayChange();
   static bool Loaded(bc_id id);
   static GURL PageUrl(content::WebContents* contents);
@@ -122,6 +123,8 @@ class Tab : public content::WebContentsObserver,
   bool unloading() const { return unloading_; }
   bool Repoint(const GURL& url, const std::u16string& title);
   bool AsksBeforeLeaving() const;
+  bool may_ask_after_close() const { return unreturned_close_ != 0; }
+  void CloseEnded() { unreturned_close_ = 0; }
   content::WebContents* Wake(Window& window);
   void Close();
 
@@ -129,6 +132,7 @@ class Tab : public content::WebContentsObserver,
 
   void LoadWhenShown(content::NavigationController::LoadURLParams load);
   const content::NavigationController::LoadURLParams* waiting() const { return waiting_.get(); }
+  const std::u16string& waiting_title() const { return waiting_title_; }
 
   void StateChanged();
 
@@ -201,6 +205,8 @@ class Tab : public content::WebContentsObserver,
   void ReportClosed();
   void UpdateInField();
   void FindFavicon(const GURL& url);
+  void FindTitle(const GURL& url);
+  void StopWaiting();
 
   void DidStartNavigation(content::NavigationHandle* navigation) override;
   void DidRedirectNavigation(content::NavigationHandle* navigation) override;
@@ -238,6 +244,8 @@ class Tab : public content::WebContentsObserver,
                            const content::MediaPlayerId& id,
                            MediaStoppedReason reason) override;
   void BeforeUnloadFired(bool proceed) override;
+  void AwaitHandlers();
+  void HandlersReturned(int close);
   void WebContentsDestroyed() override;
 
   void SystemPageChanged() override;
@@ -323,6 +331,8 @@ class Tab : public content::WebContentsObserver,
   std::optional<SavedTab> unloaded_;
   scoped_refptr<content::SessionStorageNamespaceHandle> storage_;
   bool unloading_ = false;
+  int closes_ = 0;
+  int unreturned_close_ = 0;
   std::optional<PagesToForget> forgetting_;
   UserLoad user_load_;
   std::string name_;
@@ -353,6 +363,7 @@ class Tab : public content::WebContentsObserver,
   mojo::Receiver<media_session::mojom::MediaSessionObserver> media_observer_{this};
   std::set<content::MediaPlayerId> playing_;
   std::unique_ptr<content::NavigationController::LoadURLParams> waiting_;
+  std::u16string waiting_title_;
   bool crashed_ = false;
   base::RepeatingClosure restart_hang_monitor_;
   int hung_process_ = 0;
@@ -368,6 +379,7 @@ class Tab : public content::WebContentsObserver,
   std::string reported_title_;
   GURL output_restricted_at_;
   base::CancelableTaskTracker favicon_tracker_;
+  base::CancelableTaskTracker history_tracker_;
   int system_page_document_ = 0;
   enum class SystemPageIconState {
     kAsking,

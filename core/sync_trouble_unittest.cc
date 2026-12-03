@@ -1,6 +1,9 @@
 #include "browser_core/sync_trouble.h"
 
+#include "components/sync/base/data_type.h"
+#include "components/sync/engine/events/get_updates_response_event.h"
 #include "components/sync/engine/polling_constants.h"
+#include "components/sync/protocol/sync.pb.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace browser_core::sync_trouble {
@@ -26,6 +29,24 @@ Refused Of(int kind, int count) {
     refused.Add(kind);
   }
   return refused;
+}
+
+base::DictValue Downloaded(syncer::DataTypeSet types) {
+  sync_pb::ClientToServerResponse response;
+  for (syncer::DataType type : types) {
+    response.mutable_get_updates()->add_new_progress_marker()->set_data_type_id(
+        syncer::GetSpecificsFieldNumberFromDataType(type));
+  }
+  return syncer::GetUpdatesResponseEvent(base::Time(), response, SyncerError::Success())
+      .ToValue(false);
+}
+
+TEST(SyncTroubleTest, ADownloadSaysWhetherItAnsweredSpacesAndDevices) {
+  EXPECT_EQ(Answered(Downloaded({syncer::ILO_SPACE, syncer::DEVICE_INFO, syncer::BOOKMARKS})),
+            syncer::DataTypeSet({syncer::ILO_SPACE, syncer::DEVICE_INFO}));
+  EXPECT_EQ(Answered(Downloaded({syncer::BOOKMARKS})), syncer::DataTypeSet());
+  EXPECT_EQ(Answered(Downloaded({})), syncer::DataTypeSet());
+  EXPECT_EQ(Answered(base::DictValue()), syncer::DataTypeSet());
 }
 
 TEST(SyncTroubleTest, EachErrorIsItsKind) {
@@ -173,6 +194,19 @@ TEST(SyncTroubleTest, ResetForgetsTheRun) {
   cycles.Reset();
   EXPECT_EQ(Shown(cycles).trouble, BC_SYNC_TROUBLE_NONE);
   EXPECT_FALSE(End(cycles, BC_SYNC_TROUBLE_SIGN_IN, kStart + base::Seconds(9)));
+}
+
+TEST(SyncTroubleTest, AFailedRefreshIsAnErrorTheLineShows) {
+  EXPECT_EQ(FailedRefresh(0), BC_SYNC_TROUBLE_OFFLINE);
+  EXPECT_EQ(FailedRefresh(401), BC_SYNC_TROUBLE_SERVER);
+  EXPECT_EQ(FailedRefresh(403), BC_SYNC_TROUBLE_SERVER);
+  EXPECT_EQ(FailedRefresh(500), BC_SYNC_TROUBLE_SERVER);
+  Cycles cycles;
+  for (int i = 0; i < 3; ++i) {
+    End(cycles, FailedRefresh(401), kStart + base::Seconds(i * 4));
+  }
+  EXPECT_EQ(Shown(cycles).trouble, BC_SYNC_TROUBLE_SERVER);
+  EXPECT_EQ(Shown(cycles).since, kStart.InMillisecondsFSinceUnixEpoch());
 }
 
 }
