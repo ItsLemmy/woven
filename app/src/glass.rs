@@ -29,8 +29,8 @@ pub struct Liquid {
 
 #[derive(Clone, Copy)]
 pub struct LiquidHost {
-    pub place: fn(&Window, &[Liquid]),
-    pub in_step: fn(&Window, bool),
+    pub place: fn(&Window, &[Liquid]) -> bool,
+    pub in_step: fn(&Window),
 }
 
 #[derive(PartialEq)]
@@ -42,9 +42,10 @@ struct Placed {
 
 thread_local! {
     static LIQUID: Cell<Option<LiquidHost>> = const { Cell::new(None) };
+    static LIQUID_SHOWN: Cell<bool> = const { Cell::new(true) };
+    static PLAIN: Cell<bool> = const { Cell::new(false) };
     static DRAWN: RefCell<HashMap<WindowId, Vec<Liquid>>> = RefCell::default();
     static PLACED: RefCell<HashMap<WindowId, Placed>> = RefCell::default();
-    static IN_STEP: RefCell<HashMap<WindowId, bool>> = RefCell::default();
     static HOST: Cell<Option<Tell>> = const { Cell::new(None) };
     static SCALE: Cell<Option<(f32, Point<Pixels>)>> = const { Cell::new(None) };
     static TOLD: RefCell<HashMap<WindowId, Plate>> = RefCell::default();
@@ -99,8 +100,25 @@ pub fn set_liquid_host(host: LiquidHost) {
     LIQUID.set(Some(host));
 }
 
+pub fn set_liquid_shown(shown: bool) -> bool {
+    LIQUID_SHOWN.replace(shown) != shown
+}
+
 pub fn liquid() -> bool {
-    LIQUID.get().is_some()
+    LIQUID.get().is_some() && LIQUID_SHOWN.get() && !PLAIN.get()
+}
+
+pub fn plain<R>(draw: impl FnOnce() -> R) -> R {
+    let was = PLAIN.replace(true);
+    let drawn = draw();
+    PLAIN.set(was);
+    drawn
+}
+
+pub fn forget(window_id: WindowId) {
+    DRAWN.with_borrow_mut(|drawn| drawn.remove(&window_id));
+    PLACED.with_borrow_mut(|placed| placed.remove(&window_id));
+    TOLD.with_borrow_mut(|told| told.remove(&window_id));
 }
 
 pub fn liquid_under(
@@ -181,19 +199,15 @@ pub fn placed() -> impl IntoElement {
                 Some(was) => *was != placed,
                 None => !placed.plates.is_empty(),
             });
-            let stepping = IN_STEP.with_borrow(|in_step| in_step.get(&window_id) == Some(&true));
-            if moved != stepping {
-                (host.in_step)(window, moved);
-                IN_STEP.with_borrow_mut(|in_step| in_step.insert(window_id, moved));
-                log!(
-                    "browser: glass in step {}",
-                    if moved { "on" } else { "off" }
-                );
+            if !moved {
+                return;
             }
-            if moved {
-                (host.place)(window, &placed.plates);
+            (host.in_step)(window);
+            if (host.place)(window, &placed.plates) {
+                log!("browser: glass placed in step, {}", placed.plates.len());
                 PLACED.with_borrow_mut(|was| was.insert(window_id, placed));
-                window.request_animation_frame();
+            } else {
+                log!("browser: glass not placed, the window isn't ready");
             }
         },
     )
@@ -332,6 +346,27 @@ fn scaled_about(bounds: Bounds<Pixels>, factor: f32, origin: Point<Pixels>) -> B
         point(at(bounds.origin.x, origin.x), at(bounds.origin.y, origin.y)),
         size(bounds.size.width * factor, bounds.size.height * factor),
     )
+}
+
+#[cfg(test)]
+pub(crate) fn drawn_in(window_id: WindowId) -> usize {
+    DRAWN.with_borrow(|drawn| drawn.get(&window_id).map_or(0, Vec::len))
+}
+
+#[cfg(test)]
+pub(crate) struct Unset;
+
+#[cfg(test)]
+impl Drop for Unset {
+    fn drop(&mut self) {
+        HOST.set(None);
+        LIQUID.set(None);
+        LIQUID_SHOWN.set(true);
+        PLAIN.set(false);
+        DRAWN.take();
+        PLACED.take();
+        TOLD.take();
+    }
 }
 
 #[cfg(test)]

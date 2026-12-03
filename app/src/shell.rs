@@ -4751,6 +4751,10 @@ impl Shell {
     }
 
     pub fn render_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        crate::glass::plain(|| self.reveal_panel(window, cx))
+    }
+
+    fn reveal_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.a11y = window.is_a11y_active();
         if self.reveal_motion.is_some() {
             if self.reveal_step().is_some() {

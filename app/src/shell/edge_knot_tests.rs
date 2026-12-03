@@ -345,3 +345,40 @@ fn the_knot_moves_while_it_waits_and_stands_still_with_motion_reduced(cx: &mut T
         );
     }
 }
+
+#[gpui::test]
+fn the_sidebar_it_brings_out_has_the_drawn_plate_not_the_glass(cx: &mut TestAppContext) {
+    let _unset = crate::glass::Unset;
+    crate::glass::set_liquid_host(crate::glass::LiquidHost {
+        place: |_, _| true,
+        in_step: |_| {},
+    });
+    let (shell, _host, cx) = window(cx);
+    let reveal = shell.clone();
+    let panel = cx.update(|_, cx| {
+        (cx.open_window(Default::default(), |_, cx| cx.new(|_| Reveal(reveal)))).unwrap()
+    });
+    let mut panel = VisualTestContext::from_window(panel.into(), cx);
+    shell.update(cx, |shell, cx| {
+        shell.set_revealed(true, cx);
+        shell.reveal_motion = None;
+    });
+    cx.run_until_parked();
+    super::SHOWN_FILL.set(None);
+    panel.update(|window, _| window.refresh());
+    panel.run_until_parked();
+    assert!(
+        shell.read_with(&panel, |shell, _| shell.reveal_shown()),
+        "the sidebar didn't come out"
+    );
+    assert!(
+        super::SHOWN_FILL.take().is_some(),
+        "the sidebar it brought out drew no plate of its own"
+    );
+    let panel_id = panel.update(|window, _| window.window_handle().window_id());
+    assert_eq!(
+        crate::glass::drawn_in(panel_id),
+        0,
+        "the sidebar it brought out asked for glass no one places"
+    );
+}

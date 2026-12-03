@@ -3192,7 +3192,13 @@ bool host_has_liquid_glass(void) {
   return false;
 }
 
-void host_set_liquid_glass(void* view, const double* plates, size_t count) {}
+bool host_liquid_glass_shown(void) {
+  return false;
+}
+
+bool host_set_liquid_glass(void* view, const double* plates, size_t count) {
+  return false;
+}
 
 void host_set_app_appearance(int appearance) {}
 

@@ -135,18 +135,21 @@ thread_local! {
 
 pub(crate) fn show_window_held_for_first_run(cx: &mut App) {
     if let Some(ui_view) = HELD_FOR_FIRST_RUN.take() {
-        #[cfg(target_os = "macos")]
-        if let Some(handle) = WINDOWS.with_borrow(|windows| {
+        let handle = WINDOWS.with_borrow(|windows| {
             (windows.iter())
                 .find(|each| each.ui_view == ui_view)
                 .map(|each| each.handle)
-        }) {
+        });
+        #[cfg(target_os = "macos")]
+        if let Some(handle) = handle {
             cx.update_window(handle, |_, window, cx| window.draw_and_present(cx))
                 .ok();
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = cx;
         unsafe { platform::host_show_window(ui_view) };
+        if let Some(handle) = handle {
+            cx.update_window(handle, |_, window, _| window.refresh())
+                .ok();
+        }
         log!("browser: window on screen after first run");
     }
 }
@@ -387,6 +390,9 @@ pub(crate) fn open_window_as(
             platform::host_show_window_behind(ui_view, from.ui_view)
         },
         _ => unsafe { platform::host_show_window(ui_view) },
+    }
+    if drawn {
+        window.update(cx, |_, window, _| window.refresh()).ok();
     }
     DRAWN_BEFORE_SHOWN.set(drawn.then(Instant::now));
     log_frame(id, ui_view);
@@ -890,6 +896,7 @@ pub(crate) unsafe extern "C" fn window_closed(_: *mut c_void, id: bc::bc_id) {
             save_little_size(window.ui_view);
         }
         unsafe { platform::host_forget_window(window.ui_view) };
+        browser::glass::forget(window.handle.window_id());
         update_app(|cx| {
             find_bar::window_closed(id, cx);
             offer::window_closed(id, cx);

@@ -94,6 +94,8 @@ bool host_set_glass(void* ui_view,
 @property(nonatomic, strong) CALayer* mask;
 @property(nonatomic, strong) CAShapeLayer* around;
 @property(nonatomic, strong) NSMutableArray<CAShapeLayer*>* insides;
+@property(nonatomic, strong) NSColor* background;
+@property(nonatomic) BOOL cleared;
 @end
 
 @implementation LiquidGlass
@@ -103,6 +105,11 @@ namespace {
 
 char g_liquid_key;
 constexpr size_t kPlateValues = 16;
+
+bool Checked() {
+  static const bool checked = getenv("BROWSER_DRIVE") || getenv("BROWSER_CHECK");
+  return checked;
+}
 
 NSDictionary* Still() {
   return @{
@@ -129,8 +136,10 @@ NSRect InHolder(NSView* view, NSRect rect) {
   return NSMakeRect(NSMinX(frame) + NSMinX(rect), y, NSWidth(rect), NSHeight(rect));
 }
 
+API_AVAILABLE(macos(26.0))
 CGPathRef CopySeen(NSRect plate, double radius, NSRect clip) {
-  const CGFloat round = std::min<CGFloat>(radius, std::min(NSWidth(plate), NSHeight(plate)) / 2);
+  const CGFloat round = std::max<CGFloat>(
+      0, std::min<CGFloat>(radius, std::min(NSWidth(plate), NSHeight(plate)) / 2));
   CGPathRef rounded = CGPathCreateWithRoundedRect(NSRectToCGRect(plate), round, round, nullptr);
   CGPathRef area = CGPathCreateWithRect(NSRectToCGRect(clip), nullptr);
   CGPathRef seen = CGPathCreateCopyByIntersectingPath(rounded, area, false);
@@ -148,18 +157,47 @@ NSVisualEffectView* WindowMaterialBeside(NSView* view) {
   return nil;
 }
 
-void CutMaterial(LiquidGlass* liquid, NSView* view, const double* plates, size_t count) {
-  NSVisualEffectView* material = WindowMaterialBeside(view);
-  if (!material) {
+void ClearWindow(LiquidGlass* liquid, NSWindow* window) {
+  if (!window.opaque) {
     return;
   }
-  CALayer* layer = material.layer;
-  if (count == 0) {
-    if (layer.mask == liquid.mask) {
-      layer.mask = nil;
-    }
+  if (!liquid.cleared) {
+    liquid.background = window.backgroundColor;
+    liquid.cleared = YES;
+  }
+  window.opaque = NO;
+  window.backgroundColor = NSColor.clearColor;
+  [window invalidateShadow];
+  if (Checked()) {
+    fprintf(stderr, "browser: window clear under the glass\n");
+  }
+}
+
+void RestoreWindow(LiquidGlass* liquid, NSWindow* window) {
+  if (!liquid.cleared) {
     return;
   }
+  liquid.cleared = NO;
+  window.opaque = YES;
+  window.backgroundColor = liquid.background ?: NSColor.windowBackgroundColor;
+  liquid.background = nil;
+  [window invalidateShadow];
+  if (Checked()) {
+    fprintf(stderr, "browser: window opaque again\n");
+  }
+}
+
+void Uncut(LiquidGlass* liquid, NSView* view) {
+  CALayer* layer = WindowMaterialBeside(view).layer;
+  if (liquid.mask && layer.mask == liquid.mask) {
+    layer.mask = nil;
+  }
+  RestoreWindow(liquid, view.window);
+}
+
+API_AVAILABLE(macos(26.0))
+void CutMaterial(LiquidGlass* liquid, NSView* view, CALayer* layer, const double* plates,
+                 size_t count) {
   if (!liquid.mask) {
     liquid.mask = [CALayer layer];
     liquid.mask.actions = Still();
@@ -170,6 +208,7 @@ void CutMaterial(LiquidGlass* liquid, NSView* view, const double* plates, size_t
     [liquid.mask addSublayer:liquid.around];
     liquid.insides = [NSMutableArray array];
   }
+  NSVisualEffectView* material = WindowMaterialBeside(view);
   const CGFloat scale = view.window.backingScaleFactor ?: 2;
   const NSRect frame = view.frame;
   const NSRect under = material.frame;
@@ -185,7 +224,9 @@ void CutMaterial(LiquidGlass* liquid, NSView* view, const double* plates, size_t
     const NSRect plate = NSOffsetRect(NSMakeRect(at[0], at[1], at[2], at[3]), dx, dy);
     const NSRect clip = NSOffsetRect(NSMakeRect(at[7], at[8], at[9], at[10]), dx, dy);
     CGPathRef seen = CopySeen(plate, at[4], clip);
-    CGPathAddPath(around, nullptr, seen);
+    if (seen) {
+      CGPathAddPath(around, nullptr, seen);
+    }
     if (index == liquid.insides.count) {
       CAShapeLayer* inside = StillShape();
       [liquid.mask addSublayer:inside];
@@ -195,7 +236,7 @@ void CutMaterial(LiquidGlass* liquid, NSView* view, const double* plates, size_t
     inside.path = seen;
     inside.fillColor = [NSColor colorWithWhite:0 alpha:1 - at[5] * at[15]].CGColor;
     inside.contentsScale = scale;
-    inside.hidden = NO;
+    inside.hidden = seen == nullptr;
     CGPathRelease(seen);
   }
   for (size_t index = count; index < liquid.insides.count; index++) {
@@ -207,11 +248,7 @@ void CutMaterial(LiquidGlass* liquid, NSView* view, const double* plates, size_t
   if (layer.mask != liquid.mask) {
     layer.mask = liquid.mask;
   }
-  NSWindow* window = view.window;
-  if (window.opaque) {
-    window.opaque = NO;
-    window.backgroundColor = NSColor.clearColor;
-  }
+  ClearWindow(liquid, view.window);
 }
 
 }
@@ -223,14 +260,35 @@ bool host_has_liquid_glass(void) {
   return false;
 }
 
-void host_set_liquid_glass(void* ui_view, const double* plates, size_t count) {
+bool host_liquid_glass_shown(void) {
+  NSWorkspace* workspace = NSWorkspace.sharedWorkspace;
+  return !workspace.accessibilityDisplayShouldReduceTransparency &&
+         !workspace.accessibilityDisplayShouldIncreaseContrast;
+}
+
+bool host_set_liquid_glass(void* ui_view, const double* plates, size_t count) {
   if (@available(macOS 26.0, *)) {
     NSView* view = (__bridge NSView*)ui_view;
     NSView* holder = view.superview;
-    if (!holder) {
-      return;
-    }
     LiquidGlass* liquid = objc_getAssociatedObject(view, &g_liquid_key);
+    if (count == 0) {
+      for (NSView* clipper in liquid.clips) {
+        clipper.hidden = YES;
+      }
+      if (liquid) {
+        Uncut(liquid, view);
+      }
+      return true;
+    }
+    NSVisualEffectView* material = WindowMaterialBeside(view);
+    if (!holder || !view.window || !material) {
+      return false;
+    }
+    material.wantsLayer = YES;
+    CALayer* layer = material.layer;
+    if (!layer) {
+      return false;
+    }
     if (!liquid) {
       liquid = [LiquidGlass new];
       liquid.clips = [NSMutableArray array];
@@ -262,8 +320,28 @@ void host_set_liquid_glass(void* ui_view, const double* plates, size_t count) {
     for (size_t index = count; index < liquid.clips.count; index++) {
       liquid.clips[index].hidden = YES;
     }
-    CutMaterial(liquid, view, plates, count);
+    if (view.window.styleMask & NSWindowStyleMaskFullScreen) {
+      Uncut(liquid, view);
+    } else {
+      CutMaterial(liquid, view, layer, plates, count);
+    }
+    return true;
   }
+  return false;
+}
+
+void ForgetLiquidGlass(void* ui_view) {
+  NSView* view = (__bridge NSView*)ui_view;
+  LiquidGlass* liquid = objc_getAssociatedObject(view, &g_liquid_key);
+  if (!liquid) {
+    return;
+  }
+  for (NSView* clipper in liquid.clips) {
+    [clipper removeFromSuperview];
+  }
+  [liquid.clips removeAllObjects];
+  Uncut(liquid, view);
+  objc_setAssociatedObject(view, &g_liquid_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 void host_preview_material(void* ui_view, bool light) {

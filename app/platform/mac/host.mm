@@ -2737,6 +2737,7 @@ void host_forget_window(void* ui_view) {
   if (!browser) {
     return;
   }
+  ForgetLiquidGlass(ui_view);
   for (int index = 0; index < int(std::size(g_overlays)); index++) {
     if (g_overlays[index].shown && g_overlays[index].over == browser) {
       host_dismiss_overlay(index);

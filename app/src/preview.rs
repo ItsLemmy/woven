@@ -54,7 +54,9 @@ unsafe extern "C" {
     #[cfg(target_os = "macos")]
     fn host_has_liquid_glass() -> bool;
     #[cfg(target_os = "macos")]
-    fn host_set_liquid_glass(view: *mut std::ffi::c_void, plates: *const f64, count: usize);
+    fn host_liquid_glass_shown() -> bool;
+    fn host_set_liquid_glass(view: *mut std::ffi::c_void, plates: *const f64, count: usize)
+    -> bool;
     #[cfg(target_os = "macos")]
     fn host_preview_material(view: *mut std::ffi::c_void, light: bool);
     #[cfg(target_os = "macos")]
@@ -84,15 +86,14 @@ fn preview_material(shell: gpui::WindowHandle<Shell>, cx: &mut App) {
         unsafe { host_preview_backdrop(view) };
     }
     if unsafe { host_has_liquid_glass() } {
+        browser::glass::set_liquid_shown(unsafe { host_liquid_glass_shown() });
         browser::glass::set_liquid_host(browser::glass::LiquidHost {
             place: |window, plates| {
                 let flat = browser::glass::flat(plates);
                 let view = preview_ns_view(window);
                 unsafe { host_set_liquid_glass(view, flat.as_ptr(), plates.len()) }
             },
-            in_step: |window, in_step| {
-                gpui_macos::present_in_step(preview_ns_view(window), in_step)
-            },
+            in_step: |window| gpui_macos::present_in_step(preview_ns_view(window)),
         });
         shell.update(cx, |_, window, _| window.refresh()).ok();
     }

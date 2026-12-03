@@ -20,6 +20,8 @@ bool host_set_glass(void* view,
                     double opacity,
                     bool light);
 
+void ForgetLiquidGlass(void* view);
+
 void host_preview_material(void* view, bool light);
 
 void host_preview_backdrop(void* view);

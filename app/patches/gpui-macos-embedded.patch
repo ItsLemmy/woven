@@ -717,7 +717,7 @@ index 4b48188131..66886fff2a 100644
          drop(lock);
          callback();
 diff --git a/crates/gpui_macos/src/window.rs b/crates/gpui_macos/src/window.rs
-index f2208d35ec..a35caab4a2 100644
+index f2208d35ec..46a2366cc9 100644
 --- a/crates/gpui_macos/src/window.rs
 +++ b/crates/gpui_macos/src/window.rs
 @@ -11,7 +11,7 @@ use dispatch2::DispatchQueue;
@@ -792,15 +792,15 @@ index f2208d35ec..a35caab4a2 100644
 +    NEXT_HOST_VIEW.set(host_view.cast());
 +}
 +
-+/// Makes the window of `native_view`, a GPUI view, present its frames in the Core Animation
-+/// transaction they're drawn in, while `in_step` holds, so that views the host moves beside it in
-+/// that transaction move with what GPUI draws. Metal otherwise presents when the GPU is done,
-+/// before or after the transaction commits.
-+pub fn present_in_step(native_view: *mut c_void, in_step: bool) {
++/// Makes the next frame of the window of `native_view`, a GPUI view, present in the Core
++/// Animation transaction it's drawn in, so that views the host moves beside it in that transaction
++/// move with what GPUI draws. Metal otherwise presents when the GPU is done, before or after the
++/// transaction commits.
++pub fn present_in_step(native_view: *mut c_void) {
 +    let Some(view) = (unsafe { native_view.cast::<AnyObject>().as_ref() }) else {
 +        return;
 +    };
-+    unsafe { get_window_state(view) }.lock().presents_in_step = in_step;
++    unsafe { get_window_state(view) }.lock().presents_in_step = true;
 +}
  
  // WindowLevel const value ref: https://docs.rs/core-graphics2/0.4.1/src/core_graphics2/window_level.rs.html
@@ -1408,7 +1408,7 @@ index f2208d35ec..a35caab4a2 100644
  
      fn draw(&self, scene: &gpui::Scene) {
          let mut this = self.0.lock();
-+        let in_step = this.presents_in_step;
++        let in_step = std::mem::take(&mut this.presents_in_step);
 +        if in_step {
 +            this.renderer.set_presents_with_transaction(true);
 +        }

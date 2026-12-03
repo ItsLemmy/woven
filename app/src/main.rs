@@ -805,7 +805,22 @@ fn follow_reduce_motion(cx: &mut App) {
 
 #[cfg(not(target_os = "linux"))]
 extern "C" fn reduce_motion_changed() {
-    update_app_later(follow_reduce_motion);
+    update_app_later(|cx| {
+        follow_reduce_motion(cx);
+        follow_liquid_glass(cx);
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn follow_liquid_glass(cx: &mut App) {
+    let shown = unsafe { platform::host_liquid_glass_shown() };
+    if browser::glass::set_liquid_shown(shown) {
+        log!(
+            "browser: liquid glass {}",
+            if shown { "shown" } else { "off" }
+        );
+        cx.refresh_windows();
+    }
 }
 
 fn set_reduce_motion(reduce: bool, cx: &mut App) {
@@ -939,15 +954,16 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         }
     });
     if unsafe { platform::host_has_liquid_glass() } {
+        browser::glass::set_liquid_shown(unsafe { platform::host_liquid_glass_shown() });
         browser::glass::set_liquid_host(browser::glass::LiquidHost {
             place: |window, plates| {
                 let flat = browser::glass::flat(plates);
                 let view = browser_windows::ns_view(window);
                 unsafe { platform::host_set_liquid_glass(view, flat.as_ptr(), plates.len()) }
             },
-            in_step: |_window, _in_step| {
+            in_step: |_window| {
                 #[cfg(target_os = "macos")]
-                gpui_macos::present_in_step(browser_windows::ns_view(_window), _in_step);
+                gpui_macos::present_in_step(browser_windows::ns_view(_window));
             },
         });
     }
