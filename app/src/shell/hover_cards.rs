@@ -398,12 +398,14 @@ impl Shell {
 
     pub(super) fn hid_for_cards(&mut self, before: PaneList<u64>, cx: &mut Context<Self>) {
         let shown = self.panes(self.selected);
+        self.card_hidden.retain(|tab| !shown.contains(tab));
         self.card_hidden.extend(
             before
                 .into_iter()
                 .filter(|tab| *tab != 0 && !shown.contains(tab)),
         );
         if self.card_hidden.is_empty() {
+            self.card_wait = None;
             return;
         }
         self.card_wait = Some(cx.spawn(async move |shell, cx| {
