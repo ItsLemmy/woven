@@ -124,6 +124,13 @@ impl World {
                 w.app(Event::Passkey);
             });
         }
+        if self.tab == Place::Agents && !self.core_held {
+            go("the user takes the page over", &|w| {
+                w.core_held = true;
+                w.acting = false;
+                w.app(Event::TakeOver);
+            });
+        }
         if self.tab == Place::Agents {
             go("A asks for it back", &|w| {
                 let actions = w.app(Event::Ask { holder: true });

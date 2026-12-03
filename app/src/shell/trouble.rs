@@ -144,7 +144,7 @@ impl Shell {
                             cx.listener(move |shell, _, _, cx| {
                                 cx.stop_propagation();
                                 if shell.watch_tile_shown() == Some(tab) {
-                                    shell.press_watch_tile(cx);
+                                    shell.press_watch_tile(tab, cx);
                                 } else {
                                     shell.page_pressed(tab, cx);
                                 }

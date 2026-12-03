@@ -18,6 +18,7 @@ impl Life {
 pub(super) enum Event {
     HandOff,
     Passkey,
+    TakeOver,
     Ask { holder: bool },
     HandBack,
     MovedOn,
@@ -44,7 +45,7 @@ impl Event {
             Event::Moved => "moved",
             Event::Returned | Event::GivenBack { .. } => "",
             Event::Stop { .. } | Event::Gone { .. } => "",
-            Event::HandOff | Event::Passkey | Event::Ask { .. } => "",
+            Event::HandOff | Event::Passkey | Event::TakeOver | Event::Ask { .. } => "",
         }
     }
 }
@@ -98,7 +99,8 @@ pub(super) fn step(life: Life, event: Event) -> (Life, Actions) {
     match (life, event) {
         (Free, HandOff) => (HandedOff, A::TIMER | A::CARD),
         (Free, Passkey) => (Held, A::NONE),
-        (_, HandOff | Passkey) => (life, A::NONE),
+        (Free, TakeOver) => (Held, A::CARD),
+        (_, HandOff | Passkey | TakeOver) => (life, A::NONE),
         (Free, Ask { .. }) | (_, Ask { holder: false }) => (life, A::NOT_HELD),
         (Held, Ask { holder: true }) => (Asked, A::CARD),
         (HandedOff | Asked, Ask { holder: true }) => (life, A::WAITING),

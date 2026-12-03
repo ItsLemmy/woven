@@ -53,7 +53,7 @@ struct WatchTile {
     shown: bool,
     panes: Vec<(u64, Option<Bounds<Pixels>>)>,
     radius: f32,
-    pressed: Option<Instant>,
+    pressed: bool,
     handed: Option<Instant>,
 }
 
@@ -64,7 +64,7 @@ impl WatchTile {
             shown: at.is_some(),
             panes: panes.iter().map(|&pane| (pane, at)).collect(),
             radius: TILE_RADIUS,
-            pressed: None,
+            pressed: false,
             handed: None,
         }
     }
@@ -602,7 +602,7 @@ impl Shell {
         }
     }
 
-    fn task_page_held(&self, tab: u64) -> bool {
+    pub(super) fn task_page_held(&self, tab: u64) -> bool {
         (self.agent_status.iter()).any(|status| status.held.iter().any(|(held, _)| *held == tab))
     }
 
@@ -638,7 +638,7 @@ impl Shell {
             return;
         };
         let shown = std::mem::replace(&mut tile.shown, false);
-        (tile.pressed, tile.handed) = (None, None);
+        (tile.pressed, tile.handed) = (false, None);
         let ended: Vec<u64> = (tile.panes.iter_mut())
             .filter_map(|(pane, at)| at.take().filter(|_| shown).map(|_| *pane))
             .collect();
@@ -713,7 +713,7 @@ impl Shell {
         };
         let held = (self.watch_panes(tab).into_iter()).find(|&pane| self.task_page_held(pane));
         let (held, held_tab) = (held.is_some(), held.unwrap_or(tab));
-        let users = pressed.is_some();
+        let users = pressed;
         if shown && held && !users && handed.is_none() {
             if let Some(tile) = self.watch_tile_mut() {
                 tile.handed = Some(now);
@@ -727,7 +727,7 @@ impl Shell {
             .detach();
             return self.place_watch_tile(now, cx);
         }
-        if shown && held && !within(pressed) && (users || !within(handed)) {
+        if shown && held && (users || !within(handed)) {
             self.end_watch_tiles();
             log!("browser: task page {tab} out of its tile");
             self.browser.select(held_tab, cx);
@@ -743,11 +743,8 @@ impl Shell {
             }
             self.show_users_page(cx);
         }
-        if !held
-            && !within(pressed)
-            && let Some(tile) = self.watch_tile_mut()
-        {
-            (tile.pressed, tile.handed) = (None, None);
+        if !held && let Some(tile) = self.watch_tile_mut() {
+            tile.handed = None;
         }
         self.place_watch_tile(now, cx);
     }
@@ -821,38 +818,35 @@ impl Shell {
         self.lay_out_page(cx);
     }
 
-    pub(super) fn press_watch_tile(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
+    pub(super) fn press_watch_tile(&mut self, pane: u64, cx: &mut Context<Self>) {
         let Some(page) = self.task_area.as_mut().and_then(|area| area.page.as_mut()) else {
             return;
         };
         if matches!(page.zoom, Zoom::Out(_)) {
             page.zoom = Zoom::Rest;
         }
-        let tab = page.tab;
-        let Some(tile) = page.tile.as_mut().filter(|tile| tile.shown) else {
-            return;
+        self.page_pressed(pane, cx);
+    }
+
+    pub(super) fn watch_pressed(&mut self, tab: u64, cx: &mut Context<Self>) -> bool {
+        let Some(page) = self.task_area.as_mut().and_then(|area| area.page.as_mut()) else {
+            return false;
         };
+        let Some(tile) = (page.tile.as_mut())
+            .filter(|tile| tile.shown && tile.panes.iter().any(|(pane, _)| *pane == tab))
+        else {
+            return false;
+        };
+        tile.pressed = true;
+        page.tab = tab;
         cx.notify();
-        if tile.pressed.is_some() {
-            return;
-        }
-        tile.pressed = Some(now);
-        self.page_pressed(tab, cx);
-        cx.spawn(async move |shell, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs_f32(ARM))
-                .await;
-            shell.update(cx, |_, cx| cx.notify()).ok();
-        })
-        .detach();
+        true
     }
 
     #[cfg(test)]
     pub(super) fn age_watch_press(&mut self) {
         if let Some(tile) = self.watch_tile_mut() {
-            let aged = |at: Option<Instant>| at.map(|at| at - Duration::from_secs_f32(ARM + 1.));
-            (tile.pressed, tile.handed) = (aged(tile.pressed), aged(tile.handed));
+            tile.handed = (tile.handed).map(|at| at - Duration::from_secs_f32(ARM + 1.));
         }
     }
 
@@ -1473,7 +1467,9 @@ impl Shell {
             if self.task_page_live() == Some(page.tab) {
                 super::permission::logged_at("task page", &self.task_page_at, page.tab, at);
             }
-            let tiles: Vec<_> = (tile.panes.iter()).filter_map(|(_, at)| *at).collect();
+            let tiles: Vec<_> = (tile.panes.iter())
+                .filter_map(|&(pane, at)| Some((pane, at?)))
+                .collect();
             let places = self.watch_pane_places(page.tab);
             let places: Vec<_> = places.into_iter().map(|(_, place)| place).collect();
             return Some(
@@ -1512,7 +1508,7 @@ impl Shell {
     fn watch_tile_ground(
         &self,
         places: &[Bounds<Pixels>],
-        tiles: &[Bounds<Pixels>],
+        tiles: &[(u64, Bounds<Pixels>)],
         zoom: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1523,9 +1519,9 @@ impl Shell {
         let cards =
             (places.iter()).map(|&pane| card(pane, radius, self.palette.page).opacity(zoom));
         let going_back = self.task_page_going_back();
-        let presses = (tiles.iter().filter(|_| !going_back).enumerate()).map(|(index, at)| {
+        let presses = (tiles.iter().filter(|_| !going_back)).map(|&(pane, at)| {
             div()
-                .id(("task-page-tile", index))
+                .id(("task-page-tile", pane as usize))
                 .absolute()
                 .left(at.left())
                 .top(at.top())
@@ -1534,9 +1530,9 @@ impl Shell {
                 .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|shell, _, _, cx| {
+                    cx.listener(move |shell, _, _, cx| {
                         cx.stop_propagation();
-                        shell.press_watch_tile(cx);
+                        shell.press_watch_tile(pane, cx);
                     }),
                 )
         });

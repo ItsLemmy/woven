@@ -86,7 +86,10 @@ impl Shell {
         if self.page_dialogs.contains_key(&tab) {
             return;
         }
-        if tab != shown {
+        if !self.task_page_held(tab) {
+            self.browser.take_over(tab, cx);
+        }
+        if !self.watch_pressed(tab, cx) && tab != shown {
             self.task_select(tab, cx);
         }
         self.browser.focus_page(cx);

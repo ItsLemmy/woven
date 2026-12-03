@@ -1752,17 +1752,26 @@ impl Agents {
     }
 
     pub fn session_ended(&mut self, agent: &str, tab: u64, why: &str, cx: &mut Context<Self>) {
-        let (life, actions) = self.held_step(tab, held::Event::Passkey);
-        if why == "passkey" && !self.held.contains_key(&tab) && life == held::Life::Held {
-            log!("browser: agent {agent} hands off {tab}: passkey");
+        let hold = match why {
+            "passkey" => Some((held::Event::Passkey, PASSKEY)),
+            "taken back" => Some((held::Event::TakeOver, TAKEN_OVER)),
+            _ => None,
+        };
+        if let Some((event, said)) = hold
+            && !self.held.contains_key(&tab)
+            && let (life @ held::Life::Held, actions) = self.held_step(tab, event)
+        {
+            match event {
+                held::Event::TakeOver => log!("browser: agent {agent} taken over in {tab}"),
+                _ => log!("browser: agent {agent} hands off {tab}: {why}"),
+            }
             let question = self.next_request;
             self.next_request += 1;
-            let why = PASSKEY.to_string();
             let held = Held {
                 agent: agent.into(),
                 connection: self.holder(agent, tab),
                 call: 0,
-                why,
+                why: said.to_string(),
                 question,
                 back: None,
                 reply: None,
@@ -1770,7 +1779,7 @@ impl Agents {
                 step: Step::HandOff,
             };
             self.hold(tab, held);
-            self.carry(tab, held::Event::Passkey, life, actions, cx);
+            self.carry(tab, event, life, actions, cx);
         }
         if why != "disconnected" {
             let site = site(&self.browser.tab(tab, cx).url);
@@ -6355,6 +6364,7 @@ const PASSWORDS: &str = "Password fields are off limits to agents: signing in is
     Hand them the tab with hand_off.";
 const UNSHOWN: &str = "It doesn't show it as chosen, so the page may have changed it back.";
 const PASSKEY: &str = "The page asks for your passkey. Sign in, then hand the tab back.";
+const TAKEN_OVER: &str = "You took this tab over. Hand it back when you’re done.";
 
 fn sign_in_why(from: &str) -> String {
     match site(from) {

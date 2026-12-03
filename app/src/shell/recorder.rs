@@ -2051,6 +2051,10 @@ impl Browser for Recorder {
         self.record(format!("stop agent {agent}"));
     }
 
+    fn take_over(&self, tab: u64, _: &mut App) {
+        self.record(format!("take over {tab}"));
+    }
+
     fn task(&self, agent: SharedString, action: crate::agents::task::TaskAction, _: &mut App) {
         self.record(format!("task {agent} {action:?}"));
     }

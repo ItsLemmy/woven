@@ -10,6 +10,7 @@
 
 #include "base/apple/foundation_util.h"
 #include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -247,21 +248,37 @@
 @end
 
 @interface BrowserCoreTileView : NSView
-@property(nonatomic) BOOL takesWheel;
+@property(nonatomic) BOOL watched;
+@property(nonatomic, copy) void (^leaveOnPress)(void);
 @end
 
 @implementation BrowserCoreTileView
-@synthesize takesWheel = _takesWheel;
+@synthesize watched = _watched;
+@synthesize leaveOnPress = _leaveOnPress;
 
 - (BOOL)isFlipped {
   return YES;
 }
 
 - (NSView*)hitTest:(NSPoint)point {
-  if (self.takesWheel && NSApp.currentEvent.type == NSEventTypeScrollWheel) {
-    return [super hitTest:point];
+  if (!self.watched) {
+    return nil;
   }
-  return nil;
+  switch (NSApp.currentEvent.type) {
+    case NSEventTypeScrollWheel:
+      return [super hitTest:point];
+    case NSEventTypeLeftMouseDown:
+    case NSEventTypeRightMouseDown:
+    case NSEventTypeOtherMouseDown: {
+      NSView* hit = [super hitTest:point];
+      if (hit && self.leaveOnPress) {
+        self.leaveOnPress();
+      }
+      return hit;
+    }
+    default:
+      return nil;
+  }
 }
 @end
 
@@ -661,7 +678,13 @@ void ShowTile(content::WebContents* contents,
     [holder addSubview:tile];
     tile.autoresizingMask = holder.isFlipped ? NSViewNotSizable : NSViewMinYMargin;
   }
-  tile.takesWheel = takes_wheel;
+  tile.watched = takes_wheel;
+  base::WeakPtr<content::WebContents> page = contents->GetWeakPtr();
+  tile.leaveOnPress = ^{
+    if (page) {
+      content::SetPageTile(page.get(), false);
+    }
+  };
   RoundCorners(tile, corner_radius, kAllCorners);
   tile.layer.masksToBounds = YES;
   NSRect rect = frame.ToCGRect();
@@ -751,7 +774,7 @@ void ParkTile(content::WebContents* contents) {
   NSRect frame = tile.frame;
   frame.size = NSZeroSize;
   tile.frame = frame;
-  tile.takesWheel = NO;
+  tile.watched = NO;
 }
 
 void HideTile(content::WebContents* contents, bool hidden) {

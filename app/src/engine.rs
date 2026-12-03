@@ -657,6 +657,10 @@ impl Browser for Engine {
         });
     }
 
+    fn take_over(&self, tab: u64, _: &mut App) {
+        unsafe { bc::bc_tab_take_back(tab) };
+    }
+
     fn task(&self, agent: SharedString, action: browser::agents::task::TaskAction, _: &mut App) {
         let window = self.window;
         agents_core::update(move |agents, cx| {

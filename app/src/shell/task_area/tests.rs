@@ -1156,11 +1156,15 @@ fn a_press_in_the_agents_page_focuses_it(cx: &mut TestAppContext) {
             "a press in another thread's tab did something, sidebar hidden {hidden}"
         );
         shell.update(cx, |shell, cx| shell.page_pressed(30, cx));
-        assert_eq!(host.take(), ["focus page"], "sidebar hidden {hidden}");
+        assert_eq!(
+            host.take(),
+            ["take over 30", "focus page"],
+            "sidebar hidden {hidden}"
+        );
         shell.update(cx, |shell, cx| shell.page_pressed(31, cx));
         assert_eq!(
             host.take(),
-            ["select 31", "focus page"],
+            ["take over 31", "select 31", "focus page"],
             "sidebar hidden {hidden}"
         );
         assert_eq!(
@@ -1633,7 +1637,7 @@ fn a_press_on_the_crash_card_of_the_agents_page_reloads_it(cx: &mut TestAppConte
         "{reload:?} is in the page's place {place:?}"
     );
     cx.simulate_click(reload.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["focus page", "reload 30"]);
+    assert_eq!(host.take(), ["take over 30", "focus page", "reload 30"]);
 }
 
 #[gpui::test]
@@ -1813,7 +1817,11 @@ fn a_watched_page_in_a_split_shows_the_split_each_page_its_own_tile(cx: &mut Tes
 
     host.take();
     cx.simulate_click(places[1].center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["focus page"], "the page beside took no click");
+    assert_eq!(
+        host.take(),
+        ["take over 31", "focus page"],
+        "the page beside takes its own click"
+    );
 }
 
 #[gpui::test]
@@ -1824,7 +1832,7 @@ fn a_split_taken_over_ends_each_of_its_tiles(cx: &mut TestAppContext) {
     host.take();
     let pane = split_places(&shell, cx)[0].center();
     cx.simulate_click(pane, gpui::Modifiers::none());
-    assert_eq!(host.take(), ["focus page"]);
+    assert_eq!(host.take(), ["take over 30", "focus page"]);
     shell.update(cx, |shell, cx| {
         shell.set_agent_status(at_work(vec![(31, "Sign in".into())]), cx)
     });
@@ -1938,25 +1946,47 @@ fn a_page_in_its_tile_is_logged_where_the_tile_is_once_in_place(cx: &mut TestApp
 
     host.take();
     cx.simulate_click(place.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["focus page"]);
+    assert_eq!(host.take(), ["take over 30", "focus page"]);
 }
 
 #[gpui::test]
-fn a_press_on_the_tile_uses_its_page_and_leaves_it_in_its_tile(cx: &mut TestAppContext) {
+fn a_press_on_the_tile_takes_its_page_over_and_ends_the_tile_once_it_is_the_users(
+    cx: &mut TestAppContext,
+) {
     let (shell, host, cx) = shell_with_task(cx);
     watching_tile(&shell, &host, cx);
+    shell.update(cx, |shell, cx| {
+        shell.set_agent_status(at_work(Vec::new()), cx)
+    });
+    draw(&shell, cx);
     host.take();
     let place = tile_place(&shell, cx);
     cx.simulate_click(place.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["focus page"]);
+    assert_eq!(host.take(), ["take over 30", "focus page"]);
     draw(&shell, cx);
-    shell.update(cx, |shell, _| shell.age_watch_press());
-    draw(&shell, cx);
-    let asked = host.take();
-    assert!(!asked.contains(&"end tile 30".to_string()), "{asked:?}");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
-        Some(30)
+        Some(30),
+        "the tile stays until the core says the tab is the user's"
+    );
+    shell.update(cx, |shell, cx| {
+        shell.set_agent_status(at_work(vec![(30, "You took this tab over.".into())]), cx)
+    });
+    draw(&shell, cx);
+    let asked = host.take();
+    for line in ["end tile 30", "select 30", "focus page"] {
+        assert!(asked.contains(&line.to_string()), "{line}: {asked:?}");
+    }
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+        None,
+        "the press waited for nothing more"
+    );
+    host.take();
+    cx.simulate_click(place.center(), gpui::Modifiers::none());
+    assert!(
+        !host.take().iter().any(|line| line.starts_with("take over")),
+        "a tab the user has is taken over again"
     );
 }
 
@@ -1992,7 +2022,7 @@ fn a_watched_tiles_page_that_died_shows_its_card_where_the_tile_is(cx: &mut Test
     assert!(!asked.contains(&"end tile 30".to_string()), "{asked:?}");
 
     cx.simulate_click(reload.center(), gpui::Modifiers::none());
-    assert_eq!(host.take(), ["focus page", "reload 30"]);
+    assert_eq!(host.take(), ["take over 30", "focus page", "reload 30"]);
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
         Some(30),

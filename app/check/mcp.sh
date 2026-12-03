@@ -785,6 +785,28 @@ still_its() {
     *"With the user until they hand it back"*) fail "$2 took tab $1 from the agent: $listed" ;;
   esac
 }
+taken_over() {
+  expect "^browser: agent mcp-client taken over in $1\$" "$2 didn't take tab $1 over from the agent" "$3"
+  expect '^browser: agent logged mcp-client taken back ' "$2's takeover of tab $1 isn't in the activity log" "$3"
+  listed=$(call list_tabs '{}' | grep "^. $1  ")
+  case "$listed" in
+    *"With the user until they hand it back"*) ;;
+    *) fail "after $2, list_tabs didn't list tab $1 as the user's: $listed" ;;
+  esac
+  refused=$(call snapshot "{\"tab\":$1}")
+  [ "$refused" = "error: The user has this tab until they hand it back. Ask for it with ask_for_tab." ] ||
+    fail "after $2, the agent's call on tab $1 answered: $refused"
+  request ask_for_tab "{\"tab\":$1,\"reason\":\"To finish the check\"}" >&4
+  await_log "^browser: agent mcp-client asks for $1 back: To finish the check\$" \
+    "ask_for_tab for tab $1, taken over by $2, didn't ask on ilo's line"
+  ilo_press "Hand Back"
+  back=$(next_answer) || fail "the browser didn't answer ask_for_tab for tab $1, taken over by $2"
+  back=$(printf '%s\n' "$back" | answered ask_for_tab)
+  case "$back" in
+    "The user handed tab $1 back."*) ;;
+    *) fail "Hand Back on the ask for tab $1, taken over by $2, answered: $back" ;;
+  esac
+}
 moved_on() {
   went="^browser: agent mcp-client held $1 moved on\$"
   if [ -n "$2" ]; then
@@ -847,6 +869,7 @@ ilo_press() {
     "Give Full access") ilo_button='Raise(Full)' ;;
     "Show Page") ilo_button=ShowPage ;;
     "Not Now") ilo_button=NotNow ;;
+    "Hand Back") ilo_button=PagesBack ;;
     *) fail "the check knows no button of ilo's lines named $1" ;;
   esac
   ons=$(grep -c '^browser: ilo keys on ' "$log" || true)
@@ -966,9 +989,14 @@ if [ -n "$yours_step" ]; then
   send window 1
 fi
 presses=$(grep -c '^browser: agent page pressed in ' "$log" || true)
+press_step=$step
 send click $page_point
 driven=$active
-still_its "$agent_tab" "a click on the page"
+if [ "$driven" = 1 ]; then
+  taken_over "$agent_tab" "a click on the page" "$press_step"
+else
+  still_its "$agent_tab" "a click on the page while ilo wasn't the active app"
+fi
 if [ "$driven" = 1 ]; then
   read -r px py pw ph <<PLATE
 $(grep "^browser: task plate task-${session#session-} at " "$log" | tail -1 | cut -d' ' -f6-)
@@ -1110,6 +1138,7 @@ WORDS
 $(grep "^browser: task page $agent_tab at " "$log" | tail -1 | cut -d' ' -f6-)
 PAGE
   [ -n "$ph" ] || fail "the page Show Page showed was never placed"
+  shown_press_step=$step
   send click $((px + pw / 2)) $((py + ph / 2))
   [ "$(uname)" != Darwin ] || [ "$focus" = RenderWidgetHostViewCocoa ] || fail "a click in the page Show Page showed left focus on $focus"
   ons=$(grep -c '^browser: ilo keys on ' "$log" || true)
@@ -1128,7 +1157,7 @@ PAGE
   sed -n "/^browser: drive $keyed_step: /,\$p" "$log" |
     grep -E "^browser: ilo key pressed |^browser: focus key leaves task page |^browser: task page $agent_tab back\$" &&
     fail "Focus Agent Question's key from the page, or Escape after it, pressed a button or left the page"
-  still_its "$agent_tab" "a click in the page Show Page showed"
+  taken_over "$agent_tab" "a click in the page Show Page showed" "$shown_press_step"
   send click $sidebar_point
   ons=$(grep -c '^browser: ilo keys on ' "$log" || true)
   readies=$(grep -c '^browser: ilo keys ready on ' "$log" || true)
@@ -1343,6 +1372,7 @@ addEventListener("load", () => say("made", 0));
     {
       printf '%s' '<!doctype html><title>Tile page</title><style>body{font:15px/1.4 -apple-system,sans-serif;margin:24px;background:#fff}
 p{max-width:50%}body.dark{background:#000}</style><script>addEventListener("scroll", () => fetch("/tile?y=" + Math.round(scrollY)));
+addEventListener("mousedown", () => fetch("/tile?pressed=" + Date.now()));
 const say = (what) => fetch("/tile?" + what + "=" + document.visibilityState + "&at=" + location.hostname);
 addEventListener("visibilitychange", () => say("visibility"));
 addEventListener("load", () => {
@@ -1456,10 +1486,18 @@ TILE
       miss "the trackpad over the tile took it over or left the watch"
     ../tools/window-screenshot.sh "$pid" "$out/tile-in-tile.png" || fail "no window to capture"
     click_step=$step
+    presses=$(grep -c "^GET .*:$port/tile?pressed=" "$out/site.log" || true)
     send click $((${tile_x%.*} + ${tile_w%.*} / 2)) $((${tile_y%.*} + ${tile_h%.*} / 2))
-    still_its "$tile_tab" "a click on the tile"
-    since "$click_step" | grep -q "^browser: task page $tile_tab out of its tile\$" &&
-      miss "a click on the tile took its page out of it"
+    landed=0
+    for _ in $(seq 30); do
+      [ "$(grep -c "^GET .*:$port/tile?pressed=" "$out/site.log" || true)" -gt "$presses" ] && { landed=1; break; }
+      sleep 0.1
+    done
+    [ "$landed" = 1 ] || miss "the first click on the tile didn't land in its page"
+    expect "^browser: task page $tile_tab out of its tile\$" "a click on the tile didn't take its page out of it" "$click_step"
+    send state
+    [ "$focus" = RenderWidgetHostViewCocoa ] || miss "a click on the tile left the keyboard on $focus, not its page"
+    taken_over "$tile_tab" "a click on the tile" "$click_step"
     request hand_off "{\"tab\":$tile_tab,\"reason\":\"Sign in over the tile\"}" >&4
     await_log "^browser: agent mcp-client hands off $tile_tab: Sign in over the tile\$" \
       "hand_off didn't hand the tile's page to the user"
@@ -1679,13 +1717,11 @@ PICTURE
     pane=$(echo "$panes" | sort -t, -k1 -n | tail -1)
     pane_x=${pane%%,*} pane_y=${pane#*,}
     pane_y=${pane_y%% *} pane_size=${pane#* }
+    beside_step=$step
     send click $((pane_x + ${pane_size%%x*} / 2)) $((pane_y + ${pane_size#*x} / 2))
-    for tab in $beside $warned; do
-      still_its "$tab" "a press in the page beside the agent's tab that never opened an http page"
-    done
-    last=$(grep '^browser: agent mcp-client \(at work\|done\) in ' "$log" | tail -1)
-    [ "$last" != "browser: agent mcp-client done in $beside" ] ||
-      fail "the press beside the agent's tab ended its session in $beside, where it acted last"
+    expect "^browser: agent page pressed in $beside\$" "a press in the split's right page didn't reach $beside" "$beside_step"
+    still_its "$warned" "a press in the page beside the agent's tab in its split view"
+    taken_over "$beside" "a press in the page beside the agent's tab in its split view" "$beside_step"
   fi
   ../tools/window-screenshot.sh "$pid" "$out/agent-split.png" || fail "no window to capture"
   to_pages "the split view"
@@ -1719,12 +1755,13 @@ if [ "$driven" = 1 ]; then
   read -r rx ry rw rh <<RELOAD
 $at
 RELOAD
+  reload_step=$step
   send click $((rx + rw / 2)) $((ry + rh / 2))
   expect "^browser: crash card reload $agent_tab\$" "a click on the crash card's Reload in the agent's page watched didn't press it"
   await_more "^browser: loaded $agent_tab " "$reloads" || fail "the crash card's Reload didn't load the agent's page again"
   await_more "^browser: page $agent_tab trouble fine\$" "$fine" || fail "the agent's page loaded again wasn't fine"
   send click $sidebar_point
-  still_its "$agent_tab" "a press on the crash card's Reload"
+  taken_over "$agent_tab" "a press on the crash card's Reload" "$reload_step"
   case "$listed" in
     *"Agent page"*"localhost"*) ;;
     *) fail "list_tabs didn't name the page the crash card's Reload loaded again: $listed" ;;
@@ -1885,14 +1922,9 @@ painted(() => document.title = "fields");
   await_log "^browser: title $agent_tab fields\$" "the fields page didn't load in the agent's tab"
   await_log "^browser: page $agent_tab back 1 forward 0 loading 0 http://localhost:$port/fields\\.html\$" \
     "the fields page didn't finish loading"
-  taken=$(grep -c "^browser: task page $agent_tab out of its tile\$" "$log" || true)
+  fields_step=$step
   send click $page_point
-  if [ "$focus" != RenderWidgetHostViewCocoa ]; then
-    await_more "^browser: task page $agent_tab out of its tile\$" "$taken" ||
-      fail "a click on the agent's watched fields page didn't take it out of its tile, and left focus on $focus"
-    send click $page_point
-  fi
-  [ "$focus" = RenderWidgetHostViewCocoa ] || fail "a click on the fields page left focus on $focus"
+  [ "$focus" = RenderWidgetHostViewCocoa ] || fail "the first click on the agent's watched fields page left focus on $focus"
   send type typed-by-ada
   expect "^browser: title $agent_tab typed\$" "typing didn't reach the page's field"
   send key tab
@@ -1901,7 +1933,7 @@ painted(() => document.title = "fields");
   send key return cmd
   expect "^browser: title $agent_tab sent\$" "⌘↩ in the thread's page didn't reach its form's Send"
   send click $sidebar_point
-  still_its "$agent_tab" "typing and ⌘↩ in the fields page"
+  taken_over "$agent_tab" "a click, typing and ⌘↩ in the fields page" "$fields_step"
   read=$(call read_page "{\"tab\":$agent_tab}")
   printf '%s\n' "$read" > "$out/mcp-fields.txt"
   case "$read" in
@@ -3449,9 +3481,10 @@ addEventListener("beforeunload", event => { if (dirty) event.preventDefault() })
   read -r px py pw ph <<PAGE
 $(grep "^browser: task page $opened_tab at " "$log" | tail -1 | cut -d' ' -f6-)
 PAGE
+  opened_press_step=$step
   send click $((px + pw / 2)) $((py + ph / 2))
   ../tools/window-screenshot.sh "$pid" "$out/agent-page-pressed.png" || fail "no window to capture"
-  still_its "$opened_tab" "a press in the agent's page"
+  taken_over "$opened_tab" "a press in the agent's page" "$opened_press_step"
   scrolled=$(call scroll "{\"tab\":$opened_tab}")
   case "$scrolled" in
     "Scrolled down."*) ;;

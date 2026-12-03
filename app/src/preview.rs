@@ -1399,6 +1399,7 @@ impl Browser for Fake {
     }
 
     fn stop_agent(&self, _: SharedString, _: &mut App) {}
+    fn take_over(&self, _: u64, _: &mut App) {}
 
     fn task(&self, _: SharedString, _: browser::agents::task::TaskAction, _: &mut App) {}
 
