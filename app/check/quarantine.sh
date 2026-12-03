@@ -17,14 +17,14 @@ squeeze() {
 }
 
 day() {
-  date -u -d "$1" +%s 2> /dev/null || date -u -j -f %Y-%m-%d "$1" +%s 2> /dev/null
+  date -u -d "$1" +%s 2> /dev/null || date -u -j -f '%Y-%m-%d %H:%M:%S' "$1 00:00:00" +%s 2> /dev/null
 }
 
 stamp() {
   date -u -d "$1" +%s 2> /dev/null || date -u -j -f %Y-%m-%dT%H:%M:%SZ "$1" +%s 2> /dev/null
 }
 
-known= gave_up=
+known='' gave_up=''
 state_of() {
   case $known in
   *" $1:"*)
@@ -100,7 +100,7 @@ lint)
   status=0
   [ -n "$format_only" ] || now=$(day "$(date -u +%Y-%m-%d)")
   all=" $(sh "$dir/../check.sh" --runs) "
-  named=
+  named='' held=''
   bad() {
     status=1
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
@@ -139,6 +139,7 @@ lint)
       '#'*:*[!0-9]* | *: | [!#]*) bad "$file" "$n" "the second field is the issue that owns it, such as #2197, not \"$issue\"" ;;
       *)
         named="$named $number"
+        held="$held $os:$name#$number "
         if [ -z "$format_only" ]; then
           state_of "$number"
           [ "$state" = OPEN ] || bad "$file" "$n" "its issue $issue isn't open ($state): a fixed run leaves the list"
@@ -160,14 +161,36 @@ lint)
   done
   if [ -z "$format_only" ]; then
     clock=$(date -u +%s)
-    gh issue list --repo "$repo" --state open --search 'in:title "fails on main twice running"' \
-      --json number,title,createdAt -q '.[] | "\(.number) \(.createdAt) \(.title)"' > "${TMPDIR:-/tmp}/twice.$$" ||
+    # shellcheck disable=SC2016
+    gh issue list --repo "$repo" --state open --search 'in:title "fails on main twice running"' --json number,title,createdAt,body \
+      -q '.[] | . as $i | ($i.title | gsub("[\r\n\t]"; " ")) as $title
+        | if ($title | test(": the .+ run .*fails on main twice running$")) then "\($i.number) \($i.createdAt) - \($title)"
+          else ((.body // "") | gsub("\r"; "") | split("\n")) as $lines
+            | [$lines[] | select(startswith("- `"))] as $bullets
+            | [$bullets[] | capture("^- `(?<run>[^`\\s]+)` since (?<since>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z): ")] as $runs
+            | if ($runs | length) == 0 or ($runs | length) != ($bullets | length) then "\($i.number) ! ! \($title)"
+              else $runs[] | "\($i.number) \(.since) \(.run) \($title)" end end' > "${TMPDIR:-/tmp}/twice.$$" ||
       { echo "quarantine.sh: couldn't list the issues of runs red twice running" >&2; status=1; }
-    while read -r number opened title; do
-      case " $named " in *" $number "*) continue ;; esac
-      since=$(stamp "$opened") || continue
-      [ $((clock - since)) -lt 3600 ] ||
+    while read -r number opened run title; do
+      if [ "$opened" = ! ]; then
+        bad quarantine.sh 1 "#$number, $title: its list of runs can't be read, so whether each is fixed or quarantined within the hour can't be told"
+        continue
+      fi
+      since=$(stamp "$opened") ||
+        { bad quarantine.sh 1 "#$number, $title: can't read the time \"$opened\""; continue; }
+      [ $((clock - since)) -ge 3600 ] || continue
+      if [ "$run" = - ]; then
+        case " $named " in *" $number "*) continue ;; esac
         bad quarantine.sh 1 "#$number, $title, is open an hour on and no quarantine line names it: fix the run or quarantine it"
+      else
+        case $title in
+        *macOS*) os=mac ;;
+        *Windows*) os=windows ;;
+        *) os=linux ;;
+        esac
+        case $held in *" $os:$run#$number "* | *" $os:${run%@*}#$number "*) continue ;; esac
+        bad quarantine.sh 1 "#$number, $title, lists the $run run an hour on and no line in quarantine.$os names it under #$number: fix the run or quarantine it"
+      fi
     done < "${TMPDIR:-/tmp}/twice.$$"
     rm -f "${TMPDIR:-/tmp}/twice.$$"
   fi
