@@ -869,7 +869,7 @@ ilo_press() {
     "Give Full access") ilo_button='Raise(Full)' ;;
     "Show Page") ilo_button=ShowPage ;;
     "Not Now") ilo_button=NotNow ;;
-    "Hand Back") ilo_button=PagesBack ;;
+    "Hand Back") ilo_button=HandBack ;;
     *) fail "the check knows no button of ilo's lines named $1" ;;
   esac
   ons=$(grep -c '^browser: ilo keys on ' "$log" || true)
@@ -989,14 +989,9 @@ if [ -n "$yours_step" ]; then
   send window 1
 fi
 presses=$(grep -c '^browser: agent page pressed in ' "$log" || true)
-press_step=$step
 send click $page_point
 driven=$active
-if [ "$driven" = 1 ]; then
-  taken_over "$agent_tab" "a click on the page" "$press_step"
-else
-  still_its "$agent_tab" "a click on the page while ilo wasn't the active app"
-fi
+still_its "$agent_tab" "a click on the user's own page"
 if [ "$driven" = 1 ]; then
   read -r px py pw ph <<PLATE
 $(grep "^browser: task plate task-${session#session-} at " "$log" | tail -1 | cut -d' ' -f6-)
@@ -1762,6 +1757,7 @@ RELOAD
   await_more "^browser: page $agent_tab trouble fine\$" "$fine" || fail "the agent's page loaded again wasn't fine"
   send click $sidebar_point
   taken_over "$agent_tab" "a press on the crash card's Reload" "$reload_step"
+  listed=$(call list_tabs '{}' | grep "^. $agent_tab  ")
   case "$listed" in
     *"Agent page"*"localhost"*) ;;
     *) fail "list_tabs didn't name the page the crash card's Reload loaded again: $listed" ;;
@@ -3490,12 +3486,13 @@ PAGE
     "Scrolled down."*) ;;
     *) fail "after a press in the agent's page, its scroll answered: $scrolled" ;;
   esac
+  unasked_step=$step
   asked=$(call ask_for_tab "{\"tab\":$opened_tab,\"reason\":\"To finish the check\"}")
   [ "$asked" = "error: The user doesn't have that tab from you, so there's nothing to ask for." ] ||
     fail "ask_for_tab for the tab a press was in answered: $asked"
   await_log "^browser: agent logged mcp-client ask_for_tab localhost refused: The user doesn't have that tab from you" \
     "the ask for a tab the user doesn't have isn't in the activity log"
-  grep -q "^browser: agent mcp-client asks for $opened_tab back: " "$log" &&
+  since "$unasked_step" | grep -q "^browser: agent mcp-client asks for $opened_tab back: " &&
     fail "ask_for_tab for a tab the user doesn't have put a line in the conversation"
 
   sign_in_step() {

@@ -104,6 +104,7 @@ pub fn head(kind: &IloKind, agent: &str) -> (String, Option<String>) {
         } => ("handed this step on".into(), Some(site.to_string())),
         IloKind::Yours { .. } => ("handed this step to you".into(), None),
         IloKind::TabBack { .. } => (format!("· {agent} needs this tab back"), None),
+        IloKind::TakenOver { .. } => (format!("· You took this tab over from {agent}"), None),
         IloKind::SignedIn { site, .. } => (
             "filled and sent the sign-in form on".into(),
             Some(site.to_string()),
@@ -293,6 +294,7 @@ pub fn body(kind: &IloKind, at: &str) -> Option<String> {
         }),
         IloKind::Yours { .. }
         | IloKind::TabBack { .. }
+        | IloKind::TakenOver { .. }
         | IloKind::TierChanged { .. }
         | IloKind::Switched { .. } => None,
         IloKind::YouStopped { .. } => None,
@@ -324,7 +326,7 @@ pub fn button(button: IloButton) -> &'static str {
         IloButton::Raise(Tier::Look) => "Look only",
         IloButton::Raise(Tier::Work) => "Give Work on pages",
         IloButton::Raise(Tier::Full) => "Give Full access",
-        IloButton::PagesBack => "Hand Back",
+        IloButton::PagesBack | IloButton::HandBack => "Hand Back",
         IloButton::ShowPage => "Show Page",
         IloButton::NotNow => "Not Now",
         IloButton::StartAgain => "Start Again",

@@ -103,6 +103,7 @@ pub(super) enum PageWord {
     Done,
     NeedsYou,
     Paused,
+    Yours,
     Stopped,
 }
 
@@ -113,6 +114,7 @@ impl PageWord {
             PageWord::Done => "",
             PageWord::NeedsYou => NEEDS_YOU,
             PageWord::Paused => crate::agents::task::PAUSED,
+            PageWord::Yours => "Yours",
             PageWord::Stopped => "Stopped",
         }
     }
@@ -787,6 +789,7 @@ impl Shell {
     pub(super) fn page_mark(&self, card: &Card, tab: u64) -> PageMark {
         let mark = |word, outline| PageMark { word, outline };
         match self.held_why(tab) {
+            Some(why) if why == crate::agents::TAKEN_OVER => return mark(PageWord::Yours, false),
             Some(_) if card.word == Word::NeedsYou => return mark(PageWord::NeedsYou, true),
             Some(_) => return mark(PageWord::Paused, false),
             None => {}

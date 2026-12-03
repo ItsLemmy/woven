@@ -277,6 +277,7 @@ fn logged(kind: &IloKind) -> bool {
         IloKind::Stopped { .. }
         | IloKind::Yours { .. }
         | IloKind::TabBack { .. }
+        | IloKind::TakenOver { .. }
         | IloKind::SignedIn { .. }
         | IloKind::TierChanged { .. }
         | IloKind::Switched { .. }

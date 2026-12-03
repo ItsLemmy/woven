@@ -143,11 +143,7 @@ impl Shell {
                             MouseButton::Left,
                             cx.listener(move |shell, _, _, cx| {
                                 cx.stop_propagation();
-                                if shell.watch_tile_shown() == Some(tab) {
-                                    shell.press_watch_tile(tab, cx);
-                                } else {
-                                    shell.page_pressed(tab, cx);
-                                }
+                                shell.page_pressed(tab, cx);
                                 if shell.task_area.is_none() && shell.selected != tab {
                                     shell.select(tab, cx);
                                 }

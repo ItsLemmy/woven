@@ -89,7 +89,10 @@ impl Shell {
         if !self.task_page_held(tab) {
             self.browser.take_over(tab, cx);
         }
-        if !self.watch_pressed(tab, cx) && tab != shown {
+        if self.watch_pressed(tab, cx) {
+            return;
+        }
+        if tab != shown {
             self.task_select(tab, cx);
         }
         self.browser.focus_page(cx);

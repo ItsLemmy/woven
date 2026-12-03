@@ -261,7 +261,7 @@
 }
 
 - (NSView*)hitTest:(NSPoint)point {
-  if (!self.watched) {
+  if (!self.watched || self.alphaValue == 0) {
     return nil;
   }
   switch (NSApp.currentEvent.type) {
@@ -270,6 +270,9 @@
     case NSEventTypeLeftMouseDown:
     case NSEventTypeRightMouseDown:
     case NSEventTypeOtherMouseDown: {
+      if (!NSApp.isActive || !self.window.isKeyWindow) {
+        return nil;
+      }
       NSView* hit = [super hitTest:point];
       if (hit && self.leaveOnPress) {
         self.leaveOnPress();
@@ -678,13 +681,17 @@ void ShowTile(content::WebContents* contents,
     [holder addSubview:tile];
     tile.autoresizingMask = holder.isFlipped ? NSViewNotSizable : NSViewMinYMargin;
   }
+  if (takes_wheel && !tile.leaveOnPress) {
+    base::WeakPtr<content::WebContents> page = contents->GetWeakPtr();
+    tile.leaveOnPress = ^{
+      if (page) {
+        content::SetPageTile(page.get(), false);
+      }
+    };
+  } else if (!takes_wheel) {
+    tile.leaveOnPress = nil;
+  }
   tile.watched = takes_wheel;
-  base::WeakPtr<content::WebContents> page = contents->GetWeakPtr();
-  tile.leaveOnPress = ^{
-    if (page) {
-      content::SetPageTile(page.get(), false);
-    }
-  };
   RoundCorners(tile, corner_radius, kAllCorners);
   tile.layer.masksToBounds = YES;
   NSRect rect = frame.ToCGRect();
@@ -775,6 +782,7 @@ void ParkTile(content::WebContents* contents) {
   frame.size = NSZeroSize;
   tile.frame = frame;
   tile.watched = NO;
+  tile.leaveOnPress = nil;
 }
 
 void HideTile(content::WebContents* contents, bool hidden) {

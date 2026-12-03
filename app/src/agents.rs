@@ -1780,6 +1780,11 @@ impl Agents {
             };
             self.hold(tab, held);
             self.carry(tab, event, life, actions, cx);
+            if event == held::Event::TakeOver {
+                for reply in self.cancel_calls(|of| of.tab == Some(tab)) {
+                    _ = reply.send(ToolResult::failed(tools::Kind::Yours, USERS_TAB));
+                }
+            }
         }
         if why != "disconnected" {
             let site = site(&self.browser.tab(tab, cx).url);
@@ -6364,7 +6369,9 @@ const PASSWORDS: &str = "Password fields are off limits to agents: signing in is
     Hand them the tab with hand_off.";
 const UNSHOWN: &str = "It doesn't show it as chosen, so the page may have changed it back.";
 const PASSKEY: &str = "The page asks for your passkey. Sign in, then hand the tab back.";
-const TAKEN_OVER: &str = "You took this tab over. Hand it back when you’re done.";
+const USERS_TAB: &str =
+    "The user has this tab until they hand it back. Ask for it with ask_for_tab.";
+pub const TAKEN_OVER: &str = "You took this tab over. Hand it back when you’re done.";
 
 fn sign_in_why(from: &str) -> String {
     match site(from) {

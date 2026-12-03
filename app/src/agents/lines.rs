@@ -53,6 +53,9 @@ pub enum Happened {
     TabBack {
         tab: u64,
     },
+    TakenOver {
+        tab: u64,
+    },
     TierChanged {
         from: Tier,
         to: Tier,
@@ -93,7 +96,9 @@ pub enum Happened {
 impl Happened {
     fn tab(&self) -> Option<u64> {
         match self {
-            Happened::Yours { tab } | Happened::TabBack { tab } => Some(*tab),
+            Happened::Yours { tab } | Happened::TabBack { tab } | Happened::TakenOver { tab } => {
+                Some(*tab)
+            }
             Happened::TierChanged { .. }
             | Happened::Switched { .. }
             | Happened::YouStopped { .. }
@@ -185,6 +190,7 @@ impl Agents {
         let made = match (event, life) {
             (E::HandOff, L::HandedOff) | (E::Passkey, L::Held) => Happened::Yours { tab },
             (E::Ask { holder: true }, L::Asked) => Happened::TabBack { tab },
+            (E::TakeOver, L::Held) => Happened::TakenOver { tab },
             (_, L::Free)
             | (E::Keep | E::Timer | E::NotNow | E::Stop { .. } | E::Gone { .. }, L::Held) => {
                 return self.settle_placed(tab);
@@ -226,6 +232,30 @@ impl Agents {
         cx.notify();
     }
 
+    pub(super) fn hand_back(&mut self, agent: &str, key: usize, cx: &mut Context<Self>) {
+        let Some(at) = key.checked_sub(PLACED) else {
+            return;
+        };
+        let placed = (self.task(agent))
+            .and_then(|task| task.placed.get(at))
+            .cloned();
+        let Some(Placed {
+            kind: Happened::TabBack { tab } | Happened::TakenOver { tab },
+            settled: false,
+            ..
+        }) = placed
+        else {
+            return;
+        };
+        if self.held.get(&tab).is_some_and(|held| held.agent == agent) {
+            self.let_go(tab, held::Event::HandBack, cx);
+        }
+        if let Some(placed) = (self.task_mut(agent)).and_then(|task| task.placed.get_mut(at)) {
+            placed.settled = true;
+        }
+        cx.notify();
+    }
+
     pub(super) fn ilo_lines(&self, task: &Task, cx: &App) -> Vec<Mark> {
         let ended = task.ended.is_some();
         let pages = self.pages(task, cx);
@@ -260,6 +290,7 @@ impl Agents {
                         .then(|| tier::plain(&site(&self.browser.tab(*tab, cx).url)).into()),
                 },
                 Happened::TabBack { tab } => IloKind::TabBack { tab: *tab },
+                Happened::TakenOver { tab } => IloKind::TakenOver { tab: *tab },
                 Happened::TierChanged { from, to } => IloKind::TierChanged {
                     from: *from,
                     to: *to,

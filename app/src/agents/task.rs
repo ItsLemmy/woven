@@ -766,6 +766,7 @@ pub enum TaskAction {
     RemoveQueued(usize),
     PagesBack,
     NotNow(usize),
+    HandBack(usize),
     RevokeFolder,
     ReturnTab(u64),
     Unhold(handed::Waiting),
@@ -1191,6 +1192,7 @@ impl Agents {
             }
             TaskAction::PagesBack => self.pages_back(agent, cx),
             TaskAction::NotNow(key) => self.not_now(agent, key, cx),
+            TaskAction::HandBack(key) => self.hand_back(agent, key, cx),
             TaskAction::RevokeFolder => self.revoke_folder(agent, cx),
             TaskAction::ReturnTab(tab) => _ = self.return_tab(agent, tab, handed::By::User, cx),
             TaskAction::Unhold(which) => self.unhold(agent, which, cx),

@@ -249,6 +249,10 @@ void DialogComing() {
   }
 }
 
+bool Watched(bc_id tab) {
+  return Rule().TakesWheel(tab);
+}
+
 bool Holds(bc_id tab) {
   return Rule().InTile(tab);
 }

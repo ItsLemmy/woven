@@ -839,7 +839,7 @@ void Window::PagePressed(content::WebContents* contents) {
     return;
   }
   const bc_id tab = Tab::IdOf(contents);
-  if (Showing(tab)) {
+  if (Showing(tab) || tiles::Watched(tab)) {
     Host().tab_page_pressed(Host().context, tab);
   }
 }

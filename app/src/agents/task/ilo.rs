@@ -33,6 +33,9 @@ pub enum IloKind {
     TabBack {
         tab: u64,
     },
+    TakenOver {
+        tab: u64,
+    },
     SignedIn {
         tab: u64,
         site: SharedString,
@@ -123,6 +126,7 @@ pub enum SignedInWith {
 pub enum IloButton {
     Raise(Tier),
     PagesBack,
+    HandBack,
     ShowPage,
     NotNow,
     StartAgain,
@@ -152,7 +156,9 @@ pub fn buttons(line: &IloLine) -> Vec<IloButton> {
             ..
         } => Vec::new(),
         IloKind::Helpers { .. } => vec![IloButton::ShowPage],
-        IloKind::Yours { .. } | IloKind::TabBack { .. } => vec![IloButton::NotNow],
+        IloKind::Yours { .. } => vec![IloButton::NotNow],
+        IloKind::TabBack { .. } => vec![IloButton::HandBack, IloButton::NotNow],
+        IloKind::TakenOver { .. } => vec![IloButton::HandBack],
         IloKind::SignedIn { .. } | IloKind::TierChanged { .. } | IloKind::Switched { .. } => {
             Vec::new()
         }
@@ -188,6 +194,7 @@ pub fn tab(kind: &IloKind) -> Option<u64> {
         | IloKind::Helpers { tab, .. }
         | IloKind::Yours { tab, .. }
         | IloKind::TabBack { tab }
+        | IloKind::TakenOver { tab }
         | IloKind::SignedIn { tab, .. } => Some(*tab),
         IloKind::TierChanged { .. } | IloKind::Switched { .. } | IloKind::YouStopped { .. } => None,
         IloKind::NotOurTools
@@ -262,7 +269,14 @@ mod tests {
             buttons(&line(IloKind::Yours { tab: 1, site: None })),
             vec![NotNow]
         );
-        assert_eq!(buttons(&line(IloKind::TabBack { tab: 1 })), vec![NotNow]);
+        assert_eq!(
+            buttons(&line(IloKind::TabBack { tab: 1 })),
+            vec![HandBack, NotNow]
+        );
+        assert_eq!(
+            buttons(&line(IloKind::TakenOver { tab: 1 })),
+            vec![HandBack]
+        );
         let changed = IloKind::TierChanged {
             from: Tier::Work,
             to: Tier::Full,

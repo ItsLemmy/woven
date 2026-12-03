@@ -311,7 +311,7 @@ fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
         panic!("{:?}", lines(&run, &agent, cx));
     };
     assert_eq!(line.kind, IloKind::TabBack { tab });
-    assert_eq!(ilo::buttons(line), [IloButton::NotNow]);
+    assert_eq!(ilo::buttons(line), [IloButton::HandBack, IloButton::NotNow]);
     act(&run, &agent, TaskAction::NotNow(line.key), cx);
     let kept = asked.recv().unwrap();
     assert!(kept.error && kept.text.contains("keeps tab"), "{kept:?}");
@@ -324,6 +324,70 @@ fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
     assert!(!asked.recv().unwrap().error);
     assert!(!run.browser.held.borrow().contains(&tab));
     assert!(lines(&run, &agent, cx).iter().all(|line| line.settled));
+}
+
+#[gpui::test]
+fn a_tab_taken_over_is_the_users_until_they_hand_it_back(cx: &mut TestAppContext) {
+    let (run, agent) = started("taken-over", 1, cx);
+    let tab = PAGES[0].0;
+    run.browser.held.borrow_mut().insert(tab);
+    (run.agents).update(cx, |agents, cx| {
+        agents.session_ended(&agent, tab, "taken back", cx)
+    });
+    let status = run.agents.read_with(cx, |agents, _| agents.status());
+    assert_eq!(status[0].held, vec![(tab, SharedString::from(TAKEN_OVER))]);
+    let [line] = &lines(&run, &agent, cx)[..] else {
+        panic!("{:?}", lines(&run, &agent, cx));
+    };
+    assert_eq!(line.kind, IloKind::TakenOver { tab });
+    assert_eq!(ilo::buttons(line), [IloButton::HandBack]);
+    let logged = log(&run.agents, &agent, cx).remove(0);
+    assert_eq!(tools::describe(&logged.0), "You took the tab over");
+
+    let refused = call(
+        &run.agents,
+        &agent,
+        "navigate",
+        json!({ "tab": tab, "url": "https://example.com/" }),
+        cx,
+    );
+    let refused = refused.recv().unwrap();
+    assert!(
+        refused.error && refused.text.contains("ask_for_tab"),
+        "{refused:?}"
+    );
+
+    act(&run, &agent, TaskAction::HandBack(line.key), cx);
+    assert!(
+        !run.browser.held.borrow().contains(&tab),
+        "Hand Back kept the tab"
+    );
+    let status = run.agents.read_with(cx, |agents, _| agents.status());
+    assert!(status.iter().all(|status| status.held.is_empty()));
+    assert!(lines(&run, &agent, cx).iter().all(|line| line.settled));
+}
+
+#[gpui::test]
+fn hand_back_on_an_ask_answers_it_with_the_tab(cx: &mut TestAppContext) {
+    let (run, agent) = started("asked-back", 1, cx);
+    let tab = PAGES[0].0;
+    run.browser.held.borrow_mut().insert(tab);
+    (run.agents).update(cx, |agents, cx| {
+        agents.session_ended(&agent, tab, "taken back", cx)
+    });
+    let reason = json!({ "tab": tab, "reason": "To pick the seats." });
+    let asked = call(&run.agents, &agent, "ask_for_tab", reason, cx);
+    let line = (lines(&run, &agent, cx).into_iter())
+        .find(|line| line.kind == IloKind::TabBack { tab })
+        .expect("ask_for_tab didn't ask on its own line");
+    act(&run, &agent, TaskAction::HandBack(line.key), cx);
+    let back = asked.recv().unwrap();
+    assert!(
+        back.text
+            .starts_with(&format!("The user handed tab {tab} back.")),
+        "{back:?}"
+    );
+    assert!(!run.browser.held.borrow().contains(&tab));
 }
 
 #[gpui::test]

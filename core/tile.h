@@ -24,6 +24,8 @@ void DialogComing();
 
 bool Holds(bc_id tab);
 
+bool Watched(bc_id tab);
+
 bool KeepsCrashed(bc_id tab);
 
 void Died(bc_id tab, bool died);

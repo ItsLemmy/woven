@@ -818,16 +818,6 @@ impl Shell {
         self.lay_out_page(cx);
     }
 
-    pub(super) fn press_watch_tile(&mut self, pane: u64, cx: &mut Context<Self>) {
-        let Some(page) = self.task_area.as_mut().and_then(|area| area.page.as_mut()) else {
-            return;
-        };
-        if matches!(page.zoom, Zoom::Out(_)) {
-            page.zoom = Zoom::Rest;
-        }
-        self.page_pressed(pane, cx);
-    }
-
     pub(super) fn watch_pressed(&mut self, tab: u64, cx: &mut Context<Self>) -> bool {
         let Some(page) = self.task_area.as_mut().and_then(|area| area.page.as_mut()) else {
             return false;
@@ -839,6 +829,9 @@ impl Shell {
         };
         tile.pressed = true;
         page.tab = tab;
+        if matches!(page.zoom, Zoom::Out(_)) {
+            page.zoom = Zoom::Rest;
+        }
         cx.notify();
         true
     }
@@ -1532,7 +1525,7 @@ impl Shell {
                     MouseButton::Left,
                     cx.listener(move |shell, _, _, cx| {
                         cx.stop_propagation();
-                        shell.press_watch_tile(pane, cx);
+                        shell.page_pressed(pane, cx);
                     }),
                 )
         });

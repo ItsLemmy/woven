@@ -5589,46 +5589,21 @@ fn a_pages_passkey_hands_its_tab_to_the_user(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_tab_taken_over_mid_task_is_the_users_until_the_agent_asks_for_it(cx: &mut TestAppContext) {
+fn a_read_in_flight_when_the_user_takes_the_tab_over_is_refused(cx: &mut TestAppContext) {
     let (agents, browser, _) = connected(cx);
+    let reading = call(
+        &agents,
+        "claude-code",
+        "read_page",
+        json!({ "tab": 20 }),
+        cx,
+    );
     browser.held.borrow_mut().insert(20);
     agents.update(cx, |agents, cx| {
         agents.session_ended("claude-code", 20, "taken back", cx)
     });
-    let status = agents.read_with(cx, |agents, _| agents.status());
-    assert_eq!(status[0].held, vec![(20, SharedString::from(TAKEN_OVER))]);
-    assert_eq!(
-        shown(&agents, cx),
-        None,
-        "taking it over asked the user something"
-    );
-    let entry = log(&agents, "claude-code", cx).remove(0);
-    assert_eq!(tools::describe(&entry.0), "You took the tab over");
-
-    let url = json!({ "tab": 20, "url": "https://example.com/" });
-    let refused = call(&agents, "claude-code", "navigate", url, cx);
-    let refused = refused.recv().unwrap();
+    let refused = reading.recv().unwrap();
     assert!(refused.error && refused.text == HELD, "{refused:?}");
-
-    let reason = json!({ "tab": 20, "reason": "To finish the order" });
-    let back = call(&agents, "claude-code", "ask_for_tab", reason, cx);
-    let question = shown(&agents, cx).expect("asking for the tab didn't ask");
-    assert_eq!(
-        (question.tab, question.why.as_str()),
-        (20, "To finish the order")
-    );
-    agents.update(cx, |agents, cx| {
-        agents.let_go(20, held::Event::HandBack, cx)
-    });
-    assert!(
-        back.recv()
-            .unwrap()
-            .text
-            .starts_with("The user handed tab 20 back.")
-    );
-    assert!(browser.held.borrow().is_empty());
-    let status = agents.read_with(cx, |agents, _| agents.status());
-    assert!(status.iter().all(|status| status.held.is_empty()));
 }
 
 #[gpui::test]

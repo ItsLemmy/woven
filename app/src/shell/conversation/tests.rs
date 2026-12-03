@@ -2067,6 +2067,7 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             tab: 1,
             limit: HelpersLimit::Kind,
         },
+        IloKind::TakenOver { tab: 30 },
         IloKind::NotOurTools,
         IloKind::KeptTab {
             title: "Seats".into(),
@@ -2083,6 +2084,7 @@ fn an_ilo_lines_head_reads_as_a_sentence_after_the_mark(_: &mut TestAppContext) 
             IloKind::Stopped { .. }
             | IloKind::Yours { .. }
             | IloKind::TabBack { .. }
+            | IloKind::TakenOver { .. }
             | IloKind::SignedIn { .. }
             | IloKind::TierChanged { .. }
             | IloKind::Switched { .. }

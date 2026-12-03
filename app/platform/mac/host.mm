@@ -268,6 +268,16 @@ std::vector<std::unique_ptr<Browser>> g_browsers;
 
 void (*g_ui_keyboard_left)(void* ui_view);
 
+bool InPageTile(NSView* view) {
+  Class tile = NSClassFromString(@"BrowserCoreTileView");
+  for (NSView* above = view; above; above = above.superview) {
+    if ([above isKindOfClass:tile]) {
+      return true;
+    }
+  }
+  return false;
+}
+
 Browser* BrowserWithView(void* ui_view) {
   for (auto& browser : g_browsers) {
     if ((__bridge void*)browser->ui_view == ui_view) {
@@ -2119,7 +2129,8 @@ static void ShowWindow(void* ui_view, NSWindow* above, bool unseen) {
                                                 NSView* hit = [content.superview
                                                     hitTest:event.locationInWindow];
                                                 if (hit && [hit isDescendantOf:content] &&
-                                                    ![hit isDescendantOf:each->ui_view]) {
+                                                    (![hit isDescendantOf:each->ui_view] ||
+                                                     InPageTile(hit))) {
                                                   if (g_dialog_shown &&
                                                       g_dialog_over == each.get() &&
                                                       g_dialog.keyWindow &&
