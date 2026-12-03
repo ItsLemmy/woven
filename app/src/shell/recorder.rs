@@ -53,6 +53,7 @@ pub(crate) struct Recorder {
     pub(super) card_pictures: RefCell<Vec<(SharedString, u64, bool)>>,
     cleared: RefCell<Vec<u64>>,
     calls: RefCell<Vec<String>>,
+    pub(super) picture_widths: RefCell<Vec<(u64, f32)>>,
     pub(super) resting: Rc<RefCell<Vec<String>>>,
     pub(super) unlearned: Rc<std::cell::Cell<bool>>,
     pub(super) private_bar: Rc<std::cell::Cell<bool>>,
@@ -2063,8 +2064,9 @@ impl Browser for Recorder {
         (self.card_pictures.borrow_mut()).push((agent, tab, picture.is_some()));
     }
 
-    fn task_picture(&self, tab: u64, _: u64, _: &mut App) {
+    fn task_picture(&self, tab: u64, _: u64, width: f32, _: &mut App) {
         self.record(format!("task picture {tab}"));
+        self.picture_widths.borrow_mut().push((tab, width));
     }
 
     fn find_next(&self, _: u64, _: bool, _: &mut App) {}

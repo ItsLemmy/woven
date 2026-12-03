@@ -692,9 +692,10 @@ impl Browser for Engine {
         agents_core::update(move |agents, cx| agents.card_pictured(&agent, tab, picture, cx));
     }
 
-    fn task_picture(&self, tab: u64, request: u64, _: &mut App) {
-        let width = (2. * browser::tokens::shell::conversation::PICTURE_WIDTH) as i32;
-        let height = (2. * browser::tokens::shell::conversation::PICTURE_HEIGHT) as i32;
+    fn task_picture(&self, tab: u64, request: u64, width: f32, _: &mut App) {
+        use browser::tokens::shell::conversation::{PICTURE_HEIGHT, PICTURE_WIDTH};
+        let height = (2. * width * PICTURE_HEIGHT / PICTURE_WIDTH) as i32;
+        let width = (2. * width) as i32;
         unsafe { bc::bc_tab_picture(tab, request, width, height) };
     }
 

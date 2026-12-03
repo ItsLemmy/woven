@@ -1419,7 +1419,7 @@ impl Browser for Fake {
         states::var_os("PREVIEW_TRANSLATE").map(|_| "en".into())
     }
 
-    fn task_picture(&self, _: u64, _: u64, _: &mut App) {}
+    fn task_picture(&self, _: u64, _: u64, _: f32, _: &mut App) {}
 
     fn shortcuts(&self, _: &mut App) {}
 

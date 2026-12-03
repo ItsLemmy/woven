@@ -4,9 +4,11 @@ use gpui::{
 };
 
 use super::TalkView;
-use crate::tokens::shell::conversation::{COLUMN_LEAST, INSET};
+use super::next_request;
+use crate::tokens::shell::conversation::{COLUMN_LEAST, INSET, PICTURE_WIDTH};
 use crate::tokens::shell::task::{
-    RAIL_EDGE, RAIL_HANDLE, RAIL_HANDLE_HELD, RAIL_HANDLE_HIT, RAIL_HANDLE_INK, RAIL_WIDTH,
+    RAIL_EDGE, RAIL_HANDLE, RAIL_HANDLE_HELD, RAIL_HANDLE_HIT, RAIL_HANDLE_INK, RAIL_HEAD,
+    RAIL_WIDTH, TILE_PICTURE,
 };
 
 const GROUP: &str = "conversation-divider";
@@ -20,8 +22,8 @@ impl gpui::Global for TilesWidth {}
 pub(super) struct RailDrag {
     from: f32,
     was: f32,
-    pub(super) width: f32,
-    wide: f32,
+    width: f32,
+    moved: bool,
 }
 
 pub(super) fn kept(cx: &App) -> f32 {
@@ -29,21 +31,34 @@ pub(super) fn kept(cx: &App) -> f32 {
         .map_or(RAIL_WIDTH, |kept| kept.0)
 }
 
-pub(super) fn fit(width: f32, wide: f32) -> f32 {
-    let widest = (wide - COLUMN_LEAST - 2. * INSET - RAIL_EDGE).max(RAIL_WIDTH);
-    width.clamp(RAIL_WIDTH, widest)
+pub(crate) fn picture_width(cx: &App) -> f32 {
+    kept(cx).max(PICTURE_WIDTH)
+}
+
+pub(super) fn fit(width: f32, (wide, high): (f32, f32)) -> f32 {
+    let beside = wide - COLUMN_LEAST - 2. * INSET - RAIL_EDGE;
+    let tall = (high - 2. * RAIL_EDGE - RAIL_HEAD) * RAIL_WIDTH / TILE_PICTURE;
+    width.clamp(RAIL_WIDTH, beside.min(tall).max(RAIL_WIDTH))
 }
 
 impl TalkView {
-    pub(super) fn rail_width(&self, wide: f32, cx: &App) -> f32 {
+    pub(super) fn rail_width(&self, room: (f32, f32), cx: &App) -> f32 {
         let width = self.rail_drag.map_or_else(|| kept(cx), |drag| drag.width);
-        fit(width, wide)
+        fit(width, room)
+    }
+
+    pub(super) fn dragging_rail(&self) -> bool {
+        self.rail_drag.is_some()
+    }
+
+    fn room(&self) -> Option<(f32, f32)> {
+        let area = self.drawn_at.get()?;
+        Some((f32::from(area.size.width), f32::from(area.size.height)))
     }
 
     pub(super) fn divider(
         &self,
         right: f32,
-        wide: f32,
         ink: impl Fn(f32) -> Hsla,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -57,31 +72,34 @@ impl TalkView {
                 line.group_hover(GROUP, |line| line.bg(ink(RAIL_HANDLE_INK)))
             });
         let view = cx.weak_entity();
-        let follow = held.then(|| {
-            canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
+        let follow = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                if held {
                     window.set_window_cursor_style(CursorStyle::ResizeLeftRight);
-                    let moved = view.clone();
-                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Capture
-                            && event.pressed_button == Some(MouseButton::Left)
-                        {
-                            let at = f32::from(event.position.x);
-                            moved.update(cx, |view, cx| view.drag_rail(at, cx)).ok();
-                        }
-                    });
-                    let released = view.clone();
-                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                            released.update(cx, |view, cx| view.let_go_of_rail(cx)).ok();
-                        }
-                    });
-                },
-            )
-            .absolute()
-            .size_0()
-        });
+                }
+                let moved = view.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let at = f32::from(event.position.x);
+                    let left = event.pressed_button == Some(MouseButton::Left);
+                    (moved.update(cx, |view, cx| match left {
+                        true => view.drag_rail(at, cx),
+                        false => view.let_go_of_rail(cx),
+                    }))
+                    .ok();
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        view.update(cx, |view, cx| view.let_go_of_rail(cx)).ok();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0();
         div()
             .id(GROUP)
             .group(GROUP)
@@ -95,38 +113,47 @@ impl TalkView {
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                cx.listener(|view, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    view.press_rail(event, wide, cx);
+                    view.press_rail(event, cx);
                 }),
             )
             .child(line)
-            .children(follow)
+            .child(follow)
     }
 
-    fn press_rail(&mut self, event: &MouseDownEvent, wide: f32, cx: &mut Context<Self>) {
+    fn press_rail(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         if event.click_count >= 2 {
             self.rail_drag = None;
             self.keep_rail(RAIL_WIDTH, cx);
             return;
         }
-        let was = self.rail_width(wide, cx);
+        let Some(room) = self.room() else {
+            return;
+        };
+        let was = self.rail_width(room, cx);
         self.rail_drag = Some(RailDrag {
             from: f32::from(event.position.x),
             was,
             width: was,
-            wide,
+            moved: false,
         });
         cx.notify();
     }
 
     fn drag_rail(&mut self, at: f32, cx: &mut Context<Self>) {
+        let room = self.room();
         let Some(drag) = self.rail_drag.as_mut() else {
             return;
         };
         let width = drag.was + drag.from - at;
-        if width != drag.width {
-            drag.width = width;
+        if width == drag.width {
+            return;
+        }
+        let drawn = room.map(|room| (fit(drag.width, room), fit(width, room)));
+        drag.width = width;
+        drag.moved = true;
+        if drawn.is_none_or(|(was, is)| was != is) {
             cx.notify();
         }
     }
@@ -135,7 +162,14 @@ impl TalkView {
         let Some(drag) = self.rail_drag.take() else {
             return;
         };
-        self.keep_rail(fit(drag.width, drag.wide).round(), cx);
+        cx.notify();
+        if let (true, Some(room)) = (drag.moved, self.room()) {
+            self.keep_rail(fit(drag.width, room).round(), cx);
+        }
+    }
+
+    pub(super) fn drop_rail_drag(&mut self) {
+        self.rail_drag = None;
     }
 
     fn keep_rail(&mut self, width: f32, cx: &mut Context<Self>) {
@@ -148,7 +182,24 @@ impl TalkView {
         if let Some(shell) = self.shell.upgrade() {
             let browser = shell.read(cx).browser.clone();
             browser.keep_tiles_width(width, cx);
+            self.retake_small_pictures(&*browser, cx);
         }
         cx.refresh_windows();
+    }
+
+    fn retake_small_pictures(&mut self, browser: &dyn super::Browser, cx: &mut Context<Self>) {
+        let wanted = 2. * picture_width(cx);
+        for (tab, request, picture) in &mut self.pictures {
+            if picture
+                .as_ref()
+                .is_some_and(|picture| picture.size().0 < wanted)
+            {
+                let was = std::mem::replace(request, next_request());
+                if self.keeps_asked.contains(&was) {
+                    self.keeps_asked.push(*request);
+                }
+                browser.task_picture(*tab, *request, picture_width(cx), cx);
+            }
+        }
     }
 }

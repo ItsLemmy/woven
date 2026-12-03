@@ -93,6 +93,7 @@ use crate::tokens::toast::{CHIP_FILL, CHIP_GAP, CHIP_HEIGHT, CHIP_RADIUS, CHIP_X
 actions!(conversation, [SendReply, SendReplyOtherWay, StopTask]);
 
 pub use divider::TilesWidth;
+pub(super) use divider::picture_width;
 
 mod divider;
 mod ilo_keys;
@@ -746,7 +747,7 @@ impl TalkView {
                     request,
                     old.and_then(|(_, _, picture)| picture.take()),
                 ));
-                browser.task_picture(*tab, request, cx);
+                browser.task_picture(*tab, request, divider::picture_width(cx), cx);
             }
             let gone = std::mem::replace(&mut self.pictures, pictures);
             stale.extend(
@@ -893,6 +894,7 @@ impl TalkView {
     }
 
     fn let_go(&mut self) -> Vec<Arc<RenderImage>> {
+        self.drop_rail_drag();
         self.tiles.let_go();
         self.ilo_keys_undrawn("area");
         self.stale = true;
@@ -5624,9 +5626,10 @@ impl Render for TalkView {
         let pages = (self.shown.as_ref()).is_some_and(|shown| !shown.tabs.is_empty());
         let standing = look.standing;
         let was_standing = self.drawn_standing.replace(standing);
-        let wide = (self.drawn_at.get())
+        let room = (self.drawn_at.get())
             .filter(|_| !was_standing)
-            .map_or(window.viewport_size().width, |area| area.size.width);
+            .map_or(window.viewport_size(), |area| area.size);
+        let wide = room.width;
         let across = pages && !standing && f32::from(wide) < RAIL_BREAKPOINT;
         let held = look.behind
             || (self.shell.upgrade())
@@ -5637,7 +5640,7 @@ impl Render for TalkView {
             now,
             still,
         );
-        let width = self.rail_width(f32::from(wide), cx);
+        let width = self.rail_width((f32::from(wide), f32::from(room.height)), cx);
         let slid = (sliding && !standing && !across)
             .then(|| slid_column(f32::from(wide), rail_open, width));
         let middle = shut(
@@ -5690,6 +5693,7 @@ impl Render for TalkView {
                         self.rail(true, RAIL_WIDTH, &look, cx),
                         self.drawn.clone(),
                         held,
+                        false,
                     ))
             }))
             .child(middle)
@@ -5722,6 +5726,7 @@ impl Render for TalkView {
                                 self.rail(false, width, &look, cx),
                                 self.drawn.clone(),
                                 held || sliding,
+                                self.dragging_rail(),
                             )
                         })),
                 )
@@ -5736,12 +5741,13 @@ impl Render for TalkView {
         } else if standing {
             self.tiles.end_all(cx);
         }
-        if !beside {
-            self.rail_drag = None;
+        let divided = beside && !sliding && !look.behind;
+        if !divided {
+            self.drop_rail_drag();
         }
-        let divider = (beside && !sliding && !look.behind).then(|| {
-            let right = width + RAIL_EDGE + slid.map_or(INSET, |(inset, _)| inset) / 2.;
-            let divider = self.divider(right, f32::from(wide), |ink| palette.text(ink), cx);
+        let divider = divided.then(|| {
+            let right = width + RAIL_EDGE + INSET / 2.;
+            let divider = self.divider(right, |ink| palette.faint(ink), cx);
             #[cfg(test)]
             let divider = divider.child(drawn_as(&look.rows_drawn, "conversation-divider".into()));
             divider
@@ -5755,6 +5761,7 @@ impl Render for TalkView {
             .children(rail)
             .children(divider);
         let drawn = self.drawn_at.clone();
+        let view = cx.entity_id();
         let root = div()
             .id("conversation")
             .key_context(KEY_CONTEXT)
@@ -5788,9 +5795,17 @@ impl Render for TalkView {
             .relative()
             .child(column)
             .child(
-                canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                canvas(
+                    move |bounds, window, _| {
+                        let was = drawn.replace(Some(bounds));
+                        if was.is_some_and(|was| was.size != bounds.size) {
+                            window.on_next_frame(move |_, cx| cx.notify(view));
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             )
             .children(self.ghost(&look))
             .children(self.announcer());

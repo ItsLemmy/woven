@@ -37,11 +37,12 @@ impl LiveTiles {
         rail: impl IntoElement,
         drawn: Rc<RefCell<Vec<(u64, Bounds<Pixels>)>>>,
         held: bool,
+        dragging: bool,
     ) -> gpui::Div {
         let tiles = self.clone();
         let place = canvas(
             |_, _, _| {},
-            move |area, _, _, cx| tiles.place(&drawn.borrow(), area, held, cx),
+            move |area, _, _, cx| tiles.place(&drawn.borrow(), area, held, dragging, cx),
         )
         .absolute()
         .size_full();
@@ -61,6 +62,7 @@ impl LiveTiles {
         drawn: &[(u64, Bounds<Pixels>)],
         area: Bounds<Pixels>,
         held: bool,
+        dragging: bool,
         cx: &mut App,
     ) {
         let wanted: Vec<_> = (drawn.iter())
@@ -80,8 +82,10 @@ impl LiveTiles {
             .borrow_mut()
             .retain(|tab, _| drawn.iter().any(|(each, _)| each == tab));
         for (tab, at) in wanted {
+            let refused = self.refused.borrow().get(&tab).copied();
             if self.live.borrow().get(&tab) == Some(&at)
-                || self.refused.borrow().get(&tab) == Some(&at)
+                || refused == Some(at)
+                || (dragging && refused.is_some())
             {
                 continue;
             }
@@ -139,7 +143,8 @@ impl LiveTiles {
     fn picture_at_end(&self, tab: u64, cx: &mut App) {
         let request = next_request();
         self.asked.borrow_mut().insert(request, tab);
-        self.browser.task_picture(tab, request, cx);
+        let width = super::conversation::picture_width(cx);
+        self.browser.task_picture(tab, request, width, cx);
     }
 
     #[cfg(test)]

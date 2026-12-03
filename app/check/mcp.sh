@@ -1339,6 +1339,33 @@ addEventListener("load", () => say("made", 0));
   to_pages "tab $sized_tab"
   closed=$(call close_tab "{\"tab\":$sized_tab}")
   case "$closed" in "Closed tab $sized_tab."*) ;; *) fail "close_tab on sized.html answered: $closed" ;; esac
+  read -r rx ry rw rh <<PICTURE
+$(picture "$agent_tab")
+PICTURE
+  inset=$(token shell.conversation inset)
+  divider_x=$((rx - inset / 2)) divider_y=$((ry + rh / 2))
+  drag_step=$((step + 1))
+  send cursor $divider_x $divider_y
+  since "$drag_step" | grep -q '^browser: cursor style ResizeLeftRight applied$' ||
+    fail "GPUI didn't ask for the resize arrows over the divider beside the tiles: $(since "$drag_step" | grep '^browser: cursor ' | tr '\n' ' ')"
+  send press $divider_x $divider_y
+  for by in $(seq 5 5 100); do send dragto $((divider_x - by)) $divider_y; done
+  send release $((divider_x - 100)) $divider_y
+  await "^browser: task tiles width [0-9]*\$" || fail "dragging the divider left kept no width for the tiles"
+  wider=$(last "task tiles width")
+  [ -n "$wider" ] || fail "the browser logged a tiles width it didn't name"
+  [ "$wider" -gt "$rw" ] || fail "dragging the divider 100 left kept the tiles $wider wide, not wider than $rw"
+  await "^browser: task picture $agent_tab at [0-9-]* [0-9-]* $wider " ||
+    fail "the picture of tab $agent_tab wasn't drawn $wider wide after the drag: $(picture "$agent_tab")"
+  ../tools/window-screenshot.sh "$pid" "$out/tiles-wide.png" || fail "no window to capture"
+  back=$(grep -c "^browser: task picture $agent_tab at $rx $ry $rw $rh\$" "$log" || true)
+  send doubleclick $((divider_x - wider + rw)) $divider_y
+  await "^browser: task tiles width $rw\$" ||
+    fail "a double-click on the divider didn't put the tiles back to $rw wide"
+  await_more "^browser: task picture $agent_tab at $rx $ry $rw $rh\$" "$back" ||
+    fail "the picture of tab $agent_tab wasn't back at $rx $ry $rw $rh: $(picture "$agent_tab")"
+  none_since "^browser: task tile $agent_tab ended\$" "$drag_step" ||
+    fail "the live tile of tab $agent_tab ended as the divider was dragged"
   if [ "$(uname)" = Darwin ]; then
     {
       printf '%s' '<!doctype html><title>Tile page</title><style>body{font:15px/1.4 -apple-system,sans-serif;margin:24px;background:#fff}
@@ -1406,32 +1433,6 @@ PICTURE
       return 1
     }
     tile_shows light || fail "the live tile of tab $tile_tab doesn't show its white page: $seen (tile-live-light.png)"
-    divider_x=$((rx - 12)) divider_y=$((ry + rh / 2))
-    cursor_step=$((step + 1))
-    send cursor $divider_x $divider_y
-    since "$cursor_step" | grep -q '^browser: cursor style ResizeLeftRight applied$' ||
-      miss "GPUI didn't ask for the resize arrows over the divider beside the tiles: $(since "$cursor_step" | grep '^browser: cursor ' | tr '\n' ' ')"
-    send press $divider_x $divider_y
-    for by in $(seq 5 5 100); do send dragto $((divider_x - by)) $divider_y; done
-    send release $((divider_x - 100)) $divider_y
-    await "^browser: task tiles width [0-9]*\$" || miss "dragging the divider left kept no width for the tiles"
-    wider=$(last "task tiles width")
-    [ "${wider:-0}" -gt "$rw" ] || miss "dragging the divider 100 left kept the tiles ${wider:-no} wide, not wider than $rw"
-    await "^browser: task picture $tile_tab at [0-9-]* [0-9-]* $wider " ||
-      miss "the tile of tab $tile_tab wasn't drawn $wider wide after the drag: $(picture "$tile_tab")"
-    ../tools/window-screenshot.sh "$pid" "$out/tiles-wide.png" || fail "no window to capture"
-    back=$(grep -c "^browser: task picture $tile_tab at $rx $ry $rw $rh\$" "$log" || true)
-    send doubleclick $((divider_x - wider + rw)) $divider_y
-    await "^browser: task tiles width $rw\$" ||
-      miss "a double-click on the divider didn't put the tiles back to $rw wide"
-    await_more "^browser: task picture $tile_tab at $rx $ry $rw $rh\$" "$back" ||
-      miss "the tile of tab $tile_tab wasn't back at $rx $ry $rw $rh: $(picture "$tile_tab")"
-    for _ in $(seq 100); do
-      grep "^browser: task tile $tile_tab \(live\|ended\)\$" "$log" | tail -1 | grep -q 'live$' && break
-      sleep 0.1
-    done
-    grep "^browser: task tile $tile_tab \(live\|ended\)\$" "$log" | tail -1 | grep -q 'live$' ||
-      fail "the tile of tab $tile_tab didn't go live again once the tiles were back to $rw wide"
     for _ in $(seq 600); do
       grep -q "localhost:$port/tile?dark=" "$out/site.log" && break
       sleep 0.1

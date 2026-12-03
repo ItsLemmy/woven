@@ -5379,7 +5379,8 @@ pub fn set_recent_site(site: &str, on: bool, cx: &mut App) {
 fn kept_tiles_width() -> Option<f32> {
     std::fs::read_to_string(format!("{}/{TILES_WIDTH}", crate::profile_dir()))
         .ok()
-        .and_then(|width| width.trim().parse().ok())
+        .and_then(|width| width.trim().parse::<f32>().ok())
+        .filter(|width| width.is_finite())
 }
 
 pub fn keep_tiles_width(width: f32) {
