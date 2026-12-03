@@ -1853,7 +1853,12 @@ bool CanTile() {
   return false;
 }
 
-void ShowTile(content::WebContents*, void*, const gfx::Rect&, double, bool) {}
+void ShowTile(content::WebContents*,
+              void*,
+              const gfx::Rect&,
+              double,
+              bool,
+              base::RepeatingCallback<bool()>) {}
 
 void ResizeTilePage(content::WebContents* contents, const gfx::Size& size) {
   contents->Resize(gfx::Rect(size));

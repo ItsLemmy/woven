@@ -5606,6 +5606,72 @@ fn a_read_in_flight_when_the_user_takes_the_tab_over_is_refused(cx: &mut TestApp
     assert!(refused.error && refused.text == HELD, "{refused:?}");
 }
 
+fn session_lines(
+    agents: &Entity<Agents>,
+    key: &str,
+    cx: &mut TestAppContext,
+) -> Vec<task::ilo::IloLine> {
+    let talk = agents.read_with(cx, |agents, cx| agents.conversation(key, cx));
+    (talk.expect("its conversation").lines.into_iter())
+        .filter_map(|line| match line {
+            task::Line::Ilo(line) => Some(line),
+            _ => None,
+        })
+        .collect()
+}
+
+fn hand_back(
+    agents: &Entity<Agents>,
+    key: &str,
+    kind: task::ilo::IloKind,
+    cx: &mut TestAppContext,
+) {
+    let line = (session_lines(agents, key, cx).into_iter())
+        .find(|line| line.kind == kind && !line.settled)
+        .unwrap_or_else(|| panic!("no {kind:?} line: {:?}", session_lines(agents, key, cx)));
+    agents.update(cx, |agents, cx| {
+        _ = agents.task_action(key, task::TaskAction::HandBack(line.key), cx)
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn an_outside_agents_tab_taken_over_goes_back_on_either_hand_back(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    let reading = call(
+        &agents,
+        "claude-code",
+        "read_page",
+        json!({ "tab": 20 }),
+        cx,
+    );
+    browser.held.borrow_mut().insert(20);
+    agents.update(cx, |agents, cx| {
+        agents.session_ended("claude-code", 20, "taken back", cx)
+    });
+    assert!(reading.recv().unwrap().error);
+    let key = session_key(&agents, "claude-code", cx);
+    hand_back(&agents, &key, task::ilo::IloKind::TakenOver { tab: 20 }, cx);
+    assert!(
+        !browser.held.borrow().contains(&20),
+        "Hand Back kept the tab"
+    );
+
+    browser.held.borrow_mut().insert(20);
+    agents.update(cx, |agents, cx| {
+        agents.session_ended("claude-code", 20, "taken back", cx)
+    });
+    let reason = json!({ "tab": 20, "reason": "To pick the seats." });
+    let asked = call(&agents, "claude-code", "ask_for_tab", reason, cx);
+    hand_back(&agents, &key, task::ilo::IloKind::TabBack { tab: 20 }, cx);
+    let back = asked.recv().unwrap();
+    assert!(
+        !back.error && back.text.starts_with("The user handed tab 20 back."),
+        "{back:?}"
+    );
+    assert!(!browser.held.borrow().contains(&20));
+}
+
 #[gpui::test]
 fn an_agent_closes_only_its_own_tabs(cx: &mut TestAppContext) {
     let (agents, browser, _) = connected(cx);

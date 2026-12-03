@@ -1950,6 +1950,32 @@ fn a_page_in_its_tile_is_logged_where_the_tile_is_once_in_place(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn a_press_that_reaches_the_ground_under_a_native_tile_takes_nothing_over(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    host.tiles_take_presses.set(true);
+    shell.update(cx, |shell, cx| {
+        shell.set_agent_status(at_work(Vec::new()), cx)
+    });
+    draw(&shell, cx);
+    host.take();
+    let place = tile_place(&shell, cx);
+    cx.simulate_click(place.center(), gpui::Modifiers::none());
+    draw(&shell, cx);
+    assert!(
+        !host
+            .take()
+            .iter()
+            .any(|line| line.starts_with("take over") || line == "focus page"),
+        "a press the native tile let through, as one that only makes the window key, took the page"
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.watch_tile_shown()),
+        Some(30)
+    );
+}
+
+#[gpui::test]
 fn a_press_on_the_tile_takes_its_page_over_and_ends_the_tile_once_it_is_the_users(
     cx: &mut TestAppContext,
 ) {

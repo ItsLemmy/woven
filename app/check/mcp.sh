@@ -796,9 +796,11 @@ taken_over() {
   refused=$(call snapshot "{\"tab\":$1}")
   [ "$refused" = "error: The user has this tab until they hand it back. Ask for it with ask_for_tab." ] ||
     fail "after $2, the agent's call on tab $1 answered: $refused"
+  asks="^browser: agent mcp-client asks for $1 back: To finish the check\$"
+  asked=$(grep -c "$asks" "$log" || true)
   request ask_for_tab "{\"tab\":$1,\"reason\":\"To finish the check\"}" >&4
-  await_log "^browser: agent mcp-client asks for $1 back: To finish the check\$" \
-    "ask_for_tab for tab $1, taken over by $2, didn't ask on ilo's line"
+  await_more "$asks" "$asked" ||
+    fail "ask_for_tab for tab $1, taken over by $2, didn't ask on ilo's line"
   ilo_press "Hand Back"
   back=$(next_answer) || fail "the browser didn't answer ask_for_tab for tab $1, taken over by $2"
   back=$(printf '%s\n' "$back" | answered ask_for_tab)
@@ -1142,8 +1144,8 @@ PAGE
   keyed_step=$step
   await_more '^browser: ilo keys on ' "$ons" ||
     fail "Focus Agent Question's key from the page beside the conversation didn't give ilo's line the keyboard"
-  grep '^browser: ilo keys on ' "$log" | tail -1 | grep -q ' ShowPage$' ||
-    fail "Focus Agent Question's key from the page rang $(grep '^browser: ilo keys on ' "$log" | tail -1 | cut -d' ' -f5), not Show Page"
+  grep '^browser: ilo keys on ' "$log" | tail -1 | grep -q ' HandBack$' ||
+    fail "Focus Agent Question's key from the page the click took over rang $(grep '^browser: ilo keys on ' "$log" | tail -1 | cut -d' ' -f5), not the takeover's Hand Back"
   await_more '^browser: ilo keys ready on ' "$readies" || fail "the app never said a key on ilo's line would press"
   send key escape
   expect '^browser: ilo keys back by escape$' "Escape on ilo's line didn't give the page the keyboard back"
@@ -3939,9 +3941,11 @@ for (const each of document.querySelectorAll('iframe, object'))
     if [ "$what" = "a subdomain's frame" ]; then
       ../tools/window-screenshot.sh "$pid" "$out/agent-upload.png" || fail "no window to capture"
     fi
-    ilo_press "Not Now"
     [ "$(grep -c '^browser: ilo line [0-9]* Hand Back at ' "$log" || true)" = "$offered" ] ||
       fail "the upload's step for the field in $what offered Hand Back"
+    ilo_press "Not Now"
+    await_more '^browser: ilo line [0-9]* Hand Back at ' "$offered" ||
+      fail "Not Now left the tab of the field in $what with the user and no Hand Back"
     left=$(next_answer) || fail "the browser didn't answer the upload for the field in $what"
     left=$(printf '%s\n' "$left" | answered upload)
     case "$left" in

@@ -190,11 +190,11 @@ impl Agents {
         let made = match (event, life) {
             (E::HandOff, L::HandedOff) | (E::Passkey, L::Held) => Happened::Yours { tab },
             (E::Ask { holder: true }, L::Asked) => Happened::TabBack { tab },
-            (E::TakeOver, L::Held) => Happened::TakenOver { tab },
-            (_, L::Free)
+            (E::TakeOver, L::Held)
             | (E::Keep | E::Timer | E::NotNow | E::Stop { .. } | E::Gone { .. }, L::Held) => {
-                return self.settle_placed(tab);
+                Happened::TakenOver { tab }
             }
+            (_, L::Free) => return self.settle_placed(tab),
             _ => return,
         };
         let Some((agent, connection, call)) =
@@ -247,7 +247,8 @@ impl Agents {
         else {
             return;
         };
-        if self.held.get(&tab).is_some_and(|held| held.agent == agent) {
+        let owner = self.acting_as(agent).map(|(owner, _)| owner);
+        if owner.is_some_and(|owner| self.held.get(&tab).is_some_and(|held| held.agent == owner)) {
             self.let_go(tab, held::Event::HandBack, cx);
         }
         if let Some(placed) = (self.task_mut(agent)).and_then(|task| task.placed.get_mut(at)) {

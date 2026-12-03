@@ -249,12 +249,14 @@
 
 @interface BrowserCoreTileView : NSView
 @property(nonatomic) BOOL watched;
-@property(nonatomic, copy) void (^leaveOnPress)(void);
+@property(nonatomic) BOOL pressed;
+@property(nonatomic, copy) BOOL (^takePress)(void);
 @end
 
 @implementation BrowserCoreTileView
 @synthesize watched = _watched;
-@synthesize leaveOnPress = _leaveOnPress;
+@synthesize pressed = _pressed;
+@synthesize takePress = _takePress;
 
 - (BOOL)isFlipped {
   return YES;
@@ -264,7 +266,14 @@
   if (!self.watched || self.alphaValue == 0) {
     return nil;
   }
-  switch (NSApp.currentEvent.type) {
+  if (self.pressed) {
+    return [super hitTest:point];
+  }
+  NSEvent* event = NSApp.currentEvent;
+  if (event.window != self.window) {
+    return nil;
+  }
+  switch (event.type) {
     case NSEventTypeScrollWheel:
       return [super hitTest:point];
     case NSEventTypeLeftMouseDown:
@@ -273,10 +282,15 @@
       if (!NSApp.isActive || !self.window.isKeyWindow) {
         return nil;
       }
-      NSView* hit = [super hitTest:point];
-      if (hit && self.leaveOnPress) {
-        self.leaveOnPress();
+      const NSPoint at = [self.superview convertPoint:event.locationInWindow fromView:nil];
+      if (std::abs(at.x - point.x) > 1 || std::abs(at.y - point.y) > 1) {
+        return nil;
       }
+      NSView* hit = [super hitTest:point];
+      if (!hit || !self.takePress || !self.takePress()) {
+        return nil;
+      }
+      self.pressed = YES;
       return hit;
     }
     default:
@@ -655,7 +669,8 @@ void ShowTile(content::WebContents* contents,
               void* view,
               const gfx::Rect& frame,
               double corner_radius,
-              bool takes_wheel) {
+              bool takes_wheel,
+              base::RepeatingCallback<bool()> takes_press) {
   NSView* holder = (__bridge NSView*)view;
   NSView* page_view = contents->GetNativeView().GetNativeNSView();
   if (!holder || !page_view) {
@@ -665,7 +680,12 @@ void ShowTile(content::WebContents* contents,
   if (!tile && page_view.superview) {
     [page_view removeFromSuperview];
   }
-  content::SetPageTile(contents, true);
+  if (!takes_wheel) {
+    tile.pressed = NO;
+  }
+  if (!tile.pressed) {
+    content::SetPageTile(contents, true);
+  }
   const bool placed = !tile || tile.superview != holder;
   if (!tile) {
     tile = [[BrowserCoreTileView alloc] initWithFrame:NSZeroRect];
@@ -681,15 +701,17 @@ void ShowTile(content::WebContents* contents,
     [holder addSubview:tile];
     tile.autoresizingMask = holder.isFlipped ? NSViewNotSizable : NSViewMinYMargin;
   }
-  if (takes_wheel && !tile.leaveOnPress) {
+  if (takes_wheel && !tile.takePress) {
     base::WeakPtr<content::WebContents> page = contents->GetWeakPtr();
-    tile.leaveOnPress = ^{
-      if (page) {
-        content::SetPageTile(page.get(), false);
+    tile.takePress = ^BOOL {
+      if (!page || !takes_press.Run()) {
+        return NO;
       }
+      content::SetPageTile(page.get(), false);
+      return YES;
     };
   } else if (!takes_wheel) {
-    tile.leaveOnPress = nil;
+    tile.takePress = nil;
   }
   tile.watched = takes_wheel;
   RoundCorners(tile, corner_radius, kAllCorners);
@@ -782,7 +804,8 @@ void ParkTile(content::WebContents* contents) {
   frame.size = NSZeroSize;
   tile.frame = frame;
   tile.watched = NO;
-  tile.leaveOnPress = nil;
+  tile.pressed = NO;
+  tile.takePress = nil;
 }
 
 void HideTile(content::WebContents* contents, bool hidden) {

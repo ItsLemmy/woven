@@ -268,10 +268,12 @@ std::vector<std::unique_ptr<Browser>> g_browsers;
 
 void (*g_ui_keyboard_left)(void* ui_view);
 
-bool InPageTile(NSView* view) {
+bool OverWatchedTile(NSView* ui_view, NSPoint in_window) {
   Class tile = NSClassFromString(@"BrowserCoreTileView");
-  for (NSView* above = view; above; above = above.superview) {
-    if ([above isKindOfClass:tile]) {
+  for (NSView* each in ui_view.subviews) {
+    if ([each isKindOfClass:tile] && !each.hidden && each.alphaValue > 0 &&
+        [[each valueForKey:@"watched"] boolValue] &&
+        NSPointInRect([each convertPoint:in_window fromView:nil], each.bounds)) {
       return true;
     }
   }
@@ -2130,7 +2132,8 @@ static void ShowWindow(void* ui_view, NSWindow* above, bool unseen) {
                                                     hitTest:event.locationInWindow];
                                                 if (hit && [hit isDescendantOf:content] &&
                                                     (![hit isDescendantOf:each->ui_view] ||
-                                                     InPageTile(hit))) {
+                                                     OverWatchedTile(each->ui_view,
+                                                                     event.locationInWindow))) {
                                                   if (g_dialog_shown &&
                                                       g_dialog_over == each.get() &&
                                                       g_dialog.keyWindow &&

@@ -2277,6 +2277,10 @@ impl Browser for Engine {
         unsafe { bc::bc_tab_show_tile(tab, self.ui_view, rect(at), f64::from(radius), takes_wheel) }
     }
 
+    fn tiles_take_their_presses(&self) -> bool {
+        true
+    }
+
     fn end_tile(&self, tab: u64) {
         unsafe { bc::bc_tab_end_tile(tab) };
     }

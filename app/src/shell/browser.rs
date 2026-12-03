@@ -680,6 +680,9 @@ pub trait Browser {
     fn show_tile(&self, _tab: u64, _at: Bounds<Pixels>, _radius: f32, _takes_wheel: bool) -> bool {
         false
     }
+    fn tiles_take_their_presses(&self) -> bool {
+        false
+    }
     fn end_tile(&self, _tab: u64) {}
     fn tab_to_new_window(
         &self,

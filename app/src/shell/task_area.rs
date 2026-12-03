@@ -1525,7 +1525,9 @@ impl Shell {
                     MouseButton::Left,
                     cx.listener(move |shell, _, _, cx| {
                         cx.stop_propagation();
-                        shell.page_pressed(pane, cx);
+                        if !shell.browser.tiles_take_their_presses() {
+                            shell.page_pressed(pane, cx);
+                        }
                     }),
                 )
         });

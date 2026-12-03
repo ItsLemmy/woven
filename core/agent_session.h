@@ -25,6 +25,8 @@ bool HandBack(bc_id tab);
 
 bool IsHeld(bc_id tab);
 
+bool TakeBack(bc_id tab);
+
 }
 
 #endif

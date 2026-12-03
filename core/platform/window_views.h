@@ -83,7 +83,8 @@ void ShowTile(content::WebContents* contents,
               void* view,
               const gfx::Rect& frame,
               double corner_radius,
-              bool takes_wheel);
+              bool takes_wheel,
+              base::RepeatingCallback<bool()> takes_press);
 
 void ResizeTilePage(content::WebContents* contents, const gfx::Size& size);
 

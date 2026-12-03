@@ -13,6 +13,7 @@
 #include "browser_core/agent_autofill.h"
 #include "browser_core/agent_page.h"
 #include "browser_core/agent_permissions.h"
+#include "browser_core/agent_space_page.h"
 #include "browser_core/agent_tabs_close.h"
 #include "browser_core/handed.h"
 #include "browser_core/held_page.h"
@@ -143,6 +144,20 @@ bool HandBack(bc_id tab) {
 
 bool IsHeld(bc_id tab) {
   return Held().contains(tab);
+}
+
+bool TakeBack(bc_id tab) {
+  const Space* space = AgentSpaceOf(tab);
+  if (!space || !space->agent() || IsHeld(tab)) {
+    return false;
+  }
+  const std::string agent = space->agent()->id;
+  handed::TakenOver(tab);
+  Hold(tab);
+  if (!EndTabSession(tab, BC_AGENT_SESSION_TAKEN_BACK) && Host().agent_session_ended) {
+    Host().agent_session_ended(Host().context, agent.c_str(), tab, BC_AGENT_SESSION_TAKEN_BACK);
+  }
+  return true;
 }
 
 }

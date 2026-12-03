@@ -14,7 +14,7 @@ const GIVEN: &str = "given";
 const NOT_MOVED: &str = "the core didn't move the tab";
 
 impl Agents {
-    fn acting_as(&self, key: &str) -> Option<(String, u64)> {
+    pub(super) fn acting_as(&self, key: &str) -> Option<(String, u64)> {
         let task = self.task(key)?;
         Some(match &task.session {
             Some(session) => (session.agent.clone(), session.connection),

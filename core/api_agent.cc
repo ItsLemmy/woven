@@ -19,7 +19,6 @@
 #include "browser_core/agent_permissions.h"
 #include "browser_core/agent_request.h"
 #include "browser_core/agent_session.h"
-#include "browser_core/agent_space_page.h"
 #include "browser_core/agent_space_rule.h"
 #include "browser_core/agent_tabs_close.h"
 #include "browser_core/agent_tabs_close_rule.h"
@@ -272,19 +271,7 @@ int bc_agent_archive_tab(const char* agent, bc_id tab, bool discard) {
 }
 
 bool bc_tab_take_back(bc_id tab) {
-  const browser_core::Space* space = browser_core::AgentSpaceOf(tab);
-  if (!space || !space->agent() || browser_core::IsHeld(tab)) {
-    return false;
-  }
-  const std::string agent = space->agent()->id;
-  browser_core::handed::TakenOver(tab);
-  browser_core::Hold(tab);
-  if (!browser_core::EndTabSession(tab, BC_AGENT_SESSION_TAKEN_BACK) &&
-      browser_core::Host().agent_session_ended) {
-    browser_core::Host().agent_session_ended(browser_core::Host().context, agent.c_str(), tab,
-                                             BC_AGENT_SESSION_TAKEN_BACK);
-  }
-  return true;
+  return browser_core::TakeBack(tab);
 }
 
 namespace {

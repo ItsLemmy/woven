@@ -79,6 +79,7 @@ pub(crate) struct Recorder {
     pub(super) moves: Cell<usize>,
     pub(super) drags_tabs: Cell<bool>,
     pub(super) shows_tiles: Cell<Option<bool>>,
+    pub(super) tiles_take_presses: Cell<bool>,
     pub(super) tiles_taking_wheel: RefCell<HashSet<u64>>,
     pub(super) tab_windows: RefCell<HashMap<u64, u64>>,
     pub(super) default_browser: Cell<bool>,
@@ -2224,6 +2225,10 @@ impl Browser for Recorder {
 
     fn show_in_window(&self, window: u64, tab: u64, _: &mut App) {
         self.record(format!("show {tab} in window {window}"))
+    }
+
+    fn tiles_take_their_presses(&self) -> bool {
+        self.tiles_take_presses.get()
     }
 
     fn show_tile(&self, tab: u64, at: Bounds<Pixels>, radius: f32, takes_wheel: bool) -> bool {

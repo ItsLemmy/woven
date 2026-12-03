@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -13,6 +14,7 @@
 #include "browser_core/agent_autofill.h"
 #include "browser_core/agent_session.h"
 #include "browser_core/checked.h"
+#include "browser_core/page_dialog.h"
 #include "browser_core/platform/window_views.h"
 #include "browser_core/tab.h"
 #include "browser_core/tile_rule.h"
@@ -146,6 +148,10 @@ bool Out(bc_id tab, const void* view, bool parked, bool leaves_window) {
   return true;
 }
 
+bool TakesPress(bc_id tab) {
+  return Rule().TakesWheel(tab) && !PageDialog::Up(tab) && (IsHeld(tab) || TakeBack(tab));
+}
+
 }
 
 bool Show(bc_id tab, void* view, const gfx::Rect& frame, double corner_radius, bool takes_wheel) {
@@ -169,7 +175,8 @@ bool Show(bc_id tab, void* view, const gfx::Rect& frame, double corner_radius, b
       }
       Rule().SetTakesWheel(tab, takes_wheel);
       DrawHidden(tab, contents);
-      platform::ShowTile(contents, view, frame, corner_radius, Rule().TakesWheel(tab));
+      platform::ShowTile(contents, view, frame, corner_radius, Rule().TakesWheel(tab),
+                         base::BindRepeating(&TakesPress, tab));
       if (shown != TileRule::Shown::kFramed) {
         Window::GiveAgentPageItsSize(contents);
       }

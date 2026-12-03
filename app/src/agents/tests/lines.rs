@@ -31,6 +31,13 @@ fn lines(run: &Run, agent: &str, cx: &mut TestAppContext) -> Vec<IloLine> {
         .collect()
 }
 
+fn hand_back_lines(run: &Run, agent: &str, cx: &mut TestAppContext) -> Vec<IloKind> {
+    (lines(run, agent, cx).into_iter())
+        .filter(|line| !line.settled && ilo::buttons(line).contains(&IloButton::HandBack))
+        .map(|line| line.kind)
+        .collect()
+}
+
 fn act(run: &Run, agent: &str, action: TaskAction, cx: &mut TestAppContext) {
     (run.agents).update(cx, |agents, cx| _ = agents.task_action(agent, action, cx));
     cx.run_until_parked();
@@ -306,20 +313,35 @@ fn a_tab_asked_back_is_its_own_line(cx: &mut TestAppContext) {
     returned_at_once(call(&run.agents, &agent, "hand_off", reason, cx), tab);
     let handed = lines(&run, &agent, cx)[0].key;
     act(&run, &agent, TaskAction::NotNow(handed), cx);
+    assert_eq!(
+        hand_back_lines(&run, &agent, cx),
+        [IloKind::TakenOver { tab }]
+    );
     let asked = call(&run.agents, &agent, "ask_for_tab", ask(), cx);
-    let [_, line] = &lines(&run, &agent, cx)[..] else {
-        panic!("{:?}", lines(&run, &agent, cx));
-    };
+    let line = lines(&run, &agent, cx).pop().unwrap();
     assert_eq!(line.kind, IloKind::TabBack { tab });
-    assert_eq!(ilo::buttons(line), [IloButton::HandBack, IloButton::NotNow]);
+    assert_eq!(
+        ilo::buttons(&line),
+        [IloButton::HandBack, IloButton::NotNow]
+    );
+    assert_eq!(
+        hand_back_lines(&run, &agent, cx),
+        [IloKind::TabBack { tab }]
+    );
     act(&run, &agent, TaskAction::NotNow(line.key), cx);
     let kept = asked.recv().unwrap();
     assert!(kept.error && kept.text.contains("keeps tab"), "{kept:?}");
     assert!(run.browser.held.borrow().contains(&tab));
+    assert_eq!(
+        hand_back_lines(&run, &agent, cx),
+        [IloKind::TakenOver { tab }]
+    );
 
     let asked = call(&run.agents, &agent, "ask_for_tab", ask(), cx);
-    let shown = lines(&run, &agent, cx);
-    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert_eq!(
+        hand_back_lines(&run, &agent, cx),
+        [IloKind::TabBack { tab }]
+    );
     (run.agents).update(cx, |agents, cx| agents.reply(&agent, "Take it.", cx));
     assert!(!asked.recv().unwrap().error);
     assert!(!run.browser.held.borrow().contains(&tab));
