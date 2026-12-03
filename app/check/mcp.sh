@@ -1306,9 +1306,22 @@ addEventListener("load", () => say("made", 0));
   sized_tab=$(printf '%s\n' "$opened" | sed -n '1s/^Opened tab \([0-9]*\)\..*/\1/p')
   [ -n "$sized_tab" ] || fail "open_tab sized.html answered: $opened"
   served "localhost:$port/size?made=" "the agent's sized.html never sent its size as it loaded"
-  sent_size() { sed -n "s|.*localhost:$port/size?$1=\([0-9]*x[0-9]*&resized=[0-9]*\).*|\1|p" "$out/site.log" | tail -1; }
+  sent_size() { sed -n "s|.*localhost:$port/size?$1=\([0-9]*x[0-9]*\)&resized=\([0-9]*\)&dpr=\([0-9.]*\)&.*|\1\&dpr=\3\&resized=\2|p" "$out/site.log" | tail -1; }
   sent_resizes() { sed -n "s|.*localhost:$port/size?$1=.*&dpr=\([0-9.]*\)&drew=\([01]\)&seen=\([^ ]*\).*|dpr \1, drew \2, resizes \3|p" "$out/site.log" | tail -1; }
   made=$(sent_size made)
+  for sized_host in 127.0.0.1 localhost; do
+    loads=$(grep -c "$sized_host:$port/size?made=" "$out/site.log" || true)
+    navigated=$(call navigate "{\"tab\":$sized_tab,\"url\":\"$sized_host:$port/sized.html?from-another-site\"}")
+    case "$navigated" in "error: "*) fail "the agent's navigate to sized.html on $sized_host, from another site, answered: $navigated" ;; esac
+    for _ in $(seq 100); do
+      [ "$(grep -c "$sized_host:$port/size?made=" "$out/site.log" || true)" -gt "$loads" ] && break
+      sleep 0.1
+    done
+    [ "$(grep -c "$sized_host:$port/size?made=" "$out/site.log" || true)" -gt "$loads" ] ||
+      fail "the agent's sized.html on $sized_host, navigated to from another site, never sent its size as it loaded"
+  done
+  [ "$(sent_size made)" = "$made" ] ||
+    fail "the agent's page, back from another site in a new view, loaded at $(sent_size made), not at $made as at first ($(sent_resizes made))"
   for when in before watched; do
     [ "$when" = before ] || watch "$sized_tab"
     ref=$(call snapshot "{\"tab\":$sized_tab}" | sed -n 's/.*- button "Say size" \[\(e[0-9]*\)\].*/\1/p' | head -1)
@@ -1320,7 +1333,7 @@ addEventListener("load", () => say("made", 0));
   before=$(sent_size before)
   watched_size=$(sent_size watched)
   [ "$before" = "$made" ] ||
-    fail "the agent's page was laid out again before it was watched: loaded at ${made%%&*} after ${made##*=} resizes, at ${before%%&*} after ${before##*=} before the watch ($(sent_resizes before))"
+    fail "the agent's page was laid out again before it was watched: loaded at ${made%%&*} after ${made##*=} resizes, at ${before%%&*} after ${before##*=} before the watch (made: $(sent_resizes made); before: $(sent_resizes before))"
   [ "$watched_size" = "$before" ] ||
     fail "the agent's page was laid out again as it was watched: at ${before%%&*} after ${before##*=} resizes before the watch, watched at ${watched_size%%&*} after ${watched_size##*=} (before: $(sent_resizes before); watched: $(sent_resizes watched))"
   to_pages "tab $sized_tab"
@@ -1346,15 +1359,15 @@ addEventListener("load", () => {
     [ -n "$tile_tab" ] || fail "open_tab tile.html answered: $opened"
     misses=
     miss() { misses="${misses:+$misses; }$1"; }
-    heard() { grep -o "/tile?$1=[a-z]*&at=[0-9a-z.]*" "$out/site.log" | sed 's|^/tile?||' | tr '\n' ' '; }
+    heard() { grep "^GET " "$out/site.log" | grep -o "/tile?$1=[a-z]*&at=[0-9a-z.]*" | sed 's|^/tile?||' | tr '\n' ' '; }
     reported() {
-      reports=$(grep -c "/tile?state=" "$out/site.log" || true)
+      reports=$(grep -c "^GET .*/tile?state=" "$out/site.log" || true)
       ref=$(call snapshot "{\"tab\":$tile_tab}" | sed -n 's/.*- button "Report" \[\(e[0-9]*\)\].*/\1/p' | head -1)
       [ -n "$ref" ] || fail "the snapshot of the agent's tile.html, $1, had no Report button"
       clicked=$(call click "{\"tab\":$tile_tab,\"ref\":\"$ref\"}")
       case "$clicked" in "error: "*) fail "the agent's click on tile.html's Report, $1, answered: $clicked" ;; esac
       for _ in $(seq 100); do
-        [ "$(grep -c "/tile?state=" "$out/site.log" || true)" -gt "$reports" ] && break
+        [ "$(grep -c "^GET .*/tile?state=" "$out/site.log" || true)" -gt "$reports" ] && break
         sleep 0.1
       done
       state=$(grep -o "/tile?state=[a-z]*" "$out/site.log" | tail -1 | sed 's/.*=//')
@@ -1428,7 +1441,7 @@ TILE
     send scroll $((${tile_x%.*} + ${tile_w%.*} / 2)) $((${tile_y%.*} + ${tile_h%.*} / 2)) 400 4
     scrolled=0
     for _ in $(seq 30); do
-      grep -q "localhost:$port/tile?y=[1-9]" "$out/site.log" && { scrolled=1; break; }
+      grep -q "^GET .*:$port/tile?y=[1-9]" "$out/site.log" && { scrolled=1; break; }
       sleep 0.1
     done
     [ "$scrolled" = 1 ] || miss "the trackpad over the tile didn't scroll its page"
@@ -1872,7 +1885,13 @@ painted(() => document.title = "fields");
   await_log "^browser: title $agent_tab fields\$" "the fields page didn't load in the agent's tab"
   await_log "^browser: page $agent_tab back 1 forward 0 loading 0 http://localhost:$port/fields\\.html\$" \
     "the fields page didn't finish loading"
+  taken=$(grep -c "^browser: task page $agent_tab out of its tile\$" "$log" || true)
   send click $page_point
+  if [ "$focus" != RenderWidgetHostViewCocoa ]; then
+    await_more "^browser: task page $agent_tab out of its tile\$" "$taken" ||
+      fail "a click on the agent's watched fields page didn't take it out of its tile, and left focus on $focus"
+    send click $page_point
+  fi
   [ "$focus" = RenderWidgetHostViewCocoa ] || fail "a click on the fields page left focus on $focus"
   send type typed-by-ada
   expect "^browser: title $agent_tab typed\$" "typing didn't reach the page's field"
