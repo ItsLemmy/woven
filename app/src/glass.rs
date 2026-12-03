@@ -13,7 +13,70 @@ pub struct Plate {
 
 pub type Tell = fn(&Window, Plate) -> bool;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Route {
+    Plate,
+    Shader,
+    Native,
+}
+
+pub fn route() -> Route {
+    ROUTE.with(|route| *route)
+}
+
+pub fn set_liquid_host(tell: Tell) {
+    LIQUID.set(Some(tell));
+}
+
+pub fn liquid_under(radius: f32, opacity: f32, light: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let Some(tell) = LIQUID.get() else {
+                return;
+            };
+            let plate = Plate {
+                bounds,
+                radius,
+                opacity,
+                light,
+            };
+            let window_id = window.window_handle().window_id();
+            let moved = LIQUID_TOLD.with_borrow(|told| told.get(&window_id) != Some(&plate));
+            if moved && tell(window, plate) {
+                LIQUID_TOLD.with_borrow_mut(|told| told.insert(window_id, plate));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+pub fn demo(glass: gpui::Background) -> Option<gpui::Div> {
+    std::env::var_os("WOVEN_GLASS_DEMO")?;
+    use gpui::{Styled, div, px};
+    Some(
+        div()
+            .absolute()
+            .left(px(30.))
+            .top(px(66.))
+            .w(px(180.))
+            .h(px(44.))
+            .rounded_full()
+            .bg(glass),
+    )
+}
+
 thread_local! {
+    static ROUTE: Route = match std::env::var("WOVEN_GLASS").as_deref() {
+        Ok("shader") => Route::Shader,
+        Ok("native") => Route::Native,
+        _ => Route::Plate,
+    };
+    static LIQUID: Cell<Option<Tell>> = const { Cell::new(None) };
+    static LIQUID_TOLD: RefCell<HashMap<WindowId, Plate>> = RefCell::default();
     static HOST: Cell<Option<Tell>> = const { Cell::new(None) };
     static SCALE: Cell<Option<(f32, Point<Pixels>)>> = const { Cell::new(None) };
     static TOLD: RefCell<HashMap<WindowId, Plate>> = RefCell::default();

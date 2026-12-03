@@ -1,0 +1,579 @@
+diff --git a/crates/gpui/src/color.rs b/crates/gpui/src/color.rs
+index 3bd893f..f7ba7a5 100644
+--- a/crates/gpui/src/color.rs
++++ b/crates/gpui/src/color.rs
+@@ -747,6 +747,7 @@ pub(crate) enum BackgroundTag {
+     LinearGradient = 1,
+     PatternSlash = 2,
+     Checkerboard = 3,
++    Glass = 4,
+ }
+ 
+ /// A color space for color interpolation.
+@@ -805,6 +806,7 @@ impl std::fmt::Debug for Background {
+                 "Checkerboard({:?}, {})",
+                 self.solid, self.gradient_angle_or_pattern_height
+             ),
++            BackgroundTag::Glass => write!(f, "Glass({:?})", self.solid),
+         }
+     }
+ }
+@@ -875,6 +877,51 @@ pub fn linear_gradient(
+     }
+ }
+ 
++/// A pane of glass: what was drawn beneath it, blurred and bent at its rounded edge,
++/// under `tint`, with `rim` lighting its curve.
++///
++/// `lens` is how far in from the edge the bevel reaches, `bend` how strongly the bevel
++/// magnifies, and `blur` the blur's radius, each as a share of the shape's shorter side.
++/// `strength` fades the whole pane, as an element's opacity does.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Glass {
++    /// Laid over what the glass shows.
++    pub tint: Hsla,
++    /// The specular highlight running around the curve.
++    pub rim: Hsla,
++    /// How far in from the edge the bevel reaches, as a share of half the shorter side.
++    pub lens: f32,
++    /// How strongly the bevel magnifies what's behind it.
++    pub bend: f32,
++    /// The blur's radius, as a share of the shorter side.
++    pub blur: f32,
++    /// How much of the glass shows.
++    pub strength: f32,
++}
++
++/// Creates a glass background, drawn by renderers that can sample the frame beneath it.
++pub fn glass(glass: Glass) -> Background {
++    Background {
++        tag: BackgroundTag::Glass,
++        solid: glass.tint,
++        gradient_angle_or_pattern_height: glass.lens,
++        colors: [
++            LinearColorStop {
++                color: glass.rim,
++                percentage: glass.blur,
++            },
++            LinearColorStop {
++                color: Hsla {
++                    a: glass.strength,
++                    ..crate::white()
++                },
++                percentage: glass.bend,
++            },
++        ],
++        ..Default::default()
++    }
++}
++
+ /// A color stop in a linear gradient.
+ ///
+ /// <https://developer.mozilla.org/en-US/docs/Web/CSS/gradient/linear-gradient#linear-color-stop>
+@@ -943,8 +990,19 @@ impl Background {
+             BackgroundTag::LinearGradient => self.colors.iter().all(|c| c.color.is_transparent()),
+             BackgroundTag::PatternSlash => self.solid.is_transparent(),
+             BackgroundTag::Checkerboard => self.solid.is_transparent(),
++            BackgroundTag::Glass => self.colors[1].color.is_transparent(),
+         }
+     }
++
++    /// Whether this background bends and blurs what was drawn beneath it.
++    pub fn is_glass(&self) -> bool {
++        self.tag == BackgroundTag::Glass
++    }
++
++    /// How far beyond its shape glass samples, as a share of the shape's shorter side.
++    pub fn glass_reach(&self) -> f32 {
++        self.colors[0].percentage * 2. + 0.25
++    }
+ }
+ 
+ impl From<Hsla> for Background {
+diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
+index 0066ba7..002dacb 100644
+--- a/crates/gpui/src/scene.rs
++++ b/crates/gpui/src/scene.rs
+@@ -100,11 +100,18 @@ impl Scene {
+             return;
+         }
+ 
++        let reach = match &primitive {
++            Primitive::Quad(quad) if quad.background.is_glass() => {
++                let side = quad.bounds.size.width.min(quad.bounds.size.height);
++                side * quad.background.glass_reach()
++            }
++            _ => ScaledPixels(0.),
++        };
+         let order = self
+             .layer_stack
+             .last()
+             .copied()
+-            .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
++            .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds.dilate(reach)));
+         match &mut primitive {
+             Primitive::Shadow(shadow) => {
+                 shadow.order = order;
+diff --git a/crates/gpui/src/style.rs b/crates/gpui/src/style.rs
+index 9150fdd..941931d 100644
+--- a/crates/gpui/src/style.rs
++++ b/crates/gpui/src/style.rs
+@@ -716,7 +716,8 @@ impl Style {
+                 Some(color) => match color.tag {
+                     BackgroundTag::Solid
+                     | BackgroundTag::PatternSlash
+-                    | BackgroundTag::Checkerboard => color.solid,
++                    | BackgroundTag::Checkerboard
++                    | BackgroundTag::Glass => color.solid,
+ 
+                     BackgroundTag::LinearGradient => color
+                         .colors
+diff --git a/crates/gpui_apple/src/metal_renderer.rs b/crates/gpui_apple/src/metal_renderer.rs
+index 44d5dfe..587458f 100644
+--- a/crates/gpui_apple/src/metal_renderer.rs
++++ b/crates/gpui_apple/src/metal_renderer.rs
+@@ -164,6 +164,8 @@ pub struct MetalRenderer {
+     monochrome_sprites_pipeline_state: metal::RenderPipelineState,
+     polychrome_sprites_pipeline_state: metal::RenderPipelineState,
+     surfaces_pipeline_state: metal::RenderPipelineState,
++    glass_pipeline_state: metal::RenderPipelineState,
++    glass_backdrop: Option<metal::Texture>,
+     unit_vertices: metal::Buffer,
+     #[allow(clippy::arc_with_non_send_sync)]
+     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
+@@ -253,8 +255,7 @@ impl MetalRenderer {
+         // Allow texture reading for visual tests and UI automation screenshots
+         // (captures without ScreenCaptureKit). Only debug builds pay the
+         // presentation cost, even when `test-support` is compiled in.
+-        #[cfg(all(feature = "test-support", debug_assertions))]
+-        layer.set_framebuffer_only(false);
++        layer.set_framebuffer_only(std::env::var_os("GPUI_FRAMEBUFFER_ONLY").is_some());
+         objc2_layer.setAllowsNextDrawableTimeout(false);
+         objc2_layer.setNeedsDisplayOnBoundsChange(true);
+         // UIKit sizes a view's backing layer itself; only AppKit-hosted
+@@ -426,6 +427,8 @@ impl MetalRenderer {
+             MTLPixelFormat::BGRA8Unorm,
+         );
+ 
++        let glass_pipeline_state = build_glass_pipeline_state(&device, &library);
++
+         let command_queue = device.new_command_queue();
+         let supports_shared_storage = cfg!(target_os = "ios") || is_apple_gpu;
+         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone(), supports_shared_storage));
+@@ -465,6 +468,8 @@ impl MetalRenderer {
+             monochrome_sprites_pipeline_state,
+             polychrome_sprites_pipeline_state,
+             surfaces_pipeline_state,
++            glass_pipeline_state,
++            glass_backdrop: None,
+             unit_vertices,
+             instance_buffer_pool,
+             sprite_atlas,
+@@ -580,6 +585,7 @@ impl MetalRenderer {
+             return;
+         };
+ 
++        let encoding = std::time::Instant::now();
+         let command_buffer = match self.render_frame(scene, drawable.texture(), viewport_size) {
+             Ok(command_buffer) => command_buffer,
+             Err(error) => {
+@@ -588,6 +594,9 @@ impl MetalRenderer {
+             }
+         };
+ 
++        if GPU_TIMES.with(|on| *on) {
++            cpu_time(encoding.elapsed().as_secs_f64() * 1000.);
++        }
+         if self.presents_with_transaction {
+             command_buffer.commit();
+             command_buffer.wait_until_scheduled();
+@@ -638,6 +647,11 @@ impl MetalRenderer {
+             // MTLCommandBufferStatusError: the frame never reached its drawable, for its error's code.
+             const ERROR: usize = 5;
+             let command_buffer = unsafe { command_buffer.as_ref() };
++            if GPU_TIMES.with(|on| *on) {
++                let start: f64 = unsafe { objc2::msg_send![command_buffer, GPUStartTime] };
++                let end: f64 = unsafe { objc2::msg_send![command_buffer, GPUEndTime] };
++                gpu_time((end - start) * 1000.);
++            }
+             let status: usize = unsafe { objc2::msg_send![command_buffer, status] };
+             if status == ERROR {
+                 let error: *mut AnyObject = unsafe { objc2::msg_send![command_buffer, error] };
+@@ -813,7 +827,47 @@ impl MetalRenderer {
+                     self.draw_shadows(range, instance_bindings, viewport_size, command_encoder)
+                 }
+                 PrimitiveBatch::Quads(range) => {
+-                    self.draw_quads(range, instance_bindings, viewport_size, command_encoder)
++                    let mut start = range.start;
++                    for index in range.clone() {
++                        if !scene.quads[index].background.is_glass() {
++                            continue;
++                        }
++                        self.draw_quads(
++                            start..index,
++                            instance_bindings,
++                            viewport_size,
++                            command_encoder,
++                        );
++                        command_encoder.end_encoding();
++                        let region = self.copy_backdrop(
++                            &scene.quads[index],
++                            texture,
++                            viewport_size,
++                            command_buffer,
++                        );
++                        command_encoder = new_command_encoder_for_texture(
++                            command_buffer,
++                            texture,
++                            viewport_size,
++                            None,
++                        );
++                        if let Some(region) = region {
++                            self.draw_glass(
++                                index,
++                                region,
++                                instance_bindings,
++                                viewport_size,
++                                command_encoder,
++                            );
++                        }
++                        start = index + 1;
++                    }
++                    self.draw_quads(
++                        start..range.end,
++                        instance_bindings,
++                        viewport_size,
++                        command_encoder,
++                    )
+                 }
+                 PrimitiveBatch::Paths(range) => {
+                     let paths = &scene.paths[range];
+@@ -1034,6 +1088,121 @@ impl MetalRenderer {
+         );
+     }
+ 
++    fn copy_backdrop(
++        &mut self,
++        quad: &gpui::Quad,
++        texture: &metal::TextureRef,
++        viewport_size: Size<DevicePixels>,
++        command_buffer: &metal::CommandBufferRef,
++    ) -> Option<[f32; 4]> {
++        let bounds = quad.bounds.intersect(&quad.content_mask.bounds);
++        let side = quad.bounds.size.width.min(quad.bounds.size.height).0;
++        let reach = side * quad.background.glass_reach() + 2.;
++        let width = i32::from(viewport_size.width) as f32;
++        let height = i32::from(viewport_size.height) as f32;
++        let left = (bounds.origin.x.0 - reach).floor().clamp(0., width);
++        let top = (bounds.origin.y.0 - reach).floor().clamp(0., height);
++        let right = (bounds.origin.x.0 + bounds.size.width.0 + reach)
++            .ceil()
++            .clamp(0., width);
++        let bottom = (bounds.origin.y.0 + bounds.size.height.0 + reach)
++            .ceil()
++            .clamp(0., height);
++        if right - left < 1. || bottom - top < 1. {
++            return None;
++        }
++        let (copy_width, copy_height) = ((right - left) as u64, (bottom - top) as u64);
++        let fits = self.glass_backdrop.as_ref().is_some_and(|backdrop| {
++            backdrop.width() == copy_width && backdrop.height() == copy_height
++        });
++        if !fits {
++            let levels = 64 - copy_width.min(copy_height).leading_zeros() as u64;
++            let descriptor = metal::TextureDescriptor::new();
++            descriptor.set_width(copy_width);
++            descriptor.set_height(copy_height);
++            descriptor.set_pixel_format(texture.pixel_format());
++            descriptor.set_mipmap_level_count(levels.clamp(1, 7));
++            descriptor.set_storage_mode(metal::MTLStorageMode::Private);
++            descriptor.set_usage(metal::MTLTextureUsage::ShaderRead);
++            self.glass_backdrop = Some(self.device.new_texture(&descriptor));
++        }
++        let backdrop = self.glass_backdrop.as_ref()?;
++        let blit = command_buffer.new_blit_command_encoder();
++        blit.copy_from_texture(
++            texture,
++            0,
++            0,
++            metal::MTLOrigin {
++                x: left as u64,
++                y: top as u64,
++                z: 0,
++            },
++            metal::MTLSize {
++                width: copy_width,
++                height: copy_height,
++                depth: 1,
++            },
++            backdrop,
++            0,
++            0,
++            metal::MTLOrigin { x: 0, y: 0, z: 0 },
++        );
++        if backdrop.mipmap_level_count() > 1 {
++            blit.generate_mipmaps(backdrop);
++        }
++        blit.end_encoding();
++        Some([left, top, copy_width as f32, copy_height as f32])
++    }
++
++    fn draw_glass(
++        &self,
++        index: usize,
++        region: [f32; 4],
++        instance_bindings: &InstanceBindings,
++        viewport_size: Size<DevicePixels>,
++        command_encoder: &metal::RenderCommandEncoderRef,
++    ) {
++        let Some(backdrop) = self.glass_backdrop.as_ref() else {
++            return;
++        };
++        command_encoder.set_render_pipeline_state(&self.glass_pipeline_state);
++        command_encoder.set_vertex_buffer(
++            QuadInputIndex::Vertices as u64,
++            Some(&self.unit_vertices),
++            0,
++        );
++        command_encoder.set_vertex_buffer(
++            QuadInputIndex::Quads as u64,
++            Some(&instance_bindings.quads.buffer),
++            instance_bindings.quads.offset as u64,
++        );
++        command_encoder.set_fragment_buffer(
++            QuadInputIndex::Quads as u64,
++            Some(&instance_bindings.quads.buffer),
++            instance_bindings.quads.offset as u64,
++        );
++        command_encoder.set_vertex_bytes(
++            QuadInputIndex::ViewportSize as u64,
++            mem::size_of_val(&viewport_size) as u64,
++            &viewport_size as *const Size<DevicePixels> as *const _,
++        );
++        let debug = GLASS_DEBUG.with(|on| *on) as u32 as f32;
++        let region = [region[0], region[1], region[2], region[3], debug, 0., 0., 0.];
++        command_encoder.set_fragment_bytes(
++            QuadInputIndex::GlassRegion as u64,
++            mem::size_of_val(&region) as u64,
++            region.as_ptr() as *const _,
++        );
++        command_encoder.set_fragment_texture(0, Some(backdrop));
++        command_encoder.draw_primitives_instanced_base_instance(
++            metal::MTLPrimitiveType::Triangle,
++            0,
++            6,
++            1,
++            index as u64,
++        );
++    }
++
+     fn draw_paths_from_intermediate(
+         &self,
+         paths: &[Path<ScaledPixels>],
+@@ -1451,6 +1620,28 @@ fn build_pipeline_state(
+         .expect("could not create render pipeline state")
+ }
+ 
++fn build_glass_pipeline_state(
++    device: &metal::DeviceRef,
++    library: &metal::LibraryRef,
++) -> metal::RenderPipelineState {
++    let vertex_fn = library
++        .get_function("glass_vertex", None)
++        .expect("error locating vertex function");
++    let fragment_fn = library
++        .get_function("glass_fragment", None)
++        .expect("error locating fragment function");
++    let descriptor = metal::RenderPipelineDescriptor::new();
++    descriptor.set_label("glass");
++    descriptor.set_vertex_function(Some(vertex_fn.as_ref()));
++    descriptor.set_fragment_function(Some(fragment_fn.as_ref()));
++    let color_attachment = descriptor.color_attachments().object_at(0).unwrap();
++    color_attachment.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
++    color_attachment.set_blending_enabled(false);
++    device
++        .new_render_pipeline_state(&descriptor)
++        .expect("could not create render pipeline state")
++}
++
+ fn build_path_sprite_pipeline_state(
+     device: &metal::DeviceRef,
+     library: &metal::LibraryRef,
+@@ -1691,11 +1882,52 @@ enum ShadowInputIndex {
+     ViewportSize = 2,
+ }
+ 
++thread_local! {
++    static GPU_TIMES: bool = std::env::var_os("GPUI_GPU_TIMES").is_some();
++    static GLASS_DEBUG: bool = std::env::var_os("GPUI_GLASS_DEBUG").is_some();
++}
++
++static GPU_FRAMES: Mutex<Vec<f64>> = Mutex::new(Vec::new());
++static CPU_FRAMES: Mutex<Vec<f64>> = Mutex::new(Vec::new());
++
++fn cpu_time(milliseconds: f64) {
++    let mut frames = CPU_FRAMES.lock();
++    frames.push(milliseconds);
++    if frames.len() == 240 {
++        frames.sort_by(|a, b| a.total_cmp(b));
++        let mean = frames.iter().sum::<f64>() / frames.len() as f64;
++        eprintln!(
++            "gpui: cpu encode mean {mean:.3} ms, median {:.3}, p95 {:.3}, max {:.3} over 240",
++            frames[120],
++            frames[228],
++            frames[239]
++        );
++        frames.clear();
++    }
++}
++
++fn gpu_time(milliseconds: f64) {
++    let mut frames = GPU_FRAMES.lock();
++    frames.push(milliseconds);
++    if frames.len() == 240 {
++        frames.sort_by(|a, b| a.total_cmp(b));
++        let mean = frames.iter().sum::<f64>() / frames.len() as f64;
++        eprintln!(
++            "gpui: gpu frame mean {mean:.3} ms, median {:.3}, p95 {:.3}, max {:.3} over 240",
++            frames[120],
++            frames[228],
++            frames[239]
++        );
++        frames.clear();
++    }
++}
++
+ #[repr(C)]
+ enum QuadInputIndex {
+     Vertices = 0,
+     Quads = 1,
+     ViewportSize = 2,
++    GlassRegion = 3,
+ }
+ 
+ #[repr(C)]
+diff --git a/crates/gpui_apple/src/shaders.metal b/crates/gpui_apple/src/shaders.metal
+index 2b52bb9..ed75707 100644
+--- a/crates/gpui_apple/src/shaders.metal
++++ b/crates/gpui_apple/src/shaders.metal
+@@ -1277,3 +1277,120 @@ float4 fill_color(Background background,
+ 
+   return color;
+ }
++
++struct GlassVertexOutput {
++  uint quad_id [[flat]];
++  float4 position [[position]];
++  float clip_distance [[clip_distance]][4];
++};
++
++struct GlassFragmentInput {
++  uint quad_id [[flat]];
++  float4 position [[position]];
++};
++
++vertex GlassVertexOutput glass_vertex(uint unit_vertex_id [[vertex_id]],
++                                      uint quad_id [[instance_id]],
++                                      constant float2 *unit_vertices
++                                      [[buffer(QuadInputIndex_Vertices)]],
++                                      constant Quad *quads
++                                      [[buffer(QuadInputIndex_Quads)]],
++                                      constant Size_DevicePixels *viewport_size
++                                      [[buffer(QuadInputIndex_ViewportSize)]]) {
++  float2 unit_vertex = unit_vertices[unit_vertex_id];
++  Quad quad = quads[quad_id];
++  float4 device_position =
++      to_device_position(unit_vertex, quad.bounds, viewport_size);
++  float4 clip_distance = distance_from_clip_rect(unit_vertex, quad.bounds,
++                                                 quad.content_mask.bounds);
++  return GlassVertexOutput{
++      quad_id,
++      device_position,
++      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
++}
++
++float4 glass_sample(texture2d<float> backdrop, float4 region, float2 point,
++                    float lod) {
++  constexpr sampler linear(mag_filter::linear, min_filter::linear,
++                           mip_filter::linear, address::clamp_to_edge);
++  float2 uv = (point - region.xy) / region.zw;
++  return backdrop.sample(linear, uv, level(lod));
++}
++
++float4 glass_blurred(texture2d<float> backdrop, float4 region, float2 point,
++                     float radius) {
++  if (radius < 0.75) {
++    return glass_sample(backdrop, region, point, 0.0);
++  }
++  float lod = max(log2(radius) - 1.0, 0.0);
++  float4 sum = glass_sample(backdrop, region, point, lod) * 2.0;
++  for (int i = 0; i < 8; i++) {
++    float angle = float(i) * M_PI_F / 4.0 + M_PI_F / 8.0;
++    float2 offset = float2(cos(angle), sin(angle)) * radius * 0.7;
++    sum += glass_sample(backdrop, region, point + offset, lod);
++  }
++  return sum / 10.0;
++}
++
++fragment float4 glass_fragment(GlassFragmentInput input [[stage_in]],
++                               constant Quad *quads
++                               [[buffer(QuadInputIndex_Quads)]],
++                               constant float4 *region_input
++                               [[buffer(QuadInputIndex_GlassRegion)]],
++                               texture2d<float> backdrop [[texture(0)]]) {
++  Quad quad = quads[input.quad_id];
++  float4 region = region_input[0];
++  float debug = region_input[1].x;
++  float2 point = input.position.xy;
++  float distance = quad_sdf(point, quad.bounds, quad.corner_radii);
++  float coverage = saturate(0.5 - distance);
++  float4 base = glass_sample(backdrop, region, point, 0.0);
++  if (coverage <= 0.0) {
++    return base;
++  }
++  if (debug > 0.0) {
++    float4 under = glass_sample(backdrop, region, point, 0.0);
++    float shown = 1.0 - under.a;
++    return mix(float4(under.rgb, 1.0), float4(1.0, 0.0, 1.0, 1.0), max(shown, 0.25 * step(0.5, fract(point.x / 12.0))));
++  }
++
++  float step = 0.5;
++  float2 gradient = float2(
++      quad_sdf(point + float2(step, 0.0), quad.bounds, quad.corner_radii) -
++          quad_sdf(point - float2(step, 0.0), quad.bounds, quad.corner_radii),
++      quad_sdf(point + float2(0.0, step), quad.bounds, quad.corner_radii) -
++          quad_sdf(point - float2(0.0, step), quad.bounds, quad.corner_radii));
++  float2 normal = gradient / max(length(gradient), 1e-4);
++
++  float short_side = min(quad.bounds.size.width, quad.bounds.size.height);
++  float bevel = max(short_side * 0.5 * quad.background.gradient_angle_or_pattern_height, 1.0);
++  float depth = saturate(-distance / bevel);
++  float toward_edge = 1.0 - depth;
++  float curve = toward_edge * toward_edge;
++  float bend = quad.background.colors[1].percentage * bevel * curve;
++  float blur = quad.background.colors[0].percentage * short_side;
++
++  float2 inward = -normal;
++  float4 red = glass_blurred(backdrop, region, point + inward * bend * 1.12, blur);
++  float4 green = glass_blurred(backdrop, region, point + inward * bend, blur);
++  float4 blue = glass_blurred(backdrop, region, point + inward * bend * 0.88, blur);
++  float4 seen = float4(red.r, green.g, blue.b, green.a);
++
++  float4 tint = hsla_to_rgba(quad.background.solid);
++  tint.rgb *= tint.a;
++  float4 pane = tint + seen * (1.0 - tint.a);
++
++  float4 rim = hsla_to_rgba(quad.background.colors[0].color);
++  float2 light = normalize(float2(-0.45, -0.89));
++  float facing = dot(normal, light);
++  float lit = pow(abs(facing), 2.0) * (facing > 0.0 ? 1.0 : 0.55);
++  float line_width = max(short_side * 0.035, 1.0);
++  float line = saturate(1.0 - (-distance) / line_width);
++  float sheen = curve * 0.45;
++  float specular = rim.a * lit * (line + sheen);
++  pane.rgb += rim.rgb * specular;
++  pane.a = saturate(pane.a + specular);
++
++  float strength = hsla_to_rgba(quad.background.colors[1].color).a;
++  return mix(base, pane, coverage * strength);
++}

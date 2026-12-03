@@ -51,6 +51,77 @@ unsafe extern "C" {
     fn host_centered(width: f64, height: f64, x: *mut f64, y: *mut f64);
     #[cfg(target_os = "windows")]
     fn host_preview_frameless();
+    #[cfg(target_os = "macos")]
+    fn host_set_liquid_glass(
+        view: *mut std::ffi::c_void,
+        left: f64,
+        top: f64,
+        width: f64,
+        height: f64,
+        radius: f64,
+        opacity: f64,
+        light: bool,
+    ) -> bool;
+    #[cfg(target_os = "macos")]
+    fn host_preview_material(view: *mut std::ffi::c_void, light: bool);
+    #[cfg(target_os = "macos")]
+    fn host_preview_backdrop(view: *mut std::ffi::c_void);
+}
+
+#[cfg(target_os = "macos")]
+fn preview_ns_view(window: &gpui::Window) -> *mut std::ffi::c_void {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::AppKit(handle)) => handle.ns_view.as_ptr(),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn preview_glass(shell: gpui::WindowHandle<Shell>, cx: &mut App) {
+    let light = preview_tone() == Some(Tone::Light);
+    let Ok(view) = shell.update(cx, |_, window, _| preview_ns_view(window)) else {
+        return;
+    };
+    if states::var_os("PREVIEW_MATERIAL").is_some() {
+        unsafe { host_preview_material(view, light) };
+    }
+    if states::var_os("PREVIEW_BACKDROP").is_some() {
+        unsafe { host_preview_backdrop(view) };
+    }
+    browser::glass::set_liquid_host(|window, plate| {
+        let (at, size) = (plate.bounds.origin, plate.bounds.size);
+        unsafe {
+            host_set_liquid_glass(
+                preview_ns_view(window),
+                f64::from(at.x),
+                f64::from(at.y),
+                f64::from(size.width),
+                f64::from(size.height),
+                f64::from(plate.radius),
+                f64::from(plate.opacity),
+                plate.light,
+            )
+        }
+    });
+    let Some(every) = (states::var("PREVIEW_TAB_CYCLE").ok()).and_then(|ms| ms.parse().ok()) else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(every))
+                .await;
+            let shown = shell.update(cx, |shell, _, cx| {
+                eprintln!("preview: next tab");
+                shell.run(Command::NextTab, "preview", cx)
+            });
+            if shown.is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 #[cfg(target_os = "linux")]
@@ -2673,6 +2744,11 @@ fn main() {
                     Some(_) => WindowBackgroundAppearance::Transparent,
                     None => WindowBackgroundAppearance::Opaque,
                 },
+                #[cfg(target_os = "macos")]
+                window_background: match states::var_os("PREVIEW_MATERIAL") {
+                    Some(_) => WindowBackgroundAppearance::Transparent,
+                    None => WindowBackgroundAppearance::Opaque,
+                },
                 ..Default::default()
             };
             let window = cx.open_window(options, |window, cx| {
@@ -3158,6 +3234,10 @@ fn main() {
                 shell
             });
             let shell_window = window.as_ref().ok().copied();
+            #[cfg(target_os = "macos")]
+            if let Some(shell) = shell_window {
+                preview_glass(shell, cx);
+            }
             match window {
                 Ok(window) if states::var_os("PREVIEW_LIBRARY").is_some() => {
                     window

@@ -31,16 +31,24 @@ pub(super) struct Pane {
 pub(super) fn pane(look: Pane, corner: f32, opacity: f32) -> Div {
     let step = HOVERED * look.hovered;
     let [top, bottom] = look.fill.map(|stop| Hsla::from(stop).opacity(opacity));
-    let base = div()
-        .absolute()
-        .inset_0()
-        .rounded(px(corner))
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(top, 0.),
-            linear_color_stop(bottom, 1.),
-        ))
-        .child(hairline(look.tone, corner, opacity));
+    let base = div().absolute().inset_0().rounded(px(corner));
+    let base = match crate::glass::route() {
+        crate::glass::Route::Shader => base
+            .bg(liquid(look.tone, look.hovered, opacity))
+            .child(hairline(look.tone, corner, opacity)),
+        crate::glass::Route::Native => base.child(crate::glass::liquid_under(
+            corner,
+            opacity,
+            look.tone == Tone::Light,
+        )),
+        crate::glass::Route::Plate => base
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(top, 0.),
+                linear_color_stop(bottom, 1.),
+            ))
+            .child(hairline(look.tone, corner, opacity)),
+    };
     let glow_at = match look.tone {
         Tone::Dark => GLOW_DARK,
         Tone::Light => GLOW_LIGHT,
@@ -85,13 +93,33 @@ pub(super) fn pane(look: Pane, corner: f32, opacity: f32) -> Div {
             .rounded(px(corner))
             .bg(Hsla::from(tint).opacity(opacity))
     }))
-    .child(
-        div()
-            .absolute()
-            .inset_0()
-            .rounded(px(corner))
-            .shadow(rim(look.tone, opacity)),
+    .when(
+        crate::glass::route() != crate::glass::Route::Native,
+        |pane| {
+            pane.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(corner))
+                    .shadow(rim(look.tone, opacity)),
+            )
+        },
     )
+}
+
+pub(super) fn liquid(tone: Tone, hover: f32, opacity: f32) -> gpui::Background {
+    let light = tone == Tone::Light;
+    gpui::glass(gpui::Glass {
+        tint: match light {
+            true => gpui::hsla(0., 0., 1., 0.30 + 0.08 * hover),
+            false => gpui::hsla(0., 0., 1., 0.07 + 0.05 * hover),
+        },
+        rim: gpui::hsla(0., 0., 1., if light { 1. } else { 0.85 }),
+        lens: 0.9,
+        bend: 0.55,
+        blur: 0.12,
+        strength: opacity,
+    })
 }
 
 pub(super) fn lift(palette: &Palette, hovered: f32) -> Rgba {

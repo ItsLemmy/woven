@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 ZED_REV=b36b283021c48f1712714b8a0e2ad6ffb578920b
 ZED_URL=https://github.com/zed-industries/zed
 PATCHES="gpui-macos-embedded.patch gpui-windows-embedded.patch gpui-linux-embedded.patch \
-  gpui-scale.patch gpui-wgpu.patch gpui-apple-atlas.patch"
+  gpui-scale.patch gpui-wgpu.patch gpui-apple-atlas.patch gpui-glass.patch"
 mkdir -p .deps
 sha256() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
 

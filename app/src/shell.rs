@@ -4245,6 +4245,7 @@ impl Render for Shell {
                     .children(self.resize_bands(cx))
                     .children(self.task_announcer()),
             )
+            .children(crate::glass::demo(pane::liquid(self.palette.tone, 0., 1.)))
     }
 }
 
@@ -5316,6 +5317,19 @@ fn split_plate(segments: impl IntoIterator<Item = impl IntoElement>) -> gpui::Di
 fn selected_plate(palette: &Palette, plate: gpui::Div, opacity: f32, hover: f32) -> gpui::Div {
     #[cfg(test)]
     SHOWN_FILL.set(Some(palette.shown(hover).opacity(opacity)));
+    let light = palette.tone == crate::palette::Tone::Light;
+    match crate::glass::route() {
+        crate::glass::Route::Shader => {
+            return plate
+                .bg(pane::liquid(palette.tone, hover, opacity))
+                .shadow(pane::rim(palette.tone, opacity))
+                .child(pane::hairline(palette.tone, PLATE_RADIUS, opacity));
+        }
+        crate::glass::Route::Native => {
+            return plate.child(crate::glass::liquid_under(PLATE_RADIUS, opacity, light));
+        }
+        crate::glass::Route::Plate => {}
+    }
     let [top, bottom] = palette.selected_glass(hover, opacity);
     plate
         .bg(linear_gradient(
