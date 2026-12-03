@@ -574,7 +574,7 @@ impl Browser for Core {
     }
 
     fn space_name(&self, space: u64) -> String {
-        name(bc::bc_space_name, space)
+        name(bc::bc_space_name, space).to_string()
     }
 
     fn posted(&self, _: u64, _: &App) -> bool {
