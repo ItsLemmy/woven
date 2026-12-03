@@ -27,7 +27,10 @@ impl Agents {
     }
 
     pub fn homes_for(&self, agent: &str) -> Vec<u64> {
-        let Some(task) = self.task(agent).filter(|task| !task.private) else {
+        let Some(task) = self
+            .task(agent)
+            .filter(|task| !task.private && task.home != 0)
+        else {
             return Vec::new();
         };
         let profile = self.profile_of(task);
@@ -51,6 +54,7 @@ impl Agents {
             return;
         };
         task.home = space;
+        task.user_placed = true;
         log!("browser: task {agent} moved to space {space}");
         self.kept_placed(agent);
         cx.notify();

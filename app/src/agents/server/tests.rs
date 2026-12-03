@@ -405,6 +405,7 @@ fn the_server_answers_what_needs_no_browser() {
             "unpin_tab",
             "remove_tab",
             "sort_tabs_by_site",
+            "list_spaces",
             "title",
             "done",
         ]

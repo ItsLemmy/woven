@@ -9,12 +9,13 @@ pub const ACCESS_ACTION: &str = "access";
 
 pub(super) const ACTS: [&str; 4] = ["click", "type", "select_option", "press_key"];
 
-pub(super) const IN_USE_ANSWERS: [&str; 32] = [
+pub(super) const IN_USE_ANSWERS: [&str; 33] = [
     "read_file",
     "list_tabs",
     "your_tabs",
     "open_your_tab",
     "list_profiles",
+    "list_spaces",
     "list_split",
     "open_tab",
     "snapshot",

@@ -13,7 +13,8 @@ pub const INSTRUCTIONS: &str = concat!(
      their focus. You can only see and use your own tabs, never the user's, and never \
      passwords, cookies or autofill. When you know what the user asked of you, call title with \
      a name for it in two to four words, as a tab's title reads, such as “Refund order 1179”, \
-     alongside your first call; call it again only if you move on to another task.\n\n\
+     alongside your first call, with space: the user's Space the task fits best, from \
+     list_spaces, such as Work or Home. Call title again only if you move on to another task.\n\n\
      Open a page with open_tab, then click, type, press_key and scroll by ref (like e12), using \
      the page's outline. A new page answers with its outline whole; an action on the same page \
      answers with what changed in it since the last outline you had, and snapshot gives it whole \
@@ -262,7 +263,11 @@ pub fn list(agent: &str) -> Value {
                     hand_off["description"] = TASK_HAND_OFF.into();
                 }
             }
-            false => tools.extend(pin_tools().into_iter().chain([title_tool(), done_tool()])),
+            false => tools.extend(pin_tools().into_iter().chain([
+                list_spaces_tool(),
+                outside_title_tool(),
+                done_tool(),
+            ])),
         }
     }
     tools
@@ -340,6 +345,25 @@ fn done_tool() -> Value {
         "inputSchema": { "type": "object", "properties": {} },
         "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
     })
+}
+
+fn list_spaces_tool() -> Value {
+    json!({
+        "name": "list_spaces",
+        "title": "List Spaces",
+        "description": "List the user's Spaces your card may go in, one a line; * marks the one it's in. The user keeps their tabs for each part of their life or work in a Space of its own, such as Work or Home.",
+        "inputSchema": { "type": "object", "properties": {} },
+        "annotations": { "readOnlyHint": true, "openWorldHint": false },
+    })
+}
+
+fn outside_title_tool() -> Value {
+    let mut tool = title_tool();
+    tool["inputSchema"]["properties"]["space"] = json!({
+        "type": "string",
+        "description": "The user's Space the task fits best, by its name from list_spaces: your card goes there. Leave it out to keep the card where it is.",
+    });
+    tool
 }
 
 fn title_tool() -> Value {
@@ -1441,6 +1465,12 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
             "Couldn't look at",
             "your profiles".to_string(),
         ),
+        "list_spaces" => (
+            "Looking at",
+            "Looked at",
+            "Couldn't look at",
+            "your Spaces".to_string(),
+        ),
         "your_tabs" => {
             let count = match did.target.as_str() {
                 "" => String::new(),
@@ -1605,6 +1635,7 @@ pub fn step_glyph(tool: &str) -> &'static str {
             "icons/app-window.svg"
         }
         "list_profiles" => "icons/users.svg",
+        "list_spaces" => "icons/app-window.svg",
         "pin_tab" | "unpin_tab" => "icons/pin.svg",
         "ask" => "icons/circle-question-mark.svg",
         "upload" | "read_file" => "icons/file.svg",
@@ -1807,6 +1838,8 @@ pub fn describe(action: &str) -> &'static str {
         NOT_SECURE_ACTION => NOT_SECURE,
         "list_tabs" => "Listed its tabs",
         "list_profiles" => "Looked at your profiles",
+        "list_spaces" => "Looked at your Spaces",
+        super::task::FILED => "Put the thread in a Space",
         "your_tabs" => "Looked at your open tabs",
         "read_page" => "Read the page",
         CONSOLE => "Read the console",

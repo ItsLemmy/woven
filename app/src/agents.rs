@@ -2353,6 +2353,7 @@ impl Agents {
                 }
                 self.open_in_profile(act, host, &arguments, cx);
             }
+            "list_spaces" if !is_task(&agent) => self.list_spaces(&agent, connection, reply, cx),
             "list_profiles" => {
                 let names = self.profile_names(&agent);
                 self.note(&agent, connection, "list_profiles", "", "");

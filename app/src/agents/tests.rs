@@ -3895,9 +3895,10 @@ fn no_tool_reads_a_card_or_another_tasks_steps() {
 
 #[test]
 fn every_tool_and_step_is_in_one_class() {
-    const READS: [&str; 17] = [
+    const READS: [&str; 18] = [
         "read_file",
         "list_profiles",
+        "list_spaces",
         "list_tabs",
         "list_split",
         "your_tabs",
@@ -7013,6 +7014,7 @@ fn agents_get_only_the_allowlisted_tools(cx: &mut TestAppContext) {
             "unpin_tab",
             "remove_tab",
             "sort_tabs_by_site",
+            "list_spaces",
             "title",
             "done",
         ]
@@ -16417,6 +16419,7 @@ mod sessions {
         assert_eq!(kept[0].1.title, "Pay invoice 88");
     }
 
+    mod filed;
     mod placed;
     mod stopped;
 }

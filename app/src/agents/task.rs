@@ -22,6 +22,7 @@ use crate::shell::{MakerMark, MenuEntry};
 
 pub(in crate::agents) mod added;
 pub(super) mod boxed;
+pub(super) mod filed;
 pub mod handed;
 pub mod ilo;
 mod log_of;
@@ -30,6 +31,7 @@ mod pick_up;
 mod placed;
 pub(super) mod revoke;
 pub(super) mod switched;
+pub use filed::FILED;
 pub use revoke::FolderInUse;
 
 pub const ANSWERS: usize = 3;
@@ -435,6 +437,7 @@ pub struct Task {
     pub title: SharedString,
     pub(super) named: Option<Instant>,
     pub(super) user_named: bool,
+    pub(super) user_placed: bool,
     pub(super) asked_at: Instant,
     pub model: SharedString,
     pub(super) model_id: Option<String>,
@@ -499,6 +502,7 @@ pub struct Session {
     quiet: Option<gpui::Task<()>>,
     last: Option<Instant>,
     renamed: Option<Instant>,
+    pub(super) spaces_told: bool,
     passed: bool,
     pub(super) stopped: Option<Instant>,
     pub(super) withheld: bool,
@@ -2087,6 +2091,7 @@ impl Agents {
             writing: None,
             named: None,
             user_named: false,
+            user_placed: false,
             tier,
             stops: Vec::new(),
             stopped_turns: Vec::new(),
@@ -3584,17 +3589,43 @@ impl Agents {
             true => self.task(agent).map(|task| task.agent.clone()),
             false => self.session_of(agent, call).map(|task| task.agent.clone()),
         };
-        let Some(task) = key.and_then(|key| self.task_mut(&key)) else {
+        let Some(key) = key.filter(|key| self.task(key).is_some()) else {
             _ = reply.send(ToolResult::error("There's no task under way to name."));
             return;
         };
+        let named = self.title_task(&key, agent, connection, text, now);
+        let space = (arguments.get("space").and_then(Value::as_str))
+            .filter(|_| !super::is_task(agent))
+            .map(str::trim)
+            .filter(|space| !space.is_empty());
+        let filed = match space {
+            Some(space) => Some(self.file_in_space(&key, agent, connection, space)),
+            None => self.spaces_untold(&key).map(Ok),
+        };
+        _ = reply.send(match (named, filed) {
+            (Ok(named), None) => ToolResult::text(named),
+            (Ok(named), Some(Ok(filed))) => ToolResult::text(format!("{named} {filed}")),
+            (Ok(named), Some(Err(why))) => ToolResult::error(format!("{named} {why}")),
+            (Err(why), _) => ToolResult::error(why),
+        });
+        cx.notify();
+    }
+
+    fn title_task(
+        &mut self,
+        key: &str,
+        agent: &str,
+        connection: u64,
+        text: &str,
+        now: Instant,
+    ) -> Result<String, &'static str> {
+        let task = self.task_mut(key).expect("a task, as found");
         if task.user_named {
             let title = task.title.clone();
             self.note(agent, connection, "title", "", USER_NAMED);
-            _ = reply.send(ToolResult::text(format!(
+            return Ok(format!(
                 "The user named this task “{title}”, so it keeps their name."
-            )));
-            return;
+            ));
         }
         let kept = page::clip(text, TITLE_KEPT);
         let shown = as_title(text);
@@ -3611,17 +3642,16 @@ impl Agents {
             Ok(()) => {
                 self.note(agent, connection, "title", "", "");
                 self.kept_named(agent);
-                _ = reply.send(ToolResult::text(match kept == text {
+                Ok(match kept == text {
                     true => "The task has its name.".to_string(),
                     false => format!("The task has its name: “{kept}”."),
-                }));
+                })
             }
             Err(why) => {
                 self.note(agent, connection, "title", "", why);
-                _ = reply.send(ToolResult::error(why));
+                Err(why)
             }
         }
-        cx.notify();
     }
 
     pub(super) fn mark_typing(&mut self, agent: &str, call: u64, typing: bool) {
@@ -3967,7 +3997,10 @@ impl Agents {
             session.quiet = None;
             return Some(task.agent.clone());
         }
-        if matches!(call.tool.as_str(), "list_tabs" | "list_profiles" | "done") {
+        if matches!(
+            call.tool.as_str(),
+            "list_tabs" | "list_profiles" | "list_spaces" | "done"
+        ) {
             return None;
         }
         if matches!(call.tool.as_str(), "hand_off" | "ask_for_tab" | "upload")
@@ -4002,6 +4035,7 @@ impl Agents {
             quiet: None,
             last: None,
             renamed: None,
+            spaces_told: false,
             passed: false,
             stopped: None,
             withheld: false,
@@ -4041,6 +4075,7 @@ impl Agents {
             writing: None,
             named: None,
             user_named: false,
+            user_placed: false,
             tier,
             stops: Vec::new(),
             stopped_turns: Vec::new(),
@@ -4588,7 +4623,7 @@ impl Agents {
                 };
             }
             "check" => did.target = format!("“{}”", page::cut(&string("text"), 40)),
-            "list_tabs" | "list_profiles" | "your_tabs" | "ask" => {
+            "list_tabs" | "list_profiles" | "list_spaces" | "your_tabs" | "ask" => {
                 (did.site, did.tab, did.page, did.title) =
                     (String::new(), None, String::new(), String::new())
             }
@@ -5685,7 +5720,7 @@ fn together(gathered: Vec<Gathered<'_>>) -> Vec<Together<'_>> {
         let groups = (did.tab.is_some() || opens)
             && !matches!(
                 did.tool.as_str(),
-                "thought" | "ask" | "list_tabs" | "list_profiles" | "your_tabs"
+                "thought" | "ask" | "list_tabs" | "list_profiles" | "list_spaces" | "your_tabs"
             );
         let like = |line: &Together| {
             matches!(line, Together::Steps(steps)
@@ -5846,7 +5881,7 @@ fn on_page(did: &tools::Did) -> Option<OnPage> {
     let went = matches!(did.tool.as_str(), "open_tab" | "navigate");
     let tabless = matches!(
         did.tool.as_str(),
-        "thought" | "ask" | "list_tabs" | "list_profiles" | "your_tabs"
+        "thought" | "ask" | "list_tabs" | "list_profiles" | "list_spaces" | "your_tabs"
     );
     let on_tab = did.tab.is_some() && !tabless;
     (went || on_tab).then(|| OnPage {

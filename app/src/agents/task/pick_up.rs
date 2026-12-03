@@ -908,6 +908,7 @@ impl Task {
             writing: None,
             named: None,
             user_named: false,
+            user_placed: false,
             tier: Tier::default(),
             stops: Vec::new(),
             stopped_turns: Vec::new(),
