@@ -61,6 +61,10 @@ impl Agents {
                     true => Vec::new(),
                     false => self.browser.user_spaces(&profile),
                 };
+                let home = match spaces.contains(&home) {
+                    true => home,
+                    false => spaces.first().copied().unwrap_or_default(),
+                };
                 (home, self.choices(spaces))
             }
         };

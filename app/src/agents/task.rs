@@ -3601,7 +3601,8 @@ impl Agents {
             .filter(|space| !space.is_empty());
         let filed = match space {
             Some(space) => Some(self.file_in_space(&key, agent, connection, space)),
-            None => self.spaces_untold(&key).map(Ok),
+            None if named.is_ok() => self.spaces_untold(&key).map(Ok),
+            None => None,
         };
         let kept = || {
             let title = self
@@ -3942,6 +3943,7 @@ impl Agents {
     }
 
     pub(super) fn goodbye(&mut self, agent: &str, connection: u64) {
+        (self.tasks.spaces_told).remove(&(agent.to_string(), connection));
         let others = (self.tasks.names.keys()).any(|(each, on)| each == agent && *on != connection);
         if others {
             let key = (agent.to_string(), connection);

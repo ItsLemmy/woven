@@ -230,6 +230,10 @@ fn a_users_move_to_a_space_since_gone_doesnt_hold_the_card(cx: &mut TestAppConte
     let more = (44, 5, "Beach", "https://www.example.com/beach");
     browser.tabs.borrow_mut().push(more);
     browser.space_names.borrow_mut().insert(5, "Beach");
+    agents.update(cx, |agents, cx| {
+        agents.profiles_are(vec!["Default".into()], cx)
+    });
+    assert_ne!(card(&agents, &key, cx).home, 3);
     let named = title(
         &agents,
         3,
@@ -237,5 +241,43 @@ fn a_users_move_to_a_space_since_gone_doesnt_hold_the_card(cx: &mut TestAppConte
         cx,
     );
     assert!(!named.text.contains("“”"), "{}", named.text);
+    assert!(!named.text.contains("The user moved"), "{}", named.text);
     assert_eq!(card(&agents, &key, cx).home, 5);
+}
+
+#[gpui::test]
+fn a_client_gone_before_its_card_leaves_no_spaces_told(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    with_travel(&browser);
+    hello(&agents, "claude-code", "claude-code", cx);
+    _ = call_as(&agents, 1, "list_spaces", json!({}), cx).recv();
+    let closed = Event::Closed {
+        agent: "claude-code".into(),
+        connection: 1,
+    };
+    agents.update(cx, |agents, cx| agents.handle(closed, cx));
+    assert!(agents.read_with(cx, |agents, _| agents.tasks.spaces_told.is_empty()));
+}
+
+#[gpui::test]
+fn a_title_too_soon_stays_refused_when_a_space_has_appeared(cx: &mut TestAppContext) {
+    let (agents, browser) = at_work(cx);
+    let first = title(&agents, 3, json!({ "text": "Coupon" }), cx);
+    assert!(
+        !first.error && !first.text.contains("their others"),
+        "{first:?}"
+    );
+    with_travel(&browser);
+    let again = title(&agents, 4, json!({ "text": "Basket" }), cx);
+    assert!(again.error, "{again:?}");
+}
+
+#[gpui::test]
+fn before_its_card_an_agent_is_shown_a_space_it_can_land_in(cx: &mut TestAppContext) {
+    let (agents, browser, _) = connected(cx);
+    with_travel(&browser);
+    browser.private.borrow_mut().push(1);
+    hello(&agents, "claude-code", "claude-code", cx);
+    let listed = call_as(&agents, 1, "list_spaces", json!({}), cx);
+    assert_eq!(listed.recv().unwrap().text, "* Travel");
 }

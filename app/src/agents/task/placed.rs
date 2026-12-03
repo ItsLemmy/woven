@@ -116,6 +116,7 @@ impl Agents {
             return false;
         };
         task.home = space;
+        task.user_placed = false;
         log!("browser: task {agent} lost its space, now in {space}");
         self.kept_placed(agent);
         true
