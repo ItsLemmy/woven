@@ -127,3 +127,27 @@ fn a_thread_whose_space_is_deleted_goes_to_the_first_one_left(cx: &mut TestAppCo
     assert_eq!(home, first);
     assert_ne!(home, 3);
 }
+
+#[gpui::test]
+fn an_archived_thread_whose_space_is_deleted_comes_back_to_the_first_one_left(
+    cx: &mut TestAppContext,
+) {
+    let (agents, browser) = at_work(cx);
+    let key = cards(&agents, cx)[0].agent.to_string();
+    browser
+        .tabs
+        .borrow_mut()
+        .push((40, 3, "Notes", "https://www.example.com/notes"));
+    act(&agents, &key, TaskAction::MoveTo(3), cx);
+    act(&agents, &key, TaskAction::Dismiss, cx);
+
+    browser.tabs.borrow_mut().retain(|tab| tab.1 != 3);
+    agents.update(cx, |agents, cx| {
+        agents.profiles_are(vec!["Default".into()], cx)
+    });
+    act(&agents, &key, TaskAction::Restore, cx);
+    let home = card(&agents, &key, cx).home;
+    let first = agents.read_with(cx, |agents, _| agents.homes_for(&key)[0]);
+    assert_eq!(home, first);
+    assert_ne!(home, 3);
+}

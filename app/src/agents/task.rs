@@ -3220,6 +3220,7 @@ impl Agents {
         }
         self.tasks.dismissed.retain(|each| *each != agent);
         self.place_past(&agent);
+        self.rehome(&agent);
         let task = self.task_mut(&agent)?;
         task.dismissed = false;
         log!("browser: task {agent} restored");

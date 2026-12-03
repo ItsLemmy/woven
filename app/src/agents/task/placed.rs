@@ -87,23 +87,33 @@ impl Agents {
     }
 
     pub(super) fn rehome_orphans(&mut self, cx: &mut Context<Self>) {
-        let orphans: Vec<(String, u64)> = (self.tasks.tasks.iter())
+        let shown: Vec<String> = (self.tasks.tasks.iter())
             .filter(|task| !task.dismissed && !task.deleted)
-            .filter_map(|task| {
-                let homes = self.homes_for(&task.agent);
-                let first = *homes.first()?;
-                (!homes.contains(&task.home)).then(|| (task.agent.clone(), first))
-            })
+            .map(|task| task.agent.clone())
             .collect();
-        for (agent, space) in &orphans {
-            if let Some(task) = self.task_mut(agent) {
-                task.home = *space;
-            }
-            log!("browser: task {agent} lost its space, now in {space}");
-            self.kept_placed(agent);
+        let mut rehomed = false;
+        for agent in &shown {
+            rehomed |= self.rehome(agent);
         }
-        if !orphans.is_empty() {
+        if rehomed {
             cx.notify();
         }
+    }
+
+    pub(super) fn rehome(&mut self, agent: &str) -> bool {
+        let homes = self.homes_for(agent);
+        let Some(&space) = homes.first() else {
+            return false;
+        };
+        let Some(task) = self
+            .task_mut(agent)
+            .filter(|task| !homes.contains(&task.home))
+        else {
+            return false;
+        };
+        task.home = space;
+        log!("browser: task {agent} lost its space, now in {space}");
+        self.kept_placed(agent);
+        true
     }
 }

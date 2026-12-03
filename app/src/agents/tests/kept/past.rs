@@ -1691,7 +1691,7 @@ fn a_past_thread_whose_space_is_deleted_stays_in_its_profile(cx: &mut TestAppCon
     std::fs::write(index(&run), serde_json::to_vec(&saved).unwrap()).unwrap();
 
     let next = next(&run, cx);
-    let profile_two = [(2, "Faro"), (4, "Algarve")];
+    let profile_two = [(5, "Faro"), (6, "Algarve")];
     for (space, name) in profile_two {
         next.browser
             .profiles
@@ -1706,14 +1706,14 @@ fn a_past_thread_whose_space_is_deleted_stays_in_its_profile(cx: &mut TestAppCon
     let home = |cx: &mut TestAppContext| {
         (next.agents).read_with(cx, |agents, _| agents.task(&past).unwrap().home)
     };
-    assert_eq!(home(cx), 2);
+    assert_eq!(home(cx), 5);
 
-    next.browser.tabs.borrow_mut().retain(|tab| tab.1 != 2);
+    next.browser.tabs.borrow_mut().retain(|tab| tab.1 != 5);
     next.browser
         .profiles
         .borrow_mut()
-        .retain(|each| each.0 != 2);
+        .retain(|each| each.0 != 5);
     let both = vec!["Default".to_string(), "Profile 2".to_string()];
     (next.agents).update(cx, |agents, cx| agents.profiles_are(both, cx));
-    assert_eq!(home(cx), 4);
+    assert_eq!(home(cx), 6);
 }
