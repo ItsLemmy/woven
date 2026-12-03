@@ -38,6 +38,7 @@ struct Placed {
     plates: Vec<Liquid>,
     viewport: Size<Pixels>,
     scale: f32,
+    full_screen: bool,
 }
 
 thread_local! {
@@ -194,6 +195,7 @@ pub fn placed() -> impl IntoElement {
                 plates: DRAWN.with_borrow_mut(|drawn| drawn.remove(&window_id).unwrap_or_default()),
                 viewport: window.viewport_size(),
                 scale: window.scale_factor(),
+                full_screen: window.is_fullscreen(),
             };
             let moved = PLACED.with_borrow(|was| match was.get(&window_id) {
                 Some(was) => *was != placed,

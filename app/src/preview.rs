@@ -55,6 +55,7 @@ unsafe extern "C" {
     fn host_has_liquid_glass() -> bool;
     #[cfg(target_os = "macos")]
     fn host_liquid_glass_shown() -> bool;
+    #[cfg(target_os = "macos")]
     fn host_set_liquid_glass(view: *mut std::ffi::c_void, plates: *const f64, count: usize)
     -> bool;
     #[cfg(target_os = "macos")]

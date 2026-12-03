@@ -813,6 +813,9 @@ extern "C" fn reduce_motion_changed() {
 
 #[cfg(not(target_os = "linux"))]
 fn follow_liquid_glass(cx: &mut App) {
+    if !unsafe { platform::host_has_liquid_glass() } {
+        return;
+    }
     let shown = unsafe { platform::host_liquid_glass_shown() };
     if browser::glass::set_liquid_shown(shown) {
         log!(

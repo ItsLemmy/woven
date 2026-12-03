@@ -232,6 +232,35 @@ fn a_frame_that_moves_no_glass_places_nothing_and_presents_as_before(cx: &mut Te
 }
 
 #[gpui::test]
+fn going_in_or_out_of_full_screen_places_the_glass_again(cx: &mut TestAppContext) {
+    let _unset = liquid_host();
+    let (view, cx) = cx.add_window_view(|_, _| Listed {
+        shown: true,
+        top: 20.,
+        opacity: 1.,
+    });
+    cx.run_until_parked();
+    PLACES.take();
+    STEPS.take();
+    for _ in 0..2 {
+        view.update_in(cx, |_, window, cx| {
+            window.toggle_fullscreen();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            PLACES.take(),
+            [vec![Liquid {
+                opacity: 0.5,
+                ..listed(20.)
+            }]],
+            "the glass kept the cut of the other screen state"
+        );
+        assert_eq!(STEPS.take(), 1);
+    }
+}
+
+#[gpui::test]
 fn the_plate_leaving_takes_its_glass_away(cx: &mut TestAppContext) {
     let _unset = liquid_host();
     let (view, cx) = cx.add_window_view(|_, _| Listed {

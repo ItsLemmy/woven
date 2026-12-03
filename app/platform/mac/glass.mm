@@ -330,18 +330,23 @@ bool host_set_liquid_glass(void* ui_view, const double* plates, size_t count) {
   return false;
 }
 
-void ForgetLiquidGlass(void* ui_view) {
-  NSView* view = (__bridge NSView*)ui_view;
-  LiquidGlass* liquid = objc_getAssociatedObject(view, &g_liquid_key);
-  if (!liquid) {
-    return;
-  }
+static void ForgetLiquidGlassOf(NSView* view, LiquidGlass* liquid) {
   for (NSView* clipper in liquid.clips) {
     [clipper removeFromSuperview];
   }
   [liquid.clips removeAllObjects];
   Uncut(liquid, view);
   objc_setAssociatedObject(view, &g_liquid_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+void ForgetLiquidGlass(void* ui_view) {
+  NSView* holder = (__bridge NSView*)ui_view;
+  for (NSView* view in [@[ holder ] arrayByAddingObjectsFromArray:holder.subviews]) {
+    LiquidGlass* liquid = objc_getAssociatedObject(view, &g_liquid_key);
+    if (liquid) {
+      ForgetLiquidGlassOf(view, liquid);
+    }
+  }
 }
 
 void host_preview_material(void* ui_view, bool light) {
