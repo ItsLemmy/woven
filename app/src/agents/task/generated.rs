@@ -12,6 +12,7 @@ use crate::broom::{Program, Run};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NameEnded {
+    pub asked: u64,
     pub agent: SharedString,
     pub undo: Option<(SharedString, bool)>,
 }
@@ -19,7 +20,7 @@ pub struct NameEnded {
 impl Agents {
     fn namer(&self, agent: &str) -> Option<Program> {
         self.task(agent)
-            .filter(|task| !task.private && self.threads())?;
+            .filter(|task| !task.private && !task.dismissed && !task.deleted && self.threads())?;
         let runs = self.runs(Cli::Claude);
         let found = (self.tasks.found.get(&Cli::Claude))
             .filter(|found| found.ready == Ready::SignedIn && runs != Runs::Not)?;
@@ -59,18 +60,19 @@ impl Agents {
         })
     }
 
-    pub(super) fn generate_name(&mut self, agent: &str, cx: &mut Context<Self>) {
-        if self.naming(agent) {
-            return;
-        }
-        let (Some(program), Some(thread)) = (self.namer(agent), self.handed_thread(agent)) else {
-            return;
-        };
-        let Ok(run) = Run::new(namer::CAP).map(Arc::new) else {
+    pub(super) fn generate_name(&mut self, agent: &str, asked: u64, cx: &mut Context<Self>) {
+        let started = (!self.naming(agent))
+            .then(|| self.namer(agent).zip(self.handed_thread(agent)))
+            .flatten()
+            .and_then(|named| Some((named, Arc::new(Run::new(namer::CAP).ok()?))));
+        let Some(((program, thread), run)) = started else {
+            log!("browser: task {agent} not named");
+            self.name_ended(asked, agent, None);
+            cx.notify();
             return;
         };
         log!("browser: task {agent} naming");
-        self.tasks.naming.insert(agent.to_string(), run.clone());
+        (self.tasks.naming).insert(agent.to_string(), (asked, run.clone()));
         cx.notify();
         let running = run.clone();
         let named = cx.background_spawn(async move { namer::name(&running, &program, &thread) });
@@ -78,8 +80,8 @@ impl Agents {
         cx.spawn(async move |agents, cx| {
             let named = named.await;
             _ = agents.update(cx, |agents, cx| {
-                let ours =
-                    (agents.tasks.naming.get(&agent)).is_some_and(|each| Arc::ptr_eq(each, &run));
+                let ours = (agents.tasks.naming.get(&agent))
+                    .is_some_and(|(_, each)| Arc::ptr_eq(each, &run));
                 if !ours {
                     return;
                 }
@@ -89,23 +91,26 @@ impl Agents {
                 let undo = match named {
                     Ok(name) => {
                         agents.rename_task(&agent, &name, true, cx);
-                        before
+                        let after =
+                            (agents.task(&agent)).map(|task| (task.shown_title(), task.user_named));
+                        (before != after).then_some(before).flatten()
                     }
                     Err(failed) => {
                         log!("browser: task {agent} wasn't named: {failed:?}");
                         None
                     }
                 };
-                agents.name_ended(&agent, undo);
+                agents.name_ended(asked, &agent, undo);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn name_ended(&mut self, agent: &str, undo: Option<(SharedString, bool)>) {
+    fn name_ended(&mut self, asked: u64, agent: &str, undo: Option<(SharedString, bool)>) {
         let agent = agent.to_string().into();
-        self.tasks.names_ended.push(NameEnded { agent, undo });
+        let ended = NameEnded { asked, agent, undo };
+        self.tasks.names_ended.push(ended);
     }
 
     pub fn take_names_ended(&mut self) -> Vec<NameEnded> {
@@ -113,17 +118,17 @@ impl Agents {
     }
 
     pub(super) fn stop_naming(&mut self, agent: &str) {
-        if let Some(run) = self.tasks.naming.remove(agent) {
+        if let Some((asked, run)) = self.tasks.naming.remove(agent) {
             run.end();
-            self.name_ended(agent, None);
+            self.name_ended(asked, agent, None);
         }
     }
 
     pub(in crate::agents) fn stop_all_naming(&mut self) {
         let stopped: Vec<_> = self.tasks.naming.drain().collect();
-        for (agent, run) in stopped {
+        for (agent, (asked, run)) in stopped {
             run.end();
-            self.name_ended(&agent, None);
+            self.name_ended(asked, &agent, None);
         }
     }
 }

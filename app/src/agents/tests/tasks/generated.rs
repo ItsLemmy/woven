@@ -46,18 +46,28 @@ fn names_ended(agents: &Entity<Agents>, cx: &mut TestAppContext) -> Vec<NameEnde
     agents.update(cx, |agents, _| agents.take_names_ended())
 }
 
-fn ended(agent: &str, undo: Option<(&str, bool)>) -> Vec<NameEnded> {
-    let undo = undo.map(|(title, user_named)| (title.into(), user_named));
-    vec![NameEnded {
+const ASK: u64 = 1;
+
+fn ended_as(asked: u64, agent: &str, undo: Option<(&str, bool)>) -> NameEnded {
+    NameEnded {
+        asked,
         agent: agent.to_string().into(),
-        undo,
-    }]
+        undo: undo.map(|(title, user_named)| (title.into(), user_named)),
+    }
+}
+
+fn ended(agent: &str, undo: Option<(&str, bool)>) -> Vec<NameEnded> {
+    vec![ended_as(ASK, agent, undo)]
+}
+
+fn generate_as(agents: &Entity<Agents>, agent: &str, asked: u64, cx: &mut TestAppContext) {
+    agents.update(cx, |agents, cx| {
+        agents.task_action(agent, TaskAction::GenerateName(asked), cx)
+    });
 }
 
 fn generate(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) {
-    agents.update(cx, |agents, cx| {
-        agents.task_action(agent, TaskAction::GenerateName, cx)
-    });
+    generate_as(agents, agent, ASK, cx);
 }
 
 #[gpui::test]
@@ -126,6 +136,71 @@ fn an_answer_that_isnt_a_name_leaves_the_title(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_name_the_thread_already_has_leaves_nothing_to_undo(cx: &mut TestAppContext) {
+    let program = namer_cli("Flights to Lisbon");
+    let (agents, _browser) = ready(Some(program), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+    agents.update(cx, |agents, cx| {
+        agents.task_action(&agent, TaskAction::Rename("Flights to Lisbon".into()), cx)
+    });
+
+    generate(&agents, &agent, cx);
+    named(&agents, &agent, cx);
+    assert_eq!(card_of(&agents, cx).title.as_ref(), "Flights to Lisbon");
+    assert_eq!(names_ended(&agents, cx), ended(&agent, None));
+}
+
+#[gpui::test]
+fn a_second_ask_while_naming_ends_at_once_and_the_first_keeps_its_undo(cx: &mut TestAppContext) {
+    let program = namer_cli_after("Flights to Lisbon", 1);
+    let (agents, _browser) = ready(Some(program), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+
+    generate_as(&agents, &agent, 1, cx);
+    generate_as(&agents, &agent, 2, cx);
+    assert_eq!(names_ended(&agents, cx), [ended_as(2, &agent, None)]);
+    named(&agents, &agent, cx);
+    assert_eq!(
+        names_ended(&agents, cx),
+        [ended_as(1, &agent, Some((ASKED, false)))]
+    );
+}
+
+#[gpui::test]
+fn an_ask_that_cant_start_ends_at_once_with_nothing_to_undo(cx: &mut TestAppContext) {
+    let program = namer_cli("Flights to Lisbon");
+    let (agents, _browser) = ready(Some(program), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+
+    generate(&agents, "gone", cx);
+    assert_eq!(names_ended(&agents, cx), ended("gone", None));
+    set_found(&agents, Ready::SignedOut, cx);
+    generate(&agents, &agent, cx);
+    assert_eq!(names_ended(&agents, cx), ended(&agent, None));
+    set_found(&agents, Ready::SignedIn, cx);
+    agents.update(cx, |agents, cx| agents.set_threads(false, cx));
+    generate(&agents, &agent, cx);
+    assert_eq!(names_ended(&agents, cx), ended(&agent, None));
+}
+
+#[gpui::test]
+fn an_archived_thread_is_never_handed_to_be_named(cx: &mut TestAppContext) {
+    let program = namer_cli("Flights to Lisbon");
+    let (agents, _browser) = ready(Some(program), cx);
+    let agent = start(&agents, ASKED, cx);
+    cx.run_until_parked();
+
+    agents.update(cx, |agents, cx| agents.dismiss_task(&agent, cx));
+    assert!(!agents.read_with(cx, |agents, _| agents.names_thread(&agent)));
+    generate(&agents, &agent, cx);
+    assert!(!naming(&agents, &agent, cx));
+    assert_eq!(names_ended(&agents, cx), ended(&agent, None));
+}
+
+#[gpui::test]
 fn no_signed_in_cli_names_no_thread(cx: &mut TestAppContext) {
     let program = namer_cli("Flights to Lisbon");
     let (agents, _browser) = ready(Some(program), cx);
@@ -144,7 +219,7 @@ fn no_signed_in_cli_names_no_thread(cx: &mut TestAppContext) {
 
 fn run_folder(agents: &Entity<Agents>, agent: &str, cx: &mut TestAppContext) -> PathBuf {
     agents.read_with(cx, |agents, _| {
-        agents.tasks.naming[agent].folder().to_path_buf()
+        agents.tasks.naming[agent].1.folder().to_path_buf()
     })
 }
 

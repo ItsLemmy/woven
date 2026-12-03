@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use gpui::{Context, Pixels, Point, SharedString, prelude::*};
 
 use super::card::ARCHIVE_THREAD;
@@ -12,6 +14,8 @@ pub(in crate::shell) const GENERATE_NAME: &str = "Generate Name";
 pub(in crate::shell) const NAMING: &str = "Naming…";
 pub(in crate::shell) const MOVE_TO: &str = "Move to";
 pub(in crate::shell) const STOP: &str = "Stop";
+
+static NAMES_ASKED: AtomicU64 = AtomicU64::new(1);
 
 impl Shell {
     pub(in crate::shell) fn thread_card(&self, agent: &str) -> Option<&Card> {
@@ -173,13 +177,15 @@ impl Shell {
             return;
         }
         log!("browser: command generate-name via thread menu");
-        self.names_asked.insert(agent.clone());
-        self.browser.task(agent, TaskAction::GenerateName, cx);
+        let asked = NAMES_ASKED.fetch_add(1, Ordering::Relaxed);
+        self.names_asked.insert(asked);
+        self.browser
+            .task(agent, TaskAction::GenerateName(asked), cx);
     }
 
     pub fn names_ended(&mut self, ended: &[NameEnded], cx: &mut Context<Self>) {
-        for NameEnded { agent, undo } in ended {
-            if !self.names_asked.remove(agent) {
+        for NameEnded { asked, agent, undo } in ended {
+            if !self.names_asked.remove(asked) {
                 continue;
             }
             let Some((title, user_named)) = undo.clone() else {

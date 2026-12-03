@@ -2286,22 +2286,28 @@ fn generate_name_shows_only_with_a_cli_to_name_it(cx: &mut TestAppContext) {
     assert_eq!(titles(&menu), ["Rename…", "", "Archive Thread"]);
 }
 
-fn ask_for_a_name(shell: &Entity<Shell>, host: &Recorder, cx: &mut VisualTestContext) {
+fn ask_for_a_name(shell: &Entity<Shell>, host: &Recorder, cx: &mut VisualTestContext) -> u64 {
     keyed(shell, cx);
     host.names_threads.set(true);
     open_thread_menu(shell, host, cx);
     cx.update(|_, cx| host.choose("Generate Name", cx));
     cx.run_until_parked();
-    assert_eq!(thread_calls(host), ["task task-1 GenerateName"]);
+    let calls = thread_calls(host);
+    let asked = (calls.iter())
+        .find_map(|call| call.strip_prefix("task task-1 GenerateName("))
+        .and_then(|asked| asked.strip_suffix(')')?.parse().ok());
+    asked.unwrap_or_else(|| panic!("{calls:?}"))
 }
 
 fn name_ended(
     shell: &Entity<Shell>,
+    asked: u64,
     undo: Option<(&str, bool)>,
     card: Card,
     cx: &mut VisualTestContext,
 ) {
     let ended = NameEnded {
+        asked,
         agent: card.agent.clone(),
         undo: undo.map(|(title, user_named)| (title.into(), user_named)),
     };
@@ -2320,7 +2326,7 @@ fn undone(host: &Recorder, cx: &mut VisualTestContext) -> Vec<String> {
 #[gpui::test]
 fn generate_name_asks_for_a_name_and_undoes_to_the_one_before(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
-    ask_for_a_name(&shell, &host, cx);
+    let asked = ask_for_a_name(&shell, &host, cx);
 
     let set = |card: Card, cx: &mut VisualTestContext| {
         shell.update(cx, |shell, cx| shell.set_task_cards(vec![card], cx));
@@ -2342,7 +2348,13 @@ fn generate_name_asks_for_a_name_and_undoes_to_the_one_before(cx: &mut TestAppCo
         user_named: true,
         ..card(1, Dot::Done)
     };
-    name_ended(&shell, Some(("Find a flight to Lisbon", false)), named, cx);
+    name_ended(
+        &shell,
+        asked,
+        Some(("Find a flight to Lisbon", false)),
+        named,
+        cx,
+    );
     assert_eq!(
         undone(&host, cx),
         ["task task-1 GiveBackName(\"Find a flight to Lisbon\")"]
@@ -2352,7 +2364,7 @@ fn generate_name_asks_for_a_name_and_undoes_to_the_one_before(cx: &mut TestAppCo
 #[gpui::test]
 fn a_name_that_never_came_leaves_nothing_to_undo(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
-    ask_for_a_name(&shell, &host, cx);
+    let asked = ask_for_a_name(&shell, &host, cx);
     shell.update(cx, |shell, cx| {
         let naming = Card {
             naming: true,
@@ -2364,20 +2376,29 @@ fn a_name_that_never_came_leaves_nothing_to_undo(cx: &mut TestAppContext) {
         title: "Lisbon flights".into(),
         ..card(1, Dot::Done)
     };
-    name_ended(&shell, None, titled_by_its_agent, cx);
+    name_ended(&shell, asked, None, titled_by_its_agent, cx);
     assert_eq!(undone(&host, cx), Vec::<String>::new());
 }
 
 #[gpui::test]
 fn a_name_asked_for_in_another_window_leaves_nothing_to_undo_here(cx: &mut TestAppContext) {
     let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
-    keyed(&shell, cx);
+    let asked = ask_for_a_name(&shell, &host, cx);
     let named = Card {
         title: "Flights to Lisbon".into(),
         user_named: true,
         ..card(1, Dot::Done)
     };
-    name_ended(&shell, Some(("Find a flight to Lisbon", false)), named, cx);
+    let elsewhere = asked + 1;
+    name_ended(
+        &shell,
+        elsewhere,
+        Some(("Find a flight to Lisbon", false)),
+        named.clone(),
+        cx,
+    );
+    assert_eq!(undone(&host, cx), Vec::<String>::new());
+    name_ended(&shell, asked, None, named, cx);
     assert_eq!(undone(&host, cx), Vec::<String>::new());
 }
 

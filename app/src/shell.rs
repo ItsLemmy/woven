@@ -1144,7 +1144,7 @@ pub struct Shell {
     form_going: Option<SpaceForm>,
     focus_form: bool,
     renaming: Option<Renaming>,
-    names_asked: HashSet<SharedString>,
+    names_asked: HashSet<u64>,
     focus_renaming: bool,
     outline_changed: bool,
     dots_drawn: Vec<(u64, u64)>,
