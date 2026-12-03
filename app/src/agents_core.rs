@@ -573,6 +573,10 @@ impl Browser for Core {
             .collect()
     }
 
+    fn space_name(&self, space: u64) -> String {
+        name(bc::bc_space_name, space)
+    }
+
     fn posted(&self, _: u64, _: &App) -> bool {
         false
     }

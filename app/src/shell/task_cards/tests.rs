@@ -13,7 +13,7 @@ use crate::agents::task::Wait;
 use crate::agents::task::{FINDING_KEPT, Message, Who, Word, finding};
 use crate::agents::tier::{Pause, Tier, Why};
 use crate::shell::page_ends::{STOPS_DRAWN, StripStop};
-use crate::shell::{Command, Folders, ROW_HEIGHT, Shell, Slot, recorder::Recorder};
+use crate::shell::{Command, Folders, Naming, ROW_HEIGHT, Shell, Slot, recorder::Recorder};
 
 pub(in crate::shell) fn card(n: u64, dot: Dot) -> Card {
     Card {
@@ -2002,20 +2002,149 @@ fn undo_brings_an_archived_thread_back_to_its_place(cx: &mut TestAppContext) {
     assert_eq!(today(&shell, cx), placed, "not back in its place");
 }
 
-#[gpui::test]
-fn a_threads_menu_archives_it(cx: &mut TestAppContext) {
-    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Working)]);
-    draw(&shell, cx);
-    let line = line_middle(&shell, "task-1", cx);
+fn open_thread_menu(
+    shell: &Entity<Shell>,
+    host: &Recorder,
+    cx: &mut VisualTestContext,
+) -> Vec<(String, Option<usize>, bool)> {
+    draw(shell, cx);
+    let line = line_middle(shell, "task-1", cx);
     host.take();
     cx.simulate_mouse_down(line, gpui::MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(line, gpui::MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
-    let menu = host.menus.borrow().last().cloned().expect("a menu");
-    assert_eq!(menu, [("Archive Thread".into(), true)]);
+    (host.entries.borrow().iter())
+        .map(|entry| (entry.title.to_string(), entry.parent, entry.checked))
+        .collect()
+}
+
+fn titles(menu: &[(String, Option<usize>, bool)]) -> Vec<&str> {
+    menu.iter().map(|(title, ..)| title.as_str()).collect()
+}
+
+fn with_travel(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    shell.update(cx, |shell, cx| {
+        let space = |id: u64, name: &str, profile: u64, agent: &str| {
+            let (name, agent) = (name.to_string().into(), agent.to_string().into());
+            (id, name, None, profile, "".into(), agent, "".into())
+        };
+        shell.set_spaces(
+            vec![
+                space(1, "Space 1", 0, ""),
+                space(2, "Travel", 0, ""),
+                space(3, "Work", 5, ""),
+                space(101, "Find a flight to Lisbon", 0, "Claude"),
+            ],
+            cx,
+        );
+    });
+}
+
+#[gpui::test]
+fn a_threads_menu_renames_moves_stops_and_archives_it(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Working)]);
+    with_travel(&shell, cx);
+    let menu = open_thread_menu(&shell, &host, cx);
+    assert_eq!(
+        titles(&menu),
+        [
+            "Rename…",
+            "Move to",
+            "Space 1",
+            "Travel",
+            "Stop",
+            "",
+            "Archive Thread"
+        ]
+    );
+    assert_eq!(
+        (menu[2].1, menu[2].2, menu[3].1, menu[3].2),
+        (Some(1), true, Some(1), false),
+        "its own Space isn't the one checked: {menu:?}"
+    );
+    cx.update(|_, cx| host.choose("Stop", cx));
+    cx.run_until_parked();
+    assert_eq!(thread_calls(&host), ["task task-1 Stop"]);
+
+    open_thread_menu(&shell, &host, cx);
     cx.update(|_, cx| host.choose("Archive Thread", cx));
     cx.run_until_parked();
     assert_eq!(thread_calls(&host), ["task task-1 Dismiss"]);
+}
+
+#[gpui::test]
+fn an_ended_threads_menu_has_no_stop_and_a_lone_space_no_move(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    let menu = open_thread_menu(&shell, &host, cx);
+    assert_eq!(titles(&menu), ["Rename…", "", "Archive Thread"]);
+}
+
+#[gpui::test]
+fn moving_a_thread_to_a_space_undoes_back_to_where_it_was(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    keyed(&shell, cx);
+    with_travel(&shell, cx);
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Space 1", cx));
+    cx.run_until_parked();
+    assert!(thread_calls(&host).is_empty(), "moved to where it is");
+
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Travel", cx));
+    cx.run_until_parked();
+    assert_eq!(thread_calls(&host), ["task task-1 MoveTo(2)"]);
+    shell.update(cx, |shell, cx| {
+        let moved = Card {
+            home: 2,
+            ..card(1, Dot::Done)
+        };
+        shell.set_task_cards(vec![moved], cx)
+    });
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(thread_calls(&host), ["task task-1 MoveTo(1)"]);
+}
+
+#[gpui::test]
+fn rename_names_the_thread_in_its_line_and_undoes(cx: &mut TestAppContext) {
+    let (shell, host, cx) = with_task_spaces(cx, vec![card(1, Dot::Done)]);
+    keyed(&shell, cx);
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Rename…", cx));
+    draw(&shell, cx);
+    let naming = shell.read_with(cx, |shell, _| {
+        shell.renaming.as_ref().map(|renaming| renaming.naming)
+    });
+    assert!(naming == Some(Naming::Thread(1)), "no field opened");
+    cx.simulate_input("Lisbon weekend");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        thread_calls(&host),
+        ["task task-1 Rename(\"Lisbon weekend\")"]
+    );
+    assert!(shell.read_with(cx, |shell, _| shell.renaming.is_none()));
+
+    shell.update(cx, |shell, cx| {
+        let named = Card {
+            title: "Lisbon weekend".into(),
+            ..card(1, Dot::Done)
+        };
+        shell.set_task_cards(vec![named], cx)
+    });
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(
+        thread_calls(&host),
+        ["task task-1 Rename(\"Find a flight to Lisbon\")"]
+    );
+
+    open_thread_menu(&shell, &host, cx);
+    cx.update(|_, cx| host.choose("Rename…", cx));
+    draw(&shell, cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(thread_calls(&host).is_empty(), "escape renamed it");
 }
 
 #[gpui::test]

@@ -33,6 +33,8 @@ impl What {
     pub const CLOSE_PREVIEW: What = What::quiet("Close Link Preview");
     pub const REMOVE_TAB: What = What::said(super::rows::REMOVE_TIP, "Tab Removed");
     pub const DISMISS_TASK: What = What::quiet("Dismiss Thread");
+    pub const RENAME_THREAD: What = What::quiet("Rename Thread");
+    pub const MOVE_THREAD: What = What::said("Move to Space", "Thread Moved to Space");
     pub const PIN: What = What::quiet("Pin Tab");
     pub const UNPIN: What = What::quiet("Unpin Tab");
     pub const PIN_TABS: What = What::quiet("Pin Tabs");
@@ -236,6 +238,14 @@ pub(super) enum Edit {
     DismissTask(SharedString),
     UndeleteTask(SharedString),
     DeleteTask(SharedString),
+    RenameThread {
+        agent: SharedString,
+        title: SharedString,
+    },
+    MoveThread {
+        agent: SharedString,
+        home: u64,
+    },
     PutBackSuggestion(u64),
     RemoveSuggestion(u64),
     RestoreBoard {
@@ -362,7 +372,9 @@ impl Edit {
             Edit::RestoreTask(_)
             | Edit::DismissTask(_)
             | Edit::UndeleteTask(_)
-            | Edit::DeleteTask(_) => {}
+            | Edit::DeleteTask(_)
+            | Edit::RenameThread { .. }
+            | Edit::MoveThread { .. } => {}
             Edit::PutBackSuggestion(_) | Edit::RemoveSuggestion(_) => {}
             Edit::RestoreBoard { tabs, .. } => tabs.iter_mut().for_each(|tab| tab.rekey(from, to)),
             Edit::DeleteBoard { .. }
@@ -461,6 +473,18 @@ impl Edit {
                     .browser
                     .task(agent.clone(), crate::agents::task::TaskAction::Restore, cx);
                 Some(Edit::DismissTask(agent))
+            }
+            Edit::RenameThread { agent, title } => {
+                let now = shell.thread_card(&agent)?.title.clone();
+                let action = crate::agents::task::TaskAction::Rename(title);
+                shell.browser.task(agent.clone(), action, cx);
+                Some(Edit::RenameThread { agent, title: now })
+            }
+            Edit::MoveThread { agent, home } => {
+                let now = shell.thread_card(&agent)?.home;
+                let action = crate::agents::task::TaskAction::MoveTo(home);
+                shell.browser.task(agent.clone(), action, cx);
+                Some(Edit::MoveThread { agent, home: now })
             }
             Edit::DismissTask(agent) if shell.thread_runs(&agent) => None,
             Edit::DismissTask(agent) => {

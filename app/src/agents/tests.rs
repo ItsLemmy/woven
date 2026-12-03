@@ -18,6 +18,7 @@ const HELD: &str = "The user has this tab until they hand it back. Ask for it wi
 
 #[derive(Default)]
 struct Made {
+    space_names: RefCell<HashMap<u64, &'static str>>,
     window_updating: std::cell::Cell<bool>,
     agent_spaces: RefCell<HashMap<String, u64>>,
     tabs: RefCell<Vec<(u64, u64, &'static str, &'static str)>>,
@@ -691,6 +692,11 @@ impl Browser for Made {
             }
         }
         spaces
+    }
+
+    fn space_name(&self, space: u64) -> String {
+        let names = self.space_names.borrow();
+        (names.get(&space)).map_or(format!("Space {space}"), |name| name.to_string())
     }
 
     fn posted(&self, tab: u64, _: &App) -> bool {
@@ -16379,6 +16385,7 @@ mod sessions {
         assert_eq!(kept[0].1.title, "Pay invoice 88");
     }
 
+    mod placed;
     mod stopped;
 }
 

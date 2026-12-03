@@ -185,6 +185,8 @@ pub struct Record {
     pub card: CardId,
     pub past: Option<Past>,
     pub profile: String,
+    pub space: String,
+    pub named: bool,
     pub nowhere: Option<Nowhere>,
     pub gone: bool,
     pub resumed: Vec<(usize, Tier)>,
@@ -255,6 +257,8 @@ impl Kept {
             card,
             past,
             profile: profile.to_string(),
+            space: String::new(),
+            named: false,
             nowhere: None,
             gone: false,
             resumed: Vec::new(),
@@ -409,6 +413,11 @@ impl Kept {
                     .take(TITLE)
                     .collect();
                 record.past = Some(Past { title, end, at });
+                record.space = (text("space").unwrap_or_default().chars())
+                    .filter(|each| !each.is_control())
+                    .take(TITLE)
+                    .collect();
+                record.named = each.get("named").and_then(Value::as_bool) == Some(true);
                 let left = (each
                     .get("left")
                     .and_then(Value::as_array)
@@ -456,6 +465,12 @@ impl Kept {
                     row["ended"] = json!(past.at);
                     row["profile"] = json!(record.profile);
                     row["card"] = json!(record.card.as_str());
+                    if !record.space.is_empty() {
+                        row["space"] = json!(record.space);
+                    }
+                    if record.named {
+                        row["named"] = json!(true);
+                    }
                     if !record.left.is_empty() {
                         row["left"] = json!(record.left);
                     }

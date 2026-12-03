@@ -1581,3 +1581,44 @@ fn remove_all_and_clear_count_what_they_remove(cx: &mut TestAppContext) {
             .read_with(cx, |agents, _| agents.task(&working).is_some())
     );
 }
+
+#[gpui::test]
+fn a_thread_the_user_renamed_and_moved_comes_back_so(cx: &mut TestAppContext) {
+    let travel = |run: &Run| {
+        let notes = (40, 3, "Notes", "https://www.example.com/notes");
+        run.browser.tabs.borrow_mut().push(notes);
+        run.browser.space_names.borrow_mut().insert(3, "Travel");
+    };
+    let run = Run::new("renamed-moved", cx);
+    travel(&run);
+    let agent = run.start(Cli::Claude, cx);
+    run.ran(1);
+    name_it(&run, &agent, "Lisbon seats", cx);
+    act(
+        &run,
+        &agent,
+        TaskAction::Rename("  Lisbon weekend ".into()),
+        cx,
+    );
+    act(&run, &agent, TaskAction::MoveTo(3), cx);
+    let id = run.id(&agent, cx);
+    run.finish(&agent, cx);
+    let saved = row(&run, &id);
+    assert_eq!(
+        (&saved["title"], &saved["space"], &saved["named"]),
+        (&json!("Lisbon weekend"), &json!("Travel"), &json!(true))
+    );
+    quit(&run, cx);
+
+    let next = next(&run, cx);
+    travel(&next);
+    let past = archive(&next, cx)[0].0.clone();
+    restore(&next, &past, cx);
+    _ = call(&next.agents, &past, "title", json!({ "text": "Seats" }), cx);
+    cx.run_until_parked();
+    (next.agents).read_with(cx, |agents, cx| {
+        let task = agents.task(&past).unwrap();
+        assert_eq!((task.home, task.title.as_ref()), (3, "Lisbon weekend"));
+        assert_eq!(agents.cards(3, cx).len(), 1);
+    });
+}

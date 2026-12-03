@@ -282,6 +282,7 @@ pub trait Browser {
     fn has_profile(&self, profile: &str) -> bool;
     fn private_space(&self, space: u64) -> bool;
     fn user_spaces(&self, profile: &str) -> Vec<u64>;
+    fn space_name(&self, space: u64) -> String;
     fn posted(&self, tab: u64, cx: &App) -> bool;
     fn request(&self, agent: &str, tab: u64, request: u64, sent: &request::Request);
     fn read(&self, profile: u64, read: u64, url: &str, max_bytes: usize, timeout_ms: i64);

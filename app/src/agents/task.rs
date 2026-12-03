@@ -27,6 +27,7 @@ pub mod ilo;
 mod log_of;
 mod looped;
 mod pick_up;
+mod placed;
 pub(super) mod revoke;
 pub(super) mod switched;
 pub use revoke::FolderInUse;
@@ -51,6 +52,8 @@ fn as_title(text: &str) -> String {
 }
 
 pub const RENAMING: Duration = Duration::from_secs(60);
+
+pub const USER_NAMED: &str = "The user named this task, so it keeps their name.";
 
 pub const NAMED_RECENTLY: &str =
     "The task was named under a minute ago; name it again when you move on to another task.";
@@ -431,6 +434,7 @@ pub struct Task {
     pub page: Option<AskedOn>,
     pub title: SharedString,
     pub(super) named: Option<Instant>,
+    pub(super) user_named: bool,
     pub(super) asked_at: Instant,
     pub model: SharedString,
     pub(super) model_id: Option<String>,
@@ -756,6 +760,8 @@ pub enum TaskAction {
     OpenTab(u64),
     Delete,
     Undelete,
+    Rename(SharedString),
+    MoveTo(u64),
     SignIn,
     CancelSignIn,
     SetTier(Tier),
@@ -1179,6 +1185,8 @@ impl Agents {
             TaskAction::OpenTab(tab) => return (self.open_result(agent, Some(tab), cx), None),
             TaskAction::Delete => self.delete_task(agent, true, cx),
             TaskAction::Undelete => self.delete_task(agent, false, cx),
+            TaskAction::Rename(name) => self.rename_task(agent, &name, cx),
+            TaskAction::MoveTo(space) => self.move_task(agent, space, cx),
             TaskAction::SignIn => self.sign_in_for_task(agent, cx),
             TaskAction::CancelSignIn => self.cancel_sign_in_for_task(agent),
             TaskAction::SetTier(_) if self.just_stopped(agent) => {}
@@ -2074,6 +2082,7 @@ impl Agents {
             waiting: None,
             writing: None,
             named: None,
+            user_named: false,
             tier,
             stops: Vec::new(),
             stopped_turns: Vec::new(),
@@ -3573,6 +3582,14 @@ impl Agents {
             _ = reply.send(ToolResult::error("There's no task under way to name."));
             return;
         };
+        if task.user_named {
+            let title = task.title.clone();
+            self.note(agent, connection, "title", "", USER_NAMED);
+            _ = reply.send(ToolResult::text(format!(
+                "The user named this task “{title}”, so it keeps their name."
+            )));
+            return;
+        }
         let kept = page::clip(text, TITLE_KEPT);
         let shown = as_title(text);
         let named = match task.named {
@@ -4017,6 +4034,7 @@ impl Agents {
             waiting: None,
             writing: None,
             named: None,
+            user_named: false,
             tier,
             stops: Vec::new(),
             stopped_turns: Vec::new(),

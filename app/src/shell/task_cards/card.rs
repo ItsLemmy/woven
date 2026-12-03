@@ -228,8 +228,10 @@ impl Shell {
         let opacity = coming.map_or(1., |ease| ease.at(now));
         let agent = card.agent.clone();
         let hovered = self.task_list.hovered == Some(n) && !self.page_keyed;
-        let close = hovered.then(|| self.thread_close(n, agent.clone(), cx));
-        let body = self.card_line_with(card, placed.form, framed == Framed::Own, close);
+        let field = (self.thread_renaming(n)).map(|renaming| self.naming_field(renaming, cx));
+        let renaming = field.is_some();
+        let close = (hovered && !renaming).then(|| self.thread_close(n, agent.clone(), cx));
+        let body = self.card_line_with(card, placed.form, framed == Framed::Own, close, field);
         let mut name = card.title.to_string();
         if outside(card) {
             name = format!("{name}, {}", card.name);
@@ -307,6 +309,9 @@ impl Shell {
                 shell.hover_tip(tip, cx);
             }))
             .on_click(cx.listener(move |shell, _, _, cx| {
+                if renaming {
+                    return;
+                }
                 log!("browser: command show-task via task card");
                 shell.show_line(agent.clone(), cx)
             }));
@@ -337,21 +342,6 @@ impl Shell {
                 log!("browser: command archive-thread via sidebar");
                 shell.dismiss_task(agent.clone(), cx)
             }))
-    }
-
-    pub(in crate::shell) fn thread_menu(
-        &mut self,
-        agent: SharedString,
-        position: gpui::Point<gpui::Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        self.end_hovers(cx);
-        let action: crate::shell::menus::MenuAction = Box::new(move |shell, cx| {
-            log!("browser: command archive-thread via thread menu");
-            shell.dismiss_task(agent.clone(), cx)
-        });
-        let items = vec![(crate::shell::MenuEntry::new(ARCHIVE_THREAD, true), action)];
-        self.show_menu(items, position, None, cx);
     }
 
     pub(super) fn card_framed(&self, card: &Card) -> Framed {
@@ -413,7 +403,7 @@ impl Shell {
     }
 
     pub(in crate::shell) fn card_line(&self, card: &Card, form: Form, shown: bool) -> AnyElement {
-        self.card_line_with(card, form, shown, None)
+        self.card_line_with(card, form, shown, None, None)
     }
 
     fn card_line_with(
@@ -422,6 +412,7 @@ impl Shell {
         form: Form,
         shown: bool,
         close: Option<gpui::Stateful<gpui::Div>>,
+        field: Option<gpui::Div>,
     ) -> AnyElement {
         #[cfg(test)]
         LINES.with_borrow_mut(|lines| lines.push((card.title.clone(), form)));
@@ -466,7 +457,10 @@ impl Shell {
             .items_center()
             .gap(px(GLYPH_GAP))
             .child(mark)
-            .child(self.card_title(card, weight, ink))
+            .child(match field {
+                Some(field) => field.into_any_element(),
+                None => self.card_title(card, weight, ink).into_any_element(),
+            })
             .children(dot)
             .children(from)
             .children(close);

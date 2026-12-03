@@ -570,6 +570,7 @@ impl Shell {
                 self.change(Prop::FolderName(folder), Value::Text(name), cx)
             }
             Naming::Folder(_) => {}
+            Naming::Thread(n) => self.name_thread(n, name, cx),
             Naming::Profile(profile) => {
                 let listed = self
                     .profiles

@@ -3,6 +3,7 @@ mod glyph;
 mod motion;
 #[cfg(test)]
 pub(super) mod tests;
+mod thread_menu;
 
 pub(in crate::shell) use card::from_mark;
 #[cfg(test)]

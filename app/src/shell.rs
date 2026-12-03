@@ -867,13 +867,14 @@ enum Naming {
     PinnedUrl(u64),
     Folder(u64),
     Profile(u64),
+    Thread(u64),
 }
 
 impl Naming {
     fn tab(self) -> Option<u64> {
         match self {
             Naming::Tab(tab) | Naming::Split(tab) | Naming::PinnedUrl(tab) => Some(tab),
-            Naming::Space(_) | Naming::Folder(_) | Naming::Profile(_) => None,
+            Naming::Space(_) | Naming::Folder(_) | Naming::Profile(_) | Naming::Thread(_) => None,
         }
     }
 }

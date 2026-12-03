@@ -1612,7 +1612,12 @@ impl Shell {
         self.browser.move_tab(tab, true, folder, 0, cx);
     }
 
-    fn space_entry(&self, space: u64, name: impl Into<SharedString>, enabled: bool) -> MenuEntry {
+    pub(super) fn space_entry(
+        &self,
+        space: u64,
+        name: impl Into<SharedString>,
+        enabled: bool,
+    ) -> MenuEntry {
         let found = self.spaces.iter().find(|each| each.id == space);
         let icon = found.map_or("", |each| &each.icon);
         let color = found.and_then(|each| each.color);

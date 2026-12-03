@@ -394,9 +394,14 @@ impl Agents {
         let Some(record) = self.tasks.kept.of_mut(agent) else {
             return;
         };
-        let mut home = match record.profile.is_empty() {
+        let (profile, space) = (record.profile.clone(), record.space.clone());
+        let mut home = match profile.is_empty() {
             true => 0,
-            false => self.browser.profile_space(&record.profile),
+            false => (self.kept_home(&profile, &space))
+                .unwrap_or_else(|| self.browser.profile_space(&profile)),
+        };
+        let Some(record) = self.tasks.kept.of_mut(agent) else {
+            return;
         };
         record.nowhere = match home {
             0 if self.browser.has_profile(&record.profile) => Some(Nowhere::NoSpace),
@@ -620,7 +625,13 @@ impl Agents {
                 reading.push((agent.clone(), card));
             }
             self.tasks.dismissed.push_back(agent.clone());
-            (self.tasks.tasks).push(Task::past(agent, road.clone(), name, past));
+            let mut task = Task::past(agent, road.clone(), name, past);
+            task.user_named = self
+                .tasks
+                .kept
+                .of(&task.agent)
+                .is_some_and(|kept| kept.named);
+            (self.tasks.tasks).push(task);
         }
         if !left.is_empty() {
             log!("browser: {} tasks of a run before are kept", left.len());
@@ -886,6 +897,7 @@ impl Task {
             waiting: None,
             writing: None,
             named: None,
+            user_named: false,
             tier: Tier::default(),
             stops: Vec::new(),
             stopped_turns: Vec::new(),
