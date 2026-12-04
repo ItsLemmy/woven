@@ -1,6 +1,6 @@
 use gpui::{
-    App, BoxShadow, ClickEvent, ElementId, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Window, div, point, prelude::*, px, rgba,
+    AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, IntoElement, ParentElement,
+    RenderOnce, SharedString, Styled, Window, div, point, prelude::*, px, rgba,
 };
 
 use crate::tokens::{Theme, radius, size, space, text};
@@ -8,6 +8,7 @@ use crate::tokens::{Theme, radius, size, space, text};
 pub const LABEL_LEFT: f32 = space::CELL_PAD + size::ICON + space::CELL_GAP;
 pub const LIST_WIDTH: f32 = size::SHEET - 2. * space::SHEET_PAD;
 pub const TILE_WIDTH: f32 = (LIST_WIDTH - space::GRID_GAP) / 2.;
+const HOVER: &str = "cell";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -27,6 +28,8 @@ pub struct Cell {
     icon: SharedString,
     label: SharedString,
     cue: Option<(SharedString, u32)>,
+    trail: Vec<AnyElement>,
+    reveal: Vec<AnyElement>,
     look: Look,
     on_click: Option<OnClick>,
 }
@@ -46,6 +49,8 @@ impl Cell {
             icon: icon.into(),
             label: label.into(),
             cue: None,
+            trail: Vec::new(),
+            reveal: Vec::new(),
             look: Look::Plain,
             on_click: None,
         }
@@ -53,6 +58,16 @@ impl Cell {
 
     pub fn cue(mut self, cue: impl Into<SharedString>, color: u32) -> Self {
         self.cue = Some((cue.into(), color));
+        self
+    }
+
+    pub fn trail(mut self, trail: impl IntoElement) -> Self {
+        self.trail.push(trail.into_any_element());
+        self
+    }
+
+    pub fn reveal(mut self, reveal: impl IntoElement) -> Self {
+        self.reveal.push(reveal.into_any_element());
         self
     }
 
@@ -78,6 +93,27 @@ pub fn line(color: u32) -> BoxShadow {
         spread_radius: px(0.5),
         inset: false,
     }
+}
+
+pub fn link(
+    id: impl Into<ElementId>,
+    theme: &Theme,
+    label: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex_none()
+        .ml(px(space::LINK_GAP))
+        .text_size(px(text::CUE))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgba(theme.ink2))
+        .hover(|link| link.text_color(rgba(theme.ink)))
+        .child(label.into())
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            on_click(event, window, cx);
+        })
 }
 
 pub fn monogram(theme: &Theme, side: f32, letter: impl Into<SharedString>) -> impl IntoElement {
@@ -122,6 +158,17 @@ impl RenderOnce for Cell {
                         .text_size(px(text::CUE))
                         .text_color(rgba(color))
                         .child(cue),
+                )
+            })
+            .children(self.trail)
+            .when(!self.reveal.is_empty(), |cell| {
+                cell.group(HOVER).child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .invisible()
+                        .group_hover(HOVER, |reveal| reveal.visible())
+                        .children(self.reveal),
                 )
             });
         let cell = match self.look {

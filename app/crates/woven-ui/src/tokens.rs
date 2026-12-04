@@ -113,6 +113,10 @@ pub mod radius {
     pub const SHEET: f32 = 24.;
     pub const BEZEL: f32 = 3.;
     pub const ICON: f32 = 4.5;
+    pub const CAPSULE: f32 = 15.;
+    pub const FIELD: f32 = 24.;
+    pub const BAR: f32 = 18.;
+    pub const SEGMENT: f32 = 13.;
 }
 
 pub mod space {
@@ -128,6 +132,11 @@ pub mod space {
     pub const RAIL_SECTION: f32 = 15.;
     pub const SHEET_SECTION: f32 = 22.;
     pub const FOOT: f32 = 9.;
+    pub const CAPSULE_TOP: f32 = 7.;
+    pub const FIELD_PAD: f32 = 10.;
+    pub const RULE: f32 = 7.;
+    pub const TITLE_PAD: f32 = 4.;
+    pub const LINK_GAP: f32 = 5.;
 }
 
 pub mod size {
@@ -142,6 +151,19 @@ pub mod size {
     pub const SPACE_HEADER: f32 = 46.;
     pub const BEZEL_TICK: f32 = 4.;
     pub const SHADOW_ROOM: f32 = 12.;
+    pub const CAPSULE_WIDTH: f32 = 340.;
+    pub const CAPSULE_HEIGHT: f32 = 30.;
+    pub const FIELD: f32 = 620.;
+    pub const FIELD_LINE: f32 = 38.;
+    pub const FIND: f32 = 420.;
+    pub const BLANK: f32 = 440.;
+    pub const BAR: f32 = 36.;
+    pub const DAY: f32 = 32.;
+    pub const TOGGLE_WIDTH: f32 = 30.;
+    pub const TOGGLE_HEIGHT: f32 = 18.;
+    pub const STEP: f32 = 22.;
+    pub const SEGMENT: f32 = 26.;
+    pub const FIELD_ROWS: usize = 6;
 }
 
 pub mod text {
@@ -149,6 +171,11 @@ pub mod text {
     pub const CUE: f32 = 12.;
     pub const SPACE: f32 = 15.;
     pub const MONOGRAM: f32 = 10.;
+    pub const QUERY: f32 = 16.;
+    pub const BAR: f32 = 13.5;
+    pub const HOST: f32 = 12.5;
+    pub const TITLE: f32 = 17.;
+    pub const DAY: f32 = 11.5;
 }
 
 pub mod motion {
@@ -275,6 +302,15 @@ mod tests {
         assert_eq!(radius::RAIL, size::RAIL / 2.);
         assert_eq!(radius::BEZEL, size::BEZEL / 2.);
         const { assert!(motion::APPROACH < motion::LEAVE) };
+    }
+
+    #[test]
+    fn the_capsule_and_its_bars_are_pills_and_the_field_is_rounder_than_a_cell() {
+        assert_eq!(radius::CAPSULE, size::CAPSULE_HEIGHT / 2.);
+        assert_eq!(radius::BAR, size::BAR / 2.);
+        assert_eq!(radius::SEGMENT, size::SEGMENT / 2.);
+        const { assert!(radius::CELL < radius::FIELD && radius::FIELD <= radius::SHEET) };
+        const { assert!(size::CAPSULE_WIDTH < size::BLANK && size::FIND < size::FIELD) };
     }
 
     #[test]

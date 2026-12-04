@@ -1,3 +1,4 @@
+use crate::edge_sense::Edge;
 use crate::tokens::{motion, size, space};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub enum Dwell {
 pub struct Chrome {
     mode: Mode,
     page_shown: bool,
+    edge: Edge,
     near: bool,
     rail_hovered: bool,
 }
@@ -29,6 +31,7 @@ impl Chrome {
         Self {
             mode: Mode::Rail,
             page_shown,
+            edge: Edge::Busy,
             near: true,
             rail_hovered: false,
         }
@@ -39,7 +42,7 @@ impl Chrome {
     }
 
     fn resting(&self) -> Mode {
-        match self.near || !self.page_shown {
+        match self.near || !self.page_shown || self.edge == Edge::Clear {
             true => Mode::Rail,
             false => Mode::Bezel,
         }
@@ -99,6 +102,15 @@ impl Chrome {
 
     pub fn page_shown(&mut self, shown: bool) -> Dwell {
         self.page_shown = shown;
+        self.settle()
+    }
+
+    pub fn edge(&mut self, edge: Edge) -> Dwell {
+        self.edge = edge;
+        self.settle()
+    }
+
+    fn settle(&mut self) -> Dwell {
         match self.mode {
             Mode::Sheet => Dwell::Keep,
             _ => self.rest(),
@@ -224,6 +236,37 @@ mod tests {
         chrome.dwell_elapsed();
         chrome.pointer_at(SHEET_RIGHT + 200.);
         assert_eq!(chrome.mode(), Mode::Bezel);
+    }
+
+    #[test]
+    fn a_page_with_a_clear_left_edge_keeps_the_rail_open() {
+        let mut chrome = reading();
+        assert_eq!(chrome.mode(), Mode::Bezel);
+        chrome.edge(Edge::Clear);
+        assert_eq!(chrome.mode(), Mode::Rail);
+        chrome.pointer_at(900.);
+        assert_eq!(
+            chrome.mode(),
+            Mode::Rail,
+            "nothing under the rail to yield to"
+        );
+        chrome.edge(Edge::Busy);
+        assert_eq!(chrome.mode(), Mode::Bezel);
+        chrome.pointer_at(motion::APPROACH);
+        assert_eq!(
+            chrome.mode(),
+            Mode::Rail,
+            "the pointer still wakes a busy edge"
+        );
+    }
+
+    #[test]
+    fn a_new_verdict_leaves_an_open_sheet_alone() {
+        let mut chrome = Chrome::new(true);
+        chrome.rail_hovered(true);
+        chrome.dwell_elapsed();
+        assert_eq!(chrome.edge(Edge::Clear), Dwell::Keep);
+        assert_eq!(chrome.mode(), Mode::Sheet);
     }
 
     #[test]

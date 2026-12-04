@@ -67,6 +67,19 @@ impl Snapshot {
     }
 }
 
+pub fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match authority.split_once(']') {
+        Some((v6, _)) if authority.starts_with('[') => &authority[..=v6.len()],
+        _ => authority.split(':').next().unwrap_or(authority),
+    };
+    host.strip_prefix("www.").unwrap_or(host)
+}
+
 pub fn monogram(title: &str) -> String {
     title
         .chars()
@@ -175,6 +188,15 @@ mod tests {
             (row.lead.as_ref(), row.active, row.needs_you),
             ("codex", 2, true)
         );
+    }
+
+    #[test]
+    fn a_host_is_the_url_without_scheme_credentials_port_path_or_www() {
+        assert_eq!(host("https://www.github.com/woven/pull/1"), "github.com");
+        assert_eq!(host("http://user:pw@example.com:8080/a?b#c"), "example.com");
+        assert_eq!(host("example.org"), "example.org");
+        assert_eq!(host("http://[::1]:3000/"), "[::1]");
+        assert_eq!(host(""), "");
     }
 
     #[test]
