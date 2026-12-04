@@ -1956,7 +1956,7 @@ painted(() => document.title = "fields");
   outline=$(call snapshot "{\"tab\":$agent_tab}")
   printf '%s\n' "$outline" > "$out/mcp-outline.txt"
   case "$outline" in
-    "Tab $agent_tab: drafted"*"Fields for the agents check."*"(password: off limits)"*) ;;
+    "Tab $agent_tab: sent"*"Fields for the agents check."*"(password: off limits)"*) ;;
     *) fail "the fields page's outline was: $outline" ;;
   esac
   for secret in $secrets; do
