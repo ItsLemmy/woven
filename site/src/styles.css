@@ -2743,6 +2743,12 @@ details.kind li + li {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+
   .pressed img {
     transition: none;
   }

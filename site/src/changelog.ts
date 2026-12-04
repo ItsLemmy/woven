@@ -461,7 +461,7 @@ export const RELEASES: Release[] = [
         kind: "new",
         area: "Screen readers",
         only: ["windows"],
-        text: "On Windows, a screen reader hears the control that has the keyboard, and the page you go back to says the control you land on.",
+        text: "A screen reader hears the control that has the keyboard, and the page you go back to says the control you land on.",
       },
       {
         kind: "fixed",
@@ -805,7 +805,7 @@ export const RELEASES: Release[] = [
         kind: "changed",
         area: "Mini Player",
         only: ["mac", "windows"],
-        text: "On the Mac and Windows, a Mini Player thrown toward a corner settles there, and one let go near an edge settles along it.",
+        text: "A Mini Player thrown toward a corner settles there, and one let go near an edge settles along it.",
       },
       {
         kind: "changed",
@@ -1912,7 +1912,7 @@ export const RELEASES: Release[] = [
         kind: "changed",
         area: "Little ilo",
         only: ["mac"],
-        text: "On the Mac it grows in from under the pointer.",
+        text: "Little ilo grows in from under the pointer.",
       },
       {
         kind: "new",

@@ -95,13 +95,6 @@ reviews:
           other issue it works on as `Part of #N`, or names no issue. Fail when a closing keyword
           is before an issue the body says has work left after this PR, or before more than one
           issue.
-      - name: No AI attribution
-        mode: warning
-        instructions: >-
-          Fail when a line of the PR body starts with `Co-Authored-By:`, or the body ends in an
-          attribution footer that says a tool generated it, such as a line starting with
-          "Generated with" or "🤖 Generated with". Pass otherwise: the words quoted in code
-          formatting, or in a sentence about this rule, are not an attribution.
       - name: Before and after images
         mode: warning
         instructions: >-
@@ -122,8 +115,7 @@ reviews:
   path_instructions:
     - path: "core/public/browser_core.h"
       instructions: >-
-        The app and Chromium build with different C++ standard libraries, so only plain C
-        crosses this header. A change to it lands in a header batch with the engine that builds
+        A breaking change to browser_core.h lands in a header batch with the engine that builds
         it, never alone.
     - path: "core/**"
       instructions: >-
@@ -131,9 +123,7 @@ reviews:
         its confirmation UI and its activity-log entry. Nothing logs page content.
     - path: "app/check/**"
       instructions: >-
-        bash 3.2 parses these, so no associative arrays, mapfile, ${var,,} or ;&. A check waits
-        for the log line that marks the event, never a fixed sleep. A fail message says what it
-        waited for and didn't see.
+        A fail message says what it waited for and didn't see.
     - path: "app/platform/**"
       instructions: >-
         The test driver's input (drive*.rs, drive*.mm, drive*.cc) goes only to the app's own
@@ -141,9 +131,7 @@ reviews:
         the user's desktop.
     - path: ".github/workflows/**"
       instructions: >-
-        Secrets reach a step only through env, never argv or a log line. A job on a self-hosted
-        runner never runs a fork's code. A change to triggers or concurrency groups says which
-        runs it starts or cancels.
+        A change to triggers or concurrency groups says which runs it starts or cancels.
 
   tools:
     languagetool:

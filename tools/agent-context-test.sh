@@ -71,5 +71,13 @@ status=$?
 "$here/tools/agent-context.sh" --source no-such-rev > "$scratch/out" 2>&1 &&
   fail "a revision that isn't a commit passed"
 
+printf '# minimal\n' > AGENTS.md
+git add AGENTS.md
+commit -m "no md links"
+"$here/tools/agent-context.sh" HEAD > "$scratch/out" 2>&1 ||
+  fail "agent-context.sh failed when AGENTS.md links no .md files"
+grep -q '10  AGENTS.md' "$scratch/out" ||
+  fail "agent-context.sh did not report AGENTS.md size with zero links"
+
 [ "$failed" = 0 ] && echo "agent-context-test: every case passed."
 exit "$failed"

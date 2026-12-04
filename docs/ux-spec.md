@@ -90,55 +90,18 @@ Calls decided against Arc or Dia so they aren't re-added by accident:
 
 ## Security and cross-cutting constraints
 
-Non-obvious invariants and traps whose reasons aren't obvious from reading code alone:
+Non-obvious invariants whose rationale isn't obvious from reading code alone:
 
-- **Passwords & agent handoff.** Blink's reveal eye shows only a password the user typed into an empty field (never an autofilled or page-set one) and masks again on blur. Whenever a tab becomes an agent's (session start or user handback), the core blurs the page first so an agent's screenshot can never reveal a password the user typed.
-- **Scripts (AppleScript, macOS).** Settings › Agents' "Let scripts control the browser" is off by default (#704) because macOS's Automation prompt grants access to the sending terminal app, which admits every process running under it — agents included. woven answers only its own dictionary (`app/platform/mac/woven.sdef`), never Chromium's, and never runs page JavaScript.
-- **Agent request card sanitization (#3548).** Any state-changing agent request carries the agent's own plain-text sentence (≤ 500 chars; refused if missing/longer). Before display, strip direction overrides and invisible characters (keeping joiners/emoji selectors), normalize whitespace/control/blank glyphs to spaces, and collapse double quotes and runs of single quotes to one single mark so the agent cannot close its own quotes or impersonate browser-verified facts. In the raw inspector ("See the whole request"), escape control/invisible/direction/non-space whitespace characters as `\u{…}` on a darker plate and escape literal `\u{` as `\u{005C}u{` so unmarked escapes are always the browser's. Strip client names trying to impersonate woven or "the browser" to `MCP client`.
-- **Agent action allowlist (`bc_agent_may_act`).** Agents get only page actions (back, click, close_tab, forward, hand_off, navigate, press_key, read_page, screenshot, scroll, select_option, snapshot, type). The core explicitly refuses `ad_blocking`, `devtools`, `passwords`, `profile_settings` and any unlisted action with a logged reason, without starting a session (principle 3).
-- **Sync invariants.**
-  - *Forward compatibility:* if a newer woven writes Spaces in a format or field this version cannot read in full, this device stops syncing Spaces (prompting an update) rather than overwriting unknown data, while continuing to sync everything else.
-  - *Which computer shows a tab (#3470):* each computer keeps one record listing the Today tabs its windows show, written 2 minutes after the list changes and renewed at most once a day, only while someone is using the computer. Other computers don't auto-archive those tabs until the record drops them, that computer signs out (deleting its records) or leaves the account's device list, or 30 days pass from the record's own time; after a launch, a wake or a relay reconnect they archive nothing until they've downloaded the account's Spaces, or for 2 minutes if they can't. Its id (`shown:` and the computer's sync ID) is no UUID, so a version without it drops the record instead of stopping; a new field on a Space, pin or tab would stop every older computer and phone.
-  - *Server blindness:* synced data is end-to-end encrypted with the account secret; the server knows a device only by its kind (e.g., "woven on Mac"), never by its name.
-  - *First Space on a new device:* when initial sync brings the account's Spaces to a fresh device, the untouched default Space (no user name, icon, pinned tabs, folders or favorites — onboarding colour alone doesn't keep it) is replaced, moving its Today tabs to the top of the account's first Space so nothing open is lost.
-- **Ad blocking.** Ships upstream uBlock Origin (not Helium's fork) because upstream releases are what users and list authors test. No site is trusted by default, including YouTube (owner 2026-10-29). Its housekeeping timers are patched (`app/fetch-ublock.sh`) to run once after work rather than re-arming, so they never wake an idle browser (principle 1). As a Manifest V2 extension, it relies on ungoogled-chromium's Manifest V2 patch.
+- **Passwords & agent handoff.** Whenever a tab becomes an agent's (session start or user handback), the core blurs the page first so Blink's reveal eye masks any typed password before an agent screenshot.
+- **Scripts (AppleScript, macOS).** "Let scripts control the browser" is off by default (#704) because macOS Automation grants access to the parent terminal app, admitting every child process (including agents). Answer only `app/platform/mac/woven.sdef`, never Chromium's dictionary or page JS.
+- **Sync backward/forward compatibility.** The `shown:<sync-id>` record deliberately uses a non-UUID id so older versions drop it instead of halting sync; adding fields to Spaces/pins/tabs halts older devices (`core/sync_spaces_newer_unittest.cc`). Sync server knows device kind only, never name.
+- **Ad blocking.** Ships upstream uBlock Origin (no default exceptions, including YouTube, owner 2026-10-29), patched (`app/fetch-ublock.sh`) so housekeeping timers never re-arm while idle.
 
 ## Keyboard and mouse
 
-- **Focus and precedence.** Chrome's reserved commands reach woven before the page (New Tab, New Window, New Incognito Window, Close Tab, Close Window, Reopen Closed Tab, Next/Previous Tab, Quit); extensions can't take them. Other browser keys fire only if the page doesn't keep them, or on a second press within 1 s (repeats ignored on macOS), or when set to **Prefer woven** in Settings › Shortcuts. Where Arc and Dia clash, Arc's key wins (*2026-10-25, owner to confirm*).
-- **Off the Mac (Linux and Windows).** Ctrl replaces ⌘ and Alt replaces ⌃, except ⌃Tab stays Ctrl+Tab (Alt+Tab is the desktop's). woven's bindings win over Chrome's on clashes (`Alt+1–9` Spaces, `Ctrl+1–9` tabs, `Ctrl+Shift+C` Copy URL, `Ctrl+S` toggle sidebar, `Ctrl+J` jump to selection, `Ctrl+Shift+J` downloads; Chrome's DevTools stays on `F12`/`Ctrl+Alt+I` and Save Page on `Ctrl+Shift+S`). Chrome's Alt navigation stays Chrome's (`Alt+←`/`Alt+→` back/forward, `Alt+D` URL, `Alt+F4` close), so ⌃D Developer Mode has no default key off macOS. Off the Mac a shortcut shows that keyboard's own keys: modifiers are the PC's (`Ctrl`, `Alt`, `Shift`, `Super`), never `⌘`, `⌥` or `⌃`; other keys use the symbol a PC keyboard prints where one exists (`↩`, `⇥`, `⌫`, arrows) and the word where the key is labelled with a word (`Esc`, `Del`, `Home`, `End`, `Page Up`, `Page Down`) (owner 2026-12-01).
-- **Rebinding.** Every command is rebindable in Settings › Shortcuts (stored per profile, no agent path) except Quit (⌘Q), Undo (⌘Z), ⌃Tab switcher, system Hide/Minimize/Edit/full screen, and reserved commands stay reserved on their new keys.
-
-| Action | Arc | Dia | woven |
-|---|---|---|---|
-| New tab / window / incognito / blank | ⌘T / ⌘N / ⇧⌘N / ⌃⌘N | ⌘T / ⌘N / ⇧⌘N / — | Arc's |
-| Command bar on current URL | ⌘L | ⌘L | ⌘L |
-| Close tab / window | ⌘W / ⇧⌘W | ⌘W / ⇧⌘W | ⌘W / ⇧⌘W (⌘W with no tab closes window) |
-| Reopen closed tab / Clear Today | ⇧⌘T / ⇧⌘K | ⇧⌘T / ⇧⌘K | ⇧⌘T / ⇧⌘K |
-| Pin tab / Back to pinned URL | ⌘D / none | — / ⌘↩ | ⌘D / ⌘↩ |
-| Toggle sidebar / Library | ⌘S / ⇧⌘L | ⌘S / — | ⌘S / ⇧⌘L |
-| Little woven / open in main window | ⌥⌘N / ⌘O | — | Arc's |
-| Switch Space 1–9 / next / prev | ⌃1–⌃9 / ⌥⌘→ / ⌥⌘← | ⌃1–⌃9 | Arc's |
-| Next / previous tab | ⌥⌘↓ / ⌥⌘↑, ⌘} / ⌘{ | ⇧⌘] / ⇧⌘[, ⌥⌘ arrows | Arc's |
-| Select tab 1–8 / last | ⌘1–⌘8 / ⌘9 (pinned first) | ⌘1–⌘8 / ⌘9 (sidebar order) | Dia's (Settings switches for favorites & 9th tab) |
-| Recent tabs switcher | ⌃Tab | ⌃Tab / ⌃⇧Tab | ⌃Tab / ⌃⇧Tab (switcher while ⌃ held, owner 2026-11-15) |
-| Search tabs | none | ⇧⌘A | ⇧⌘A |
-| Split: add / close / focus panes | ⌃+ / ⌃⇧- / ⌃⇧] [ (splits), ⌃⇧1–4 | ⌃⇧= / — / ⌃⇧] [ (panes), ⌃⇧1–4 | ⌃+ / ⌃⇧- / Dia's pane focus *interim* |
-| New note / New Board | ⌃⇧N / ⌃⇧E (New Easel) | — | Arc's |
-| Find / next / prev / jump | ⌘F / ⌘G / ⇧⌘G / ⌘J | same | same (⌘E / ⌥⌘F open) |
-| Copy URL / Markdown / Quote | ⇧⌘C / ⌥⇧⌘C / ⌃⇧⌘C | ⇧⌘C / ⌥⇧⌘C / — | ⇧⌘C / ⌥⇧⌘C (Quote open) |
-| Paste URL as new tab / Match style | ⌥⌘V / ⇧⌘V | — | Arc's |
-| Downloads / Save / Print / Capture | ⇧⌘J / ⇧⌘S / ⌘P / ⇧⌘2 | ⇧⌘J / ⇧⌘S / ⌘P / — | Arc's |
-| DevTools / Console / Inspect / Source | ⌥⌘I / ⌥⌘J / ⌥⌘C / ⌥⌘U | + F12 | same + F12 |
-| Developer Mode | ⌃D | — | ⌃D (macOS only; unreserved) |
-| Back / forward / reload / force / stop | ⌘[ / ⌘] / ⌘R / ⇧⌘R / ⌘. | + ⌘← / ⌘→ | same + Esc stop |
-| Zoom actual / in / out | ⌘0 / ⌘+ / ⌘- | same | same + hidden ⌘= |
-| History / Clear browsing data | ⌘Y / — | ⌘Y / ⇧⌘⌫ | ⌘Y / ⇧⌘⌫ (unreserved) |
-| Full screen / Settings | ⌃⌘F / ⌘, | Globe-F / ⌘, | Globe-F + ⌃⌘F / ⌘, |
-
-Note: Arc's ⌃Space (Reveal Current Tab) has no default key here because macOS reserves ⌃Space for IME input-source switching.
-
-**Mouse modifiers.** ⌘-click / middle-click opens a background tab (and on back/forward/reload opens the target behind, loading when shown); ⇧⌘-click opens in foreground; ⇧-click opens Peek (owner 2026-11-02, #1370); ⌥-click opens a link in a split pane (owner 2026-10-30, over Chrome's download); ⌥⌘-click opens Little woven (owner 2026-10-29; split pane in private windows). On Linux, `Shift+Alt-click` mirrors every ⌥-click because Openbox and Xfce capture plain `Alt-click` (#2755). Double-click a tab row to rename it.
+- **Focus and precedence.** Reserved commands reach woven before the page; other keys fire if unhandled, on a second press within 1 s, or under **Prefer woven**. Where Arc and Dia clash, Arc's key wins (*2026-10-25, owner to confirm*).
+- **Off macOS (Linux/Windows).** Ctrl replaces ⌘, Alt replaces ⌃ (except ⌃Tab stays Ctrl+Tab). Display PC key names (`Ctrl`, `Alt`, `Shift`, `Super`; words for `Esc`, `Del`, `Home`, `End`, `Page Up`, `Page Down`; symbols for `↩`, `⇥`, `⌫`, arrows; never `⌘`, `⌥`, `⌃`; owner 2026-12-01). No default key for Developer Mode off macOS (`Alt+D` is URL).
+- **Mouse modifiers.** ⌘/middle-click = background tab; ⇧⌘-click = foreground; ⇧-click = Peek (#1370); ⌥-click = split pane (Linux also `Shift+Alt-click`, #2755); ⌥⌘-click = Little woven (split in private); double-click tab row = rename. Arc's ⌃Space has no default (macOS IME).
 
 ## Picked by the owner, beyond Arc and Dia
 
