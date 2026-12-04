@@ -1720,8 +1720,11 @@ PICTURE
     pane=$(echo "$panes" | sort -t, -k1 -n | tail -1)
     pane_x=${pane%%,*} pane_y=${pane#*,}
     pane_y=${pane_y%% *} pane_size=${pane#* }
+    drawn=$(grep "^browser: tile $beside page [0-9.]*x[0-9.]* dsf [0-9.]* in tile " "$log" | tail -1 |
+      awk '{ split($5, page, "x"); split($10, tile, "x"); high = page[2] * tile[1] / page[1]; if (high > tile[2]) high = tile[2]; printf "%d", high }')
+    [ -n "$drawn" ] || fail "the core never said how tab $beside's page fits its tile"
     beside_step=$step
-    send click $((pane_x + ${pane_size%%x*} / 2)) $((pane_y + ${pane_size#*x} / 2))
+    send click $((pane_x + ${pane_size%%x*} / 2)) $((pane_y + drawn / 2))
     expect "^browser: agent page pressed in $beside\$" "a press in the split's right page didn't reach $beside" "$beside_step"
     still_its "$warned" "a press in the page beside the agent's tab in its split view"
     taken_over "$beside" "a press in the page beside the agent's tab in its split view" "$beside_step"

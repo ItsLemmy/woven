@@ -14,6 +14,7 @@
 #include "browser_core/agent_autofill.h"
 #include "browser_core/agent_session.h"
 #include "browser_core/checked.h"
+#include "browser_core/host.h"
 #include "browser_core/page_dialog.h"
 #include "browser_core/platform/window_views.h"
 #include "browser_core/tab.h"
@@ -149,7 +150,13 @@ bool Out(bc_id tab, const void* view, bool parked, bool leaves_window) {
 }
 
 bool TakesPress(bc_id tab) {
-  return Rule().TakesWheel(tab) && !PageDialog::Up(tab) && (IsHeld(tab) || TakeBack(tab));
+  if (!Rule().TakesWheel(tab) || PageDialog::Up(tab) || !(IsHeld(tab) || TakeBack(tab))) {
+    return false;
+  }
+  if (Host().tab_page_pressed) {
+    Host().tab_page_pressed(Host().context, tab);
+  }
+  return true;
 }
 
 }

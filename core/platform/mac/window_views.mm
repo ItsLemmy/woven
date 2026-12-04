@@ -301,8 +301,9 @@ NSTimeInterval AppActiveSince() {
       if (std::abs(at.x - point.x) > 1 || std::abs(at.y - point.y) > 1) {
         return nil;
       }
+      NSView* page = self.subviews.firstObject.subviews.firstObject;
       NSView* hit = [super hitTest:point];
-      if (!hit || !self.takePress || !self.takePress()) {
+      if (!page || ![hit isDescendantOf:page] || !self.takePress || !self.takePress()) {
         return nil;
       }
       self.pressed = YES;
