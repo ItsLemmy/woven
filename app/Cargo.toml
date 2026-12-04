@@ -46,13 +46,16 @@ incremental = false
 inherits = "release"
 opt-level = 0
 debug = false
-incremental = false
+incremental = true
 codegen-units = 256
 
 [profile.ci.package."*"]
 opt-level = 2
 codegen-units = 16
 incremental = false
+
+[profile.ci.package.woven-agents]
+opt-level = 1
 
 [features]
 prod = ["woven-core-ffi/prod", "woven-agents/prod"]
