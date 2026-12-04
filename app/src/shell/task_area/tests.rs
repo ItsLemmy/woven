@@ -1901,6 +1901,21 @@ fn a_watched_page_takes_the_wheel_until_it_is_taken_over(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_page_going_back_into_its_picture_takes_no_presses(cx: &mut TestAppContext) {
+    let (shell, host, cx) = shell_with_task(cx);
+    watching_tile(&shell, &host, cx);
+    assert!(host.tiles_taking_wheel.borrow().contains(&30));
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    shell.update(cx, |shell, cx| shell.task_page_back(cx));
+    draw(&shell, cx);
+    assert!(shell.read_with(cx, |shell, _| shell.task_page_going_back()));
+    assert!(
+        host.tiles_taking_wheel.borrow().is_empty(),
+        "the page going back still takes presses meant for the pictures under it"
+    );
+}
+
+#[gpui::test]
 fn a_resize_moves_only_the_tile(cx: &mut TestAppContext) {
     let (shell, host, cx) = shell_with_task(cx);
     watching_tile(&shell, &host, cx);

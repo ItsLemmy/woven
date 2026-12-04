@@ -53,6 +53,7 @@ struct WatchTile {
     shown: bool,
     panes: Vec<(u64, Option<Bounds<Pixels>>)>,
     radius: f32,
+    takes_presses: bool,
     pressed: bool,
     handed: Option<Instant>,
 }
@@ -64,6 +65,7 @@ impl WatchTile {
             shown: at.is_some(),
             panes: panes.iter().map(|&pane| (pane, at)).collect(),
             radius: TILE_RADIUS,
+            takes_presses: true,
             pressed: false,
             handed: None,
         }
@@ -761,7 +763,9 @@ impl Shell {
         };
         let tab = page.tab;
         let (frames, radius) = self.watch_tile_frames(page, now);
+        let takes_presses = !matches!(page.zoom, Zoom::In(_));
         let same = tile.radius == radius
+            && tile.takes_presses == takes_presses
             && tile.panes.len() == frames.len()
             && frames.iter().all(|&(pane, at)| tile.at(pane) == Some(at));
         if same {
@@ -794,7 +798,7 @@ impl Shell {
         }
         let mut placed = Vec::new();
         for &(pane, at) in &frames {
-            if !self.browser.show_tile(pane, at, radius, true) {
+            if !self.browser.show_tile(pane, at, radius, takes_presses) {
                 break;
             }
             placed.push(pane);
@@ -805,6 +809,7 @@ impl Shell {
                     .map(|&(pane, at)| (pane, Some(at)))
                     .collect();
                 tile.radius = radius;
+                tile.takes_presses = takes_presses;
             }
             return;
         }
