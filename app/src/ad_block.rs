@@ -727,6 +727,7 @@ fn read(bytes: &[u8]) -> Option<Engine> {
 
 #[derive(Default)]
 pub struct Blocker {
+    engine: std::sync::RwLock<Option<Arc<Engine>>>,
     state: Mutex<State>,
     ready: Condvar,
     #[cfg(test)]
@@ -738,7 +739,6 @@ pub struct Blocker {
 #[derive(Default)]
 struct State {
     wanted: Option<Setup>,
-    engine: Option<Arc<Engine>>,
     waits: bool,
 }
 
@@ -747,6 +747,7 @@ const FIRST_WAIT: Duration = Duration::from_secs(5);
 impl Blocker {
     pub fn new() -> Self {
         Self {
+            engine: std::sync::RwLock::new(None),
             state: Mutex::new(State {
                 waits: true,
                 ..Default::default()
@@ -792,7 +793,7 @@ impl Blocker {
         let mut state = self.state.lock().unwrap();
         let wanted = state.wanted.as_ref() == Some(setup);
         if wanted {
-            state.engine = Some(Arc::new(engine));
+            *self.engine.write().unwrap() = Some(Arc::new(engine));
             state.waits = true;
             self.ready.notify_all();
         }
@@ -800,22 +801,30 @@ impl Blocker {
     }
 
     pub fn loaded(&self) -> Option<Arc<Engine>> {
-        self.state.lock().unwrap().engine.clone()
+        self.engine.read().unwrap().clone()
     }
 
     pub fn engine(&self) -> Option<Arc<Engine>> {
+        if let Some(engine) = self.engine.read().unwrap().clone() {
+            return Some(engine);
+        }
         let mut state = self.state.lock().unwrap();
         let deadline = Instant::now() + FIRST_WAIT;
-        while state.engine.is_none() && state.waits {
+        loop {
+            if let Some(engine) = self.engine.read().unwrap().clone() {
+                return Some(engine);
+            }
+            if !state.waits {
+                return None;
+            }
             let now = Instant::now();
             if now >= deadline {
                 crate::log!("browser: ad block engine not ready after {FIRST_WAIT:?}");
                 state.waits = false;
-                break;
+                return None;
             }
             state = self.ready.wait_timeout(state, deadline - now).unwrap().0;
         }
-        state.engine.clone()
     }
 }
 
