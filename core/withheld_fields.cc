@@ -103,13 +103,18 @@ gfx::Rect InPicture(const gfx::RectF& box,
                     float zoom,
                     const gfx::Rect& source,
                     const gfx::Size& picture) {
-  if (source.IsEmpty()) {
+  if (box.IsEmpty() || source.IsEmpty() || picture.IsEmpty()) {
     return gfx::Rect();
   }
   gfx::RectF in_view = gfx::ScaleRect(box, zoom);
   in_view.Offset(-source.OffsetFromOrigin());
-  const float scale = static_cast<float>(picture.width()) / static_cast<float>(source.width());
-  gfx::Rect pixels = gfx::ToEnclosingRect(gfx::ScaleRect(in_view, scale));
+  gfx::Rect pixels = gfx::ToEnclosingRect(
+      gfx::ScaleRect(in_view, static_cast<float>(picture.width()) / source.width(),
+                     static_cast<float>(picture.height()) / source.height()));
+  if (pixels.IsEmpty()) {
+    return gfx::Rect();
+  }
+  pixels.Outset(1);
   pixels.Intersect(gfx::Rect(picture));
   return pixels;
 }
