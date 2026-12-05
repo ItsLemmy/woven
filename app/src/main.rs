@@ -98,6 +98,9 @@ mod link_preview_window;
 mod link_rules_host;
 mod little_sites_host;
 #[cfg(target_os = "linux")]
+#[path = "../platform/linux/menu_outside.rs"]
+mod menu_outside;
+#[cfg(target_os = "linux")]
 #[path = "../platform/linux/menu_window.rs"]
 mod menu_window;
 #[cfg(target_os = "linux")]
@@ -426,12 +429,14 @@ unsafe extern "C" fn started(_: *mut c_void) {
             })
         }
         let keyboard = gpui_linux::EmbeddedKeyboard {
-            pressed: |surface| {
-                if let Some(window) = window_in(surface) {
+            pressed: |surface, right| {
+                menu_outside::pressed_elsewhere();
+                if !right && let Some(window) = window_in(surface) {
                     unsafe { bc::bc_window_ui_takes_keyboard(window) };
                 }
             },
             page_pressed: |surface| {
+                menu_outside::pressed_elsewhere();
                 if let Some(window) = window_in(surface) {
                     ui_keyboard_left_in(window);
                 }
@@ -465,7 +470,11 @@ unsafe extern "C" fn started(_: *mut c_void) {
         let display = unsafe { bc::bc_wayland_display(Some(dispatched)) };
         match display.is_null() {
             true => {
-                fn pressed(view: *mut c_void) {
+                fn pressed(view: *mut c_void, right: bool) {
+                    menu_outside::pressed_elsewhere();
+                    if right {
+                        return;
+                    }
                     let window = WINDOWS.with(|windows| {
                         let windows = windows.try_borrow().ok()?;
                         windows.iter().find(|w| w.view == view).map(|w| w.id)

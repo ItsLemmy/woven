@@ -185,6 +185,9 @@ fn left(view: *mut c_void) {
     if !keyboard {
         return;
     }
+    if crate::menu_window::keep_over(view, left) {
+        return;
+    }
     if overlays::keyboard_lent_to_another(window, view) {
         gpui_linux::set_overlay_keyboard(view, true, left);
         return;
@@ -290,6 +293,7 @@ pub extern "C" fn host_forget_window(ui_view: *mut c_void) {
     PANELS.with_borrow_mut(|panels| panels.retain(|p| p.ui_view != ui_view));
     overlays::forget_window(ui_view);
     crate::menu_window::forget_window(ui_view);
+    crate::menu_outside::forget_window();
     crate::floats::forget_window(ui_view);
     crate::frames::forget_window(ui_view);
     crate::popovers::forget_window(ui_view);
