@@ -3362,10 +3362,8 @@ impl Shell {
         }
         let (frame, _) = self.page_frame(self.viewport);
         let dark = self.palette.tone == Tone::Dark;
+        let private = self.private;
         let current = self.spaces.iter().find(|space| space.id == self.space);
-        let name: SharedString = current
-            .map(|space| space.name.clone())
-            .unwrap_or_else(|| "Space".into());
         let pinned: Vec<woven_ui::TabInfo> = current
             .into_iter()
             .flat_map(|space| space.pinned.iter().copied())
@@ -3392,10 +3390,9 @@ impl Shell {
                 .top(frame.origin.y)
                 .w(frame.size.width)
                 .h(frame.size.height)
-                .px(px(24.))
                 .child(woven_ui::field::empty_canvas(
                     dark,
-                    name,
+                    private,
                     pinned,
                     move |mode, _, cx| {
                         _ = entity.update(cx, |shell, cx| match mode {
