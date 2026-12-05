@@ -7,11 +7,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "the grain's random seed, not a colour",
     ),
     (
-        "shell/new_space.rs",
-        "hsla(0., 0., 1., 0.)",
-        "the glow's white fading out, not a colour",
-    ),
-    (
         "shell/tab_background_tests.rs",
         "const PAGES",
         "a test's made-up pages' background colours",
@@ -571,8 +566,6 @@ fn the_chrome_has_no_warm_grey_and_no_colour_but_amber() {
 }
 
 const ONE_LOOK: &[&str] = &[
-    "command_bar.rs",
-    "command_bar/choices.rs",
     "tab_switcher.rs",
     "settings.rs",
     "settings_card.rs",
