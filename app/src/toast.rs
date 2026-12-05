@@ -21,11 +21,11 @@ use crate::tokens::toast::CHIP_FILL;
 use crate::tokens::toast::CHIP_GAP;
 use crate::tokens::toast::CHIP_GLYPH;
 use crate::tokens::toast::CHIP_HEIGHT;
-use crate::tokens::toast::CHIP_RADIUS;
 use crate::tokens::toast::CHIP_X;
 use crate::tokens::toast::KEY_COLOR;
 use crate::tokens::toast::KEY_GAP;
-use crate::tokens::toast::RADIUS;
+#[cfg(test)]
+const RADIUS: f32 = HEIGHT / 2.;
 use crate::tokens::toast::TEXT_LEFT;
 use crate::tokens::toast::TEXT_RIGHT;
 use crate::tokens::toast::TEXT_SIZE;
@@ -607,7 +607,7 @@ impl Render for Toast {
                     .px(px(CHIP_X))
                     .flex()
                     .items_center()
-                    .rounded(px(CHIP_RADIUS))
+                    .rounded(px(CHIP_HEIGHT / 2.))
                     .bg(palette.ground_plate(Ground::Chip, CHIP_FILL))
                     .hover(move |style| {
                         style.bg(palette.ground_state(Ground::Chip, CHIP_FILL, STATE_HOVERED))
@@ -668,7 +668,7 @@ impl Render for Toast {
             .flex()
             .items_center()
             .gap(px(CHIP_GAP))
-            .rounded(px(RADIUS))
+            .rounded(px(height / 2.))
             .border(px(0.5))
             .border_color(Level::Popover.rim())
             .bg(Float::Toast.fill(palette.tone))
@@ -676,7 +676,7 @@ impl Render for Toast {
             .opacity(pose.opacity)
             .when(Float::Toast.over_material(), |toast| {
                 toast.child(glass::under(
-                    RADIUS,
+                    height / 2.,
                     pose.opacity,
                     palette.tone == Tone::Light,
                 ))
@@ -696,7 +696,7 @@ impl Render for Toast {
                             .px(px(CHIP_X))
                             .flex()
                             .items_center()
-                            .rounded(px(CHIP_RADIUS))
+                            .rounded(px(CHIP_HEIGHT / 2.))
                             .bg(palette.ground_plate(Ground::Chip, CHIP_FILL))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(key),

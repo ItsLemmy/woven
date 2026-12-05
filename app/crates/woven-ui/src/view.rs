@@ -25,6 +25,7 @@ pub const DRAG_SLOP: f32 = 4.;
 #[derive(Clone, Debug, PartialEq)]
 pub enum SheetAction {
     PinTab(u64),
+    CloseTab(u64),
     NewTab,
     SwitchSpace(u64),
     FindSpace,
@@ -275,6 +276,21 @@ impl WovenShell {
 
     pub(crate) fn sheet_rect(&self) -> Rect {
         layout::sheet(self.viewport_height).rect
+    }
+
+    pub fn toggle_tray(&mut self, tray: Tray, at: Pt, now: Instant, cx: &mut Context<Self>) {
+        if self.tray.is_some_and(|open| open.tray == tray) {
+            self.tray = None;
+            cx.notify();
+            return;
+        }
+        let rows = sheet::tray_rows(&self.snapshot, tray);
+        let target = sheet::tray_rect(self.sheet_rect(), rows);
+        self.tray = Some(OpenTray {
+            tray,
+            corridor: HoverCorridor::new(at, target, now),
+        });
+        cx.notify();
     }
 
     pub fn foot_hovered(&mut self, tray: Tray, at: Pt, now: Instant, cx: &mut Context<Self>) {
@@ -740,12 +756,10 @@ mod tests {
             px(sheet.x + sheet.width / 2.),
             px(sheet.y
                 + space::SHEET_PAD
-                + size::SHEET_TOP
-                + size::SPACE_HEADER
-                + space::SHEET_PAD
-                + size::CELL
-                + 2. * space::FOOT
+                + (size::SPACE_HEADER - 8.)
+                + 4.
                 + 0.5
+                + space::FOOT
                 + size::CELL / 2.),
         );
         cx.simulate_click(new_tab, Modifiers::none());

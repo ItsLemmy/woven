@@ -136,13 +136,18 @@ impl WovenShell {
     ) -> impl IntoElement + use<> {
         let parts = header(self.snapshot());
         let last = parts.len().saturating_sub(1);
-        div()
-            .flex_none()
-            .h(px(size::SPACE_HEADER))
-            .px(px(space::CELL_PAD))
+        let pin_label = match self.pinned() {
+            true => "Unpin Sidebar",
+            false => "Pin Sidebar",
+        };
+        let pin = icon_button("woven-sheet-pin", theme, Icon::Pin, pin_label)
+            .when(self.pinned(), |button| button.bg(rgba(theme.fill2)))
+            .on_click(cx.listener(|shell, _, _, cx| shell.toggle_pinned(cx)));
+        let spaces = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
-            .justify_center()
             .gap(px(6.))
             .id("woven-space-chip")
             .on_mouse_down(
@@ -193,7 +198,18 @@ impl WovenShell {
                     .when(at < last, |entry| {
                         entry.child(div().text_color(rgba(theme.ink4)).child("·"))
                     })
-            }))
+            }));
+        div()
+            .flex_none()
+            .h(px(size::SPACE_HEADER - 8.))
+            .pl(px(space::CELL_PAD))
+            .pr(px(2.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.))
+            .child(spaces)
+            .child(pin)
     }
 
     fn tab_cell(
@@ -225,26 +241,8 @@ impl WovenShell {
                 )
             }),
         )
+        .on_close(cx.listener(move |shell, _, _, cx| shell.act(SheetAction::CloseTab(id), cx)))
         .on_click(self.select(tab.id))
-    }
-
-    fn top_row(&self, theme: &'static Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let label = match self.pinned() {
-            true => "Unpin Sidebar",
-            false => "Pin Sidebar",
-        };
-        div()
-            .flex_none()
-            .h(px(size::SHEET_TOP))
-            .flex()
-            .items_center()
-            .child(div().flex_none().w(px(size::TRAFFIC_LIGHTS)).h_full())
-            .child(div().flex_1())
-            .child(
-                icon_button("woven-sheet-pin", theme, Icon::Pin, label)
-                    .when(self.pinned(), |button| button.bg(rgba(theme.fill2)))
-                    .on_click(cx.listener(|shell, _, _, cx| shell.toggle_pinned(cx))),
-            )
     }
 
     fn favorites(&self, theme: &'static Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -252,6 +250,9 @@ impl WovenShell {
             .iter()
             .map(|tab| self.tab_cell(theme, tab, TILE_WIDTH, Look::Well, cx))
             .collect();
+        if tiles.is_empty() {
+            return None;
+        }
         if let Some(tab) = pin_offer(self.snapshot())
             && tiles.len() < model::PINNED_GRID
         {
@@ -263,15 +264,15 @@ impl WovenShell {
                     ),
             );
         }
-        (!tiles.is_empty()).then(|| {
+        Some(
             div()
                 .flex_none()
-                .mt(px(space::SHEET_PAD))
+                .mt(px(space::FOOT))
                 .flex()
                 .flex_wrap()
                 .gap(px(space::GRID_GAP))
-                .children(tiles)
-        })
+                .children(tiles),
+        )
     }
 
     fn label(theme: &'static Theme, words: &'static str) -> gpui::Div {
@@ -367,6 +368,13 @@ impl WovenShell {
             .look(Look::Quiet)
             .cue("⌘T", theme.ink3)
             .on_click(cx.listener(|shell, _, _, cx| shell.act(SheetAction::NewTab, cx)));
+        let pin_inline = (snapshot.anchors().next().is_none())
+            .then(|| pin_offer(&snapshot))
+            .flatten();
+        let empty_space = pinned.is_empty()
+            && folders.is_empty()
+            && today.is_empty()
+            && snapshot.anchors().next().is_none();
         div()
             .id("woven-open-tabs")
             .flex_1()
@@ -379,9 +387,52 @@ impl WovenShell {
             .child(new_tab)
             .children(folders)
             .when(!today.is_empty(), |list| {
-                list.child(Self::label(theme, "Today"))
+                list.child(
+                    Self::label(theme, "Today").when_some(pin_inline, |row, tab| {
+                        row.child(
+                            div()
+                                .id("woven-pin-tab")
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded(px(radius::KEYCAP))
+                                .hover(|b| b.bg(rgba(theme.fill)))
+                                .text_size(px(text::CUE))
+                                .text_color(rgba(theme.ink3))
+                                .child("Pin tab")
+                                .on_click(cx.listener(move |shell, _, _, cx| {
+                                    shell.act(SheetAction::PinTab(tab), cx)
+                                })),
+                        )
+                    }),
+                )
             })
             .children(today)
+            .when(empty_space, |list| {
+                list.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(4.))
+                        .px(px(space::CARD_PAD))
+                        .pb(px(32.))
+                        .child(
+                            div()
+                                .text_size(px(text::LABEL))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgba(theme.ink3))
+                                .child("No open tabs"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(text::CUE))
+                                .text_color(rgba(theme.ink4))
+                                .child("Press ⌘T to search or open a page"),
+                        ),
+                )
+            })
     }
 
     fn now_card(&self, theme: &'static Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -466,9 +517,9 @@ impl WovenShell {
         tray: Tray,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
-        let (shape, label, action) = match tray {
-            Tray::Downloads => (Icon::Download, "Downloads", SheetAction::Downloads),
-            Tray::History => (Icon::History, "History", SheetAction::History),
+        let (shape, label) = match tray {
+            Tray::Downloads => (Icon::Download, "Downloads"),
+            Tray::History => (Icon::History, "History"),
         };
         icon_button(("woven-foot", tray as usize), theme, shape, label)
             .size(px(size::FOOT_ICON))
@@ -479,7 +530,10 @@ impl WovenShell {
                 let at = Pt::new(event.position.x.into(), event.position.y.into());
                 shell.foot_hovered(tray, at, Instant::now(), cx)
             }))
-            .on_click(cx.listener(move |shell, _, _, cx| shell.act(action.clone(), cx)))
+            .on_click(cx.listener(move |shell, event: &gpui::ClickEvent, _, cx| {
+                let at = Pt::new(event.position().x.into(), event.position().y.into());
+                shell.toggle_tray(tray, at, Instant::now(), cx)
+            }))
     }
 
     fn footer(&self, theme: &'static Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -595,28 +649,57 @@ impl WovenShell {
                 .collect(),
         };
         let empty = rows.is_empty();
+        let (empty_icon, empty_text, all_label, all_action) = match tray {
+            Tray::Downloads => (
+                Icon::Download,
+                "No downloads yet",
+                "Open folder",
+                SheetAction::Downloads,
+            ),
+            Tray::History => (
+                Icon::History,
+                "No recently closed tabs",
+                "Show all",
+                SheetAction::History,
+            ),
+        };
         div()
             .id("woven-tray")
             .flex_none()
-            .mt(px(space::FOOT))
             .w(px(rect.width))
-            .h(px(rect.height))
-            .p(px(space::PILL_PAD))
+            .pt(px(space::PILL_PAD))
+            .pb(px(space::PILL_PAD))
             .flex()
             .flex_col()
-            .rounded(px(radius::CARD))
-            .bg(rgba(theme.glass_solid))
-            .shadow(crate::glass::shadows(theme))
+            .gap(px(space::LIST_GAP))
             .child(
                 div()
-                    .h(px(TRAY_HEAD))
+                    .h(px(TRAY_HEAD - 4.))
                     .px(px(space::CELL_PAD))
                     .flex()
                     .items_center()
-                    .text_size(px(text::CUE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgba(theme.ink2))
-                    .child(tray.title()),
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(text::CUE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgba(theme.ink2))
+                            .child(tray.title()),
+                    )
+                    .child(
+                        div()
+                            .id("woven-tray-all")
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(px(radius::KEYCAP))
+                            .hover(|b| b.bg(rgba(theme.fill)))
+                            .text_size(px(text::CUE))
+                            .text_color(rgba(theme.ink3))
+                            .child(all_label)
+                            .on_click(cx.listener(move |shell, _, _, cx| {
+                                shell.act(all_action.clone(), cx)
+                            })),
+                    ),
             )
             .when(empty, |panel| {
                 panel.child(
@@ -625,9 +708,11 @@ impl WovenShell {
                         .px(px(space::CELL_PAD))
                         .flex()
                         .items_center()
+                        .gap(px(space::CELL_GAP))
                         .text_size(px(text::LABEL))
                         .text_color(rgba(theme.ink3))
-                        .child("Nothing yet"),
+                        .child(crate::icon::icon(empty_icon, size::ICON, theme.ink4))
+                        .child(empty_text),
                 )
             })
             .children(rows)
@@ -646,19 +731,20 @@ impl WovenShell {
         let tray = self
             .tray()
             .map(|tray| self.tray_panel(theme, tray, shown.rect, cx));
-        let footer_gap = match tray.is_some() {
-            true => 0.,
-            false => space::FOOT,
-        };
+        let has_favorites = favorites.is_some();
         frosted("woven-sheet", theme, shown, self.snapshot())
             .flex()
             .flex_col()
             .p(px(space::SHEET_PAD))
             .on_hover(cx.listener(|shell, hovered: &bool, _, cx| shell.sheet_hovered(*hovered, cx)))
-            .child(self.top_row(theme, cx))
             .child(self.header_row(theme, cx))
             .children(favorites)
-            .child(hairline(theme).my(px(space::FOOT)))
+            .when(has_favorites, |sheet| {
+                sheet.child(hairline(theme).my(px(space::FOOT)))
+            })
+            .when(!has_favorites, |sheet| {
+                sheet.child(hairline(theme).mt(px(4.)).mb(px(space::FOOT)))
+            })
             .child(tabs)
             .children(now)
             .children(agents)
@@ -667,7 +753,7 @@ impl WovenShell {
             .child(
                 div()
                     .flex_none()
-                    .mt(px(footer_gap))
+                    .mt(px(space::FOOT))
                     .child(self.footer(theme, cx)),
             )
     }

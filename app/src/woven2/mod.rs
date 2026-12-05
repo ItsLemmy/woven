@@ -133,22 +133,29 @@ impl woven_ui::Host for Glue {
     }
 
     fn focus_agent(&self, agent: &str, tab: Option<u64>, cx: &mut App) {
-        if !open_thread(self.window, agent, cx)
-            && let Some(tab) = tab
-        {
-            browser::navigator::Navigator::select_tab(self.engine.as_ref(), tab, cx);
-        }
+        let window = self.window;
+        let agent = agent.to_string();
+        let engine = self.engine.clone();
+        cx.defer(move |cx| {
+            if !open_thread(window, &agent, cx)
+                && let Some(tab) = tab
+            {
+                browser::navigator::Navigator::select_tab(engine.as_ref(), tab, cx);
+            }
+        });
     }
 
     fn workspace(&self, agent: Option<&str>, cx: &mut App) {
+        let window = self.window;
         match agent {
             Some(agent) => {
                 log!("browser: ui2 thread {agent}");
-                open_thread(self.window, agent, cx);
+                let agent = agent.to_string();
+                cx.defer(move |cx| _ = open_thread(window, &agent, cx));
             }
             None => {
                 log!("browser: ui2 thread closed");
-                modal::close_thread(self.window, cx);
+                cx.defer(move |cx| modal::close_thread(window, cx));
             }
         }
     }
@@ -158,16 +165,23 @@ impl woven_ui::Host for Glue {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
+        let window = self.window;
         match action {
-            SheetAction::FindSpace | SheetAction::StageOverview => modal::stage(self.window, cx),
+            SheetAction::FindSpace | SheetAction::StageOverview => {
+                cx.defer(move |cx| modal::stage(window, cx));
+            }
             action => live::act(&shell, self.engine.as_ref(), action, cx),
         }
     }
 
     fn handoff(&self, agent: &str, tab: u64, step: Move, cx: &mut App) {
         log!("browser: ui2 handoff {agent} tab {tab} {step:?}");
+        let window = self.window;
         match step {
-            Move::StepIn => _ = open_thread(self.window, agent, cx),
+            Move::StepIn => {
+                let agent = agent.to_string();
+                cx.defer(move |cx| _ = open_thread(window, &agent, cx));
+            }
             Move::HandBack => with_agents(cx, |agents, cx| agents.hand_back(tab, cx)),
             Move::Stop => {}
         }
@@ -330,8 +344,21 @@ fn refresh(window: bc::bc_id, woven: &mut WovenShell, cx: &mut gpui::Context<Wov
         return;
     };
     if !shell.read(cx).script_sidebar_hidden() {
-        shell.update(cx, |shell, cx| shell.run(Command::ToggleSidebar, "ui2", cx));
+        shell.update(cx, |shell, cx| shell.hide_sidebar_now(cx));
         woven.toggle_pinned(cx);
+    }
+    if let Some(section) = shell.update(cx, |shell, cx| shell.take_library_section(cx)) {
+        let shell_for = shell.clone();
+        cx.defer(move |cx| match section {
+            "downloads" => live::open_downloads_folder(&shell_for, cx),
+            "agents" => {
+                crate::settings::woven2::open(Some(woven_ui::settings::SettingsRoom::Providers), cx)
+            }
+            "archive" => {
+                shell_for.update(cx, |shell, cx| shell.run(Command::ViewHistory, "ui2", cx))
+            }
+            _ => modal::stage(window, cx),
+        });
     }
     let next = snapshot(&shell, engine.as_ref(), cx);
     let feed = next.clone();
@@ -369,7 +396,7 @@ pub fn open(
     #[cfg(target_os = "macos")]
     woven_ui::glass::set_host(tell_glass);
     if !shell.read(cx).script_sidebar_hidden() {
-        shell.update(cx, |shell, cx| shell.run(Command::ToggleSidebar, "ui2", cx));
+        shell.update(cx, |shell, cx| shell.hide_sidebar_now(cx));
     }
     prefs(cx);
     let glue: Rc<dyn woven_ui::Host> = Rc::new(Glue {

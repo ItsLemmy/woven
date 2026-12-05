@@ -200,6 +200,10 @@ impl ComposerState {
     }
 
     pub fn toggle(&mut self, pill: Pill) {
+        if self.options(pill).is_empty() {
+            self.menu = None;
+            return;
+        }
         self.menu = match self.menu == Some(pill) {
             true => None,
             false => Some(pill),
@@ -263,6 +267,7 @@ pub enum FieldAction {
     Submit(Submit),
     Dismiss,
     OpenPinned(u64),
+    ConnectProvider,
 }
 
 pub trait FieldHost {
@@ -277,6 +282,7 @@ pub struct OneField {
     composer: ComposerState,
     pinned: Vec<TabInfo>,
     suggestions: Vec<Suggestion>,
+    picked: Option<usize>,
     surface: SurfaceStyle,
     focus_handle: FocusHandle,
 }
@@ -311,6 +317,119 @@ fn trefoil(color: u32) -> impl IntoElement {
     .size(px(TREFOIL))
 }
 
+pub fn empty_canvas(
+    dark: bool,
+    space_name: SharedString,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let theme = Theme::of(dark);
+    let hint = |keys: &'static str, label: &'static str| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                div()
+                    .h(px(size::KEYCAP))
+                    .px(px(6.))
+                    .rounded(px(radius::KEYCAP))
+                    .bg(rgba(theme.fill))
+                    .flex()
+                    .items_center()
+                    .text_size(px(text::BADGE + 1.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgba(theme.ink3))
+                    .child(keys),
+            )
+            .child(
+                div()
+                    .text_size(px(text::CUE))
+                    .text_color(rgba(theme.ink3))
+                    .child(label),
+            )
+    };
+    div()
+        .relative()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .relative()
+                .w(px(size::FIELD_WIDTH))
+                .max_w_full()
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(-(TREFOIL + TREFOIL_GAP)))
+                        .flex()
+                        .justify_center()
+                        .child(trefoil(theme.ink4)),
+                )
+                .child(
+                    div()
+                        .id("woven-empty-field")
+                        .w_full()
+                        .h(px(size::FIELD))
+                        .pl(px(space::FIELD_PAD))
+                        .pr(px(space::PILL_PAD + 2.))
+                        .rounded(px(radius::FIELD))
+                        .bg(rgba(theme.glass_solid))
+                        .shadow(glass::shadows(theme))
+                        .hover(|bar| bar.bg(rgba(theme.lift)))
+                        .flex()
+                        .items_center()
+                        .gap(px(space::PILL_GAP + 2.))
+                        .child(icon(Icon::Search, size::ICON + 2., theme.ink3))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(text::FIELD))
+                                .text_color(rgba(theme.ink3))
+                                .child("Search or enter website…"),
+                        )
+                        .child(
+                            div()
+                                .h(px(size::KEYCAP + 4.))
+                                .px(px(8.))
+                                .rounded(px(radius::KEYCAP))
+                                .bg(rgba(theme.fill))
+                                .flex()
+                                .items_center()
+                                .text_size(px(text::CUE))
+                                .text_color(rgba(theme.ink3))
+                                .child("⌘T"),
+                        )
+                        .on_click(move |_, window, cx| on_open(window, cx)),
+                ),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(18.))
+                .child(
+                    div()
+                        .text_size(px(text::CUE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgba(theme.ink3))
+                        .child(space_name),
+                )
+                .child(hint("⌘T", "Search or ask"))
+                .child(hint("⌘S", "Sidebar"))
+                .child(hint("⌘,", "Settings")),
+        )
+}
+
 pub(crate) fn placeholder_ink(input: &Entity<TextInput>, theme: &Theme, cx: &mut App) {
     let ink: Hsla = rgba(theme.ink3).into();
     if input.read(cx).placeholder_hsla() != ink {
@@ -341,6 +460,7 @@ impl OneField {
             composer,
             pinned: Vec::new(),
             suggestions: Vec::new(),
+            picked: None,
             surface: SurfaceStyle::default(),
             focus_handle: cx.focus_handle(),
         }
@@ -360,6 +480,7 @@ impl OneField {
 
     pub fn set_suggestions(&mut self, suggestions: Vec<Suggestion>, cx: &mut Context<Self>) {
         self.suggestions = suggestions;
+        self.picked = None;
         cx.notify();
     }
 
@@ -408,6 +529,7 @@ impl OneField {
 
     pub fn set_mode(&mut self, mode: FieldMode, cx: &mut Context<Self>) {
         self.mode = mode;
+        self.picked = None;
         self.composer.menu = None;
         self.input.update(cx, |input, cx| {
             input.set_placeholder(mode.placeholder().into(), cx)
@@ -421,11 +543,26 @@ impl OneField {
     }
 
     pub fn toggle_menu(&mut self, pill: Pill, cx: &mut Context<Self>) {
+        if pill == Pill::Model && self.composer.models.is_empty() {
+            self.composer.menu = None;
+            cx.notify();
+            self.host.field(FieldAction::ConnectProvider, cx);
+            return;
+        }
         self.composer.toggle(pill);
         cx.notify();
     }
 
     pub fn enter(&mut self, cx: &mut Context<Self>) {
+        if self.mode == FieldMode::Search
+            && self.anchor() == FieldAnchor::Top
+            && let Some(suggestion) = self.picked.and_then(|at| self.suggestions.get(at))
+        {
+            let url = suggestion.url.to_string();
+            self.host
+                .field(FieldAction::Submit(Submit::Search(url)), cx);
+            return;
+        }
         let typed = self.input.read(cx).text().to_string();
         if let Some(submitted) = submit(self.mode, &typed, &self.composer) {
             self.host.field(FieldAction::Submit(submitted), cx);
@@ -437,9 +574,21 @@ impl OneField {
         if self.input.read(cx).composing() {
             return;
         }
+        let count = match self.mode == FieldMode::Search && self.anchor() == FieldAnchor::Top {
+            true => self.suggestions.len().min(SUGGESTIONS),
+            false => 0,
+        };
         match keys.key.as_str() {
             "tab" if !keys.modifiers.platform && !keys.modifiers.control => {
                 self.set_mode(self.mode.toggled(), cx)
+            }
+            "down" if count > 0 => {
+                self.picked = Some(self.picked.map_or(0, |at| (at + 1) % count));
+                cx.notify();
+            }
+            "up" if count > 0 => {
+                self.picked = Some(self.picked.map_or(count - 1, |at| (at + count - 1) % count));
+                cx.notify();
             }
             "enter" => self.enter(cx),
             "escape" if self.composer.menu.is_some() => {
@@ -514,6 +663,7 @@ impl OneField {
             .gap(px(space::DETACHED))
             .children(PILLS.into_iter().enumerate().map(|(at, pill)| {
                 let label = self.composer.label(pill);
+                let connect = pill == Pill::Model && self.composer.models.is_empty();
                 #[cfg(test)]
                 crate::button::BUILT.with_borrow_mut(|built| built.push(label.clone()));
                 div()
@@ -526,10 +676,17 @@ impl OneField {
                     .rounded(px(radius::PILL))
                     .bg(glass::fill(theme, surface))
                     .shadow(glass::shadows(theme))
+                    .hover(|row| row.bg(rgba(theme.lift)))
                     .text_size(px(text::CUE))
-                    .text_color(rgba(theme.ink2))
+                    .text_color(rgba(match connect {
+                        true => theme.ink,
+                        false => theme.ink2,
+                    }))
+                    .when(connect, |row| row.child(icon(Icon::Plus, 11., theme.ink2)))
                     .child(label)
-                    .child(icon(Icon::ChevronDown, 11., theme.ink3))
+                    .when(!connect, |row| {
+                        row.child(icon(Icon::ChevronDown, 11., theme.ink3))
+                    })
                     .on_click(cx.listener(move |field, _, _, cx| field.toggle_menu(pill, cx)))
             }))
     }
@@ -632,6 +789,7 @@ impl OneField {
                         .items_center()
                         .gap(px(space::CELL_GAP))
                         .rounded(px(radius::CELL))
+                        .when(self.picked == Some(at), |row| row.bg(rgba(theme.fill)))
                         .hover(|row| row.bg(rgba(theme.fill)))
                         .text_size(px(text::LABEL))
                         .text_color(rgba(theme.ink))
@@ -706,7 +864,10 @@ impl Render for OneField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme_of(window);
         placeholder_ink(&self.input, theme, cx);
-        let bar = glass::pane(theme, self.surface, radius::FIELD)
+        let bar = div()
+            .rounded(px(radius::FIELD))
+            .bg(rgba(theme.glass_solid))
+            .shadow(glass::shadows(theme))
             .h(px(size::FIELD))
             .w_full()
             .pl(px(space::FIELD_PAD))
@@ -727,7 +888,11 @@ impl Render for OneField {
             .child(self.toggle(theme, cx))
             .child(self.send(theme, cx));
         let asking = self.mode == FieldMode::Ask;
-        let menu = (self.composer.menu.filter(|_| asking)).map(|pill| self.menu(theme, pill, cx));
+        let menu = (self
+            .composer
+            .menu
+            .filter(|pill| asking && !self.composer.options(*pill).is_empty()))
+        .map(|pill| self.menu(theme, pill, cx));
         let empty_space = self.placement == Placement::EmptySpace;
         let chips = (empty_space && !self.pinned.is_empty()).then(|| self.chips(theme, cx));
         let suggestions = (self.anchor() == FieldAnchor::Top && !self.suggestions.is_empty())
@@ -1012,5 +1177,46 @@ mod tests {
             field.show(Placement::NewTab, FieldMode::Search, window, cx)
         });
         assert!(!drawn("woven", &field, cx));
+    }
+
+    #[gpui::test]
+    fn clicking_connect_provider_with_no_models_asks_host_instead_of_opening_empty_menu(
+        cx: &mut TestAppContext,
+    ) {
+        let (field, host, cx) = open(Placement::EmptySpace, cx);
+        field.update(cx, |field, cx| {
+            field.set_models(Vec::new(), cx);
+            field.set_mode(FieldMode::Ask, cx);
+            field.toggle_menu(Pill::Model, cx);
+        });
+        assert_eq!(field.read_with(cx, |field, _| field.composer().menu), None);
+        assert_eq!(*host.actions.borrow(), [FieldAction::ConnectProvider]);
+    }
+
+    #[gpui::test]
+    fn down_and_up_arrows_pick_suggestions_before_enter(cx: &mut TestAppContext) {
+        let (field, host, cx) = open(Placement::Address, cx);
+        field.update(cx, |field, cx| {
+            field.set_suggestions(
+                vec![
+                    Suggestion {
+                        title: "First".into(),
+                        url: "https://first.example".into(),
+                    },
+                    Suggestion {
+                        title: "Second".into(),
+                        url: "https://second.example".into(),
+                    },
+                ],
+                cx,
+            );
+        });
+        cx.simulate_keystrokes("down down enter");
+        assert_eq!(
+            *host.actions.borrow(),
+            [FieldAction::Submit(Submit::Search(
+                "https://second.example".into()
+            ))]
+        );
     }
 }
