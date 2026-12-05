@@ -143,7 +143,7 @@ impl Theme {
 pub mod radius {
     pub const CELL: f32 = 10.;
     pub const PILL: f32 = 18.;
-    pub const FIELD: f32 = 20.;
+    pub const FIELD: f32 = 26.;
     pub const PEEK: f32 = 18.;
     pub const KEYCAP: f32 = 5.;
     pub const RIBBON: f32 = 22.;

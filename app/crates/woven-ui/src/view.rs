@@ -782,7 +782,8 @@ mod tests {
             px(sheet.x + sheet.width / 2.),
             px(sheet.y
                 + space::SHEET_PAD
-                + (size::SPACE_HEADER - 8.)
+                + size::SHEET_TOP
+                + (size::SPACE_HEADER - 12.)
                 + 4.
                 + 0.5
                 + space::FOOT

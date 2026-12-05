@@ -1141,6 +1141,7 @@ pub struct Shell {
     blank: bool,
     blank_targets: Vec<BlankTarget>,
     little: Option<little::Little>,
+    empty_field_hidden: bool,
 }
 
 impl Shell {
@@ -1421,6 +1422,7 @@ impl Shell {
             blank: false,
             blank_targets: Vec::new(),
             little: None,
+            empty_field_hidden: false,
         }
     }
 
@@ -3343,19 +3345,46 @@ impl Shell {
         outlines.chain(cards).collect()
     }
 
+    pub fn set_empty_field_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.empty_field_hidden != hidden {
+            self.empty_field_hidden = hidden;
+            cx.notify();
+        }
+    }
+
     fn empty_space_canvas(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        if self.selected != 0 || self.adding_pane.is_some() || self.little.is_some() {
+        if self.selected != 0
+            || self.adding_pane.is_some()
+            || self.little.is_some()
+            || self.empty_field_hidden
+        {
             return None;
         }
         let (frame, _) = self.page_frame(self.viewport);
         let dark = self.palette.tone == Tone::Dark;
-        let name: SharedString = self
-            .spaces
-            .iter()
-            .find(|space| space.id == self.space)
+        let current = self.spaces.iter().find(|space| space.id == self.space);
+        let name: SharedString = current
             .map(|space| space.name.clone())
             .unwrap_or_else(|| "Space".into());
+        let pinned: Vec<woven_ui::TabInfo> = current
+            .into_iter()
+            .flat_map(|space| space.pinned.iter().copied())
+            .map(|id| {
+                let tab = self.tabs.get(&id);
+                let url = tab.map_or("", |tab| tab.page.url.as_str());
+                let title = tab
+                    .filter(|tab| !tab.title.is_empty())
+                    .map_or(url, |tab| tab.title.as_ref());
+                woven_ui::TabInfo {
+                    id,
+                    title: title.into(),
+                    url: url.into(),
+                    pinned: true,
+                }
+            })
+            .collect();
         let entity = cx.entity().downgrade();
+        let open_pinned = entity.clone();
         Some(
             div()
                 .absolute()
@@ -3367,6 +3396,7 @@ impl Shell {
                 .child(woven_ui::field::empty_canvas(
                     dark,
                     name,
+                    pinned,
                     move |mode, _, cx| {
                         _ = entity.update(cx, |shell, cx| match mode {
                             woven_ui::field::FieldMode::Ask => shell.browser.ask_field(cx),
@@ -3374,6 +3404,9 @@ impl Shell {
                                 shell.run(Command::NewTab, "empty", cx)
                             }
                         });
+                    },
+                    move |tab, _, cx| {
+                        _ = open_pinned.update(cx, |shell, cx| shell.select(tab, cx));
                     },
                 )),
         )

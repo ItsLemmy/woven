@@ -228,7 +228,10 @@ impl Modal {
             bc::bc_window_focus_page(shown.window());
         }
         let window = shown.window();
-        cx.defer(move |cx| super::pill::set_hidden(window, false, cx));
+        cx.defer(move |cx| {
+            super::pill::set_hidden(window, false, cx);
+            set_empty_hidden(window, false, cx);
+        });
         cx.notify();
     }
 }
@@ -245,7 +248,7 @@ impl Render for Modal {
             (Some(Shown::Field { placement, .. }), _) => root
                 .px(px(SHADOW))
                 .pb(px(SHADOW))
-                .pt(px(top_pad(placement) + knot_room(placement)))
+                .pt(px(top_pad(placement)))
                 .child(self.field.clone()),
             _ => root,
         }
@@ -540,6 +543,7 @@ pub(crate) fn field_in(
         modal.suggested = 0;
         modal.typed.clear();
         modal.field.update(cx, |field, cx| {
+            field.set_space_name(snapshot.space.as_ref().into(), cx);
             field.set_pinned(pinned, snapshot.surface, cx);
             field.set_models(models, cx);
             field.set_suggestions(Vec::new(), cx);
@@ -556,6 +560,13 @@ pub(crate) fn field_in(
         cx.notify();
     });
     super::pill::set_hidden(window, true, cx);
+    set_empty_hidden(window, placement == Placement::EmptySpace, cx);
+}
+
+fn set_empty_hidden(window: bc::bc_id, hidden: bool, cx: &mut App) {
+    if let Some((shell, _, _)) = super::live(window) {
+        shell.update(cx, |shell, cx| shell.set_empty_field_hidden(hidden, cx));
+    }
 }
 
 pub(crate) fn suggested(text: String, rows: Vec<Row>, cx: &mut App) {
