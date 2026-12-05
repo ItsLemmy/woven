@@ -44,6 +44,9 @@ impl Chrome {
     pub fn pointer_at(&mut self, x: f32) -> Dwell {
         let was = std::mem::replace(&mut self.at_edge, x <= motion::EDGE);
         self.in_sheet = x <= SHEET_RIGHT;
+        if !self.in_sheet {
+            self.over_sheet = false;
+        }
         if self.mode() == Mode::Sheet {
             if !x.is_finite() {
                 self.over_sheet = false;
@@ -52,7 +55,6 @@ impl Chrome {
             } else if self.in_sheet {
                 self.awaiting_entry = false;
             } else if !self.awaiting_entry {
-                self.over_sheet = false;
                 self.open = false;
             }
             return Dwell::Keep;
@@ -81,16 +83,15 @@ impl Chrome {
     }
 
     pub fn toggle_reveal(&mut self) -> Dwell {
-        if self.pinned {
+        if self.pinned || self.open {
             self.pinned = false;
             self.open = false;
-            self.awaiting_entry = false;
-        } else if self.open {
-            self.open = false;
+            self.over_sheet = false;
             self.awaiting_entry = false;
         } else {
             self.open = true;
-            self.awaiting_entry = !self.over_sheet && !self.in_sheet;
+            self.over_sheet = false;
+            self.awaiting_entry = true;
         }
         Dwell::Cancel
     }
@@ -236,6 +237,30 @@ mod tests {
         assert!(chrome.pinned());
         chrome.toggle_reveal();
         assert!(!chrome.pinned());
+        assert_eq!(chrome.mode(), Mode::Hidden);
+    }
+
+    #[test]
+    fn closing_by_shortcut_while_hovered_never_breaks_later_shortcut_reveals() {
+        let mut chrome = Chrome::new();
+        chrome.pointer_at(120.);
+        chrome.toggle_reveal();
+        chrome.sheet_hovered(true);
+        assert_eq!(chrome.mode(), Mode::Sheet);
+
+        chrome.toggle_reveal();
+        assert_eq!(chrome.mode(), Mode::Hidden);
+
+        chrome.pointer_at(640.);
+        chrome.toggle_reveal();
+        assert_eq!(chrome.mode(), Mode::Sheet);
+
+        chrome.pointer_at(500.);
+        assert_eq!(chrome.mode(), Mode::Sheet);
+
+        chrome.pointer_at(120.);
+        chrome.sheet_hovered(true);
+        chrome.pointer_at(SHEET_RIGHT + 20.);
         assert_eq!(chrome.mode(), Mode::Hidden);
     }
 
