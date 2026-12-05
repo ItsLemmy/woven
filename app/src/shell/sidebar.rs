@@ -268,7 +268,6 @@ impl Shell {
         if to != self.sidebar_width {
             self.sidebar_width = to;
             self.browser.set_sidebar_width(to, cx);
-            self.place_cards(cx);
         }
         self.width_motion = (from != to).then(|| (from, crate::motion::start(cx)));
         if self.width_motion.is_none() {
@@ -352,10 +351,13 @@ impl Shell {
     }
 
     pub(super) fn toast_spaces(&mut self, made: Vec<u64>, cx: &mut Context<Self>) {
-        let form = self.form.as_ref().map(|form| form.space);
+        let going = match self.switching {
+            Some((super::Switch::Space(space), _)) => Some(space),
+            _ => None,
+        };
         let made: Vec<u64> = made
             .into_iter()
-            .filter(|&space| Some(space) != form)
+            .filter(|&space| Some(space) != going && space != self.space)
             .collect();
         if made.is_empty() || !self.unseen_sidebar() {
             return;

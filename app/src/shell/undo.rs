@@ -33,7 +33,6 @@ impl What {
     pub const CLOSE_TABS: What = What::said("Close Tabs", "Tabs Closed");
     pub const CLOSE_PREVIEW: What = What::quiet("Close Link Preview");
     pub const REMOVE_TAB: What = What::said(super::rows::REMOVE_TIP, "Tab Removed");
-    pub const DISMISS_TASK: What = What::quiet("Dismiss Thread");
     pub const PIN: What = What::quiet("Pin Tab");
     pub const UNPIN: What = What::quiet("Unpin Tab");
     pub const PIN_TABS: What = What::quiet("Pin Tabs");
@@ -62,8 +61,6 @@ impl What {
     pub const MOVE_SPACE: What = What::quiet("Move Space");
     pub const CHANGE_ICON: What = What::quiet("Change Icon");
     pub const CHANGE_PINNED_URL: What = What::quiet("Change Pinned URL");
-    pub const CHANGE_THEME: What = What::quiet("Change Theme Color");
-    pub const REMOVE_THEME: What = What::quiet("Remove Theme Color");
     pub const CLEAR: What = What::quiet("Clear");
     pub const SORT_BY_SITE: What = What::quiet("Sort by Site");
     pub const SORT_TABS: What = What::quiet("Sort Tabs");
@@ -114,17 +111,13 @@ pub(super) enum Prop {
     FolderName(u64),
     FolderIcon(u64),
     SplitName(u64),
-    SplitIcon(u64),
     SpaceName(u64),
     SpaceIcon(u64),
-    SpaceColor(u64),
-    SpaceTransparency(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Value {
     Text(String),
-    Color { color: Option<u32>, theme: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -233,8 +226,6 @@ pub(super) enum Edit {
     Many(Vec<Edit>),
     ReopenPreview(Closed),
     ClosePreview(Closed),
-    RestoreTask(SharedString),
-    DismissTask(SharedString),
     UndeleteTask(SharedString),
     DeleteTask(SharedString),
     PutBackSuggestion(u64),
@@ -372,10 +363,7 @@ impl Edit {
                 }
             }
             Edit::ReopenPreview(closed) | Edit::ClosePreview(closed) => id(&mut closed.over),
-            Edit::RestoreTask(_)
-            | Edit::DismissTask(_)
-            | Edit::UndeleteTask(_)
-            | Edit::DeleteTask(_) => {}
+            Edit::UndeleteTask(_) | Edit::DeleteTask(_) => {}
             Edit::PutBackSuggestion(_) | Edit::RemoveSuggestion(_) => {}
             Edit::RestoreBoard { tabs, .. } => tabs.iter_mut().for_each(|tab| tab.rekey(from, to)),
             Edit::DeleteBoard { .. }
@@ -390,12 +378,8 @@ impl Edit {
                 | Prop::PinnedUrl(each)
                 | Prop::FolderName(each)
                 | Prop::FolderIcon(each)
-                | Prop::SplitName(each)
-                | Prop::SplitIcon(each) => id(each),
-                Prop::SpaceName(_)
-                | Prop::SpaceIcon(_)
-                | Prop::SpaceColor(_)
-                | Prop::SpaceTransparency(_) => {}
+                | Prop::SplitName(each) => id(each),
+                Prop::SpaceName(_) | Prop::SpaceIcon(_) => {}
             },
             Edit::UndoClear { .. }
             | Edit::Clear(_)
@@ -468,19 +452,6 @@ impl Edit {
                 shell.filter(true, cx);
                 let past = Box::new(past);
                 Some(Edit::RestoreThread { profile, past })
-            }
-            Edit::RestoreTask(agent) => {
-                shell
-                    .browser
-                    .task(agent.clone(), crate::agents::task::TaskAction::Restore, cx);
-                Some(Edit::DismissTask(agent))
-            }
-            Edit::DismissTask(agent) if shell.thread_runs(&agent) => None,
-            Edit::DismissTask(agent) => {
-                shell
-                    .browser
-                    .task(agent.clone(), crate::agents::task::TaskAction::Dismiss, cx);
-                Some(Edit::RestoreTask(agent))
             }
             Edit::UndeleteTask(agent) => {
                 shell
@@ -811,7 +782,6 @@ impl Shell {
         {
             self.closed_preview = None;
             self.closed_pinned = None;
-            self.closed_task = None;
         }
         self.history.stack.keep(Entry { what, edit });
         match what.toast {
@@ -940,8 +910,7 @@ impl Shell {
 
     pub(super) fn reopens_closed(&self) -> bool {
         let pinned = (self.closed_pinned.as_ref()).is_some_and(|back| self.history.holds(back));
-        self.closed_task.is_some()
-            || (self.closed_preview.as_ref()).is_some_and(|closed| self.has_tab(closed.over))
+        (self.closed_preview.as_ref()).is_some_and(|closed| self.has_tab(closed.over))
             || pinned
             || self.browser.reopens_closed()
     }
@@ -952,9 +921,6 @@ impl Shell {
     }
 
     fn reopen_last_closed(&mut self, cx: &mut Context<Self>) {
-        if let Some((agent, _)) = self.closed_task.take() {
-            return self.bring_back_task(agent, cx);
-        }
         if let Some(closed) = self.closed_preview.clone()
             && self.reopen_preview(&closed, "reopen-closed-tab", cx)
         {
@@ -973,14 +939,6 @@ impl Shell {
     }
 
     pub(super) fn bring_back_task(&mut self, agent: SharedString, cx: &mut Context<Self>) {
-        if self
-            .closed_task
-            .as_ref()
-            .is_some_and(|(closed, _)| *closed == agent)
-        {
-            self.closed_task = None;
-        }
-        self.history.forget(&Edit::RestoreTask(agent.clone()));
         self.browser
             .task(agent, crate::agents::task::TaskAction::Restore, cx);
         self.send_edit_titles(false, cx);
@@ -1393,15 +1351,8 @@ impl Shell {
             Prop::SplitName(_) => What::RENAME_SPLIT,
             Prop::FolderName(_) => What::RENAME_FOLDER,
             Prop::SpaceName(_) => What::RENAME_SPACE,
-            Prop::TabIcon(_) | Prop::FolderIcon(_) | Prop::SplitIcon(_) | Prop::SpaceIcon(_) => {
-                What::CHANGE_ICON
-            }
+            Prop::TabIcon(_) | Prop::FolderIcon(_) | Prop::SpaceIcon(_) => What::CHANGE_ICON,
             Prop::PinnedUrl(_) => What::CHANGE_PINNED_URL,
-            Prop::SpaceColor(_) => match value {
-                Value::Color { color: None, .. } => What::REMOVE_THEME,
-                _ => What::CHANGE_THEME,
-            },
-            Prop::SpaceTransparency(_) => What::CHANGE_THEME,
         };
         self.keep(what, before.map(|before| Edit::Set(prop, before)), cx);
     }
@@ -1468,13 +1419,6 @@ impl Shell {
             .iter()
             .map(|task| task.agent.clone())
             .collect();
-        if self
-            .closed_task
-            .as_ref()
-            .is_some_and(|(closed, _)| tasks.contains(closed))
-        {
-            self.closed_task = None;
-        }
         for agent in &tasks {
             log!("browser: remove archived task {agent}");
             self.browser
@@ -1741,22 +1685,8 @@ impl Shell {
                 Value::Text(self.folder_icon(folder).to_string())
             }
             Prop::SplitName(tab) => Value::Text(self.split_of(tab)?.1.name.to_string()),
-            Prop::SplitIcon(tab) => Value::Text(self.split_of(tab)?.1.icon.to_string()),
             Prop::SpaceName(id) => Value::Text(space(id)?.name.to_string()),
             Prop::SpaceIcon(id) => Value::Text(space(id)?.icon.to_string()),
-            Prop::SpaceColor(id) => {
-                let space = space(id)?;
-                let theme = space
-                    .theme
-                    .map_or_else(String::new, |theme| theme.to_text());
-                Value::Color {
-                    color: space.color,
-                    theme,
-                }
-            }
-            Prop::SpaceTransparency(id) => Value::Text(
-                (space(id)?.transparency).map_or_else(String::new, |value| format!("{value:.3}")),
-            ),
         })
     }
 
@@ -1776,37 +1706,8 @@ impl Shell {
                 browser.set_folder_icon(folder, icon, cx)
             }
             (Prop::SplitName(tab), Value::Text(name)) => browser.set_split_name(tab, name, cx),
-            (Prop::SplitIcon(tab), Value::Text(icon)) => browser.set_split_icon(tab, icon, cx),
             (Prop::SpaceName(space), Value::Text(name)) => browser.rename_space(space, name, cx),
             (Prop::SpaceIcon(space), Value::Text(icon)) => browser.set_space_icon(space, icon, cx),
-            (Prop::SpaceColor(space), Value::Color { color, theme }) => {
-                if self
-                    .theme_preview
-                    .is_some_and(|(previewed, made)| previewed == space && made.to_text() != *theme)
-                {
-                    self.theme_preview = None;
-                }
-                let kept = self.spaces.iter().find(|each| each.id == space);
-                let kept = kept.and_then(|space| space.transparency);
-                let text = crate::space_transparency::with(theme, kept);
-                browser.set_space_theme(space, &text, cx);
-                browser.set_space_color(space, *color, cx);
-                cx.notify();
-            }
-            (Prop::SpaceTransparency(space), Value::Text(value)) => {
-                let value = value.parse::<f32>().ok();
-                if self
-                    .glass_preview
-                    .is_some_and(|(previewed, made)| previewed == space && Some(made) != value)
-                {
-                    self.glass_preview = None;
-                }
-                if let Some(kept) = self.spaces.iter().find(|each| each.id == space) {
-                    browser.set_space_theme(space, &kept.theme_text(value), cx);
-                }
-                cx.notify();
-            }
-            _ => {}
         }
     }
 }

@@ -105,7 +105,6 @@ impl Shell {
             name: SharedString::default(),
             color: None,
             theme: None,
-            transparency: None,
             icon: SharedString::default(),
             agent: SharedString::default(),
             profile,
@@ -116,7 +115,6 @@ impl Shell {
             shown: 0,
             peeked: Vec::new(),
             live_rooms: Default::default(),
-            placed: Vec::new(),
         }];
         if let Some(look) = look {
             shell.take_look(look.name, look.color, look.theme, look.icon);

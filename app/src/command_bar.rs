@@ -388,7 +388,7 @@ fn command_glyph(command: shell::Command) -> &'static str {
         Command::CollapseFolders | Command::CollapsePinned => "icons/fold-vertical.svg",
         Command::ExpandFolders => "icons/folder-open.svg",
         Command::ExpandPinned => "icons/chevrons-up-down.svg",
-        Command::FocusSidebar | Command::FocusAgentQuestion => "icons/keyboard.svg",
+        Command::FocusSidebar => "icons/keyboard.svg",
         Command::FocusMenu => "icons/nav-menu.svg",
         Command::NewFolder => "icons/folder-plus.svg",
         Command::TogglePin | Command::PinToSpace(_) => "icons/pin.svg",
@@ -433,7 +433,6 @@ fn command_glyph(command: shell::Command) -> &'static str {
             "icons/puzzle.svg"
         }
         Command::RenameSpace | Command::RenameTab => "icons/pencil.svg",
-        Command::EditTheme => "icons/palette.svg",
         Command::ExportSpace => "icons/file.svg",
         Command::NextTab => "icons/arrow-down.svg",
         Command::PreviousTab => "icons/arrow-up.svg",
@@ -3050,7 +3049,6 @@ impl CommandBar {
             return self.go(&Go, window, cx);
         }
         let with = match self.target {
-            Target::Tab(tab) if shell::task_page_shown(tab, cx) => 0,
             Target::Tab(tab) | Target::Beside(tab) => tab,
             Target::NewTab => shell::shown_tab(cx),
             Target::Tabs | Target::Spaces => 0,

@@ -19,23 +19,24 @@ use super::{
     Command, DRAG_START, Edit, FAVICON_SIZE, FOLDER_INDENT, FOOTER_HEIGHT, FORM_TEXT, MenuEntry,
     NAV, NAV_RADIUS, NAV_SIZE, Naming, PLATE_HEIGHT, PLATE_INSET, PLATE_RADIUS, SECONDARY, Shell,
     Space, UNSELECTED_TITLE, URL_BUTTON_GLYPH, URL_BUTTON_SIZE, What, access::Accessible,
-    clear_label, dashed_square, display_face::display_text, divider_box, favicon, file_url,
-    folder_icon, header::TipSide, host, keystroke_label, plate, row_box, selected_plate,
-    space_order::DraggedSpace, split_plate, spring_to, task_cards::number as task_number, title,
+    clear_label, display_face::display_text, divider_box, favicon, file_url, folder_icon,
+    header::TipSide, host, keystroke_label, plate, row_box, selected_plate,
+    space_order::DraggedSpace, split_plate, spring_to, title,
 };
 use crate::agents::task::{ArchivedTask, TaskAction};
 use crate::tokens::shell::EMOJI_SIZE;
 use crate::tokens::shell::task::GLYPH as TASK_GLYPH;
-use crate::{
-    icon_picker::{self, Subject},
-    palette::Palette,
-    text_input::TextInput,
-    theme_picker,
-    tooltip::{Anchor, Tip},
-};
+use crate::{palette::Palette, text_input::TextInput};
 
 #[cfg(test)]
 use crate::tokens::shell::library::LIBRARY_WIDTH;
+fn task_number(agent: &str) -> u64 {
+    (agent.strip_prefix("task-"))
+        .or_else(|| agent.strip_prefix("session-"))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
 const CONVERSATION_REMOVED: &str = "The conversation is removed from this computer.";
 const CONVERSATIONS_REMOVED: &str = "Their conversations are removed from this computer.";
 pub(super) const LIBRARY_RESPONSE: f32 = 0.245;
@@ -77,9 +78,6 @@ use crate::tokens::shell::library::TITLE_X;
 use super::noted::noted;
 use crate::elevation::Level;
 use crate::tokens::shell::FAVICON_DRAWN;
-use crate::tokens::shell::library::CARD_BRUSH;
-use crate::tokens::shell::library::CARD_BRUSH_COLOR;
-use crate::tokens::shell::library::CARD_BRUSH_GLYPH;
 use crate::tokens::shell::library::CARD_BRUSH_INSET;
 use crate::tokens::shell::library::CARD_DROP_RING;
 use crate::tokens::shell::library::CARD_FIELD_HEIGHT;
@@ -92,7 +90,6 @@ use crate::tokens::shell::library::CARD_NAME_HEIGHT;
 use crate::tokens::shell::library::CARD_NAME_TOP;
 use crate::tokens::shell::library::CARD_RADIUS;
 use crate::tokens::shell::library::CARD_SLOT;
-use crate::tokens::shell::library::CARD_SLOT_DASH;
 use crate::tokens::shell::library::CARD_SLOT_X;
 use crate::tokens::shell::library::CARD_WIDTH;
 use crate::tokens::shell::library::PLUS_AFTER;
@@ -561,14 +558,6 @@ impl Shell {
     }
 
     pub fn set_archive(&mut self, archive: Vec<Archived>, cx: &mut Context<Self>) {
-        let newest = archive.first().map_or(0., |tab| tab.archived);
-        if self
-            .closed_task
-            .as_ref()
-            .is_some_and(|(_, at)| newest >= *at)
-        {
-            self.closed_task = None;
-        }
         self.archive_by_url.clear();
         for tab in &archive {
             self.archive_by_url
@@ -1351,20 +1340,12 @@ impl Shell {
 
     pub(super) fn restore_archived_task(&mut self, agent: SharedString, cx: &mut Context<Self>) {
         log!("browser: restore archived task {agent}");
-        self.show_restored = Some(agent.clone());
         self.bring_back_task(agent, cx);
         self.set_library(false, cx);
     }
 
     fn delete_archived_task(&mut self, agent: SharedString, cx: &mut Context<Self>) {
         log!("browser: remove archived task {agent}");
-        if self
-            .closed_task
-            .as_ref()
-            .is_some_and(|(closed, _)| *closed == agent)
-        {
-            self.closed_task = None;
-        }
         self.browser.task(agent.clone(), TaskAction::Delete, cx);
         self.keep(What::DELETE_ARCHIVED, Some(Edit::UndeleteTask(agent)), cx);
     }
@@ -2211,10 +2192,9 @@ impl Shell {
             .renaming
             .as_ref()
             .filter(|renaming| renaming.naming == Naming::Space(id) && renaming.in_library);
-        let held = renaming.is_some() || self.card_picking(id);
+        let held = renaming.is_some();
         let ink = palette.text(super::SPACE_NAME);
         let icon = crate::space_icon::mark(&space.icon, &space.name, super::SPACE_GLYPH, ink);
-        let frames = self.slot_frames.clone();
         let slot = div()
             .id(("space-icon-slot", id))
             .flex_none()
@@ -2224,50 +2204,6 @@ impl Shell {
             .items_center()
             .justify_center()
             .text_size(px(EMOJI_SIZE))
-            .on_hover(cx.listener(move |shell, hovered: &bool, _, cx| {
-                let frame = shell.slot_frames.borrow().get(&id).copied();
-                let tip = frame.filter(|_| *hovered).map(|frame| {
-                    (
-                        Tip::named("Edit Space icon".into()),
-                        Anchor::under(frame, shell.viewport),
-                    )
-                });
-                shell.hover_tip(tip, cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |shell, _, _, cx| {
-                    shell.browser.tooltip(None, cx);
-                    shell.card_press_closes = icon_picker::open_for(cx) == Some(Subject::Space(id));
-                }),
-            )
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                cx.stop_propagation();
-                if !std::mem::take(&mut shell.card_press_closes) {
-                    shell.change_space_icon_in_card(id, cx);
-                }
-            }))
-            .child(
-                canvas(
-                    move |bounds, _, _| {
-                        frames.borrow_mut().insert(id, bounds);
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .size_full()
-                    .when(!held, |dashes| {
-                        dashes
-                            .opacity(0.)
-                            .group_hover(FIELD, |style| style.opacity(1.))
-                    })
-                    .child(dashed_square(palette.glyph(CARD_SLOT_DASH)).size_full()),
-            )
             .child(self.said_place("slot", id))
             .child(icon);
         let name = match renaming {
@@ -2293,52 +2229,6 @@ impl Shell {
                 .child(self.said_place("name", id))
                 .child(div().truncate().child(space.name.clone())),
         };
-        let brushes = self.brush_frames.clone();
-        let brush = div()
-            .id(("space-brush", id))
-            .flex_none()
-            .size(px(CARD_BRUSH))
-            .flex()
-            .items_center()
-            .justify_center()
-            .relative()
-            .rounded(px(NAV_RADIUS))
-            .when(!held, |brush| {
-                brush
-                    .opacity(0.)
-                    .group_hover(FIELD, |style| style.opacity(1.))
-            })
-            .hover(|style| style.bg(palette.plate(STATE_HOVERED)))
-            .active(|style| style.bg(palette.plate(STATE_PRESSED)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |shell, _, _, cx| {
-                    shell.card_press_closes = theme_picker::open_for(cx) == Some(id);
-                }),
-            )
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                cx.stop_propagation();
-                if !std::mem::take(&mut shell.card_press_closes) {
-                    shell.edit_space_theme_in_card(id, cx);
-                }
-            }))
-            .child(self.said_place("brush", id))
-            .child(
-                canvas(
-                    move |bounds, _, _| {
-                        brushes.borrow_mut().insert(id, bounds);
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
-            .child(
-                svg()
-                    .path("icons/paintbrush.svg")
-                    .size(px(CARD_BRUSH_GLYPH))
-                    .text_color(palette.glyph(CARD_BRUSH_COLOR)),
-            );
         let plate = palette.plate(CARD_FIELD_PLATE);
         let drawn = self.fields_drawn.clone();
         let log_drawn = crate::draws_logged().then(|| {
@@ -2382,8 +2272,7 @@ impl Shell {
                     .children(log_drawn)
                     .child(self.said_place("field", id))
                     .child(slot)
-                    .child(name)
-                    .child(brush),
+                    .child(name),
             )
     }
 
@@ -4396,7 +4285,6 @@ mod tests {
             name: "Space 1".into(),
             color: None,
             theme: None,
-            transparency: None,
             icon: Default::default(),
             profile: 0,
             agent: Default::default(),
@@ -4407,7 +4295,6 @@ mod tests {
             shown: 0,
             peeked: Vec::new(),
             live_rooms: Default::default(),
-            placed: Vec::new(),
         }
     }
 
@@ -4568,8 +4455,6 @@ mod tests {
             shell.read_with(cx, |shell, _| shell.library_open),
             "the Library closed"
         );
-        cx.update(|_, cx| host.choose("Remove Theme Color", cx));
-        assert_eq!(host.take(), ["space theme 2 none", "space color 2 none"]);
     }
 
     #[gpui::test]

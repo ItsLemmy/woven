@@ -1,5 +1,4 @@
 use super::*;
-use crate::space_transparency::{START, of_level};
 use crate::theme::Appearance;
 use crate::tokens::palette::{LIGHT_SPACE_TINT, LIGHT_TINT, SPACE_TINT, TINT};
 use crate::tokens::space_transparency::{HOVERED_TITLE, HOVERED_TITLE_PAST};
@@ -379,12 +378,6 @@ fn states(palette: &Palette, window: &[Rgba], gray: f32) -> Vec<(String, Hsla, f
         (
             "toast chip key",
             palette.text(toast::KEY_COLOR),
-            TEXT,
-            lay_on(Ground::Chip, window, toast::CHIP_FILL, &PRESSABLE),
-        ),
-        (
-            "page chip key",
-            palette.text(shell::conversation::CHIP_KEY),
             TEXT,
             lay_on(Ground::Chip, window, toast::CHIP_FILL, &PRESSABLE),
         ),
