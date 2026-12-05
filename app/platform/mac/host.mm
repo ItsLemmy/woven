@@ -302,6 +302,8 @@ struct Browser {
   NSView* reveal_view;
   void (*reveal_pointer)(void* ui_view, double x);
   double reveal_width = 0;
+  double reveal_frame_width = 0;
+  bool reveal_near = false;
   id reveal_monitor;
   bool sidebar_right = false;
   NSWindow* edge_knot;
@@ -1169,11 +1171,25 @@ void PlaceHud() {
 
 void PlaceReveal(Browser* browser) {
   NSRect content = [browser->window contentRectForFrameRect:browser->window.frame];
-  const CGFloat x = browser->sidebar_right ? NSMaxX(content) - browser->reveal_width
-                                           : NSMinX(content);
-  [browser->reveal setFrame:NSMakeRect(x, NSMinY(content), browser->reveal_width,
-                                       NSHeight(content))
-                    display:NO];
+  const bool hidden = browser->reveal_width <= 0.5;
+  if (hidden) {
+    browser->reveal.ignoresMouseEvents = YES;
+    browser->reveal.alphaValue = 0.0;
+  }
+  const double frame_width =
+      hidden ? (browser->reveal_frame_width > 0.5 ? browser->reveal_frame_width : 304.0)
+             : browser->reveal_width;
+  browser->reveal_frame_width = frame_width;
+  const CGFloat x =
+      browser->sidebar_right ? NSMaxX(content) - frame_width : NSMinX(content);
+  const NSRect want = NSMakeRect(x, NSMinY(content), frame_width, NSHeight(content));
+  if (!NSEqualRects(browser->reveal.frame, want)) {
+    [browser->reveal setFrame:want display:NO];
+  }
+  if (!hidden) {
+    browser->reveal.ignoresMouseEvents = NO;
+    browser->reveal.alphaValue = 1.0;
+  }
 }
 
 NSMutableArray<NSEvent*>* g_held_keys;
@@ -5778,7 +5794,7 @@ void host_add_reveal(void* ui_view,
 
 void host_show_reveal(void* ui_view, double width) {
   Browser* browser = BrowserWithView(ui_view);
-  dispatch_async(dispatch_get_main_queue(), ^{
+  void (^apply)(void) = ^{
     if (!browser || !browser->reveal || !browser->window) {
       return;
     }
@@ -5799,12 +5815,22 @@ void host_show_reveal(void* ui_view, double width) {
                                          at = [event.window convertPointToScreen:at];
                                        }
                                        at = [browser->window convertPointFromScreen:at];
-                                       CardHearsMove(event);
+                                       const bool hidden = browser->reveal_width <= 0.5;
+                                       const bool near = at.x <= 304.0;
+                                       if (hidden && !near && !browser->reveal_near) {
+                                         return event;
+                                       }
+                                       browser->reveal_near = near;
                                        browser->reveal_pointer(ui_view, at.x);
                                        return event;
                                      }];
     fprintf(stderr, "browser: reveal window shown\n");
-  });
+  };
+  if (browser && browser->reveal_monitor && [NSThread isMainThread]) {
+    apply();
+  } else {
+    dispatch_async(dispatch_get_main_queue(), apply);
+  }
 }
 
 void host_hide_reveal(void* ui_view) {

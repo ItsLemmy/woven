@@ -503,6 +503,15 @@ fn viewport(snapshot: &Snapshot, cx: &App, window: bc::bc_id) -> (f32, f32) {
 }
 
 pub(crate) fn field(window: bc::bc_id, editing: Option<(u64, SharedString)>, cx: &mut App) {
+    field_in(window, editing, FieldMode::Search, cx);
+}
+
+pub(crate) fn field_in(
+    window: bc::bc_id,
+    editing: Option<(u64, SharedString)>,
+    mode: FieldMode,
+    cx: &mut App,
+) {
     let (Some(modal), Some((_, _, ui_view)), Some(snapshot)) =
         (modal(), super::live(window), super::snapshot_of(window, cx))
     else {
@@ -534,19 +543,13 @@ pub(crate) fn field(window: bc::bc_id, editing: Option<(u64, SharedString)>, cx:
             field.set_pinned(pinned, snapshot.surface, cx);
             field.set_models(models, cx);
             field.set_suggestions(Vec::new(), cx);
-            field.show(placement, FieldMode::Search, window_of, cx);
+            field.show(placement, mode, window_of, cx);
         });
         if let Some((_, url)) = editing {
             let input = modal.field.read(cx).input().clone();
             input.update(cx, |input, cx| input.reset(url, window_of, cx));
         }
-        let height = field_height(
-            placement,
-            FieldMode::Search,
-            modal.suggested,
-            None,
-            modal.chips,
-        );
+        let height = field_height(placement, mode, modal.suggested, None, modal.chips);
         let rect = field_window(placement, viewport.0, viewport.1, height);
         window_of.resize(size(px(rect.width), px(rect.height)));
         show(ui_view, rect);

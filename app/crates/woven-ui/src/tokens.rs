@@ -231,7 +231,7 @@ pub mod text {
 pub mod motion {
     use super::Duration;
 
-    pub const DWELL: Duration = Duration::from_millis(45);
+    pub const DWELL: Duration = Duration::from_millis(15);
     pub const CORRIDOR: Duration = Duration::from_millis(400);
     pub const SPLIT_DWELL: Duration = Duration::from_millis(120);
     pub const FADE: Duration = Duration::from_millis(150);

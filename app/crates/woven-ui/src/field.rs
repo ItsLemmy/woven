@@ -320,9 +320,12 @@ fn trefoil(color: u32) -> impl IntoElement {
 pub fn empty_canvas(
     dark: bool,
     space_name: SharedString,
-    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    on_open: impl Fn(FieldMode, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let theme = Theme::of(dark);
+    let open = Rc::new(on_open);
+    let open_bar = open.clone();
+    let open_ask = open;
     let hint = |keys: &'static str, label: &'static str| {
         div()
             .flex()
@@ -348,6 +351,58 @@ pub fn empty_canvas(
                     .child(label),
             )
     };
+    let toggle = div()
+        .flex_none()
+        .flex()
+        .p(px(2.))
+        .gap(px(2.))
+        .rounded(px(radius::PILL))
+        .bg(rgba(theme.fill))
+        .child(
+            div()
+                .id("woven-empty-mode-search")
+                .h(px(size::COMPOSER - 4.))
+                .px(px(space::CELL_PAD + 2.))
+                .flex()
+                .items_center()
+                .rounded(px(radius::PILL))
+                .text_size(px(text::CUE))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgba(theme.ink))
+                .bg(rgba(theme.lift))
+                .shadow(vec![line(theme.lift_line)])
+                .child(FieldMode::Search.label()),
+        )
+        .child(
+            div()
+                .id("woven-empty-mode-ask")
+                .h(px(size::COMPOSER - 4.))
+                .px(px(space::CELL_PAD + 2.))
+                .flex()
+                .items_center()
+                .rounded(px(radius::PILL))
+                .text_size(px(text::CUE))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgba(theme.ink3))
+                .hover(|segment| segment.text_color(rgba(theme.ink2)))
+                .child(FieldMode::Ask.label())
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    open_ask(FieldMode::Ask, window, cx);
+                }),
+        );
+    let send = div()
+        .flex_none()
+        .size(px(SEND))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(SEND / 2.))
+        .bg(rgba(theme.fill))
+        .text_size(px(text::LABEL))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgba(theme.ink4))
+        .child("↩");
     div()
         .relative()
         .size_full()
@@ -384,27 +439,19 @@ pub fn empty_canvas(
                         .flex()
                         .items_center()
                         .gap(px(space::PILL_GAP + 2.))
-                        .child(icon(Icon::Search, size::ICON + 2., theme.ink3))
+                        .child(icon(Icon::Search, size::ICON + 2., theme.ink2))
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .text_size(px(text::FIELD))
                                 .text_color(rgba(theme.ink3))
-                                .child("Search or enter website…"),
+                                .child(FieldMode::Search.placeholder()),
                         )
-                        .child(
-                            div()
-                                .h(px(size::KEYCAP + 4.))
-                                .px(px(8.))
-                                .rounded(px(radius::KEYCAP))
-                                .bg(rgba(theme.fill))
-                                .flex()
-                                .items_center()
-                                .text_size(px(text::CUE))
-                                .text_color(rgba(theme.ink3))
-                                .child("⌘T"),
-                        )
-                        .on_click(move |_, window, cx| on_open(window, cx)),
+                        .child(OneField::keycap(theme))
+                        .child(toggle)
+                        .child(send)
+                        .on_click(move |_, window, cx| open_bar(FieldMode::Search, window, cx)),
                 ),
         )
         .child(

@@ -3,9 +3,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    Animation, AnimationExt, App, Context, FontWeight, MouseButton, MouseMoveEvent, Render,
-    Stateful, Task, Window, WindowAppearance, div, linear_color_stop, linear_gradient, prelude::*,
-    px, rgba,
+    App, Context, FontWeight, MouseButton, MouseMoveEvent, Render, Stateful, Task, Window,
+    WindowAppearance, div, linear_color_stop, linear_gradient, prelude::*, px, rgba,
 };
 
 use crate::agents_row::{Answer, Drawer};
@@ -203,15 +202,21 @@ impl WovenShell {
         self.placed
     }
 
+    pub fn toggle_reveal(&mut self, cx: &mut Context<Self>) {
+        let dwell = self.chrome.toggle_reveal();
+        self.follow(dwell, cx);
+        cx.notify();
+    }
+
     pub fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
         let dwell = self.chrome.toggle_pinned();
         self.follow(dwell, cx);
         cx.notify();
     }
 
-    pub fn set_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+    pub fn set_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) -> bool {
         if snapshot == self.snapshot {
-            return;
+            return false;
         }
         self.snapshot = snapshot;
         self.drawer.follow(&self.snapshot.agents);
@@ -226,6 +231,7 @@ impl WovenShell {
         }
         self.follow(Dwell::Keep, cx);
         cx.notify();
+        true
     }
 
     pub fn pointer_at(&mut self, x: f32, cx: &mut Context<Self>) {
@@ -318,14 +324,16 @@ impl WovenShell {
         };
         let over_own = sheet::foot_rect(self.sheet_rect(), open.tray).contains(at);
         match (open.corridor.track(at, now), over_own) {
-            (Verdict::Left, false) => self.tray = None,
+            (Verdict::Left, false) => {
+                self.tray = None;
+                cx.notify();
+            }
             (Verdict::Left, true) => {
                 open.corridor = HoverCorridor::new(at, open.corridor.target(), now);
                 self.tray = Some(open);
             }
             _ => self.tray = Some(open),
         }
-        cx.notify();
     }
 
     pub fn press(&mut self, tab: u64, at: Pt) {
@@ -519,11 +527,7 @@ impl Render for WovenShell {
                 MouseButton::Left,
                 cx.listener(|shell, _, _, cx| shell.release(cx)),
             )
-            .child(layer.with_animation(
-                ("woven-layer", mode as usize),
-                Animation::new(motion::FADE).with_easing(motion::ease),
-                |layer, t| layer.opacity(t),
-            ))
+            .child(layer)
     }
 }
 
