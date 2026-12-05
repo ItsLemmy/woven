@@ -105,6 +105,7 @@ class AgentPage : public content::WebContentsObserver,
   struct Target {
     std::string frame;
     std::string session;
+    bool logging = false;
   };
   enum class Choosing { kNo, kOptions, kOpened, kChosen };
   class WheelWatch;
@@ -123,6 +124,7 @@ class AgentPage : public content::WebContentsObserver,
     ~Segments();
     int64_t field = 0;
     std::vector<int64_t> ids;
+    std::vector<int64_t> holders;
     std::vector<std::vector<base::DictValue>> keys;
     size_t next = 0;
     bool submit = false;
@@ -140,6 +142,8 @@ class AgentPage : public content::WebContentsObserver,
   void Ready(bool enabled, Then then);
   void Look(bool enabled, std::optional<gfx::RectF> last, int still, Then then);
   void Listen(base::OnceClosure then);
+  void Log(int slot, base::OnceClosure then);
+  void Logged(base::OnceClosure then);
   void Unlisten();
   void Heard(const std::string& session, const std::string& method, const base::DictValue& event);
   void Settle();
@@ -168,10 +172,12 @@ class AgentPage : public content::WebContentsObserver,
   void Focus(int64_t element, bool submit);
   void FieldFocused(int64_t element, bool submit, const base::DictValue& field);
   void CheckField(int64_t element, base::OnceCallback<void(const base::DictValue&)> then);
-  void HasKeyboard(int64_t focused, base::OnceClosure then);
-  void TypeText(std::vector<base::DictValue> keys, bool submit);
-  void SelectAll();
-  void SendKeys(std::vector<base::DictValue> keys, base::OnceClosure then);
+  void HasKeyboard(std::vector<int64_t> holders, base::OnceClosure then, size_t at = 0);
+  void TypeText(int64_t field, std::vector<base::DictValue> keys, bool submit);
+  void SendKeys(std::vector<int64_t> holders,
+                std::vector<base::DictValue> keys,
+                size_t next,
+                base::OnceClosure then);
   void Typed(bool submit);
   void TypeDate(int64_t element, bool submit);
   void TypeSegments(std::unique_ptr<Segments> segments);
@@ -318,6 +324,7 @@ class AgentPage : public content::WebContentsObserver,
   std::vector<Frame> frames_;
   std::map<int64_t, std::u16string> typed_;
   bool listening_ = false;
+  bool keys_refused_ = false;
   bool settling_ = false;
   std::set<std::string> requests_;
   std::set<std::string> streams_;
