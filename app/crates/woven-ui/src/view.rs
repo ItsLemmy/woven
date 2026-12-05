@@ -69,6 +69,7 @@ pub struct WovenShell {
     snapshot: Snapshot,
     chrome: Chrome,
     dwell: Option<Task<()>>,
+    closing: Option<Task<()>>,
     placed: f32,
     drawer: Drawer,
     workspace: Option<Arc<str>>,
@@ -90,6 +91,7 @@ impl WovenShell {
             chrome,
             snapshot,
             dwell: None,
+            closing: None,
             drawer: Drawer::default(),
             workspace: None,
             handoff,
@@ -272,10 +274,26 @@ impl WovenShell {
         }
         if self.chrome.mode() != Mode::Sheet {
             self.tray = None;
+        } else {
+            self.closing = None;
         }
         let width = layout::panel_width(self.chrome.mode(), ambient(&self.snapshot));
         if width != self.placed {
+            let was = self.placed;
             self.placed = width;
+            if was == layout::SHEET_PANEL && width == 0. {
+                self.closing = Some(cx.spawn(async move |shell, cx| {
+                    cx.background_executor().timer(motion::FADE).await;
+                    shell
+                        .update(cx, |shell, cx| {
+                            shell.closing = None;
+                            cx.notify();
+                        })
+                        .ok();
+                }));
+            } else {
+                self.closing = None;
+            }
             self.host.place(width, cx);
             cx.notify();
         }
@@ -502,6 +520,9 @@ impl Render for WovenShell {
         self.viewport_height = window.viewport_size().height.into();
         let mode = self.chrome.mode();
         let layer = match mode {
+            Mode::Hidden if self.closing.is_some() => {
+                self.sheet(theme, &layout::sheet(self.viewport_height), cx)
+            }
             Mode::Hidden => self.hidden(theme, cx),
             Mode::Sheet => self.sheet(theme, &layout::sheet(self.viewport_height), cx),
         };
