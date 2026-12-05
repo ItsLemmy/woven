@@ -163,6 +163,8 @@ impl CapsuleHost for PillHost {
                 self.query.borrow_mut().clear();
                 unsafe {
                     bc::bc_tab_find_close(tab);
+                    #[cfg(target_os = "macos")]
+                    platform::host_release_find_bar_keyboard(self.ui_view);
                     bc::bc_window_focus_page(self.window);
                     platform::host_show_find_bar(self.ui_view, false);
                 }
@@ -472,6 +474,15 @@ pub(crate) fn find_next(window: bc::bc_id, tab: u64, forward: bool, cx: &mut App
 }
 
 pub(crate) fn found(tab: u64, find: &Find, cx: &mut App) {
+    match find.open {
+        true => log!(
+            "browser: find {tab} open {} of {} {}",
+            find.selected,
+            find.matches,
+            find.text
+        ),
+        false => log!("browser: find {tab} closed"),
+    }
     let pills: Vec<_> = PILLS.with_borrow(|all| all.iter().map(|(_, pill)| *pill).collect());
     for pill in pills {
         _ = pill.update(cx, |pill, _, cx| {
