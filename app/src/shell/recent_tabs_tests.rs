@@ -93,6 +93,20 @@ fn a_quick_ctrl_tab_switches_once_and_shows_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn last_used_tab_from_a_menu_has_no_ctrl_to_release_so_it_never_opens_the_switcher(
+    cx: &mut TestAppContext,
+) {
+    let (shell, host) = walked_window(cx);
+    shell.update(cx, |shell, cx| shell.run(Command::RecentTab, "menu", cx));
+    shows(&shell, cx, 12);
+    wait(cx, DELAY * 3);
+    assert_eq!(asked(&host), ["watch control", "select 12"]);
+    assert!(host.tab_switcher.borrow().is_none());
+    assert!(shell.read_with(cx, |shell, _| shell.held.is_none()));
+    assert_eq!(recent(&shell, cx)[..2], [12, 13]);
+}
+
+#[gpui::test]
 fn held_past_the_delay_it_lists_the_tabs_with_the_one_shown_selected(cx: &mut TestAppContext) {
     let (shell, host) = walked_window(cx);
     run(&shell, cx, Command::RecentTab);

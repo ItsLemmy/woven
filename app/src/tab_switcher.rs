@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, FocusHandle, Focusable, FontWeight, Global,
-    HoverListenerMode, Hsla, Image, KeyBinding, MouseButton, MouseDownEvent, Pixels, Rgba,
-    ScrollHandle, SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance,
+    HoverListenerMode, Hsla, Image, KeyBinding, MouseButton, MouseDownEvent, Pixels, RenderImage,
+    Rgba, ScrollHandle, SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions, actions, div, img, linear_color_stop,
     linear_gradient, point, prelude::*, px, rgba, size, svg,
 };
@@ -35,6 +35,11 @@ pub trait Host {
 #[derive(Clone)]
 pub enum Icon {
     Favicon(Option<Arc<Image>>),
+    Inked {
+        plain: Arc<Image>,
+        dark: Option<Arc<RenderImage>>,
+        light: Option<Arc<RenderImage>>,
+    },
     Emoji(SharedString),
 }
 
@@ -456,6 +461,16 @@ fn glyph_ink(palette: &Palette) -> Hsla {
 fn icon(palette: &Palette, icon: &Icon) -> AnyElement {
     match icon {
         Icon::Favicon(Some(favicon)) => img(favicon.clone()).size(px(FAVICON)).into_any_element(),
+        Icon::Inked { plain, dark, light } => {
+            let ink = match palette.tone {
+                Tone::Dark => dark,
+                Tone::Light => light,
+            };
+            match ink {
+                Some(copy) => img(copy.clone()).size(px(FAVICON)).into_any_element(),
+                None => img(plain.clone()).size(px(FAVICON)).into_any_element(),
+            }
+        }
         Icon::Favicon(None) => svg()
             .path("icons/globe.svg")
             .size(px(FAVICON))

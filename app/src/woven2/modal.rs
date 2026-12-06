@@ -316,16 +316,20 @@ impl Modal {
         self.typed.clear();
         self.field
             .update(cx, |field, cx| field.set_suggestions(Vec::new(), cx));
+        let window = shown.window();
+        let page = focus_page && !matches!(shown, Shown::Field { tab: 0, .. });
         unsafe {
             platform::host_hide_overlay(COMMAND_BAR);
-            if focus_page {
-                bc::bc_window_focus_page(shown.window());
+            if page {
+                bc::bc_window_focus_page(window);
             }
         }
-        let window = shown.window();
         cx.defer(move |cx| {
             super::pill::set_hidden(window, false, cx);
             set_empty_hidden(window, false, cx);
+            if page {
+                unsafe { bc::bc_window_focus_page(window) };
+            }
         });
         cx.notify();
     }

@@ -1415,6 +1415,55 @@ mod tests {
     }
 
     #[test]
+    fn zoom_keys_reach_their_commands_from_the_page_and_the_window() {
+        use crate::bc::{BC_MODIFIER_META, BC_MODIFIER_SHIFT};
+        let shifted = BC_MODIFIER_META | BC_MODIFIER_SHIFT;
+        let page = |key, latin, modifiers| {
+            DEFAULTS.command_for(&page_keystroke(key, latin, modifiers), false)
+        };
+        assert_eq!(page("=", "=", BC_MODIFIER_META), Some(Command::ZoomIn));
+        assert_eq!(page("+", "+", shifted), Some(Command::ZoomIn));
+        assert_eq!(page("+", "=", shifted), Some(Command::ZoomIn));
+        assert_eq!(page("-", "-", BC_MODIFIER_META), Some(Command::ZoomOut));
+        assert_eq!(page("0", "0", BC_MODIFIER_META), Some(Command::ActualSize));
+        let window = |key: &str| {
+            let keystroke = Keystroke::parse_with_os(key, OperatingSystem::Mac).unwrap();
+            let mut keys = (DEFAULTS.bindings().into_iter())
+                .filter(|&(each, _)| {
+                    Keystroke::parse_with_os(each, OperatingSystem::Mac).is_ok_and(|each| {
+                        each.key == keystroke.key && each.modifiers == keystroke.modifiers
+                    })
+                })
+                .map(|(_, command)| command)
+                .collect::<Vec<_>>();
+            keys.dedup();
+            keys
+        };
+        assert_eq!(window("cmd-="), [Command::ZoomIn]);
+        assert_eq!(window("cmd-+"), [Command::ZoomIn]);
+        assert_eq!(window("cmd--"), [Command::ZoomOut]);
+        assert_eq!(window("cmd-0"), [Command::ActualSize]);
+    }
+
+    #[test]
+    fn next_and_previous_tab_keys_run_before_the_page_however_the_shift_arrives() {
+        use crate::bc::{BC_MODIFIER_META, BC_MODIFIER_SHIFT};
+        let shifted = BC_MODIFIER_META | BC_MODIFIER_SHIFT;
+        let page = |key, latin| DEFAULTS.command_for(&page_keystroke(key, latin, shifted), true);
+        for (key, latin) in [("]", "]"), ("}", "}"), ("}", "]"), ("]", ""), ("}", "")] {
+            assert_eq!(page(key, latin), Some(Command::NextTab), "{key} {latin}");
+        }
+        for (key, latin) in [("[", "["), ("{", "{"), ("{", "["), ("[", ""), ("{", "")] {
+            assert_eq!(
+                page(key, latin),
+                Some(Command::PreviousTab),
+                "{key} {latin}"
+            );
+        }
+        assert_eq!(DEFAULTS.command_for("shift-cmd-]", false), None);
+    }
+
+    #[test]
     fn ctrl_keys_on_a_layout_that_isnt_latin_are_the_us_layouts_off_the_mac() {
         use crate::bc::{BC_MODIFIER_ALT, BC_MODIFIER_CONTROL, BC_MODIFIER_SHIFT};
         let pressed = |key, latin, modifiers| {

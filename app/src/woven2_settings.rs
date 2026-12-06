@@ -1286,7 +1286,22 @@ pub fn close_settings_window(cx: &mut App) {
     cx.remove_global::<SettingsWindow>();
     cx.defer(move |cx| {
         _ = window.update(cx, |_, window, _| window.remove_window());
+        back_to_browser();
     });
+}
+
+thread_local! {
+    static AFTER_CLOSE: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn after_close(hand_back: fn()) {
+    AFTER_CLOSE.set(Some(hand_back));
+}
+
+fn back_to_browser() {
+    if let Some(hand_back) = AFTER_CLOSE.get() {
+        hand_back();
+    }
 }
 
 pub fn settings_room(cx: &App) -> Option<SettingsRoom> {
@@ -1355,6 +1370,7 @@ pub fn open_settings_window(services: Services, room: Option<SettingsRoom>, cx: 
                 .detach();
             window.on_window_should_close(cx, |_, cx| {
                 cx.remove_global::<SettingsWindow>();
+                cx.defer(|_| back_to_browser());
                 true
             });
             let view = SettingsView::new(host, first, cx);

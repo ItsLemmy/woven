@@ -519,3 +519,15 @@ fn carrying_fresh_state_keeps_the_room_and_query() {
     assert_eq!(state.room, SettingsRoom::About);
     assert_eq!(state.spaces().len(), 1);
 }
+
+#[test]
+fn closing_settings_hands_the_keyboard_back_to_the_browser() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static HANDED: AtomicBool = AtomicBool::new(false);
+    fn hand_back() {
+        HANDED.store(true, Ordering::SeqCst);
+    }
+    super::after_close(hand_back);
+    super::back_to_browser();
+    assert!(HANDED.load(Ordering::SeqCst));
+}
