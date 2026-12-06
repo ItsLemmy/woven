@@ -13,9 +13,9 @@ use gpui::{
     WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, rgba, size,
 };
 use woven_ui::field::{
-    self, ADDRESS_TOP, CHIP, CHIP_GAP, CHIPS_GAP, Composer, ComposerState, Effort, FieldAction,
-    FieldAnchor, FieldHost, FieldMode, ModelChoice, OneField, PANEL_GAP, Placement, SUGGESTION_PAD,
-    SUGGESTION_ROW, SUGGESTIONS, Submit, Suggestion, TREFOIL, TREFOIL_GAP,
+    self, ADDRESS_TOP, CHIP, CHIP_GAP, CHIPS_GAP, COMPOSER_DOCK, Composer, ComposerState, Effort,
+    FieldAction, FieldAnchor, FieldHost, FieldMode, ModelChoice, OneField, PANEL_GAP, Placement,
+    SUGGESTION_PAD, SUGGESTION_ROW, SUGGESTIONS, Submit, Suggestion, TREFOIL, TREFOIL_GAP,
 };
 use woven_ui::layout::{self, Rect};
 use woven_ui::stage::{Command as StageCommand, Stage, StageHost, StageView};
@@ -74,7 +74,7 @@ pub(super) fn field_height(
         height += list(rows, SUGGESTION_ROW, SUGGESTION_PAD, PANEL_GAP);
     }
     if mode == FieldMode::Ask {
-        height += PANEL_GAP + CHIP;
+        height += PANEL_GAP + COMPOSER_DOCK;
         if let Some(rows) = menu {
             height += list(rows, sizes::CELL - 4., space::PILL_PAD, space::DETACHED);
         }
@@ -301,6 +301,10 @@ impl Modal {
     }
 
     fn hide(&mut self, cx: &mut Context<Self>) {
+        self.hide_with(true, cx);
+    }
+
+    fn hide_with(&mut self, focus_page: bool, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.take() else {
             return;
         };
@@ -314,7 +318,9 @@ impl Modal {
             .update(cx, |field, cx| field.set_suggestions(Vec::new(), cx));
         unsafe {
             platform::host_hide_overlay(COMMAND_BAR);
-            bc::bc_window_focus_page(shown.window());
+            if focus_page {
+                bc::bc_window_focus_page(shown.window());
+            }
         }
         let window = shown.window();
         cx.defer(move |cx| {
@@ -356,6 +362,7 @@ impl Render for Modal {
                             .w(px(rect.width))
                             .h(px(rect.height))
                             .pt(px(knot_room(placement)))
+                            .occlude()
                             .child(self.field.clone()),
                     )
             }
@@ -441,12 +448,17 @@ impl FieldHost for FieldGlue {
                 }
             }
             FieldAction::ConnectProvider => {
-                cx.defer(|cx| {
+                let handle = modal();
+                cx.defer(move |cx| {
+                    if let Some(modal) = handle {
+                        _ = modal.update(cx, |modal, _, cx| modal.hide_with(false, cx));
+                    }
                     crate::settings::woven2::open(
                         Some(woven_ui::settings::SettingsRoom::Providers),
                         cx,
                     );
                 });
+                return;
             }
             FieldAction::Dismiss => {}
         }
@@ -659,6 +671,7 @@ pub(crate) fn field_in(
         modal.typed.clear();
         modal.field.update(cx, |field, cx| {
             field.set_pinned(pinned, snapshot.surface, cx);
+            field.set_favicons(snapshot.favicons.clone(), cx);
             field.set_models(models, cx);
             field.set_suggestions(Vec::new(), cx);
             field.show(placement, mode, window_of, cx);
@@ -729,6 +742,7 @@ pub(super) fn stage(window: bc::bc_id, cx: &mut App) {
         cx.notify();
     });
     super::pill::set_hidden(window, true, cx);
+    set_empty_hidden(window, false, cx);
 }
 
 fn full(viewport: (f32, f32)) -> Rect {
@@ -797,6 +811,9 @@ pub(super) fn thread(window: bc::bc_id, agent: &str, cx: &mut App) -> bool {
         true
     });
     let shown = shown.unwrap_or(false);
+    if shown {
+        set_empty_hidden(window, false, cx);
+    }
     log!("browser: ui2 thread {agent} shown {shown}");
     shown
 }
@@ -836,7 +853,10 @@ pub(crate) extern "C" fn modal_dismissed() {
                 }
                 if let Some(shown) = shown {
                     let window = shown.window();
-                    cx.defer(move |cx| super::pill::set_hidden(window, false, cx));
+                    cx.defer(move |cx| {
+                        super::pill::set_hidden(window, false, cx);
+                        set_empty_hidden(window, false, cx);
+                    });
                     modal.stage = None;
                     modal.thread = None;
                     modal.placed = None;
@@ -897,7 +917,7 @@ mod tests {
         let centred = field_height(Placement::NewTab, FieldMode::Search, 3, None, 0);
         assert_eq!(centred, bare, "a centred field never lists suggestions");
         let asking = field_height(Placement::NewTab, FieldMode::Ask, 0, None, 0);
-        assert_eq!(asking - bare, PANEL_GAP + CHIP);
+        assert_eq!(asking - bare, PANEL_GAP + COMPOSER_DOCK);
         let menu = field_height(Placement::NewTab, FieldMode::Ask, 0, Some(3), 0);
         assert!(menu > asking);
         let chips = field_height(Placement::EmptySpace, FieldMode::Search, 0, None, 4);

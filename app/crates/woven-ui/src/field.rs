@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -7,11 +8,11 @@ use gpui::{
 };
 use woven_text_input::{Colors, TextInput};
 
-use crate::cell::monogram;
+use crate::cell::tab_icon;
 use crate::glass;
 use crate::icon::{Icon, icon};
 use crate::layout::Rect;
-use crate::model::{self, SurfaceStyle, TabInfo, Tier};
+use crate::model::{self, Favicon, SurfaceStyle, TabInfo, Tier};
 use crate::tokens::{Theme, radius, size, space, text};
 use crate::view::theme_of;
 
@@ -31,6 +32,7 @@ pub const SEGMENT: f32 = 26.;
 pub const SEGMENT_TEXT: f32 = 12.;
 pub const KEY_TEXT: f32 = 10.5;
 pub const CHIP: f32 = 28.;
+pub const COMPOSER_DOCK: f32 = CHIP + 6.;
 pub const CHIP_GAP: f32 = 8.;
 pub const CHIPS_GAP: f32 = 30.;
 pub const COMPOSER_GAP: f32 = 7.;
@@ -331,6 +333,7 @@ pub struct OneField {
     placement: Placement,
     composer: ComposerState,
     pinned: Vec<TabInfo>,
+    favicons: HashMap<u64, Favicon>,
     suggestions: Vec<Suggestion>,
     picked: Option<usize>,
     surface: SurfaceStyle,
@@ -538,7 +541,12 @@ fn bar(theme: &'static Theme) -> gpui::Div {
         .shadow(glass::shadows(theme))
 }
 
-fn chip(theme: &Theme, id: impl Into<gpui::ElementId>, title: &str) -> gpui::Stateful<gpui::Div> {
+fn chip(
+    theme: &Theme,
+    id: impl Into<gpui::ElementId>,
+    favicon: Option<Favicon>,
+    title: &str,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id.into())
         .flex_none()
@@ -555,7 +563,7 @@ fn chip(theme: &Theme, id: impl Into<gpui::ElementId>, title: &str) -> gpui::Sta
         .text_size(px(SEGMENT_TEXT))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgba(theme.ink2))
-        .child(monogram(theme, size::ICON, model::monogram(title)))
+        .child(tab_icon(theme, size::ICON, favicon, model::monogram(title)))
         .child(
             div()
                 .min_w_0()
@@ -568,6 +576,7 @@ pub fn empty_canvas(
     dark: bool,
     private: bool,
     pinned: Vec<TabInfo>,
+    favicons: HashMap<u64, Favicon>,
     on_open: impl Fn(FieldMode, &mut Window, &mut App) + 'static,
     on_open_pinned: impl Fn(u64, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -588,7 +597,8 @@ pub fn empty_canvas(
             .gap(px(CHIP_GAP))
             .children(pinned.into_iter().take(CHIPS).map(|tab| {
                 let (id, open_pinned) = (tab.id, open_pinned.clone());
-                chip(theme, ("woven-empty-chip", tab.id), &tab.title)
+                let favicon = favicons.get(&id).cloned();
+                chip(theme, ("woven-empty-chip", tab.id), favicon, &tab.title)
                     .on_click(move |_, window, cx| open_pinned(id, window, cx))
             }))
     });
@@ -648,10 +658,14 @@ pub fn empty_canvas(
         true => PRIVATE_GAP + 8.,
         false => TREFOIL_GAP,
     };
+    let backdrop = match private {
+        true => theme.private_page,
+        false => theme.page,
+    };
     div()
         .relative()
         .size_full()
-        .when(private, |canvas| canvas.bg(rgba(theme.private_page)))
+        .bg(rgba(backdrop))
         .px(px(space::FIELD_PAD))
         .flex()
         .items_center()
@@ -705,6 +719,7 @@ impl OneField {
             placement,
             composer,
             pinned: Vec::new(),
+            favicons: HashMap::new(),
             suggestions: Vec::new(),
             picked: None,
             surface: SurfaceStyle::default(),
@@ -750,6 +765,11 @@ impl OneField {
     ) {
         self.pinned = pinned;
         self.surface = surface;
+        cx.notify();
+    }
+
+    pub fn set_favicons(&mut self, favicons: HashMap<u64, Favicon>, cx: &mut Context<Self>) {
+        self.favicons = favicons;
         cx.notify();
     }
 
@@ -861,58 +881,73 @@ impl OneField {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let provider = self.composer.model().map(|model| model.provider.clone());
-        div()
-            .mt(px(PANEL_GAP))
-            .flex()
-            .justify_center()
-            .gap(px(COMPOSER_GAP))
-            .children(PILLS.into_iter().enumerate().map(|(at, pill)| {
-                let label = self.composer.label(pill);
-                let connect = pill == Pill::Model && self.composer.models.is_empty();
-                #[cfg(test)]
-                crate::button::BUILT.with_borrow_mut(|built| built.push(label.clone()));
-                let lead = match (pill, connect) {
-                    (_, true) => icon(Icon::Plus, 11., theme.ink2).into_any_element(),
-                    (Pill::Model, false) => {
-                        let color = (provider.as_deref())
-                            .and_then(provider_color)
-                            .unwrap_or(theme.ink3);
-                        div()
-                            .flex_none()
-                            .size(px(15.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.))
-                            .bg(rgba(color))
-                            .child(icon(Icon::Ask, 9., 0xFFFFFFFF))
-                            .into_any_element()
-                    }
-                    (Pill::Effort, false) => icon(Icon::Tune, 12., theme.ink3).into_any_element(),
-                    (Pill::Tier, false) => icon(Icon::Shield, 12., theme.ink3).into_any_element(),
-                };
-                div()
-                    .id(("woven-composer", at))
-                    .h(px(CHIP))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(CHIP / 2.))
-                    .hover(|row| row.bg(rgba(theme.fill)))
-                    .text_size(px(SEGMENT_TEXT))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgba(match connect {
-                        true => theme.ink,
-                        false => theme.ink2,
-                    }))
-                    .child(lead)
-                    .child(label)
-                    .when(!connect, |row| {
-                        row.child(icon(Icon::ChevronDown, 10., theme.ink3))
-                    })
-                    .on_click(cx.listener(move |field, _, _, cx| field.toggle_menu(pill, cx)))
-            }))
+        let opened = self.composer.menu;
+        div().mt(px(PANEL_GAP)).flex().justify_center().child(
+            div()
+                .h(px(COMPOSER_DOCK))
+                .p(px(3.))
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .rounded(px(COMPOSER_DOCK / 2.))
+                .bg(glass::fill(theme, self.surface))
+                .shadow(glass::pill_shadows(theme))
+                .children(PILLS.into_iter().enumerate().map(|(at, pill)| {
+                    let label = self.composer.label(pill);
+                    let connect = pill == Pill::Model && self.composer.models.is_empty();
+                    let active = opened == Some(pill);
+                    #[cfg(test)]
+                    crate::button::BUILT.with_borrow_mut(|built| built.push(label.clone()));
+                    let lead = match (pill, connect) {
+                        (_, true) => icon(Icon::Plus, 11., theme.ink2).into_any_element(),
+                        (Pill::Model, false) => {
+                            let color = (provider.as_deref())
+                                .and_then(provider_color)
+                                .unwrap_or(theme.ink3);
+                            div()
+                                .flex_none()
+                                .size(px(15.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .bg(rgba(color))
+                                .child(icon(Icon::Ask, 9., 0xFFFFFFFF))
+                                .into_any_element()
+                        }
+                        (Pill::Effort, false) => {
+                            icon(Icon::Tune, 12., theme.ink3).into_any_element()
+                        }
+                        (Pill::Tier, false) => {
+                            icon(Icon::Shield, 12., theme.ink3).into_any_element()
+                        }
+                    };
+                    div()
+                        .id(("woven-composer", at))
+                        .h(px(CHIP))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(CHIP / 2.))
+                        .when(active, |row| {
+                            row.bg(rgba(theme.lift)).shadow(glass::lifted(theme))
+                        })
+                        .when(!active, |row| row.hover(|row| row.bg(rgba(theme.fill))))
+                        .text_size(px(SEGMENT_TEXT))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgba(match connect || active {
+                            true => theme.ink,
+                            false => theme.ink2,
+                        }))
+                        .child(lead)
+                        .child(label)
+                        .when(!connect, |row| {
+                            row.child(icon(Icon::ChevronDown, 10., theme.ink3))
+                        })
+                        .on_click(cx.listener(move |field, _, _, cx| field.toggle_menu(pill, cx)))
+                })),
+        )
     }
 
     fn menu(
@@ -1058,9 +1093,12 @@ impl OneField {
             .gap(px(CHIP_GAP))
             .children(self.pinned.iter().take(CHIPS).map(|tab| {
                 let id = tab.id;
-                chip(theme, ("woven-field-chip", tab.id), &tab.title).on_click(cx.listener(
-                    move |field, _, _, cx| field.host.field(FieldAction::OpenPinned(id), cx),
-                ))
+                let favicon = self.favicons.get(&id).cloned();
+                chip(theme, ("woven-field-chip", tab.id), favicon, &tab.title).on_click(
+                    cx.listener(move |field, _, _, cx| {
+                        field.host.field(FieldAction::OpenPinned(id), cx)
+                    }),
+                )
             }))
     }
 }

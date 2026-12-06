@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use browser::navigator::{Navigator, Security, Tabs};
 use browser::shell::{
     Archived as Closed, Browser, Command, Download as Fetch, DownloadAction, DownloadState,
@@ -157,6 +159,10 @@ pub(super) fn snapshot(
         .flat_map(|space| &space.tabs)
         .map(|tab| (tab.id, tab.title.clone(), shell.page(tab.id)))
         .collect();
+    let favicons: HashMap<u64, woven_ui::model::Favicon> = (tabs.spaces.iter())
+        .flat_map(|space| &space.tabs)
+        .filter_map(|tab| shell.woven_favicon(tab.id).map(|icon| (tab.id, icon)))
+        .collect();
     let selected = shell.page(tabs.selected);
     let fenced: Vec<String> = browser::agents::global(cx)
         .map(|agents| agents.read(cx).fenced().to_vec())
@@ -166,6 +172,7 @@ pub(super) fn snapshot(
     Snapshot {
         space_id: tabs.space,
         spaces: spaces(&tabs),
+        favicons,
         folders: folders(&shell.folders(), &order),
         page: page_state(&selected.url, selected, &fenced, extensions),
         downloads: downloads(shell.downloads()),
@@ -179,12 +186,32 @@ pub(super) fn snapshot(
 pub(super) fn act(shell: &Entity<Shell>, engine: &Engine, action: SheetAction, cx: &mut App) {
     match action {
         SheetAction::PinTab(tab) => {
-            let pinned = shell.read(cx).pinned().contains(&tab);
-            engine.set_pinned(tab, !pinned, cx);
+            let (favorite, pinned, space) = {
+                let shell = shell.read(cx);
+                (
+                    shell.favorites().contains(&tab),
+                    shell.pinned().contains(&tab),
+                    shell.space(),
+                )
+            };
+            match favorite {
+                true => on_tab(shell, engine, tab, Command::MoveToSpace(space), cx),
+                false => engine.set_pinned(tab, !pinned, cx),
+            }
         }
         SheetAction::CloseTab(tab) => Navigator::close_tab(engine, tab, cx),
         SheetAction::DuplicateTab(tab) => on_tab(shell, engine, tab, Command::DuplicateTab, cx),
-        SheetAction::FavoriteTab(tab) => on_tab(shell, engine, tab, Command::FavoriteTab, cx),
+        SheetAction::FavoriteTab(tab) => {
+            let (favorite, space) = {
+                let shell = shell.read(cx);
+                (shell.favorites().contains(&tab), shell.space())
+            };
+            let command = match favorite {
+                true => Command::MoveToSpace(space),
+                false => Command::FavoriteTab,
+            };
+            on_tab(shell, engine, tab, command, cx);
+        }
         SheetAction::MoveTab(tab, space) => {
             on_tab(shell, engine, tab, Command::MoveToSpace(space), cx)
         }

@@ -33,6 +33,7 @@ pub struct Theme {
     pub ok: u32,
     pub notch: u32,
     pub knot: u32,
+    pub page: u32,
     pub private_page: u32,
 }
 
@@ -81,6 +82,7 @@ pub const LIGHT: Theme = Theme {
     ok: 0x059669FF,
     notch: 0x0F172A42,
     knot: 0x94A3B8FF,
+    page: 0xFFFFFFFF,
     private_page: 0x0A0B0FFF,
 };
 
@@ -116,6 +118,7 @@ pub const DARK: Theme = Theme {
     ok: 0x34D399FF,
     notch: 0xFFFFFF33,
     knot: 0x474D5CFF,
+    page: 0x111319FF,
     private_page: 0x0A0B0FFF,
 };
 

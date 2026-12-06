@@ -8,7 +8,7 @@ use gpui::{
 use crate::agents_row;
 use crate::button::icon_button;
 use crate::capsule::SpaceStep;
-use crate::cell::{Cell, LIST_WIDTH, Look, TILE_WIDTH, line, monogram};
+use crate::cell::{Cell, Glyph, LIST_WIDTH, Look, TILE_WIDTH, line, monogram, tab_icon};
 use crate::glass;
 use crate::icon::{Icon, icon};
 use crate::layout::{Pt, Rect, Surface};
@@ -410,11 +410,15 @@ impl WovenShell {
             true => Look::Lifted,
             false => rest,
         };
+        let icon = match self.snapshot().favicon(tab.id) {
+            Some(favicon) => Glyph::Image(favicon),
+            None => model::monogram(&tab.title).into(),
+        };
         let cell = Cell::new(
             ("woven-sheet-tab", tab.id),
             theme,
             width,
-            model::monogram(&tab.title),
+            icon,
             SharedString::from(tab.title.to_string()),
         )
         .look(look)
@@ -463,7 +467,12 @@ impl WovenShell {
                     .shadow(vec![line(theme.well_line)])
                     .hover(|tile| tile.bg(rgba(theme.fill2))),
             })
-            .child(monogram(theme, size::ICON, model::monogram(&tab.title)))
+            .child(tab_icon(
+                theme,
+                size::ICON,
+                self.snapshot().favicon(tab.id),
+                model::monogram(&tab.title),
+            ))
             .child(
                 div()
                     .flex_1()

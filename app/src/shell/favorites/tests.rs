@@ -123,3 +123,47 @@ fn closing_a_favorite_split_closes_its_pages_and_keeps_its_tile(cx: &mut TestApp
     });
     assert_eq!(host.split_closes.take(), [11]);
 }
+
+#[gpui::test]
+fn script_favorites_reports_profile_favorites_for_an_otherwise_empty_space(
+    cx: &mut TestAppContext,
+) {
+    let host = Rc::new(Recorder::default());
+    let (shell, cx) = cx.add_window_view(|_, cx| Shell::new(host, cx));
+    shell.update(cx, |shell, cx| {
+        shell.set_spaces(
+            vec![
+                (
+                    1,
+                    "Personal".into(),
+                    None,
+                    7,
+                    "".into(),
+                    "".into(),
+                    "".into(),
+                ),
+                (2, "Work".into(), None, 8, "".into(), "".into(), "".into()),
+            ],
+            cx,
+        );
+        shell.set_space(1, cx);
+        shell.set_tabs(
+            1,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Folders::default(),
+            cx,
+        );
+        shell.set_favorites(vec![(40, 7), (41, 8)], cx);
+    });
+    assert!(shell.read_with(cx, |shell, _| shell.script_tabs(1).is_empty()));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.script_favorites(1)),
+        [40]
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.script_favorites(2)),
+        [41]
+    );
+}

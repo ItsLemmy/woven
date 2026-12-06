@@ -4,12 +4,20 @@ use gpui::{
 };
 
 use crate::icon::{Icon, icon};
+use crate::model::Favicon;
 use crate::tokens::{Theme, radius, size, space, text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Glyph {
     Letter(SharedString),
     Vector(Icon),
+    Image(Favicon),
+}
+
+impl From<Favicon> for Glyph {
+    fn from(image: Favicon) -> Self {
+        Glyph::Image(image)
+    }
 }
 
 impl From<Icon> for Glyph {
@@ -34,6 +42,24 @@ pub fn glyph(theme: &Theme, side: f32, glyph: Glyph) -> gpui::AnyElement {
     match glyph {
         Glyph::Letter(letter) => monogram(theme, side, letter).into_any_element(),
         Glyph::Vector(shape) => icon(shape, side, theme.ink2).into_any_element(),
+        Glyph::Image(favicon) => favicon
+            .img()
+            .flex_none()
+            .size(px(side))
+            .rounded(px(radius::ICON))
+            .into_any_element(),
+    }
+}
+
+pub fn tab_icon(
+    theme: &Theme,
+    side: f32,
+    favicon: Option<Favicon>,
+    letter: impl Into<SharedString>,
+) -> gpui::AnyElement {
+    match favicon {
+        Some(favicon) => glyph(theme, side, Glyph::Image(favicon)),
+        None => monogram(theme, side, letter).into_any_element(),
     }
 }
 

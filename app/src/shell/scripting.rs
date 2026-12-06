@@ -43,6 +43,13 @@ impl Shell {
             })
     }
 
+    pub fn script_favorites(&self, space: u64) -> Vec<u64> {
+        let space = if space == 0 { self.space } else { space };
+        (self.spaces.iter())
+            .find(|each| each.id == space && each.agent.is_empty())
+            .map_or_else(Vec::new, |space| self.favorites_of(space))
+    }
+
     pub fn script_show_space(&mut self, space: u64, cx: &mut Context<Self>) -> bool {
         if self.script_space_name(space).is_none() {
             return false;
