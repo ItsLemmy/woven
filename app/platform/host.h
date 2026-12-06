@@ -344,10 +344,6 @@ void host_show_reveal(void* ui_view, double width);
 
 void host_hide_reveal(void* ui_view);
 
-void host_show_edge_knot(void* ui_view, double top, double width, double height);
-
-void host_hide_edge_knot(void* ui_view);
-
 void host_add_first_run(void* first_run_view);
 
 void host_set_first_run_frame(double width, double height, double radius, uint64_t frame);

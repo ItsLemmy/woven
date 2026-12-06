@@ -382,8 +382,6 @@ pub trait Browser {
     fn saved_sidebar_width(&self) -> Option<f32>;
     fn set_sidebar_width(&self, width: f32, cx: &mut App);
     fn hide_reveal(&self, cx: &mut App);
-    fn show_edge_knot(&self, _top: f32, _width: f32, _height: f32, _cx: &mut App) {}
-    fn hide_edge_knot(&self, _cx: &mut App) {}
     fn option_reveals_sidebar(&self) -> bool;
     fn detent(&self, cx: &mut App);
     fn watch_control(&self, cx: &mut App);

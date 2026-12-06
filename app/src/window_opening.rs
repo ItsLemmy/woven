@@ -365,6 +365,11 @@ pub(crate) fn open_window_as(
         _ => unsafe { platform::host_show_window(ui_view) },
     }
     DRAWN_BEFORE_SHOWN.set(drawn.then(Instant::now));
+    if first {
+        cx.defer(|cx| {
+            browser::woven2_onboarding::bring_to_front(cx);
+        });
+    }
     log_frame(id, ui_view);
     if !first {
         finish_opening(id, ui_view, window, true, saved.is_none(), own, cx);
@@ -397,6 +402,9 @@ pub(crate) fn open_window_as(
                     unsafe { bc::bc_window_toggle_full_screen(id) };
                 }
                 cx.update(overlays_now);
+                cx.update(|cx| {
+                    browser::woven2_onboarding::bring_to_front(cx);
+                });
                 cx.update(agents_core::start);
             })
             .detach();
