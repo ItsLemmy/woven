@@ -320,6 +320,8 @@ impl WovenShell {
         };
         let dock = div()
             .id("woven-sheet-pin")
+            .relative()
+            .children(crate::probe::track("woven-sheet-pin", label))
             .flex_none()
             .size(px(DOCK))
             .flex()
@@ -1405,8 +1407,12 @@ fn foot_button(
     on: bool,
 ) -> Stateful<gpui::Div> {
     noted(label);
+    let id = id.into();
+    let probed = crate::probe::track_id(&id, label);
     div()
         .id(id)
+        .relative()
+        .children(probed)
         .flex_none()
         .size(px(size::FOOT_ICON))
         .flex()

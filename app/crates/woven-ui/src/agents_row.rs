@@ -103,8 +103,12 @@ impl WovenShell {
                     .rounded_full()
                     .bg(rgba(theme.ink3)),
             };
+            let elem_id = id_of("agent", agent);
+            let probed = crate::probe::track_id(&elem_id, words.clone());
             div()
-                .id(id_of("agent", agent))
+                .id(elem_id)
+                .relative()
+                .children(probed)
                 .w(px(LIST_WIDTH))
                 .h(px(ROW))
                 .px(px(space::CELL_PAD))

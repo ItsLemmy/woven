@@ -376,6 +376,11 @@ impl WovenShell {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_some() && event.keystroke.key == "escape" {
+            self.close_menu(cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.jump.is_none() {
             return;
         }
@@ -398,6 +403,7 @@ impl WovenShell {
             spaces: false,
         });
         self.tray = None;
+        self.wants_key = true;
         cx.notify();
     }
 
@@ -965,6 +971,7 @@ impl Render for WovenShell {
                 shell.active = window.is_window_active();
                 if !shell.active {
                     shell.close_jump(false, cx);
+                    shell.close_menu(cx);
                 }
             }));
         }
@@ -1689,6 +1696,14 @@ mod tests {
         shell.update(cx, |shell, cx| shell.act(SheetAction::MoveTab(2, 1), cx));
         assert_eq!(shell.read_with(cx, |shell, _| shell.menu()), None);
         assert_eq!(*host.sheet.borrow(), [SheetAction::MoveTab(2, 1)]);
+        shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(80., 200.), cx));
+        assert!(drawn("Pin Tab", &shell, cx));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.menu()),
+            None,
+            "escape closes the open tab menu"
+        );
         shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(80., 200.), cx));
         shell.update(cx, |shell, cx| shell.pointer_at(900., cx));
         assert_eq!(mode(&shell, cx), Mode::Hidden);

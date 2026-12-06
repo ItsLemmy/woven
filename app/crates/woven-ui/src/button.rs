@@ -34,8 +34,12 @@ pub fn button(
     let label = label.into();
     #[cfg(test)]
     BUILT.with_borrow_mut(|built| built.push(label.to_string()));
+    let id = id.into();
+    let probed = crate::probe::track_id(&id, label.clone());
     let button = div()
-        .id(id.into())
+        .id(id)
+        .relative()
+        .children(probed)
         .flex_none()
         .h(px(height))
         .px(px(pad))
