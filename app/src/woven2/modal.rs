@@ -577,6 +577,17 @@ pub(crate) fn open_modal(cx: &mut App) -> Option<*mut c_void> {
                 modal.typed(window, cx)
             })
             .detach();
+            cx.observe_window_appearance(window, |modal: &mut Modal, _, cx| {
+                modal.field.update(cx, |_, cx| cx.notify());
+                if let Some(stage) = &modal.stage {
+                    stage.update(cx, |_, cx| cx.notify());
+                }
+                if let Some((thread, _)) = &modal.thread {
+                    thread.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            })
+            .detach();
             Modal {
                 field,
                 stage: None,

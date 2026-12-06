@@ -2406,11 +2406,18 @@ impl Shell {
         self.tab_changed(tab, changed, cx);
     }
 
-    pub fn woven_favicon(&self, tab: u64) -> Option<woven_ui::model::Favicon> {
-        let image = self.tabs.get(&tab).and_then(|entry| entry.favicon.clone());
-        favicon_source(&self.palette, image).map(|source| match source {
-            return_mark::Source::Encoded(image) => woven_ui::model::Favicon::Encoded(image),
-            return_mark::Source::Decoded(image) => woven_ui::model::Favicon::Decoded(image),
+    pub fn woven_favicon(&self, tab: u64, dark: bool) -> Option<woven_ui::model::Favicon> {
+        let image = self
+            .tabs
+            .get(&tab)
+            .and_then(|entry| entry.favicon.clone())?;
+        let tone = match dark {
+            true => Tone::Dark,
+            false => Tone::Light,
+        };
+        Some(match tile_theme::ink_copy(&image, tone) {
+            Some(copy) => woven_ui::model::Favicon::Decoded(copy),
+            None => woven_ui::model::Favicon::Encoded(image),
         })
     }
 
@@ -3245,7 +3252,10 @@ impl Shell {
                 .collect();
             let favicons: HashMap<u64, woven_ui::model::Favicon> = pinned
                 .iter()
-                .filter_map(|tab| self.woven_favicon(tab.id).map(|icon| (tab.id, icon)))
+                .filter_map(|tab| {
+                    self.woven_favicon(tab.id, dark || private)
+                        .map(|icon| (tab.id, icon))
+                })
                 .collect();
             let entity = cx.entity().downgrade();
             let open_pinned = entity.clone();

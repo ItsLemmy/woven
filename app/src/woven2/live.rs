@@ -160,8 +160,12 @@ pub(super) fn snapshot(
     let pages: Vec<(u64, &str, &Page)> = (shown.iter())
         .map(|tab| (tab.id, tab.title.as_str(), shell.page(tab.id)))
         .collect();
+    let dark = matches!(
+        cx.window_appearance(),
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    );
     let favicons: HashMap<u64, woven_ui::model::Favicon> = (order.iter())
-        .filter_map(|&tab| shell.woven_favicon(tab).map(|icon| (tab, icon)))
+        .filter_map(|&tab| shell.woven_favicon(tab, dark).map(|icon| (tab, icon)))
         .collect();
     let selected = shell.page(tabs.selected);
     let fenced: Vec<String> = browser::agents::global(cx)

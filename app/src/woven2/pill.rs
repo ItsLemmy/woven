@@ -603,6 +603,14 @@ pub(crate) fn open_pill(
                 pill.place(window, cx)
             })
             .detach();
+            cx.observe_window_appearance(window, |pill: &mut Pill, _, cx| {
+                pill.capsule.update(cx, |_, cx| cx.notify());
+                if let Some(peek) = &pill.peek {
+                    peek.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            })
+            .detach();
             Pill {
                 capsule,
                 shell: shell.downgrade(),

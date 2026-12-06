@@ -16,7 +16,7 @@ pub(crate) fn run(line: &str) -> Option<bool> {
     match verb {
         "state" => Some(with_app(state)),
         "elements" => Some(elements()),
-        "theme" => Some(theme(rest)),
+        "theme" => Some(with_app(|cx| theme(rest, cx))),
         "run" => Some(with_app(|cx| run_command(rest, cx))),
         _ => None,
     }
@@ -186,13 +186,14 @@ fn elements() -> bool {
     true
 }
 
-fn theme(word: &str) -> bool {
+fn theme(word: &str, cx: &mut App) -> bool {
     let appearance = match word {
         "light" => Appearance::Light,
         "dark" => Appearance::Dark,
         "system" => Appearance::Automatic,
         _ => return false,
     };
+    cx.set_global(browser::shell::AppAppearance(appearance));
     crate::menu_bar::give_host_appearance(appearance);
     log!("browser: ui2 theme {word}");
     true

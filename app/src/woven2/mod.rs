@@ -559,6 +559,11 @@ pub fn open(
                 follow_prefs(window, woven, cx)
             })
             .detach();
+            cx.observe_window_appearance(opened, move |woven: &mut WovenShell, _, cx| {
+                refresh(window, woven, cx);
+                cx.notify();
+            })
+            .detach();
             WovenShell::new(glue, first.clone())
         })
     });
