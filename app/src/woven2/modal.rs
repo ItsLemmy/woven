@@ -31,6 +31,7 @@ pub(super) enum Shown {
         window: bc::bc_id,
         placement: Placement,
         tab: u64,
+        split_with: Option<u64>,
     },
     Stage {
         window: bc::bc_id,
@@ -317,7 +318,22 @@ impl Modal {
         self.field
             .update(cx, |field, cx| field.set_suggestions(Vec::new(), cx));
         let window = shown.window();
-        let page = focus_page && !matches!(shown, Shown::Field { tab: 0, .. });
+        if let Shown::Field {
+            split_with: Some(_),
+            ..
+        } = shown
+            && let Some((shell, ..)) = super::live(window)
+        {
+            shell.update(cx, |shell, cx| shell.cancel_add_pane(cx));
+        }
+        let page = focus_page
+            && !matches!(
+                shown,
+                Shown::Field {
+                    placement: Placement::EmptySpace,
+                    ..
+                }
+            );
         unsafe {
             platform::host_hide_overlay(COMMAND_BAR);
             if page {
@@ -430,6 +446,7 @@ impl FieldHost for FieldGlue {
             window,
             placement,
             tab,
+            split_with,
         }) = shown
         else {
             return;
@@ -441,8 +458,14 @@ impl FieldHost for FieldGlue {
                     return;
                 };
                 log!("browser: ui2 field opens {placement:?}");
-                match placement {
-                    Placement::Address if tab != 0 => Bar.navigate(tab, &url, &typed),
+                match (placement, split_with) {
+                    (_, Some(with)) => {
+                        let new_tab = crate::open_typed(window, &url, &typed, false);
+                        if new_tab != 0 {
+                            crate::split_tab(window, new_tab, with, true, cx);
+                        }
+                    }
+                    (Placement::Address, None) if tab != 0 => Bar.navigate(tab, &url, &typed),
                     _ => Bar.open_tab(&url, &typed, false),
                 }
             }
@@ -674,10 +697,24 @@ pub(crate) fn field(window: bc::bc_id, editing: Option<(u64, SharedString)>, cx:
     field_in(window, editing, FieldMode::Search, cx);
 }
 
+pub(crate) fn split_field(window: bc::bc_id, with: u64, cx: &mut App) {
+    field_with(window, None, FieldMode::Search, Some(with), cx);
+}
+
 pub(crate) fn field_in(
     window: bc::bc_id,
     editing: Option<(u64, SharedString)>,
     mode: FieldMode,
+    cx: &mut App,
+) {
+    field_with(window, editing, mode, None, cx);
+}
+
+fn field_with(
+    window: bc::bc_id,
+    editing: Option<(u64, SharedString)>,
+    mode: FieldMode,
+    split_with: Option<u64>,
     cx: &mut App,
 ) {
     let (Some(modal), Some((_, _, ui_view)), Some(snapshot)) =
@@ -696,6 +733,7 @@ pub(crate) fn field_in(
             window,
             placement,
             tab: editing.as_ref().map_or(0, |(tab, _)| *tab),
+            split_with,
         });
         modal.stage = None;
         modal.thread = None;

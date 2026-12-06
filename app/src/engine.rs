@@ -1907,6 +1907,14 @@ impl Browser for Engine {
         crate::woven2::toggle_sidebar(self.window, cx)
     }
 
+    fn open_downloads(&self, cx: &mut App) -> bool {
+        crate::woven2::open_downloads(self.window, cx)
+    }
+
+    fn split_bar(&self, with: u64, _: Bounds<Pixels>, _: Bounds<Pixels>, cx: &mut App) {
+        crate::woven2::split_field(self.window, with, cx);
+    }
+
     fn files_available(&self, _: &App) -> bool {
         browser::agents::wall::available().is_ok()
     }
@@ -1947,6 +1955,9 @@ impl Browser for Engine {
         profiles: Option<site_controls::Profiles>,
         cx: &mut App,
     ) {
+        if crate::woven2::open_site_controls(self.window, tab, cx) {
+            return;
+        }
         with_overlays(
             move |cx| site_controls::show(tab, place, window, favicon, extensions, profiles, cx),
             cx,

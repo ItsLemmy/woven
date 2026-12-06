@@ -30,6 +30,8 @@ pub enum SheetAction {
     PinTab(u64),
     CloseTab(u64),
     DuplicateTab(u64),
+    CopyUrl(u64),
+    RenameTab(u64),
     FavoriteTab(u64),
     MoveTab(u64, u64),
     SplitTab(u64),
@@ -585,6 +587,21 @@ impl WovenShell {
 
     pub(crate) fn sheet_rect(&self) -> Rect {
         layout::sheet(self.viewport_height).rect
+    }
+
+    pub fn open_tray(&mut self, tray: Tray, cx: &mut Context<Self>) {
+        if self.mode() != Mode::Sheet {
+            self.chrome.toggle_reveal();
+            self.follow(Dwell::Cancel, cx);
+        }
+        let rows = sheet::tray_rows(&self.snapshot, tray);
+        let rect = self.sheet_rect();
+        let target = sheet::tray_rect(rect, rows);
+        self.tray = Some(OpenTray {
+            tray,
+            corridor: HoverCorridor::new(Pt::new(rect.x, rect.bottom()), target, Instant::now()),
+        });
+        cx.notify();
     }
 
     pub fn toggle_tray(&mut self, tray: Tray, at: Pt, now: Instant, cx: &mut Context<Self>) {
@@ -1687,6 +1704,8 @@ mod tests {
             "Move to Space ›",
             "Open in Split View",
             "Duplicate Tab",
+            "Copy URL",
+            "Rename…",
             "Close Tab",
         ] {
             assert!(drawn(label, &shell, cx), "no {label}");

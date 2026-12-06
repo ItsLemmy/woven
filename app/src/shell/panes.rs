@@ -266,6 +266,13 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn cancel_add_pane(&mut self, cx: &mut Context<Self>) {
+        if self.adding_pane.take().is_some() {
+            self.lay_out_page(cx);
+            cx.notify();
+        }
+    }
+
     pub(super) fn split_full(&self, tab: u64, cx: &mut Context<Self>) -> bool {
         let full = self.panes(tab).len() >= MAX_PANES;
         if full {
