@@ -529,6 +529,8 @@ pub(super) fn window_buttons_at(
 mod tests {
     use std::{rc::Rc, time::Duration};
 
+    #[cfg(target_os = "linux")]
+    use gpui::MouseButton;
     use gpui::{Context, Entity, Modifiers, TestAppContext, point, px};
 
     use super::super::{Folders, Shell, drag::detents::shell_with, recorder::Recorder};
