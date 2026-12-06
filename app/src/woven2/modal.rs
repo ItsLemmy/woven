@@ -848,7 +848,12 @@ pub(super) fn close_thread(window: bc::bc_id, cx: &mut App) {
     }
 }
 
-pub(super) fn feed(window: bc::bc_id, snapshot: &Snapshot, cx: &mut App) {
+pub(super) fn feed(
+    window: bc::bc_id,
+    spaces: Vec<woven_ui::SpaceSummary>,
+    agents: Vec<woven_ui::AgentSummary>,
+    cx: &mut App,
+) {
     let Some(modal) = modal() else {
         return;
     };
@@ -857,7 +862,6 @@ pub(super) fn feed(window: bc::bc_id, snapshot: &Snapshot, cx: &mut App) {
             return;
         }
         if let Some(stage) = &modal.stage {
-            let (spaces, agents) = (snapshot.spaces.clone(), snapshot.agents.clone());
             stage.update(cx, |stage, cx| stage.set_spaces(spaces, agents, cx));
         }
     });

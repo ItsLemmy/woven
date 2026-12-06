@@ -387,15 +387,23 @@ pub fn card_height(grid_height: f32) -> f32 {
     ((grid_height - (ROWS - 1) as f32 * GRID_GAP) / ROWS as f32).max(CARD_MIN)
 }
 
-pub fn count_line(space: &Space, active: bool) -> String {
+pub fn count_line(space: &Space, active: bool, profiled: bool) -> String {
     let tabs = match space.tabs.len() {
         1 => "1 tab".to_string(),
         tabs => format!("{tabs} tabs"),
+    };
+    let tabs = match profiled && !space.profile.is_empty() {
+        true => format!("{} · {tabs}", space.profile),
+        false => tabs,
     };
     match active {
         true => format!("{tabs} · Active"),
         false => tabs,
     }
+}
+
+pub fn profiled(spaces: &[Space]) -> bool {
+    (spaces.iter()).any(|space| space.profile != spaces[0].profile)
 }
 
 pub fn preview_line(space: &Space) -> String {
@@ -645,7 +653,7 @@ impl StageView {
                             .flex_none()
                             .text_size(px(11.5))
                             .text_color(rgba(theme.ink3))
-                            .child(count_line(space, active)),
+                            .child(count_line(space, active, profiled(&self.stage.spaces))),
                     ),
             )
             .child(
@@ -1145,11 +1153,15 @@ mod tests {
     #[test]
     fn a_card_counts_its_tabs_and_previews_their_titles() {
         let home = space(1, "Home", "Personal");
-        assert_eq!(count_line(&home, true), "2 tabs · Active");
-        assert_eq!(count_line(&home, false), "2 tabs");
+        assert_eq!(count_line(&home, true, false), "2 tabs · Active");
+        assert_eq!(count_line(&home, false, false), "2 tabs");
+        assert_eq!(count_line(&home, true, true), "Personal · 2 tabs · Active");
         assert_eq!(preview_line(&home), "Mail · Docs");
         let empty = Space::named(4, "Empty");
-        assert_eq!(count_line(&empty, false), "0 tabs");
+        assert_eq!(count_line(&empty, false, true), "0 tabs");
+        let work = space(2, "Work", "Work");
+        assert!(!profiled(&[home.clone(), home.clone()]));
+        assert!(profiled(&[home, work]), "profiles show once Spaces differ");
         assert_eq!(preview_line(&empty), "No open tabs");
     }
 

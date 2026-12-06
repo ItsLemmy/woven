@@ -821,7 +821,7 @@ impl Browser for Engine {
         if tab == 0 {
             return;
         }
-        zoom_tab(tab, step, cx);
+        zoom_tab(self.window, tab, step, cx);
     }
 
     fn view_source(&self, tab: u64, _: &mut App) {
@@ -2633,9 +2633,13 @@ fn open_bar_when_shown(from: bc::bc_id, opened: bc::bc_id, asked: Instant, cx: &
     }
 }
 
-fn zoom_tab(tab: u64, step: i32, cx: &mut App) {
+fn zoom_tab(window: bc::bc_id, tab: u64, step: i32, cx: &mut App) {
     let percent = unsafe { bc::bc_tab_zoom(tab, step) };
     log!("browser: zoom {tab} {percent}%");
-    let reset: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| zoom_tab(tab, 0, cx));
-    with_overlays(move |cx| zoom_hud::show(tab, percent, reset, cx), cx);
+    let reset: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| zoom_tab(window, tab, 0, cx));
+    cx.defer(move |cx| {
+        if !crate::woven2::zoomed(window, tab, percent, cx) {
+            with_overlays(move |cx| zoom_hud::show(tab, percent, reset, cx), cx);
+        }
+    });
 }

@@ -363,7 +363,7 @@ prefs! {
     ManagePasskeys => (PrivacyPasswords, "Passwords & Agents", "Passkeys", "Sign in with Touch ID instead of a password.", "webauthn"),
     SaveAddresses => (PrivacyPasswords, "Passwords & Agents", "Save and fill addresses", "Fill shipping and contact forms for you.", "autofill"),
     SavePayments => (PrivacyPasswords, "Passwords & Agents", "Save and fill payment methods", "Fill card forms for you. Off by default.", "autofill cards"),
-    PinnedInNumberKeys => (Shortcuts, "Keys", "Include Pinned tabs in ⌘1–⌘8", "Number keys count your Pinned tabs first.", "favorites number keys"),
+    PinnedInNumberKeys => (Shortcuts, "Keys", "Include Favorites in ⌘1–⌘8", "Number keys count your Favorites first.", "favorites number keys"),
     LastTabOnNine => (Shortcuts, "Keys", "⌘9 goes to the last tab", "Otherwise ⌘9 picks the ninth tab.", "ninth"),
     ResetShortcuts => (Shortcuts, "Keys", "Reset all shortcuts", "Put every key back to Woven's defaults.", "keys hotkeys keyboard defaults"),
     Account => (SyncAccount, "Woven Account", "Woven account", "Sync Spaces, tabs and passwords across your devices.", "sign in out email"),

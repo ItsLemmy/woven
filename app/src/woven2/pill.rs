@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CString, c_void};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use browser::find_status::Find;
 use browser::log;
@@ -15,11 +16,10 @@ use gpui::{
 };
 use woven_ui::capsule::{
     self, CapsuleAction, CapsuleHost, CapsuleView, FindStep, Popover, RestPreference, Shape,
-    SpaceStep, TopBarProbe, ZoomStep,
+    SitePermission, SpaceStep, TopBarProbe, ZoomStep,
 };
 use woven_ui::layout::Rect;
-use woven_ui::model::Matches;
-use woven_ui::model::SurfaceStyle;
+use woven_ui::model::{Matches, SiteValue, SurfaceStyle};
 use woven_ui::peek::{Peek, PeekHost, PeekKind, PeekView};
 use woven_ui::settings::AddressPill;
 use woven_ui::tokens::{size as sizes, space};
@@ -72,6 +72,116 @@ pub(super) fn rest_of(address_pill: AddressPill) -> RestPreference {
 
 thread_local! {
     static PROBES: RefCell<HashMap<u64, TopBarProbe>> = RefCell::new(HashMap::new());
+    static ZOOMS: RefCell<HashMap<u64, u16>> = RefCell::new(HashMap::new());
+}
+
+pub(super) fn zoom_of(tab: u64) -> u16 {
+    ZOOMS.with_borrow(|zooms| zooms.get(&tab).copied().unwrap_or(100))
+}
+
+pub(super) fn keep_zoom(tab: u64, percent: i32) -> u16 {
+    let percent = percent.clamp(0, i32::from(u16::MAX)) as u16;
+    ZOOMS.with_borrow_mut(|zooms| match percent {
+        100 => zooms.remove(&tab),
+        _ => zooms.insert(tab, percent),
+    });
+    percent
+}
+
+pub(super) fn forget_zoom(tab: u64) {
+    ZOOMS.with_borrow_mut(|zooms| zooms.remove(&tab));
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Fed {
+    selected: u64,
+    page: PageState,
+    window_width: f32,
+    surface: SurfaceStyle,
+    space: Arc<str>,
+    title: Arc<str>,
+}
+
+impl Fed {
+    pub(super) fn of(snapshot: &Snapshot) -> Fed {
+        Fed {
+            selected: snapshot.selected,
+            page: snapshot.page.clone(),
+            window_width: snapshot.window_width,
+            surface: snapshot.surface,
+            space: snapshot.space.clone(),
+            title: (snapshot.selected_tab()).map_or_else(|| "".into(), |tab| tab.title.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct SiteRead {
+    tab: u64,
+    camera: Option<(i32, SiteValue)>,
+    microphone: Option<(i32, SiteValue)>,
+    notifications: Option<(i32, SiteValue)>,
+}
+
+impl SiteRead {
+    pub(super) fn of(tab: u64, permissions: &[crate::site_controls::Permission]) -> SiteRead {
+        let find = |key: &str| {
+            (permissions.iter())
+                .find(|permission| permission.key.as_ref() == key)
+                .map(|permission| (permission.kind, site_value(permission.value)))
+        };
+        SiteRead {
+            tab,
+            camera: find("media-stream-camera"),
+            microphone: find("media-stream-mic"),
+            notifications: find("notifications"),
+        }
+    }
+
+    fn kinds(&self, permission: SitePermission) -> Vec<i32> {
+        let kinds = match permission {
+            SitePermission::Camera => [self.camera, self.microphone],
+            SitePermission::Notifications => [self.notifications, None],
+        };
+        kinds.into_iter().flatten().map(|(kind, _)| kind).collect()
+    }
+
+    fn set(&mut self, permission: SitePermission, value: SiteValue) {
+        let held = match permission {
+            SitePermission::Camera => vec![&mut self.camera, &mut self.microphone],
+            SitePermission::Notifications => vec![&mut self.notifications],
+        };
+        for (_, each) in held.into_iter().flatten() {
+            *each = value;
+        }
+    }
+
+    pub(super) fn onto(&self, page: PageState) -> PageState {
+        let camera = self.camera.or(self.microphone).map(|(_, value)| value);
+        let notifications = self.notifications.map(|(_, value)| value);
+        PageState {
+            camera: camera.unwrap_or(page.camera),
+            notifications: notifications.unwrap_or(page.notifications),
+            ..page
+        }
+    }
+}
+
+fn site_value(value: crate::site_controls::Value) -> SiteValue {
+    match value {
+        crate::site_controls::Value::Allow => SiteValue::Allowed,
+        crate::site_controls::Value::Block => SiteValue::Blocked,
+        crate::site_controls::Value::Ask => SiteValue::Ask,
+    }
+}
+
+fn bc_site_value(value: SiteValue) -> i32 {
+    let value = match value {
+        SiteValue::Allowed => bc::BC_SITE_ALLOW,
+        SiteValue::Blocked => bc::BC_SITE_BLOCK,
+        SiteValue::Ask => bc::BC_SITE_ASK,
+    };
+    value as i32
 }
 
 pub(super) fn probe_of(tab: u64) -> TopBarProbe {
@@ -180,12 +290,8 @@ impl CapsuleHost for PillHost {
             CapsuleAction::Zoom(step) if tab != 0 => {
                 let percent = unsafe { bc::bc_tab_zoom(tab, zoom_step(step)) };
                 log!("browser: ui2 zoom {tab} {percent}%");
-                zoomed(
-                    self.window,
-                    tab,
-                    percent.clamp(0, i32::from(u16::MAX)) as u16,
-                    cx,
-                );
+                let window = self.window;
+                cx.defer(move |cx| _ = zoomed(window, tab, percent, cx));
             }
             CapsuleAction::Zoom(_) => {}
             CapsuleAction::ShowSecurity => {
@@ -232,6 +338,38 @@ impl CapsuleHost for PillHost {
                 self.run(run.unwrap_or(Command::ManageExtensions), cx);
             }
             CapsuleAction::ManageExtensions => self.run(Command::ManageExtensions, cx),
+            CapsuleAction::SitePermission(permission, value) if tab != 0 => {
+                let window = self.window;
+                let read = (pill_of(window).and_then(|pill| pill.read(cx).ok()))
+                    .and_then(|pill| pill.site.clone())
+                    .filter(|site| site.tab == tab);
+                let kinds = read
+                    .as_ref()
+                    .map_or_else(Vec::new, |site| site.kinds(permission));
+                if kinds.is_empty() {
+                    return self.capsule(CapsuleAction::ShowSecurity, cx);
+                }
+                log!("browser: ui2 site {permission:?} {value:?} on {tab}");
+                for kind in kinds {
+                    unsafe { bc::bc_tab_set_site_permission(tab, kind, bc_site_value(value)) };
+                }
+                cx.defer(move |cx| {
+                    if let Some(pill) = pill_of(window) {
+                        _ = pill.update(cx, |pill, _, cx| {
+                            if let Some(site) = pill.site.as_mut().filter(|site| site.tab == tab) {
+                                site.set(permission, value);
+                            }
+                            pill.refresh(cx);
+                        });
+                    }
+                });
+            }
+            CapsuleAction::SitePermission(..) => {}
+            CapsuleAction::ClearSiteData if tab != 0 => {
+                log!("browser: ui2 clear site data {tab}");
+                Browser::clear_site_data(self.engine.as_ref(), tab, cx);
+            }
+            CapsuleAction::ClearSiteData => {}
         }
     }
 }
@@ -242,7 +380,8 @@ pub(crate) struct Pill {
     ui_view: *mut c_void,
     page_width: f32,
     page: PageState,
-    zoom: HashMap<u64, u16>,
+    site: Option<SiteRead>,
+    reading: Option<u64>,
     matches: HashMap<u64, Matches>,
     tab: u64,
     surface: SurfaceStyle,
@@ -288,6 +427,8 @@ impl Pill {
             Some(kind) => peek_frame(kind, self.page_width, self.window_height(cx)),
             None => frame(self.page_width, shape, width, popover),
         };
+        let reading = capsule.capsule().popover() == Some(Popover::SiteControls);
+        self.follow_site(reading);
         if self.placed == Some(shown) || self.page_width <= 0. {
             return;
         }
@@ -301,23 +442,39 @@ impl Pill {
         }
     }
 
+    fn follow_site(&mut self, open: bool) {
+        let want = Some(self.tab).filter(|tab| open && *tab != 0);
+        if self.reading == want {
+            return;
+        }
+        match want {
+            Some(tab) => unsafe { bc::bc_tab_site_controls(tab) },
+            None => unsafe { bc::bc_site_controls_close() },
+        }
+        self.reading = want;
+    }
+
     fn page(&self) -> PageState {
-        PageState {
-            zoom: self.zoom.get(&self.tab).copied().unwrap_or(100),
+        let page = PageState {
+            zoom: zoom_of(self.tab),
             matches: self.matches.get(&self.tab).copied(),
             ..self.page.clone()
+        };
+        match self.site.as_ref().filter(|site| site.tab == self.tab) {
+            Some(site) => site.onto(page),
+            None => page,
         }
     }
 
-    fn feed(&mut self, snapshot: &Snapshot, cx: &mut Context<Self>) {
-        self.tab = snapshot.selected;
-        self.page = snapshot.page.clone();
-        self.page_width = snapshot.window_width;
-        self.surface = snapshot.surface;
+    fn feed(&mut self, fed: &Fed, cx: &mut Context<Self>) {
+        self.tab = fed.selected;
+        self.page = fed.page.clone();
+        self.page_width = fed.window_width;
+        self.surface = fed.surface;
         self.rest =
             (cx.try_global::<Ui2Prefs>()).map_or(self.rest, |prefs| rest_of(prefs.address_pill));
-        let title = (snapshot.selected_tab()).map_or_else(|| "".into(), |tab| tab.title.clone());
-        let (space, page, surface) = (snapshot.space.clone(), self.page(), snapshot.surface);
+        let title = fed.title.clone();
+        let (space, page, surface) = (fed.space.clone(), self.page(), fed.surface);
         let (probe, rest) = (probe_of(self.tab), self.rest);
         let private = (self.shell.upgrade()).is_some_and(|shell| shell.read(cx).private());
         self.capsule.update(cx, |capsule, cx| {
@@ -452,7 +609,8 @@ pub(crate) fn open_pill(
                 ui_view,
                 page_width: 0.,
                 page: PageState::default(),
-                zoom: HashMap::new(),
+                site: None,
+                reading: None,
                 matches: HashMap::new(),
                 tab,
                 surface: SurfaceStyle::default(),
@@ -480,10 +638,10 @@ pub(crate) fn open_pill(
     Some(pill.into())
 }
 
-pub(super) fn feed(window: bc::bc_id, snapshot: &Snapshot, cx: &mut App) {
+pub(super) fn feed(window: bc::bc_id, fed: &Fed, cx: &mut App) {
     if let Some(pill) = pill_of(window) {
         _ = pill.update(cx, |pill, window, cx| {
-            pill.feed(snapshot, cx);
+            pill.feed(fed, cx);
             pill.place(window, cx);
         });
     }
@@ -545,8 +703,8 @@ pub(super) fn peek(window: bc::bc_id, shown: Option<Peek>, host: Rc<dyn PeekHost
     };
     _ = pill.update(cx, |pill, window, cx| {
         let height = pill.window_height(cx);
+        let surface = pill.surface;
         pill.peek = shown.map(|shown| {
-            let surface = Default::default();
             let view = cx.new(|cx| PeekView::new(host, shown.clone(), cx));
             view.update(cx, |view, cx| {
                 view.set_peek(shown, surface, cx);
@@ -575,11 +733,27 @@ pub(super) fn top_bar_changed(tab: u64, probe: TopBarProbe, cx: &mut App) {
     }
 }
 
-fn zoomed(window: bc::bc_id, tab: u64, percent: u16, cx: &mut App) {
-    if let Some(pill) = pill_of(window) {
-        _ = pill.update(cx, |pill, _, cx| {
-            pill.zoom.insert(tab, percent);
+pub(super) fn zoomed(window: bc::bc_id, tab: u64, percent: i32, cx: &mut App) -> bool {
+    keep_zoom(tab, percent);
+    let Some(pill) = pill_of(window) else {
+        return false;
+    };
+    pill.update(cx, |pill, _, cx| {
+        if pill.tab == tab {
             pill.refresh(cx);
+        }
+    })
+    .is_ok()
+}
+
+pub(super) fn site_read(tab: u64, read: SiteRead, cx: &mut App) {
+    let pills: Vec<_> = PILLS.with_borrow(|all| all.iter().map(|(_, pill)| *pill).collect());
+    for pill in pills {
+        _ = pill.update(cx, |pill, _, cx| {
+            if pill.reading == Some(tab) && pill.site.as_ref() != Some(&read) {
+                pill.site = Some(read.clone());
+                pill.refresh(cx);
+            }
         });
     }
 }
@@ -675,6 +849,61 @@ mod tests {
         assert_eq!(probe_of(tab), TopBarProbe::default());
         assert_eq!(probe_of(other).header_height_px, 40.);
         forget_probe(other);
+    }
+
+    #[test]
+    fn a_tab_reads_back_its_zoom_from_any_path_until_it_closes() {
+        let (tab, other) = (91_001, 91_002);
+        assert_eq!(zoom_of(tab), 100, "an untouched tab is at 100%");
+        assert_eq!(keep_zoom(tab, 125), 125);
+        assert_eq!(keep_zoom(other, 90), 90);
+        assert_eq!((zoom_of(tab), zoom_of(other)), (125, 90));
+        keep_zoom(tab, 100);
+        assert_eq!(zoom_of(tab), 100, "a reset leaves nothing behind");
+        assert_eq!(keep_zoom(tab, -5), 0);
+        forget_zoom(tab);
+        forget_zoom(other);
+        assert_eq!((zoom_of(tab), zoom_of(other)), (100, 100));
+    }
+
+    #[test]
+    fn site_controls_read_camera_microphone_and_notifications_for_their_tab() {
+        use crate::site_controls::{Permission, Value};
+        let permission = |kind: i32, key: &str, value: Value| Permission {
+            kind,
+            key: key.to_string().into(),
+            name: key.to_string().into(),
+            value,
+            state: "".into(),
+            choices: Value::ALL.to_vec(),
+        };
+        let mut read = SiteRead::of(
+            7,
+            &[
+                permission(4, "media-stream-mic", Value::Allow),
+                permission(5, "media-stream-camera", Value::Block),
+                permission(6, "notifications", Value::Ask),
+                permission(9, "geolocation", Value::Allow),
+            ],
+        );
+        assert_eq!(read.kinds(SitePermission::Camera), [5, 4]);
+        assert_eq!(read.kinds(SitePermission::Notifications), [6]);
+        let page = read.onto(PageState::default());
+        assert_eq!(
+            (page.camera, page.notifications),
+            (SiteValue::Blocked, SiteValue::Ask)
+        );
+        read.set(SitePermission::Camera, SiteValue::Allowed);
+        read.set(SitePermission::Notifications, SiteValue::Blocked);
+        let page = read.onto(PageState::default());
+        assert_eq!(
+            (page.camera, page.notifications),
+            (SiteValue::Allowed, SiteValue::Blocked)
+        );
+        let quiet = SiteRead::of(8, &[]);
+        assert!(quiet.kinds(SitePermission::Camera).is_empty());
+        assert_eq!(quiet.onto(PageState::default()), PageState::default());
+        assert_eq!(bc_site_value(SiteValue::Blocked), bc::BC_SITE_BLOCK as i32);
     }
 
     #[test]

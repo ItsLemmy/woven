@@ -177,6 +177,13 @@ impl SiteValue {
             SiteValue::Blocked => "Blocked",
         }
     }
+
+    pub fn toggled(self) -> SiteValue {
+        match self {
+            SiteValue::Allowed => SiteValue::Blocked,
+            SiteValue::Ask | SiteValue::Blocked => SiteValue::Allowed,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -324,6 +331,8 @@ impl PartialEq for Favicon {
 pub struct Snapshot {
     pub space: Arc<str>,
     pub tabs: Vec<TabInfo>,
+    pub favorites: Vec<u64>,
+    pub splits: Vec<Vec<u64>>,
     pub favicons: HashMap<u64, Favicon>,
     pub selected: u64,
     pub agents: Vec<AgentSummary>,
@@ -359,8 +368,22 @@ impl Snapshot {
         (folder.tabs.iter()).filter_map(|id| self.tabs.iter().find(|tab| tab.id == *id))
     }
 
+    pub fn is_favorite(&self, tab: u64) -> bool {
+        self.favorites.contains(&tab)
+    }
+
     pub fn anchors(&self) -> impl Iterator<Item = &TabInfo> {
-        self.pinned().take(PINNED_GRID)
+        (self.favorites.iter()).filter_map(|id| self.tabs.iter().find(|tab| tab.id == *id))
+    }
+
+    pub fn space_pinned(&self) -> impl Iterator<Item = &TabInfo> {
+        self.pinned().filter(|tab| !self.is_favorite(tab.id))
+    }
+
+    pub fn split_of(&self, tab: u64) -> Option<&[u64]> {
+        (self.splits.iter())
+            .find(|split| split.len() > 1 && split.contains(&tab))
+            .map(Vec::as_slice)
     }
 
     pub fn selected_tab(&self) -> Option<&TabInfo> {
@@ -472,15 +495,41 @@ mod tests {
     }
 
     #[test]
-    fn the_pinned_grid_is_two_by_two() {
+    fn favorites_hold_the_grid_and_space_pins_stay_out_of_it() {
         let snapshot = Snapshot {
             tabs: (1..=9)
                 .map(|id| tab(id, "Pinned", "https://example.com", true))
                 .collect(),
+            favorites: vec![3, 1, 5, 7, 9],
             ..Default::default()
         };
-        assert_eq!(snapshot.anchors().count(), 4);
+        let ids = |tabs: Vec<&TabInfo>| tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(snapshot.anchors().collect()),
+            [3, 1, 5, 7, 9],
+            "a fifth Favorite stays a Favorite"
+        );
+        assert_eq!(ids(snapshot.space_pinned().collect()), [2, 4, 6, 8]);
         assert_eq!(snapshot.pinned().count(), 9);
+        assert!(snapshot.is_favorite(9) && !snapshot.is_favorite(2));
+        let plain = Snapshot {
+            favorites: Vec::new(),
+            ..snapshot
+        };
+        assert_eq!(plain.anchors().count(), 0, "pins alone never fill the grid");
+        assert_eq!(plain.space_pinned().count(), 9);
+    }
+
+    #[test]
+    fn a_split_tab_finds_its_partners_and_a_lone_pane_has_none() {
+        let snapshot = Snapshot {
+            splits: vec![vec![4, 6], vec![8]],
+            ..Default::default()
+        };
+        assert_eq!(snapshot.split_of(6), Some(&[4, 6][..]));
+        assert_eq!(snapshot.split_of(4), Some(&[4, 6][..]));
+        assert_eq!(snapshot.split_of(8), None);
+        assert_eq!(snapshot.split_of(5), None);
     }
 
     #[test]
