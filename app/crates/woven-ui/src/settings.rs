@@ -2436,6 +2436,8 @@ impl Render for SettingsView {
             .size_full()
             .flex()
             .rounded(px(corner))
+            .border_1()
+            .border_color(rgba(theme.glass_line))
             .overflow_hidden()
             .bg(glass::fill(theme, surface))
             .when(glass::translucent(surface), |shell| {

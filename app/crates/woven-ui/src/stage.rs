@@ -424,7 +424,7 @@ fn glass_card(theme: &'static Theme, corner: f32, ring: Option<u32>) -> Div {
             offset: point(px(0.), px(0.)),
             blur_radius: px(0.),
             spread_radius: px(RING),
-            inset: false,
+            inset: true,
         });
     }
     div()
@@ -514,6 +514,11 @@ impl StageView {
             );
         let filter = glass_card(theme, HEADER / 2., None)
             .id("woven-stage-filter")
+            .relative()
+            .children(crate::probe::track(
+                "woven-stage-filter",
+                format!("Filter {count} Spaces"),
+            ))
             .flex_none()
             .w(px(FILTER_WIDTH))
             .h(px(HEADER))
@@ -537,6 +542,8 @@ impl StageView {
         noted("New Space");
         let new_space = glass_card(theme, NEW_SPACE / 2., on_new.then_some(theme.ink3))
             .id("woven-stage-add")
+            .relative()
+            .children(crate::probe::track("woven-stage-add", "New Space"))
             .flex_none()
             .h(px(NEW_SPACE))
             .px(px(13.))
@@ -617,8 +624,12 @@ impl StageView {
         };
         noted(&space.name);
         let id = space.id;
+        let card_id: gpui::ElementId = ("woven-stage-card", at).into();
+        let card_probe = crate::probe::track_id(&card_id, space.name.to_string());
         glass_card(theme, CARD_RADIUS, ring)
-            .id(("woven-stage-card", at))
+            .id(card_id)
+            .relative()
+            .children(card_probe)
             .flex_1()
             .min_w_0()
             .h(px(height))
@@ -895,7 +906,7 @@ impl Render for StageView {
             .track_focus(&self.focus_handle)
             .size_full()
             .relative()
-            .bg(rgba(theme.glass_solid))
+            .bg(rgba(theme.glass_solid | 0xFF))
             .rounded(px(radius::SHEET))
             .px(px(PAD_X))
             .py(px(PAD_Y))

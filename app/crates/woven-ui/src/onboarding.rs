@@ -3942,6 +3942,7 @@ impl Render for OnboardingView {
         };
         div()
             .id("woven-onboarding")
+            .children(crate::probe::frame())
             .track_focus(&self.focus_handle)
             .size_full()
             .bg(rgba(p.canvas))

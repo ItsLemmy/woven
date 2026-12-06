@@ -626,8 +626,14 @@ pub fn empty_canvas(
                 .text_color(rgba(theme.ink3))
                 .child(PLACEHOLDER),
         )
-        .child(keycap(theme, "Tab"))
-        .child(segments(theme, FieldMode::Search, Some(pick), "empty"))
+        .when(!private, |bar| {
+            bar.child(keycap(theme, "Tab")).child(segments(
+                theme,
+                FieldMode::Search,
+                Some(pick),
+                "empty",
+            ))
+        })
         .child(send_button(theme, false))
         .on_click(move |_, window, cx| open_bar(FieldMode::Search, window, cx));
     let above = match private {

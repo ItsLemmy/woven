@@ -1023,13 +1023,18 @@ impl ThreadWorkspace {
                 .map(|handover| handover.line.to_string())
                 .unwrap_or_default();
             let name = site_name(&host);
+            let title = match headline(&line) {
+                title if title.is_empty() => format!("{} needs you", self.thread.agent.name),
+                title => title,
+            };
+            let desc = match line.trim() == title.trim() {
+                true => String::new(),
+                false => line,
+            };
             return Some(Dock {
-                title: match headline(&line) {
-                    title if title.is_empty() => format!("{} needs you", self.thread.agent.name),
-                    title => title,
-                },
+                title,
                 site: host,
-                desc: line,
+                desc,
                 preview: String::new(),
                 actions: vec![
                     DockAction {
@@ -1106,8 +1111,12 @@ impl ThreadWorkspace {
                 Look::Plain => (theme.fill2, theme.ink, FontWeight::MEDIUM),
                 Look::Danger => (theme.fill2, theme.ink2, FontWeight::MEDIUM),
             };
+            let dock_id: gpui::ElementId = ("woven-thread-dock", at).into();
+            let dock_probe = crate::probe::track_id(&dock_id, action.label.clone());
             let button = div()
-                .id(("woven-thread-dock", at))
+                .id(dock_id)
+                .relative()
+                .children(dock_probe)
                 .flex_none()
                 .h(px(ACTION))
                 .px(px(11.))
@@ -1623,26 +1632,38 @@ impl ThreadWorkspace {
             .handoff
             .as_ref()
             .is_some_and(|handoff| handoff.tab == tab);
+        let dark = glass::dark(theme);
+        let (card_bg, bar_bg, bar_line, bar_ink, body_ink, body_ink3, idle_ring) = match dark {
+            true => (
+                theme.page, 0x1E222BFF, theme.hair, theme.ink, theme.ink, theme.ink3, theme.hair,
+            ),
+            false => (
+                SITE, PIP_BAR_BG, PIP_LINE, PIP_INK, SITE_INK, SITE_INK3, PIP_RING,
+            ),
+        };
         let ring = match handing {
             true => (theme.signal & !0xFF) | 0x85,
-            false => PIP_RING,
+            false => idle_ring,
         };
         let label = match tile.title.is_empty() || tile.title == tile.host {
             true => tile.host.to_string(),
             false => format!("{} · {}", tile.host, tile.title),
         };
+        let tile_id: gpui::ElementId = ("woven-tile", tab).into();
+        let tile_probe = crate::probe::track_id(&tile_id, label.clone());
         div()
-            .id(("woven-tile", tab))
+            .id(tile_id)
             .group(SharedString::from(format!("woven-tile-{tab}")))
             .flex_none()
             .relative()
+            .children(tile_probe)
             .w_full()
             .h(px(height))
             .flex()
             .flex_col()
             .overflow_hidden()
             .rounded(px(TILE_RADIUS))
-            .bg(rgba(SITE))
+            .bg(rgba(card_bg))
             .shadow(vec![line(ring), cast(0x00000033, 10., 26.)])
             .cursor_pointer()
             .child(
@@ -1654,9 +1675,9 @@ impl ThreadWorkspace {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .bg(rgba(PIP_BAR_BG))
+                    .bg(rgba(bar_bg))
                     .border_b_1()
-                    .border_color(rgba(PIP_LINE))
+                    .border_color(rgba(bar_line))
                     .when(handing, |bar| bar.child(status_dot(theme.signal, 5.)))
                     .child(favicon(&tile.host, 13.))
                     .child(
@@ -1666,7 +1687,7 @@ impl ThreadWorkspace {
                             .truncate()
                             .text_size(px(10.5))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba(PIP_INK))
+                            .text_color(rgba(bar_ink))
                             .child(SharedString::from(label)),
                     ),
             )
@@ -1682,7 +1703,7 @@ impl ThreadWorkspace {
                     .child(
                         div()
                             .text_size(px(8.5))
-                            .text_color(rgba(SITE_INK3))
+                            .text_color(rgba(body_ink3))
                             .child(SharedString::from(tile.host.to_string())),
                     )
                     .child(
@@ -1690,7 +1711,7 @@ impl ThreadWorkspace {
                             .text_size(px(10.5))
                             .font_weight(FontWeight::BOLD)
                             .line_height(px(13.))
-                            .text_color(rgba(SITE_INK))
+                            .text_color(rgba(body_ink))
                             .child(SharedString::from(tile.title.to_string())),
                     ),
             )
@@ -2885,5 +2906,29 @@ mod tests {
             view.set_thread(working, SurfaceStyle::Glass, cx)
         });
         assert_eq!(phase(cx), None, "the amber leaves with the handover");
+    }
+
+    #[gpui::test]
+    fn handoff_dock_omits_duplicate_description_when_line_matches_headline(
+        cx: &mut TestAppContext,
+    ) {
+        let mut handing = thread(AgentState::Handoff);
+        handing.agent.handover = Some(crate::model::Handover {
+            tab: 5,
+            line: "Sign in to continue".into(),
+        });
+        let (view, _host, cx) = open(AgentState::Handoff, cx);
+        view.update(cx, |view, cx| {
+            view.set_thread(handing, SurfaceStyle::Glass, cx)
+        });
+        let dock = view
+            .read_with(cx, |view, _| view.dock(false))
+            .expect("handoff dock");
+        assert_eq!(dock.title, "Sign in to continue");
+        assert!(
+            dock.desc.is_empty(),
+            "identical headline and body should not duplicate: {:?}",
+            dock.desc
+        );
     }
 }

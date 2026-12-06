@@ -425,10 +425,12 @@ fn glyph_button(
 ) -> gpui::Stateful<gpui::Div> {
     #[cfg(test)]
     crate::button::BUILT.with_borrow_mut(|built| built.push(label.to_string()));
-    #[cfg(not(test))]
-    let _ = label;
+    let id = id.into();
+    let probed = crate::probe::track_id(&id, label);
     div()
-        .id(id.into())
+        .id(id)
+        .relative()
+        .children(probed)
         .flex_none()
         .size(px(BUTTON))
         .flex()
@@ -775,8 +777,20 @@ impl CapsuleView {
         }
     }
 
-    fn whisper(&self, theme: &'static Theme, width: f32) -> impl IntoElement + use<> {
+    fn whisper(
+        &self,
+        theme: &'static Theme,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         glass::pill_pane(theme, self.surface, radius::PILL)
+            .id("woven-capsule-whisper")
+            .relative()
+            .children(crate::probe::track(
+                "woven-capsule-whisper",
+                self.page.host.to_string(),
+            ))
+            .cursor_pointer()
             .h(px(WHISPER))
             .w(px(width))
             .px(px(WHISPER_PAD))
@@ -793,14 +807,34 @@ impl CapsuleView {
                     .truncate()
                     .child(SharedString::from(self.page.host.to_string())),
             )
+            .on_click(self.on(CapsuleAction::OpenField, cx))
     }
 
-    fn notch(&self, theme: &'static Theme) -> impl IntoElement + use<> {
+    fn notch(&self, theme: &'static Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let rim = match glass::dark(theme) {
+            true => 0x0F172A55,
+            false => 0xFFFFFF99,
+        };
         div()
-            .w(px(NOTCH_WIDTH))
-            .h(px(NOTCH_HEIGHT))
-            .rounded(px(NOTCH_HEIGHT / 2.))
-            .bg(rgba(theme.notch))
+            .id("woven-capsule-notch")
+            .relative()
+            .children(crate::probe::track("woven-capsule-notch", "Top Pill"))
+            .w(px(NOTCH_WIDTH + 24.))
+            .h(px(18.))
+            .flex()
+            .items_start()
+            .justify_center()
+            .cursor_pointer()
+            .on_click(cx.listener(|view, _, _, cx| view.hover(true, cx)))
+            .child(
+                div()
+                    .w(px(NOTCH_WIDTH))
+                    .h(px(NOTCH_HEIGHT))
+                    .rounded(px(NOTCH_HEIGHT / 2.))
+                    .bg(rgba(theme.notch))
+                    .border(px(0.5))
+                    .border_color(rgba(rim)),
+            )
     }
 
     fn private_pill(&self, theme: &'static Theme, width: f32) -> impl IntoElement + use<> {
@@ -924,6 +958,11 @@ impl CapsuleView {
         row.push(
             div()
                 .id("woven-capsule-host")
+                .relative()
+                .children(crate::probe::track(
+                    "woven-capsule-host",
+                    self.page.host.to_string(),
+                ))
                 .flex_1()
                 .min_w_0()
                 .h_full()
@@ -1333,9 +1372,9 @@ impl Render for CapsuleView {
             _ => space::PILL_GAP,
         };
         let pill = match (moving, shape) {
-            (false, Shape::Notch) => self.notch(theme).into_any_element(),
+            (false, Shape::Notch) => self.notch(theme, cx).into_any_element(),
             (false, Shape::Private) => self.private_pill(theme, rest_w).into_any_element(),
-            (false, Shape::Whisper { .. }) => self.whisper(theme, rest_w).into_any_element(),
+            (false, Shape::Whisper { .. }) => self.whisper(theme, rest_w, cx).into_any_element(),
             (false, Shape::Pill { .. }) => glass::pill_pane(theme, self.surface, radius::PILL)
                 .h(px(size::PILL))
                 .w(px(open_w))
