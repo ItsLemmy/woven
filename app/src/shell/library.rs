@@ -1,13 +1,9 @@
 use std::time::Instant;
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    rc::Rc,
-    sync::Arc,
-};
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    Context, Entity, Focusable, Image, ListAlignment, ListState, RenderImage, SharedString,
-    Subscription, Window, prelude::*, px,
+    Context, Entity, Focusable, Image, ListAlignment, ListState, SharedString, Subscription,
+    Window, prelude::*, px,
 };
 
 use super::{Command, Edit, Shell, What, spring_to};
@@ -42,7 +38,6 @@ const MEDIA_COLUMNS: usize = 3;
 pub(super) fn list_width(window: f32) -> f32 {
     (window - PAGE_LEAST - COLUMN_WIDTH).clamp(ARCHIVE_LEAST, ARCHIVE_WIDTH)
 }
-const CAPTURE_BIT: u64 = 1 << 63;
 const ARCHIVE_OVERDRAW: f32 = 300.;
 use crate::tokens::shell::library::BUTTON_PROGRESS_WIDTH;
 
@@ -87,9 +82,12 @@ pub(super) mod keys;
 use history_list::History;
 pub use history_list::Visited;
 
-pub(super) struct MediaVideo {
-    name: SharedString,
-    frame: Option<Arc<RenderImage>>,
+#[derive(Clone)]
+pub struct FilePreview {
+    pub image: Arc<Image>,
+    pub width: f32,
+    pub height: f32,
+    pub photo: bool,
 }
 
 #[derive(Clone)]
@@ -97,12 +95,6 @@ pub struct Captured {
     pub path: SharedString,
     pub name: SharedString,
     pub saved: f64,
-}
-
-pub(super) fn capture_id(path: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    path.hash(&mut hasher);
-    CAPTURE_BIT | hasher.finish()
 }
 
 pub(super) fn is_video(name: &str) -> Option<bool> {
@@ -354,13 +346,10 @@ impl Shell {
         }
         self.download_icons
             .retain(|id, _| downloads.iter().any(|each| each.id == *id));
-        self.download_previews
-            .retain(|id, _| id & CAPTURE_BIT != 0 || downloads.iter().any(|each| each.id == *id));
         let bar = bar_drawn(&self.downloads);
         let flying = self.flight.as_ref().map(|flight| flight.id);
         self.fly_new_download(&downloads, cx);
         self.downloads = downloads;
-        self.recent_downloads_changed(cx);
         if matches!(self.section, Section::Downloads | Section::Media) {
             self.filter(true, cx);
         }
@@ -373,15 +362,13 @@ impl Shell {
 
     pub fn set_captures(&mut self, captures: Vec<Captured>, cx: &mut Context<Self>) {
         let captures = if self.private { Vec::new() } else { captures };
-        self.download_previews.retain(|id, _| {
-            id & CAPTURE_BIT == 0 || captures.iter().any(|each| capture_id(&each.path) == *id)
-        });
         self.captures = captures;
         if self.section == Section::Media {
             self.filter(true, cx);
         }
-        self.recent_downloads_changed(cx);
     }
+
+    pub fn set_download_preview(&mut self, _: u64, _: Option<FilePreview>, _: &mut Context<Self>) {}
 
     pub fn set_download_icon(&mut self, id: u64, icon: Option<Arc<Image>>, cx: &mut Context<Self>) {
         if let Some(entry) = self.download_icons.get_mut(&id) {
@@ -552,7 +539,6 @@ impl Shell {
         self.library_open = open;
         if open {
             self.conceal_now(cx);
-            self.recent_downloads_gone(cx);
             if self.library.is_none() {
                 self.show_section(self.section, cx);
             }
@@ -1047,37 +1033,11 @@ impl Shell {
         gone
     }
 
-    pub(super) fn stop_videos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let drawn = std::mem::take(&mut self.videos_drawn);
-        let gone: Vec<u64> = self
-            .media_videos
-            .keys()
-            .filter(|id| !drawn.contains(id))
-            .copied()
-            .collect();
-        for id in gone {
-            self.browser.close_video(id, cx);
-            let Some(video) = self.media_videos.remove(&id) else {
-                continue;
-            };
-            if let Some(frame) = video.frame {
-                window.drop_image(frame).unwrap_or_default();
-            }
-            log!("browser: media video stopped {}", video.name);
-        }
-        if !self.media_videos.is_empty() {
-            window.request_animation_frame();
-        }
-    }
-
-    pub fn file_drag_ended(&mut self, taken: bool, cx: &mut Context<Self>) {
+    pub fn file_drag_ended(&mut self, taken: bool, _: &mut Context<Self>) {
         log!(
             "browser: file drag ended {}",
             if taken { "taken" } else { "nowhere" }
         );
-        if std::mem::take(&mut self.library_dragged) && !taken {
-            self.set_library(true, cx);
-        }
     }
 }
 

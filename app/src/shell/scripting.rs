@@ -1,6 +1,9 @@
 use gpui::{Context, SharedString};
 
-use super::{Shell, commands::space_tabs};
+use super::{
+    Command, Shell,
+    commands::{private_runs, space_tabs},
+};
 
 impl Shell {
     pub fn script_spaces(&self) -> Vec<u64> {
@@ -62,9 +65,26 @@ impl Shell {
         self.sidebar_hidden
     }
 
+    pub fn script_space_profile(&self, space: u64) -> SharedString {
+        let profile = (self.spaces.iter())
+            .find(|each| each.id == space)
+            .map(|each| each.profile);
+        (self.profiles.iter())
+            .find(|(id, _)| Some(*id) == profile)
+            .map(|(_, name)| name.clone())
+            .unwrap_or_default()
+    }
+
     pub fn script_select(&mut self, tab: u64, cx: &mut Context<Self>) -> bool {
+        let lead = self.favorite_split(tab).map_or(tab, |split| split.tabs[0]);
+        let holds = |space: &super::Space| {
+            space.agent.is_empty()
+                && (space_tabs(space).any(|each| each == tab)
+                    || self.favorites_of(space).contains(&lead))
+        };
         let owner = (self.spaces.iter())
-            .find(|space| space.agent.is_empty() && space_tabs(space).any(|each| each == tab))
+            .find(|space| space.id == self.space && holds(space))
+            .or_else(|| self.spaces.iter().find(|space| holds(space)))
             .map(|space| space.id);
         let Some(owner) = owner else {
             return false;
@@ -72,6 +92,28 @@ impl Shell {
         self.show_space(owner, cx);
         self.select(tab, cx);
         true
+    }
+
+    pub fn run_on(&mut self, tab: u64, command: Command, cx: &mut Context<Self>) {
+        if tab == 0 || tab == self.selected {
+            return self.run(command, "ui2", cx);
+        }
+        let blocked = self.one_space() && !private_runs(command);
+        if blocked || self.little.is_some() || self.is_sign_in() {
+            return;
+        }
+        log!("browser: command {} on {tab} via ui2", command.name());
+        match command {
+            Command::DuplicateTab => _ = self.browser.duplicate(tab, cx),
+            Command::FavoriteTab => self.favorite_tab(tab, usize::MAX, cx),
+            Command::MoveToSpace(space) => self.move_to_space(tab, space, false, cx),
+            Command::PinToSpace(space) => self.move_to_space(tab, space, true, cx),
+            Command::TogglePin => {
+                let pinned = self.pinned().contains(&tab);
+                self.pin_tab(tab, !pinned, cx);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -155,5 +197,50 @@ mod tests {
             "the tab's Space didn't show first"
         );
         assert!(host.take().contains(&"select 20".to_string()));
+    }
+
+    #[gpui::test]
+    fn a_background_tab_is_changed_where_it_stands_without_being_selected(cx: &mut TestAppContext) {
+        let (shell, host) = shell(cx);
+        shell.update(cx, |shell, cx| shell.set_selected(11, cx));
+        host.take();
+        host.take_edits();
+        shell.update(cx, |shell, cx| {
+            shell.run_on(12, crate::shell::Command::DuplicateTab, cx);
+            shell.run_on(10, crate::shell::Command::TogglePin, cx);
+            shell.run_on(12, crate::shell::Command::FavoriteTab, cx);
+            shell.run_on(12, crate::shell::Command::MoveToSpace(2), cx);
+        });
+        let calls = host.take();
+        assert!(calls.contains(&"duplicate 12".to_string()), "{calls:?}");
+        assert!(
+            !calls.iter().any(|call| call.starts_with("select")),
+            "the page switched: {calls:?}"
+        );
+        assert_eq!(
+            host.take_edits(),
+            [
+                "pinned 10 false",
+                "favorite 12 18446744073709551615",
+                "space 12 2"
+            ]
+        );
+        assert_eq!(shell.read_with(cx, |shell, _| shell.selected()), 11);
+    }
+
+    #[gpui::test]
+    fn a_favorite_is_selected_in_the_space_that_shows_it(cx: &mut TestAppContext) {
+        let (shell, host) = shell(cx);
+        shell.update(cx, |shell, cx| {
+            shell.set_favorites(vec![(40, 2)], cx);
+            shell.set_space(1, cx);
+        });
+        host.take();
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.script_favorites(2)),
+            [40]
+        );
+        assert!(shell.update(cx, |shell, cx| shell.script_select(40, cx)));
+        assert!(host.take().contains(&"select 40".to_string()));
     }
 }

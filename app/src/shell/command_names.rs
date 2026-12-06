@@ -193,6 +193,24 @@ impl Command {
         }
     }
 
+    pub fn named(name: &str) -> Option<Command> {
+        let wanted = name.trim().trim_end_matches('…');
+        let listed = (super::commands::SHORTCUTS
+            .iter()
+            .map(|&(_, command, _)| command))
+        .chain(
+            super::commands::BAR_COMMANDS
+                .iter()
+                .map(|&(_, command, _)| command),
+        );
+        listed.into_iter().find(|command| {
+            command.name() == wanted
+                || format!("{command:?}") == wanted
+                || (command.names().iter())
+                    .any(|each| each.trim_end_matches('…').eq_ignore_ascii_case(wanted))
+        })
+    }
+
     pub(crate) const fn title(self) -> &'static str {
         match self.names() {
             [name, ..] => name,
@@ -297,6 +315,22 @@ mod tests {
             wrong.is_empty() && several.is_empty(),
             "named apart from Command::names: {wrong:#?}\nnamed several ways: {several:?}"
         );
+    }
+
+    #[test]
+    fn the_driver_finds_a_command_by_its_title_key_or_variant() {
+        assert_eq!(Command::named("Favorite Tab"), Some(Command::FavoriteTab));
+        assert_eq!(Command::named("pin tab"), Some(Command::TogglePin));
+        assert_eq!(Command::named("New Tab"), Some(Command::NewTab));
+        assert_eq!(
+            Command::named("add-to-favorites"),
+            Some(Command::FavoriteTab)
+        );
+        assert_eq!(
+            Command::named("ToggleSidebar"),
+            Some(Command::ToggleSidebar)
+        );
+        assert_eq!(Command::named("Not A Command"), None);
     }
 
     #[test]

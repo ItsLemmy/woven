@@ -2,9 +2,6 @@ use gpui::{Context, KeyBinding, SharedString, actions};
 
 use super::{KEY_CONTEXT, Shell, commands::Command};
 
-#[cfg(target_os = "macos")]
-const DEVICE: &str = "this Mac";
-
 actions!(translate, [CloseCard]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,9 +182,6 @@ impl Shell {
         true
     }
 }
-
-#[cfg(target_os = "macos")]
-const DEVICE_UPPER: &str = "This Mac";
 
 #[cfg(test)]
 mod tests;

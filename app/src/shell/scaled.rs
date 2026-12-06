@@ -11,6 +11,7 @@ pub fn scaled(child: impl IntoElement, factor: f32, origin: Point<Pixels>) -> Sc
     }
 }
 
+#[cfg(test)]
 pub fn scaled_from_top(child: impl IntoElement, factor: f32) -> Scaled {
     Scaled {
         child: child.into_any_element(),
@@ -35,6 +36,7 @@ pub struct Scaled {
 
 enum Origin {
     At(Point<Pixels>),
+    #[cfg(test)]
     Top,
     Bottom,
 }
@@ -97,6 +99,7 @@ impl Element for Scaled {
         }
         let origin = match self.origin {
             Origin::At(origin) => origin,
+            #[cfg(test)]
             Origin::Top => point(bounds.center().x, bounds.top()),
             Origin::Bottom => point(bounds.center().x, bounds.bottom()),
         };

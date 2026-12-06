@@ -1,3 +1,4 @@
+pub(crate) mod drive;
 mod live;
 mod modal;
 mod peek;
@@ -101,6 +102,15 @@ pub(crate) fn top_bar_changed(tab: u64, occupied: bool, header_height: f64, cx: 
 
 pub(crate) fn tab_closed(tab: u64) {
     pill::forget_probe(tab);
+    pill::forget_zoom(tab);
+}
+
+pub(crate) fn zoomed(window: bc::bc_id, tab: u64, percent: i32, cx: &mut App) -> bool {
+    pill::zoomed(window, tab, percent, cx)
+}
+
+pub(crate) fn site_read(tab: u64, permissions: &[crate::site_controls::Permission], cx: &mut App) {
+    pill::site_read(tab, pill::SiteRead::of(tab, permissions), cx);
 }
 
 fn prefs(cx: &mut App) -> Ui2Prefs {
@@ -407,12 +417,28 @@ fn live_agents(cx: &App) -> Vec<Agent> {
 }
 
 fn snapshot(shell: &Entity<Shell>, engine: &Engine, cx: &App) -> Snapshot {
-    let surface = cx.try_global::<Ui2Prefs>().map(|prefs| prefs.surface);
+    let prefs = cx.try_global::<Ui2Prefs>();
     let snapshot = live::snapshot(shell, engine, live_agents(cx), cx);
-    Snapshot {
-        surface: surface.unwrap_or(snapshot.surface),
-        ..snapshot
+    match prefs {
+        Some(prefs) => Snapshot {
+            surface: prefs.surface,
+            slimming: prefs.sidebar.slimming(),
+            ..snapshot
+        },
+        None => snapshot,
     }
+}
+
+struct Fed {
+    pill: Option<pill::Fed>,
+    stage: Option<(Vec<woven_ui::SpaceSummary>, Vec<Agent>)>,
+}
+
+fn fed(before: &Snapshot, next: &Snapshot) -> Fed {
+    let pill = Some(pill::Fed::of(next)).filter(|fed| *fed != pill::Fed::of(before));
+    let stage = (before.spaces != next.spaces || before.agents != next.agents)
+        .then(|| (next.spaces.clone(), next.agents.clone()));
+    Fed { pill, stage }
 }
 
 fn refresh(window: bc::bc_id, woven: &mut WovenShell, cx: &mut gpui::Context<WovenShell>) {
@@ -441,12 +467,22 @@ fn refresh(window: bc::bc_id, woven: &mut WovenShell, cx: &mut gpui::Context<Wov
         None => {}
     }
     let next = snapshot(&shell, engine.as_ref(), cx);
-    if woven.set_snapshot(next.clone(), cx) {
-        cx.defer(move |cx| {
-            pill::feed(window, &next, cx);
-            modal::feed(window, &next, cx);
-        });
+    if *woven.snapshot() == next {
+        return;
     }
+    let Fed { pill, stage } = fed(woven.snapshot(), &next);
+    woven.set_snapshot(next, cx);
+    if pill.is_none() && stage.is_none() {
+        return;
+    }
+    cx.defer(move |cx| {
+        if let Some(pill) = pill {
+            pill::feed(window, &pill, cx);
+        }
+        if let Some((spaces, agents)) = stage {
+            modal::feed(window, spaces, agents, cx);
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -506,7 +542,8 @@ pub fn open(
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    let sheet = cx.open_window(options, |_, cx| {
+    let sheet = cx.open_window(options, |opened, cx| {
+        woven_ui::probe::register(opened, "rail", cx);
         cx.new(|cx| {
             cx.observe(&shell, move |woven: &mut WovenShell, _, cx| {
                 refresh(window, woven, cx)
@@ -520,6 +557,11 @@ pub fn open(
             }
             cx.observe_global::<Ui2Prefs>(move |woven: &mut WovenShell, cx| {
                 follow_prefs(window, woven, cx)
+            })
+            .detach();
+            cx.observe_window_appearance(opened, move |woven: &mut WovenShell, _, cx| {
+                refresh(window, woven, cx);
+                cx.notify();
             })
             .detach();
             WovenShell::new(glue, first.clone())
@@ -556,7 +598,7 @@ pub fn open(
         platform::host_show_reveal(ui_view, width.into());
     }
     let pill = pill::open_pill(window, ui_view, shell.clone(), engine, cx);
-    pill::feed(window, &first, cx);
+    pill::feed(window, &pill::Fed::of(&first), cx);
     if let Some(title) = shell.read(cx).sign_in_title() {
         peek::oauth(window, &first.page.host, title, cx);
     }
@@ -587,5 +629,39 @@ mod tests {
         assert!(pin_to(Sidebar::AutoHide, Some(Sidebar::Pinned), true));
         assert!(!pin_to(Sidebar::Pinned, Some(Sidebar::Pinned), false));
         assert!(!pin_to(Sidebar::AutoHide, None, false));
+    }
+
+    #[test]
+    fn only_what_changed_is_fed_to_the_pill_and_the_stage() {
+        let before = Snapshot {
+            selected: 1,
+            tabs: vec![woven_ui::TabInfo {
+                id: 1,
+                title: "Docs".into(),
+                url: "https://docs.example".into(),
+                pinned: false,
+            }],
+            ..Snapshot::default()
+        };
+        let folded = Snapshot {
+            folders: vec![woven_ui::model::Folder {
+                id: 9,
+                name: "Later".into(),
+                tabs: Vec::new(),
+                open: false,
+            }],
+            ..before.clone()
+        };
+        let quiet = fed(&before, &folded);
+        assert!(quiet.pill.is_none() && quiet.stage.is_none());
+        let mut renamed = before.clone();
+        renamed.tabs[0].title = "Spec".into();
+        assert!(fed(&before, &renamed).pill.is_some(), "the title moved");
+        let spaced = Snapshot {
+            spaces: vec![woven_ui::SpaceSummary::named(1, "Home")],
+            ..before.clone()
+        };
+        let stage = fed(&before, &spaced);
+        assert!(stage.pill.is_none() && stage.stage.is_some());
     }
 }

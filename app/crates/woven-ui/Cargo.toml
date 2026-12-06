@@ -10,6 +10,7 @@ woven-agents = { path = "../woven-agents" }
 woven-state = { path = "../woven-state" }
 woven-text-input = { path = "../woven-text-input" }
 gpui = { path = "../../.deps/zed/crates/gpui" }
+raw-window-handle = "0.6"
 
 [dev-dependencies]
 woven-agents = { path = "../woven-agents", features = ["test-support"] }

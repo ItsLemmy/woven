@@ -153,7 +153,7 @@ impl Shell {
             return;
         }
         log!("browser: pressed {tab}");
-        let origin = self.sidebar_origin.get();
+        let origin = Point::default();
         self.dragged = false;
         self.drag = Some(Drag {
             tab,
@@ -476,7 +476,7 @@ impl Shell {
 
     fn left_half(&self, row: u64, x: f32) -> bool {
         let left = PLATE_INSET + self.listed_depth(row) as f32 * FOLDER_INDENT;
-        x < (left + self.rows_width() - PLATE_INSET) / 2.
+        x < (left + self.width() - PLATE_INSET) / 2.
     }
 
     fn split_onto(&self, tab: u64, y: f32) -> Option<u64> {
@@ -901,7 +901,6 @@ impl Shell {
             .and_then(|drag| drag.over_page.as_ref()?.back());
         self.settle_drag(cx);
         self.show_back(back, cx);
-        self.putting_back = true;
         cx.notify();
         true
     }
@@ -910,7 +909,6 @@ impl Shell {
         let tiles = self.drawn();
         self.move_rows(self.layout(), Curve::Slide, cx);
         self.drag = None;
-        self.retip = true;
         self.move_tiles(tiles, Curve::Slide, cx);
     }
 
@@ -927,9 +925,7 @@ impl Shell {
                 return false;
             }
             self.dragged |= moving;
-            self.putting_back |= moving;
             self.drag = None;
-            self.retip = true;
             return true;
         }
         let tab = drag.tab;
@@ -947,7 +943,6 @@ impl Shell {
             return false;
         }
         self.drag = None;
-        self.retip = true;
         true
     }
 

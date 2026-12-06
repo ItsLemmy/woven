@@ -209,6 +209,7 @@ pub(crate) fn open_window_as(
         ..Default::default()
     };
     let window = cx.open_window(options, |window, cx| {
+        woven_ui::probe::register(window, "browser", cx);
         let shell = cx.new(|cx| {
             cx.observe_window_bounds(window, move |shell: &mut Shell, window, cx| {
                 let viewport = window.viewport_size();
@@ -251,8 +252,8 @@ pub(crate) fn open_window_as(
                     }
                     shell
                 }
-                (from, Some((space, Own::Blank(profile)))) => {
-                    Shell::blank_window(engine, space, profile, from.as_ref(), cx)
+                (_, Some((space, Own::Blank(profile)))) => {
+                    Shell::blank_window(engine, space, profile, cx)
                 }
                 (_, Some((space, Own::SignIn(profile)))) => {
                     Shell::sign_in_window(engine, space, profile, cx)

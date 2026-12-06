@@ -223,9 +223,6 @@ impl Shell {
     ) {
         let look = self.menu_look();
         self.menu_open = true;
-        self.name_menu = false;
-        self.app_menu = false;
-        self.space_switcher_up = false;
         let shell = cx.weak_entity();
         self.browser.context_menu(
             entries,
@@ -236,10 +233,7 @@ impl Shell {
                 shell
                     .update(cx, |shell, cx| {
                         shell.menu_open = false;
-                        shell.app_menu = false;
-                        shell.space_switcher_up = false;
                         chosen(index, shell, cx);
-                        shell.settle_recent_downloads(cx);
                     })
                     .ok();
             }),

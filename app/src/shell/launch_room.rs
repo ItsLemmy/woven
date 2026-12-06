@@ -18,8 +18,7 @@ impl Shell {
         }
         let foot_top = viewport - self.list_bottom();
         let scrolled = f32::from(self.list_scroll.offset().y) < -0.5;
-        let overflows = f32::from(self.list_scroll.max_offset().y) > 0.5;
-        let room = if scrolled || (self.legacy_scroller && overflows) {
+        let room = if scrolled {
             0.
         } else {
             let list = self.list_scroll.bounds();

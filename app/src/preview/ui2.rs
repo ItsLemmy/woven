@@ -383,6 +383,11 @@ impl Showroom {
                 })
                 .collect(),
             window_width: WIDTH as f32,
+            favorites: (tabs.shown().into_iter())
+                .flat_map(|space| &space.tabs)
+                .filter(|tab| tab.pinned)
+                .map(|tab| tab.id)
+                .collect(),
             ..tabs.woven(self.agents.clone())
         }
     }

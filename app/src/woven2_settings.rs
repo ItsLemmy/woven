@@ -1289,6 +1289,11 @@ pub fn close_settings_window(cx: &mut App) {
     });
 }
 
+pub fn settings_room(cx: &App) -> Option<SettingsRoom> {
+    let open = cx.try_global::<SettingsWindow>()?;
+    Some(open.window.read(cx).ok()?.state().room)
+}
+
 pub fn open_settings_window(services: Services, room: Option<SettingsRoom>, cx: &mut App) {
     if let Some(window) = cx.try_global::<SettingsWindow>().map(|open| open.window) {
         let services = cx.global::<SettingsWindow>().services.clone();
@@ -1331,6 +1336,7 @@ pub fn open_settings_window(services: Services, room: Option<SettingsRoom>, cx: 
     options.display_id = display;
     let watched = services.clone();
     let window = cx.open_window(options, move |window, cx| {
+        woven_ui::probe::register(window, "settings", cx);
         cx.new(|cx: &mut Context<SettingsView>| {
             let live = watched.clone();
             if let Some(agents) = agents::global(cx) {

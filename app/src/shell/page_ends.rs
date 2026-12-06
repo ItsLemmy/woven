@@ -19,7 +19,6 @@ impl Shell {
             return false;
         }
         self.take_keyboard(cx);
-        self.focus_keys = true;
         let entered = self.page_ends.entered.take();
         let row = match entered.filter(|(at, _)| at.elapsed() < SAME_PRESS) {
             Some((_, row)) => {

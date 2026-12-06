@@ -22,7 +22,6 @@ impl Shell {
         }
         self.leave_keys("menu", cx);
         self.take_keyboard(cx);
-        self.focus_keys = true;
         self.keyed_menu = Some(from_page);
         log!("browser: menu keyed");
         cx.notify();
@@ -36,7 +35,6 @@ impl Shell {
 
     pub(super) fn leave_menu_keys(&mut self, why: &str, cx: &mut Context<Self>) -> Option<bool> {
         let from_page = self.keyed_menu.take();
-        self.menu_ring_drawn.set(false);
         if from_page.is_some() {
             log!("browser: menu keys left by {why}");
             cx.notify();

@@ -23,6 +23,9 @@ pub const DOCK: f32 = 24.;
 pub const NEIGHBOUR: f32 = 72.;
 pub const TILE: f32 = 36.;
 pub const TILE_RADIUS: f32 = 11.;
+pub const SPLIT_MARK: f32 = 2.;
+pub const SPLIT_MARK_INSET: f32 = 5.;
+pub const SPLIT_MARK_END: f32 = 8.;
 pub const SEP: f32 = 6.;
 pub const HAIR: f32 = 0.5;
 pub const JUMP_TOP: f32 = 76.;
@@ -138,7 +141,21 @@ pub fn pin_offer(snapshot: &Snapshot) -> Option<u64> {
 }
 
 pub fn listed(snapshot: &Snapshot) -> impl Iterator<Item = &TabInfo> {
-    snapshot.pinned().skip(model::PINNED_GRID)
+    snapshot.space_pinned()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SplitMark {
+    pub first: bool,
+    pub last: bool,
+}
+
+pub fn split_mark(snapshot: &Snapshot, tab: u64) -> Option<SplitMark> {
+    let split = snapshot.split_of(tab)?;
+    Some(SplitMark {
+        first: split.first() == Some(&tab),
+        last: split.last() == Some(&tab),
+    })
 }
 
 pub fn agents_label(snapshot: &Snapshot) -> Option<(&'static str, Option<&'static str>)> {
@@ -208,8 +225,9 @@ pub enum MenuItem {
 pub fn menu_items(snapshot: &Snapshot, tab: u64) -> Vec<Option<MenuItem>> {
     let elsewhere = (snapshot.spaces.iter()).any(|space| space.id != snapshot.space_id);
     let beside = snapshot.selected != 0 && snapshot.selected != tab;
+    let favorite = snapshot.is_favorite(tab);
     [
-        Some(Some(MenuItem::Pin)),
+        (!favorite).then_some(Some(MenuItem::Pin)),
         Some(Some(MenuItem::Favorite)),
         elsewhere.then_some(Some(MenuItem::MoveTo)),
         Some(None),
@@ -223,10 +241,15 @@ pub fn menu_items(snapshot: &Snapshot, tab: u64) -> Vec<Option<MenuItem>> {
     .collect()
 }
 
-pub fn menu_label(item: MenuItem, pinned: bool) -> (&'static str, Option<&'static str>) {
+pub fn menu_label(
+    item: MenuItem,
+    pinned: bool,
+    favorite: bool,
+) -> (&'static str, Option<&'static str>) {
     match item {
         MenuItem::Pin if pinned => ("Unpin Tab", Some("⌘D")),
         MenuItem::Pin => ("Pin Tab", Some("⌘D")),
+        MenuItem::Favorite if favorite => ("Remove from Favorites", None),
         MenuItem::Favorite => ("Add to Favorites", None),
         MenuItem::MoveTo => ("Move to Space ›", None),
         MenuItem::Split => ("Open in Split View", None),
@@ -432,10 +455,26 @@ impl WovenShell {
         )
         .on_close(cx.listener(move |shell, _, _, cx| shell.act(SheetAction::CloseTab(id), cx)))
         .on_click(self.select(tab.id));
+        let mark = split_mark(self.snapshot(), id).map(|mark| {
+            div()
+                .absolute()
+                .left(px(-SPLIT_MARK_INSET))
+                .w(px(SPLIT_MARK))
+                .top(px(if mark.first { SPLIT_MARK_END } else { 0. }))
+                .bottom(px(if mark.last {
+                    SPLIT_MARK_END
+                } else {
+                    -space::LIST_GAP
+                }))
+                .rounded(px(SPLIT_MARK))
+                .bg(rgba(theme.ink4))
+        });
         div()
             .id(("woven-sheet-row", tab.id))
             .flex_none()
+            .relative()
             .child(cell)
+            .children(mark)
             .on_mouse_down(MouseButton::Right, self.menu_opener(id, cx))
     }
 
@@ -447,8 +486,12 @@ impl WovenShell {
     ) -> Stateful<gpui::Div> {
         let id = tab.id;
         let selected = tab.id == self.snapshot().selected;
+        let favorite: gpui::ElementId = ("woven-favorite", tab.id).into();
+        let probed = crate::probe::track_id(&favorite, tab.title.clone());
         div()
-            .id(("woven-favorite", tab.id))
+            .id(favorite)
+            .relative()
+            .children(probed)
             .flex_none()
             .w(px(TILE_WIDTH))
             .h(px(TILE))
@@ -508,6 +551,8 @@ impl WovenShell {
             tiles.push(
                 div()
                     .id("woven-pin-tab")
+                    .relative()
+                    .children(crate::probe::track("woven-pin-tab", "Pin Tab"))
                     .flex_none()
                     .w(px(TILE_WIDTH))
                     .h(px(TILE))
@@ -1182,11 +1227,14 @@ impl WovenShell {
         let menu = self.menu()?;
         let snapshot = self.snapshot();
         let tab = menu.tab;
-        let pinned = (snapshot.tabs.iter()).any(|each| each.id == tab && each.pinned);
+        let favorite = snapshot.is_favorite(tab);
+        let pinned = !favorite && (snapshot.tabs.iter()).any(|each| each.id == tab && each.pinned);
         let row = |id: gpui::ElementId, label: String, keys: Option<&'static str>| {
             noted(&label);
+            let probed = crate::probe::track_id(&id, label.clone());
             div()
                 .id(id)
+                .relative()
                 .flex_none()
                 .h(px(MENU_ROW))
                 .px(px(10.))
@@ -1202,6 +1250,7 @@ impl WovenShell {
                         .text_color(rgba(theme.ink))
                         .font_weight(FontWeight::MEDIUM)
                 })
+                .children(probed)
                 .child(label)
                 .when_some(keys, |row, keys| {
                     row.child(
@@ -1246,7 +1295,7 @@ impl WovenShell {
                     .map(|(at, item)| match item {
                         None => menu_sep(theme).into_any_element(),
                         Some(item) => {
-                            let (label, keys) = menu_label(item, pinned);
+                            let (label, keys) = menu_label(item, pinned, favorite);
                             let shown = row(("woven-menu", at).into(), label.into(), keys);
                             match menu_action(item, tab) {
                                 Some(action) => shown
@@ -1518,15 +1567,32 @@ mod tests {
     }
 
     #[test]
-    fn favorites_take_the_first_four_pins_and_the_rest_are_listed() {
+    fn every_favorite_sits_in_the_grid_and_only_space_pins_are_listed() {
         let snapshot = Snapshot {
-            tabs: (1..=6)
+            tabs: (1..=7)
                 .map(|id| tab(id, "https://p.example", true))
                 .collect(),
+            favorites: vec![1, 2, 3, 4, 5],
             ..Default::default()
         };
+        let grid: Vec<u64> = snapshot.anchors().map(|tab| tab.id).collect();
+        assert_eq!(grid, [1, 2, 3, 4, 5]);
         let ids: Vec<u64> = listed(&snapshot).map(|tab| tab.id).collect();
-        assert_eq!(ids, [5, 6]);
+        assert_eq!(ids, [6, 7], "the fifth Favorite is not listed as a pin");
+    }
+
+    #[test]
+    fn split_rows_are_marked_from_their_first_pane_to_their_last() {
+        let snapshot = Snapshot {
+            splits: vec![vec![2, 3, 4], vec![9]],
+            ..Default::default()
+        };
+        let mark = |tab| split_mark(&snapshot, tab).map(|mark| (mark.first, mark.last));
+        assert_eq!(mark(2), Some((true, false)));
+        assert_eq!(mark(3), Some((false, false)));
+        assert_eq!(mark(4), Some((false, true)));
+        assert_eq!(mark(9), None, "a lone pane is no split");
+        assert_eq!(mark(1), None);
     }
 
     #[test]
@@ -1621,8 +1687,9 @@ mod tests {
             ..Default::default()
         };
         let labels = |snapshot: &Snapshot, tab: u64, pinned: bool| -> Vec<&'static str> {
+            let favorite = snapshot.is_favorite(tab);
             (menu_items(snapshot, tab).into_iter())
-                .map(|item| item.map_or("-", |item| menu_label(item, pinned).0))
+                .map(|item| item.map_or("-", |item| menu_label(item, pinned, favorite).0))
                 .collect()
         };
         assert_eq!(
@@ -1655,6 +1722,20 @@ mod tests {
             Some(SheetAction::CloseTab(2))
         );
         assert_eq!(menu_action(MenuItem::MoveTo, 2), None);
+        snapshot.favorites = vec![2];
+        assert_eq!(
+            labels(&snapshot, 2, true),
+            [
+                "Remove from Favorites",
+                "Move to Space ›",
+                "-",
+                "Open in Split View",
+                "Duplicate Tab",
+                "-",
+                "Close Tab"
+            ],
+            "a Favorite is not a Space pin"
+        );
     }
 
     #[test]

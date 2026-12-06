@@ -8,7 +8,7 @@ use crate::space_icon::SpaceIcon;
 fn blank(cx: &mut TestAppContext) -> (Entity<Shell>, Rc<Recorder>) {
     let host = Rc::new(Recorder::default());
     let browser = host.clone();
-    let shell = cx.new(|cx| Shell::blank_window(browser, 9, 1, None, cx));
+    let shell = cx.new(|cx| Shell::blank_window(browser, 9, 1, cx));
     shell.update(cx, |shell, cx| {
         let work = (1, "Work".into(), None, 1, "".into(), "".into(), "".into());
         let other = (

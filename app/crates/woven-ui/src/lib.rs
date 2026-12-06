@@ -14,6 +14,7 @@ pub mod layout;
 pub mod model;
 pub mod onboarding;
 pub mod peek;
+pub mod probe;
 pub mod settings;
 pub mod sheet;
 pub mod stage;

@@ -333,7 +333,7 @@ impl Modal {
 
 impl Render for Modal {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = div().id("ui2-modal").size_full();
+        let root = (div().id("ui2-modal").size_full()).children(woven_ui::probe::frame());
         match (self.shown, &self.stage) {
             (Some(Shown::Stage { .. }), Some(stage)) => root.child(stage.clone()),
             (Some(Shown::Thread { .. }), _) => match &self.thread {
@@ -379,6 +379,25 @@ struct ModalSlot {
 
 thread_local! {
     static MODAL: RefCell<Option<ModalSlot>> = const { RefCell::new(None) };
+}
+
+pub(super) fn shown_now(cx: &App) -> (&'static str, Option<&'static str>, Option<String>) {
+    let Some(modal) = modal_entity() else {
+        return ("none", None, None);
+    };
+    let modal = modal.read(cx);
+    match modal.shown {
+        None => ("none", None, None),
+        Some(Shown::Stage { .. }) => ("stage", None, None),
+        Some(Shown::Thread { .. }) => ("thread", None, None),
+        Some(Shown::Field { placement, .. }) => {
+            let mode = match modal.field.read(cx).mode() {
+                FieldMode::Search => "search",
+                FieldMode::Ask => "ask",
+            };
+            ("field", Some(mode), Some(format!("{placement:?}")))
+        }
+    }
 }
 
 fn modal() -> Option<WindowHandle<Modal>> {
@@ -544,6 +563,7 @@ pub(crate) fn open_modal(cx: &mut App) -> Option<*mut c_void> {
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
+        woven_ui::probe::register(window, "modal", cx);
         cx.new(|cx| {
             let composer = ComposerState::new(Vec::new(), Composer::default());
             let field =
@@ -555,6 +575,17 @@ pub(crate) fn open_modal(cx: &mut App) -> Option<*mut c_void> {
             let input = field.read(cx).input().clone();
             cx.observe_in(&input, window, |modal: &mut Modal, _, window, cx| {
                 modal.typed(window, cx)
+            })
+            .detach();
+            cx.observe_window_appearance(window, |modal: &mut Modal, _, cx| {
+                modal.field.update(cx, |_, cx| cx.notify());
+                if let Some(stage) = &modal.stage {
+                    stage.update(cx, |_, cx| cx.notify());
+                }
+                if let Some((thread, _)) = &modal.thread {
+                    thread.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
             })
             .detach();
             Modal {
@@ -828,7 +859,12 @@ pub(super) fn close_thread(window: bc::bc_id, cx: &mut App) {
     }
 }
 
-pub(super) fn feed(window: bc::bc_id, snapshot: &Snapshot, cx: &mut App) {
+pub(super) fn feed(
+    window: bc::bc_id,
+    spaces: Vec<woven_ui::SpaceSummary>,
+    agents: Vec<woven_ui::AgentSummary>,
+    cx: &mut App,
+) {
     let Some(modal) = modal() else {
         return;
     };
@@ -837,7 +873,6 @@ pub(super) fn feed(window: bc::bc_id, snapshot: &Snapshot, cx: &mut App) {
             return;
         }
         if let Some(stage) = &modal.stage {
-            let (spaces, agents) = (snapshot.spaces.clone(), snapshot.agents.clone());
             stage.update(cx, |stage, cx| stage.set_spaces(spaces, agents, cx));
         }
     });

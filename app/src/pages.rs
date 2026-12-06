@@ -150,6 +150,7 @@ pub(crate) unsafe extern "C" fn tab_site_controls(
             });
         let agents = browser::agents::global(cx).filter(|_| !private);
         let sensitive = agents.and_then(|agents| agents.read(cx).tab_sensitive(tab, cx));
+        crate::woven2::site_read(tab, &site.permissions, cx);
         let site = site_controls::Site {
             boostable,
             boost,

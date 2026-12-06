@@ -1545,7 +1545,6 @@ impl Shell {
     }
 
     pub fn run_for_page(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
-        self.hide_hover(cx);
         let done = match command {
             Command::Undo => self.undo(cx),
             Command::Redo => self.redo(cx),

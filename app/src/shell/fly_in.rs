@@ -19,7 +19,6 @@ pub(super) struct Flight {
     pub(super) id: u64,
     from: (f32, f32),
     start: Option<Instant>,
-    leave: Option<Instant>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -44,7 +43,6 @@ impl Shell {
             id,
             from,
             start: None,
-            leave: None,
         });
         if !self.download_icons.contains_key(&id) {
             self.download_icons.insert(id, None);
@@ -86,13 +84,6 @@ impl Shell {
     pub(super) fn download_flying(&self, cx: &App) -> bool {
         let start = self.flight.as_ref().and_then(|flight| flight.start);
         start.is_some_and(|start| (cx.background_executor().now() - start).as_secs_f32() < FLIGHT)
-    }
-
-    pub(super) fn bin_leaves(&mut self, cx: &App) {
-        let now = cx.background_executor().now();
-        if let Some(flight) = &mut self.flight {
-            flight.leave = Some(flight.leave.map_or(now, |leave| leave.min(now)));
-        }
     }
 
     pub(super) fn download_flight_drawn(

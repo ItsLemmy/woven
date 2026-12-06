@@ -14,7 +14,7 @@ use crate::cell::monogram;
 use crate::glass;
 use crate::icon::{Icon, icon};
 use crate::layout::Rect;
-use crate::model::{self, Matches, PageState, SecurityVerdict, SurfaceStyle};
+use crate::model::{self, Matches, PageState, SecurityVerdict, SiteValue, SurfaceStyle};
 use crate::tokens::{Theme, motion, radius, size, space, text};
 use crate::view::theme_of;
 
@@ -229,8 +229,16 @@ pub enum CapsuleAction {
     Zoom(ZoomStep),
     ShowSecurity,
     BlockAgents(bool),
+    SitePermission(SitePermission, SiteValue),
+    ClearSiteData,
     Extension(Arc<str>),
     ManageExtensions,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SitePermission {
+    Camera,
+    Notifications,
 }
 
 pub trait CapsuleHost {
@@ -626,6 +634,7 @@ impl CapsuleView {
                     .update(cx, |input, cx| input.reset("".into(), window, cx));
             }
             CapsuleAction::Zoom(ZoomStep::Reset) => self.capsule.dismiss_zoom(),
+            CapsuleAction::ClearSiteData => _ = self.capsule.dismiss(),
             _ => {}
         }
         self.sync_morph(was);
@@ -1155,11 +1164,23 @@ impl CapsuleView {
                         .into_any_element(),
                     row("woven-site-camera".into(), "Camera & Microphone")
                         .child(value(page.camera.label(), theme.ink3))
-                        .on_click(self.on(CapsuleAction::ShowSecurity, cx))
+                        .on_click(self.on(
+                            CapsuleAction::SitePermission(
+                                SitePermission::Camera,
+                                page.camera.toggled(),
+                            ),
+                            cx,
+                        ))
                         .into_any_element(),
                     row("woven-site-notifications".into(), "Notifications")
                         .child(value(page.notifications.label(), theme.ink3))
-                        .on_click(self.on(CapsuleAction::ShowSecurity, cx))
+                        .on_click(self.on(
+                            CapsuleAction::SitePermission(
+                                SitePermission::Notifications,
+                                page.notifications.toggled(),
+                            ),
+                            cx,
+                        ))
                         .into_any_element(),
                     separator(),
                     row("woven-site-agents".into(), AGENTS_ROW)
@@ -1167,7 +1188,7 @@ impl CapsuleView {
                         .on_click(self.on(CapsuleAction::BlockAgents(!blocked), cx))
                         .into_any_element(),
                     row("woven-site-clear".into(), CLEAR_SITE_DATA)
-                        .on_click(self.on(CapsuleAction::ShowSecurity, cx))
+                        .on_click(self.on(CapsuleAction::ClearSiteData, cx))
                         .into_any_element(),
                 ]
             }
@@ -1745,6 +1766,32 @@ mod tests {
         cx.simulate_keystrokes("escape");
         assert_eq!(view.read_with(cx, |view, _| view.capsule().popover()), None);
         assert_eq!(*host.actions.borrow(), [CapsuleAction::BlockAgents(true)]);
+    }
+
+    #[gpui::test]
+    fn clearing_site_data_asks_the_host_and_closes_site_controls(cx: &mut TestAppContext) {
+        let (view, host, cx) = open(secure(), cx);
+        view.update(cx, |view, cx| view.toggle(Popover::SiteControls, cx));
+        assert!(drawn(CLEAR_SITE_DATA, &view, cx));
+        view.update_in(cx, |view, window, cx| {
+            view.act(CapsuleAction::ClearSiteData, window, cx);
+            view.act(
+                CapsuleAction::SitePermission(SitePermission::Camera, SiteValue::Allowed),
+                window,
+                cx,
+            );
+        });
+        assert_eq!(view.read_with(cx, |view, _| view.capsule().popover()), None);
+        assert_eq!(
+            *host.actions.borrow(),
+            [
+                CapsuleAction::ClearSiteData,
+                CapsuleAction::SitePermission(SitePermission::Camera, SiteValue::Allowed)
+            ]
+        );
+        assert_eq!(SiteValue::Ask.toggled(), SiteValue::Allowed);
+        assert_eq!(SiteValue::Allowed.toggled(), SiteValue::Blocked);
+        assert_eq!(SiteValue::Blocked.toggled(), SiteValue::Ask);
     }
 
     #[gpui::test]

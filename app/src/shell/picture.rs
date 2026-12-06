@@ -75,14 +75,6 @@ impl PagePicture {
         }
     }
 
-    pub(crate) fn image(&self) -> Arc<RenderImage> {
-        self.image.clone()
-    }
-
-    pub(crate) fn size(&self) -> (f32, f32) {
-        self.size
-    }
-
     fn shown(tab: u64) -> Option<Self> {
         SHOWN.with_borrow(|shown| {
             let (image, size) = shown.get(&tab)?;

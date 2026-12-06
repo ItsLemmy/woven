@@ -269,7 +269,6 @@ impl Shell {
         });
         if space != self.space {
             log!("browser: command select-space via swipe");
-            self.swept_to = Some(space);
             self.show_space(space, cx);
         }
         cx.notify();

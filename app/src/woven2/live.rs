@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use browser::navigator::{Navigator, Security, Tabs};
 use browser::shell::{
@@ -32,7 +33,8 @@ pub(super) fn page_state(
     url: &str,
     page: &Page,
     fenced: &[String],
-    extensions: Vec<std::sync::Arc<str>>,
+    extensions: Vec<Arc<str>>,
+    pinned_extensions: Vec<Arc<str>>,
 ) -> PageState {
     let call = (page.camera || page.microphone).then_some(Call {
         microphone: page.microphone,
@@ -46,6 +48,7 @@ pub(super) fn page_state(
         can_forward: page.can_go_forward,
         agents_blocked: browser::agents::fence::entry_for(fenced, url).is_some(),
         extensions,
+        pinned_extensions,
         call,
         ..PageState::default()
     }
@@ -108,25 +111,26 @@ pub(super) fn folders(folders: &Folders, order: &[u64]) -> Vec<Folder> {
     listed
 }
 
-pub(super) fn media(tabs: &[(u64, String, &Page)]) -> Option<Media> {
+pub(super) fn media(tabs: &[(u64, &str, &Page)]) -> Option<Media> {
     let (tab, title, page) = (tabs.iter())
         .find(|(_, _, page)| page.media && page.media_playing)
         .or_else(|| tabs.iter().find(|(_, _, page)| page.media))?;
     Some(Media {
         tab: *tab,
         title: match page.media_title.is_empty() {
-            true => title.as_str().into(),
+            true => (*title).into(),
             false => page.media_title.as_ref().into(),
         },
         playing: page.media_playing,
     })
 }
 
-pub(super) fn spaces(tabs: &Tabs) -> Vec<SpaceSummary> {
+pub(super) fn spaces(tabs: &Tabs, profile: impl Fn(u64) -> Arc<str>) -> Vec<SpaceSummary> {
     (tabs.spaces.iter())
         .map(|space| SpaceSummary {
             id: space.id,
             name: space.name.as_str().into(),
+            profile: profile(space.id),
             tabs: (space.tabs.iter())
                 .map(|tab| woven_ui::TabInfo {
                     id: tab.id,
@@ -139,7 +143,6 @@ pub(super) fn spaces(tabs: &Tabs) -> Vec<SpaceSummary> {
                 true => tabs.selected,
                 false => space.tabs.first().map_or(0, |tab| tab.id),
             },
-            ..SpaceSummary::default()
         })
         .collect()
 }
@@ -152,29 +155,36 @@ pub(super) fn snapshot(
 ) -> Snapshot {
     let tabs = engine.snapshot_tabs_and_spaces(cx);
     let shell = shell.read(cx);
-    let order: Vec<u64> = (tabs.shown().into_iter())
-        .flat_map(|space| space.tabs.iter().map(|tab| tab.id))
+    let shown = tabs.shown().map_or(&[][..], |space| space.tabs.as_slice());
+    let order: Vec<u64> = shown.iter().map(|tab| tab.id).collect();
+    let pages: Vec<(u64, &str, &Page)> = (shown.iter())
+        .map(|tab| (tab.id, tab.title.as_str(), shell.page(tab.id)))
         .collect();
-    let pages: Vec<(u64, String, &Page)> = (tabs.shown().into_iter())
-        .flat_map(|space| &space.tabs)
-        .map(|tab| (tab.id, tab.title.clone(), shell.page(tab.id)))
-        .collect();
-    let favicons: HashMap<u64, woven_ui::model::Favicon> = (tabs.spaces.iter())
-        .flat_map(|space| &space.tabs)
-        .filter_map(|tab| shell.woven_favicon(tab.id).map(|icon| (tab.id, icon)))
+    let dark = matches!(
+        cx.window_appearance(),
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    ) || shell.private();
+    let favicons: HashMap<u64, woven_ui::model::Favicon> = (order.iter())
+        .filter_map(|&tab| shell.woven_favicon(tab, dark).map(|icon| (tab, icon)))
         .collect();
     let selected = shell.page(tabs.selected);
     let fenced: Vec<String> = browser::agents::global(cx)
         .map(|agents| agents.read(cx).fenced().to_vec())
         .unwrap_or_default();
-    let extensions = shell.enabled_extensions();
+    let (extensions, pinned) = (shell.enabled_extensions(), shell.pinned_extensions());
     let viewport = shell.at_page_corner(0., 0., 0.).1;
+    let profile = |space: u64| Arc::from(shell.script_space_profile(space).as_ref());
     Snapshot {
         space_id: tabs.space,
-        spaces: spaces(&tabs),
+        spaces: spaces(&tabs, profile),
+        favorites: shell.script_favorites(tabs.space),
+        splits: (shell.splits().into_iter())
+            .map(|split| split.tabs)
+            .filter(|tabs| tabs.len() > 1)
+            .collect(),
         favicons,
         folders: folders(&shell.folders(), &order),
-        page: page_state(&selected.url, selected, &fenced, extensions),
+        page: page_state(&selected.url, selected, &fenced, extensions, pinned),
         downloads: downloads(shell.downloads()),
         media: media(&pages),
         archive: archive(shell.archive()),
@@ -186,34 +196,40 @@ pub(super) fn snapshot(
 pub(super) fn act(shell: &Entity<Shell>, engine: &Engine, action: SheetAction, cx: &mut App) {
     match action {
         SheetAction::PinTab(tab) => {
-            let (favorite, pinned, space) = {
+            let (favorite, pinned) = {
                 let shell = shell.read(cx);
                 (
                     shell.favorites().contains(&tab),
                     shell.pinned().contains(&tab),
-                    shell.space(),
                 )
             };
             match favorite {
-                true => on_tab(shell, engine, tab, Command::MoveToSpace(space), cx),
+                true => engine.move_tab(tab, true, 0, usize::MAX, cx),
                 false => engine.set_pinned(tab, !pinned, cx),
             }
         }
         SheetAction::CloseTab(tab) => Navigator::close_tab(engine, tab, cx),
-        SheetAction::DuplicateTab(tab) => on_tab(shell, engine, tab, Command::DuplicateTab, cx),
+        SheetAction::DuplicateTab(tab) => run_on(shell, tab, Command::DuplicateTab, cx),
         SheetAction::FavoriteTab(tab) => {
-            let (favorite, space) = {
+            let favorite = shell.read(cx).favorites().contains(&tab);
+            match favorite {
+                true => engine.move_tab(tab, false, 0, usize::MAX, cx),
+                false => run_on(shell, tab, Command::FavoriteTab, cx),
+            }
+        }
+        SheetAction::MoveTab(tab, space) => {
+            let (favorite, current) = {
                 let shell = shell.read(cx);
                 (shell.favorites().contains(&tab), shell.space())
             };
-            let command = match favorite {
-                true => Command::MoveToSpace(space),
-                false => Command::FavoriteTab,
-            };
-            on_tab(shell, engine, tab, command, cx);
-        }
-        SheetAction::MoveTab(tab, space) => {
-            on_tab(shell, engine, tab, Command::MoveToSpace(space), cx)
+            if favorite {
+                engine.move_tab(tab, false, 0, usize::MAX, cx);
+                if space != current {
+                    run_on(shell, tab, Command::MoveToSpace(space), cx);
+                }
+            } else {
+                run_on(shell, tab, Command::MoveToSpace(space), cx);
+            }
         }
         SheetAction::SplitTab(tab) => {
             let with = shell.read(cx).selected();
@@ -272,11 +288,8 @@ pub(super) fn act(shell: &Entity<Shell>, engine: &Engine, action: SheetAction, c
     }
 }
 
-fn on_tab(shell: &Entity<Shell>, engine: &Engine, tab: u64, command: Command, cx: &mut App) {
-    Navigator::select_tab(engine, tab, cx);
-    if shell.read(cx).selected() == tab {
-        shell.update(cx, |shell, cx| shell.run(command, "ui2", cx));
-    }
+fn run_on(shell: &Entity<Shell>, tab: u64, command: Command, cx: &mut App) {
+    shell.update(cx, |shell, cx| shell.run_on(tab, command, cx));
 }
 
 pub(super) fn open_downloads_folder(shell: &Entity<Shell>, cx: &mut App) {
@@ -389,6 +402,7 @@ mod tests {
             &Page::default(),
             &[],
             Vec::new(),
+            Vec::new(),
         );
         assert_eq!(quiet.security, SecurityVerdict::NotSecure);
         assert_eq!(quiet.call, None);
@@ -397,16 +411,28 @@ mod tests {
             "https://bank.example/account",
             &Page::default(),
             &["bank.example".into()],
-            vec!["1Password".into()],
+            vec!["1Password".into(), "Reader".into()],
+            vec!["Reader".into()],
         );
         assert!(blocked.agents_blocked);
-        assert_eq!(blocked.extensions, [std::sync::Arc::from("1Password")]);
+        assert_eq!(
+            blocked.extensions,
+            [Arc::from("1Password"), Arc::from("Reader")]
+        );
+        assert_eq!(blocked.pinned_extensions, [Arc::from("Reader")]);
         let calling = Page {
             microphone: true,
             muted: true,
             ..Page::default()
         };
-        let call = page_state("https://meet.example/", &calling, &[], Vec::new()).call;
+        let call = page_state(
+            "https://meet.example/",
+            &calling,
+            &[],
+            Vec::new(),
+            Vec::new(),
+        )
+        .call;
         assert_eq!(
             call,
             Some(Call {
@@ -431,9 +457,9 @@ mod tests {
         };
         let quiet = Page::default();
         let tabs = [
-            (1, "Quiet".to_string(), &quiet),
-            (2, "Paused".to_string(), &paused),
-            (3, "Song".to_string(), &playing),
+            (1, "Quiet", &quiet),
+            (2, "Paused", &paused),
+            (3, "Song", &playing),
         ];
         assert_eq!(
             media(&tabs),
@@ -471,7 +497,14 @@ mod tests {
             space: 1,
             selected: 11,
         };
-        let shown: Vec<(u64, u64)> = spaces(&tabs).iter().map(|s| (s.id, s.selected)).collect();
-        assert_eq!(shown, [(1, 11), (2, 20)]);
+        let profile = |space: u64| Arc::from(if space == 1 { "Personal" } else { "Work" });
+        let shown: Vec<(u64, u64, Arc<str>)> = (spaces(&tabs, profile).into_iter())
+            .map(|space| (space.id, space.selected, space.profile))
+            .collect();
+        assert_eq!(
+            shown,
+            [(1, 11, "Personal".into()), (2, 20, "Work".into())],
+            "each Space names its shown tab and its profile"
+        );
     }
 }

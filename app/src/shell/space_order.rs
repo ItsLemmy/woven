@@ -91,9 +91,7 @@ impl Shell {
             }
             return;
         }
-        if self.space_drag.take().is_some() {
-            self.space_lifted = None;
-        }
+        self.space_drag = None;
         for (key, at) in self.space_places() {
             let Some(&from) = before.get(&key) else {
                 continue;

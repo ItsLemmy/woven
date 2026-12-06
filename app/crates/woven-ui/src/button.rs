@@ -70,10 +70,11 @@ pub fn icon_button(
 ) -> Stateful<Div> {
     #[cfg(test)]
     BUILT.with_borrow_mut(|built| built.push(label.to_string()));
-    #[cfg(not(test))]
-    let _ = label;
+    let id = id.into();
+    let probed = crate::probe::track_id(&id, label);
     div()
-        .id(id.into())
+        .id(id)
+        .relative()
         .flex_none()
         .size(px(size::BUTTON - 4.))
         .flex()
@@ -82,6 +83,7 @@ pub fn icon_button(
         .rounded(px((size::BUTTON - 4.) / 2.))
         .hover(|button| button.bg(rgba(theme.fill)))
         .child(icon(shape, size::ICON, theme.ink2))
+        .children(probed)
 }
 
 #[cfg(test)]
