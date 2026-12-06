@@ -329,6 +329,7 @@ pub(super) const BAR_COMMANDS: &[(&str, Command, &[&str])] = &[
     row(Command::FocusMenu, &["keyboard", "open menu"]),
     row(Command::NewFolder, &[]),
     row(Command::BackToPinnedUrl, &["reset tab"]),
+    row(Command::ResetSpaceTabs, &["reset tabs"]),
     row(Command::ToggleMute, &["sound", "audio"]),
     row(Command::TurnOffBatterySaver, &["energy saver", "power"]),
     row(Command::TranslatePage, &["translation", "language"]),
@@ -1201,7 +1202,10 @@ impl Shell {
             }
             Command::SearchTabs => {
                 self.set_new_tab(false, cx);
-                return self.browser.search_tabs(self.open_tabs(cx), cx);
+                let shown = self.shown_urls();
+                let open = self.open_tabs(cx);
+                self.browser.search_tabs(open.clone(), cx);
+                return self.browser.command_bar(None, shown, open, None, cx);
             }
             Command::EditUrl if self.field_tab() != 0 && !self.tab_open(self.field_tab()) => {
                 self.edit_url_waits = Some(from.to_string());
@@ -2266,6 +2270,14 @@ mod tests {
     }
 
     #[test]
+    fn reset_all_tabs_is_found_by_name() {
+        assert_eq!(
+            Command::named("Reset all tabs in this Space"),
+            Some(Command::ResetSpaceTabs)
+        );
+    }
+
+    #[test]
     fn search_tabs_is_not_a_reserved_key() {
         let keys = UserKeys::default();
         assert_eq!(
@@ -2326,9 +2338,14 @@ mod tests {
         cx.update(|window, cx| window.focus(&shell.read(cx).focus_handle.clone(), cx));
         cx.simulate_keystrokes("shift-cmd-a");
         assert_eq!(host.searched_tabs.take(), [vec![12, 10, 21, 20]]);
+        assert_eq!(
+            host.command_bars.take().len(),
+            1,
+            "Search Tabs opens the one field"
+        );
         assert!(
-            host.command_bars.take().is_empty(),
-            "it opened the bar for a new tab too"
+            !shell.read_with(cx, |shell, _| shell.new_tab),
+            "it was a new tab"
         );
     }
 

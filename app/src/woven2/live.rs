@@ -174,7 +174,8 @@ pub(super) fn snapshot(
     let (extensions, pinned) = (shell.enabled_extensions(), shell.pinned_extensions());
     let viewport = shell.at_page_corner(0., 0., 0.).1;
     let profile = |space: u64| Arc::from(shell.script_space_profile(space).as_ref());
-    Snapshot {
+    let shut = shell.folders().pinned_shut;
+    let mut snapshot = Snapshot {
         space_id: tabs.space,
         spaces: spaces(&tabs, profile),
         favorites: shell.script_favorites(tabs.space),
@@ -190,6 +191,15 @@ pub(super) fn snapshot(
         archive: archive(shell.archive()),
         window_width: viewport.width.into(),
         ..tabs.woven(agents)
+    };
+    keep_pinned_shut(&mut snapshot, shut);
+    snapshot
+}
+
+pub(super) fn keep_pinned_shut(snapshot: &mut Snapshot, shut: bool) {
+    if shut {
+        let selected = snapshot.selected;
+        (snapshot.tabs).retain(|tab| !tab.pinned || tab.id == selected);
     }
 }
 
@@ -441,6 +451,26 @@ mod tests {
                 muted: true
             })
         );
+    }
+
+    #[test]
+    fn collapsed_pinned_tabs_leave_the_rail_but_the_selected_one_stays() {
+        let tab = |id: u64, pinned: bool| woven_ui::TabInfo {
+            id,
+            title: "".into(),
+            url: "".into(),
+            pinned,
+        };
+        let mut snapshot = Snapshot {
+            tabs: vec![tab(1, true), tab(2, true), tab(3, false)],
+            selected: 2,
+            ..Snapshot::default()
+        };
+        keep_pinned_shut(&mut snapshot, false);
+        assert_eq!(snapshot.tabs.len(), 3);
+        keep_pinned_shut(&mut snapshot, true);
+        let ids: Vec<u64> = snapshot.tabs.iter().map(|tab| tab.id).collect();
+        assert_eq!(ids, [2, 3]);
     }
 
     #[test]
