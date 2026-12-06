@@ -103,17 +103,30 @@ impl Shell {
             return;
         }
         log!("browser: command {} on {tab} via ui2", command.name());
+        let (space, selected) = (self.space, self.selected);
         match command {
             Command::DuplicateTab => _ = self.browser.duplicate(tab, cx),
             Command::FavoriteTab => self.favorite_tab(tab, usize::MAX, cx),
-            Command::MoveToSpace(space) => self.move_to_space(tab, space, false, cx),
-            Command::PinToSpace(space) => self.move_to_space(tab, space, true, cx),
+            Command::MoveToSpace(to) => self.move_to_space(tab, to, false, cx),
+            Command::PinToSpace(to) => self.move_to_space(tab, to, true, cx),
             Command::TogglePin => {
                 let pinned = self.pinned().contains(&tab);
                 self.pin_tab(tab, !pinned, cx);
             }
-            _ => {}
+            _ => return,
         }
+        let moved = matches!(command, Command::MoveToSpace(_) | Command::PinToSpace(_));
+        self.keep_view(moved.then_some(space), selected, cx);
+    }
+
+    fn keep_view(&mut self, space: Option<u64>, selected: u64, cx: &mut Context<Self>) {
+        if selected == 0 {
+            return;
+        }
+        if let Some(space) = space.filter(|&space| space != 0) {
+            self.browser.show_space(space, cx);
+        }
+        self.browser.select(selected, cx);
     }
 }
 
@@ -213,9 +226,17 @@ mod tests {
         });
         let calls = host.take();
         assert!(calls.contains(&"duplicate 12".to_string()), "{calls:?}");
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.starts_with("select"))
+                .count(),
+            4,
+            "each change put the user back on their tab: {calls:?}"
+        );
         assert!(
-            !calls.iter().any(|call| call.starts_with("select")),
-            "the page switched: {calls:?}"
+            !calls.contains(&"select 12".to_string()) && !calls.contains(&"select 10".to_string()),
+            "the page switched to the changed tab: {calls:?}"
         );
         assert_eq!(
             host.take_edits(),
@@ -224,6 +245,11 @@ mod tests {
                 "favorite 12 18446744073709551615",
                 "space 12 2"
             ]
+        );
+        assert_eq!(
+            *host.shown.borrow(),
+            vec![1],
+            "moving a background tab left the user's Space"
         );
         assert_eq!(shell.read_with(cx, |shell, _| shell.selected()), 11);
     }

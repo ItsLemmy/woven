@@ -171,7 +171,11 @@ impl Shell {
     }
 
     pub(super) fn toast_opened(&mut self, tabs: &[u64], cx: &mut Context<Self>) {
-        let Some(&tab) = tabs.first().filter(|_| self.unseen_sidebar()) else {
+        let behind = |tabs: &[u64]| !tabs.contains(&self.selected);
+        let Some(&tab) = tabs
+            .first()
+            .filter(|_| self.unseen_sidebar() && behind(tabs))
+        else {
             return;
         };
         let text = match tabs.len() {
@@ -588,6 +592,28 @@ mod tests {
             host.shown.borrow().last(),
             Some(&4),
             "Show didn't show the first Space"
+        );
+    }
+
+    #[gpui::test]
+    fn a_new_tab_the_user_is_looking_at_is_not_toasted(cx: &mut TestAppContext) {
+        let (shell, host) = shell_with(cx, &[], &[1], Folders::default());
+        shell.update(cx, |shell, cx| shell.toggle_sidebar(cx));
+        shell.update(cx, |shell, cx| {
+            shell.set_selected(2, cx);
+            shell.set_tabs(
+                1,
+                Vec::new(),
+                vec![2, 1],
+                Vec::new(),
+                Folders::default(),
+                cx,
+            )
+        });
+        assert!(
+            host.toasts.borrow().is_empty(),
+            "{:?}",
+            host.toasts.borrow()
         );
     }
 
