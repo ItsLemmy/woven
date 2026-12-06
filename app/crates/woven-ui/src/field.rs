@@ -648,10 +648,14 @@ pub fn empty_canvas(
         true => PRIVATE_GAP + 8.,
         false => TREFOIL_GAP,
     };
+    let backdrop = match private {
+        true => theme.private_page,
+        false => theme.page,
+    };
     div()
         .relative()
         .size_full()
-        .when(private, |canvas| canvas.bg(rgba(theme.private_page)))
+        .bg(rgba(backdrop))
         .px(px(space::FIELD_PAD))
         .flex()
         .items_center()

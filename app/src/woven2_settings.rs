@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Focusable, Global, Pixels, TitlebarOptions, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, point, prelude::*, px, size,
+    App, Bounds, ClipboardItem, Context, Focusable, Global, Pixels, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point,
+    prelude::*, px, size,
 };
 use woven_agents::runner::Cli;
 use woven_agents::tier::Tier;
@@ -710,7 +711,7 @@ fn request_effect(pref: Pref) -> Effect {
         Pref::RestoreBackup => Effect::Shell(Command::RestoreEarlierSidebar),
         Pref::ResetShortcuts => Effect::ResetShortcuts,
         Pref::AddProvider => Effect::Connect(None),
-        Pref::DefaultModel => Effect::Room(SettingsRoom::Providers),
+        Pref::DefaultModel => Effect::Connect(None),
         Pref::CopyConfig => Effect::CopyConfig,
         Pref::InstallCli => Effect::InstallCli,
         Pref::RecoveryWords => Effect::RecoveryWords,
@@ -1269,6 +1270,7 @@ pub fn window_options(bounds: Bounds<Pixels>, title: gpui::SharedString) -> Wind
         #[cfg(target_os = "linux")]
         window_decorations: Some(gpui::WindowDecorations::Client),
         kind: WindowKind::Normal,
+        window_background: WindowBackgroundAppearance::Transparent,
         is_resizable: true,
         is_minimizable: false,
         window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),

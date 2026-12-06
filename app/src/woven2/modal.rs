@@ -301,6 +301,10 @@ impl Modal {
     }
 
     fn hide(&mut self, cx: &mut Context<Self>) {
+        self.hide_with(true, cx);
+    }
+
+    fn hide_with(&mut self, focus_page: bool, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.take() else {
             return;
         };
@@ -314,7 +318,9 @@ impl Modal {
             .update(cx, |field, cx| field.set_suggestions(Vec::new(), cx));
         unsafe {
             platform::host_hide_overlay(COMMAND_BAR);
-            bc::bc_window_focus_page(shown.window());
+            if focus_page {
+                bc::bc_window_focus_page(shown.window());
+            }
         }
         let window = shown.window();
         cx.defer(move |cx| {
@@ -356,6 +362,7 @@ impl Render for Modal {
                             .w(px(rect.width))
                             .h(px(rect.height))
                             .pt(px(knot_room(placement)))
+                            .occlude()
                             .child(self.field.clone()),
                     )
             }
@@ -441,12 +448,17 @@ impl FieldHost for FieldGlue {
                 }
             }
             FieldAction::ConnectProvider => {
-                cx.defer(|cx| {
+                let handle = modal();
+                cx.defer(move |cx| {
+                    if let Some(modal) = handle {
+                        _ = modal.update(cx, |modal, _, cx| modal.hide_with(false, cx));
+                    }
                     crate::settings::woven2::open(
                         Some(woven_ui::settings::SettingsRoom::Providers),
                         cx,
                     );
                 });
+                return;
             }
             FieldAction::Dismiss => {}
         }
@@ -729,6 +741,7 @@ pub(super) fn stage(window: bc::bc_id, cx: &mut App) {
         cx.notify();
     });
     super::pill::set_hidden(window, true, cx);
+    set_empty_hidden(window, false, cx);
 }
 
 fn full(viewport: (f32, f32)) -> Rect {
@@ -797,6 +810,9 @@ pub(super) fn thread(window: bc::bc_id, agent: &str, cx: &mut App) -> bool {
         true
     });
     let shown = shown.unwrap_or(false);
+    if shown {
+        set_empty_hidden(window, false, cx);
+    }
     log!("browser: ui2 thread {agent} shown {shown}");
     shown
 }
@@ -836,7 +852,10 @@ pub(crate) extern "C" fn modal_dismissed() {
                 }
                 if let Some(shown) = shown {
                     let window = shown.window();
-                    cx.defer(move |cx| super::pill::set_hidden(window, false, cx));
+                    cx.defer(move |cx| {
+                        super::pill::set_hidden(window, false, cx);
+                        set_empty_hidden(window, false, cx);
+                    });
                     modal.stage = None;
                     modal.thread = None;
                     modal.placed = None;

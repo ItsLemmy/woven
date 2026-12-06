@@ -4,7 +4,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, Context, FocusHandle, Focusable, FontWeight,
     KeyDownEvent, PathBuilder, Render, SharedString, Window, canvas, div, point, prelude::*, px,
-    relative, rgba,
+    relative, rgba, svg,
 };
 use woven_agents::tier::Tier;
 
@@ -24,7 +24,7 @@ pub const RAIL_WIDTH: f32 = 244.;
 pub const RAIL_PAD_X: f32 = 12.;
 pub const RAIL_PAD_Y: f32 = 16.;
 pub const RAIL_GAP: f32 = 3.;
-pub const TRAFFIC_ROOM: f32 = 27.;
+pub const TRAFFIC_ROOM: f32 = 34.;
 pub const NAV_ITEM: f32 = 32.;
 pub const NAV_TEXT: f32 = 12.8;
 pub const CATEGORY_TEXT: f32 = 10.5;
@@ -576,6 +576,14 @@ impl Provider {
         }
     }
 
+    pub fn mark(&self) -> Option<(&'static str, f32)> {
+        match &*self.name {
+            "Claude" => Some(("makers/claude-spark.svg", 15.)),
+            "Codex" => Some(("makers/openai-blossom.svg", 26.)),
+            _ => None,
+        }
+    }
+
     pub fn title(&self) -> String {
         match self.maker() {
             Some((maker, _)) => format!("{maker} · {}", self.name),
@@ -939,7 +947,7 @@ impl SettingsState {
             Pref::Downloads | Pref::Import | Pref::RestoreBackup => Control::Button("Choose…"),
             Pref::LinksFromApps => Control::Value(p.links_from_apps.clone()),
             Pref::SyncServer => Control::Value(p.sync_server.clone()),
-            Pref::DefaultModel => Control::Button("Add Provider…"),
+            Pref::DefaultModel => Control::Button("Add provider…"),
             Pref::Account => match &self.account {
                 Some(_) => Control::Button("Sign out"),
                 None => Control::Button("Sign in…"),
@@ -1643,7 +1651,22 @@ impl SettingsView {
         for (at, provider) in self.state.providers.iter().enumerate() {
             let name = provider.name.clone();
             let color = provider.maker().map_or(theme.fill2, |(_, color)| color);
-            let initial: String = provider.name.chars().take(1).collect();
+            let emblem = match provider.mark() {
+                Some((path, side)) => svg()
+                    .path(path)
+                    .size(px(side))
+                    .text_color(rgba(0xFFFFFFFF))
+                    .into_any_element(),
+                None => {
+                    let initial: String = provider.name.chars().take(1).collect();
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgba(0xFFFFFFFF))
+                        .child(initial)
+                        .into_any_element()
+                }
+            };
             let tile = div()
                 .flex_none()
                 .size(px(TILE))
@@ -1652,10 +1675,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgba(0xFFFFFFFF))
-                .child(initial);
+                .child(emblem);
             let action = button(theme, ("woven-provider", at), provider.action(), false).on_click(
                 self.listener(cx, move |view, cx| {
                     view.host.request(Request::Provider(name.clone()), cx)
@@ -2392,17 +2412,21 @@ impl Render for SettingsView {
         let surface = self.state.prefs.surface;
         let rail = self.rail(theme, cx);
         let pane = self.pane(theme, cx);
+        let corner = match cfg!(target_os = "linux") {
+            true => CORNER,
+            false => 0.,
+        };
         div()
             .id("woven-settings")
             .track_focus(&self.focus_handle)
             .relative()
             .size_full()
             .flex()
-            .rounded(px(CORNER))
+            .rounded(px(corner))
             .overflow_hidden()
             .bg(glass::fill(theme, surface))
             .when(glass::translucent(surface), |shell| {
-                shell.child(glass::plate(CORNER, glass::dark(theme)))
+                shell.child(glass::plate(corner, glass::dark(theme)))
             })
             .on_key_down(cx.listener(Self::key_down))
             .child(rail)
@@ -2702,7 +2726,7 @@ mod tests {
         assert!(state.shown(Pref::CopyConfig) && !state.shown(Pref::InstallCli));
         assert_eq!(
             state.get(Pref::DefaultModel),
-            Control::Button("Add Provider…")
+            Control::Button("Add provider…")
         );
     }
 

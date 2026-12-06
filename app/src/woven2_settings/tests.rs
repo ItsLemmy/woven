@@ -295,7 +295,7 @@ fn buttons_act_natively() {
     );
     assert_eq!(
         requested(Request::Pref(Pref::DefaultModel)),
-        Effect::Room(SettingsRoom::Providers)
+        Effect::Connect(None)
     );
     assert_eq!(
         requested(Request::Pref(Pref::DeleteAccount)),

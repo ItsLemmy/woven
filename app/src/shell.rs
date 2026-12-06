@@ -3359,36 +3359,56 @@ impl Shell {
     }
 
     fn empty_space_canvas(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        if self.selected != 0
-            || self.adding_pane.is_some()
-            || self.little.is_some()
-            || self.empty_field_hidden
-        {
+        if self.selected != 0 || self.adding_pane.is_some() || self.little.is_some() {
             return None;
         }
         let (frame, _) = self.page_frame(self.viewport);
+        let radius = self.card_radius();
         let dark = self.palette.tone == Tone::Dark;
         let private = self.private;
-        let current = self.spaces.iter().find(|space| space.id == self.space);
-        let pinned: Vec<woven_ui::TabInfo> = current
-            .into_iter()
-            .flat_map(|space| space.pinned.iter().copied())
-            .map(|id| {
-                let tab = self.tabs.get(&id);
-                let url = tab.map_or("", |tab| tab.page.url.as_str());
-                let title = tab
-                    .filter(|tab| !tab.title.is_empty())
-                    .map_or(url, |tab| tab.title.as_ref());
-                woven_ui::TabInfo {
-                    id,
-                    title: title.into(),
-                    url: url.into(),
-                    pinned: true,
-                }
-            })
-            .collect();
-        let entity = cx.entity().downgrade();
-        let open_pinned = entity.clone();
+        let theme = woven_ui::tokens::Theme::of(dark || private);
+        let backdrop = match private {
+            true => theme.private_page,
+            false => theme.page,
+        };
+        let content = (!self.empty_field_hidden).then(|| {
+            let current = self.spaces.iter().find(|space| space.id == self.space);
+            let pinned: Vec<woven_ui::TabInfo> = current
+                .into_iter()
+                .flat_map(|space| space.pinned.iter().copied())
+                .map(|id| {
+                    let tab = self.tabs.get(&id);
+                    let url = tab.map_or("", |tab| tab.page.url.as_str());
+                    let title = tab
+                        .filter(|tab| !tab.title.is_empty())
+                        .map_or(url, |tab| tab.title.as_ref());
+                    woven_ui::TabInfo {
+                        id,
+                        title: title.into(),
+                        url: url.into(),
+                        pinned: true,
+                    }
+                })
+                .collect();
+            let entity = cx.entity().downgrade();
+            let open_pinned = entity.clone();
+            woven_ui::field::empty_canvas(
+                dark,
+                private,
+                pinned,
+                move |mode, _, cx| {
+                    _ = entity.update(cx, |shell, cx| match mode {
+                        woven_ui::field::FieldMode::Ask => shell.browser.ask_field(cx),
+                        woven_ui::field::FieldMode::Search => {
+                            shell.run(Command::NewTab, "empty", cx)
+                        }
+                    });
+                },
+                move |tab, _, cx| {
+                    _ = open_pinned.update(cx, |shell, cx| shell.select(tab, cx));
+                },
+            )
+        });
         Some(
             div()
                 .absolute()
@@ -3396,22 +3416,10 @@ impl Shell {
                 .top(frame.origin.y)
                 .w(frame.size.width)
                 .h(frame.size.height)
-                .child(woven_ui::field::empty_canvas(
-                    dark,
-                    private,
-                    pinned,
-                    move |mode, _, cx| {
-                        _ = entity.update(cx, |shell, cx| match mode {
-                            woven_ui::field::FieldMode::Ask => shell.browser.ask_field(cx),
-                            woven_ui::field::FieldMode::Search => {
-                                shell.run(Command::NewTab, "empty", cx)
-                            }
-                        });
-                    },
-                    move |tab, _, cx| {
-                        _ = open_pinned.update(cx, |shell, cx| shell.select(tab, cx));
-                    },
-                )),
+                .rounded(px(radius))
+                .overflow_hidden()
+                .bg(rgba(backdrop))
+                .children(content),
         )
     }
 
