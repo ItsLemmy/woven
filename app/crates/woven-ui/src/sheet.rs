@@ -1231,8 +1231,10 @@ impl WovenShell {
         let pinned = !favorite && (snapshot.tabs.iter()).any(|each| each.id == tab && each.pinned);
         let row = |id: gpui::ElementId, label: String, keys: Option<&'static str>| {
             noted(&label);
+            let probed = crate::probe::track_id(&id, label.clone());
             div()
                 .id(id)
+                .relative()
                 .flex_none()
                 .h(px(MENU_ROW))
                 .px(px(10.))
@@ -1248,6 +1250,7 @@ impl WovenShell {
                         .text_color(rgba(theme.ink))
                         .font_weight(FontWeight::MEDIUM)
                 })
+                .children(probed)
                 .child(label)
                 .when_some(keys, |row, keys| {
                     row.child(

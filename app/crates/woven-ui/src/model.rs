@@ -180,8 +180,9 @@ impl SiteValue {
 
     pub fn toggled(self) -> SiteValue {
         match self {
+            SiteValue::Ask => SiteValue::Allowed,
             SiteValue::Allowed => SiteValue::Blocked,
-            SiteValue::Ask | SiteValue::Blocked => SiteValue::Allowed,
+            SiteValue::Blocked => SiteValue::Ask,
         }
     }
 }

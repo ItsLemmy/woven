@@ -501,10 +501,8 @@ impl Pill {
         let page = self.page();
         let space = self.capsule.read(cx).space().into();
         let surface = self.surface;
-        self.capsule.update(cx, |capsule, cx| {
-            capsule.set_page(space, page, surface, cx);
-            capsule.zoomed(cx);
-        });
+        self.capsule
+            .update(cx, |capsule, cx| capsule.set_page(space, page, surface, cx));
     }
 }
 
@@ -527,7 +525,7 @@ impl Render for Pill {
             return root.into_any_element();
         }
         match &self.peek {
-            Some(peek) => peek.clone().into_any_element(),
+            Some(peek) => root.child(peek.clone()).into_any_element(),
             None => root
                 .px(px(SHADOW))
                 .child(self.capsule.clone())
@@ -749,6 +747,7 @@ pub(super) fn zoomed(window: bc::bc_id, tab: u64, percent: i32, cx: &mut App) ->
     pill.update(cx, |pill, _, cx| {
         if pill.tab == tab {
             pill.refresh(cx);
+            pill.capsule.update(cx, |capsule, cx| capsule.zoomed(cx));
         }
     })
     .is_ok()

@@ -1791,7 +1791,7 @@ mod tests {
         );
         assert_eq!(SiteValue::Ask.toggled(), SiteValue::Allowed);
         assert_eq!(SiteValue::Allowed.toggled(), SiteValue::Blocked);
-        assert_eq!(SiteValue::Blocked.toggled(), SiteValue::Allowed);
+        assert_eq!(SiteValue::Blocked.toggled(), SiteValue::Ask);
     }
 
     #[gpui::test]

@@ -255,6 +255,21 @@ settles() {
 send run Favorite Tab
 settles favorites "$dark_tab" || fail "Favorite Tab didn't make tab $dark_tab a Favorite"
 [ "$(field rail_mode)" != hidden ] || send run Toggle Sidebar
+until_painted rail "woven-favorite-$dark_tab" || fail "the favorite dark tab isn't in the sidebar"
+send rightclickid "woven-favorite-$dark_tab"
+until_painted rail "woven-menu-0" || fail "right-clicking the favorite tile didn't open its menu"
+send clickid "woven-menu-0"
+for _ in $(seq 30); do
+  state
+  ! listed favorites "$dark_tab" && break
+  sleep 0.1
+done
+! listed favorites "$dark_tab" || fail "Remove from Favorites didn't remove tab $dark_tab"
+[ "$(field rail_mode)" != hidden ] || send run Toggle Sidebar
+until_painted rail "[^ ]*-$dark_tab" || fail "removing tab $dark_tab from Favorites dropped it from the sidebar"
+send run Favorite Tab
+settles favorites "$dark_tab" || fail "re-favoriting tab $dark_tab didn't restore it as a Favorite"
+[ "$(field rail_mode)" != hidden ] || send run Toggle Sidebar
 until_painted rail "[^ ]*-$light_tab" || fail "the light tab isn't in the sidebar to select"
 rail_id=$(grep -o "^browser: element rail [^ ]*-$light_tab " "$out/elements.txt" | head -1 | cut -d' ' -f4)
 [ -n "$rail_id" ] || fail "the light tab isn't in the sidebar to select"
@@ -315,6 +330,4 @@ say "hot paths"
 printf '%s' "$timings" | sed 's/^/  /'
 grep -E '^browser: (launch window at|first frame|UI shown at|selected [0-9]+ in|ui2 field shown)' "$log" | sort | uniq -c | sed 's/^/  /' || true
 say "total $(($(now_ms) - started)) ms; captures, state and elements in $out"
-send run Quit
-for _ in $(seq 100); do kill -0 "$pid" 2> /dev/null || break; sleep 0.1; done
 say "passed"

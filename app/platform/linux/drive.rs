@@ -2374,6 +2374,9 @@ fn run_command(line: &str) -> Option<()> {
     }
     match action {
         "clickid" | "rightclickid" | "hoverid" => {
+            if crate::drive_wayland::on() {
+                return None;
+            }
             let id = words.next()?;
             let Some(mark) = crate::woven2::drive::find(id) else {
                 if !again() {
@@ -2818,7 +2821,6 @@ fn run_command(line: &str) -> Option<()> {
             );
             Some(())
         }
-        "state" => Some(()),
         "title" => {
             let title = key_title()?;
             log!("browser: key window titled {title}");

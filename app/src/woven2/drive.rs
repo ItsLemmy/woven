@@ -8,16 +8,16 @@ use serde_json::json;
 use woven_ui::Mode;
 use woven_ui::probe::{self, Mark};
 
-use crate::{BrowserWindow, WINDOWS, update_app};
+use crate::{BrowserWindow, WINDOWS, try_update_app, update_app_later};
 
 pub(crate) fn run(line: &str) -> Option<bool> {
     let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
     let rest = rest.trim();
     match verb {
-        "state" => Some(with_app(state)),
+        "state" => Some(try_update_app(state).unwrap_or(true)),
         "elements" => Some(elements()),
-        "theme" => Some(with_app(|cx| theme(rest, cx))),
-        "run" => Some(with_app(|cx| run_command(rest, cx))),
+        "theme" => Some(theme_now(rest)),
+        "run" => Some(run_command_now(rest)),
         _ => None,
     }
 }
@@ -56,10 +56,32 @@ pub extern "C" fn browser_drive_probe_find(
     true
 }
 
-fn with_app(change: impl FnOnce(&mut App) -> bool) -> bool {
-    let mut done = false;
-    update_app(|cx| done = change(cx));
-    done
+fn theme_now(word: &str) -> bool {
+    let Some(appearance) = parse_theme(word) else {
+        return false;
+    };
+    let word = word.to_owned();
+    match try_update_app(|cx| apply_theme(appearance, &word, cx)) {
+        Some(done) => done,
+        None => {
+            update_app_later(move |cx| _ = apply_theme(appearance, &word, cx));
+            true
+        }
+    }
+}
+
+fn run_command_now(name: &str) -> bool {
+    let Some(command) = Command::named(name) else {
+        log!("browser: ui2 run {name}: no such command");
+        return false;
+    };
+    match try_update_app(|cx| run_command(command, cx)) {
+        Some(done) => done,
+        None => {
+            update_app_later(move |cx| _ = run_command(command, cx));
+            true
+        }
+    }
 }
 
 fn driven() -> Option<BrowserWindow> {
@@ -112,11 +134,12 @@ fn key_window(cx: &mut App) -> &'static str {
 
 fn state(cx: &mut App) -> bool {
     let Some(window) = driven() else {
-        log!("browser: ui2 state has no window");
-        return false;
+        log!("browser: ui2 state {{\"window\":\"none\"}}");
+        return true;
     };
     let Some(shell) = window.shell.upgrade() else {
-        return false;
+        log!("browser: ui2 state {{\"window\":\"none\"}}");
+        return true;
     };
     let snapshot = super::snapshot_of(window.id, cx).unwrap_or_default();
     let rail_mode = match super::woven_of(window.id).map(|woven| {
@@ -186,24 +209,23 @@ fn elements() -> bool {
     true
 }
 
-fn theme(word: &str, cx: &mut App) -> bool {
-    let appearance = match word {
+fn parse_theme(word: &str) -> Option<Appearance> {
+    Some(match word {
         "light" => Appearance::Light,
         "dark" => Appearance::Dark,
         "system" => Appearance::Automatic,
-        _ => return false,
-    };
+        _ => return None,
+    })
+}
+
+fn apply_theme(appearance: Appearance, word: &str, cx: &mut App) -> bool {
     cx.set_global(browser::shell::AppAppearance(appearance));
     crate::menu_bar::give_host_appearance(appearance);
     log!("browser: ui2 theme {word}");
     true
 }
 
-fn run_command(name: &str, cx: &mut App) -> bool {
-    let Some(command) = Command::named(name) else {
-        log!("browser: ui2 run {name}: no such command");
-        return false;
-    };
+fn run_command(command: Command, cx: &mut App) -> bool {
     let Some(shell) = driven().and_then(|window| window.shell.upgrade()) else {
         return false;
     };

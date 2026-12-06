@@ -14,9 +14,8 @@ private virtual display, so no window ever reaches the owner's screen and the ap
 2. Check that this build isn't already running: `pgrep -fl "$PWD/app/build/Browser.app/"` must print
    nothing. Leave any other woven alone, such as `/Applications/woven.app`, which the owner uses.
 3. The stage tool needs the Mac (its private `CGVirtualDisplay`), plus Screen Recording access for
-   the shell that runs the script (ScreenCaptureKit captures). On Linux use `tools/headless.sh`.
-   The verbs below work there too, but `clickid` there skips the occlusion check. Windows has every
-   verb except the `*id` inputs.
+   the shell that runs the script (ScreenCaptureKit captures). On Linux X11 use `tools/headless.sh`
+   (`clickid` skips the occlusion check there; Wayland and Windows do not support `*id` inputs yet).
 
 ## Run the smoke
 

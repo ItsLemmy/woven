@@ -163,7 +163,7 @@ pub(super) fn snapshot(
     let dark = matches!(
         cx.window_appearance(),
         gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-    );
+    ) || shell.private();
     let favicons: HashMap<u64, woven_ui::model::Favicon> = (order.iter())
         .filter_map(|&tab| shell.woven_favicon(tab, dark).map(|icon| (tab, icon)))
         .collect();
@@ -196,33 +196,41 @@ pub(super) fn snapshot(
 pub(super) fn act(shell: &Entity<Shell>, engine: &Engine, action: SheetAction, cx: &mut App) {
     match action {
         SheetAction::PinTab(tab) => {
-            let (favorite, pinned, space) = {
+            let (favorite, pinned) = {
                 let shell = shell.read(cx);
                 (
                     shell.favorites().contains(&tab),
                     shell.pinned().contains(&tab),
-                    shell.space(),
                 )
             };
             match favorite {
-                true => run_on(shell, tab, Command::MoveToSpace(space), cx),
+                true => engine.move_tab(tab, true, 0, usize::MAX, cx),
                 false => engine.set_pinned(tab, !pinned, cx),
             }
         }
         SheetAction::CloseTab(tab) => Navigator::close_tab(engine, tab, cx),
         SheetAction::DuplicateTab(tab) => run_on(shell, tab, Command::DuplicateTab, cx),
         SheetAction::FavoriteTab(tab) => {
-            let (favorite, space) = {
+            let favorite = shell.read(cx).favorites().contains(&tab);
+            match favorite {
+                true => engine.move_tab(tab, false, 0, usize::MAX, cx),
+                false => run_on(shell, tab, Command::FavoriteTab, cx),
+            }
+        }
+        SheetAction::MoveTab(tab, space) => {
+            let (favorite, current) = {
                 let shell = shell.read(cx);
                 (shell.favorites().contains(&tab), shell.space())
             };
-            let command = match favorite {
-                true => Command::MoveToSpace(space),
-                false => Command::FavoriteTab,
-            };
-            run_on(shell, tab, command, cx);
+            if favorite {
+                engine.move_tab(tab, false, 0, usize::MAX, cx);
+                if space != current {
+                    run_on(shell, tab, Command::MoveToSpace(space), cx);
+                }
+            } else {
+                run_on(shell, tab, Command::MoveToSpace(space), cx);
+            }
         }
-        SheetAction::MoveTab(tab, space) => run_on(shell, tab, Command::MoveToSpace(space), cx),
         SheetAction::SplitTab(tab) => {
             let with = shell.read(cx).selected();
             if with != 0 && with != tab {

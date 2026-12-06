@@ -1282,7 +1282,7 @@ bool ProbedInput(const std::string& action, const std::string& id, bool last) {
   if (front != target) {
     if (last) {
       fprintf(stderr, "browser: %s %s occluded by %s\n", action.c_str(), id.c_str(),
-              NSStringFromClass(front.class).UTF8String);
+              front ? NSStringFromClass(front.class).UTF8String : "none");
     }
     return false;
   }
@@ -1918,10 +1918,6 @@ bool Run(const std::string& line, void (^done)(void)) {
   }
   if (action == "layout") {
     Layout(window);
-    done();
-    return true;
-  }
-  if (action == "state") {
     done();
     return true;
   }

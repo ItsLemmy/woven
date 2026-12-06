@@ -236,6 +236,14 @@ pub(crate) fn update_app(change: impl FnOnce(&mut App)) {
     }
 }
 
+pub(crate) fn try_update_app(change: impl FnOnce(&mut App) -> bool) -> Option<bool> {
+    let cx = CX.with_borrow(Clone::clone)?;
+    if cx.is_updating() {
+        return None;
+    }
+    Some(cx.update(change))
+}
+
 pub(crate) fn update_app_later(change: impl FnOnce(&mut App) + 'static) {
     if let Some(cx) = CX.with_borrow(Clone::clone) {
         let executor = cx.foreground_executor().clone();

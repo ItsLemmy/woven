@@ -2088,9 +2088,6 @@ bool Run(const std::string& line) {
     }, 300});
     return true;
   }
-  if (action == "state") {
-    return true;
-  }
   if (action == "pasteboard") {
     std::wstring text;
     if (OpenClipboard(nullptr)) {
