@@ -392,7 +392,7 @@ class Tab : public content::WebContentsObserver,
   };
   SystemPageIconState system_page_icon_ = SystemPageIconState::kShown;
   bool system_page_icon_none_ = false;
-  TopBarProbeResult top_bar_;
+  TopBarProbeResult top_bar_{.top_center_occupied = true};
   base::WeakPtrFactory<Tab> weak_factory_{this};
 };
 

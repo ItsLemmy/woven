@@ -26,9 +26,23 @@ TEST(TopBarProbeRuleTest, AnOpenBarGivesItsHeight) {
 }
 
 TEST(TopBarProbeRuleTest, AnythingToPressAtAnyPointTucksThePill) {
-  for (size_t index = 0; index < kTopBarProbeXOffsets.size(); ++index) {
+  for (size_t index = 0; index < kOpen.size(); ++index) {
     EXPECT_EQ(DecideTopBar(PressableAt(index), &kGitHubBar), kOccupied) << index;
     EXPECT_EQ(DecideTopBar(PressableAt(index), nullptr), kOccupied) << index;
+  }
+}
+
+TEST(TopBarProbeRuleTest, ASearchBoxBelowTheFirstRowTucksThePill) {
+  const size_t last_row = (kTopBarProbeYs.size() - 1) * kTopBarProbeXOffsets.size();
+  EXPECT_EQ(DecideTopBar(PressableAt(last_row + kTopBarProbeXOffsets.size() / 2), nullptr),
+            kOccupied);
+}
+
+TEST(TopBarProbeRuleTest, TheRowsSpanTheWhisperPill) {
+  EXPECT_LE(kTopBarProbeYs.front(), 14.0f);
+  EXPECT_GE(kTopBarProbeYs.back(), 34.0f);
+  for (size_t row = 1; row < kTopBarProbeYs.size(); ++row) {
+    EXPECT_LE(kTopBarProbeYs[row] - kTopBarProbeYs[row - 1], 10.0f) << row;
   }
 }
 

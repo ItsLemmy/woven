@@ -1475,7 +1475,7 @@ void Tab::DidFinishNavigation(content::NavigationHandle* navigation) {
   user_load_.Finished(navigation->GetNavigationId(), navigation->HasCommitted());
   if (navigation->HasCommitted() && !navigation->IsSameDocument()) {
     CloseEnded();
-    TopBarProbed({});
+    TopBarProbed({.top_center_occupied = true});
     net_error_ = navigation->IsErrorPage() ? navigation->GetNetErrorCode() : 0;
     if (net_error_) {
       LOG(ERROR) << "browser: tab " << id_ << " error " << net_error_;
