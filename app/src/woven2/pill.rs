@@ -184,8 +184,13 @@ fn bc_site_value(value: SiteValue) -> i32 {
     value as i32
 }
 
+const UNPROBED: TopBarProbe = TopBarProbe {
+    top_center_occupied: true,
+    header_height_px: 0.,
+};
+
 pub(super) fn probe_of(tab: u64) -> TopBarProbe {
-    PROBES.with_borrow(|probes| probes.get(&tab).copied().unwrap_or_default())
+    PROBES.with_borrow(|probes| probes.get(&tab).copied().unwrap_or(UNPROBED))
 }
 
 pub(super) fn keep_probe(tab: u64, probe: TopBarProbe) -> bool {
@@ -853,7 +858,7 @@ mod tests {
         assert!(probe_of(tab).top_center_occupied);
         assert_eq!(probe_of(other).header_height_px, 40.);
         forget_probe(tab);
-        assert_eq!(probe_of(tab), TopBarProbe::default());
+        assert_eq!(probe_of(tab), UNPROBED);
         assert_eq!(probe_of(other).header_height_px, 40.);
         forget_probe(other);
     }
