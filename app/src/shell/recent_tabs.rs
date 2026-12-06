@@ -2,23 +2,40 @@ use std::rc::Rc;
 
 use gpui::{App, Context, Task};
 
+use crate::palette::Tone;
 use crate::space_icon::has_icon;
 use crate::tab_switcher::Icon;
 use crate::tab_switcher::{Ask, DELAY, Heard, Item, Show};
 
 use super::rows::speaker_glyph;
-use super::{Shell, host};
+use super::{Shell, host, tile_theme};
 
 pub(super) struct Held {
     start: u64,
     rows: Vec<u64>,
     at: usize,
     shown: bool,
+    from_page: bool,
     _delay: Option<Task<()>>,
 }
 
+fn control_down(cx: &mut App) -> bool {
+    let Some(window) = cx.active_window() else {
+        return false;
+    };
+    window
+        .update(cx, |_, window, _| window.modifiers().control)
+        .unwrap_or(false)
+}
+
 impl Shell {
-    pub(super) fn walk(&mut self, rows: Vec<u64>, forward: bool, cx: &mut Context<Self>) {
+    pub(super) fn walk(
+        &mut self,
+        rows: Vec<u64>,
+        forward: bool,
+        from: &str,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(held) = &mut self.held {
             let count = held.rows.len();
             held.at = step(held.at, forward, count);
@@ -59,17 +76,25 @@ impl Shell {
             self.browser.watch_control(cx);
         }
         let start = self.selected;
+        let from_page = from == "page";
         self.walked = Some(tab);
         self.select(tab, cx);
         let delay = cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(DELAY).await;
-            shell.update(cx, |shell, cx| shell.show_switcher(cx)).ok();
+            let control = from_page || cx.update(control_down);
+            shell
+                .update(cx, |shell, cx| match control {
+                    true => shell.show_switcher(cx),
+                    false => shell.control_released(cx),
+                })
+                .ok();
         });
         self.held = Some(Held {
             start,
             rows: order,
             at: next,
             shown: false,
+            from_page,
             _delay: Some(delay),
         });
     }
@@ -197,7 +222,17 @@ impl Shell {
         let panes = self.panes(row);
         let icon_of = |tab: u64| match self.tabs.get(&tab) {
             Some(each) if has_icon(&each.page.icon) => Icon::Emoji(each.page.icon.clone()),
-            each => Icon::Favicon(each.and_then(|each| each.favicon.clone())),
+            each => match each.and_then(|each| each.favicon.clone()) {
+                Some(plain) => {
+                    let dark = tile_theme::ink_copy(&plain, Tone::Dark);
+                    let light = tile_theme::ink_copy(&plain, Tone::Light);
+                    match dark.is_none() && light.is_none() {
+                        true => Icon::Favicon(Some(plain)),
+                        false => Icon::Inked { plain, dark, light },
+                    }
+                }
+                None => Icon::Favicon(None),
+            },
         };
         let sleeping = panes.iter().all(|&pane| self.page(pane).unloaded);
         let speaker = (panes.iter().map(|&pane| self.page(pane)))

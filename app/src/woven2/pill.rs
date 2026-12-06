@@ -287,8 +287,14 @@ impl CapsuleHost for PillHost {
                     bc::bc_tab_find_close(tab);
                     #[cfg(target_os = "macos")]
                     platform::host_release_find_bar_keyboard(self.ui_view);
-                    bc::bc_window_focus_page(self.window);
                     platform::host_show_find_bar(self.ui_view, false);
+                    if tab != 0 {
+                        bc::bc_window_focus_page(self.window);
+                    }
+                }
+                let window = self.window;
+                if tab != 0 {
+                    cx.defer(move |_| unsafe { bc::bc_window_focus_page(window) });
                 }
             }
             CapsuleAction::Mute(muted) => self.engine.set_muted(tab, muted, cx),

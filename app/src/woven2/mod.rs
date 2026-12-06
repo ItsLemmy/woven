@@ -88,6 +88,13 @@ pub(crate) fn field_in(
     true
 }
 
+fn front_window_key() {
+    let (_, ui_view) = crate::browser_windows::front();
+    if !ui_view.is_null() {
+        unsafe { platform::host_activate(ui_view) };
+    }
+}
+
 pub(crate) fn toggle_sidebar(window: bc::bc_id, cx: &mut App) -> bool {
     let Some(woven) = woven_of(window) else {
         return false;
@@ -515,6 +522,7 @@ pub fn open(
         shell.update(cx, |shell, cx| shell.hide_sidebar_now(cx));
     }
     prefs(cx);
+    woven2_settings::after_close(front_window_key);
     let glue: Rc<dyn woven_ui::Host> = Rc::new(Glue {
         window,
         shell: shell.downgrade(),
@@ -562,6 +570,17 @@ pub fn open(
             cx.observe_window_appearance(opened, move |woven: &mut WovenShell, _, cx| {
                 refresh(window, woven, cx);
                 cx.notify();
+            })
+            .detach();
+            let rail = opened.window_handle();
+            let mut was = woven_ui::Mode::Hidden;
+            cx.observe(&cx.entity(), move |woven: &mut WovenShell, _, cx| {
+                let now = woven.mode();
+                let left = was == woven_ui::Mode::Sheet && now == woven_ui::Mode::Hidden;
+                was = now;
+                if left && cx.active_window() == Some(rail) {
+                    cx.defer(|_| front_window_key());
+                }
             })
             .detach();
             WovenShell::new(glue, first.clone())
