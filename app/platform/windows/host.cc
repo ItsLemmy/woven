@@ -56,7 +56,6 @@ extern "C" void bc_window_focus_page_none(uint64_t) {}
 #pragma comment(linker, "/alternatename:bc_window_focus_page=bc_window_focus_page_none")
 extern "C" const char* host_floating_name(void* hwnd);
 extern "C" bool browser_log_on(const char* area);
-extern "C" uint32_t browser_overlay_step(uint8_t life, uint8_t event, uint8_t flags);
 extern "C" void host_hide_menu_window(void);
 
 namespace {
@@ -81,10 +80,90 @@ constexpr uint16_t kTakePointer = 1 << 0, kPlace = 1 << 1, kTellScale = 1 << 2,
                    kOffScreen = 1 << 6, kGiveBack = 1 << 7, kDismiss = 1 << 10;
 
 uint16_t Step(Life& life, OverlayEvent event, uint8_t flags = 0) {
-  const uint32_t next =
-      browser_overlay_step(static_cast<uint8_t>(life), static_cast<uint8_t>(event), flags);
-  life = static_cast<Life>(next & 0xff);
-  return static_cast<uint16_t>(next >> 8);
+  constexpr uint16_t kKeepOff = 1 << 8, kDraw = 1 << 9;
+  const bool keyboard = flags & kKeyboard, minimized = flags & kOverMinimized, later = flags & kLater;
+  const Life was = life;
+  const bool on_screen = was == Life::kShown || was == Life::kKey || was == Life::kHiding;
+  uint16_t actions = 0;
+  switch (event) {
+    case OverlayEvent::kShow:
+      if (minimized) {
+        if (was == Life::kPlaced) break;
+        life = Life::kHidden;
+        actions = kLetGo | kGiveBack | kOffScreen | kDismiss;
+      } else if (later) {
+        life = was == Life::kHidden || was == Life::kPlaced ? Life::kPlaced : was;
+      } else if (was == Life::kKey) {
+        actions = kPlace | kTellScale;
+      } else if (keyboard) {
+        life = Life::kKey;
+        actions = kTakePointer | kPlace | kTellScale | kOnScreen | kTakeKeyboard;
+      } else {
+        life = Life::kShown;
+        actions = kPlace | kTellScale | kOnScreen;
+      }
+      break;
+    case OverlayEvent::kHide: {
+      const bool fade = later;
+      if (was == Life::kHidden || was == Life::kPlaced) {
+        life = Life::kHidden;
+      } else if (fade && was == Life::kHiding) {
+      } else if (fade) {
+        life = Life::kHiding;
+        actions = kLetGo | kGiveBack;
+      } else {
+        life = Life::kHidden;
+        actions = kLetGo | kGiveBack | kOffScreen;
+      }
+      break;
+    }
+    case OverlayEvent::kFaded:
+      if (was == Life::kHiding) {
+        life = Life::kHidden;
+        actions = kLetGo | kGiveBack | kOffScreen;
+      }
+      break;
+    case OverlayEvent::kPressed:
+      break;
+    case OverlayEvent::kClickedOutside:
+      if (was == Life::kShown || was == Life::kKey) actions = kDismiss;
+      break;
+    case OverlayEvent::kScaleChanged:
+      if (on_screen) actions = kTellScale;
+      break;
+    case OverlayEvent::kDeviceLost:
+      if (on_screen) actions = kDraw;
+      break;
+    case OverlayEvent::kMinimized:
+      if (was == Life::kShown || was == Life::kKey) {
+        life = Life::kPlaced;
+        actions = kLetGo;
+      } else if (was == Life::kHiding) {
+        life = Life::kHidden;
+        actions = kLetGo;
+      }
+      break;
+    case OverlayEvent::kRestored:
+      if (was == Life::kPlaced) {
+        life = Life::kShown;
+        actions = kTellScale;
+      } else if (was == Life::kHidden) {
+        actions = kKeepOff;
+      }
+      break;
+    case OverlayEvent::kActivated:
+      if (was == Life::kShown) {
+        life = Life::kKey;
+        actions = kTakePointer;
+      } else if (was != Life::kKey) {
+        actions = kGiveBack;
+      }
+      break;
+    case OverlayEvent::kDeactivated:
+      if (was == Life::kKey) life = Life::kShown;
+      break;
+  }
+  return actions;
 }
 
 bool Shows(Life life) {
@@ -1338,8 +1417,6 @@ struct Reveal {
   void (*pointer_moved)(void*, double) = nullptr;
 };
 std::map<void*, Reveal> g_reveals;
-std::map<void*, Floating> g_edge_knots;
-double g_edge_knot_margin = 0;
 
 std::set<HWND>& SidebarRight() {
   static std::set<HWND> right;
@@ -3332,10 +3409,6 @@ void host_forget_window(void* ui_view) {
     Forget(it->second.floating);
     g_reveals.erase(it);
   }
-  if (auto it = g_edge_knots.find(ui_view); it != g_edge_knots.end()) {
-    Forget(it->second);
-    g_edge_knots.erase(it);
-  }
   if (g_foot_bar_over == ui_view) {
     host_hide_foot_bar();
   }
@@ -4573,29 +4646,6 @@ void host_hide_reveal(void* ui_view) {
     Hide(it->second.floating);
   }
   MaybeStopWatchingPointer();
-}
-
-void host_show_edge_knot(void* ui_view, double top, double width, double height) {
-  auto it = g_edge_knots.find(ui_view);
-  HWND root = Root(ui_view);
-  if (it == g_edge_knots.end() || !root) {
-    return;
-  }
-  const double margin = g_edge_knot_margin;
-  const bool right = SidebarRight().count(root);
-  const double left = right ? margin : 0;
-  const double scale = Scale(root);
-  it->second.plate = RECT{std::lround(left * scale), std::lround(margin * scale),
-                          std::lround((left + width) * scale),
-                          std::lround((margin + height) * scale)};
-  Show(it->second, ui_view, RevealLeft(ui_view, width + margin), top - margin, width + margin,
-       height + 2 * margin, false);
-}
-
-void host_hide_edge_knot(void* ui_view) {
-  if (auto it = g_edge_knots.find(ui_view); it != g_edge_knots.end()) {
-    Hide(it->second);
-  }
 }
 
 namespace {

@@ -308,11 +308,6 @@ struct Browser {
   uint64_t reveal_gen = 0;
   id reveal_monitor;
   bool sidebar_right = false;
-  NSWindow* edge_knot;
-  NSView* edge_knot_view;
-  double edge_knot_margin = 0;
-  NSRect edge_knot_tab;
-  id edge_knot_monitor;
 
   bool little = false;
   bool grows = false;
@@ -3165,12 +3160,6 @@ void host_forget_window(void* ui_view) {
   browser->offer_view = nil;
   browser->reveal = nil;
   browser->reveal_view = nil;
-  if (browser->edge_knot_monitor) {
-    [NSEvent removeMonitor:browser->edge_knot_monitor];
-    browser->edge_knot_monitor = nil;
-  }
-  browser->edge_knot = nil;
-  browser->edge_knot_view = nil;
 }
 
 void host_set_overlay_elevation(int index,
@@ -5867,62 +5856,6 @@ void host_hide_reveal(void* ui_view) {
     if (had_keyboard) {
       [browser->window makeKeyWindow];
     }
-  });
-}
-
-static void PlaceEdgeKnotClicks(Browser* browser, NSPoint screen) {
-  NSPoint at = [browser->edge_knot convertPointFromScreen:screen];
-  at.y = NSHeight(browser->edge_knot.frame) - at.y;
-  browser->edge_knot.ignoresMouseEvents = !NSPointInRect(at, browser->edge_knot_tab);
-}
-
-void host_show_edge_knot(void* ui_view, double top, double width, double height) {
-  Browser* browser = BrowserWithView(ui_view);
-  dispatch_async(dispatch_get_main_queue(), ^{
-    if (!browser || !browser->edge_knot || !browser->window) {
-      return;
-    }
-    const double margin = browser->edge_knot_margin;
-    NSRect content = [browser->window contentRectForFrameRect:browser->window.frame];
-    const double window_width = width + margin;
-    const CGFloat x = browser->sidebar_right ? NSMaxX(content) - window_width : NSMinX(content);
-    [browser->edge_knot setFrame:NSMakeRect(x, NSMaxY(content) - top - height - margin,
-                                            window_width, height + 2 * margin)
-                         display:NO];
-    browser->edge_knot_tab =
-        NSMakeRect(browser->sidebar_right ? margin : 0, margin, width, height);
-    if (browser->edge_knot_monitor) {
-      PlaceEdgeKnotClicks(browser, Pointer());
-      return;
-    }
-    [browser->edge_knot_view.layer setNeedsDisplay];
-    [browser->edge_knot_view.layer displayIfNeeded];
-    AddOver(browser->window, browser->edge_knot);
-    browser->edge_knot_monitor =
-        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMouseMoved
-                                              handler:^NSEvent*(NSEvent* event) {
-                                                NSPoint at = event.locationInWindow;
-                                                if (event.window) {
-                                                  at = [event.window convertPointToScreen:at];
-                                                }
-                                                PlaceEdgeKnotClicks(browser, at);
-                                                return event;
-                                              }];
-    PlaceEdgeKnotClicks(browser, Pointer());
-  });
-}
-
-void host_hide_edge_knot(void* ui_view) {
-  Browser* browser = BrowserWithView(ui_view);
-  dispatch_async(dispatch_get_main_queue(), ^{
-    if (!browser || !browser->edge_knot_monitor) {
-      return;
-    }
-    [NSEvent removeMonitor:browser->edge_knot_monitor];
-    browser->edge_knot_monitor = nil;
-    browser->edge_knot.ignoresMouseEvents = YES;
-    [browser->window removeChildWindow:browser->edge_knot];
-    [browser->edge_knot orderOut:nil];
   });
 }
 

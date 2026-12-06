@@ -57,7 +57,7 @@ loaded=
 for row in licence:LICENSE notices:NOTICE libraries:THIRD-PARTY.txt; do
   id=${row%%:*} file=${row#*:}
   send menu "About $product"
-  expect '^browser: settings \(shown\|tab\|drew\) About$' "About $product didn't show Settings' About tab"
+  expect '^browser: ui2 settings opened$' "About $product didn't open Settings' About room"
   if [ -z "$loaded" ] && [ -n "$engine_version" ]; then
     await '^browser: settings about Version .*, on Chromium [0-9]*\.[0-9.]*$' ||
       fail "About didn't name the engine's Chromium version"
@@ -87,7 +87,7 @@ for row in licence:LICENSE notices:NOTICE libraries:THIRD-PARTY.txt; do
 done
 ../tools/window-screenshot.sh "$pid" "$out/about-opened.png" all || fail "no window to capture"
 send menu "About $product"
-expect '^browser: settings \(shown\|tab\|drew\) About$' "About $product didn't show Settings again"
+expect '^browser: ui2 settings opened$' "About $product didn't open Settings again"
 # shellcheck disable=SC2046
 send clickkey $(drawn "toolbar Sync & Import")
 expect '^browser: settings tab Sync & Import$' "a click on Sync & Import didn't show its tab"

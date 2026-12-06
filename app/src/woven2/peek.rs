@@ -40,12 +40,20 @@ impl PeekHost for PeekGlue {
             PeekAction::Split | PeekAction::Close => {}
         }
         if !link_preview::close_over(self.window, over, cx) {
-            peeked(self.window, None, cx);
+            peeked_later(self.window, None, cx);
         }
     }
 }
 
-pub(crate) fn peeked(window: bc::bc_id, url: Option<SharedString>, cx: &mut App) {
+pub(crate) fn peeked_later(window: bc::bc_id, url: Option<SharedString>, cx: &mut App) {
+    later(cx, move |cx| peeked(window, url, cx));
+}
+
+fn later(cx: &mut App, run: impl FnOnce(&mut App) + 'static) {
+    cx.defer(run);
+}
+
+fn peeked(window: bc::bc_id, url: Option<SharedString>, cx: &mut App) {
     if super::live(window).is_none() {
         return;
     }
@@ -67,6 +75,25 @@ pub(super) fn oauth(window: bc::bc_id, host: &str, title: SharedString, cx: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn a_peek_notice_waits_until_the_update_in_progress_is_done(cx: &mut gpui::TestAppContext) {
+        let ran = Rc::new(std::cell::Cell::new(false));
+        let seen = ran.clone();
+        let inside = Rc::new(std::cell::Cell::new(true));
+        let was_inside = inside.clone();
+        cx.update(|cx| {
+            let flag = seen.clone();
+            later(cx, move |_| flag.set(true));
+            was_inside.set(seen.get());
+        });
+        cx.run_until_parked();
+        assert!(
+            !inside.get(),
+            "the notice ran inside the update that asked for it"
+        );
+        assert!(ran.get(), "the notice never ran");
+    }
 
     #[test]
     fn a_link_peek_names_the_site_it_opens() {

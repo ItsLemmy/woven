@@ -669,6 +669,21 @@ pub fn open_onboarding_window(
     Some(window)
 }
 
+pub fn bring_to_front(cx: &mut App) -> bool {
+    let mut raised = false;
+    for window in cx.windows() {
+        if let Some(window) = window.downcast::<OnboardingView>() {
+            raised |= window
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok();
+        }
+    }
+    if raised {
+        log!("browser: onboarding window in front");
+    }
+    raised
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;

@@ -79,7 +79,10 @@ impl link_preview::Host for LinkPreviewHost {
     }
 
     fn close(&self, tab: u64) {
-        unsafe { bc::bc_tab_close(tab, false) };
+        unsafe {
+            bc::bc_tab_stop(tab);
+            bc::bc_tab_close(tab, false);
+        }
     }
 
     fn keep(&self, window: u64, tab: u64, archived: Option<u64>) {
@@ -90,7 +93,7 @@ impl link_preview::Host for LinkPreviewHost {
     }
 
     fn kept(&self, window: u64, archived: Option<u64>, cx: &mut App) {
-        crate::woven2::peeked(window, None, cx);
+        crate::woven2::peeked_later(window, None, cx);
         if let Some(archived) = archived {
             log!("browser: restore archived {archived} from preview");
         }
@@ -108,7 +111,7 @@ impl link_preview::Host for LinkPreviewHost {
     }
 
     fn closed(&self, window: u64, closed: link_preview::Closed, undone: bool, cx: &mut App) {
-        crate::woven2::peeked(window, None, cx);
+        crate::woven2::peeked_later(window, None, cx);
         let shell = WINDOWS.with_borrow(|windows| {
             windows
                 .iter()

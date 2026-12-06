@@ -30,7 +30,7 @@ use crate::engine::Engine;
 use crate::{CX, bc, ns_view, platform};
 
 pub(crate) use modal::{open_modal, suggested};
-pub(crate) use peek::peeked;
+pub(crate) use peek::peeked_later;
 pub(crate) use pill::{find, find_next, found};
 
 struct Live {
