@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use browser::navigator::{Navigator, Security, Tabs};
 use browser::shell::{
     Archived as Closed, Browser, Command, Download as Fetch, DownloadAction, DownloadState,
@@ -157,6 +159,10 @@ pub(super) fn snapshot(
         .flat_map(|space| &space.tabs)
         .map(|tab| (tab.id, tab.title.clone(), shell.page(tab.id)))
         .collect();
+    let favicons: HashMap<u64, woven_ui::model::Favicon> = (tabs.spaces.iter())
+        .flat_map(|space| &space.tabs)
+        .filter_map(|tab| shell.woven_favicon(tab.id).map(|icon| (tab.id, icon)))
+        .collect();
     let selected = shell.page(tabs.selected);
     let fenced: Vec<String> = browser::agents::global(cx)
         .map(|agents| agents.read(cx).fenced().to_vec())
@@ -166,6 +172,7 @@ pub(super) fn snapshot(
     Snapshot {
         space_id: tabs.space,
         spaces: spaces(&tabs),
+        favicons,
         folders: folders(&shell.folders(), &order),
         page: page_state(&selected.url, selected, &fenced, extensions),
         downloads: downloads(shell.downloads()),

@@ -2543,6 +2543,14 @@ impl Shell {
         self.tab_changed(tab, changed, cx);
     }
 
+    pub fn woven_favicon(&self, tab: u64) -> Option<woven_ui::model::Favicon> {
+        let image = self.tabs.get(&tab).and_then(|entry| entry.favicon.clone());
+        favicon_source(&self.palette, image).map(|source| match source {
+            return_mark::Source::Encoded(image) => woven_ui::model::Favicon::Encoded(image),
+            return_mark::Source::Decoded(image) => woven_ui::model::Favicon::Decoded(image),
+        })
+    }
+
     pub fn set_favicon(&mut self, tab: u64, favicon: Option<Arc<Image>>, cx: &mut Context<Self>) {
         let changed = self.tabs.entry(tab).or_default().keep_favicon(favicon);
         let site = self.sync_site(tab);
@@ -3394,12 +3402,17 @@ impl Shell {
                     }
                 })
                 .collect();
+            let favicons: HashMap<u64, woven_ui::model::Favicon> = pinned
+                .iter()
+                .filter_map(|tab| self.woven_favicon(tab.id).map(|icon| (tab.id, icon)))
+                .collect();
             let entity = cx.entity().downgrade();
             let open_pinned = entity.clone();
             woven_ui::field::empty_canvas(
                 dark,
                 private,
                 pinned,
+                favicons,
                 move |mode, _, cx| {
                     _ = entity.update(cx, |shell, cx| match mode {
                         woven_ui::field::FieldMode::Ask => shell.browser.ask_field(cx),

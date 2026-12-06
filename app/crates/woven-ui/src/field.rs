@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -7,11 +8,11 @@ use gpui::{
 };
 use woven_text_input::{Colors, TextInput};
 
-use crate::cell::monogram;
+use crate::cell::tab_icon;
 use crate::glass;
 use crate::icon::{Icon, icon};
 use crate::layout::Rect;
-use crate::model::{self, SurfaceStyle, TabInfo, Tier};
+use crate::model::{self, Favicon, SurfaceStyle, TabInfo, Tier};
 use crate::tokens::{Theme, radius, size, space, text};
 use crate::view::theme_of;
 
@@ -332,6 +333,7 @@ pub struct OneField {
     placement: Placement,
     composer: ComposerState,
     pinned: Vec<TabInfo>,
+    favicons: HashMap<u64, Favicon>,
     suggestions: Vec<Suggestion>,
     picked: Option<usize>,
     surface: SurfaceStyle,
@@ -539,7 +541,12 @@ fn bar(theme: &'static Theme) -> gpui::Div {
         .shadow(glass::shadows(theme))
 }
 
-fn chip(theme: &Theme, id: impl Into<gpui::ElementId>, title: &str) -> gpui::Stateful<gpui::Div> {
+fn chip(
+    theme: &Theme,
+    id: impl Into<gpui::ElementId>,
+    favicon: Option<Favicon>,
+    title: &str,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id.into())
         .flex_none()
@@ -556,7 +563,7 @@ fn chip(theme: &Theme, id: impl Into<gpui::ElementId>, title: &str) -> gpui::Sta
         .text_size(px(SEGMENT_TEXT))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgba(theme.ink2))
-        .child(monogram(theme, size::ICON, model::monogram(title)))
+        .child(tab_icon(theme, size::ICON, favicon, model::monogram(title)))
         .child(
             div()
                 .min_w_0()
@@ -569,6 +576,7 @@ pub fn empty_canvas(
     dark: bool,
     private: bool,
     pinned: Vec<TabInfo>,
+    favicons: HashMap<u64, Favicon>,
     on_open: impl Fn(FieldMode, &mut Window, &mut App) + 'static,
     on_open_pinned: impl Fn(u64, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -589,7 +597,8 @@ pub fn empty_canvas(
             .gap(px(CHIP_GAP))
             .children(pinned.into_iter().take(CHIPS).map(|tab| {
                 let (id, open_pinned) = (tab.id, open_pinned.clone());
-                chip(theme, ("woven-empty-chip", tab.id), &tab.title)
+                let favicon = favicons.get(&id).cloned();
+                chip(theme, ("woven-empty-chip", tab.id), favicon, &tab.title)
                     .on_click(move |_, window, cx| open_pinned(id, window, cx))
             }))
     });
@@ -710,6 +719,7 @@ impl OneField {
             placement,
             composer,
             pinned: Vec::new(),
+            favicons: HashMap::new(),
             suggestions: Vec::new(),
             picked: None,
             surface: SurfaceStyle::default(),
@@ -755,6 +765,11 @@ impl OneField {
     ) {
         self.pinned = pinned;
         self.surface = surface;
+        cx.notify();
+    }
+
+    pub fn set_favicons(&mut self, favicons: HashMap<u64, Favicon>, cx: &mut Context<Self>) {
+        self.favicons = favicons;
         cx.notify();
     }
 
@@ -1078,9 +1093,12 @@ impl OneField {
             .gap(px(CHIP_GAP))
             .children(self.pinned.iter().take(CHIPS).map(|tab| {
                 let id = tab.id;
-                chip(theme, ("woven-field-chip", tab.id), &tab.title).on_click(cx.listener(
-                    move |field, _, _, cx| field.host.field(FieldAction::OpenPinned(id), cx),
-                ))
+                let favicon = self.favicons.get(&id).cloned();
+                chip(theme, ("woven-field-chip", tab.id), favicon, &tab.title).on_click(
+                    cx.listener(move |field, _, _, cx| {
+                        field.host.field(FieldAction::OpenPinned(id), cx)
+                    }),
+                )
             }))
     }
 }

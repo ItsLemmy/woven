@@ -671,6 +671,7 @@ pub(crate) fn field_in(
         modal.typed.clear();
         modal.field.update(cx, |field, cx| {
             field.set_pinned(pinned, snapshot.surface, cx);
+            field.set_favicons(snapshot.favicons.clone(), cx);
             field.set_models(models, cx);
             field.set_suggestions(Vec::new(), cx);
             field.show(placement, mode, window_of, cx);

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub use woven_agents::TabInfo;
@@ -294,10 +295,36 @@ pub struct Folder {
     pub open: bool,
 }
 
+#[derive(Clone, Debug)]
+pub enum Favicon {
+    Encoded(Arc<gpui::Image>),
+    Decoded(Arc<gpui::RenderImage>),
+}
+
+impl Favicon {
+    pub fn img(&self) -> gpui::Img {
+        match self {
+            Favicon::Encoded(image) => gpui::img(image.clone()),
+            Favicon::Decoded(image) => gpui::img(image.clone()),
+        }
+    }
+}
+
+impl PartialEq for Favicon {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Favicon::Encoded(a), Favicon::Encoded(b)) => Arc::ptr_eq(a, b) || a.id == b.id,
+            (Favicon::Decoded(a), Favicon::Decoded(b)) => Arc::ptr_eq(a, b) || a.id == b.id,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub space: Arc<str>,
     pub tabs: Vec<TabInfo>,
+    pub favicons: HashMap<u64, Favicon>,
     pub selected: u64,
     pub agents: Vec<AgentSummary>,
     pub space_id: u64,
@@ -338,6 +365,10 @@ impl Snapshot {
 
     pub fn selected_tab(&self) -> Option<&TabInfo> {
         self.tabs.iter().find(|tab| tab.id == self.selected)
+    }
+
+    pub fn favicon(&self, tab: u64) -> Option<Favicon> {
+        self.favicons.get(&tab).cloned()
     }
 
     pub fn page_shown(&self) -> bool {
