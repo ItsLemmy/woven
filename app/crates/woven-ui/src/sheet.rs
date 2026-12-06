@@ -219,6 +219,8 @@ pub enum MenuItem {
     MoveTo,
     Split,
     Duplicate,
+    CopyUrl,
+    Rename,
     Close,
 }
 
@@ -233,6 +235,8 @@ pub fn menu_items(snapshot: &Snapshot, tab: u64) -> Vec<Option<MenuItem>> {
         Some(None),
         beside.then_some(Some(MenuItem::Split)),
         Some(Some(MenuItem::Duplicate)),
+        Some(Some(MenuItem::CopyUrl)),
+        Some(Some(MenuItem::Rename)),
         Some(None),
         Some(Some(MenuItem::Close)),
     ]
@@ -254,6 +258,8 @@ pub fn menu_label(
         MenuItem::MoveTo => ("Move to Space ›", None),
         MenuItem::Split => ("Open in Split View", None),
         MenuItem::Duplicate => ("Duplicate Tab", None),
+        MenuItem::CopyUrl => ("Copy URL", Some("⇧⌘C")),
+        MenuItem::Rename => ("Rename…", None),
         MenuItem::Close => ("Close Tab", Some("⌘W")),
     }
 }
@@ -265,6 +271,8 @@ pub fn menu_action(item: MenuItem, tab: u64) -> Option<SheetAction> {
         MenuItem::MoveTo => None,
         MenuItem::Split => Some(SheetAction::SplitTab(tab)),
         MenuItem::Duplicate => Some(SheetAction::DuplicateTab(tab)),
+        MenuItem::CopyUrl => Some(SheetAction::CopyUrl(tab)),
+        MenuItem::Rename => Some(SheetAction::RenameTab(tab)),
         MenuItem::Close => Some(SheetAction::CloseTab(tab)),
     }
 }
@@ -698,7 +706,8 @@ impl WovenShell {
             .look(Look::Quiet)
             .cue("⌘T", theme.ink3)
             .on_click(cx.listener(|shell, _, _, cx| shell.act(SheetAction::NewTab, cx)));
-        let above = !pinned.is_empty() || snapshot.anchors().next().is_some();
+        let above =
+            !pinned.is_empty() || !folders.is_empty() || snapshot.anchors().next().is_some();
         let empty_space = pinned.is_empty()
             && folders.is_empty()
             && open.is_empty()
@@ -711,13 +720,13 @@ impl WovenShell {
             .flex()
             .flex_col()
             .gap(px(space::LIST_GAP))
-            .when(!pinned.is_empty(), |list| {
+            .when(!pinned.is_empty() || !folders.is_empty(), |list| {
                 list.child(Self::label(theme, PINNED))
             })
             .children(pinned)
+            .children(folders)
             .when(above, |list| list.child(hairline(theme).my(px(SEP))))
             .child(new_tab)
-            .children(folders)
             .children(open)
             .when(empty_space, |list| {
                 list.child(
@@ -1705,6 +1714,8 @@ mod tests {
                 "Add to Favorites",
                 "-",
                 "Duplicate Tab",
+                "Copy URL",
+                "Rename…",
                 "-",
                 "Close Tab"
             ]
@@ -1719,6 +1730,8 @@ mod tests {
                 "-",
                 "Open in Split View",
                 "Duplicate Tab",
+                "Copy URL",
+                "Rename…",
                 "-",
                 "Close Tab"
             ]
@@ -1726,6 +1739,14 @@ mod tests {
         assert_eq!(
             menu_action(MenuItem::Close, 2),
             Some(SheetAction::CloseTab(2))
+        );
+        assert_eq!(
+            menu_action(MenuItem::CopyUrl, 2),
+            Some(SheetAction::CopyUrl(2))
+        );
+        assert_eq!(
+            menu_action(MenuItem::Rename, 2),
+            Some(SheetAction::RenameTab(2))
         );
         assert_eq!(menu_action(MenuItem::MoveTo, 2), None);
         snapshot.favorites = vec![2];
@@ -1737,6 +1758,8 @@ mod tests {
                 "-",
                 "Open in Split View",
                 "Duplicate Tab",
+                "Copy URL",
+                "Rename…",
                 "-",
                 "Close Tab"
             ],

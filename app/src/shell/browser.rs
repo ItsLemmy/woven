@@ -555,6 +555,10 @@ pub trait Browser {
         _ = cx;
         false
     }
+    fn open_downloads(&self, cx: &mut App) -> bool {
+        _ = cx;
+        false
+    }
     fn split_bar(&self, with: u64, pane: Bounds<Pixels>, card: Bounds<Pixels>, cx: &mut App) {
         _ = (with, pane, card, cx);
     }

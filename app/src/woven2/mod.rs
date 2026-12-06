@@ -29,9 +29,9 @@ use woven_ui::{
 use crate::engine::Engine;
 use crate::{CX, bc, ns_view, platform};
 
-pub(crate) use modal::{open_modal, suggested};
+pub(crate) use modal::{open_modal, split_field, suggested};
 pub(crate) use peek::peeked_later;
-pub(crate) use pill::{find, find_next, found};
+pub(crate) use pill::{find, find_next, found, open_site_controls};
 
 struct Live {
     window: bc::bc_id,
@@ -65,6 +65,17 @@ fn woven_of(window: bc::bc_id) -> Option<Entity<WovenShell>> {
 fn snapshot_of(window: bc::bc_id, cx: &App) -> Option<Snapshot> {
     let woven = woven_of(window)?;
     Some(woven.read(cx).snapshot().clone())
+}
+
+pub(crate) fn open_downloads(window: bc::bc_id, cx: &mut App) -> bool {
+    let Some(woven) = woven_of(window) else {
+        return false;
+    };
+    log!("browser: ui2 downloads");
+    woven.update(cx, |woven, cx| {
+        woven.open_tray(woven_ui::sheet::Tray::Downloads, cx);
+    });
+    true
 }
 
 pub(crate) fn field(

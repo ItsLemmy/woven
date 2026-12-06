@@ -676,6 +676,30 @@ pub(crate) fn find(window: bc::bc_id, tab: u64, cx: &mut App) {
     });
 }
 
+pub(crate) fn open_site_controls(window: bc::bc_id, tab: u64, cx: &mut App) -> bool {
+    let Some(pill) = pill_of(window) else {
+        return false;
+    };
+    log!("browser: ui2 site controls {tab}");
+    _ = pill.update(cx, |pill, window_of, cx| {
+        pill.capsule
+            .update(cx, |capsule, cx| capsule.toggle(Popover::SiteControls, cx));
+        pill.place(window_of, cx);
+        let open = pill.capsule.read(cx).capsule().popover() == Some(Popover::SiteControls);
+        unsafe {
+            match open {
+                true => platform::host_show_find_bar(pill.ui_view, true),
+                false => {
+                    #[cfg(target_os = "macos")]
+                    platform::host_release_find_bar_keyboard(pill.ui_view);
+                    bc::bc_window_focus_page(window);
+                }
+            }
+        }
+    });
+    true
+}
+
 pub(crate) fn find_next(window: bc::bc_id, tab: u64, forward: bool, cx: &mut App) {
     let query = pill_of(window)
         .and_then(|pill| pill.read(cx).ok())

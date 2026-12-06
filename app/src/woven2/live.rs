@@ -220,6 +220,8 @@ pub(super) fn act(shell: &Entity<Shell>, engine: &Engine, action: SheetAction, c
         }
         SheetAction::CloseTab(tab) => Navigator::close_tab(engine, tab, cx),
         SheetAction::DuplicateTab(tab) => run_on(shell, tab, Command::DuplicateTab, cx),
+        SheetAction::CopyUrl(tab) => run_on(shell, tab, Command::CopyUrl, cx),
+        SheetAction::RenameTab(tab) => run_on(shell, tab, Command::RenameTab, cx),
         SheetAction::FavoriteTab(tab) => {
             let favorite = shell.read(cx).favorites().contains(&tab);
             match favorite {

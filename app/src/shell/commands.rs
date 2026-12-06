@@ -1436,6 +1436,7 @@ impl Shell {
                     shell.set_library(!shell.library_open, cx)
                 });
             }
+            Command::ViewDownloads if self.browser.open_downloads(cx) => return,
             Command::ViewArchive
             | Command::ViewDownloads
             | Command::ViewMedia
