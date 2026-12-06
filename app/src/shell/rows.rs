@@ -1,9 +1,7 @@
-use std::{cell::Cell, time::Duration};
-
 use super::Space;
 use super::{
-    BREATH_LOW, Command, EMOJI_SIZE, FAVICON_DRAWN, FAVICON_SIZE, NAME_HEIGHT, Naming, SECONDARY,
-    Shell, favicon,
+    Command, EMOJI_SIZE, FAVICON_DRAWN, FAVICON_SIZE, NAME_HEIGHT, Naming, SECONDARY, Shell,
+    favicon,
 };
 use crate::{
     palette::Palette,
@@ -62,17 +60,6 @@ impl Shell {
         };
         self.folding = Some(open);
         self.browser.set_pinned_open(space, open, cx);
-    }
-
-    pub(super) fn alt_on_close(&mut self, alt: bool, cx: &mut Context<Self>) {
-        if let Some((_, held)) = self
-            .on_split_close
-            .as_mut()
-            .filter(|(_, held)| *held != alt)
-        {
-            *held = alt;
-            cx.notify();
-        }
     }
 
     pub(super) fn toggle_mute(&mut self, tab: u64, cx: &mut Context<Self>) {
@@ -149,50 +136,6 @@ pub(super) fn speaker_glyph(muted: bool) -> &'static str {
     } else {
         "icons/volume-2.svg"
     }
-}
-
-const LOADING_FRAME: Duration = Duration::from_millis(30);
-
-#[derive(Default)]
-pub(super) struct Breath {
-    drawn: Cell<bool>,
-    breathing: Cell<bool>,
-    pending: Cell<bool>,
-    still: Cell<bool>,
-}
-
-impl Breath {
-    pub(super) fn keep(&self) {
-        self.drawn.set(true);
-    }
-
-    #[cfg(test)]
-    pub(super) fn pending(&self) -> bool {
-        self.pending.get()
-    }
-
-    pub(super) fn arm(&self, cx: &mut Context<Shell>) {
-        self.still.set(crate::motion::still(cx));
-        let (drawn, breathing) = (self.drawn.take(), self.breathing.take());
-        let moves = if self.still.get() { breathing } else { drawn };
-        if !moves || self.pending.replace(true) {
-            return;
-        }
-        cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(LOADING_FRAME).await;
-            shell
-                .update(cx, |shell, cx| {
-                    shell.breath.pending.set(false);
-                    cx.notify();
-                })
-                .ok();
-        })
-        .detach();
-    }
-}
-
-pub(super) fn breath_strength(phase: f32) -> f32 {
-    BREATH_LOW + (1. - BREATH_LOW) * (1. - (std::f32::consts::TAU * phase).cos()) / 2.
 }
 
 pub(super) fn emoji(icon: SharedString) -> AnyElement {
@@ -415,12 +358,5 @@ mod tests {
             cx.run_until_parked();
             assert!(host.take().contains(&format!("select {tab}")), "{key}");
         }
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    enum Back {
-        Click,
-        Key,
-        PageKey,
     }
 }

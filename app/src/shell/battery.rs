@@ -60,20 +60,6 @@ impl Shell {
         self.browser.battery_saver_off_for_now(cx);
         self.browser.toast(TURNED_OFF, None, NOTICE_TIME, cx);
     }
-
-    pub fn set_tab_frozen(&mut self, tab: u64, frozen: bool, cx: &mut Context<Self>) {
-        let changed = match frozen {
-            true => self.frozen.insert(tab),
-            false => self.frozen.remove(&tab),
-        };
-        if changed {
-            cx.notify();
-        }
-    }
-
-    pub(super) fn frozen(&self, tab: u64) -> bool {
-        self.frozen.contains(&tab)
-    }
 }
 
 #[cfg(test)]

@@ -105,7 +105,6 @@ impl Shell {
             return;
         }
         self.app_appearance = appearance;
-        self.outline_changed |= self.lone_header != header;
         self.lone_header = header;
         self.update_menus(cx);
         cx.notify();

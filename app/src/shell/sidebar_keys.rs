@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use gpui::{App, Context, KeyBinding, actions};
 
 use super::{Shell, Slot};
@@ -7,8 +5,6 @@ use super::{Shell, Slot};
 pub(super) const CONTEXT: &str = "SidebarKeys";
 
 const MENU_CONTEXT: &str = "MenuKeys";
-
-const ATTENTION: Duration = Duration::from_millis(2500);
 
 pub(super) const NEW_TAB: u64 = 0;
 
@@ -50,7 +46,6 @@ impl Shell {
             return;
         };
         self.take_keyboard(cx);
-        self.focus_keys = true;
         self.key_row(row, cx);
     }
 
@@ -85,19 +80,6 @@ impl Shell {
             log!("browser: sidebar keys left by {why}");
             cx.notify();
         }
-    }
-
-    pub(super) fn ring_for_attention(&mut self, tab: u64, cx: &mut Context<Self>) {
-        let off = cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(ATTENTION).await;
-            shell
-                .update(cx, |shell, cx| {
-                    shell.attention = None;
-                    cx.notify();
-                })
-                .ok();
-        });
-        self.attention = Some((tab, off));
     }
 }
 

@@ -1164,7 +1164,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         window_option_tapped: Some(window_option_tapped),
         addresses_added: Some(addresses_added),
         battery_saver_changed: Some(battery_saver_changed),
-        tab_frozen: Some(tab_frozen),
+        tab_frozen: None,
         other_tabs_changed: None,
         app_new_window: Some(app_new_window),
         ad_block_use: Some(ad_block_host::ad_block_use),

@@ -142,7 +142,6 @@ impl Shell {
         self.sidebar_hidden = !self.sidebar_hidden;
         self.sidebar_motion = Some((from, crate::motion::start(cx)));
         self.sidebar_hover(false, cx);
-        self.recent_downloads_gone(cx);
         self.update_menus(cx);
         cx.notify();
     }
@@ -268,8 +267,6 @@ impl Shell {
         self.sidebar_hidden = false;
         self.sidebar_motion = None;
         self.sidebar_hover(true, cx);
-        self.tools_on = true;
-        self.tools_fade = None;
         self.update_menus(cx);
         log!("browser: sidebar shown");
         cx.notify();
@@ -399,7 +396,6 @@ impl Shell {
     }
 
     pub fn pointer_at(&mut self, x: f32, cx: &mut Context<Self>) {
-        self.reveal_x = x;
         if !self.can_reveal() {
             return;
         }
@@ -421,7 +417,6 @@ impl Shell {
             if x > held
                 && self.revealed
                 && self.resize.is_none()
-                && !self.pointer_on_card
                 && !self.page_asks()
                 && self.cast.is_none()
                 && !self.menu_open
@@ -483,8 +478,6 @@ impl Shell {
         if revealed {
             self.reveal_window = REVEAL_INSET + self.width() + REVEAL_OVERSHOOT;
             self.browser.show_reveal(self.reveal_window, cx);
-        } else {
-            self.recent_downloads_gone(cx);
         }
         cx.notify();
     }
@@ -495,7 +488,6 @@ impl Shell {
             self.revealed_by_option = false;
             self.reveal_motion = None;
             self.browser.hide_reveal(cx);
-            self.recent_downloads_gone(cx);
         }
     }
 
@@ -503,7 +495,6 @@ impl Shell {
         let hovered = hovered && !self.sidebar_hidden;
         if hovered != self.sidebar_hovered {
             self.sidebar_hovered = hovered;
-            self.hover_changed = true;
             cx.notify();
         }
     }
@@ -538,7 +529,7 @@ pub(super) fn window_buttons_at(
 mod tests {
     use std::{rc::Rc, time::Duration};
 
-    use gpui::{Context, Entity, Modifiers, MouseButton, TestAppContext, point, prelude::*, px};
+    use gpui::{Context, Entity, Modifiers, TestAppContext, point, px};
 
     use super::super::{Folders, Shell, drag::detents::shell_with, recorder::Recorder};
 

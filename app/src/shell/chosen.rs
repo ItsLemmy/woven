@@ -19,7 +19,6 @@ impl Shell {
             return false;
         }
         self.chosen.clear();
-        self.chosen_from = 0;
         self.chosen_changed(cx);
         true
     }
@@ -87,7 +86,6 @@ impl Shell {
             self.browser.close(row, true, &|tab| self.url(tab), cx);
         }
         self.chosen.clear();
-        self.chosen_from = 0;
         let what = if tabs.len() > 1 {
             What::CLOSE_TABS
         } else {

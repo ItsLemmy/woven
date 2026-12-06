@@ -14,10 +14,10 @@ use std::{
 
 use gpui::{
     AnyElement, App, BackgroundExecutor, Bounds, BoxShadow, Context, CursorStyle, DispatchPhase,
-    Entity, FocusHandle, Focusable, Global, Hsla, Image, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge, Rgba,
-    Role, ScrollHandle, SharedString, Size, Subscription, Task, Window, WindowTextSystem, canvas,
-    div, point, prelude::*, px, rgb, rgba, svg,
+    Entity, FocusHandle, Focusable, Global, Hsla, Image, MouseButton, MouseDownEvent,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge, Rgba, Role,
+    ScrollHandle, SharedString, Size, Subscription, Task, Window, WindowTextSystem, canvas, div,
+    point, prelude::*, px, rgb, rgba, svg,
 };
 
 use crate::{
@@ -90,7 +90,6 @@ mod history;
 mod hover_cards;
 mod into_folder;
 mod keys;
-mod knot;
 mod launch_room;
 mod library;
 #[cfg(test)]
@@ -140,7 +139,6 @@ mod window_corner_tests;
 mod window_move_tests;
 pub use agent_feed::{send_agents, send_past_stand_ins};
 mod picture;
-mod recent_downloads;
 mod recent_tabs;
 #[cfg(test)]
 mod recent_tabs_tests;
@@ -208,9 +206,11 @@ pub use keys::{
     page_key_answer, page_keystroke, rebindable, recorded, reserved, shortcut_found, user_keys,
     view_binding, web_keystroke, written_as,
 };
+use library::Section;
 pub(crate) use library::bytes;
-pub use library::{Archived, Captured, Download, DownloadAction, DownloadState, Visited};
-use library::{MediaVideo, Section};
+pub use library::{
+    Archived, Captured, Download, DownloadAction, DownloadState, FilePreview, Visited,
+};
 pub use live_folders::{LiveAnswer, LiveItem, LiveList, LiveSource, PullState};
 pub use menu_bar::{MenuBar, ProfileChoice, SidebarBackup};
 use menus::MenuAction;
@@ -222,12 +222,8 @@ pub use pair::{Pair, PairKind};
 pub use panes::page_frame;
 use panes::{PaneList, pane_frames};
 pub use permission::{Answer, Question};
-pub(crate) use picture::next_request;
 pub use picture::{PagePicture, picture_answered};
 pub use portrait::PortraitBackground;
-pub use recent_downloads::FilePreview;
-use recent_downloads::RecentDownloads;
-use rows::Breath;
 pub use rows::LoneSpaceHeader;
 pub use side_panel::SidePanel;
 pub use sidebar::{SidebarEdge, SidebarRight, edge_reveals, sidebar_right};
@@ -321,10 +317,8 @@ use crate::tokens::shell::FAVICON_SIZE;
 use crate::tokens::shell::FAVICON_X;
 pub use crate::tokens::shell::PLATE_RADIUS;
 const TITLE_END_INSET: f32 = FAVICON_X - PLATE_INSET + (FAVICON_SIZE - FAVICON_DRAWN) / 2.;
-use crate::tokens::shell::BREATH_LOW;
 use crate::tokens::shell::EMOJI_SIZE;
 use crate::tokens::shell::FAVICON_DRAWN;
-const BREATH: Duration = crate::motion::LOOP_PERIOD;
 use crate::tokens::shell::HAIRLINE;
 use crate::tokens::shell::TITLE_GAP;
 use crate::tokens::shell::TODAY_GAP;
@@ -432,8 +426,6 @@ pub type SpaceEntry = (
     SharedString,
     SharedString,
 );
-
-struct BlankTarget {}
 
 #[derive(Clone)]
 struct Space {
@@ -707,12 +699,6 @@ struct Renaming {
     _watches: Vec<Subscription>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Row {
-    NewTab,
-    Tab(u64),
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Slot {
     Tab(u64),
@@ -886,7 +872,6 @@ pub struct Shell {
     space: u64,
     renaming: Option<Renaming>,
     focus_renaming: bool,
-    outline_changed: bool,
     favorites: Vec<u64>,
     all_favorites: Vec<u64>,
     favorite_holders: HashMap<u64, u64>,
@@ -894,44 +879,25 @@ pub struct Shell {
     favorite_focus: HashMap<u64, u64>,
     profiles: Vec<(u64, SharedString)>,
     tabs: HashMap<u64, Tab>,
-    breath: Breath,
     selected: u64,
     recent: Vec<u64>,
     walked: Option<u64>,
     held: Option<recent_tabs::Held>,
-    hovered: Option<Row>,
-    on_split_close: Option<(u64, bool)>,
-    page_keyed: bool,
-    retip: bool,
-    menu_row: Option<u64>,
     chosen: Vec<u64>,
-    chosen_from: u64,
     menu_open: bool,
-    unhovered: Vec<(Row, Instant)>,
     clock: BackgroundExecutor,
     slides: HashMap<Slot, (f32, Instant, Curve)>,
     folding: Option<bool>,
     tile_slides: HashMap<u64, ([f32; 3], Instant, Curve)>,
     list_slide: Option<(f32, Instant, Curve)>,
     list_scroll: ScrollHandle,
-    sidebar_origin: Rc<Cell<Point<Pixels>>>,
-    #[cfg(test)]
-    beside_frames: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>,
     button_frames: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
     tip_pressed: Cell<Option<&'static str>>,
     list_glide: Cell<Option<ListGlide>>,
-    name_menu: bool,
     menu_control: bool,
-    app_menu: bool,
-    space_switcher_up: bool,
     keyed: Option<u64>,
-    focus_keys: bool,
     keyed_menu: Option<bool>,
-    menu_ring_drawn: Rc<Cell<bool>>,
     page_ends: page_ends::PageEnds,
-    attention: Option<(u64, Task<()>)>,
-    tools_on: bool,
-    tools_fade: Option<(Instant, f32)>,
     opened: Option<Opened>,
     closing: Vec<Closing>,
     clearing: Vec<u64>,
@@ -945,15 +911,12 @@ pub struct Shell {
     dragged: bool,
     space_drag: Option<space_order::SpaceDrag>,
     space_sent: crate::sortable::Sent<u64>,
-    space_lifted: Option<u64>,
-    putting_back: bool,
     swipe: Option<Swipe>,
     settle: Option<Settle>,
     live: HashMap<u64, live_folders::LiveFolder>,
     live_reask: HashSet<u64>,
     live_after_switch: bool,
     swiped: bool,
-    swept_to: Option<u64>,
     wheel: Option<(f32, Instant)>,
     wheel_paged: Option<Instant>,
     a11y: bool,
@@ -963,7 +926,6 @@ pub struct Shell {
     closed_pinned: Option<undo::Edit>,
     edit_titles: (Option<&'static str>, Option<&'static str>),
     sidebar_hovered: bool,
-    hover_changed: bool,
     page_fullscreen: bool,
     link: Option<link::Link>,
     text_system: Option<WindowTextSystem>,
@@ -990,17 +952,12 @@ pub struct Shell {
     revealed_by_option: bool,
     reveal_motion: Option<(f32, Instant)>,
     reveal_wait: Option<Task<()>>,
-    reveal_x: f32,
     reveal_window: f32,
     reveal_strip: Option<(f32, bool)>,
     reveal_left: Option<Instant>,
     reveal_heard: Option<(f32, bool)>,
-    legacy_scroller: bool,
-    pointer_on_card: bool,
     url_copied: Option<Task<()>>,
     history_asked: Option<(u64, bool, Point<Pixels>)>,
-    card_hidden: Vec<u64>,
-    card_wait: Option<Task<()>>,
     drawn_copied: &'static str,
     swaps: Swaps,
     viewport: Size<Pixels>,
@@ -1009,7 +966,6 @@ pub struct Shell {
     agent_page_sized: Option<Size<Pixels>>,
     page_moving_told: bool,
     adding_pane: Option<u64>,
-    split_pending: Option<u64>,
     revealing: Option<u64>,
     focus_color: Option<u32>,
     page_color: Option<u32>,
@@ -1023,12 +979,7 @@ pub struct Shell {
     page_favicons: HashMap<SharedString, Option<Arc<Image>>>,
     downloads: Vec<Download>,
     download_icons: HashMap<u64, Option<Arc<Image>>>,
-    library_dragged: bool,
     captures: Vec<Captured>,
-    download_previews: HashMap<u64, Option<FilePreview>>,
-    media_videos: HashMap<u64, MediaVideo>,
-    videos_drawn: HashSet<u64>,
-    recent_downloads: RecentDownloads,
     downloads_seen: HashSet<u64>,
     listed: HashSet<u64>,
     spaces_filled: HashSet<u64>,
@@ -1067,14 +1018,12 @@ pub struct Shell {
     pair_wants_keyboard: bool,
     cast: Option<(u64, Cast)>,
     waiting_homes: Vec<u64>,
-    thread_waits: bool,
     archived_tasks: Vec<crate::agents::task::ArchivedTask>,
     agent_history: Vec<crate::agent_history::Past>,
     past_stand_ins: Vec<(String, SharedString)>,
     task_spaces: Vec<Space>,
     task_core: u64,
     own_plane_at: Cell<Option<Bounds<Pixels>>>,
-    media_dismissed: HashSet<u64>,
     media_stack: media_player::MediaStack,
     update_banner: Option<update_banner::Waiting>,
     update_open: bool,
@@ -1093,7 +1042,6 @@ pub struct Shell {
     translations: HashMap<u64, Translation>,
     translate_card: Option<u64>,
     boost_card: Option<u64>,
-    boost_pending: Option<u64>,
     zapping: Option<u64>,
     arranging: Option<u64>,
     arrange_mode: arrange::Mode,
@@ -1107,7 +1055,6 @@ pub struct Shell {
     portrait_card: Option<(u64, crate::capture::portrait::Background)>,
     battery_saver: Option<i32>,
     battery_leaf_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
-    frozen: HashSet<u64>,
     drm_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     crash_cards: HashMap<u64, trouble::CrashCard>,
     crash_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -1136,10 +1083,8 @@ pub struct Shell {
     window_main: bool,
     window_light: Option<bool>,
     capture_look: Option<crate::menu::Look>,
-    space_button_switch: Option<footer::ButtonSwitch>,
     private: bool,
     blank: bool,
-    blank_targets: Vec<BlankTarget>,
     little: Option<little::Little>,
     empty_field_hidden: bool,
 }
@@ -1167,7 +1112,6 @@ impl Shell {
             space: 0,
             renaming: None,
             focus_renaming: false,
-            outline_changed: false,
             favorites: Vec::new(),
             all_favorites: Vec::new(),
             favorite_splits: Vec::new(),
@@ -1175,44 +1119,25 @@ impl Shell {
             favorite_holders: HashMap::new(),
             profiles: Vec::new(),
             tabs: HashMap::new(),
-            breath: Breath::default(),
             recent: Vec::new(),
             walked: None,
             held: None,
             selected: 0,
-            hovered: None,
-            on_split_close: None,
-            page_keyed: false,
-            retip: false,
-            menu_row: None,
             chosen: Vec::new(),
-            chosen_from: 0,
             menu_open: false,
-            unhovered: Vec::new(),
             clock: cx.background_executor().clone(),
             slides: HashMap::new(),
             folding: None,
             tile_slides: HashMap::new(),
             list_slide: None,
             list_scroll: ScrollHandle::new(),
-            sidebar_origin: Rc::default(),
-            #[cfg(test)]
-            beside_frames: Rc::default(),
             button_frames: Rc::default(),
             tip_pressed: Cell::default(),
             list_glide: Cell::new(None),
-            name_menu: false,
             menu_control: OFF_THE_MAC,
-            app_menu: false,
-            space_switcher_up: false,
             keyed: None,
-            focus_keys: false,
             keyed_menu: None,
-            menu_ring_drawn: Rc::default(),
             page_ends: Default::default(),
-            attention: None,
-            tools_on: false,
-            tools_fade: None,
             opened: None,
             closing: Vec::new(),
             clearing: Vec::new(),
@@ -1226,15 +1151,12 @@ impl Shell {
             dragged: false,
             space_drag: None,
             space_sent: Default::default(),
-            space_lifted: None,
-            putting_back: false,
             swipe: None,
             settle: None,
             live: HashMap::new(),
             live_reask: HashSet::new(),
             live_after_switch: false,
             swiped: false,
-            swept_to: None,
             wheel: None,
             wheel_paged: None,
             a11y: false,
@@ -1244,7 +1166,6 @@ impl Shell {
             closed_pinned: None,
             edit_titles: (None, None),
             sidebar_hovered: false,
-            hover_changed: false,
             page_fullscreen: false,
             link: None,
             text_system: None,
@@ -1271,17 +1192,12 @@ impl Shell {
             revealed_by_option: false,
             reveal_motion: None,
             reveal_wait: None,
-            reveal_x: 0.,
             reveal_window: 0.,
             reveal_strip: None,
             reveal_left: None,
             reveal_heard: None,
-            legacy_scroller: false,
-            pointer_on_card: false,
             url_copied: None,
             history_asked: None,
-            card_hidden: Vec::new(),
-            card_wait: None,
             drawn_copied: "shows link",
             swaps: Swaps::default(),
             viewport: Size::default(),
@@ -1290,7 +1206,6 @@ impl Shell {
             agent_page_sized: None,
             page_moving_told: false,
             adding_pane: None,
-            split_pending: None,
             revealing: None,
             focus_color: None,
             page_color: None,
@@ -1304,12 +1219,7 @@ impl Shell {
             page_favicons: HashMap::new(),
             downloads: Vec::new(),
             download_icons: HashMap::new(),
-            library_dragged: false,
             captures: Vec::new(),
-            download_previews: HashMap::new(),
-            media_videos: HashMap::new(),
-            videos_drawn: HashSet::new(),
-            recent_downloads: RecentDownloads::default(),
             downloads_seen: HashSet::new(),
             listed: HashSet::new(),
             spaces_filled: HashSet::new(),
@@ -1348,14 +1258,12 @@ impl Shell {
             cast: None,
             question_settling: RefCell::default(),
             waiting_homes: Vec::new(),
-            thread_waits: false,
             archived_tasks: Vec::new(),
             agent_history: Vec::new(),
             past_stand_ins: Vec::new(),
             task_spaces: Vec::new(),
             task_core: 0,
             own_plane_at: Cell::default(),
-            media_dismissed: HashSet::new(),
             media_stack: Default::default(),
             update_banner: update_banner::Waiting::of(crate::updates::stage(cx)),
             update_open: false,
@@ -1375,7 +1283,6 @@ impl Shell {
             translate_card: None,
             portrait_card: None,
             boost_card: None,
-            boost_pending: None,
             zapping: None,
             arranging: None,
             arrange_mode: arrange::Mode::default(),
@@ -1388,7 +1295,6 @@ impl Shell {
             board_named: None,
             battery_saver: None,
             battery_leaf_drawn: Rc::default(),
-            frozen: HashSet::new(),
             drm_drawn: Rc::default(),
             crash_cards: HashMap::new(),
             crash_drawn: Rc::default(),
@@ -1399,7 +1305,6 @@ impl Shell {
             page_dialog_up: None,
             page_dialog_waits: None,
             page_keyboard: None,
-            space_button_switch: None,
             switching: None,
             background_pressed: None,
             palette: Palette::default(),
@@ -1420,7 +1325,6 @@ impl Shell {
             capture_look: None,
             private: false,
             blank: false,
-            blank_targets: Vec::new(),
             little: None,
             empty_field_hidden: false,
         }
@@ -1467,17 +1371,10 @@ impl Shell {
         browser: Rc<dyn Browser>,
         space: u64,
         profile: u64,
-        from: Option<&Entity<Shell>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut shell = Self::new(browser, cx);
         shell.blank = true;
-        if let Some(from) = from {
-            shell.blank_targets = (from.read(cx).spaces.iter())
-                .filter(|each| each.agent.is_empty())
-                .map(|_each| BlankTarget {})
-                .collect();
-        }
         shell.space = space;
         shell.spaces = vec![Space {
             id: space,
@@ -1524,7 +1421,6 @@ impl Shell {
             .collect();
         shell.download_icons = from.download_icons.clone();
         shell.captures = from.captures.clone();
-        shell.download_previews = from.download_previews.clone();
         shell.downloads_seen = from.downloads_seen.clone();
         shell.downloads_read = from.downloads_read;
         shell.extensions = from.extensions.clone();
@@ -1867,10 +1763,6 @@ impl Shell {
 
     pub fn set_spaces(&mut self, spaces: Vec<SpaceEntry>, cx: &mut Context<Self>) {
         if self.blank {
-            self.blank_targets = (spaces.into_iter())
-                .filter(|(.., agent, _theme)| agent.is_empty())
-                .map(|(_id, _name, _color, _profile, _icon, _, _theme)| BlankTarget {})
-                .collect();
             return;
         }
         if self.one_space() {
@@ -2053,9 +1945,7 @@ impl Shell {
         let in_place = self.pulled_space_shown(space) || self.library_moving();
         let index = |id| self.spaces.iter().position(|other| other.id == id);
         let width = self.width();
-        let swept = self.swept_to.take() == Some(space);
         let settling = (self.settle.as_ref()).is_some_and(|settle| settle.space == space);
-        let followed = in_place || settling || swept;
         if !in_place
             && !settling
             && let (Some(from), Some(to)) = (index(before), index(space))
@@ -2070,11 +1960,6 @@ impl Shell {
                 clock: cx.background_executor().clone(),
                 next_door: from.abs_diff(to) == 1,
             });
-        }
-        if let (Some(from), Some(to)) = (index(before), index(space))
-            && from != to
-        {
-            self.switch_space_button(before, !followed && crate::motion::still(cx));
         }
         self.slides.clear();
         self.opened = None;
@@ -2093,8 +1978,6 @@ impl Shell {
             None => {
                 if let Some(drag) = self.drag.take().filter(|drag| !drag.dropped) {
                     self.dragged |= drag.moving;
-                    self.putting_back |= drag.moving;
-                    self.retip = true;
                 }
             }
         }
@@ -2328,7 +2211,6 @@ impl Shell {
     }
 
     fn log_tabs(&mut self) {
-        self.outline_changed = true;
         if !crate::logging() {
             return;
         }
@@ -2424,12 +2306,6 @@ impl Shell {
         self.adding_pane = None;
         self.link_tab_changed(cx);
         self.note_hang(cx);
-        if self.boost_pending.take() == Some(tab) {
-            self.open_boost(cx);
-        }
-        if self.split_pending.take() == Some(tab) {
-            self.add_pane(cx);
-        }
         if let Some(from) = self.edit_url_waits.take() {
             self.edit_url(&from, cx);
         }
@@ -2510,19 +2386,6 @@ impl Shell {
         if space.slots(head) != before {
             self.move_rows(before, Curve::Peek, cx);
         }
-    }
-
-    fn selected_row(&self) -> Option<Row> {
-        match self.new_tab {
-            true => Some(Row::NewTab),
-            false => self
-                .shown_has_plate()
-                .then(|| Row::Tab(self.row_of(self.selected))),
-        }
-    }
-
-    fn shown_has_plate(&self) -> bool {
-        !self.new_tab
     }
 
     fn shown(&mut self, tab: u64, cx: &mut App) {
@@ -2682,9 +2545,6 @@ impl Shell {
                 page.media_title
             );
         }
-        if page.media_playing && !entry.page.media_playing {
-            self.media_dismissed.remove(&tab);
-        }
         if page.icon != entry.page.icon {
             let icon = if page.icon.is_empty() {
                 "none"
@@ -2760,7 +2620,6 @@ impl Shell {
         if fullscreen {
             self.conceal_now(cx);
             self.close_library_now();
-            self.recent_downloads_gone(cx);
             self.hide_link(cx);
         }
         cx.notify();
@@ -2928,24 +2787,6 @@ impl Shell {
         }
     }
 
-    fn pointer_row(&self) -> Option<Row> {
-        self.hovered.filter(|_| !self.page_keyed)
-    }
-
-    fn hide_hover(&mut self, cx: &mut Context<Self>) {
-        if let Some(row) = self.pointer_row() {
-            self.unhover(row);
-            cx.notify();
-        }
-        self.page_keyed = true;
-    }
-
-    fn unhover(&mut self, row: Row) {
-        if Some(row) == self.selected_row() {
-            self.unhovered.push((row, self.clock.now()));
-        }
-    }
-
     fn ui_press_listener(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let shell = cx.weak_entity();
         canvas(
@@ -3093,7 +2934,6 @@ impl Render for Shell {
         self.full_screen_step("drawn", window.viewport_size());
         self.shape_safe_start(cx);
         self.step_opening(window, cx);
-        self.stop_videos(window, cx);
         let now = self.clock.now();
         self.swaps.step(window, now);
         let copied = match (
@@ -3230,7 +3070,6 @@ impl Render for Shell {
         let own_buttons = self
             .draws_own_window_buttons()
             .then(|| self.window_buttons(self.viewport.width, cx));
-        self.breath.arm(cx);
         div()
             .id("shell")
             .children(woven_ui::probe::frame())
@@ -3244,9 +3083,6 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|shell, _: &crate::text_input::Redo, _, cx| {
                 shell.redo(cx);
-            }))
-            .on_modifiers_changed(cx.listener(|shell, event: &ModifiersChangedEvent, _, cx| {
-                shell.alt_on_close(event.modifiers.alt, cx)
             }))
             .size_full()
             .relative()

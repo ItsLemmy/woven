@@ -29,9 +29,3 @@ pub(crate) unsafe extern "C" fn battery_saver_changed(
         }
     });
 }
-
-pub(crate) unsafe extern "C" fn tab_frozen(_: *mut c_void, tab: bc::bc_id, frozen: bool) {
-    update_app_later(move |cx| {
-        update_shells_in(cx, |shell, cx| shell.set_tab_frozen(tab, frozen, cx))
-    });
-}

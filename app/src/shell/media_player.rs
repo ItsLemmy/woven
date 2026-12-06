@@ -32,12 +32,7 @@ pub(super) struct MediaStack {
 impl Shell {
     pub(super) fn media_players(&self) -> Vec<u64> {
         let mut playing: Vec<u64> = (self.tabs.iter())
-            .filter(|(tab, each)| {
-                each.page.media
-                    && !self.media_dismissed.contains(tab)
-                    && !self.on_screen(**tab)
-                    && self.lists(**tab)
-            })
+            .filter(|(tab, each)| each.page.media && !self.on_screen(**tab) && self.lists(**tab))
             .map(|(tab, _)| *tab)
             .collect();
         playing.sort_unstable();

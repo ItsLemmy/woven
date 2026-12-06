@@ -77,7 +77,7 @@ impl Shell {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let busy = self.dragging().is_some() || self.menu_row.is_some();
+        let busy = self.dragging().is_some();
         let frame = self.button_frames.borrow().get(command.name()).copied();
         if self.tip_pressed.get() == Some(command.name()) {
             if frame.is_some_and(|frame| frame.contains(&pointer)) {

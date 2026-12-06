@@ -27,13 +27,9 @@ impl<E: StatefulInteractiveElement> Accessible for E {}
 mod tests {
     use std::rc::Rc;
 
-    use gpui::{Entity, TestAppContext, VisualTestContext, accesskit::TreeUpdate};
+    use gpui::{Entity, TestAppContext, VisualTestContext};
 
     use crate::shell::{Folders, Page, Shell, recorder::Recorder};
-
-    struct Tree(TreeUpdate);
-
-    impl Tree {}
 
     fn shell(
         cx: &mut TestAppContext,

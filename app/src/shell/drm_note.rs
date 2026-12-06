@@ -212,7 +212,7 @@ impl Shell {
     }
 
     fn hover_drm_close(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        let busy = self.dragging().is_some() || self.menu_row.is_some();
+        let busy = self.dragging().is_some();
         let frame = self.button_frames.borrow().get(CLOSE_KEY).copied();
         let name = if self.safaris_note() {
             OUTPUT_CLOSE_TIP

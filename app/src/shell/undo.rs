@@ -960,7 +960,6 @@ impl Shell {
             .find(|other| !going.contains(other) && open(other));
         if let Some(&before) = before {
             self.select(before, cx);
-            self.ring_for_attention(before, cx);
         }
     }
 
@@ -1564,10 +1563,6 @@ impl Space {
             .collect()
     }
 }
-
-#[cfg(test)]
-#[path = "undo_proptest.rs"]
-mod undo_proptest;
 
 #[cfg(test)]
 mod rekey_tests {
