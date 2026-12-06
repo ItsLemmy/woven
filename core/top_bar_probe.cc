@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -30,17 +31,27 @@ using Type = blink::WebInputEvent::Type;
 
 constexpr base::TimeDelta kSettle = base::Milliseconds(120);
 
-constexpr char16_t kScript[] = uR"((zoom, y, offsets, fullWidth) => {
+constexpr char16_t kScript[] = uR"((zoom, ys, offsets, fullWidth) => {
   const pressableTags = new Set(['a', 'button', 'input', 'select', 'textarea']);
   const pressableRoles = new Set(['button', 'link', 'tab', 'searchbox', 'combobox', 'menuitem']);
   const barTags = new Set(['header', 'nav']);
   const barRoles = new Set(['banner', 'navigation', 'toolbar', 'menubar']);
   const root = (e) => !e || e === document.body || e === document.documentElement;
+  const up = (e) => e.parentElement || e.getRootNode().host || null;
+  const at = (x, y) => {
+    let e = document.elementFromPoint(x, y);
+    for (let depth = 0; e && e.shadowRoot && depth < 16; depth++) {
+      const inner = e.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === e) break;
+      e = inner;
+    }
+    return e;
+  };
   const role = (e) => (e.getAttribute('role') || '').trim().toLowerCase().split(/\s+/)[0];
   const pressable = (e) => {
     if (!e) return false;
     if (getComputedStyle(e).cursor === 'pointer') return true;
-    for (let depth = 0; !root(e) && depth < 32; e = e.parentElement, depth++) {
+    for (let depth = 0; !root(e) && depth < 32; e = up(e), depth++) {
       if (pressableTags.has(e.localName) || e.isContentEditable || pressableRoles.has(role(e))) {
         return true;
       }
@@ -51,18 +62,18 @@ constexpr char16_t kScript[] = uR"((zoom, y, offsets, fullWidth) => {
       ['fixed', 'sticky'].includes(getComputedStyle(e).position);
   const width = document.documentElement.clientWidth || innerWidth;
   const mid = innerWidth / 2;
-  const top = y / zoom;
   const samples = [];
-  for (const offset of offsets) {
-    samples.push(pressable(document.elementFromPoint(mid + offset / zoom, top)));
-    if (samples.at(-1)) return {samples, candidate: null};
+  for (const y of ys) {
+    for (const offset of offsets) {
+      samples.push(pressable(at(mid + offset / zoom, y / zoom)));
+      if (samples.at(-1)) return {samples, candidate: null};
+    }
   }
-  for (let e = document.elementFromPoint(mid, top), depth = 0; !root(e) && depth < 32;
-       e = e.parentElement, depth++) {
+  for (let e = at(mid, ys[0] / zoom), depth = 0; !root(e) && depth < 32; e = up(e), depth++) {
     const box = e.getBoundingClientRect();
     if (box.width / width < fullWidth) continue;
     let isBar = false;
-    for (let b = e; !root(b) && depth < 32; b = b.parentElement, depth++) {
+    for (let b = e; !root(b) && depth < 32; b = up(b), depth++) {
       if (bar(b)) {
         isBar = true;
         break;
@@ -78,13 +89,17 @@ constexpr char16_t kScript[] = uR"((zoom, y, offsets, fullWidth) => {
   return {samples, candidate: null};
 })";
 
-std::u16string Call(double zoom) {
-  std::u16string offsets;
-  for (float offset : kTopBarProbeXOffsets) {
-    base::StrAppend(&offsets, {offsets.empty() ? u"" : u",", base::NumberToString16(offset)});
+std::u16string List(base::span<const float> values) {
+  std::u16string list;
+  for (float value : values) {
+    base::StrAppend(&list, {list.empty() ? u"" : u",", base::NumberToString16(value)});
   }
+  return base::StrCat({u"[", list, u"]"});
+}
+
+std::u16string Call(double zoom) {
   return base::StrCat({u"(", kScript, u")(", base::NumberToString16(zoom), u",",
-                       base::NumberToString16(kTopBarProbeY), u",[", offsets, u"],",
+                       List(kTopBarProbeYs), u",", List(kTopBarProbeXOffsets), u",",
                        base::NumberToString16(kTopBarFullWidthRatio), u")"});
 }
 

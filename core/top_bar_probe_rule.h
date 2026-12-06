@@ -5,7 +5,7 @@
 
 namespace browser_core {
 
-inline constexpr float kTopBarProbeY = 14.0f;
+inline constexpr std::array<float, 3> kTopBarProbeYs = {14.0f, 24.0f, 34.0f};
 inline constexpr std::array<float, 5> kTopBarProbeXOffsets = {-90.0f, -45.0f, 0.0f, 45.0f, 90.0f};
 
 inline constexpr float kTopBarFullWidthRatio = 0.85f;
@@ -28,7 +28,8 @@ struct TopBarProbeResult {
   bool operator==(const TopBarProbeResult&) const = default;
 };
 
-using TopBarSamples = std::array<TopBarSample, kTopBarProbeXOffsets.size()>;
+using TopBarSamples =
+    std::array<TopBarSample, kTopBarProbeYs.size() * kTopBarProbeXOffsets.size()>;
 
 TopBarProbeResult DecideTopBar(const TopBarSamples& samples, const TopBarCandidate* candidate);
 
