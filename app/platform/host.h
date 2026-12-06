@@ -10,6 +10,10 @@ extern "C" {
 
 void drive_start(void);
 
+bool drive_view_shown(void* view);
+
+bool drive_view_key(void* view);
+
 void host_centered(double width, double height, double* x, double* y);
 
 void host_preview_frameless(void);

@@ -1354,6 +1354,13 @@ impl SettingsView {
         built(room.name());
         div()
             .id(("woven-settings-room", room as usize))
+            .relative()
+            .children(crate::probe::track_with(|| {
+                (
+                    format!("settings-room-{room:?}").to_lowercase(),
+                    room.name(),
+                )
+            }))
             .flex_none()
             .h(px(NAV_ITEM))
             .px(px(10.))
@@ -1676,11 +1683,16 @@ impl SettingsView {
                 .items_center()
                 .justify_center()
                 .child(emblem);
-            let action = button(theme, ("woven-provider", at), provider.action(), false).on_click(
-                self.listener(cx, move |view, cx| {
+            let probed = crate::probe::track_with(|| {
+                let id = provider.name.to_lowercase().replace(' ', "-");
+                (format!("provider-{id}"), provider.action())
+            });
+            let action = button(theme, ("woven-provider", at), provider.action(), false)
+                .relative()
+                .children(probed)
+                .on_click(self.listener(cx, move |view, cx| {
                     view.host.request(Request::Provider(name.clone()), cx)
-                }),
-            );
+                }));
             rows.push(
                 setting_row(
                     theme,
@@ -2418,6 +2430,7 @@ impl Render for SettingsView {
         };
         div()
             .id("woven-settings")
+            .children(crate::probe::frame())
             .track_focus(&self.focus_handle)
             .relative()
             .size_full()

@@ -505,6 +505,8 @@ bool Key(NSWindow* window,
 constexpr CGEventField kWindowNumberField = (CGEventField)51;
 extern "C" void CGEventSetWindowLocation(CGEventRef event, CGPoint location);
 extern "C" void browser_drive_needs_you_clicked(const char* agent);
+extern "C" int browser_drive_ui2(const char* line);
+extern "C" bool browser_drive_probe_find(const char* id, void** view, double* x, double* y);
 
 }
 
@@ -1239,11 +1241,98 @@ bool ChooseModal(NSString* title) {
   return false;
 }
 
+__weak NSWindow* g_asked_key;
+IMP g_make_key;
+IMP g_make_key_front;
+
+void MakeKey(NSWindow* self, SEL selector) {
+  g_asked_key = self;
+  ((void (*)(id, SEL))g_make_key)(self, selector);
+}
+
+void MakeKeyFront(NSWindow* self, SEL selector, id sender) {
+  g_asked_key = self;
+  ((void (*)(id, SEL, id))g_make_key_front)(self, selector, sender);
+}
+
+long g_running = 0;
+
+bool ProbedInput(const std::string& action, const std::string& id, bool last) {
+  void* found = nullptr;
+  double x = 0, y = 0;
+  if (!browser_drive_probe_find(id.c_str(), &found, &x, &y)) {
+    if (last) {
+      fprintf(stderr, "browser: %s %s not painted\n", action.c_str(), id.c_str());
+    }
+    return false;
+  }
+  NSView* view = (__bridge NSView*)found;
+  NSWindow* target = view.window;
+  if (!target || !target.visible) {
+    if (last) {
+      fprintf(stderr, "browser: %s %s not shown\n", action.c_str(), id.c_str());
+    }
+    return false;
+  }
+  const NSPoint in_view = NSMakePoint(x, view.flipped ? y : NSHeight(view.bounds) - y);
+  const NSPoint in_window = [view convertPoint:in_view toView:nil];
+  const double at_x = in_window.x;
+  const double at_y = NSHeight(target.frame) - in_window.y;
+  NSWindow* front = WindowAt(target, at_x, at_y);
+  if (front != target) {
+    if (last) {
+      fprintf(stderr, "browser: %s %s occluded by %s\n", action.c_str(), id.c_str(),
+              NSStringFromClass(front.class).UTF8String);
+    }
+    return false;
+  }
+  fprintf(stderr, "browser: %s %s at %.0f %.0f in %s\n", action.c_str(), id.c_str(), at_x, at_y,
+          NSStringFromClass(target.class).UTF8String);
+  MoveIn(target, at_x, at_y);
+  if (action == "rightclickid") {
+    PostMouse(target, NSEventTypeRightMouseDown, at_x, at_y, 1);
+    PostMouse(target, NSEventTypeRightMouseUp, at_x, at_y, 1);
+  } else if (action == "clickid") {
+    Click(target, at_x, at_y, 1);
+  }
+  return true;
+}
+
+void ProbedInputOnceReady(std::string action, std::string id, long number, int tries,
+                          void (^done)(void)) {
+  if (ProbedInput(action, id, tries == 0)) {
+    done();
+    return;
+  }
+  if (tries == 0) {
+    fprintf(stderr, "browser: drive %ld: can't do that\n", number);
+    done();
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    ProbedInputOnceReady(action, id, number, tries - 1, done);
+  });
+}
+
 bool Run(const std::string& line, void (^done)(void)) {
   NSWindow* window = MainWindow();
   std::istringstream words(line);
   std::string action;
   words >> action;
+  if (const int ui2 = browser_drive_ui2(line.c_str())) {
+    if (ui2 > 0) {
+      done();
+    }
+    return ui2 > 0;
+  }
+  if (action == "clickid" || action == "rightclickid" || action == "hoverid") {
+    std::string id;
+    if (!(words >> id)) {
+      return false;
+    }
+    ProbedInputOnceReady(action, id, g_running, 100, done);
+    return true;
+  }
   static const char* const kInput[] = {
       "pip",         "click",        "rightclick",    "middleclick",    "doubleclick",
       "clickkey",    "sideclick",    "rightclickkey", "doubleclickkey", "drag",
@@ -2408,6 +2497,17 @@ void PostDone(long number) {
 
 }
 
+bool drive_view_shown(void* view) {
+  NSWindow* window = ((__bridge NSView*)view).window;
+  return window.visible && window.alphaValue > 0;
+}
+
+bool drive_view_key(void* view) {
+  NSWindow* window = ((__bridge NSView*)view).window;
+  NSWindow* key = NSApp.keyWindow ?: g_asked_key;
+  return window && window == key && window.visible;
+}
+
 void drive_start(void) {
   NSEvent* (^report_done)(NSEvent*) = ^NSEvent*(NSEvent* event) {
     if (event.subtype != kDoneSubtype) {
@@ -2436,6 +2536,10 @@ void drive_start(void) {
                                           g_pip_held = false;
                                           return nil;
                                         }];
+  g_make_key = method_setImplementation(
+      class_getInstanceMethod(NSWindow.class, @selector(makeKeyWindow)), (IMP)MakeKey);
+  g_make_key_front = method_setImplementation(
+      class_getInstanceMethod(NSWindow.class, @selector(makeKeyAndOrderFront:)), (IMP)MakeKeyFront);
   g_mouse_location = (NSPoint(*)(id, SEL))method_setImplementation(
       class_getClassMethod(NSEvent.class, @selector(mouseLocation)), (IMP)MouseLocation);
   for (NSNotificationName name : {NSWindowDidMoveNotification, NSWindowDidResizeNotification}) {
@@ -2633,6 +2737,7 @@ void drive_start(void) {
       long n = ++number;
       CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
         fprintf(stderr, "browser: drive %ld: %s\n", n, line.c_str());
+        g_running = n;
         if (!Run(line, ^{
               PostDone(n);
             })) {

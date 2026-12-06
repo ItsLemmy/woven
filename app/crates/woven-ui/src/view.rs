@@ -982,6 +982,7 @@ impl Render for WovenShell {
         };
         div()
             .id("woven-shell")
+            .children(crate::probe::frame())
             .track_focus(&focus)
             .size_full()
             .relative()

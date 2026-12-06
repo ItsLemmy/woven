@@ -465,7 +465,12 @@ fn keycap(theme: &Theme, keys: &'static str) -> impl IntoElement {
 
 type Pick = Rc<dyn Fn(FieldMode, &mut Window, &mut App)>;
 
-fn segments(theme: &Theme, picked: FieldMode, pick: Option<Pick>) -> gpui::Div {
+fn segments(
+    theme: &Theme,
+    picked: FieldMode,
+    pick: Option<Pick>,
+    probe: &'static str,
+) -> gpui::Div {
     div()
         .flex_none()
         .h(px(SEGMENTS))
@@ -480,6 +485,11 @@ fn segments(theme: &Theme, picked: FieldMode, pick: Option<Pick>) -> gpui::Div {
             let on = mode == picked;
             div()
                 .id(("woven-field-mode", mode as usize))
+                .relative()
+                .children(crate::probe::track_with(|| {
+                    let id = format!("{probe}-mode-{}", mode.label().to_lowercase());
+                    (id, mode.label())
+                }))
                 .h(px(SEGMENT))
                 .px(px(11.))
                 .flex()
@@ -511,6 +521,8 @@ fn segments(theme: &Theme, picked: FieldMode, pick: Option<Pick>) -> gpui::Div {
 fn send_button(theme: &Theme, ready: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id("woven-field-send")
+        .relative()
+        .children(crate::probe::track("field-send", "Send"))
         .flex_none()
         .size(px(SEND))
         .flex()
@@ -604,6 +616,7 @@ pub fn empty_canvas(
     });
     let field = bar(theme)
         .id("woven-empty-field")
+        .children(crate::probe::track("empty-field", PLACEHOLDER))
         .cursor_text()
         .child(icon(Icon::Search, BAR_GLYPH, theme.ink3))
         .child(
@@ -614,7 +627,7 @@ pub fn empty_canvas(
                 .child(PLACEHOLDER),
         )
         .child(keycap(theme, "Tab"))
-        .child(segments(theme, FieldMode::Search, Some(pick)))
+        .child(segments(theme, FieldMode::Search, Some(pick), "empty"))
         .child(send_button(theme, false))
         .on_click(move |_, window, cx| open_bar(FieldMode::Search, window, cx));
     let above = match private {
@@ -872,7 +885,7 @@ impl OneField {
         let pick: Pick = Rc::new(move |mode, _, cx| {
             _ = entity.update(cx, |field, cx| field.set_mode(mode, cx));
         });
-        segments(theme, self.mode, Some(pick))
+        segments(theme, self.mode, Some(pick), "field")
     }
 
     fn composer_pills(
@@ -922,8 +935,17 @@ impl OneField {
                             icon(Icon::Shield, 12., theme.ink3).into_any_element()
                         }
                     };
+                    let probe_id = match (pill, connect) {
+                        (Pill::Model, true) => "composer-connect",
+                        (Pill::Model, false) => "composer-model",
+                        (Pill::Effort, _) => "composer-effort",
+                        (Pill::Tier, _) => "composer-tier",
+                    };
+                    let probed = crate::probe::track(probe_id, label.clone());
                     div()
                         .id(("woven-composer", at))
+                        .relative()
+                        .children(probed)
                         .h(px(CHIP))
                         .px(px(10.))
                         .flex()
@@ -1114,6 +1136,7 @@ impl Render for OneField {
         let theme = theme_of(window);
         placeholder_ink(&self.input, theme, cx);
         let field = bar(theme)
+            .children(crate::probe::track("field-bar", self.mode.label()))
             .when(glass::translucent(self.surface), |bar| {
                 bar.child(glass::plate(radius::FIELD, glass::dark(theme)))
             })

@@ -184,6 +184,7 @@ impl RenderOnce for Cell {
         };
         let closes = self.on_close.is_some();
         let close_id = (self.id.clone(), "close");
+        let probed = crate::probe::track_id(&self.id, self.label.clone());
         let cell = div()
             .id(self.id)
             .group("woven-cell")
@@ -210,6 +211,7 @@ impl RenderOnce for Cell {
                     })
                     .child(self.label),
             )
+            .children(probed)
             .when_some(self.cue, |cell, (cue, color)| {
                 cell.child(
                     div()

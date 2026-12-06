@@ -209,6 +209,7 @@ pub(crate) fn open_window_as(
         ..Default::default()
     };
     let window = cx.open_window(options, |window, cx| {
+        woven_ui::probe::register(window, "browser", cx);
         let shell = cx.new(|cx| {
             cx.observe_window_bounds(window, move |shell: &mut Shell, window, cx| {
                 let viewport = window.viewport_size();

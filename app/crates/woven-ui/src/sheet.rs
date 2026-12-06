@@ -447,8 +447,12 @@ impl WovenShell {
     ) -> Stateful<gpui::Div> {
         let id = tab.id;
         let selected = tab.id == self.snapshot().selected;
+        let favorite: gpui::ElementId = ("woven-favorite", tab.id).into();
+        let probed = crate::probe::track_id(&favorite, tab.title.clone());
         div()
-            .id(("woven-favorite", tab.id))
+            .id(favorite)
+            .relative()
+            .children(probed)
             .flex_none()
             .w(px(TILE_WIDTH))
             .h(px(TILE))
@@ -508,6 +512,8 @@ impl WovenShell {
             tiles.push(
                 div()
                     .id("woven-pin-tab")
+                    .relative()
+                    .children(crate::probe::track("woven-pin-tab", "Pin Tab"))
                     .flex_none()
                     .w(px(TILE_WIDTH))
                     .h(px(TILE))

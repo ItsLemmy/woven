@@ -515,6 +515,16 @@ fn driven_id() -> Option<bc::bc_id> {
     }
 }
 
+pub(crate) fn view_shown(view: usize) -> bool {
+    if crate::drive_wayland::on() {
+        return true;
+    }
+    let Some(x) = server() else {
+        return false;
+    };
+    viewable(&x.0, view as xproto::Window)
+}
+
 fn viewable(connection: &RustConnection, window: xproto::Window) -> bool {
     connection
         .get_window_attributes(window)
@@ -2359,7 +2369,27 @@ fn run_command(line: &str) -> Option<()> {
     {
         return done;
     }
+    if let Some(done) = crate::woven2::drive::run(line) {
+        return done.then_some(());
+    }
     match action {
+        "clickid" | "rightclickid" | "hoverid" => {
+            let id = words.next()?;
+            let Some(mark) = crate::woven2::drive::find(id) else {
+                if !again() {
+                    log!("browser: {action} {id} not painted");
+                }
+                return None;
+            };
+            let (x, y) = mark.center();
+            let at = target_in(mark.view as xproto::Window, x.into(), y.into())?;
+            log!("browser: {action} {} at {x:.0} {y:.0}", mark.id);
+            match action {
+                "hoverid" => hover(at),
+                "rightclickid" => click(at, 3, none, false),
+                _ => click(at, 1, none, false),
+            }
+        }
         "window" => {
             let number: usize = words.next()?.parse().ok()?;
             let browser = browser(number.checked_sub(1)?)?;

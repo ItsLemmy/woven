@@ -56,6 +56,10 @@ unsafe extern "C" {
     pub fn host_open_translation_settings();
     #[cfg(not(target_os = "linux"))]
     pub fn drive_start();
+    #[cfg(not(target_os = "linux"))]
+    pub fn drive_view_shown(view: *mut c_void) -> bool;
+    #[cfg(not(target_os = "linux"))]
+    pub fn drive_view_key(view: *mut c_void) -> bool;
     #[cfg(target_os = "windows")]
     pub fn drive_watch_menus(
         menus: extern "C" fn(ui_view: *mut c_void, title: *const c_char, bar: bool) -> bool,

@@ -3233,6 +3233,7 @@ impl Render for Shell {
         self.breath.arm(cx);
         div()
             .id("shell")
+            .children(woven_ui::probe::frame())
             .when(self.a11y, |shell| {
                 shell.role(Role::Pane).aria_label(self.window_title.clone())
             })
@@ -3357,6 +3358,10 @@ impl Shell {
             })
         });
         outlines.chain(cards).collect()
+    }
+
+    pub fn empty_field_hidden(&self) -> bool {
+        self.empty_field_hidden
     }
 
     pub fn set_empty_field_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {

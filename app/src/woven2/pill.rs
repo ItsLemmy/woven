@@ -365,13 +365,13 @@ impl Render for Pill {
             }
         }
         self.bare = bare;
+        let root = div().size_full().children(woven_ui::probe::frame());
         if self.hidden {
-            return div().size_full().into_any_element();
+            return root.into_any_element();
         }
         match &self.peek {
             Some(peek) => peek.clone().into_any_element(),
-            None => div()
-                .size_full()
+            None => root
                 .px(px(SHADOW))
                 .child(self.capsule.clone())
                 .into_any_element(),
@@ -427,6 +427,7 @@ pub(crate) fn open_pill(
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
+        woven_ui::probe::register(window, "pill", cx);
         cx.new(|cx| {
             let space = shell.read(cx).script_space_name(shell.read(cx).space());
             let tab = shell.read(cx).selected();

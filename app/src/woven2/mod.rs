@@ -1,3 +1,4 @@
+pub(crate) mod drive;
 mod live;
 mod modal;
 mod peek;
@@ -506,7 +507,8 @@ pub fn open(
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    let sheet = cx.open_window(options, |_, cx| {
+    let sheet = cx.open_window(options, |opened, cx| {
+        woven_ui::probe::register(opened, "rail", cx);
         cx.new(|cx| {
             cx.observe(&shell, move |woven: &mut WovenShell, _, cx| {
                 refresh(window, woven, cx)

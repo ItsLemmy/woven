@@ -1037,6 +1037,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         .collect();
     ad_block_host::keep_cache_in(&args);
     if std::env::var_os("BROWSER_DRIVE").is_some() {
+        woven_ui::probe::enable();
         #[cfg(target_os = "linux")]
         drive::start();
         #[cfg(not(target_os = "linux"))]

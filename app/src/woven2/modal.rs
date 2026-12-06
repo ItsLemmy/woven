@@ -333,7 +333,7 @@ impl Modal {
 
 impl Render for Modal {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = div().id("ui2-modal").size_full();
+        let root = (div().id("ui2-modal").size_full()).children(woven_ui::probe::frame());
         match (self.shown, &self.stage) {
             (Some(Shown::Stage { .. }), Some(stage)) => root.child(stage.clone()),
             (Some(Shown::Thread { .. }), _) => match &self.thread {
@@ -379,6 +379,25 @@ struct ModalSlot {
 
 thread_local! {
     static MODAL: RefCell<Option<ModalSlot>> = const { RefCell::new(None) };
+}
+
+pub(super) fn shown_now(cx: &App) -> (&'static str, Option<&'static str>, Option<String>) {
+    let Some(modal) = modal_entity() else {
+        return ("none", None, None);
+    };
+    let modal = modal.read(cx);
+    match modal.shown {
+        None => ("none", None, None),
+        Some(Shown::Stage { .. }) => ("stage", None, None),
+        Some(Shown::Thread { .. }) => ("thread", None, None),
+        Some(Shown::Field { placement, .. }) => {
+            let mode = match modal.field.read(cx).mode() {
+                FieldMode::Search => "search",
+                FieldMode::Ask => "ask",
+            };
+            ("field", Some(mode), Some(format!("{placement:?}")))
+        }
+    }
 }
 
 fn modal() -> Option<WindowHandle<Modal>> {
@@ -544,6 +563,7 @@ pub(crate) fn open_modal(cx: &mut App) -> Option<*mut c_void> {
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
+        woven_ui::probe::register(window, "modal", cx);
         cx.new(|cx| {
             let composer = ComposerState::new(Vec::new(), Composer::default());
             let field =
