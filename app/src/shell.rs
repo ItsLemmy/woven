@@ -3373,9 +3373,13 @@ impl Shell {
         };
         let content = (!self.empty_field_hidden).then(|| {
             let current = self.spaces.iter().find(|space| space.id == self.space);
-            let pinned: Vec<woven_ui::TabInfo> = current
-                .into_iter()
-                .flat_map(|space| space.pinned.iter().copied())
+            let pinned: Vec<woven_ui::TabInfo> = (self.favorites.iter().copied())
+                .chain(
+                    current
+                        .into_iter()
+                        .flat_map(|space| space.pinned.iter().copied())
+                        .filter(|id| !self.favorites.contains(id)),
+                )
                 .map(|id| {
                     let tab = self.tabs.get(&id);
                     let url = tab.map_or("", |tab| tab.page.url.as_str());

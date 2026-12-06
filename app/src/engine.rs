@@ -2551,21 +2551,28 @@ impl Navigator for Engine {
         };
         let shell = shell.read(cx);
         let spaces = (shell.script_spaces().into_iter())
-            .map(|space| (space, shell.script_pinned(space)))
-            .map(|(space, pinned)| SpaceState {
-                id: space,
-                name: shell
-                    .script_space_name(space)
-                    .unwrap_or_default()
-                    .to_string(),
-                tabs: (shell.script_tabs(space).into_iter())
+            .map(|space| {
+                let favorites = shell.script_favorites(space);
+                let pinned = shell.script_pinned(space);
+                let tabs = (favorites.iter().copied())
+                    .chain(
+                        (shell.script_tabs(space).into_iter()).filter(|id| !favorites.contains(id)),
+                    )
                     .map(|id| TabState {
                         id,
                         title: shell.title(id).to_string(),
                         url: shell.page(id).url.to_string(),
-                        pinned: pinned.contains(&id),
+                        pinned: favorites.contains(&id) || pinned.contains(&id),
                     })
-                    .collect(),
+                    .collect();
+                SpaceState {
+                    id: space,
+                    name: shell
+                        .script_space_name(space)
+                        .unwrap_or_default()
+                        .to_string(),
+                    tabs,
+                }
             })
             .collect();
         Tabs {

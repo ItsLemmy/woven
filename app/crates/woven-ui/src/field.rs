@@ -31,6 +31,7 @@ pub const SEGMENT: f32 = 26.;
 pub const SEGMENT_TEXT: f32 = 12.;
 pub const KEY_TEXT: f32 = 10.5;
 pub const CHIP: f32 = 28.;
+pub const COMPOSER_DOCK: f32 = CHIP + 6.;
 pub const CHIP_GAP: f32 = 8.;
 pub const CHIPS_GAP: f32 = 30.;
 pub const COMPOSER_GAP: f32 = 7.;
@@ -865,58 +866,73 @@ impl OneField {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let provider = self.composer.model().map(|model| model.provider.clone());
-        div()
-            .mt(px(PANEL_GAP))
-            .flex()
-            .justify_center()
-            .gap(px(COMPOSER_GAP))
-            .children(PILLS.into_iter().enumerate().map(|(at, pill)| {
-                let label = self.composer.label(pill);
-                let connect = pill == Pill::Model && self.composer.models.is_empty();
-                #[cfg(test)]
-                crate::button::BUILT.with_borrow_mut(|built| built.push(label.clone()));
-                let lead = match (pill, connect) {
-                    (_, true) => icon(Icon::Plus, 11., theme.ink2).into_any_element(),
-                    (Pill::Model, false) => {
-                        let color = (provider.as_deref())
-                            .and_then(provider_color)
-                            .unwrap_or(theme.ink3);
-                        div()
-                            .flex_none()
-                            .size(px(15.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.))
-                            .bg(rgba(color))
-                            .child(icon(Icon::Ask, 9., 0xFFFFFFFF))
-                            .into_any_element()
-                    }
-                    (Pill::Effort, false) => icon(Icon::Tune, 12., theme.ink3).into_any_element(),
-                    (Pill::Tier, false) => icon(Icon::Shield, 12., theme.ink3).into_any_element(),
-                };
-                div()
-                    .id(("woven-composer", at))
-                    .h(px(CHIP))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(CHIP / 2.))
-                    .hover(|row| row.bg(rgba(theme.fill)))
-                    .text_size(px(SEGMENT_TEXT))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgba(match connect {
-                        true => theme.ink,
-                        false => theme.ink2,
-                    }))
-                    .child(lead)
-                    .child(label)
-                    .when(!connect, |row| {
-                        row.child(icon(Icon::ChevronDown, 10., theme.ink3))
-                    })
-                    .on_click(cx.listener(move |field, _, _, cx| field.toggle_menu(pill, cx)))
-            }))
+        let opened = self.composer.menu;
+        div().mt(px(PANEL_GAP)).flex().justify_center().child(
+            div()
+                .h(px(COMPOSER_DOCK))
+                .p(px(3.))
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .rounded(px(COMPOSER_DOCK / 2.))
+                .bg(glass::fill(theme, self.surface))
+                .shadow(glass::pill_shadows(theme))
+                .children(PILLS.into_iter().enumerate().map(|(at, pill)| {
+                    let label = self.composer.label(pill);
+                    let connect = pill == Pill::Model && self.composer.models.is_empty();
+                    let active = opened == Some(pill);
+                    #[cfg(test)]
+                    crate::button::BUILT.with_borrow_mut(|built| built.push(label.clone()));
+                    let lead = match (pill, connect) {
+                        (_, true) => icon(Icon::Plus, 11., theme.ink2).into_any_element(),
+                        (Pill::Model, false) => {
+                            let color = (provider.as_deref())
+                                .and_then(provider_color)
+                                .unwrap_or(theme.ink3);
+                            div()
+                                .flex_none()
+                                .size(px(15.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .bg(rgba(color))
+                                .child(icon(Icon::Ask, 9., 0xFFFFFFFF))
+                                .into_any_element()
+                        }
+                        (Pill::Effort, false) => {
+                            icon(Icon::Tune, 12., theme.ink3).into_any_element()
+                        }
+                        (Pill::Tier, false) => {
+                            icon(Icon::Shield, 12., theme.ink3).into_any_element()
+                        }
+                    };
+                    div()
+                        .id(("woven-composer", at))
+                        .h(px(CHIP))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(CHIP / 2.))
+                        .when(active, |row| {
+                            row.bg(rgba(theme.lift)).shadow(glass::lifted(theme))
+                        })
+                        .when(!active, |row| row.hover(|row| row.bg(rgba(theme.fill))))
+                        .text_size(px(SEGMENT_TEXT))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgba(match connect || active {
+                            true => theme.ink,
+                            false => theme.ink2,
+                        }))
+                        .child(lead)
+                        .child(label)
+                        .when(!connect, |row| {
+                            row.child(icon(Icon::ChevronDown, 10., theme.ink3))
+                        })
+                        .on_click(cx.listener(move |field, _, _, cx| field.toggle_menu(pill, cx)))
+                })),
+        )
     }
 
     fn menu(

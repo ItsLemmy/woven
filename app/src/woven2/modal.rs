@@ -13,9 +13,9 @@ use gpui::{
     WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, rgba, size,
 };
 use woven_ui::field::{
-    self, ADDRESS_TOP, CHIP, CHIP_GAP, CHIPS_GAP, Composer, ComposerState, Effort, FieldAction,
-    FieldAnchor, FieldHost, FieldMode, ModelChoice, OneField, PANEL_GAP, Placement, SUGGESTION_PAD,
-    SUGGESTION_ROW, SUGGESTIONS, Submit, Suggestion, TREFOIL, TREFOIL_GAP,
+    self, ADDRESS_TOP, CHIP, CHIP_GAP, CHIPS_GAP, COMPOSER_DOCK, Composer, ComposerState, Effort,
+    FieldAction, FieldAnchor, FieldHost, FieldMode, ModelChoice, OneField, PANEL_GAP, Placement,
+    SUGGESTION_PAD, SUGGESTION_ROW, SUGGESTIONS, Submit, Suggestion, TREFOIL, TREFOIL_GAP,
 };
 use woven_ui::layout::{self, Rect};
 use woven_ui::stage::{Command as StageCommand, Stage, StageHost, StageView};
@@ -74,7 +74,7 @@ pub(super) fn field_height(
         height += list(rows, SUGGESTION_ROW, SUGGESTION_PAD, PANEL_GAP);
     }
     if mode == FieldMode::Ask {
-        height += PANEL_GAP + CHIP;
+        height += PANEL_GAP + COMPOSER_DOCK;
         if let Some(rows) = menu {
             height += list(rows, sizes::CELL - 4., space::PILL_PAD, space::DETACHED);
         }
@@ -916,7 +916,7 @@ mod tests {
         let centred = field_height(Placement::NewTab, FieldMode::Search, 3, None, 0);
         assert_eq!(centred, bare, "a centred field never lists suggestions");
         let asking = field_height(Placement::NewTab, FieldMode::Ask, 0, None, 0);
-        assert_eq!(asking - bare, PANEL_GAP + CHIP);
+        assert_eq!(asking - bare, PANEL_GAP + COMPOSER_DOCK);
         let menu = field_height(Placement::NewTab, FieldMode::Ask, 0, Some(3), 0);
         assert!(menu > asking);
         let chips = field_height(Placement::EmptySpace, FieldMode::Search, 0, None, 4);
