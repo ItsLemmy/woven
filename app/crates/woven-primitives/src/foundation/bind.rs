@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, Context, ElementId, Entity, Window};
+use gpui::{App, AppContext, Context, ElementId, Entity, Window};
 
 pub type Callback<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 pub type OnChange<T> = Callback<T>;
@@ -122,7 +122,58 @@ pub fn keyed<S: 'static>(
     cx: &mut App,
     init: impl FnOnce(&mut Window, &mut Context<S>) -> S,
 ) -> Entity<S> {
-    window.with_element_namespace(id.clone(), |window| window.use_keyed_state(slot, cx, init))
+    window.with_element_namespace(id.clone(), |window| {
+        window.use_keyed_state(slot, cx, |window, cx| {
+            created();
+            init(window, cx)
+        })
+    })
+}
+
+fn created() {
+    if crate::foundation::probe::enabled() {
+        KEYED_CREATIONS.set(KEYED_CREATIONS.get() + 1);
+    }
+}
+
+thread_local! {
+    static KEYED_CREATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub fn keyed_creations() -> usize {
+    KEYED_CREATIONS.get()
+}
+
+pub fn keyed_when<S: 'static>(
+    id: &ElementId,
+    slot: &'static str,
+    want: bool,
+    keep: impl FnOnce(&S, &App) -> bool,
+    window: &mut Window,
+    cx: &mut App,
+    init: impl FnOnce(&mut Window, &mut Context<S>) -> S,
+) -> Option<Entity<S>> {
+    let view = window.current_view();
+    window.with_element_namespace(id.clone(), |window| {
+        window.with_global_id(slot.into(), |global_id, window| {
+            window.with_element_state(global_id, |held: Option<Option<Entity<S>>>, window| {
+                let held = held
+                    .flatten()
+                    .filter(|state| want || keep(state.read(cx), cx));
+                let state = match (held, want) {
+                    (Some(state), _) => Some(state),
+                    (None, false) => None,
+                    (None, true) => {
+                        let state = cx.new(|cx| init(window, cx));
+                        cx.observe(&state, move |_, cx| cx.notify(view)).detach();
+                        created();
+                        Some(state)
+                    }
+                };
+                (state.clone(), state)
+            })
+        })
+    })
 }
 
 #[cfg(test)]
@@ -344,5 +395,59 @@ mod tests {
         assert_ne!(first[0], first[1]);
         assert_ne!(first[0], first[2]);
         assert_ne!(first[1], first[2]);
+    }
+
+    struct Lazy {
+        want: Rc<Cell<bool>>,
+        busy: Rc<Cell<bool>>,
+        seen: Rc<RefCell<Vec<Option<gpui::EntityId>>>>,
+    }
+
+    impl Render for Lazy {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let busy = self.busy.clone();
+            let id: ElementId = "lazy".into();
+            let state = keyed_when(
+                &id,
+                "state",
+                self.want.get(),
+                move |_: &u32, _| busy.get(),
+                window,
+                cx,
+                |_, _| 0u32,
+            );
+            self.seen
+                .borrow_mut()
+                .push(state.map(|state| state.entity_id()));
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn keyed_when_creates_only_when_wanted_and_drops_once_idle(cx: &mut TestAppContext) {
+        let (want, busy) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let lazy = Lazy {
+            want: want.clone(),
+            busy: busy.clone(),
+            seen: seen.clone(),
+        };
+        let (view, cx) = cx.add_window_view(move |_, _| lazy);
+        let frame = |cx: &mut VisualTestContext| {
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            *seen.borrow().last().unwrap()
+        };
+        assert_eq!(frame(cx), None);
+        want.set(true);
+        let made = frame(cx).expect("a wanted state");
+        assert_eq!(frame(cx), Some(made));
+        want.set(false);
+        busy.set(true);
+        assert_eq!(frame(cx), Some(made), "a busy state was dropped");
+        busy.set(false);
+        assert_eq!(frame(cx), None);
+        want.set(true);
+        assert_ne!(frame(cx), Some(made), "a dropped state came back");
     }
 }

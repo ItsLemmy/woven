@@ -571,6 +571,7 @@ pub fn open(
     };
     let sheet = cx.open_window(options, |opened, cx| {
         woven_ui::probe::register(opened, "rail", cx);
+        browser::over_host::install(opened, ns_view(opened), cx);
         cx.new(|cx| {
             cx.observe(&shell, move |woven: &mut WovenShell, _, cx| {
                 refresh(window, woven, cx)

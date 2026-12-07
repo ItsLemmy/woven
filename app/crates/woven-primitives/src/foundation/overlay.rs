@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
+    AnyElement, AnyWindowHandle, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
     InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, Point,
     Position, Size, Style, Styled, Window, canvas, deferred, div,
 };
@@ -127,6 +127,14 @@ pub trait OverlaySurface: 'static {
     ) -> Option<AnyElement>;
 
     fn close(self: Box<Self>, owner: &mut Window, cx: &mut App);
+
+    fn window(&self) -> Option<AnyWindowHandle> {
+        None
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        Point::default()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]

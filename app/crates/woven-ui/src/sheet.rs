@@ -4,6 +4,8 @@ use gpui::{
     Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection,
     SharedString, Stateful, div, prelude::*, px, relative, rgba,
 };
+use woven_primitives as wp;
+use wp::foundation::dismiss::Close;
 
 use crate::agents_row;
 use crate::button::icon_button;
@@ -14,7 +16,7 @@ use crate::icon::{Icon, icon};
 use crate::layout::{Pt, Rect, Surface};
 use crate::model::{self, Snapshot, SurfaceStyle, TabInfo};
 use crate::tokens::{Theme, radius, size, space, text};
-use crate::view::{SheetAction, WovenShell, frosted};
+use crate::view::{SheetAction, TabMenu, WovenShell, frosted};
 
 pub const SHEET_TOP_PAD: f32 = 12.;
 pub const TOP_ROW: f32 = 28.;
@@ -35,6 +37,7 @@ pub const JUMP_ROWS: usize = 8;
 pub const MENU_WIDTH: f32 = 244.;
 pub const MENU_ROW: f32 = 30.;
 pub const MENU_PAD: f32 = 6.;
+pub const MENU_OFFSET: f32 = 2.;
 pub const SCRUBBER_WIDTH: f32 = 68.;
 pub const FOOT_ROOM: f32 = 8.;
 pub const FOOT_SIDE: f32 = 2.;
@@ -288,6 +291,19 @@ pub fn menu_origin(sheet: Rect, at: Pt, height: f32) -> Pt {
         .max(SEP);
     let y = (at.y - sheet.y).min(sheet.height - height - SEP).max(SEP);
     Pt::new(x, y)
+}
+
+#[derive(Clone)]
+enum Pick {
+    Act(SheetAction),
+    Spaces(bool),
+}
+
+struct MenuRow {
+    id: gpui::ElementId,
+    label: SharedString,
+    keys: Option<&'static str>,
+    pick: Pick,
 }
 
 const BACK: MouseButton = MouseButton::Navigate(NavigationDirection::Back);
@@ -1230,127 +1246,96 @@ impl WovenShell {
         )
     }
 
+    fn menu_rows(&self, menu: TabMenu) -> Vec<Option<MenuRow>> {
+        let snapshot = self.snapshot();
+        let tab = menu.tab;
+        let favorite = snapshot.is_favorite(tab);
+        let pinned = !favorite && (snapshot.tabs.iter()).any(|each| each.id == tab && each.pinned);
+        let row = |id: gpui::ElementId, label: String, keys, pick| {
+            Some(MenuRow {
+                id,
+                label: label.into(),
+                keys,
+                pick,
+            })
+        };
+        if menu.spaces {
+            let back = Pick::Spaces(false);
+            let spaces = (snapshot.spaces.iter())
+                .filter(|space| space.id != snapshot.space_id)
+                .map(|space| {
+                    let pick = Pick::Act(SheetAction::MoveTab(tab, space.id));
+                    let id = ("woven-menu-space", space.id).into();
+                    row(id, space.name.to_string(), None, pick)
+                });
+            return [
+                row(
+                    "woven-menu-back".into(),
+                    "‹ Move to Space".into(),
+                    None,
+                    back,
+                ),
+                None,
+            ]
+            .into_iter()
+            .chain(spaces)
+            .collect();
+        }
+        (menu_items(snapshot, tab).into_iter().enumerate())
+            .map(|(at, item)| {
+                let item = item?;
+                let (label, keys) = menu_label(item, pinned, favorite);
+                let pick = menu_action(item, tab).map_or(Pick::Spaces(true), Pick::Act);
+                row(("woven-menu", at).into(), label.into(), keys, pick)
+            })
+            .collect()
+    }
+
     fn tab_menu(
         &self,
         theme: &'static Theme,
         sheet: Rect,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let menu = self.menu()?;
-        let snapshot = self.snapshot();
-        let tab = menu.tab;
-        let favorite = snapshot.is_favorite(tab);
-        let pinned = !favorite && (snapshot.tabs.iter()).any(|each| each.id == tab && each.pinned);
-        let row = |id: gpui::ElementId, label: String, keys: Option<&'static str>| {
-            noted(&label);
-            let probed = crate::probe::track_id(&id, label.clone());
-            div()
-                .id(id)
-                .relative()
-                .flex_none()
-                .h(px(MENU_ROW))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .rounded(px(8.))
-                .text_size(px(12.5))
-                .text_color(rgba(theme.ink2))
-                .hover(|row| {
-                    row.bg(rgba(theme.lift))
-                        .shadow(lifted(theme))
-                        .text_color(rgba(theme.ink))
-                        .font_weight(FontWeight::MEDIUM)
-                })
-                .children(probed)
-                .child(label)
-                .when_some(keys, |row, keys| {
-                    row.child(
-                        div()
-                            .font_family("Menlo")
-                            .text_size(px(11.))
-                            .text_color(rgba(theme.ink3))
-                            .child(keys),
-                    )
-                })
-        };
-        let (rows, seps): (Vec<gpui::AnyElement>, usize) = match menu.spaces {
-            true => {
-                let mut rows = vec![
-                    row("woven-menu-back".into(), "‹ Move to Space".into(), None)
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            cx.stop_propagation();
-                            shell.menu_spaces(false, cx);
+    ) -> wp::overlays::context_menu::ContextMenu {
+        let rows = self
+            .menu()
+            .map_or_else(Vec::new, |menu| self.menu_rows(menu));
+        let seps = rows.iter().filter(|row| row.is_none()).count();
+        let at = self.menu().map(|menu| {
+            let origin = menu_origin(sheet, menu.at, menu_height(rows.len() - seps, seps));
+            gpui::point(px(sheet.x + origin.x), px(sheet.y + origin.y - MENU_OFFSET))
+        });
+        let marks = (rows.iter().flatten())
+            .map(|row| {
+                noted(&row.label);
+                (row.id.clone(), row.label.clone())
+            })
+            .collect();
+        let shell = cx.entity().downgrade();
+        crate::skin::context_menu("woven-tab-menu", theme, marks, move |menu, _, _| {
+            (rows.iter()).fold(menu, |menu, row| {
+                let Some(row) = row else {
+                    return menu.separator();
+                };
+                let (shell, pick) = (shell.clone(), row.pick.clone());
+                let item = wp::overlays::menu::MenuItem::new(row.id.to_string(), row.label.clone())
+                    .close_on_select(matches!(pick, Pick::Act(_)))
+                    .on_select(move |_, _, cx| {
+                        let pick = pick.clone();
+                        (shell.update(cx, |shell, cx| match pick {
+                            Pick::Act(action) => shell.act(action, cx),
+                            Pick::Spaces(spaces) => shell.menu_spaces(spaces, cx),
                         }))
-                        .into_any_element(),
-                    menu_sep(theme).into_any_element(),
-                ];
-                rows.extend(
-                    (snapshot.spaces.iter())
-                        .filter(|space| space.id != snapshot.space_id)
-                        .map(|space| {
-                            let id = space.id;
-                            row(
-                                ("woven-menu-space", id).into(),
-                                space.name.to_string(),
-                                None,
-                            )
-                            .on_click(cx.listener(move |shell, _, _, cx| {
-                                cx.stop_propagation();
-                                shell.act(SheetAction::MoveTab(tab, id), cx);
-                            }))
-                            .into_any_element()
-                        }),
-                );
-                (rows, 1)
-            }
-            false => {
-                let items = menu_items(snapshot, tab);
-                let seps = items.iter().filter(|item| item.is_none()).count();
-                let rows = (items.into_iter().enumerate())
-                    .map(|(at, item)| match item {
-                        None => menu_sep(theme).into_any_element(),
-                        Some(item) => {
-                            let (label, keys) = menu_label(item, pinned, favorite);
-                            let shown = row(("woven-menu", at).into(), label.into(), keys);
-                            match menu_action(item, tab) {
-                                Some(action) => shown
-                                    .on_click(cx.listener(move |shell, _, _, cx| {
-                                        cx.stop_propagation();
-                                        shell.act(action.clone(), cx);
-                                    }))
-                                    .into_any_element(),
-                                None => shown
-                                    .on_click(cx.listener(|shell, _, _, cx| {
-                                        cx.stop_propagation();
-                                        shell.menu_spaces(true, cx);
-                                    }))
-                                    .into_any_element(),
-                            }
-                        }
-                    })
-                    .collect();
-                (rows, seps)
-            }
-        };
-        let height = menu_height(rows.len() - seps, seps);
-        let origin = menu_origin(sheet, menu.at, height);
-        Some(
-            solid(theme, 14.)
-                .id("woven-tab-menu")
-                .occlude()
-                .absolute()
-                .left(px(origin.x))
-                .top(px(origin.y))
-                .w(px(MENU_WIDTH))
-                .p(px(MENU_PAD))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down_out(cx.listener(|shell, _, _, cx| shell.close_menu(cx)))
-                .children(rows),
-        )
+                        .ok();
+                    });
+                menu.item(match row.keys {
+                    Some(keys) => item.shortcut(keys),
+                    None => item,
+                })
+            })
+        })
+        .open_at(at)
+        .on_close(cx.listener(|shell, _: &Close, _, cx| shell.close_menu(cx)))
     }
 
     pub(crate) fn sheet(
@@ -1388,7 +1373,7 @@ impl WovenShell {
                     .child(self.footer(theme, cx)),
             )
             .children(jump)
-            .children(menu)
+            .child(menu)
     }
 }
 
@@ -1397,15 +1382,6 @@ fn hairline(theme: &'static Theme) -> gpui::Div {
         .flex_none()
         .h(px(HAIR))
         .mx(px(SEP))
-        .bg(rgba(theme.hair))
-}
-
-fn menu_sep(theme: &'static Theme) -> gpui::Div {
-    div()
-        .flex_none()
-        .h(px(HAIR))
-        .mx(px(SEP))
-        .my(px(4.))
         .bg(rgba(theme.hair))
 }
 

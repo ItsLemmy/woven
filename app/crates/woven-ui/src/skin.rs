@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -8,10 +9,15 @@ use gpui::{
 use woven_primitives as wp;
 use woven_primitives::collections::select::SelectPart;
 use woven_primitives::foundation::theme::RING_ALPHA;
+use woven_primitives::overlays::context_menu::ContextMenu;
+use woven_primitives::overlays::menu::{Menu, MenuPart};
 use woven_primitives::prelude::{ItemKind, ItemMeta, Key, Primitive};
 
+use crate::cell::line;
 use crate::glass;
 use crate::icon::{Icon, icon};
+use crate::model::SurfaceStyle;
+use crate::sheet::{HAIR, MENU_PAD, MENU_ROW, MENU_WIDTH, SEP};
 use crate::tokens::Theme;
 
 pub const RING: f32 = 2.;
@@ -208,6 +214,64 @@ pub fn rail(
                 return el;
             };
             ring(look(el, key, active.as_ref() == Some(key)), ink)
+        })
+}
+
+pub fn context_menu(
+    id: impl Into<ElementId>,
+    theme: &'static Theme,
+    marks: Vec<(ElementId, SharedString)>,
+    build: impl Fn(Menu, &mut Window, &mut App) -> Menu + 'static,
+) -> ContextMenu {
+    let t = theme;
+    let next = Rc::new(Cell::new(0));
+    let counted = next.clone();
+    ContextMenu::new(id)
+        .unstyled()
+        .menu(move |menu, window, cx| {
+            counted.set(0);
+            build(menu, window, cx)
+        })
+        .style_root(move |el, _, _, _| {
+            el.occlude()
+                .w(px(MENU_WIDTH))
+                .p(px(MENU_PAD - 1.))
+                .rounded(px(14.))
+                .bg(glass::fill(t, SurfaceStyle::Solid))
+                .shadow(glass::shadows(t))
+        })
+        .style_part(MenuPart::Item, move |el, snap, _, _| {
+            let at = next.replace(next.get() + 1);
+            let probed =
+                (marks.get(at)).and_then(|(id, label)| crate::probe::track_id(id, label.clone()));
+            el.relative()
+                .flex_none()
+                .h(px(MENU_ROW))
+                .my(px(1.))
+                .px(px(10.))
+                .justify_between()
+                .rounded(px(8.))
+                .text_size(px(12.5))
+                .text_color(rgba(t.ink2))
+                .children(probed)
+                .when(snap.highlighted, |el| {
+                    el.bg(rgba(t.lift))
+                        .shadow(vec![line(t.lift_line)])
+                        .text_color(rgba(t.ink))
+                        .font_weight(FontWeight::MEDIUM)
+                })
+        })
+        .style_part(MenuPart::Shortcut, move |el, _, _, _| {
+            el.font_family("Menlo")
+                .text_size(px(11.))
+                .text_color(rgba(t.ink3))
+        })
+        .style_part(MenuPart::Separator, move |el, _, _, _| {
+            el.flex_none()
+                .h(px(HAIR))
+                .mx(px(SEP))
+                .my(px(5.))
+                .bg(rgba(t.hair))
         })
 }
 

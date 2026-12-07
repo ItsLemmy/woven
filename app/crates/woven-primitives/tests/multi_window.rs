@@ -1,11 +1,14 @@
 mod common;
 
+use common::windowed::{Windowed, windowed};
 use common::*;
 use gpui::{
     App, IntoElement, Modifiers, ParentElement, Styled, TestAppContext, VisualTestContext, Window,
-    div, px,
+    div, point, px,
 };
-use woven_primitives::foundation::dismiss::{By, Close, Why};
+use woven_primitives::foundation::dismiss::{By, Close, DismissOn, Why};
+use woven_primitives::foundation::overlay::AnchorSource;
+use woven_primitives::foundation::popup::Popup;
 use woven_primitives::foundation::theme::{Theme, ThemeMode};
 use woven_primitives::foundation::window_ui::WindowUi;
 use woven_primitives::overlays::dialog::Dialog;
@@ -156,4 +159,105 @@ fn an_adopted_child_window_shares_and_can_dismiss_its_owners_stack(cx: &mut Test
     assert!(!shown("a-dlg-surface"));
     assert_eq!(closes.all(), [Close::new(Why::Escape, By::Keyboard)]);
     assert_eq!(layers(&mut owner), 0);
+}
+
+fn menu_in_a_surface_window(cx: &mut TestAppContext) -> (Flag, Log<Close>, Windowed) {
+    let (open, closes) = (Flag::default(), Log::<Close>::default());
+    let (o, c) = (open.clone(), closes.clone());
+    let windows = windowed(cx, move |_, _| {
+        let (o, c) = (o.clone(), c.clone());
+        div().size_full().child(
+            Popup::new("menu")
+                .open(o.get())
+                .anchor(AnchorSource::Point(point(px(40.), px(40.))))
+                .dismiss_on(DismissOn::MENU)
+                .on_close(move |close, window, _| {
+                    o.set(false);
+                    c.push(*close);
+                    window.refresh();
+                })
+                .content(|_, _, _| target("menu-item").into_any_element()),
+        )
+    });
+    let mut windows = windows;
+    open.set(true);
+    windows.owner.update(|window, _| window.refresh());
+    windows.owner.run_until_parked();
+    assert_eq!(layers(&mut windows.owner), 1);
+    (open, closes, windows)
+}
+
+#[gpui::test]
+fn owner_blur_to_its_own_surface_window_keeps_a_menu_open(cx: &mut TestAppContext) {
+    let (open, closes, mut windows) = menu_in_a_surface_window(cx);
+    activate(&mut windows.child);
+    advance(&mut windows.owner, 1_000);
+    assert!(
+        open.get(),
+        "moving key focus to the menu's own window closed it"
+    );
+    assert!(closes.is_empty());
+    let mut third = window(cx, |_, _| div().size_full());
+    activate(&mut third);
+    advance(&mut windows.owner, 1_000);
+    assert!(
+        !open.get(),
+        "a third window took key focus and the menu stayed"
+    );
+    assert_eq!(closes.all(), [Close::new(Why::WindowLeft, By::Pointer)]);
+    assert_eq!(layers(&mut windows.owner), 0);
+}
+
+#[gpui::test]
+fn surface_blur_back_to_its_owner_keeps_a_menu_open(cx: &mut TestAppContext) {
+    let (open, closes, mut windows) = menu_in_a_surface_window(cx);
+    activate(&mut windows.child);
+    activate(&mut windows.owner);
+    advance(&mut windows.owner, 1_000);
+    assert!(
+        open.get(),
+        "key focus returning to the owner closed the menu"
+    );
+    assert!(closes.is_empty());
+}
+
+#[gpui::test]
+fn closing_the_owner_releases_its_adopted_windows(cx: &mut TestAppContext) {
+    let mut owner = window(cx, |_, _| div());
+    let mut child = window(cx, |_, _| div());
+    let child_id = window_id(&mut child);
+    let ui = owner.update(|window, cx| WindowUi::of(window, cx));
+    owner.update(|_, cx| WindowUi::adopt(child_id, &ui, cx));
+    assert_eq!(cx.read(|cx| ui.read(cx).adopted().to_vec()), [child_id]);
+    owner.update(|window, _| window.remove_window());
+    owner.run_until_parked();
+    assert!(
+        cx.read(|cx| WindowUi::for_id(child_id, cx)).is_none(),
+        "the pooled child still points at its closed owner's window ui"
+    );
+    let fresh = child.update(|window, cx| WindowUi::of(window, cx));
+    assert_ne!(fresh.entity_id(), ui.entity_id());
+}
+
+#[gpui::test]
+fn a_released_window_gets_its_own_window_ui_again(cx: &mut TestAppContext) {
+    let mut owner = window(cx, |_, _| div());
+    let mut child = window(cx, |_, _| div());
+    let child_id = window_id(&mut child);
+    let ui = owner.update(|window, cx| WindowUi::of(window, cx));
+    owner.update(|_, cx| WindowUi::adopt(child_id, &ui, cx));
+    let shared = child.update(|window, cx| WindowUi::of(window, cx));
+    assert_eq!(shared.entity_id(), ui.entity_id());
+    owner.update(|_, cx| WindowUi::release(child_id, cx));
+    let own = child.update(|window, cx| WindowUi::of(window, cx));
+    assert_ne!(own.entity_id(), ui.entity_id());
+    assert!(cx.read(|cx| ui.read(cx).adopted().is_empty()));
+    let owner_id = window_id(&mut owner);
+    owner.update(|_, cx| WindowUi::release(owner_id, cx));
+    assert_eq!(
+        cx.read(|cx| WindowUi::for_id(owner_id, cx))
+            .map(|ui| ui.entity_id()),
+        Some(ui.entity_id()),
+        "releasing an owner from itself dropped its own window ui"
+    );
 }

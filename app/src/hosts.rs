@@ -22,10 +22,7 @@ pub(crate) fn show_menu(
     with_overlays(
         move |cx| {
             MENU_OVER.set((ui_view, in_reveal));
-            let mut area = [0f64; 4];
-            unsafe { platform::host_menu_area(ui_view, in_reveal, area.as_mut_ptr()) };
-            let [left, top, right, bottom] = area.map(|edge| px(edge as f32));
-            let area = Bounds::from_corners(point(left, top), point(right, bottom));
+            let area = menu_area(ui_view, in_reveal);
             menu::show(
                 menu::Request {
                     items,
@@ -40,6 +37,24 @@ pub(crate) fn show_menu(
         },
         cx,
     );
+}
+
+pub(crate) fn menu_area(ui_view: *mut c_void, in_reveal: bool) -> Bounds<Pixels> {
+    let mut area = [0f64; 4];
+    unsafe { platform::host_menu_area(ui_view, in_reveal, area.as_mut_ptr()) };
+    let [left, top, right, bottom] = area.map(|edge| px(edge as f32));
+    Bounds::from_corners(point(left, top), point(right, bottom))
+}
+
+pub(crate) fn prepare_over(ui_view: *mut c_void, cx: &mut App) -> Bounds<Pixels> {
+    with_overlays(
+        move |cx| {
+            MENU_OVER.set((ui_view, false));
+            browser::lazy_window::ready::<menu::ContextMenu>(cx);
+        },
+        cx,
+    );
+    menu_area(ui_view, false)
 }
 
 pub(crate) struct DialogHost;

@@ -449,6 +449,7 @@ fn context_story(window: &mut Window, cx: &mut App) -> AnyElement {
         .text_color(theme.color.text_muted)
         .child("Right-click here, or focus and press Shift-F10");
     let menu = ContextMenu::new("story-context")
+        .focusable(true)
         .area(area)
         .menu(menu_content(&board));
     column(&theme)

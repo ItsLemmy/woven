@@ -2,17 +2,22 @@ mod common;
 
 use std::rc::Rc;
 
+use common::windowed::{Windowed, windowed};
 use common::*;
 use gpui::{
-    AnyElement, App, Entity, ParentElement, Styled, TestAppContext, VisualTestContext, Window, div,
-    px,
+    AnyElement, App, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Point, Styled, TestAppContext, VisualTestContext, Window, div, point, px,
 };
 use woven_primitives::collections::combobox::{Combobox, ComboboxState};
 use woven_primitives::collections::command_palette::{CommandItem, CommandPalette};
 use woven_primitives::collections::select::Select;
+use woven_primitives::foundation::dismiss::{By, Close, Why};
 use woven_primitives::foundation::overlay::{
-    OverlayFrame, OverlayHost, OverlayKind, OverlaySpec, OverlaySurface,
+    AnchorSource, FocusPolicy, OverlayFrame, OverlayHost, OverlayKind, OverlaySpec, OverlaySurface,
 };
+use woven_primitives::foundation::popper::AnchorHandle;
+use woven_primitives::foundation::popup::Popup;
+use woven_primitives::foundation::probe;
 use woven_primitives::foundation::window_ui::WindowUi;
 use woven_primitives::overlays::alert_dialog::AlertDialog;
 use woven_primitives::overlays::dialog::Dialog;
@@ -325,4 +330,200 @@ fn the_custom_host_content_is_inline_so_ancestor_clipping_applies_with_no_deferr
     advance(cx, 1_000);
     assert_eq!(phases(&events), ["open", "frame", "close"]);
     assert_eq!(layers(cx), 0);
+}
+
+#[derive(Clone)]
+struct CrossWindow {
+    open: Flag,
+    mounted: Flag,
+    closes: Log<Close>,
+    opener: FocusHandle,
+    first: FocusHandle,
+    second: FocusHandle,
+}
+
+fn cross_window(cx: &mut TestAppContext, focus: FocusPolicy) -> (CrossWindow, Windowed) {
+    let (back, first, second) = cx.update(|cx| {
+        (
+            cx.focus_handle().tab_stop(true),
+            cx.focus_handle().tab_stop(true),
+            cx.focus_handle().tab_stop(true),
+        )
+    });
+    let fixture = CrossWindow {
+        open: Flag::default(),
+        mounted: Flag::default(),
+        closes: Log::default(),
+        opener: back,
+        first,
+        second,
+    };
+    fixture.mounted.set(true);
+    let f = fixture.clone();
+    let anchor = AnchorHandle::new();
+    let windows = windowed(cx, move |_, _| {
+        let (open, closes) = (f.open.clone(), f.closes.clone());
+        let (first, second) = (f.first.clone(), f.second.clone());
+        let popup = Popup::new("pop")
+            .open(open.get())
+            .anchor(AnchorSource::Element(anchor.clone()))
+            .focus(focus)
+            .on_close(move |close, window, _| {
+                open.set(false);
+                closes.push(*close);
+                window.refresh();
+            })
+            .content(move |_, _, _| {
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(target("first").track_focus(&first))
+                    .child(target("second").track_focus(&second))
+                    .into_any_element()
+            });
+        div()
+            .size_full()
+            .child(
+                opener("trigger")
+                    .absolute()
+                    .left(px(40.))
+                    .top(px(40.))
+                    .track_focus(&f.opener)
+                    .child(anchor.track()),
+            )
+            .child(target("elsewhere").absolute().left(px(40.)).top(px(400.)))
+            .children(f.mounted.get().then_some(popup))
+    });
+    (fixture, windows)
+}
+
+fn show(fixture: &CrossWindow, windows: &mut Windowed, open: bool) {
+    fixture.open.set(open);
+    windows.owner.update(|window, _| window.refresh());
+    windows.owner.run_until_parked();
+}
+
+fn focused(cx: &mut VisualTestContext, handle: &FocusHandle) -> bool {
+    cx.update(|window, _| handle.is_focused(window))
+}
+
+fn in_child(id: &str, windows: &mut Windowed) -> Point<Pixels> {
+    let child = window_id(&mut windows.child);
+    match probe::find_in(child, id) {
+        Some(mark) => mark.center(),
+        None => panic!("{id} was not drawn in the surface window"),
+    }
+}
+
+#[gpui::test]
+fn a_cross_window_popup_takes_focus_in_its_surface_window_and_returns_it_to_the_opener(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, mut windows) = cross_window(cx, FocusPolicy::Take);
+    let opener = fixture.opener.clone();
+    windows.owner.update(|window, cx| opener.focus(window, cx));
+    show(&fixture, &mut windows, true);
+    in_child("first", &mut windows);
+    assert!(
+        focused(&mut windows.child, &fixture.first),
+        "the surface window did not take focus on its first item"
+    );
+    assert!(focused(&mut windows.owner, &opener));
+    keys(&mut windows.child, "escape");
+    advance(&mut windows.owner, 1_000);
+    assert!(
+        !fixture.open.get(),
+        "escape in the surface window did not close"
+    );
+    assert_eq!(
+        fixture.closes.all(),
+        [Close::new(Why::Escape, By::Keyboard)]
+    );
+    assert!(focused(&mut windows.owner, &opener));
+    assert_eq!(layers(&mut windows.owner), 0);
+    assert_eq!(windows.events.last(), Some("close"));
+}
+
+#[gpui::test]
+fn a_trapped_surface_cycles_tab_inside_its_own_window(cx: &mut TestAppContext) {
+    let (fixture, mut windows) = cross_window(cx, FocusPolicy::Trap);
+    show(&fixture, &mut windows, true);
+    assert!(focused(&mut windows.child, &fixture.first));
+    keys(&mut windows.child, "tab");
+    assert!(focused(&mut windows.child, &fixture.second));
+    keys(&mut windows.child, "tab");
+    assert!(
+        focused(&mut windows.child, &fixture.first),
+        "tab escaped the trapped surface"
+    );
+    keys(&mut windows.child, "shift-tab");
+    assert!(focused(&mut windows.child, &fixture.second));
+    assert!(fixture.open.get());
+}
+
+#[gpui::test]
+fn a_press_in_the_owner_outside_the_trigger_closes_the_surface_layer(cx: &mut TestAppContext) {
+    let (fixture, mut windows) = cross_window(cx, FocusPolicy::Stay);
+    show(&fixture, &mut windows, true);
+    assert_eq!(layers(&mut windows.owner), 1);
+    press(&mut windows.owner, "elsewhere");
+    advance(&mut windows.owner, 1_000);
+    assert!(!fixture.open.get());
+    assert_eq!(
+        fixture.closes.all(),
+        [Close::new(Why::PressOutside, By::Pointer)]
+    );
+    assert_eq!(layers(&mut windows.owner), 0);
+    assert_eq!(windows.events.last(), Some("close"));
+}
+
+#[gpui::test]
+fn a_press_on_the_trigger_or_inside_the_surface_keeps_it_open(cx: &mut TestAppContext) {
+    let (fixture, mut windows) = cross_window(cx, FocusPolicy::Stay);
+    show(&fixture, &mut windows, true);
+    let trigger = probe::find_in(window_id(&mut windows.owner), "trigger")
+        .expect("the trigger")
+        .center();
+    click(&mut windows.owner, trigger);
+    let inside = in_child("second", &mut windows);
+    click(&mut windows.child, inside);
+    advance(&mut windows.owner, 1_000);
+    assert!(fixture.open.get());
+    assert!(fixture.closes.is_empty());
+    assert_eq!(layers(&mut windows.owner), 1);
+}
+
+#[gpui::test]
+fn a_press_in_the_surface_window_outside_the_content_closes_it(cx: &mut TestAppContext) {
+    let (fixture, mut windows) = cross_window(cx, FocusPolicy::Stay);
+    show(&fixture, &mut windows, true);
+    in_child("first", &mut windows);
+    click(&mut windows.child, point(px(5.), px(5.)));
+    advance(&mut windows.owner, 1_000);
+    assert!(!fixture.open.get());
+    assert_eq!(
+        fixture.closes.all(),
+        [Close::new(Why::PressOutside, By::Pointer)]
+    );
+    assert_eq!(layers(&mut windows.owner), 0);
+}
+
+#[gpui::test]
+fn unmounting_an_open_cross_window_popup_hides_its_surface_and_empties_the_stack(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, mut windows) = cross_window(cx, FocusPolicy::Take);
+    show(&fixture, &mut windows, true);
+    in_child("first", &mut windows);
+    assert_eq!(layers(&mut windows.owner), 1);
+    fixture.mounted.set(false);
+    windows.owner.update(|window, _| window.refresh());
+    windows.owner.run_until_parked();
+    windows.owner.update(|_, _| {});
+    windows.owner.run_until_parked();
+    assert_eq!(layers(&mut windows.owner), 0);
+    assert_eq!(windows.events.last(), Some("close"));
+    let child = window_id(&mut windows.child);
+    assert!(probe::find_in(child, "first").is_none());
+    assert!(fixture.closes.is_empty());
 }

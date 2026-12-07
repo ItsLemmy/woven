@@ -3,10 +3,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, BoxShadow, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent,
-    Render, Stateful, Subscription, Task, Window, WindowAppearance, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px, rgba,
+    App, BoxShadow, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    MouseMoveEvent, Render, Stateful, Subscription, Task, Window, WindowAppearance, div,
+    linear_color_stop, linear_gradient, point, prelude::*, px, rgba,
 };
+use woven_primitives::foundation::window_ui::WindowUi;
 
 use crate::agents_row::Answer;
 use crate::chrome::{Chrome, Dwell, Mode, SHEET_RIGHT};
@@ -136,6 +137,7 @@ pub struct WovenShell {
     toast: bool,
     toast_timer: Option<Task<()>>,
     focus: Option<FocusHandle>,
+    ui: Option<Entity<WindowUi>>,
     wants_key: bool,
     active: bool,
     activation: Option<Subscription>,
@@ -171,6 +173,7 @@ impl WovenShell {
             toast: false,
             toast_timer: None,
             focus: None,
+            ui: None,
             wants_key: false,
             active: false,
             activation: None,
@@ -420,6 +423,11 @@ impl WovenShell {
         }
     }
 
+    fn menu_elsewhere(&self, cx: &App) -> bool {
+        self.menu.is_some()
+            && (self.ui.as_ref()).is_some_and(|ui| !ui.read(cx).adopted().is_empty())
+    }
+
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
         if self.menu.take().is_some() {
             self.follow(Dwell::Keep, cx);
@@ -509,7 +517,7 @@ impl WovenShell {
     }
 
     pub fn pointer_at(&mut self, x: f32, cx: &mut Context<Self>) {
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.menu_elsewhere(cx) {
             return;
         }
         if self.jump.is_some() && !self.active && x > SHEET_RIGHT {
@@ -993,13 +1001,29 @@ impl Render for WovenShell {
                 shell.active = window.is_window_active();
                 if !shell.active {
                     shell.close_jump(false, cx);
-                    shell.close_menu(cx);
+                    if !shell.menu_elsewhere(cx) {
+                        shell.close_menu(cx);
+                    }
                 }
             }));
         }
+        self.ui.get_or_insert_with(|| WindowUi::of(window, cx));
         if std::mem::take(&mut self.wants_key) {
-            window.activate_window();
-            window.focus(&focus, cx);
+            match self.menu.is_some() {
+                true => {
+                    let shell = cx.entity().downgrade();
+                    window.defer(cx, move |window, cx| {
+                        let here = shell.read_with(cx, |shell, cx| !shell.menu_elsewhere(cx));
+                        if here.unwrap_or(false) {
+                            window.activate_window();
+                        }
+                    });
+                }
+                false => {
+                    window.activate_window();
+                    window.focus(&focus, cx);
+                }
+            }
         }
         let mode = self.mode();
         let layer = match mode {
@@ -1052,6 +1076,11 @@ mod tests {
         AgentState, AgentSummary as Agent, Ask, Download, Handover, SurfaceStyle, TabInfo, Tier,
     };
     use crate::tokens::radius;
+    use woven_primitives as wp;
+    use wp::foundation::overlay::{
+        InWindowHost, OverlayFrame, OverlayHost, OverlaySpec, OverlaySurface,
+    };
+    use wp::test_support::keys;
 
     #[derive(Default)]
     struct Recorder {
@@ -1746,6 +1775,160 @@ mod tests {
             None,
             "the menu outlived its sheet"
         );
+    }
+
+    fn menu_ready(
+        cx: &mut TestAppContext,
+    ) -> (
+        gpui::Entity<WovenShell>,
+        Rc<Recorder>,
+        &mut VisualTestContext,
+    ) {
+        cx.update(crate::skin::init);
+        crate::probe::enable();
+        wp::foundation::probe::enable();
+        let (shell, host, cx) = open(cx, spaced());
+        open_sheet(&shell, cx);
+        (shell, host, cx)
+    }
+
+    fn open_tab_menu(shell: &gpui::Entity<WovenShell>, cx: &mut VisualTestContext) {
+        shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(80., 200.), cx));
+        cx.run_until_parked();
+    }
+
+    fn menu_now(shell: &gpui::Entity<WovenShell>, cx: &mut VisualTestContext) -> Option<TabMenu> {
+        shell.read_with(cx, |shell, _| shell.menu())
+    }
+
+    fn roles_drawn(role: &str) -> bool {
+        (wp::foundation::probe::marks().iter()).any(|mark| mark.label == role)
+    }
+
+    #[gpui::test]
+    fn the_tab_menu_is_a_keyboard_menu_that_acts_and_closes(cx: &mut TestAppContext) {
+        let (shell, host, cx) = menu_ready(cx);
+        open_tab_menu(&shell, cx);
+        assert!(roles_drawn("Menu"), "the tab menu exposes a menu");
+        assert!(roles_drawn("MenuItem"), "its rows are menu items");
+        let pin = crate::probe::find("woven-menu-0").expect("the first row keeps its probe id");
+        assert_eq!(pin.label.as_ref(), "Pin Tab");
+        assert!(drawn("Close Tab", &shell, cx));
+        keys(cx, "down down up enter");
+        assert_eq!(*host.sheet.borrow(), [SheetAction::PinTab(2)]);
+        assert_eq!(menu_now(&shell, cx), None, "choosing a row closes the menu");
+        open_tab_menu(&shell, cx);
+        keys(cx, "down down down enter");
+        assert!(
+            menu_now(&shell, cx).is_some_and(|menu| menu.spaces),
+            "Move to Space swaps the menu to its Spaces in place"
+        );
+        assert!(crate::probe::find("woven-menu-back").is_some());
+        assert!(crate::probe::find("woven-menu-space-1").is_some());
+        keys(cx, "down down enter");
+        assert_eq!(
+            *host.sheet.borrow(),
+            [SheetAction::PinTab(2), SheetAction::MoveTab(2, 1)]
+        );
+        assert_eq!(menu_now(&shell, cx), None);
+        open_tab_menu(&shell, cx);
+        keys(cx, "escape");
+        assert_eq!(menu_now(&shell, cx), None, "escape closes the tab menu");
+        assert!(crate::probe::find("woven-menu-0").is_none());
+        assert_eq!(
+            mode(&shell, cx),
+            Mode::Sheet,
+            "escape leaves the sheet open"
+        );
+    }
+
+    struct Blank;
+
+    impl Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    struct Elsewhere(gpui::WindowId);
+
+    struct Leased(Box<dyn OverlaySurface>, gpui::WindowId);
+
+    impl OverlaySurface for Leased {
+        fn frame(
+            &mut self,
+            frame: OverlayFrame<'_>,
+            owner: &mut Window,
+            cx: &mut App,
+        ) -> Option<gpui::AnyElement> {
+            self.0.frame(frame, owner, cx)
+        }
+
+        fn close(self: Box<Self>, owner: &mut Window, cx: &mut App) {
+            WindowUi::release(self.1, cx);
+            self.0.close(owner, cx);
+        }
+    }
+
+    impl OverlayHost for Elsewhere {
+        fn open(
+            &self,
+            spec: &OverlaySpec,
+            owner: &mut Window,
+            cx: &mut App,
+        ) -> Box<dyn OverlaySurface> {
+            let ui = WindowUi::of(owner, cx);
+            WindowUi::adopt(self.0, &ui, cx);
+            Box::new(Leased(InWindowHost.open(spec, owner, cx), self.0))
+        }
+    }
+
+    #[gpui::test]
+    fn a_menu_in_its_own_window_keeps_the_rail_open(cx: &mut TestAppContext) {
+        let other = cx.add_window(|_, _| Blank);
+        let other_id = other.window_id();
+        let (shell, host, cx) = menu_ready(cx);
+        cx.update(|window, cx| {
+            let ui = WindowUi::of(window, cx);
+            ui.update(cx, |ui, _| ui.set_host(Rc::new(Elsewhere(other_id))));
+        });
+        open_tab_menu(&shell, cx);
+        let adopted = cx.update(|window, cx| WindowUi::of(window, cx).read(cx).adopted().to_vec());
+        assert_eq!(
+            adopted,
+            [other_id],
+            "the menu is leased to the other window"
+        );
+        assert!(drawn("Pin Tab", &shell, cx), "rows still note their labels");
+        let pin = crate::probe::find("woven-menu-0").expect("rows still carry probe marks");
+        assert_eq!(pin.label.as_ref(), "Pin Tab");
+        shell.update(cx, |shell, cx| shell.pointer_at(SHEET_RIGHT + 200., cx));
+        shell.update(cx, |shell, cx| shell.sheet_hovered(false, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            mode(&shell, cx),
+            Mode::Sheet,
+            "the pointer crossing into the menu's window keeps the rail"
+        );
+        assert!(menu_now(&shell, cx).is_some());
+        cx.update(|window, _| window.activate_window());
+        other
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        assert!(
+            menu_now(&shell, cx).is_some(),
+            "the menu's window taking key doesn't close the menu"
+        );
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        keys(cx, "escape");
+        assert_eq!(menu_now(&shell, cx), None, "escape closes the leased menu");
+        let adopted = cx.update(|window, cx| WindowUi::of(window, cx).read(cx).adopted().len());
+        assert_eq!(adopted, 0, "closing hands the window back");
+        shell.update(cx, |shell, cx| shell.pointer_at(SHEET_RIGHT + 200., cx));
+        assert_eq!(mode(&shell, cx), Mode::Hidden);
+        assert!(host.sheet.borrow().is_empty());
     }
 
     #[test]

@@ -8,14 +8,15 @@ A headless GPUI primitive SDK. Read `README.md` for the idioms and `CATALOG.md` 
 2. **Areas stay independent.** `controls`, `overlays`, `collections` and `navigation` depend only on `foundation` and `text`, never on each other. A `Select` uses `Popup`, not `Popover`.
 3. **No comments in `.rs` files.** `tools/check-lints.py` rejects every `//` and `///` line under `app/crates/`, tests included. Names carry the meaning: tests are sentences, and the reasoning goes in `README.md` or the commit message.
 4. **No idle work.** Timers are one-shot `Task<()>` values held in state (`cx.spawn` plus `background_executor().timer`), and dropping the task cancels them. There are no intervals, no polling, and no `request_animation_frame` outside an active transition. An idle window renders zero frames.
-5. **Overlays only through `Popup` or `Modal`.** Never call `deferred` or `Popper` directly. Overlay content captures only `Entity`, `FocusHandle` and `Rc` data (note: `OverlayHost` is verified in-window today; a cross-window `AddOverHost` will additionally need surface-window focus/blur/outside-press routing).
+5. **Overlays only through `Popup` or `Modal`.** Never call `deferred` or `Popper` directly. Overlay content captures only `Entity`, `FocusHandle` and `Rc` data, because a host may draw it in another window. A cross-window `OverlaySurface` returns its window from `window()` and its `offset()` (`surface_space + offset == owner_space`), sets `frame.bounds` in owner space, and hides on `close`; the owner `adopt`s that window and `release`s it when pooled. `Popup` handles the rest: focus, `focus_out`, blur within the window family, outside presses and unmount cleanup.
 6. **One frame to open.** Overlay content paints in the frame of the opening press, with no clock advance.
+7. **Closed costs nothing.** Overlay state that only matters while open goes in `keyed_when`, not `keyed`, and a closed cell renders only its trigger. `tests/hot_path.rs` counts creations with `keyed_creations()`.
 
 ## Rule of Two
 
 Behaviour used by one primitive lives in that primitive's file. When a second primitive needs it, it moves into `src/<area>/support.rs`. When a second area needs it, it moves into `foundation/` as an additive change: new functions or methods only, with no existing signature changed. List each hoist in `CATALOG.md`.
 
-Foundation helpers that already exist: `Bound::latest` (read an uncontrolled value written earlier in the same frame), `bind::Callback`, `focus::{focus_handle, keyed_focus}`, `AnchorHandle::keyed`, `roving::{Rove, rove, rove_on, focus_key, focused_key}`, `motion::{now, Transition, drive, reveal}`, `styling::{item_id, part_item_id}`, `range::{snap_step, decimals, round_to}`, `text::{TextHooks, keyed_input, wire_text, focus_input}` and `window_ui::{defer_update, defer_notify}` (inside `on_focus_in` and `on_focus_out` handlers). Use them instead of writing local copies.
+Foundation helpers that already exist: `Bound::latest` (read an uncontrolled value written earlier in the same frame), `bind::{Callback, keyed_when}`, `focus::{focus_handle, keyed_focus}`, `AnchorHandle::keyed`, `roving::{Rove, rove, rove_on, focus_key, focused_key}`, `motion::{now, Transition, drive, reveal}`, `styling::{item_id, part_item_id}`, `range::{snap_step, decimals, round_to}`, `text::{TextHooks, keyed_input, wire_text, focus_input}` and `window_ui::{defer_update, defer_notify}` (inside `on_focus_in` and `on_focus_out` handlers). Use them instead of writing local copies.
 
 ## Styling contract
 

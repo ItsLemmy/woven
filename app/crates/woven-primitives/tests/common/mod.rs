@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod windowed;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -151,6 +153,23 @@ pub fn press(cx: &mut VisualTestContext, id: &str) {
 
 pub fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+}
+
+pub fn right_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    });
     cx.run_until_parked();
 }
 

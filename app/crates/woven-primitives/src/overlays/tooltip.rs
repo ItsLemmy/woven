@@ -2,15 +2,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Context, Div, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Window, div, px,
+    AnyElement, App, AppContext, Context, Div, ElementId, Entity, EntityId, FocusHandle,
+    InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
 use crate::foundation::a11y::node;
-use crate::foundation::bind::keyed;
+use crate::foundation::bind::{keyed, keyed_when};
 use crate::foundation::dismiss::DismissOn;
-use crate::foundation::focus::keyed_focus;
 use crate::foundation::hover::{
     Hovering, OnHoverChange, hover_close, hover_enter, hover_leave, hoverable,
 };
@@ -34,6 +33,47 @@ type Hide = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(Default)]
 struct ShownTip {
     shown: Option<(ElementId, Hide)>,
+    armed: Option<ElementId>,
+}
+
+fn disarm(shown: &Entity<ShownTip>, id: &ElementId, view: EntityId, cx: &mut App) {
+    shown.update(cx, |tip, _| {
+        if tip.armed.as_ref() == Some(id) {
+            tip.armed = None;
+        }
+    });
+    cx.notify(view);
+}
+
+struct Within {
+    handle: FocusHandle,
+    inside: bool,
+}
+
+struct Focus {
+    handle: FocusHandle,
+    inside: bool,
+    entered: bool,
+}
+
+fn within(id: &ElementId, window: &mut Window, cx: &mut App) -> Focus {
+    window.with_element_namespace(id.clone(), |window| {
+        window.with_global_id("within".into(), |global_id, window| {
+            window.with_element_state(global_id, |held: Option<Within>, window| {
+                let held = held.unwrap_or_else(|| Within {
+                    handle: cx.focus_handle(),
+                    inside: false,
+                });
+                let inside = held.handle.contains_focused(window, cx);
+                let focus = Focus {
+                    handle: held.handle.clone(),
+                    inside,
+                    entered: inside && !held.inside && window.last_input_was_keyboard(),
+                };
+                (focus, Within { inside, ..held })
+            })
+        })
+    })
 }
 
 fn shown_tip(window: &Window, cx: &mut App) -> Entity<ShownTip> {
@@ -122,9 +162,12 @@ impl TooltipProvider {
 
 pub struct TooltipState {
     hovering: Entity<Hovering>,
+    trigger: AnchorHandle,
+    surface: AnchorHandle,
     focused: bool,
     pressed: bool,
-    _watch: [Subscription; 3],
+    shown: bool,
+    _watch: Subscription,
 }
 
 impl TooltipState {
@@ -136,33 +179,25 @@ impl TooltipState {
         &self.hovering
     }
 
-    fn set_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
-        if self.focused != focused {
-            self.focused = focused;
-            cx.notify();
-        }
+    fn busy(&self, cx: &App) -> bool {
+        let hovering = self.hovering.read(cx);
+        self.shown
+            || self.is_open(cx)
+            || hovering.has_timer()
+            || hovering.is_closing()
+            || hovering.is_open()
     }
 
-    fn new(
-        hovering: Entity<Hovering>,
-        within: &FocusHandle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let shown = cx.on_focus_in(within, window, |_, window, cx| {
-            if window.last_input_was_keyboard() {
-                cx.defer_in(window, |state, _, cx| state.set_focused(true, cx));
-            }
-        });
-        let hidden = cx.on_focus_out(within, window, |_, _, window, cx| {
-            cx.defer_in(window, |state, _, cx| state.set_focused(false, cx));
-        });
+    fn new(hovering: Entity<Hovering>, surface: AnchorHandle, cx: &mut Context<Self>) -> Self {
         let changed = cx.observe(&hovering, |_, _, cx| cx.notify());
         Self {
             hovering,
+            trigger: AnchorHandle::new(),
+            surface,
             focused: false,
             pressed: false,
-            _watch: [shown, hidden, changed],
+            shown: false,
+            _watch: changed,
         }
     }
 }
@@ -268,34 +303,108 @@ impl Tooltip {
 
 impl RenderOnce for Tooltip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = within(&self.id, window, cx);
+        let shown = shown_tip(window, cx);
+        let armed = !self.disabled && shown.read(cx).armed.as_ref() == Some(&self.id);
+        let want = !self.disabled && (armed || focus.entered);
+        let provider = self.provider.clone();
+        let delay = self.delay;
+        let fresh = Rc::new(std::cell::Cell::new(false));
+        let made = fresh.clone();
+        let state = keyed_when(
+            &self.id,
+            "tooltip",
+            want,
+            |state: &TooltipState, cx| state.busy(cx),
+            window,
+            cx,
+            move |window, cx| {
+                made.set(true);
+                let group = provider.unwrap_or_else(|| tooltip_group(window, cx));
+                let delay = delay.unwrap_or_else(|| group.read(cx).delay());
+                let surface = AnchorHandle::new();
+                let aimed = surface.clone();
+                let hovering = cx.new(|_| {
+                    Hovering::new(Intent::new(delay))
+                        .group(group)
+                        .corridor(aimed, TOOLTIP_CORRIDOR)
+                });
+                TooltipState::new(hovering, surface, cx)
+            },
+        );
+        let view = window.current_view();
+        let within_id = part_id(&self.id, "within");
+        let body = match state {
+            Some(state) => self.open_body(state, &focus, fresh.get() && armed, view, window, cx),
+            None => self.idle_body(shown, view),
+        };
+        div()
+            .id(within_id)
+            .flex()
+            .track_focus(&focus.handle)
+            .focus_from_keys_only()
+            .children(body)
+    }
+}
+
+impl Tooltip {
+    fn idle_body(self, shown: Entity<ShownTip>, view: EntityId) -> Vec<AnyElement> {
+        let Some(trigger) = self.trigger else {
+            return Vec::new();
+        };
+        let (id, disabled) = (self.id, self.disabled);
+        let wiring = TriggerWiring::new(|_, _, _| {}).on_hover(move |inside, _, cx| {
+            if !*inside || disabled {
+                return;
+            }
+            shown.update(cx, |tip, _| tip.armed = Some(id.clone()));
+            cx.notify(view);
+        });
+        vec![trigger(wiring)]
+    }
+
+    fn open_body(
+        self,
+        state: Entity<TooltipState>,
+        focus: &Focus,
+        replay: bool,
+        view: EntityId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
         let group = match self.provider {
             Some(group) => group,
             None => tooltip_group(window, cx),
         };
-        let delay = self.delay.unwrap_or_else(|| group.read(cx).delay());
-        let within = keyed_focus(&self.id, "within", window, cx);
-        let held = within.clone();
-        let surface_anchor = AnchorHandle::keyed(&self.id, "surface", window, cx);
-        let (aimed, tip_group) = (surface_anchor.clone(), group.clone());
-        let state = keyed(&self.id, "tooltip", window, cx, move |window, cx| {
-            let hovering = cx.new(|_| {
-                Hovering::new(Intent::new(delay))
-                    .group(group)
-                    .corridor(aimed, TOOLTIP_CORRIDOR)
-            });
-            TooltipState::new(hovering, &held, window, cx)
+        state.update(cx, |state, _| {
+            if focus.entered {
+                state.focused = true;
+            } else if !focus.inside {
+                state.focused = false;
+            }
         });
-        let on_change = tip_change(self.id.clone(), state.clone(), tip_group, window, cx);
+        let on_change = tip_change(self.id.clone(), state.clone(), group, window, cx);
+        if replay {
+            let (hovering, on_change) = (state.read(cx).hovering.clone(), on_change.clone());
+            window.defer(cx, move |window, cx| {
+                hover_enter(&hovering, &on_change, window, cx)
+            });
+        }
         let open = !self.disabled && state.read(cx).is_open(cx);
         if self.disabled && state.read(cx).is_open(cx) {
             let (state, on_change) = (state.clone(), on_change.clone());
             window.defer(cx, move |window, cx| hide(&state, &on_change, window, cx));
         }
-        let trigger_anchor = AnchorHandle::keyed(&self.id, "trigger", window, cx);
+        let (trigger_anchor, surface_anchor) = {
+            let state = state.read(cx);
+            (state.trigger.clone(), state.surface.clone())
+        };
+        let shown = shown_tip(window, cx);
         let trigger = self.trigger.map(|trigger| {
             let (pressed, hovered) = (state.clone(), state.clone());
             let (press_change, hover_change) = (on_change.clone(), on_change.clone());
             let (disabled, close_on_press) = (self.disabled, self.close_on_press);
+            let id = self.id.clone();
             let wiring = TriggerWiring::new(move |_, window, cx| {
                 if !close_on_press {
                     return;
@@ -313,13 +422,17 @@ impl RenderOnce for Tooltip {
                     (true, true) => {}
                     (false, _) => {
                         hovered.update(cx, |state, _| state.pressed = false);
-                        hover_leave(&hovering, &hover_change, window, cx)
+                        hover_leave(&hovering, &hover_change, window, cx);
+                        disarm(&shown, &id, view, cx);
                     }
                 }
             })
             .anchor(trigger_anchor.clone());
             trigger(wiring)
         });
+        if open {
+            state.update(cx, |state, _| state.shown = true);
+        }
         let snap = Rc::new(TooltipSnapshot {
             open,
             side: self.placement.side,
@@ -327,6 +440,7 @@ impl RenderOnce for Tooltip {
         let styling = Rc::new(self.styling);
         let (text, shortcut, detail) = (self.text, self.shortcut, self.detail);
         let (closed, close_change) = (state.clone(), on_change.clone());
+        let settled = state.clone();
         let id = self.id.clone();
         let label = text.clone();
         let surface_snap = snap.clone();
@@ -346,6 +460,14 @@ impl RenderOnce for Tooltip {
             .dismiss_on(DismissOn::TOOLTIP)
             .focus(FocusPolicy::Stay)
             .on_close(move |_, window, cx| hide(&closed, &close_change, window, cx))
+            .on_open_change_complete(move |open, _, cx| {
+                if !*open {
+                    settled.update(cx, |state, cx| {
+                        state.shown = false;
+                        cx.notify();
+                    });
+                }
+            })
             .surface(move |el, window, cx| {
                 let el = el.aria_label(label.clone()).child(surface_anchor.track());
                 let el = hoverable(el, &surface_hovering, surface_change.clone());
@@ -378,13 +500,10 @@ impl RenderOnce for Tooltip {
                     .children(more)
                     .into_any_element()
             });
-        div()
-            .id(part_id(&self.id, "within"))
-            .flex()
-            .track_focus(&within)
-            .focus_from_keys_only()
-            .children(trigger)
-            .child(popup)
+        trigger
+            .into_iter()
+            .chain([popup.into_any_element()])
+            .collect()
     }
 }
 

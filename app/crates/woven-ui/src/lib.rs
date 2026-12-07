@@ -31,3 +31,4 @@ pub use model::{
     Snapshot, SpaceSummary, TabInfo, Tier,
 };
 pub use view::{Host, SheetAction, WovenShell};
+pub use woven_primitives;
