@@ -43,5 +43,5 @@ Walk before calling work done:
 
 - `app/`: `./setup.sh` (`ui`/`dev`), `cargo test --profile fast --lib` (`--release` before push), `./build.sh`, `./check.sh [runs...]`, `cargo run --profile fast --bin preview`, `BROWSER_CHECK=1`. Stop spawned processes (`pgrep -fl Browser.app` empty); report skipped driven checks.
 - Resize captures (`sips -Z 1000`) before inspecting. Run `python3 -I tools/check-lints.py`.
-- Taste: simple systems, smallest unsurprising model, zero speculative complexity; put the why in the commit message.
-- Commit (`git commit -s`, conventional title, human authorship only) and open PRs only when asked; one issue per scoped worktree from `origin/main`; keep scratch notes out of the repo. If a rule conflicts with the task, ask before breaking it.
+- Taste: simple systems, smallest unsurprising model, no speculative complexity; put the why in commit messages.
+- Commit (`git commit -s`, conventional title, human authorship) and open PRs only when asked; one issue per worktree from `origin/main`; keep scratch notes out of repo. Ask before breaking a conflicting rule.
