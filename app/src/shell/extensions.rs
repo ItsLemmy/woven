@@ -98,8 +98,11 @@ pub fn pin_menu_item(extension: &Extension) -> MenuItem {
 }
 
 pub(super) fn bind(cx: &mut App) {
-    cx.intercept_keystrokes(|event, _, cx| {
-        if crate::dialog::awaits_answer(cx) {
+    cx.intercept_keystrokes(|event, window, cx| {
+        if crate::dialog::awaits_answer(cx)
+            || woven_ui::woven_primitives::foundation::window_ui::WindowUi::try_of(window, cx)
+                .is_some_and(|ui| ui.read(cx).keys_captured())
+        {
             return;
         }
         let Some(shell) = super::commands::key_shell(cx) else {

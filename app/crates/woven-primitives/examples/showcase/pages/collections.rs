@@ -1,3 +1,4 @@
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -13,8 +14,10 @@ use woven_primitives::collections::command_palette::{
 use woven_primitives::collections::filter::Filter;
 use woven_primitives::collections::list_box::ListBox;
 use woven_primitives::collections::select::Select;
+use woven_primitives::collections::sortable_list::{SortableItem, SortableList};
 use woven_primitives::collections::tag_group::{TagGroup, TagItem};
 use woven_primitives::collections::tree::{Tree, TreeState};
+use woven_primitives::collections::virtual_list::VirtualList;
 use woven_primitives::foundation::modality::focus_ring;
 use woven_primitives::prelude::*;
 
@@ -555,6 +558,101 @@ fn tree_state(cx: &mut App) -> Vec<(SharedString, SharedString)> {
     ]
 }
 
+fn sortable_story() -> Story {
+    let order = Rc::new(RefCell::new(vec![
+        SortableItem::new("inbox", "Inbox"),
+        SortableItem::new("review", "Review"),
+        SortableItem::new("ship", "Ship"),
+        SortableItem::new("archive", "Archive").disabled(true),
+    ]));
+    let last: Rc<RefCell<SharedString>> = Rc::new(RefCell::new("none".into()));
+    let (shown_order, shown_last) = (order.clone(), last.clone());
+    Story::new(
+        "sortable-list",
+        "SortableList",
+        Category::Collections,
+        move |window, cx| {
+            let theme = Theme::of(window, cx);
+            let (held, moved) = (order.clone(), last.clone());
+            column(&theme)
+                .child(caption(
+                    "Drag a row, or focus one and press Alt+Up/Down (Alt+Home/End for the ends). Escape or a right click cancels a drag. Archive is disabled.",
+                    &theme,
+                ))
+                .child(
+                    SortableList::new("stages")
+                        .aria_label("Pipeline stages")
+                        .items(order.borrow().clone())
+                        .on_reorder(move |event, window, _| {
+                            event.apply(&mut held.borrow_mut());
+                            *moved.borrow_mut() =
+                                format!("{} {} → {}", event.key, event.from, event.to).into();
+                            window.refresh();
+                        })
+                        .w(px(320.)),
+                )
+                .into_any_element()
+        },
+    )
+    .state(move |_, _| {
+        let keys: Vec<SharedString> = (shown_order.borrow().iter())
+            .map(|item| item.key.clone())
+            .collect();
+        vec![
+            ("order".into(), keys.join(", ").into()),
+            ("last".into(), shown_last.borrow().clone()),
+        ]
+    })
+}
+
+fn virtual_list_story() -> Story {
+    let selected = Rc::new(Cell::new(None::<usize>));
+    let shown_selected = selected.clone();
+    Story::new(
+        "virtual-list",
+        "VirtualList",
+        Category::Collections,
+        move |window, cx| {
+            let theme = Theme::of(window, cx);
+            let picked = selected.clone();
+            column(&theme)
+                .child(caption(
+                    "100,000 index-addressed rows: arrows, Page Up/Down, Home/End and a click stay O(1).",
+                    &theme,
+                ))
+                .child(
+                    VirtualList::new("ledger")
+                        .aria_label("Ledger")
+                        .count(100_000)
+                        .row_height(px(28.))
+                        .selected(selected.get())
+                        .on_select(move |ix, window, _| {
+                            picked.set(Some(*ix));
+                            window.refresh();
+                        })
+                        .render_item(|ix, _, _, _| {
+                            div()
+                                .flex_1()
+                                .child(format!("Entry {}", ix + 1))
+                                .into_any_element()
+                        })
+                        .w(px(320.))
+                        .h(px(360.)),
+                )
+                .into_any_element()
+        },
+    )
+    .state(move |_, _| {
+        let picked = shown_selected
+            .get()
+            .map_or_else(|| "none".to_string(), |ix| ix.to_string());
+        vec![
+            ("rows".into(), "100000".into()),
+            ("selected".into(), picked.into()),
+        ]
+    })
+}
+
 pub fn stories() -> Vec<Story> {
     vec![
         Story::new("list-box", "ListBox", Category::Collections, list_box_story).state(|_, cx| {
@@ -630,6 +728,8 @@ pub fn stories() -> Vec<Story> {
                 ("selected".into(), picked.join(", ").into()),
             ]
         }),
+        sortable_story(),
+        virtual_list_story(),
     ]
 }
 
@@ -690,6 +790,8 @@ mod tests {
             ("command-palette", "palette-open"),
             ("tree", "files-primitives-src"),
             ("tag-group", "filters-needs-review"),
+            ("sortable-list", "stages-item-inbox"),
+            ("virtual-list", "ledger-row-0"),
         ];
         for (story, id) in expected {
             let (_, cx) = open(cx, story);
@@ -717,5 +819,22 @@ mod tests {
         assert!(probe::find("palette-dialog-surface").is_some());
         press(cx, "palette-zoom-in");
         assert_eq!(inspect(&story, cx, "last"), "zoom-in");
+    }
+
+    #[gpui::test]
+    fn the_sortable_story_reorders_from_the_keyboard(cx: &mut TestAppContext) {
+        let (story, cx) = open(cx, "sortable-list");
+        press(cx, "stages-item-inbox");
+        cx.simulate_keystrokes("alt-down");
+        cx.run_until_parked();
+        assert_eq!(inspect(&story, cx, "order"), "review, inbox, ship, archive");
+        assert_eq!(inspect(&story, cx, "last"), "inbox 0 → 1");
+    }
+
+    #[gpui::test]
+    fn the_virtual_list_story_selects_a_clicked_row(cx: &mut TestAppContext) {
+        let (story, cx) = open(cx, "virtual-list");
+        press(cx, "ledger-row-2");
+        assert_eq!(inspect(&story, cx, "selected"), "2");
     }
 }

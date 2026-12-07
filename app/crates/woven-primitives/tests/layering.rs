@@ -9,6 +9,7 @@ use gpui::{
 };
 use woven_primitives::collections::select::Select;
 use woven_primitives::controls::button::Button;
+use woven_primitives::controls::shortcut_recorder::{KeyChord, ShortcutRecorder};
 use woven_primitives::foundation::a11y::node;
 use woven_primitives::foundation::collection::Key;
 use woven_primitives::foundation::dismiss::{By, Close, Why};
@@ -526,4 +527,40 @@ fn a_layer_without_motion_reports_each_open_change_right_away(cx: &mut TestAppCo
     open.set(false);
     rerender(cx, &view);
     assert_eq!(done.all(), [true, false]);
+}
+
+#[gpui::test]
+fn shortcut_recorder_inside_dialog_consumes_first_escape_then_second_closes_dialog(
+    cx: &mut TestAppContext,
+) {
+    let (changes, dialog_closes) = (Log::default(), Log::<Close>::default());
+    let (c, d) = (changes.clone(), dialog_closes.clone());
+    let cx = harness(cx, move |_, _| {
+        let (c, d) = (c.clone(), d.clone());
+        Dialog::new("dlg")
+            .trigger(opener("open"))
+            .title("Shortcut")
+            .on_close(move |close, _, _| d.push(*close))
+            .content(move |_, _, _| {
+                let c = c.clone();
+                ShortcutRecorder::new("rec")
+                    .default_value(KeyChord::parse("cmd-k"))
+                    .on_change(move |chord: &Option<KeyChord>, _, _| c.push(chord.clone()))
+            })
+    });
+    activate(cx);
+    press(cx, "open");
+    press(cx, "rec");
+    keys(cx, "escape");
+    advance(cx, 1_000);
+    assert!(
+        shown("dlg-surface"),
+        "the first escape only stops recording"
+    );
+    assert!(dialog_closes.is_empty());
+    keys(cx, "escape");
+    advance(cx, 1_000);
+    assert!(!shown("dlg-surface"));
+    assert_eq!(dialog_closes.all(), [Close::new(Why::Escape, By::Keyboard)]);
+    assert!(changes.is_empty());
 }

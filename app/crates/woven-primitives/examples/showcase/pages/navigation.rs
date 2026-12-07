@@ -11,7 +11,7 @@ use woven_primitives::navigation::scroll_area::ScrollAxes;
 use woven_primitives::navigation::{
     Accordion, AccordionItem, Activation, AspectRatio, Avatar, AvatarShape, AvatarSize,
     Breadcrumbs, Collapsible, DropZone, Meter, NavItem, NavigationMenu, Panel, Progress, Resizable,
-    ScrollArea, ScrollbarVisibility, Separator, Sortable, Tab, Tabs, Toolbar, ToolbarItem,
+    ScrollArea, ScrollbarVisibility, Separator, Tab, Tabs, Toolbar, ToolbarItem,
 };
 use woven_primitives::prelude::*;
 
@@ -618,14 +618,11 @@ fn file_chip(name: &'static str, theme: &Theme) -> Stateful<Div> {
 }
 
 fn drag_story() -> Story {
-    let inspect = Inspect::new(&[
-        ("dropped", "-"),
-        ("order", "[\"inbox\", \"review\", \"ship\", \"archive\"]"),
-    ]);
+    let inspect = Inspect::new(&[("dropped", "-")]);
     let shown = inspect.clone();
-    Story::new("drag-and-sort", "Drop zone & sortable", Category::Navigation, move |window, cx| {
+    Story::new("drop-zone", "Drop zone", Category::Navigation, move |window, cx| {
         let theme = Theme::of(window, cx);
-        let (dropped, browsed, sorted) = (shown.clone(), shown.clone(), shown.clone());
+        let (dropped, browsed) = (shown.clone(), shown.clone());
         column(&theme)
             .child(caption(
                 "Drag a file onto the zone: .exe files are rejected. Focus the zone and press Enter for the keyboard fallback.",
@@ -651,24 +648,6 @@ fn drag_story() -> Story {
                         browsed.set("dropped", "opened the file picker");
                         window.refresh();
                     }),
-            )
-            .child(caption(
-                "Sortable: drag rows, or focus one and press Space to lift, arrows to move, Space to drop, Escape to cancel.",
-                &theme,
-            ))
-            .child(
-                div().w(px(320.)).child(
-                    Sortable::new("stages")
-                        .aria_label("Pipeline stages")
-                        .item("inbox", "Inbox")
-                        .item("review", "Review")
-                        .item("ship", "Ship")
-                        .item("archive", "Archive")
-                        .on_reorder(move |order, window, _| {
-                            sorted.set("order", format!("{order:?}"));
-                            window.refresh();
-                        }),
-                ),
             )
     })
     .state(move |_, _| inspect.rows())

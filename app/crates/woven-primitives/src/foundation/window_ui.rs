@@ -1,6 +1,6 @@
 use std::any::TypeId;
 use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use gpui::{AnyEntity, App, AppContext, Context, Entity, EntityId, Global, Window, WindowId};
 
@@ -59,6 +59,10 @@ pub fn defer_notify<T: 'static>(entity: &Entity<T>, window: &mut Window, cx: &mu
     defer_update(entity, window, cx, |_, cx| cx.notify());
 }
 
+pub struct KeyCapture {
+    _alive: Rc<()>,
+}
+
 pub struct WindowUi {
     home: Option<WindowId>,
     adopted: Vec<WindowId>,
@@ -69,6 +73,7 @@ pub struct WindowUi {
     theme: Option<Rc<Theme>>,
     slots: HashMap<TypeId, AnyEntity>,
     closes: VecDeque<(LayerId, Close)>,
+    captures: Vec<Weak<()>>,
 }
 
 pub const CLOSE_LOG: usize = 32;
@@ -85,6 +90,7 @@ impl WindowUi {
             theme: None,
             slots: HashMap::new(),
             closes: VecDeque::new(),
+            captures: Vec::new(),
         }
     }
 
@@ -144,7 +150,7 @@ impl WindowUi {
 
     pub fn escape(ui: &Entity<Self>, window: &mut Window, cx: &mut App) -> bool {
         let target = ui.update(cx, |ui, _| {
-            if ui.composing() || ui.layers.is_empty() {
+            if ui.composing() || ui.keys_captured() || ui.layers.is_empty() {
                 return None;
             }
             let (layer, policy) = ui.layers.escape_target()?;
@@ -155,6 +161,17 @@ impl WindowUi {
         };
         close(Close::new(Why::Escape, By::Keyboard), window, cx);
         matches!(policy, Escape::Consume)
+    }
+
+    pub fn capture_keys(&mut self) -> KeyCapture {
+        self.captures.retain(|each| each.strong_count() > 0);
+        let alive = Rc::new(());
+        self.captures.push(Rc::downgrade(&alive));
+        KeyCapture { _alive: alive }
+    }
+
+    pub fn keys_captured(&self) -> bool {
+        self.captures.iter().any(|each| each.strong_count() > 0)
     }
 
     pub fn set_host(&mut self, host: Rc<dyn OverlayHost>) {
@@ -409,6 +426,23 @@ mod tests {
             .update(|window, cx| WindowUi::of(window, cx).update(cx, |ui, _| ui.layers().len()));
         assert_eq!(seen, 1);
         child.simulate_keystrokes("escape");
+        assert_eq!(closed.get(), 1);
+    }
+
+    #[gpui::test]
+    fn a_live_key_capture_holds_escape_back_from_the_layers(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut win = window(cx);
+        let ui = win.update(|window, cx| WindowUi::of(window, cx));
+        let closed = Rc::new(Cell::new(0));
+        let _token = cx.update(|cx| ui.update(cx, |ui, _| ui.layers().push(layer(&closed))));
+        let capture = cx.update(|cx| ui.update(cx, |ui, _| ui.capture_keys()));
+        assert!(cx.read(|cx| ui.read(cx).keys_captured()));
+        win.simulate_keystrokes("escape");
+        assert_eq!(closed.get(), 0);
+        drop(capture);
+        assert!(!cx.read(|cx| ui.read(cx).keys_captured()));
+        win.simulate_keystrokes("escape");
         assert_eq!(closed.get(), 1);
     }
 
