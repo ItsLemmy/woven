@@ -352,6 +352,47 @@ pub struct Later {
     pub addresses: Vec<(u64, Vec<Address>)>,
 }
 
+pub fn place(host: Rc<dyn Host>, from: &Source, found: Found, cx: &mut App) -> Option<u64> {
+    let names: Vec<(String, String)> = (from.profiles.iter())
+        .map(|profile| (profile.dir.clone(), profile.name.clone()))
+        .collect();
+    let plan = plan::plan(&found, &names, &host.existing(cx));
+    if plan.is_empty() {
+        return None;
+    }
+    let counts = plan.counts();
+    log!(
+        "browser: placing {}: {} Spaces, {} pinned tabs, {} open tabs, {} favorites",
+        from.browser.name,
+        counts.spaces,
+        counts.pinned,
+        counts.today,
+        counts.favorites
+    );
+    let job = Job::start(plan, &*host);
+    let first = job.spaces.first().map(|&(space, _)| space);
+    host.imported(from.browser.name, SystemTime::now());
+    place_when_ready(host, job, cx);
+    first
+}
+
+fn place_when_ready(host: Rc<dyn Host>, job: Job, cx: &mut App) {
+    if !job.ready(&*host) {
+        let again = host.clone();
+        host.when_spaces_change(Box::new(move |cx| place_when_ready(again, job, cx)));
+        return;
+    }
+    let later = job.finish(&*host, cx);
+    for (profile, pages) in later.history {
+        let then = Box::new(|added, _: &mut App| log!("browser: placed {added} history pages"));
+        host.add_history(profile, &pages, then);
+    }
+    for (profile, addresses) in later.addresses {
+        let then = Box::new(|added, _: &mut App| log!("browser: placed {added} addresses"));
+        host.add_addresses(profile, &addresses, then);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ImportEvent {
     Started,

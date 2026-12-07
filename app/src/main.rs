@@ -394,7 +394,19 @@ pub(crate) fn open_woven_onboarding(
         if space != 0 && !name.is_empty() {
             browser.rename_space(space, name, cx);
         }
+        let imported = (finished.imported).map(|imported| {
+            let found = woven2_onboarding::kept(imported.found, &finished.state);
+            (imported.source, found)
+        });
         log!("browser: onboarding finished");
+        cx.defer(move |cx| {
+            window_opening::onboarding_ended(cx);
+            let shown = imported.and_then(|(source, found)| {
+                let host = Rc::new(import_host::CoreImport);
+                browser::import::place(host, &source, found, cx)
+            });
+            window_opening::bring_browser_to_front(shown, cx);
+        });
     };
     let closed = |cx: &mut App| window_opening::onboarding_ended(cx);
     if let Some(onboarding) = woven2_onboarding::open_onboarding_window(backend, done, closed, cx) {

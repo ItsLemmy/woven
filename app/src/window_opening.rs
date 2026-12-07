@@ -828,10 +828,28 @@ pub(crate) fn onboarding_ended(cx: &mut App) {
         return;
     }
     let left = WINDOWS.with_borrow(|windows| windows.first().map(|window| window.id));
-    match left.and_then(|left| open_window_after(left, cx)) {
+    match (left.and_then(|left| open_window_after(left, cx)))
+        .or_else(|| open_window(None, None, cx))
+    {
         Some(opened) => log!("browser: onboarding ended without a window, so opened {opened}"),
-        None => quit_because("onboarding ended with no window left"),
+        None => quit_because("onboarding ended and no window could open"),
     }
+}
+
+pub(crate) fn bring_browser_to_front(space: Option<u64>, cx: &mut App) {
+    let front = WINDOWS.with_borrow(|windows| windows.iter().find(|w| w.regular()).cloned());
+    let Some(front) = front else {
+        return;
+    };
+    if let Some(space) = space {
+        unsafe { bc::bc_window_show_space(front.id, space) };
+    }
+    unsafe { platform::host_activate(front.ui_view) };
+    front
+        .shell
+        .update(cx, |shell, cx| shell.became_key(cx))
+        .ok();
+    log!("browser: window {} in front after onboarding", front.id);
 }
 
 const PICKER_FROM: f64 = 0.05;

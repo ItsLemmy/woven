@@ -514,6 +514,7 @@ impl AddressPill {
 pub enum Provider {
     Anthropic,
     OpenAi,
+    Antigravity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -552,13 +553,35 @@ const OPENAI_MODELS: [Model; 1] = [Model {
     cue: "OpenAI",
 }];
 
+const ANTIGRAVITY_MODELS: [Model; 3] = [
+    Model {
+        provider: Provider::Antigravity,
+        id: "gemini-4-neon",
+        label: "Gemini 4 Neon",
+        cue: "",
+    },
+    Model {
+        provider: Provider::Antigravity,
+        id: "gemini-4-carbon",
+        label: "Gemini 4 Carbon",
+        cue: "Fast",
+    },
+    Model {
+        provider: Provider::Antigravity,
+        id: "gemini-4-hydrogen",
+        label: "Gemini 4 Hydrogen",
+        cue: "Fastest",
+    },
+];
+
 impl Provider {
-    pub const ALL: [Provider; 2] = [Provider::Anthropic, Provider::OpenAi];
+    pub const ALL: [Provider; 3] = [Provider::Anthropic, Provider::OpenAi, Provider::Antigravity];
 
     pub fn label(self) -> &'static str {
         match self {
             Provider::Anthropic => "Anthropic · Claude",
             Provider::OpenAi => "OpenAI · Codex",
+            Provider::Antigravity => "Google · Antigravity",
         }
     }
 
@@ -566,6 +589,7 @@ impl Provider {
         match self {
             Provider::Anthropic => "Claude",
             Provider::OpenAi => "Codex",
+            Provider::Antigravity => "agy",
         }
     }
 
@@ -573,13 +597,15 @@ impl Provider {
         match self {
             Provider::Anthropic => &ANTHROPIC_MODELS,
             Provider::OpenAi => &OPENAI_MODELS,
+            Provider::Antigravity => &ANTIGRAVITY_MODELS,
         }
     }
 
-    fn badge(self) -> (u32, &'static str) {
+    fn badge(self) -> (u32, Mark<'static>) {
         match self {
-            Provider::Anthropic => (0xD97757FF, "makers/claude-spark.svg"),
-            Provider::OpenAi => (0x10A37FFF, "makers/openai-blossom.svg"),
+            Provider::Anthropic => (0xD97757FF, Mark::Icon("makers/claude-spark.svg", 0.)),
+            Provider::OpenAi => (0x10A37FFF, Mark::Icon("makers/openai-blossom.svg", 0.)),
+            Provider::Antigravity => (0x4285F4FF, Mark::Letter("A", 0.)),
         }
     }
 }
@@ -817,12 +843,13 @@ pub enum Account {
     In(String),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Link {
     #[default]
     Out,
     SigningIn,
     In,
+    Failed(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -901,6 +928,9 @@ pub struct OnboardingState {
     pub space: String,
     pub connected: Vec<Provider>,
     pub signing_in: Vec<Provider>,
+    pub failed: Vec<(Provider, String)>,
+    pub added: Vec<Provider>,
+    pub adding: bool,
     pub model: Option<Model>,
     pub effort: Effort,
     pub vault: Vault,
@@ -935,6 +965,9 @@ impl OnboardingState {
             space: DEFAULT_SPACE.into(),
             connected: Vec::new(),
             signing_in: Vec::new(),
+            failed: Vec::new(),
+            added: Vec::new(),
+            adding: false,
             model: None,
             effort: Effort::Medium,
             vault: os.vaults()[0],
@@ -1005,23 +1038,41 @@ impl OnboardingState {
     }
 
     pub fn link(&self, provider: Provider) -> Link {
+        let failed = self.failed.iter().find(|(each, _)| *each == provider);
         match (
             self.connected.contains(&provider),
             self.signing_in.contains(&provider),
+            failed,
         ) {
-            (true, _) => Link::In,
-            (false, true) => Link::SigningIn,
-            (false, false) => Link::Out,
+            (true, _, _) => Link::In,
+            (false, true, _) => Link::SigningIn,
+            (false, false, Some((_, why))) => Link::Failed(why.clone()),
+            (false, false, None) => Link::Out,
         }
+    }
+
+    pub fn shown_providers(&self) -> Vec<Provider> {
+        (Provider::ALL.into_iter())
+            .filter(|provider| self.added.contains(provider) || self.link(*provider) != Link::Out)
+            .collect()
+    }
+
+    pub fn addable_providers(&self) -> Vec<Provider> {
+        let shown = self.shown_providers();
+        (Provider::ALL.into_iter())
+            .filter(|provider| !shown.contains(provider))
+            .collect()
     }
 
     pub fn linked(&mut self, provider: Provider, link: Link) {
         self.signing_in.retain(|each| *each != provider);
         self.connected.retain(|each| *each != provider);
+        self.failed.retain(|(each, _)| *each != provider);
         match link {
             Link::Out => {}
             Link::SigningIn => self.signing_in.push(provider),
             Link::In => self.connected.push(provider),
+            Link::Failed(why) => self.failed.push((provider, why)),
         }
         let kept = self
             .model
@@ -1115,7 +1166,11 @@ impl OnboardingState {
             OnboardingAction::AddressPill(address) => self.address = *address,
             OnboardingAction::NameSpace(name) => self.space = name.trim().to_string(),
             OnboardingAction::Connect(provider) => {
-                if self.link(*provider) == Link::Out {
+                if !self.added.contains(provider) {
+                    self.added.push(*provider);
+                }
+                self.adding = false;
+                if matches!(self.link(*provider), Link::Out | Link::Failed(_)) {
                     self.linked(*provider, Link::SigningIn);
                 }
             }
@@ -1124,7 +1179,9 @@ impl OnboardingState {
                     self.linked(*provider, Link::Out);
                 }
             }
-            OnboardingAction::AddProvider => {}
+            OnboardingAction::AddProvider => {
+                self.adding = !self.adding && !self.addable_providers().is_empty();
+            }
             OnboardingAction::DefaultModel(model) => {
                 if self.connected.contains(&model.provider) {
                     self.model = Some(*model);
@@ -1845,46 +1902,57 @@ impl OnboardingView {
 
     fn agent_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
         let state = &self.state;
-        let rows = Provider::ALL.iter().enumerate().map(|(at, &provider)| {
+        let shown = state.shown_providers();
+        let rows = shown.iter().map(|&provider| {
+            let at = provider as usize;
             let link = state.link(provider);
             let connected = link == Link::In;
             let action = match link {
                 Link::In | Link::SigningIn => OnboardingAction::CancelSignIn(provider),
-                Link::Out => OnboardingAction::Connect(provider),
+                Link::Out | Link::Failed(_) => OnboardingAction::Connect(provider),
             };
+            let failed = matches!(link, Link::Failed(_));
             let (color, mark) = provider.badge();
             let label = said(provider.label());
-            let sub = said(match link {
+            let sub = said(match &link {
                 Link::In => format!("Connected via local {} CLI", provider.cli()),
                 Link::SigningIn => "Signing in… finish in the window that opened".into(),
                 Link::Out => "Sign in with your own account".into(),
+                Link::Failed(why) => why.clone(),
             });
             let sign_in = match link {
                 Link::In => None,
                 Link::SigningIn => Some(said("Cancel")),
                 Link::Out => Some(said("Sign in")),
+                Link::Failed(_) => Some(said("Try again")),
             };
             skin::button(
                 ("woven-onboarding-provider", at),
                 p.ink,
                 px(11.),
                 move |_| {
+                    let sub = match failed {
+                        true => sub_text(p, sub.clone()).text_color(rgba(p.amber)),
+                        false => sub_text(p, sub.clone()),
+                    };
                     row(p, connected)
                         .min_h(px(52.))
-                        .child(badge(color, 30., 8., Mark::Icon(mark, 16.)))
+                        .child(badge(color, 30., 8., mark.sized(16.)))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .child(div().font_weight(FontWeight::SEMIBOLD).child(label.clone()))
-                                .child(sub_text(p, sub.clone())),
+                                .child(sub),
                         )
                         .child(match &sign_in {
                             None => check(p).into_any_element(),
                             Some(words) => {
                                 let name = format!("woven-onboarding-sign-in-{at}");
                                 skin::marked(
-                                    face(p, Kind::Small, Kind::Small.shape()).child(words.clone()),
+                                    face(p, Kind::Small, Kind::Small.shape())
+                                        .flex_none()
+                                        .child(words.clone()),
                                     name.clone(),
                                     name,
                                 )
@@ -1897,33 +1965,75 @@ impl OnboardingView {
             .on_press(self.click(action, cx))
         });
         let rows: Vec<_> = rows.collect();
-        let more = said("Add another provider…");
-        let chevron = said("›");
-        let add = skin::button("woven-onboarding-add-provider", p.ink, px(11.), move |_| {
-            row(p, false)
-                .min_h(px(42.))
-                .text_color(rgba(p.ink2))
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(30.))
-                        .rounded(px(8.))
-                        .bg(rgba(p.seg))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(16.))
-                        .child("+"),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(more.clone()),
-                )
-                .child(quiet(p).child(chevron.clone()))
-        })
-        .on_press(self.click(OnboardingAction::AddProvider, cx));
+        let addable = state.addable_providers();
+        let adding = state.adding && !addable.is_empty();
+        let more = said("Add a provider…");
+        let add = (!addable.is_empty()).then(|| {
+            skin::button("woven-onboarding-add-provider", p.ink, px(11.), move |_| {
+                row(p, false)
+                    .min_h(px(42.))
+                    .text_color(rgba(p.ink2))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(30.))
+                            .rounded(px(8.))
+                            .bg(rgba(p.seg))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(16.))
+                            .child("+"),
+                    )
+                    .child(skin::marked(
+                        div()
+                            .flex_1()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(more.clone()),
+                        "woven-onboarding-add-provider",
+                        "woven-onboarding-add-provider",
+                    ))
+                    .child(match adding {
+                        true => arrow("icons/chevron-down.svg", 11., p.ink3).into_any_element(),
+                        false => quiet(p).child("›").into_any_element(),
+                    })
+            })
+            .on_press(self.click(OnboardingAction::AddProvider, cx))
+        });
+        let options = (adding.then_some(addable).into_iter().flatten()).map(|provider| {
+            let at = provider as usize;
+            let (color, mark) = provider.badge();
+            let label = said(provider.label());
+            skin::button(
+                ("woven-onboarding-add-provider-pick", at),
+                p.ink,
+                px(11.),
+                move |_| {
+                    row(p, false)
+                        .min_h(px(42.))
+                        .child(badge(color, 30., 8., mark.sized(16.)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(label.clone()),
+                        )
+                        .child({
+                            let name = format!("woven-onboarding-add-provider-{at}");
+                            skin::marked(
+                                face(p, Kind::Small, Kind::Small.shape())
+                                    .flex_none()
+                                    .child(said("Sign in")),
+                                name.clone(),
+                                name,
+                            )
+                        })
+                },
+            )
+            .on_press(self.click(OnboardingAction::Connect(provider), cx))
+        });
+        let options: Vec<_> = options.collect();
         let models = state.models();
         let picker = match state.model {
             Some(model) => {
@@ -1941,7 +2051,7 @@ impl OnboardingView {
                                     .items_center()
                                     .gap(px(9.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(badge(color, 20., 5., Mark::Icon(mark, 12.)))
+                                    .child(badge(color, 20., 5., mark.sized(12.)))
                                     .child(label.clone()),
                                 "woven-onboarding-model",
                                 "woven-onboarding-model",
@@ -2016,7 +2126,7 @@ impl OnboardingView {
                             })
                             .ok();
                         })
-                        .child(badge(color, 16., 4., Mark::Icon(mark, 10.)))
+                        .child(badge(color, 16., 4., mark.sized(10.)))
                         .child(div().flex_1().child(item.label.clone()))
                         .child(match cue {
                             None => check(p).into_any_element(),
@@ -2032,7 +2142,13 @@ impl OnboardingView {
                 }))
         });
         div()
-            .child(group(p).mt(px(22.)).children(rows).child(add))
+            .child(
+                group(p)
+                    .mt(px(22.))
+                    .children(rows)
+                    .children(add)
+                    .children(options),
+            )
             .child(
                 div()
                     .mt(px(16.))
@@ -2518,7 +2634,7 @@ impl OnboardingView {
         )
         .disabled(made)
         .on_press(self.click(OnboardingAction::MakeDefault, cx));
-        let enter_words = said(format!("Enter {space}"));
+        let enter_words = said("Open Woven");
         let enter_shape = Shape {
             height: CTA,
             pad: 28.,
@@ -3037,10 +3153,21 @@ fn kbd(p: &Palette, mono: SharedString, keys: impl Into<SharedString>) -> Div {
         .child(said(keys))
 }
 
+#[derive(Clone)]
 enum Mark<'a> {
     Letter(&'a str, f32),
     Text(String, f32),
     Icon(&'static str, f32),
+}
+
+impl<'a> Mark<'a> {
+    fn sized(&self, size: f32) -> Mark<'a> {
+        match self.clone() {
+            Mark::Letter(letter, _) => Mark::Letter(letter, size),
+            Mark::Text(text, _) => Mark::Text(text, size),
+            Mark::Icon(path, _) => Mark::Icon(path, size),
+        }
+    }
 }
 
 fn badge(color: u32, side: f32, radius: f32, mark: Mark) -> Div {
@@ -3298,13 +3425,15 @@ impl Look {
     }
 }
 
+const BWIN_RADIUS: f32 = 20.;
+
 fn bwin(look: Look, room: gpui::Size<f32>) -> Div {
     div()
         .relative()
         .flex_none()
         .w(px(room.width))
         .h(px(room.height))
-        .rounded(px(20.))
+        .rounded(px(BWIN_RADIUS))
         .overflow_hidden()
         .bg(rgba(look.page()))
         .text_color(rgba(look.ink()))
@@ -3403,6 +3532,8 @@ fn sheet(
         .top_0()
         .bottom_0()
         .w(px(look.rail()))
+        .rounded_tl(px(BWIN_RADIUS))
+        .rounded_bl(px(BWIN_RADIUS))
         .border_r(px(0.5))
         .border_color(rgba(look.soft(if look.dark { 0.14 } else { 0.12 })))
         .bg(look.glass())
@@ -4123,7 +4254,7 @@ fn field_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> 
         Some(model) => {
             let (color, mark) = model.provider.badge();
             chip(true)
-                .child(badge(color, 15., 4., Mark::Icon(mark, 10.)))
+                .child(badge(color, 15., 4., mark.sized(10.)))
                 .child(said(model.label))
                 .child(chevron())
         }
@@ -4173,7 +4304,7 @@ fn field_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> 
                     .when(picked, |row| {
                         row.bg(rgba(if dark { 0xFFFFFF14 } else { 0xF3F0E8FF }))
                     })
-                    .child(badge(color, 16., 4., Mark::Icon(mark, 10.)))
+                    .child(badge(color, 16., 4., mark.sized(10.)))
                     .child(
                         div()
                             .flex_1()
@@ -4256,6 +4387,8 @@ fn field_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> 
         .child(menu)
 }
 
+const HANDOFF_PILL: &str = "Agent paused · Sign in, then hand back ↩";
+
 fn vault_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> Div {
     let dark = look.dark;
     let soft = |a: f32| look.soft(a);
@@ -4294,9 +4427,11 @@ fn vault_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> 
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .text_size(px(12.))
+                .line_height(px(16.))
                 .font_weight(FontWeight::MEDIUM)
-                .child(said("Agent paused · Sign in yourself, then hand back ↩")),
+                .child(said(HANDOFF_PILL)),
         );
     bwin(look, room)
         .bg(rgba(if dark { 0x16171BFF } else { 0xFBF9F4FF }))
@@ -4885,6 +5020,47 @@ mod tests {
     }
 
     #[test]
+    fn providers_hide_behind_add_a_provider_and_say_why_sign_in_failed() {
+        let mut state = state(HostOs::MacOs);
+        assert!(state.shown_providers().is_empty(), "no rows up front");
+        assert_eq!(state.addable_providers(), Provider::ALL);
+        state.act(&OnboardingAction::AddProvider);
+        assert!(state.adding);
+        state.act(&OnboardingAction::Connect(Provider::Antigravity));
+        assert!(!state.adding, "picking closes the picker");
+        assert_eq!(state.shown_providers(), [Provider::Antigravity]);
+        assert_eq!(state.link(Provider::Antigravity), Link::SigningIn);
+        state.linked(
+            Provider::Antigravity,
+            Link::Failed("agy isn't installed".into()),
+        );
+        assert_eq!(
+            state.link(Provider::Antigravity),
+            Link::Failed("agy isn't installed".into())
+        );
+        state.act(&OnboardingAction::Connect(Provider::Antigravity));
+        assert_eq!(
+            state.link(Provider::Antigravity),
+            Link::SigningIn,
+            "try again"
+        );
+        state.act(&OnboardingAction::CancelSignIn(Provider::Antigravity));
+        assert_eq!(
+            state.shown_providers(),
+            [Provider::Antigravity],
+            "a picked row stays"
+        );
+        state.linked(Provider::Anthropic, Link::In);
+        assert_eq!(
+            state.shown_providers(),
+            [Provider::Anthropic, Provider::Antigravity]
+        );
+        assert_eq!(state.addable_providers(), [Provider::OpenAi]);
+        state.linked(Provider::Antigravity, Link::In);
+        assert_eq!(state.models()[3].label, "Gemini 4 Neon");
+    }
+
+    #[test]
     fn providers_sign_in_honestly_and_cancel() {
         let mut state = state(HostOs::MacOs);
         state.act(&OnboardingAction::Connect(Provider::OpenAi));
@@ -5159,7 +5335,7 @@ mod tests {
             "Ask",
             "Search",
             "Tab",
-            "Add another provider…",
+            "Add a provider…",
         ] {
             assert!(has(&words, expected), "{expected}");
         }
@@ -5167,10 +5343,7 @@ mod tests {
             view.act(OnboardingAction::Step(Step::Passwords), cx);
         });
         let words = drawn(&view, cx);
-        assert!(has(
-            &words,
-            "Agent paused · Sign in yourself, then hand back ↩"
-        ));
+        assert!(has(&words, HANDOFF_PILL));
         assert!(has(&words, "Agents get sessions, never passwords."));
         assert!(!has(&words, "Let agents request password autofill"));
         assert!(has(&words, "Install") && has(&words, "Enable"));
@@ -5206,7 +5379,7 @@ mod tests {
         });
         let words = drawn(&view, cx);
         for expected in [
-            "Enter Studio",
+            "Open Woven",
             "Make woven default",
             "⌘T · ⌘L",
             "Link Peek",
@@ -5259,7 +5432,7 @@ mod tests {
             view.act(OnboardingAction::Step(Step::Woven), cx)
         });
         let words = drawn(&view, cx);
-        assert!(has(&words, "Enter Atelier"));
+        assert!(has(&words, "Open Woven"));
         assert!(has(&words, "Ctrl+T · Ctrl+L"));
         assert!(has(&words, "Shift+Click"));
     }
@@ -5397,15 +5570,25 @@ mod tests {
     #[gpui::test]
     fn provider_rows_answer_enter_and_space_like_a_click(cx: &mut TestAppContext) {
         let (view, host, cx) = driven(cx, HostOs::MacOs, Step::Agents);
-        let Some(mark) = crate::probe::find("woven-onboarding-sign-in-0") else {
-            panic!("the sign-in face lost its probe mark");
-        };
-        assert_eq!(mark.label.as_ref(), "woven-onboarding-sign-in-0");
-        click(cx, "woven-onboarding-sign-in-1");
+        assert!(
+            crate::probe::find("woven-onboarding-sign-in-0").is_none(),
+            "no provider row before one is added"
+        );
+        assert!(crate::probe::find("woven-onboarding-add-provider-0").is_none());
+        click(cx, "woven-onboarding-add-provider");
+        for at in 0..3 {
+            let id = format!("woven-onboarding-add-provider-{at}");
+            assert!(crate::probe::find(&id).is_some(), "the picker offers {id}");
+        }
+        click(cx, "woven-onboarding-add-provider-1");
         assert_eq!(
             host.actions.take(),
-            [OnboardingAction::Connect(Provider::OpenAi)]
+            [
+                OnboardingAction::AddProvider,
+                OnboardingAction::Connect(Provider::OpenAi)
+            ]
         );
+        assert!(crate::probe::find("woven-onboarding-add-provider-1").is_none());
         click(cx, "woven-onboarding-sign-in-1");
         assert_eq!(
             host.actions.take(),
