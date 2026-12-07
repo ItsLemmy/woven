@@ -41,6 +41,8 @@ void ClosePrintPreview(content::WebContents* contents);
 
 bool NoClientCertificate(content::WebContents* contents, bool any_to_offer);
 
+bool RefusesPagePopup(content::WebContents* contents, bool system_menu, bool users_press);
+
 bool NoPagePopup(content::RenderFrameHost* frame, bool system_menu);
 
 bool TakesDownloadQuestion(download::DownloadItem* download,

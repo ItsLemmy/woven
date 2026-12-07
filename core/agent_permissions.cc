@@ -1,5 +1,6 @@
 #include "browser_core/agent_permissions.h"
 
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -129,23 +130,59 @@ class Entries : public content::DocumentUserData<Entries> {
 
 DOCUMENT_USER_DATA_KEY_IMPL(Entries);
 
-agent_permission_rule::Handed HandedOf(content::RenderFrameHost* frame) {
-  content::WebContents* contents = content::WebContents::FromRenderFrameHost(frame);
+static_assert(static_cast<int>(Kind::kCamera) == BC_AGENT_PERMISSION_CAMERA);
+static_assert(static_cast<int>(Kind::kOther) == BC_AGENT_PERMISSION_OTHER);
+static_assert(static_cast<int>(Kind::kLeftAsToday) == BC_AGENT_PERMISSION_LEFT_AS_TODAY);
+
+uint32_t Fact(bool known, uint32_t fact) {
+  return known ? fact : 0;
+}
+
+uint32_t TabFacts(content::WebContents* contents) {
+  const agent_space_rule::Tab tab = RuleTabOf(contents);
+  return Fact(tab.agents, BC_AGENT_PERMISSION_FACT_AGENTS) |
+         Fact(tab.held, BC_AGENT_PERMISSION_FACT_HELD);
+}
+
+uint32_t TabFacts(content::RenderFrameHost* frame) {
+  return TabFacts(content::WebContents::FromRenderFrameHost(frame));
+}
+
+uint32_t HandedFacts(content::RenderFrameHost* frame) {
+  content::WebContents* contents =
+      frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
   content::WebContents* outermost = contents ? contents->GetOutermostWebContents() : nullptr;
   const Tab* tab = outermost ? Tab::FromWebContents(outermost) : nullptr;
   const handed::Mark* mark = tab ? handed::Of(tab->id()) : nullptr;
   if (!mark) {
-    return {};
+    return 0;
   }
   const url::Origin& given = mark->given_on;
   content::RenderFrameHost* page = outermost->GetPrimaryMainFrame();
-  return {.handed = true,
-          .on_given_origin = !given.opaque() && frame->GetLastCommittedOrigin() == given &&
-                             page->GetLastCommittedOrigin() == given,
-          .users_press = mark->users_press,
-          .camera = mark->camera,
-          .microphone = mark->microphone,
-          .call_document = mark->call_in.AsRenderFrameHostIfValid() == page};
+  return BC_AGENT_PERMISSION_FACT_HANDED |
+         Fact(!given.opaque() && frame->GetLastCommittedOrigin() == given &&
+                  page->GetLastCommittedOrigin() == given,
+              BC_AGENT_PERMISSION_FACT_ON_GIVEN_ORIGIN) |
+         Fact(mark->users_press, BC_AGENT_PERMISSION_FACT_USERS_PRESS) |
+         Fact(mark->camera, BC_AGENT_PERMISSION_FACT_CAMERA) |
+         Fact(mark->microphone, BC_AGENT_PERMISSION_FACT_MICROPHONE) |
+         Fact(mark->call_in.AsRenderFrameHostIfValid() == page,
+              BC_AGENT_PERMISSION_FACT_CALL_DOCUMENT);
+}
+
+int Answer(bc_agent_permission_question question, Kind kind, uint32_t facts, int strict) {
+  if (!Host().agent_permission) {
+    return facts & BC_AGENT_PERMISSION_FACT_AGENTS ? strict : 0;
+  }
+  return Host().agent_permission(Host().context, question, static_cast<int>(kind), facts);
+}
+
+bool Refused(bc_agent_permission_question question, Kind kind, uint32_t facts) {
+  return Answer(question, kind, facts, 1) != 0;
+}
+
+bool Refused(Kind kind, uint32_t facts) {
+  return Refused(BC_AGENT_PERMISSION_REFUSES, kind, facts);
 }
 
 void Enter(std::string agent, bc_id tab, std::string action, const char* reason) {
@@ -164,8 +201,8 @@ void Enter(std::string agent, bc_id tab, std::string action, const char* reason)
 }
 
 bool NoPermission(content::RenderFrameHost* frame, ContentSettingsType type) {
-  return agent_permission_rule::RefusesStatus(
-      KindOf(type), RuleTabOf(content::WebContents::FromRenderFrameHost(frame)), HandedOf(frame));
+  return Refused(BC_AGENT_PERMISSION_REFUSES_STATUS, KindOf(type),
+                 TabFacts(frame) | HandedFacts(frame));
 }
 
 void PermissionRefused(content::RenderFrameHost* frame, ContentSettingsType type) {
@@ -177,14 +214,15 @@ void PermissionRefused(content::RenderFrameHost* frame, ContentSettingsType type
 bool TakesPermissionRequest(content::RenderFrameHost* frame,
                             permissions::PermissionRequest* request) {
   const bool offer = request->request_type() == permissions::RequestType::kRegisterProtocolHandler;
-  switch (agent_permission_rule::TakesRequest(
-      offer, RuleTabOf(content::WebContents::FromRenderFrameHost(frame)))) {
-    case agent_permission_rule::Taken::kNo:
+  switch (Answer(BC_AGENT_PERMISSION_TAKES_REQUEST, Kind::kOther,
+                 TabFacts(frame) | Fact(offer, BC_AGENT_PERMISSION_FACT_LINK_HANDLER_OFFER),
+                 BC_AGENT_PERMISSION_TAKEN_CANCELLED)) {
+    case BC_AGENT_PERMISSION_TAKEN_NO:
       return false;
-    case agent_permission_rule::Taken::kDropped:
+    case BC_AGENT_PERMISSION_TAKEN_DROPPED:
       NoteRefused(Kind::kOther, frame);
       return true;
-    case agent_permission_rule::Taken::kCancelled: {
+    default: {
       const Kind kind = KindOf(request->GetContentSettingsType());
       NoteRefused(kind == Kind::kLeftAsToday ? Kind::kOther : kind, frame,
                   true);
@@ -196,12 +234,12 @@ bool TakesPermissionRequest(content::RenderFrameHost* frame,
 }
 
 bool NoMediaAccess(content::WebContents* contents, const content::MediaStreamRequest& request) {
-  const agent_space_rule::Tab tab = RuleTabOf(contents);
-  const agent_permission_rule::Handed handed = HandedOf(
-      content::RenderFrameHost::FromID(request.render_process_id, request.render_frame_id));
+  const uint32_t facts =
+      TabFacts(contents) | HandedFacts(content::RenderFrameHost::FromID(
+                               request.render_process_id, request.render_frame_id));
   bool refused = false;
   const auto ask = [&](bool wanted, Kind kind) {
-    if (wanted && agent_permission_rule::RefusesAsk(kind, tab, handed)) {
+    if (wanted && Refused(BC_AGENT_PERMISSION_REFUSES_ASK, kind, facts)) {
       refused = true;
       NoteRefused(kind, contents);
     }
@@ -215,8 +253,7 @@ bool NoMediaAccess(content::WebContents* contents, const content::MediaStreamReq
 }
 
 bool NoClipboardWrite(content::RenderFrameHost* frame) {
-  if (!agent_permission_rule::Refuses(
-          Kind::kClipboardWrite, RuleTabOf(content::WebContents::FromRenderFrameHost(frame)))) {
+  if (!Refused(Kind::kClipboardWrite, TabFacts(frame))) {
     return false;
   }
   NoteRefused(Kind::kClipboardWrite, frame);
@@ -225,8 +262,9 @@ bool NoClipboardWrite(content::RenderFrameHost* frame) {
 
 bool NoFileHandle(content::GlobalRenderFrameHostId id, bool site_storage) {
   content::RenderFrameHost* frame = content::RenderFrameHost::FromID(id);
-  if (!frame || !agent_permission_rule::RefusesFileHandle(
-                    site_storage, RuleTabOf(content::WebContents::FromRenderFrameHost(frame)))) {
+  if (!frame ||
+      !Refused(BC_AGENT_PERMISSION_REFUSES_FILE_HANDLE, Kind::kFileHandle,
+               TabFacts(frame) | Fact(site_storage, BC_AGENT_PERMISSION_FACT_SITE_STORAGE))) {
     return false;
   }
   NoteRefused(Kind::kFileHandle, frame);
@@ -234,9 +272,7 @@ bool NoFileHandle(content::GlobalRenderFrameHostId id, bool site_storage) {
 }
 
 bool NoColorPicker(content::RenderFrameHost* frame) {
-  if (!frame ||
-      !agent_permission_rule::Refuses(
-          Kind::kColorPicker, RuleTabOf(content::WebContents::FromRenderFrameHost(frame)))) {
+  if (!frame || !Refused(Kind::kColorPicker, TabFacts(frame))) {
     return false;
   }
   NoteRefused(Kind::kColorPicker, frame);
@@ -244,8 +280,7 @@ bool NoColorPicker(content::RenderFrameHost* frame) {
 }
 
 bool NoPrint(content::RenderFrameHost* frame, bool by_users_command) {
-  if (!frame || !agent_permission_rule::Refuses(
-                    Kind::kPrint, RuleTabOf(content::WebContents::FromRenderFrameHost(frame)))) {
+  if (!frame || !Refused(Kind::kPrint, TabFacts(frame))) {
     return false;
   }
   if (!by_users_command) {
@@ -255,7 +290,7 @@ bool NoPrint(content::RenderFrameHost* frame, bool by_users_command) {
 }
 
 void ClosePrintPreview(content::WebContents* contents) {
-  if (!contents || !agent_permission_rule::Refuses(Kind::kPrint, RuleTabOf(contents))) {
+  if (!contents || !Refused(Kind::kPrint, TabFacts(contents))) {
     return;
   }
   auto* previews = printing::PrintPreviewDialogController::GetInstance();
@@ -272,15 +307,21 @@ void ClosePrintPreview(content::WebContents* contents) {
 
 bool NoClientCertificate(content::WebContents* contents, bool any_to_offer) {
   if (!contents ||
-      !agent_permission_rule::RefusesClientCertificate(any_to_offer, RuleTabOf(contents))) {
+      !Refused(BC_AGENT_PERMISSION_REFUSES_CLIENT_CERTIFICATE, Kind::kClientCertificate,
+               TabFacts(contents) | Fact(any_to_offer, BC_AGENT_PERMISSION_FACT_ANY_TO_OFFER))) {
     return false;
   }
   NoteRefused(Kind::kClientCertificate, contents->GetOutermostWebContents());
   return true;
 }
 
+bool RefusesPagePopup(content::WebContents* contents, bool system_menu, bool users_press) {
+  return Refused(BC_AGENT_PERMISSION_REFUSES_PAGE_POPUP, Kind::kOther,
+                 TabFacts(contents) | Fact(system_menu, BC_AGENT_PERMISSION_FACT_SYSTEM_MENU) |
+                     Fact(users_press, BC_AGENT_PERMISSION_FACT_USERS_PRESS));
+}
+
 bool NoPagePopup(content::RenderFrameHost* frame, bool system_menu) {
-  using agent_permission_rule::PagePopup;
   if (!frame) {
     return false;
   }
@@ -290,31 +331,25 @@ bool NoPagePopup(content::RenderFrameHost* frame, bool system_menu) {
   const Tab* tab = contents ? Tab::FromWebContents(contents->GetOutermostWebContents()) : nullptr;
   const bool users_press =
       tab && tab->presses().UsersLast(frame->GetPageUkmSourceId(), base::TimeTicks::Now());
-  return agent_permission_rule::RefusesPagePopup(
-      system_menu ? PagePopup::kSystemMenu : PagePopup::kWindow, RuleTabOf(contents), users_press);
+  return RefusesPagePopup(contents, system_menu, users_press);
 }
 
 bool TakesDownloadQuestion(download::DownloadItem* download,
                            const base::FilePath& suggested_path,
                            DownloadConfirmationReason reason,
                            DownloadTargetDeterminerDelegate::ConfirmationCallback* callback) {
-  using agent_permission_rule::DownloadAnswer;
-  using agent_permission_rule::DownloadQuestion;
-  DownloadQuestion question = DownloadQuestion::kPlaceUnusable;
-  if (reason == DownloadConfirmationReason::SAVE_AS) {
-    question = DownloadQuestion::kUsersSaveAs;
-  } else if (reason == DownloadConfirmationReason::PREFERENCE) {
-    question = DownloadQuestion::kUsersSetting;
-  }
-  switch (agent_permission_rule::AnswersDownloadQuestion(
-      question, RuleTabOf(content::DownloadItemUtils::GetWebContents(download)))) {
-    case DownloadAnswer::kLeft:
-      return false;
-    case DownloadAnswer::kGoesOn:
+  const uint32_t facts =
+      TabFacts(content::DownloadItemUtils::GetWebContents(download)) |
+      Fact(reason == DownloadConfirmationReason::SAVE_AS, BC_AGENT_PERMISSION_FACT_USERS_SAVE_AS) |
+      Fact(reason == DownloadConfirmationReason::PREFERENCE,
+           BC_AGENT_PERMISSION_FACT_USERS_SETTING);
+  switch (Answer(BC_AGENT_PERMISSION_DOWNLOAD_QUESTION, Kind::kOther, facts,
+                 BC_AGENT_PERMISSION_DOWNLOAD_CANCELLED)) {
+    case BC_AGENT_PERMISSION_DOWNLOAD_GOES_ON:
       std::move(*callback).Run(DownloadConfirmationResult::CONTINUE_WITHOUT_CONFIRMATION,
                                ui::SelectedFileInfo(suggested_path));
       return true;
-    case DownloadAnswer::kCancelled:
+    case BC_AGENT_PERMISSION_DOWNLOAD_CANCELLED:
       std::move(*callback).Run(DownloadConfirmationResult::CANCELED, ui::SelectedFileInfo());
       return true;
   }
@@ -322,7 +357,7 @@ bool TakesDownloadQuestion(download::DownloadItem* download,
 }
 
 bool NoCast(content::WebContents* contents) {
-  if (!contents || !agent_permission_rule::Refuses(Kind::kCast, RuleTabOf(contents))) {
+  if (!contents || !Refused(Kind::kCast, TabFacts(contents))) {
     return false;
   }
   NoteRefused(Kind::kCast, contents);
@@ -330,8 +365,7 @@ bool NoCast(content::WebContents* contents) {
 }
 
 bool NoShare(content::RenderFrameHost* frame) {
-  if (!frame || !agent_permission_rule::Refuses(
-                    Kind::kShare, RuleTabOf(content::WebContents::FromRenderFrameHost(frame)))) {
+  if (!frame || !Refused(Kind::kShare, TabFacts(frame))) {
     return false;
   }
   NoteRefused(Kind::kShare, frame);
@@ -339,7 +373,7 @@ bool NoShare(content::RenderFrameHost* frame) {
 }
 
 bool NoAppInstall(content::WebContents* contents) {
-  if (!contents || !agent_permission_rule::Refuses(Kind::kAppInstall, RuleTabOf(contents))) {
+  if (!contents || !Refused(Kind::kAppInstall, TabFacts(contents))) {
     return false;
   }
   NoteRefused(Kind::kAppInstall, contents->GetOutermostWebContents());
@@ -347,7 +381,7 @@ bool NoAppInstall(content::WebContents* contents) {
 }
 
 bool NoDigitalIdentity(content::WebContents* contents) {
-  if (!contents || !agent_permission_rule::Refuses(Kind::kDigitalIdentity, RuleTabOf(contents))) {
+  if (!contents || !Refused(Kind::kDigitalIdentity, TabFacts(contents))) {
     return false;
   }
   NoteRefused(Kind::kDigitalIdentity, contents->GetOutermostWebContents());
@@ -355,7 +389,7 @@ bool NoDigitalIdentity(content::WebContents* contents) {
 }
 
 bool NoFederatedSignIn(content::WebContents* contents) {
-  if (!contents || !agent_permission_rule::Refuses(Kind::kFederatedSignIn, RuleTabOf(contents))) {
+  if (!contents || !Refused(Kind::kFederatedSignIn, TabFacts(contents))) {
     return false;
   }
   NoteRefused(Kind::kFederatedSignIn, contents->GetOutermostWebContents());
@@ -363,7 +397,7 @@ bool NoFederatedSignIn(content::WebContents* contents) {
 }
 
 bool NoExtensionInstall(content::WebContents* contents) {
-  if (!contents || !agent_permission_rule::Refuses(Kind::kExtensionInstall, RuleTabOf(contents))) {
+  if (!contents || !Refused(Kind::kExtensionInstall, TabFacts(contents))) {
     return false;
   }
   NoteRefused(Kind::kExtensionInstall, contents->GetOutermostWebContents());
@@ -371,7 +405,7 @@ bool NoExtensionInstall(content::WebContents* contents) {
 }
 
 void CloseTabDialogs(content::WebContents* contents) {
-  if (!contents || !agent_permission_rule::Refuses(Kind::kClientCertificate, RuleTabOf(contents))) {
+  if (!contents || !Refused(Kind::kClientCertificate, TabFacts(contents))) {
     return;
   }
   CastDialog::CloseFor(contents);
@@ -389,8 +423,13 @@ void NoteRefused(agent_permission_rule::Kind kind,
   if (!space) {
     return;
   }
-  const char* reason = agent_permission_rule::EntryReason(cancelled_question, kind,
-                                                          RuleTabOf(contents), HandedOf(frame));
+  const char* reason =
+      Answer(BC_AGENT_PERMISSION_USERS_HOLD_ENTRY, kind,
+             TabFacts(contents) | HandedFacts(frame) |
+                 Fact(cancelled_question, BC_AGENT_PERMISSION_FACT_CANCELLED_QUESTION),
+             0)
+          ? agent_permission_rule::kEntryReasonUsersHold
+          : agent_permission_rule::kEntryReason;
   Entries* entries = Entries::GetOrCreateForCurrentDocument(frame->GetOutermostMainFrame());
   if (!entries->made.First(kind, reason)) {
     return;

@@ -743,6 +743,15 @@ pub unsafe extern "C" fn file_field_done(
     update(move |agents, cx| agents.file_field_done(field, result, count.max(0) as usize, cx));
 }
 
+pub unsafe extern "C" fn agent_permission(
+    _: *mut std::ffi::c_void,
+    question: std::ffi::c_int,
+    kind: std::ffi::c_int,
+    facts: u32,
+) -> std::ffi::c_int {
+    browser::permission::answer(question, kind, facts)
+}
+
 fn tabs(
     copy: unsafe extern "C" fn(bc::bc_id, *mut bc::bc_id, usize) -> usize,
     space: u64,

@@ -18,7 +18,7 @@ Chromium built as Chrome's framework from ungoogled-chromium + `engine/series`.
 
 ## Patch & privacy rules
 
-- Keep Chromium patches minimal hooks; put new logic in `//browser_core`. Domain substitution runs before `series`, so patches needing real hosts write them in full.
+- Keep Chromium patches minimal hooks; put new logic in `//browser_core`, and pure policy in `app/crates/` behind a `bc_host` question the core asks (as `agent_permission` with `woven-agents`' `permission`), so changing it needs no engine build. Domain substitution runs before `series`, so patches needing real hosts write them in full.
 - Lagging platform repos keep rebased copies in `patches/<repo>/` (empty file = dropped patch) and delete that directory once the platform tags the version. Diff Helium/Ardia series each release.
 - **What reaches Google** (Ardia patches):
   1. Security components only (`CRLSet`, `PKI Metadata`, `SSL error assistant`) via `update.googleapis.com` (1 min after launch, every 5 h, CUP + CRX3 verified, no cookies/pings/cohorts; Linux opt-in adds Widevine `oimompecagnajdejgnnjijobebaeigek`).

@@ -115,7 +115,7 @@ pub fn profile_dir_named(name: &str) -> String {
     }
 }
 
-#[allow(non_camel_case_types, dead_code)]
+#[allow(non_camel_case_types, non_upper_case_globals, dead_code)]
 pub mod bc {
     include!(concat!(env!("OUT_DIR"), "/browser_core.rs"));
 }

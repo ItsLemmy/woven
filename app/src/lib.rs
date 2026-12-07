@@ -88,6 +88,7 @@ pub mod boost_editor;
 pub mod boost_style;
 pub mod boosts;
 pub use woven_agents::broom;
+pub use woven_agents::permission;
 pub mod build_info;
 pub mod capture;
 pub mod card_outline;

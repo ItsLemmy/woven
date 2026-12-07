@@ -4,39 +4,6 @@
 
 namespace browser_core::agent_permission_rule {
 
-bool Refuses(Kind kind, const agent_space_rule::Tab& tab) {
-  switch (kind) {
-    case Kind::kLeftAsToday:
-      return false;
-    case Kind::kClipboardWrite:
-      return agent_space_rule::Refuses(agent_space_rule::Ask::kCopy, tab);
-    case Kind::kPrint:
-    case Kind::kClientCertificate:
-    case Kind::kCast:
-    case Kind::kExtensionInstall:
-    case Kind::kFederatedSignIn:
-    case Kind::kShare:
-    case Kind::kAppInstall:
-    case Kind::kDigitalIdentity:
-      return tab.agents && !tab.held;
-    default:
-      return tab.agents;
-  }
-}
-
-bool RefusesAsk(Kind kind, const agent_space_rule::Tab& tab, const Handed& handed) {
-  const bool call = kind == Kind::kCamera || kind == Kind::kMicrophone;
-  const bool users = handed.handed && handed.on_given_origin && tab.held && handed.users_press;
-  return Refuses(kind, tab) && !(call && users);
-}
-
-bool RefusesStatus(Kind kind, const agent_space_rule::Tab& tab, const Handed& handed) {
-  const bool kept = (kind == Kind::kCamera && handed.camera) ||
-                    (kind == Kind::kMicrophone && handed.microphone);
-  return RefusesAsk(kind, tab, handed) &&
-         !(kept && handed.handed && handed.on_given_origin && handed.call_document);
-}
-
 const char* CodeWord(Kind kind) {
   switch (kind) {
     case Kind::kCamera:
@@ -120,19 +87,6 @@ const char* CodeWord(Kind kind) {
   return "other";
 }
 
-bool RefusesClientCertificate(bool any_to_offer, const agent_space_rule::Tab& tab) {
-  return any_to_offer && Refuses(Kind::kClientCertificate, tab);
-}
-
-bool RefusesPagePopup(PagePopup popup, const agent_space_rule::Tab& tab, bool users_press) {
-  switch (popup) {
-    case PagePopup::kSystemMenu:
-    case PagePopup::kWindow:
-      return tab.agents && !tab.held && !users_press;
-  }
-  return false;
-}
-
 namespace {
 
 char Lower(char c) {
@@ -169,7 +123,9 @@ bool ManyLines(std::string_view size) {
   return many;
 }
 
-ShutField FieldOf(const Markup& element) {
+}
+
+ShutField ShutFieldOf(const Markup& element) {
   if (element.tag == "SELECT") {
     return element.multiple || ManyLines(element.size) ? ShutField::kNone : ShutField::kSelect;
   }
@@ -183,26 +139,6 @@ ShutField FieldOf(const Markup& element) {
     if (Is(element.type, type)) {
       return ShutField::kDateOrTime;
     }
-  }
-  return ShutField::kNone;
-}
-
-}
-
-ShutField ShutFieldClicked(const Markup& element, const agent_space_rule::Tab& tab) {
-  const ShutField field = FieldOf(element);
-  switch (field) {
-    case ShutField::kNone:
-      return field;
-    case ShutField::kSelect:
-      return RefusesPagePopup(PagePopup::kSystemMenu, tab, /*users_press=*/false)
-                 ? field
-                 : ShutField::kNone;
-    case ShutField::kDateOrTime:
-    case ShutField::kColor:
-      return RefusesPagePopup(PagePopup::kWindow, tab, /*users_press=*/false)
-                 ? field
-                 : ShutField::kNone;
   }
   return ShutField::kNone;
 }
@@ -221,49 +157,12 @@ std::string_view ShutWord(ShutField field) {
   return "";
 }
 
-DownloadAnswer AnswersDownloadQuestion(DownloadQuestion question,
-                                       const agent_space_rule::Tab& tab) {
-  if (!tab.agents || tab.held) {
-    return DownloadAnswer::kLeft;
-  }
-  switch (question) {
-    case DownloadQuestion::kUsersSaveAs:
-      return DownloadAnswer::kLeft;
-    case DownloadQuestion::kUsersSetting:
-      return DownloadAnswer::kGoesOn;
-    case DownloadQuestion::kPlaceUnusable:
-      return DownloadAnswer::kCancelled;
-  }
-  return DownloadAnswer::kLeft;
-}
-
-bool RefusesFileHandle(bool site_storage, const agent_space_rule::Tab& tab) {
-  return !site_storage && Refuses(Kind::kFileHandle, tab);
-}
-
-const char* EntryReason(bool cancelled_question,
-                        Kind kind,
-                        const agent_space_rule::Tab& tab,
-                        const Handed& handed) {
-  const bool call = kind == Kind::kCamera || kind == Kind::kMicrophone;
-  const bool users = tab.agents && tab.held && handed.handed && handed.on_given_origin &&
-                     handed.users_press;
-  return cancelled_question && call && users ? kEntryReasonUsersHold : kEntryReason;
-}
-
 bool EntriesMade::First(Kind kind, std::string_view reason) {
   std::bitset<kKinds>& made = reason == kEntryReasonUsersHold ? users_hold_made_ : made_;
   const size_t at = static_cast<size_t>(kind);
   const bool first = !made.test(at);
   made.set(at);
   return first;
-}
-
-Taken TakesRequest(bool link_handler_offer, const agent_space_rule::Tab& tab) {
-  if (!tab.agents) {
-    return Taken::kNo;
-  }
-  return link_handler_offer ? Taken::kDropped : Taken::kCancelled;
 }
 
 }

@@ -31,6 +31,7 @@
 #include "browser_core/agent_autofill.h"
 #include "browser_core/agent_file_field.h"
 #include "browser_core/agent_job_voter.h"
+#include "browser_core/agent_permissions.h"
 #include "browser_core/agent_session.h"
 #include "browser_core/agent_space_page.h"
 #include "browser_core/agent_splash_rule.h"
@@ -1084,17 +1085,17 @@ void AgentPage::ReadTrees(uint64_t request, std::vector<Frame> frames, TreesRead
 }
 
 void AgentPage::Click() {
-  const agent_space_rule::Tab tab = RuleTabOf(&GetWebContents());
-  using agent_permission_rule::PagePopup;
-  if (!agent_permission_rule::RefusesPagePopup(PagePopup::kWindow, tab, /*users_press=*/false) &&
-      !agent_permission_rule::RefusesPagePopup(PagePopup::kSystemMenu, tab,
-                                               /*users_press=*/false)) {
+  const bool window = RefusesPagePopup(&GetWebContents(), /*system_menu=*/false,
+                                       /*users_press=*/false);
+  const bool system_menu = RefusesPagePopup(&GetWebContents(), /*system_menu=*/true,
+                                            /*users_press=*/false);
+  if (!window && !system_menu) {
     Press(false);
     return;
   }
   Send("DOM.describeNode", base::DictValue().Set("backendNodeId", NodeOfElement(job_->element)),
        base::BindOnce(
-           [](base::WeakPtr<AgentPage> page, agent_space_rule::Tab tab,
+           [](base::WeakPtr<AgentPage> page, bool window, bool system_menu,
               const base::DictValue* described) {
              if (!page || !page->job_) {
                return;
@@ -1103,16 +1104,18 @@ void AgentPage::Click() {
                const std::string* tag = node->FindString("nodeName");
                const std::optional<std::string> type = AttributeOf(*node, "type");
                const std::optional<std::string> size = AttributeOf(*node, "size");
-               page->job_->shut = agent_permission_rule::ShutFieldClicked(
+               using agent_permission_rule::ShutField;
+               const ShutField field = agent_permission_rule::ShutFieldOf(
                    {.tag = tag ? *tag : std::string_view(),
                     .type = type ? *type : std::string_view(),
                     .multiple = AttributeOf(*node, "multiple").has_value(),
-                    .size = size ? *size : std::string_view()},
-                   tab);
+                    .size = size ? *size : std::string_view()});
+               const bool refused = field == ShutField::kSelect ? system_menu : window;
+               page->job_->shut = refused ? field : ShutField::kNone;
              }
              page->Press(false);
            },
-           weak_factory_.GetWeakPtr(), tab),
+           weak_factory_.GetWeakPtr(), window, system_menu),
        SlotOfElement(job_->element));
 }
 

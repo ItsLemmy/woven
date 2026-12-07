@@ -1202,6 +1202,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         held_page: Some(held_page),
         held_files_chosen: Some(held_files_chosen),
         tab_top_bar_changed: Some(tab_top_bar_changed),
+        agent_permission: Some(agents_core::agent_permission),
         product: CString::new(browser::product::PRODUCT)
             .unwrap_or_default()
             .into_raw(),
