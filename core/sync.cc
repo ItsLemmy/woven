@@ -42,6 +42,7 @@
 #include "base/timer/timer.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "browser_core/edit_keys.h"
 #include "browser_core/hooks.h"
 #include "browser_core/public/browser_core.h"
 #include "browser_core/host.h"
@@ -66,6 +67,7 @@
 #include "chrome/browser/sync/sync_invalidations_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/common/chrome_paths.h"
+#include "components/input/native_web_keyboard_event.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "components/os_crypt/async/common/encryptor.h"
 #include "components/signin/public/identity_manager/access_token_info.h"
@@ -100,6 +102,7 @@
 #include "content/public/browser/network_service_instance.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "crypto/hash.h"
 #include "crypto/kdf.h"
@@ -118,8 +121,11 @@
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/fetch_api.mojom-shared.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/views/controls/webview/unhandled_keyboard_event_handler.h"
 #include "ui/views/controls/webview/webview.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
 #include "ui/views/widget/widget_observer.h"
@@ -225,8 +231,48 @@ scoped_refptr<base::SequencedTaskRunner> FileRunner() {
   return *runner;
 }
 
+#if BUILDFLAG(IS_MAC)
+bool RunMacEditKey(content::WebContents* contents, const input::NativeWebKeyboardEvent& event) {
+  if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) {
+    return false;
+  }
+  const int modifiers = event.GetModifiers();
+  switch (MacEditKeyOf({.command = (modifiers & blink::WebInputEvent::kMetaKey) != 0,
+                        .shift = (modifiers & blink::WebInputEvent::kShiftKey) != 0,
+                        .control = (modifiers & blink::WebInputEvent::kControlKey) != 0,
+                        .option = (modifiers & blink::WebInputEvent::kAltKey) != 0,
+                        .key_code = event.windows_key_code})) {
+    case EditKey::kNone:
+      return false;
+    case EditKey::kUndo:
+      contents->Undo();
+      break;
+    case EditKey::kRedo:
+      contents->Redo();
+      break;
+    case EditKey::kCut:
+      contents->Cut();
+      break;
+    case EditKey::kCopy:
+      contents->Copy();
+      break;
+    case EditKey::kPaste:
+      contents->Paste();
+      break;
+    case EditKey::kPasteAndMatchStyle:
+      contents->PasteAndMatchStyle();
+      break;
+    case EditKey::kSelectAll:
+      contents->SelectAll();
+      break;
+  }
+  return true;
+}
+#endif
+
 class SignInWindow : public views::WidgetObserver,
                      public content::WebContentsObserver,
+                     public content::WebContentsDelegate,
                      public web_modal::WebContentsModalDialogManagerDelegate,
                      public web_modal::WebContentsModalDialogHost {
  public:
@@ -267,6 +313,7 @@ class SignInWindow : public views::WidgetObserver,
     widget_observation_.Observe(widget_.get());
     content::WebContents* contents = web_view_->GetWebContents();
     Observe(contents);
+    contents->SetDelegate(this);
     web_modal::WebContentsModalDialogManager::CreateForWebContents(contents);
     web_modal::WebContentsModalDialogManager::FromWebContents(contents)->SetDelegate(this);
     web_view_->LoadInitialURL(url);
@@ -277,7 +324,7 @@ class SignInWindow : public views::WidgetObserver,
     for (web_modal::ModalDialogHostObserver& observer : dialog_observers_) {
       observer.OnHostDestroying();
     }
-    Observe(nullptr);
+    Detach();
     widget_observation_.Reset();
     web_view_ = nullptr;
     widget_.reset();
@@ -337,8 +384,27 @@ class SignInWindow : public views::WidgetObserver,
                << web_contents()->GetLastCommittedURL().path();
   }
 
-  void OnWidgetDestroying(views::Widget* widget) override {
+  void Detach() {
+    if (content::WebContents* contents = web_contents()) {
+      contents->SetDelegate(nullptr);
+    }
     Observe(nullptr);
+  }
+
+  bool HandleKeyboardEvent(content::WebContents* source,
+                           const input::NativeWebKeyboardEvent& event) override {
+#if BUILDFLAG(IS_MAC)
+    if (RunMacEditKey(source, event)) {
+      return true;
+    }
+#endif
+    views::FocusManager* focus_manager = widget_ ? widget_->GetFocusManager() : nullptr;
+    return focus_manager &&
+           unhandled_keyboard_event_handler_.HandleKeyboardEvent(event, focus_manager);
+  }
+
+  void OnWidgetDestroying(views::Widget* widget) override {
+    Detach();
     widget_observation_.Reset();
     Closed();
   }
@@ -374,6 +440,7 @@ class SignInWindow : public views::WidgetObserver,
   std::unique_ptr<views::Widget> widget_;
   base::ScopedObservation<views::Widget, views::WidgetObserver> widget_observation_{this};
   base::ObserverList<web_modal::ModalDialogHostObserver> dialog_observers_;
+  views::UnhandledKeyboardEventHandler unhandled_keyboard_event_handler_;
 };
 
 class RelayInvalidations : public syncer::SyncInvalidationsService {

@@ -1,4 +1,4 @@
-use browser::agents::bridge;
+use woven_agents::bridge;
 
 fn main() {
     let Some(socket) = std::env::args_os().nth(1) else {

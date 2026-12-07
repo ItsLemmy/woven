@@ -204,6 +204,13 @@ source_set("sync_trouble") {
   public_deps = [ "//components/sync" ]
 }
 
+source_set("edit_keys") {
+  sources = [
+    "edit_keys.cc",
+    "edit_keys.h",
+  ]
+}
+
 source_set("sync_relay_wait") {
   sources = [
     "sync_relay_wait.cc",
@@ -1290,6 +1297,7 @@ source_set("browser_core") {
     ":sync_sign_in",
     ":sync_today_folders",
     ":sync_relay_wait",
+    ":edit_keys",
     ":sync_trouble",
     ":link_card_rule",
     ":launch_space_rule",
@@ -1690,6 +1698,7 @@ test("browser_core_unittests") {
     "sync_spaces_index_unittest.cc",
     "sync_spaces_newer_unittest.cc",
     "sync_today_folders_unittest.cc",
+    "edit_keys_unittest.cc",
     "sync_trouble_unittest.cc",
     "sync_updates_unittest.cc",
     "system_stores_unittest.cc",
@@ -1785,6 +1794,7 @@ test("browser_core_unittests") {
     ":sync_sign_in",
     ":sync_today_folders",
     ":sync_relay_wait",
+    ":edit_keys",
     ":sync_trouble",
     ":link_card_rule",
     ":share_snapshot",
