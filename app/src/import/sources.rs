@@ -165,6 +165,15 @@ pub const BROWSERS: &[Browser] = &[
         ],
     },
     Browser {
+        name: "ilo",
+        family: Chromium,
+        paths: &[
+            (Mac, Support, "ilo"),
+            (Windows, Local, "ilo/User Data"),
+            (Linux, Config, "ilo"),
+        ],
+    },
+    Browser {
         name: "Firefox",
         family: Firefox,
         paths: &[

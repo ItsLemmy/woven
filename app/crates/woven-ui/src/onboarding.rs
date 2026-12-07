@@ -3,15 +3,16 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Background, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, Focusable, FontWeight, Render, SharedString, Stateful, Subscription, Svg, Toggled,
-    Window, WindowAppearance, canvas, div, fill, linear_color_stop, linear_gradient, point,
-    prelude::*, px, relative, rgba, size, svg,
+    FocusHandle, Focusable, FontWeight, Render, SharedString, Subscription, Svg, Toggled, Window,
+    WindowAppearance, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px,
+    relative, rgba, size, svg,
 };
 use woven_primitives as wp;
 use woven_primitives::controls::RadioGroupPart;
 use woven_primitives::prelude::{Key, Primitive};
 use woven_text_input::{Colors, TextInput};
 
+use crate::rail::{LIGHT_GREEN, LIGHT_RED, LIGHT_YELLOW};
 use crate::skin;
 use crate::tokens::{SurfaceStyle, Theme};
 
@@ -280,9 +281,36 @@ pub enum Browser {
     Edge,
     Firefox,
     Brave,
+    Ilo,
+    Dia,
+    Vivaldi,
+    Opera,
+    Chromium,
+    Helium,
+    Zen,
+    LibreWolf,
 }
 
+pub const OFFERED: usize = 4;
+
 impl Browser {
+    pub const ALL: [Browser; 14] = [
+        Browser::Arc,
+        Browser::Chrome,
+        Browser::Safari,
+        Browser::Edge,
+        Browser::Firefox,
+        Browser::Brave,
+        Browser::Ilo,
+        Browser::Dia,
+        Browser::Vivaldi,
+        Browser::Opera,
+        Browser::Chromium,
+        Browser::Helium,
+        Browser::Zen,
+        Browser::LibreWolf,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Browser::Arc => "Arc",
@@ -291,7 +319,21 @@ impl Browser {
             Browser::Edge => "Edge",
             Browser::Firefox => "Firefox",
             Browser::Brave => "Brave",
+            Browser::Ilo => "ilo",
+            Browser::Dia => "Dia",
+            Browser::Vivaldi => "Vivaldi",
+            Browser::Opera => "Opera",
+            Browser::Chromium => "Chromium",
+            Browser::Helium => "Helium",
+            Browser::Zen => "Zen",
+            Browser::LibreWolf => "LibreWolf",
         }
+    }
+
+    pub fn named(name: &str) -> Option<Browser> {
+        Browser::ALL
+            .into_iter()
+            .find(|browser| browser.name() == name)
     }
 
     pub fn badge(self) -> u32 {
@@ -302,7 +344,23 @@ impl Browser {
             Browser::Edge => 0x0EA5E9FF,
             Browser::Firefox => 0xEA580CFF,
             Browser::Brave => 0xF97316FF,
+            Browser::Ilo => 0x18181BFF,
+            Browser::Dia => 0x7C3AEDFF,
+            Browser::Vivaldi => 0xDC2626FF,
+            Browser::Opera => 0xE11D48FF,
+            Browser::Chromium => 0x3B82F6FF,
+            Browser::Helium => 0x0F766EFF,
+            Browser::Zen => 0x52525BFF,
+            Browser::LibreWolf => 0x2563EBFF,
         }
+    }
+
+    fn letter(self) -> String {
+        self.name()
+            .chars()
+            .take(1)
+            .flat_map(char::to_uppercase)
+            .collect()
     }
 }
 
@@ -409,17 +467,27 @@ pub fn surface_label(style: SurfaceStyle) -> &'static str {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SidebarMode {
     #[default]
-    AutoHide,
-    Pinned,
+    Compact,
+    Expanded,
 }
 
+pub const RAIL_COMPACT: f32 = 48.;
+pub const RAIL_EXPANDED: f32 = 260.;
+
 impl SidebarMode {
-    pub const ALL: [SidebarMode; 2] = [SidebarMode::AutoHide, SidebarMode::Pinned];
+    pub const ALL: [SidebarMode; 2] = [SidebarMode::Compact, SidebarMode::Expanded];
 
     pub fn label(self) -> &'static str {
         match self {
-            SidebarMode::AutoHide => "Auto-hide",
-            SidebarMode::Pinned => "Pinned",
+            SidebarMode::Compact => "Compact",
+            SidebarMode::Expanded => "Expanded",
+        }
+    }
+
+    pub fn width(self) -> f32 {
+        match self {
+            SidebarMode::Compact => RAIL_COMPACT,
+            SidebarMode::Expanded => RAIL_EXPANDED,
         }
     }
 }
@@ -491,6 +559,13 @@ impl Provider {
         match self {
             Provider::Anthropic => "Anthropic · Claude",
             Provider::OpenAi => "OpenAI · Codex",
+        }
+    }
+
+    pub fn cli(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "Claude",
+            Provider::OpenAi => "Codex",
         }
     }
 
@@ -731,6 +806,23 @@ pub struct OnboardingConfig {
 pub struct Detected {
     pub browser: Browser,
     pub profiles: Vec<String>,
+    pub kinds: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Account {
+    #[default]
+    Out,
+    Waiting,
+    In(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Link {
+    #[default]
+    Out,
+    SigningIn,
+    In,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -756,7 +848,7 @@ pub struct Favorite {
 #[derive(Clone, Debug, PartialEq)]
 pub enum OnboardingAction {
     Step(Step),
-    SyncWithEmail(String),
+    SyncSignIn,
     StartWithoutAccount,
     SelfHostedSync,
     ChooseBrowser(Browser),
@@ -769,14 +861,12 @@ pub enum OnboardingAction {
     AddressPill(AddressPill),
     NameSpace(String),
     Connect(Provider),
-    Disconnect(Provider),
+    CancelSignIn(Provider),
     AddProvider,
     DefaultModel(Model),
     Effort(Effort),
-    PrivateAgents(bool),
     Vault(Vault),
     InstallVault(Vault),
-    AgentAutofill(bool),
     InstallCli {
         path: &'static str,
         mcp: bool,
@@ -798,6 +888,7 @@ pub struct OnboardingState {
     pub os_dark: bool,
     pub step: Step,
     pub sync: Option<SyncChoice>,
+    pub account: Account,
     pub browser: Browser,
     pub detected: Vec<Detected>,
     pub import: ImportPhase,
@@ -809,12 +900,11 @@ pub struct OnboardingState {
     pub address: AddressPill,
     pub space: String,
     pub connected: Vec<Provider>,
+    pub signing_in: Vec<Provider>,
     pub model: Option<Model>,
     pub effort: Effort,
-    pub private_agents: bool,
     pub vault: Vault,
     pub opened_vaults: Vec<Vault>,
-    pub agent_autofill: bool,
     pub cli: CliInstallState,
     pub mcp: bool,
     pub mcp_mode: McpMode,
@@ -832,29 +922,23 @@ impl OnboardingState {
             os_dark,
             step: Step::Welcome,
             sync: None,
+            account: Account::Out,
             browser: os.browsers()[0],
             detected: Vec::new(),
             import: ImportPhase::Idle,
             brought: None,
-            favorites: SEED_FAVORITES
-                .iter()
-                .map(|name| Favorite {
-                    name: (*name).into(),
-                    kept: true,
-                })
-                .collect(),
+            favorites: Vec::new(),
             appearance: Appearance::Auto,
             surface: SurfaceStyle::Glass,
-            sidebar: SidebarMode::AutoHide,
+            sidebar: SidebarMode::Compact,
             address: AddressPill::Smart,
             space: DEFAULT_SPACE.into(),
             connected: Vec::new(),
+            signing_in: Vec::new(),
             model: None,
             effort: Effort::Medium,
-            private_agents: false,
             vault: os.vaults()[0],
             opened_vaults: Vec::new(),
-            agent_autofill: true,
             cli: CliInstallState::Ready,
             mcp: true,
             mcp_mode: McpMode::ReadOnly,
@@ -894,11 +978,70 @@ impl OnboardingState {
             .map(|each| each.profiles.as_slice())
     }
 
+    pub fn kinds(&self, browser: Browser) -> Option<&[String]> {
+        (self.detected.iter())
+            .find(|each| each.browser == browser)
+            .map(|each| each.kinds.as_slice())
+    }
+
+    pub fn here(&self, browser: Browser) -> bool {
+        self.profiles(browser).is_some()
+    }
+
+    pub fn offered(&self) -> Vec<Browser> {
+        let found = self.detected.iter().map(|each| each.browser);
+        let mut offered: Vec<Browser> = Vec::new();
+        for browser in found.chain(self.os().browsers().iter().copied()) {
+            if offered.len() < OFFERED && !offered.contains(&browser) {
+                offered.push(browser);
+            }
+        }
+        if !offered.contains(&self.browser)
+            && let Some(last) = offered.last_mut()
+        {
+            *last = self.browser;
+        }
+        offered
+    }
+
+    pub fn link(&self, provider: Provider) -> Link {
+        match (
+            self.connected.contains(&provider),
+            self.signing_in.contains(&provider),
+        ) {
+            (true, _) => Link::In,
+            (false, true) => Link::SigningIn,
+            (false, false) => Link::Out,
+        }
+    }
+
+    pub fn linked(&mut self, provider: Provider, link: Link) {
+        self.signing_in.retain(|each| *each != provider);
+        self.connected.retain(|each| *each != provider);
+        match link {
+            Link::Out => {}
+            Link::SigningIn => self.signing_in.push(provider),
+            Link::In => self.connected.push(provider),
+        }
+        let kept = self
+            .model
+            .filter(|model| self.connected.contains(&model.provider));
+        self.model = kept
+            .or_else(|| (self.connected.first()).and_then(|first| first.models().first().copied()));
+    }
+
+    pub fn account_changed(&mut self, account: Account) {
+        if let Account::In(_) = account {
+            if self.step == Step::Welcome && self.account != account {
+                self.step = Step::Browser;
+            }
+            self.sync = Some(SyncChoice::Email);
+        }
+        self.account = account;
+    }
+
     pub fn browser_cue(&self, browser: Browser) -> String {
-        let plural = |n: usize, one: &str, many: &str| match n {
-            1 => format!("1 {one}"),
-            n => format!("{n} {many}"),
-        };
+        let plural = counted;
         match (&self.brought, self.import) {
             (Some(brought), ImportPhase::Done) if browser == self.browser => format!(
                 "{} · {}",
@@ -938,7 +1081,13 @@ impl OnboardingState {
     pub fn act(&mut self, action: &OnboardingAction) {
         match action {
             OnboardingAction::Step(step) => self.step = *step,
-            OnboardingAction::SyncWithEmail(_) => self.chose_sync(SyncChoice::Email),
+            OnboardingAction::SyncSignIn => {
+                self.sync = Some(SyncChoice::Email);
+                match self.account {
+                    Account::In(_) => self.step = Step::Browser,
+                    Account::Out | Account::Waiting => self.account = Account::Waiting,
+                }
+            }
             OnboardingAction::StartWithoutAccount => self.chose_sync(SyncChoice::NoAccount),
             OnboardingAction::SelfHostedSync => self.chose_sync(SyncChoice::SelfHosted),
             OnboardingAction::ChooseBrowser(browser) => {
@@ -949,7 +1098,7 @@ impl OnboardingState {
                 }
             }
             OnboardingAction::Import(browser) => {
-                if !self.importing() {
+                if !self.importing() && self.here(*browser) {
                     self.browser = *browser;
                     self.import = ImportPhase::Importing { progress: 0. };
                 }
@@ -966,20 +1115,13 @@ impl OnboardingState {
             OnboardingAction::AddressPill(address) => self.address = *address,
             OnboardingAction::NameSpace(name) => self.space = name.trim().to_string(),
             OnboardingAction::Connect(provider) => {
-                if !self.connected.contains(provider) {
-                    self.connected.push(*provider);
-                }
-                if self.model.is_none() {
-                    self.model = provider.models().first().copied();
+                if self.link(*provider) == Link::Out {
+                    self.linked(*provider, Link::SigningIn);
                 }
             }
-            OnboardingAction::Disconnect(provider) => {
-                self.connected.retain(|connected| connected != provider);
-                if self.model.is_some_and(|model| model.provider == *provider) {
-                    self.model = self
-                        .connected
-                        .first()
-                        .and_then(|other| other.models().first().copied());
+            OnboardingAction::CancelSignIn(provider) => {
+                if self.link(*provider) == Link::SigningIn {
+                    self.linked(*provider, Link::Out);
                 }
             }
             OnboardingAction::AddProvider => {}
@@ -989,7 +1131,6 @@ impl OnboardingState {
                 }
             }
             OnboardingAction::Effort(effort) => self.effort = *effort,
-            OnboardingAction::PrivateAgents(on) => self.private_agents = *on,
             OnboardingAction::Vault(vault) => self.vault = *vault,
             OnboardingAction::InstallVault(vault) => {
                 self.vault = *vault;
@@ -997,7 +1138,6 @@ impl OnboardingState {
                     self.opened_vaults.push(*vault);
                 }
             }
-            OnboardingAction::AgentAutofill(on) => self.agent_autofill = *on,
             OnboardingAction::InstallCli { .. } => {
                 if self.cli == CliInstallState::Ready {
                     self.cli = CliInstallState::Installing { step: 0 };
@@ -1138,14 +1278,7 @@ impl OnboardingState {
                 Some(model) => (model.label.into(), "default".into()),
                 None => ("No model".into(), "yet".into()),
             },
-            (
-                self.vault.short().into(),
-                match self.agent_autofill {
-                    true => "autofill",
-                    false => "hands back",
-                }
-                .into(),
-            ),
+            (self.vault.short().into(), "hands back".into()),
             (
                 match self.cli {
                     CliInstallState::Installed => "CLI & MCP",
@@ -1194,7 +1327,6 @@ pub struct OnboardingView {
     host: Rc<dyn OnboardingHost>,
     state: OnboardingState,
     space_input: Entity<TextInput>,
-    email_input: Entity<TextInput>,
     focus_handle: FocusHandle,
     frame: Option<Instant>,
     worn: Option<bool>,
@@ -1213,7 +1345,6 @@ impl OnboardingView {
         let space_input = cx.new(|cx| {
             TextInput::new(DEFAULT_SPACE, cx).with_text(SharedString::from(state.space.clone()))
         });
-        let email_input = cx.new(|cx| TextInput::new("Email for end-to-end encrypted sync…", cx));
         cx.observe(&space_input, |view, input, cx| {
             view.state.space = input.read(cx).text().to_string();
             cx.notify();
@@ -1227,7 +1358,6 @@ impl OnboardingView {
             host,
             state,
             space_input,
-            email_input,
             focus_handle: cx.focus_handle(),
             frame: None,
             worn: None,
@@ -1287,12 +1417,10 @@ impl OnboardingView {
         }
         self.worn = Some(dark);
         let placeholder = rgba(self.state.palette().ink3);
-        for input in [&self.space_input, &self.email_input] {
-            input.update(cx, |input, cx| {
-                input.wear(Colors::placeholder(placeholder));
-                cx.notify();
-            });
-        }
+        self.space_input.update(cx, |input, cx| {
+            input.wear(Colors::placeholder(placeholder));
+            cx.notify();
+        });
     }
 
     fn mono(&self) -> SharedString {
@@ -1375,33 +1503,6 @@ impl OnboardingView {
         }))
     }
 
-    fn switch_row(
-        &self,
-        p: &'static Palette,
-        id: &'static str,
-        (title, sub): (&'static str, &'static str),
-        on: bool,
-        to: fn(bool) -> OnboardingAction,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        row(p, false)
-            .id(id)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(said(title)),
-                    )
-                    .child(sub_text(p, sub)),
-            )
-            .child(self.toggle(p, format!("{id}-switch"), on, to, cx))
-            .on_click(self.click(to(!on), cx))
-    }
-
     fn rail(&mut self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
         let step = self.state.step;
         let body = match step {
@@ -1463,6 +1564,15 @@ impl OnboardingView {
                 let browser = self.state.browser;
                 let skip = skip(OnboardingAction::SkipImport);
                 match self.state.import {
+                    ImportPhase::Idle if !self.state.here(browser) => {
+                        let words = said(format!("{} isn't here", browser.name()));
+                        div().child(skip).child(
+                            button(p, "woven-onboarding-import", Kind::Plain, move |face| {
+                                face.text_color(rgba(p.ink3)).child(words.clone())
+                            })
+                            .disabled(true),
+                        )
+                    }
                     ImportPhase::Idle => {
                         let words = said(format!("Import from {}", browser.name()));
                         div().child(skip).child(
@@ -1504,7 +1614,7 @@ impl OnboardingView {
 
     fn browser_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
         let state = &self.state;
-        let browsers = state.os().browsers();
+        let browsers: Rc<[Browser]> = state.offered().into();
         let cues: Rc<[(Browser, SharedString, bool)]> = (browsers.iter())
             .map(|&browser| {
                 let found = state.profiles(browser).is_some();
@@ -1541,7 +1651,7 @@ impl OnboardingView {
                                     browser.badge(),
                                     30.,
                                     8.,
-                                    Mark::Letter(&browser.name()[..1], 13.),
+                                    Mark::Text(browser.letter(), 13.),
                                 ))
                                 .when(item.checked, |top| top.child(check(p))),
                         )
@@ -1604,12 +1714,54 @@ impl OnboardingView {
                     view.act(OnboardingAction::KeepFavorite(at, kept), cx);
                 }))
         });
-        div().child(cards).child(
-            div()
-                .mt(px(22.))
-                .child(kicker(p, "PINNED FAVORITES TO CARRY OVER").mb(px(8.)))
+        let browser = state.browser;
+        let favorites: Vec<_> = favorites.collect();
+        let summary = match (state.import, favorites.is_empty()) {
+            (ImportPhase::Done, false) => div()
+                .child(kicker(p, "FAVORITES TO CARRY OVER").mb(px(8.)))
                 .child(group(p).children(favorites)),
-        )
+            (ImportPhase::Done, true) => div().child(kicker(p, "FAVORITES")).child(
+                sub_text(
+                    p,
+                    format!("{} had no Favorites to carry over.", browser.name()),
+                )
+                .mt(px(6.)),
+            ),
+            _ => match state.kinds(browser) {
+                Some(kinds) if !kinds.is_empty() => {
+                    let rows = kinds.iter().map(|kind| {
+                        row(p, false)
+                            .min_h(px(34.))
+                            .child(arrow("icons/check.svg", 13., p.ink3))
+                            .child(div().flex_1().min_w_0().child(said(kind.clone())))
+                    });
+                    div()
+                        .child(
+                            div()
+                                .mb(px(8.))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgba(p.ink3))
+                                .child(said(format!(
+                                    "WHAT COMES OVER FROM {}",
+                                    browser.name().to_uppercase()
+                                ))),
+                        )
+                        .child(group(p).children(rows))
+                }
+                _ => div().child(kicker(p, "NOTHING TO IMPORT HERE")).child(
+                    sub_text(
+                        p,
+                        format!(
+                            "{} isn't on this machine. Pick a browser found here, or skip.",
+                            browser.name()
+                        ),
+                    )
+                    .mt(px(6.)),
+                ),
+            },
+        };
+        div().child(cards).child(summary.mt(px(22.)))
     }
 
     fn material_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
@@ -1694,18 +1846,24 @@ impl OnboardingView {
     fn agent_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
         let state = &self.state;
         let rows = Provider::ALL.iter().enumerate().map(|(at, &provider)| {
-            let connected = state.connected.contains(&provider);
-            let action = match connected {
-                true => OnboardingAction::Disconnect(provider),
-                false => OnboardingAction::Connect(provider),
+            let link = state.link(provider);
+            let connected = link == Link::In;
+            let action = match link {
+                Link::In | Link::SigningIn => OnboardingAction::CancelSignIn(provider),
+                Link::Out => OnboardingAction::Connect(provider),
             };
             let (color, mark) = provider.badge();
             let label = said(provider.label());
-            let sub = said(match connected {
-                true => "Signed in via sandboxed session",
-                false => "Sign in with your own account",
+            let sub = said(match link {
+                Link::In => format!("Connected via local {} CLI", provider.cli()),
+                Link::SigningIn => "Signing in… finish in the window that opened".into(),
+                Link::Out => "Sign in with your own account".into(),
             });
-            let sign_in = (!connected).then(|| said("Sign in"));
+            let sign_in = match link {
+                Link::In => None,
+                Link::SigningIn => Some(said("Cancel")),
+                Link::Out => Some(said("Sign in")),
+            };
             skin::button(
                 ("woven-onboarding-provider", at),
                 p.ink,
@@ -1735,6 +1893,7 @@ impl OnboardingView {
                         })
                 },
             )
+            .disabled(connected)
             .on_press(self.click(action, cx))
         });
         let rows: Vec<_> = rows.collect();
@@ -1884,17 +2043,6 @@ impl OnboardingView {
                     .child(picker)
                     .children(menu),
             )
-            .child(group(p).mt(px(14.)).child(self.switch_row(
-                p,
-                "woven-onboarding-private-agents",
-                (
-                    "Allow threads in Private windows",
-                    "Off by default. Normal agents never see Private tabs.",
-                ),
-                state.private_agents,
-                OnboardingAction::PrivateAgents,
-                cx,
-            )))
     }
 
     fn password_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
@@ -1998,19 +2146,17 @@ impl OnboardingView {
                     view.act(OnboardingAction::Vault(vault), cx);
                 }
             }));
-        div()
-            .child(picks)
-            .child(group(p).mt(px(18.)).child(self.switch_row(
-            p,
-            "woven-onboarding-autofill",
-            (
-                "Let agents request password autofill",
-                "Prompts your extension to fill a login — raw passwords stay inside your vault.",
-            ),
-            state.agent_autofill,
-            OnboardingAction::AgentAutofill,
-            cx,
-        )))
+        div().child(picks).child(
+            div()
+                .mt(px(18.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.5))
+                .text_color(rgba(p.ink2))
+                .child(arrow("icons/shield.svg", 14., p.ink2))
+                .child(said("Agents get sessions, never passwords.")),
+        )
     }
 
     fn cli_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
@@ -2160,29 +2306,53 @@ impl OnboardingView {
     fn welcome(&self, p: &'static Palette, room: gpui::Size<f32>, cx: &mut Context<Self>) -> Div {
         let state = &self.state;
         let stage_room = size(room.width - WELCOME_RAIL, room.height);
-        let go_words = said("Continue");
-        let email_shape = Shape {
+        let sync_shape = Shape {
             height: FIELD,
             pad: 22.,
             ..Kind::Primary.shape()
         };
-        let continue_email = shaped(
+        let (sync_words, sync_note, waiting) = match &state.account {
+            Account::Out => (
+                "Sign in to sync",
+                "Email code, Google, or passkey · end-to-end encrypted".to_string(),
+                false,
+            ),
+            Account::Waiting => (
+                "Waiting for sign-in…",
+                "Finish in the sign-in window. You can keep going; sync turns on once it's done."
+                    .to_string(),
+                true,
+            ),
+            Account::In(email) if email.is_empty() => {
+                ("Continue", "Signed in · sync is on".to_string(), false)
+            }
+            Account::In(email) => (
+                "Continue",
+                format!("Signed in as {email} · sync is on"),
+                false,
+            ),
+        };
+        let sync_words = said(sync_words);
+        let sync = shaped(
             p,
-            "woven-onboarding-email",
-            Kind::Primary,
-            email_shape,
-            move |face| {
-                face.child(go_words.clone()).child(arrow(
+            "woven-onboarding-sync",
+            match waiting {
+                true => Kind::Plain,
+                false => Kind::Primary,
+            },
+            sync_shape,
+            move |face| match waiting {
+                true => face.text_color(rgba(p.ink2)).child(sync_words.clone()),
+                false => face.child(sync_words.clone()).child(arrow(
                     "icons/arrow-right.svg",
                     14.,
                     p.button_ink,
-                ))
+                )),
             },
         )
-        .on_press(cx.listener(|view, _: &ClickEvent, _, cx| {
-            let email = view.email_input.read(cx).text().trim().to_string();
-            view.act(OnboardingAction::SyncWithEmail(email), cx);
-        }));
+        .flex_1()
+        .disabled(waiting)
+        .on_press(self.click(OnboardingAction::SyncSignIn, cx));
         let rail = div()
             .relative()
             .flex_none()
@@ -2232,13 +2402,8 @@ impl OnboardingView {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(field(p).flex_1().child(self.email_input.clone()))
-                            .child(continue_email),
-                    )
+                    .child(div().flex().child(sync))
+                    .child(sub_text(p, sync_note).mt(px(-4.)))
                     .child(
                         div()
                             .mt(px(2.))
@@ -2246,7 +2411,10 @@ impl OnboardingView {
                             .items_center()
                             .gap(px(10.))
                             .child({
-                                let words = said("Start without an account");
+                                let words = said(match waiting {
+                                    true => "Keep going while you sign in",
+                                    false => "Start without an account",
+                                });
                                 button(p, "woven-onboarding-no-account", Kind::Plain, move |face| {
                                     face.child(words.clone())
                                 })
@@ -2298,10 +2466,9 @@ impl OnboardingView {
             look,
             size(940., fit(680., stage_room.height, 80.)),
             HOME,
-            Page::Editorial {
+            Page {
                 kicker: HOME.to_uppercase(),
                 title: "The browser disappears when you read.",
-                links: false,
             },
         );
         div()
@@ -2538,10 +2705,9 @@ impl OnboardingView {
                 look,
                 fitted(780., 580.),
                 HOME,
-                Page::Editorial {
+                Page {
                     kicker: state.space_name().to_uppercase(),
                     title: "Built to stay fast and stay yours.",
-                    links: true,
                 },
             )
             .into_any_element(),
@@ -3030,7 +3196,7 @@ fn framed(p: &Palette, content: impl IntoElement) -> Div {
 struct Look {
     dark: bool,
     surface: SurfaceStyle,
-    pinned: bool,
+    sidebar: SidebarMode,
     smart: bool,
     os: HostOs,
 }
@@ -3040,10 +3206,21 @@ impl Look {
         Look {
             dark: state.dark(),
             surface: state.surface,
-            pinned: state.sidebar == SidebarMode::Pinned,
+            sidebar: state.sidebar,
             smart: state.address == AddressPill::Smart,
             os: state.os(),
         }
+    }
+
+    fn expanded(self) -> Look {
+        Look {
+            sidebar: SidebarMode::Expanded,
+            ..self
+        }
+    }
+
+    fn rail(self) -> f32 {
+        self.sidebar.width()
     }
 
     fn ink(self) -> u32 {
@@ -3105,6 +3282,20 @@ impl Look {
             ],
         }
     }
+
+    fn lens(self) -> u32 {
+        match self.dark {
+            true => 0xFFFFFF1F,
+            false => 0xFFFFFFFF,
+        }
+    }
+
+    fn lens_shadows(self) -> Vec<BoxShadow> {
+        match self.dark {
+            true => vec![highlight(0xFFFFFF26)],
+            false => vec![cast(0x16161814, 1., 3.), ring(0x1616180F, 0.5)],
+        }
+    }
 }
 
 fn bwin(look: Look, room: gpui::Size<f32>) -> Div {
@@ -3127,6 +3318,16 @@ fn bwin(look: Look, room: gpui::Size<f32>) -> Div {
         })
 }
 
+fn pane(look: Look) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .left(px(look.rail()))
+        .overflow_hidden()
+}
+
 fn whisper(look: Look, host: &'static str) -> Div {
     let pill = match look.smart {
         true => div()
@@ -3137,6 +3338,7 @@ fn whisper(look: Look, host: &'static str) -> Div {
             .rounded_full()
             .text_size(px(11.))
             .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
             .text_color(rgba(look.soft(if look.dark { 0.76 } else { 0.70 })))
             .bg(rgba(if look.dark { 0x1C1F26DB } else { 0xFCFCFDE0 }))
             .shadow(look.glass_shadows(6.))
@@ -3163,185 +3365,305 @@ struct Fav {
     shown: f32,
 }
 
-fn sheet(look: Look, spaces: Div, favorites: Vec<Fav>, tabs: Vec<(String, f32)>) -> Div {
-    let favorite = |fav: Option<&Fav>| {
-        let well = div()
-            .flex_1()
-            .min_w_0()
-            .h(px(32.))
-            .px(px(9.))
+fn lights(look: Look) -> Div {
+    let light = |color: u32, side: f32| div().size(px(side)).rounded_full().bg(rgba(color));
+    let lit = [LIGHT_RED, LIGHT_YELLOW, LIGHT_GREEN];
+    match (look.os, look.sidebar) {
+        (HostOs::MacOs, SidebarMode::Compact) => {
+            let at = [(8., 9.), (20., 9.), (14., 19.4)];
+            let mut triad = div().relative().w(px(30.)).h(px(30.));
+            for ((x, y), color) in at.into_iter().zip(lit) {
+                triad = triad.child(light(color, 10.).absolute().left(px(x)).top(px(y)));
+            }
+            triad
+        }
+        (HostOs::MacOs, SidebarMode::Expanded) => div()
+            .flex()
+            .gap(px(8.))
+            .children(lit.map(|color| light(color, 12.))),
+        _ => div()
+            .size(px(30.))
             .flex()
             .items_center()
-            .gap(px(7.))
-            .rounded(px(9.))
-            .bg(rgba(look.soft(if look.dark { 0.06 } else { 0.045 })))
-            .text_size(px(11.5))
-            .font_weight(FontWeight::MEDIUM);
-        match fav {
-            Some(fav) => {
-                let (letter, color) = mark_of(&fav.name);
-                arrive(
-                    well.child(badge(color, 15., 4., Mark::Text(letter, 8.5)))
-                        .child(div().truncate().child(said(fav.name.clone()))),
-                    fav.shown,
-                )
-            }
-            None => well,
-        }
-    };
-    let pair = |first: Option<&Fav>, second: Option<&Fav>| {
+            .justify_center()
+            .child(light(look.soft(0.30), 8.)),
+    }
+}
+
+fn sheet(
+    look: Look,
+    spaces: Div,
+    favorites: Vec<Fav>,
+    tabs: Vec<(String, f32)>,
+    empty: Option<SharedString>,
+) -> Div {
+    let rail = div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .bottom_0()
+        .w(px(look.rail()))
+        .border_r(px(0.5))
+        .border_color(rgba(look.soft(if look.dark { 0.14 } else { 0.12 })))
+        .bg(look.glass())
+        .flex()
+        .flex_col();
+    let toggle = || {
         div()
+            .flex_none()
+            .size(px(28.))
+            .rounded(px(8.))
             .flex()
-            .gap(px(5.))
-            .child(favorite(first))
-            .child(favorite(second))
+            .items_center()
+            .justify_center()
+            .child(arrow(
+                "icons/panel-left.svg",
+                14.,
+                look.soft(if look.dark { 0.50 } else { 0.46 }),
+            ))
     };
-    let tab = |(at, (title, shown)): (usize, (String, f32))| {
-        let on = at == 0;
-        arrive(
-            div()
-                .h(px(29.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .rounded(px(8.))
-                .text_size(px(11.5))
-                .text_color(rgba(if on { look.ink() } else { look.soft(0.68) }))
-                .when(on, |cell| {
-                    cell.font_weight(FontWeight::MEDIUM)
-                        .bg(rgba(if look.dark { 0xFFFFFF1F } else { 0xFFFFFFFF }))
-                        .shadow(match look.dark {
-                            true => vec![highlight(0xFFFFFF26)],
-                            false => vec![cast(0x16161814, 1., 3.), ring(0x1616180F, 0.5)],
+    let icon = |path: &'static str| {
+        div()
+            .flex_none()
+            .size(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(arrow(path, 14., look.soft(0.45)))
+    };
+    let utilities = [
+        "icons/download.svg",
+        "icons/clock.svg",
+        "icons/grid-2x2.svg",
+        "icons/settings.svg",
+    ];
+    let hair = |width: f32| {
+        div()
+            .flex_none()
+            .w(px(width))
+            .h(px(0.5))
+            .bg(rgba(look.soft(0.10)))
+    };
+    let favicon = |on: bool| {
+        div()
+            .flex_none()
+            .size(px(12.))
+            .rounded(px(3.))
+            .bg(rgba(match on {
+                true => look.ink(),
+                false => look.soft(if look.dark { 0.20 } else { 0.15 }),
+            }))
+    };
+    match look.sidebar {
+        SidebarMode::Compact => {
+            let bare = |fav: Option<&Fav>| {
+                let cell = div()
+                    .flex_none()
+                    .size(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center();
+                match fav {
+                    Some(fav) => {
+                        let (letter, color) = mark_of(&fav.name);
+                        arrive(
+                            cell.child(badge(color, 15., 4., Mark::Text(letter, 8.5))),
+                            fav.shown,
+                        )
+                    }
+                    None => cell,
+                }
+            };
+            let grid = match favorites.len() {
+                0 => div(),
+                1 => div().flex().justify_center().child(bare(favorites.first())),
+                _ => div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .child(bare(favorites.first()))
+                            .child(bare(favorites.get(1))),
+                    )
+                    .when(favorites.len() > 2, |grid| {
+                        grid.child(
+                            div()
+                                .flex()
+                                .child(bare(favorites.get(2)))
+                                .child(bare(favorites.get(3))),
+                        )
+                    }),
+            };
+            let tab = |(at, (_, shown)): (usize, (String, f32))| {
+                let on = at == 0;
+                arrive(
+                    div()
+                        .flex_none()
+                        .w(px(34.))
+                        .h(px(28.))
+                        .rounded(px(8.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(on, |cell| {
+                            cell.bg(rgba(look.lens())).shadow(look.lens_shadows())
                         })
-                })
+                        .child(favicon(on)),
+                    shown,
+                )
+            };
+            rail.items_center()
+                .pt(px(6.))
+                .pb(px(10.))
+                .gap(px(6.))
+                .child(lights(look))
+                .child(toggle())
+                .child(grid)
+                .child(hair(24.))
                 .child(
                     div()
                         .flex_none()
-                        .size(px(12.))
-                        .rounded(px(3.))
-                        .bg(rgba(match on {
-                            true => look.ink(),
-                            false => look.soft(if look.dark { 0.20 } else { 0.15 }),
-                        })),
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(14.))
+                        .text_color(rgba(look.soft(0.45)))
+                        .child("+"),
                 )
-                .child(div().truncate().child(said(title))),
-            shown,
-        )
-    };
-    let footer_icons = |first: &'static str, second: &'static str| {
-        div()
-            .flex()
-            .gap(px(8.))
-            .child(arrow(first, 13., look.soft(0.45)))
-            .child(arrow(second, 13., look.soft(0.45)))
-    };
-    let placed = match look.pinned {
-        true => div()
-            .absolute()
-            .left_0()
-            .top_0()
-            .bottom_0()
-            .border_r_1()
-            .border_color(rgba(look.soft(0.08))),
-        false => div()
-            .absolute()
-            .left(px(12.))
-            .top(px(12.))
-            .bottom(px(12.))
-            .rounded(px(18.))
-            .shadow(look.glass_shadows(18.)),
-    };
-    placed
-        .w(px(236.))
-        .pt(px(11.))
-        .px(px(9.))
-        .pb(px(9.))
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .bg(look.glass())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px(px(4.))
-                .py(px(2.))
-                .child(
-                    div().flex().gap(px(6.)).children(
-                        [0xFF5F57FF, 0xFEBC2EFF, 0x28C840FF]
-                            .map(|color| div().size(px(9.5)).rounded_full().bg(rgba(color))),
-                    ),
-                )
-                .child(arrow(
-                    "icons/panel-left.svg",
-                    12.,
-                    look.soft(if look.dark { 0.42 } else { 0.40 }),
-                )),
-        )
-        .child(spaces)
-        .child(
-            div()
-                .my(px(4.))
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .child(pair(favorites.first(), favorites.get(1)))
-                .child(pair(favorites.get(2), favorites.get(3))),
-        )
-        .child(
-            div()
-                .mx(px(4.))
-                .my(px(4.))
-                .h(px(0.5))
-                .bg(rgba(look.soft(0.08))),
-        )
-        .child(
-            div()
-                .h(px(29.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .text_size(px(11.5))
-                .text_color(rgba(look.soft(0.40)))
-                .child(said("+ New Tab"))
-                .child(div().text_size(px(9.5)).child(said(look.os.chord("T")))),
-        )
-        .children(tabs.into_iter().enumerate().map(tab))
-        .child(div().flex_1())
-        .child(
-            div()
-                .border_t(px(0.5))
-                .border_color(rgba(look.soft(0.09)))
-                .pt(px(7.))
-                .px(px(2.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(footer_icons("icons/download.svg", "icons/clock.svg"))
+                .children(tabs.into_iter().enumerate().map(tab))
+                .child(div().flex_1())
                 .child(
                     div()
-                        .relative()
-                        .w(px(52.))
-                        .h(px(3.5))
-                        .rounded_full()
-                        .bg(rgba(look.soft(0.12)))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children(utilities.map(icon)),
+                )
+        }
+        SidebarMode::Expanded => {
+            let favorite = |fav: Option<&Fav>| {
+                let well = div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(30.))
+                    .px(px(7.))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM);
+                match fav {
+                    Some(fav) => {
+                        let (letter, color) = mark_of(&fav.name);
+                        arrive(
+                            well.child(badge(color, 15., 4., Mark::Text(letter, 8.5)))
+                                .child(div().min_w_0().truncate().child(said(fav.name.clone()))),
+                            fav.shown,
+                        )
+                    }
+                    None => well,
+                }
+            };
+            let pair = |first: Option<&Fav>, second: Option<&Fav>| {
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .child(favorite(first))
+                    .child(favorite(second))
+            };
+            let tab = |(at, (title, shown)): (usize, (String, f32))| {
+                let on = at == 0;
+                arrive(
+                    div()
+                        .h(px(30.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(px(8.))
+                        .text_size(px(11.5))
+                        .text_color(rgba(if on { look.ink() } else { look.soft(0.68) }))
+                        .when(on, |cell| {
+                            cell.font_weight(FontWeight::MEDIUM)
+                                .bg(rgba(look.lens()))
+                                .shadow(look.lens_shadows())
+                        })
+                        .child(favicon(on))
+                        .child(div().min_w_0().truncate().child(said(title))),
+                    shown,
+                )
+            };
+            rail.pt(px(6.))
+                .px(px(7.))
+                .pb(px(8.))
+                .gap(px(4.))
+                .child(
+                    div()
+                        .h(px(30.))
+                        .pl(px(2.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(lights(look))
+                        .child(toggle()),
+                )
+                .child(spaces)
+                .when(!favorites.is_empty(), |rail| {
+                    rail.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(pair(favorites.first(), favorites.get(1)))
+                            .when(favorites.len() > 2, |grid| {
+                                grid.child(pair(favorites.get(2), favorites.get(3)))
+                            }),
+                    )
+                })
+                .child(div().my(px(4.)).mx(px(4.)).child(hair(232.)))
+                .child(
+                    div()
+                        .h(px(30.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .text_size(px(11.5))
+                        .text_color(rgba(look.soft(0.42)))
+                        .child(said("+ New Tab"))
                         .child(
                             div()
-                                .absolute()
-                                .left(px(9.4))
-                                .top_0()
-                                .bottom_0()
-                                .w(px(14.6))
-                                .rounded_full()
-                                .bg(rgba(look.soft(0.45))),
+                                .flex_none()
+                                .text_size(px(9.5))
+                                .child(said(look.os.chord("T"))),
                         ),
                 )
-                .child(footer_icons("icons/grid-2x2.svg", "icons/settings.svg")),
-        )
+                .children(empty.map(|words| {
+                    div()
+                        .mt(px(6.))
+                        .px(px(8.))
+                        .text_size(px(11.5))
+                        .line_height(px(16.))
+                        .text_color(rgba(look.soft(0.46)))
+                        .child(said(words))
+                }))
+                .children(tabs.into_iter().enumerate().map(tab))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .border_t(px(0.5))
+                        .border_color(rgba(look.soft(0.09)))
+                        .pt(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .children(utilities.map(icon)),
+                )
+        }
+    }
 }
 
 fn space_pill(look: Look, name: impl Into<SharedString>) -> Div {
@@ -3371,12 +3693,9 @@ fn spaces_row(look: Look) -> Div {
         .overflow_hidden()
 }
 
-enum Page {
-    Editorial {
-        kicker: String,
-        title: &'static str,
-        links: bool,
-    },
+struct Page {
+    kicker: String,
+    title: &'static str,
 }
 
 fn living(
@@ -3386,12 +3705,13 @@ fn living(
     host: &'static str,
     page: Page,
 ) -> Div {
-    let Page::Editorial {
-        kicker,
-        title,
-        links,
-    } = page;
-    let favorites = (state.kept_favorites().into_iter().take(4))
+    let Page { kicker, title } = page;
+    let kept = state.kept_favorites();
+    let names: Vec<&str> = match kept.is_empty() {
+        true => SEED_FAVORITES.to_vec(),
+        false => kept,
+    };
+    let favorites = (names.into_iter().take(4))
         .map(|name| Fav {
             name: name.into(),
             shown: 1.,
@@ -3401,6 +3721,7 @@ fn living(
     let card = |label: &'static str, value: &'static str| {
         div()
             .flex_1()
+            .min_w_0()
             .px(px(16.))
             .py(px(14.))
             .rounded(px(12.))
@@ -3417,6 +3738,7 @@ fn living(
             .child(
                 div()
                     .text_size(px(13.))
+                    .line_height(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgba(look.page_ink(1.)))
                     .child(said(value)),
@@ -3424,82 +3746,71 @@ fn living(
     };
     bwin(look, room)
         .child(
-            div()
-                .h(px(46.))
-                .px(px(22.))
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(16.))
-                .border_b_1()
-                .border_color(rgba(look.soft(if look.dark { 0.08 } else { 0.07 })))
-                .text_size(px(11.5))
-                .text_color(rgba(look.page_ink(if look.dark { 0.44 } else { 0.46 })))
-                .when(links, |bar| {
-                    bar.child(said("Download"))
-                        .child(said("Changelog"))
-                        .child(said("Source"))
-                }),
-        )
-        .child(
-            glow(
-                match look.dark {
-                    true => 0x94A3B829,
-                    false => 0xEADAC38C,
-                },
-                150.,
-                70.,
-            )
-            .left(px(110.))
-            .top(px(250.)),
-        )
-        .child(
-            div()
-                .pt(px(46.))
-                .pr(px(48.))
-                .pl(px(276.))
+            pane(look)
                 .child(
-                    div()
-                        .mb(px(10.))
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgba(look.page_ink(if look.dark { 0.44 } else { 0.46 })))
-                        .child(said(kicker)),
-                )
-                .child(
-                    display(HEADLINE, 37.)
-                        .mb(px(14.))
-                        .max_w(px(440.))
-                        .text_color(rgba(look.page_ink(1.)))
-                        .child(said(title)),
+                    glow(
+                        match look.dark {
+                            true => 0x94A3B829,
+                            false => 0xEADAC38C,
+                        },
+                        150.,
+                        70.,
+                    )
+                    .left(px(80.))
+                    .top(px(250.)),
                 )
                 .child(
                     div()
-                        .mb(px(24.))
-                        .max_w(px(430.))
-                        .text_size(px(13.5))
-                        .line_height(px(22.7))
-                        .text_color(rgba(look.page_ink(if look.dark { 0.66 } else { 0.64 })))
-                        .child(said(
-                            "Full-bleed pages, Spaces that keep every project cleanly separated, and your own AI agents working in real tabs you can watch or take over at any moment.",
-                        )),
+                        .pt(px(72.))
+                        .px(px(44.))
+                        .child(
+                            div()
+                                .mb(px(10.))
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgba(
+                                    look.page_ink(if look.dark { 0.44 } else { 0.46 }),
+                                ))
+                                .child(said(kicker)),
+                        )
+                        .child(
+                            display(HEADLINE, 37.)
+                                .mb(px(14.))
+                                .max_w(px(440.))
+                                .text_color(rgba(look.page_ink(1.)))
+                                .child(said(title)),
+                        )
+                        .child(
+                            div()
+                                .mb(px(24.))
+                                .max_w(px(430.))
+                                .text_size(px(13.5))
+                                .line_height(px(22.7))
+                                .text_color(rgba(
+                                    look.page_ink(if look.dark { 0.66 } else { 0.64 }),
+                                ))
+                                .child(said(
+                                    "Full-bleed pages, Spaces that keep every project cleanly separated, and your own AI agents working in real tabs you can watch or take over at any moment.",
+                                )),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(430.))
+                                .flex()
+                                .gap(px(12.))
+                                .child(card("Privacy", "Zero tracking, GPL-3.0"))
+                                .child(card("Engine", "Native Rust UI + Chromium")),
+                        ),
                 )
-                .child(
-                    div()
-                        .max_w(px(430.))
-                        .flex()
-                        .gap(px(12.))
-                        .child(card("Privacy", "Zero tracking, GPL-3.0"))
-                        .child(card("Engine", "Native Rust UI + Chromium")),
-                ),
+                .child(whisper(look, host)),
         )
         .child(sheet(
             look,
             spaces_row(look).child(space_pill(look, state.space_name().to_string())),
             favorites,
             tabs,
+            None,
         ))
-        .child(whisper(look, host))
 }
 
 fn arrive(element: Div, t: f32) -> Div {
@@ -3509,39 +3820,42 @@ fn arrive(element: Div, t: f32) -> Div {
         .opacity(t.clamp(0., 1.))
 }
 
+fn counted(n: usize, one: &str, many: &str) -> String {
+    match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    }
+}
+
 fn import_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> Div {
+    let look = look.expanded();
     let phase = state.import;
     let idle = phase == ImportPhase::Idle;
-    let kept = state.kept_favorites();
-    let mut favorites: Vec<Fav> = (kept.iter().take(3).enumerate())
-        .map(|(at, name)| Fav {
-            name: (*name).into(),
-            shown: phase.reveal(at, 6),
-        })
-        .collect();
-    if !idle {
-        favorites.push(Fav {
-            name: "Add".into(),
-            shown: phase.reveal(3, 6),
-        });
-    }
-    let favorites = match idle {
-        true => Vec::new(),
-        false => favorites,
-    };
+    let browser = state.browser;
+    let here = state.profiles(browser).is_some();
     let brought = state.brought.as_ref();
-    let tabs: Vec<(String, f32)> = match idle {
+    let favorites: Vec<Fav> = match idle {
         true => Vec::new(),
-        false => {
-            let named: Vec<String> = brought
-                .map(|brought| brought.tabs.iter().take(3).cloned().collect())
-                .filter(|tabs: &Vec<String>| !tabs.is_empty())
-                .unwrap_or_else(|| SEED_TABS.iter().map(|tab| tab.to_string()).collect());
-            (named.into_iter().enumerate())
-                .map(|(at, title)| (title, phase.reveal(4 + at, 7)))
-                .collect()
-        }
+        false => (state.kept_favorites().into_iter().take(4).enumerate())
+            .map(|(at, name)| Fav {
+                name: name.into(),
+                shown: phase.reveal(at, 7),
+            })
+            .collect(),
     };
+    let tabs: Vec<(String, f32)> = match (idle, brought) {
+        (false, Some(brought)) => (brought.tabs.iter().take(3).cloned().enumerate())
+            .map(|(at, title)| (title, phase.reveal(4 + at, 7)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let empty = (favorites.is_empty() && tabs.is_empty()).then(|| {
+        said(match phase {
+            ImportPhase::Idle => "Your Spaces and tabs arrive here".to_string(),
+            ImportPhase::Importing { .. } => format!("Reading {}…", browser.name()),
+            ImportPhase::Done => format!("No open tabs came over from {}", browser.name()),
+        })
+    });
     let names: Vec<String> = match brought {
         Some(brought) if !brought.spaces.is_empty() => brought
             .spaces
@@ -3568,27 +3882,35 @@ fn import_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) ->
             .map(|space| {
                 (
                     space.name.clone(),
-                    format!("{} pins · {} tabs", space.pins, space.tabs),
+                    format!(
+                        "{} · {}",
+                        counted(space.pins, "pin", "pins"),
+                        counted(space.tabs, "tab", "tabs")
+                    ),
                 )
             })
             .collect(),
-        _ => (state
-            .profiles(state.browser)
-            .unwrap_or_default()
-            .iter()
-            .take(4))
-        .map(|profile| (profile.clone(), "Profile".to_string()))
-        .collect(),
+        _ => (state.profiles(browser).unwrap_or_default().iter().take(4))
+            .map(|profile| (profile.clone(), "Profile".to_string()))
+            .collect(),
     };
     let kicker_words = match (cards.is_empty(), phase) {
-        (true, _) => format!("{} isn't on this machine", state.browser.name()),
-        (false, ImportPhase::Done) => format!("Imported · {} Spaces", cards.len()),
-        (false, _) => format!("Ready to import · {} profiles", cards.len()),
+        (true, ImportPhase::Done) => format!("Nothing to import from {}", browser.name()),
+        (true, _) => format!("{} isn't on this machine", browser.name()),
+        (false, ImportPhase::Done) => {
+            format!("Imported · {}", counted(cards.len(), "Space", "Spaces"))
+        }
+        (false, _) => format!(
+            "Ready to import · {}",
+            counted(cards.len(), "profile", "profiles")
+        ),
     };
+    let pad = 32.;
+    let wide = ((room.width - look.rail() - pad * 2. - 10.) / 2.).max(80.);
     let card = |(at, (name, sub)): (usize, (String, String))| {
         let on = at == 0;
         div()
-            .w(px(((room.width - 278. - 44. - 10.) / 2.).max(80.)))
+            .w(px(wide))
             .px(px(16.))
             .py(px(14.))
             .rounded(px(14.))
@@ -3614,68 +3936,68 @@ fn import_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) ->
                     .mt(px(3.))
                     .text_size(px(11.5))
                     .text_color(rgba(look.page_ink(0.55)))
+                    .truncate()
                     .child(said(sub)),
             )
     };
-    let status = match phase {
-        ImportPhase::Idle => "~1.2s".to_string(),
-        ImportPhase::Importing { progress } => format!("{}%", (progress * 100.).round() as u32),
-        ImportPhase::Done => "done".to_string(),
+    let status = match (here, phase) {
+        (false, _) => None,
+        (true, ImportPhase::Idle) => Some("~1.2s".to_string()),
+        (true, ImportPhase::Importing { progress }) => {
+            Some(format!("{}%", (progress * 100.).round() as u32))
+        }
+        (true, ImportPhase::Done) => Some("done".to_string()),
+    };
+    let note = match here {
+        true => format!("Local import only · {} stays untouched", browser.name()),
+        false => format!("Install {} or pick a browser found here", browser.name()),
     };
     bwin(look, room)
         .child(
-            div()
-                .pt(px(64.))
-                .pr(px(44.))
-                .pl(px(278.))
+            pane(look)
                 .child(
                     div()
-                        .mb(px(10.))
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgba(look.page_ink(0.46)))
-                        .child(said(kicker_words.to_uppercase())),
+                        .pt(px(64.))
+                        .px(px(pad))
+                        .child(
+                            div()
+                                .mb(px(10.))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgba(look.page_ink(0.46)))
+                                .child(said(kicker_words.to_uppercase())),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(10.))
+                                .children(cards.into_iter().enumerate().map(card)),
+                        )
+                        .child(
+                            div()
+                                .mt(px(16.))
+                                .px(px(14.))
+                                .py(px(12.))
+                                .rounded(px(12.))
+                                .bg(rgba(if look.dark { 0xFFFFFF0A } else { 0xFBF9F4FF }))
+                                .border_1()
+                                .border_color(rgba(look.page_ink(0.08)))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(12.))
+                                .text_size(px(12.))
+                                .text_color(rgba(look.page_ink(0.65)))
+                                .child(div().flex_1().min_w_0().child(said(note)))
+                                .children(status.map(|status| {
+                                    div().flex_none().text_size(px(11.)).child(said(status))
+                                })),
+                        ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(10.))
-                        .children(cards.into_iter().enumerate().map(card)),
-                )
-                .child(
-                    div()
-                        .mt(px(16.))
-                        .px(px(14.))
-                        .py(px(12.))
-                        .rounded(px(12.))
-                        .bg(rgba(if look.dark { 0xFFFFFF0A } else { 0xFBF9F4FF }))
-                        .border_1()
-                        .border_color(rgba(look.page_ink(0.08)))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_size(px(12.))
-                        .text_color(rgba(look.page_ink(0.65)))
-                        .child(said(format!(
-                            "Local import only · {} stays untouched",
-                            state.browser.name()
-                        )))
-                        .child(div().text_size(px(11.)).child(said(status))),
-                ),
+                .child(whisper(look, HOME)),
         )
-        .child(sheet(look, spaces, favorites, tabs).when(idle, |sheet| {
-            sheet.child(
-                div()
-                    .absolute()
-                    .left(px(17.))
-                    .top(px(170.))
-                    .text_size(px(11.5))
-                    .text_color(rgba(look.soft(0.46)))
-                    .child(said("Your Spaces and tabs arrive here")),
-            )
-        }))
-        .child(whisper(look, HOME))
+        .child(sheet(look, spaces, favorites, tabs, empty))
 }
 
 fn field_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> Div {
@@ -3932,19 +4254,9 @@ fn field_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> 
         .child(ask)
         .child(chips)
         .child(menu)
-        .child(
-            div()
-                .text_size(px(11.))
-                .text_color(rgba(soft(0.40)))
-                .child(said(match state.private_agents {
-                    true => "Private windows · agents allowed",
-                    false => "Private windows · agents off",
-                })),
-        )
 }
 
 fn vault_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> Div {
-    let os = state.os();
     let dark = look.dark;
     let soft = |a: f32| look.soft(a);
     let theme = Theme::of(dark);
@@ -3962,84 +4274,30 @@ fn vault_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> 
             .text_size(px(13.))
             .child(said(value))
     };
-    let response = match state.agent_autofill {
-        true => div()
-            .px(px(14.))
-            .py(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(11.))
-            .rounded(px(14.))
-            .bg(rgba(if dark { 0xFFFFFF0D } else { 0xF3F0E8FF }))
-            .border_1()
-            .border_color(rgba(soft(0.12)))
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(34.))
-                    .rounded(px(10.))
-                    .bg(rgba(look.ink()))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(arrow("icons/key-round.svg", 18., look.page())),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(said(format!("Fill with {}", state.vault.short()))),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgba(soft(0.55)))
-                            .child(said(format!(
-                                "{} confirms · vault stays sealed",
-                                capitalized(state.vault.unlock(os))
-                            ))),
-                    ),
-            )
-            .child(
-                div()
-                    .px(px(10.))
-                    .py(px(5.))
-                    .rounded_full()
-                    .bg(rgba(look.ink()))
-                    .text_color(rgba(look.page()))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(said("Fill")),
-            ),
-        false => div()
-            .px(px(12.))
-            .py(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .rounded(px(14.))
-            .bg(rgba(theme.signal_glow))
-            .border_1()
-            .border_color(rgba(theme.signal))
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(8.))
-                    .rounded_full()
-                    .bg(rgba(theme.signal)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(said("Agent paused · Sign in yourself, then hand back ↩")),
-            ),
-    };
+    let response = div()
+        .px(px(12.))
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .rounded(px(14.))
+        .bg(rgba(theme.signal_glow))
+        .border_1()
+        .border_color(rgba(theme.signal))
+        .child(
+            div()
+                .flex_none()
+                .size(px(8.))
+                .rounded_full()
+                .bg(rgba(theme.signal)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(said("Agent paused · Sign in yourself, then hand back ↩")),
+        );
     bwin(look, room)
         .bg(rgba(if dark { 0x16171BFF } else { 0xFBF9F4FF }))
         .flex()
@@ -4097,14 +4355,6 @@ fn vault_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) -> 
                 ),
         )
         .child(whisper(look, "linear.app"))
-}
-
-fn capitalized(words: &str) -> String {
-    let mut chars = words.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
 }
 
 fn terminal_preview(state: &OnboardingState, mono: SharedString, width: f32) -> Div {
@@ -4291,6 +4541,14 @@ mod tests {
         OnboardingState::new(config(os), false)
     }
 
+    fn detected(browser: Browser, profiles: &[&str]) -> Detected {
+        Detected {
+            browser,
+            profiles: profiles.iter().map(|name| name.to_string()).collect(),
+            kinds: vec!["Bookmarks".into(), "History".into()],
+        }
+    }
+
     fn run(state: &mut OnboardingState, total: Duration) {
         let frame = Duration::from_millis(16);
         let mut spent = Duration::ZERO;
@@ -4462,6 +4720,9 @@ mod tests {
         assert_eq!(state.import, ImportPhase::Idle);
         assert_eq!(state.import.reveal(0, 7), 0.);
         state.act(&OnboardingAction::Import(Browser::Chrome));
+        assert_eq!(state.import, ImportPhase::Idle, "Chrome isn't here");
+        state.detected = vec![detected(Browser::Chrome, &["Default"])];
+        state.act(&OnboardingAction::Import(Browser::Chrome));
         assert_eq!(state.browser, Browser::Chrome);
         assert_eq!(state.import, ImportPhase::Importing { progress: 0. });
         assert!(state.animating());
@@ -4484,11 +4745,11 @@ mod tests {
     fn browser_cards_count_what_this_machine_has_then_what_came_over() {
         let mut state = state(HostOs::MacOs);
         assert_eq!(state.browser_cue(Browser::Safari), "Not on this machine");
-        state.detected = vec![Detected {
-            browser: Browser::Arc,
-            profiles: vec!["Personal".into(), "Work".into()],
-        }];
+        assert!(state.favorites.is_empty(), "no made-up favorites");
+        state.detected = vec![detected(Browser::Arc, &["Personal", "Work"])];
         assert_eq!(state.browser_cue(Browser::Arc), "2 profiles");
+        state.detected.push(detected(Browser::Chrome, &["Default"]));
+        assert_eq!(state.browser_cue(Browser::Chrome), "1 profile");
         state.act(&OnboardingAction::Import(Browser::Arc));
         run(&mut state, IMPORT_TIME * 2);
         state.bring(Brought {
@@ -4525,16 +4786,13 @@ mod tests {
     }
 
     #[test]
-    fn the_vault_preview_follows_the_vault_and_the_autofill_switch() {
+    fn the_vault_preview_follows_the_vault_and_agents_always_hand_back() {
         let mut state = state(HostOs::Windows);
         assert_eq!(state.vault, Vault::OnePassword);
-        assert!(state.agent_autofill);
         state.act(&OnboardingAction::InstallVault(Vault::KeePassXc));
         state.act(&OnboardingAction::InstallVault(Vault::KeePassXc));
-        state.act(&OnboardingAction::AgentAutofill(false));
         assert_eq!(state.vault, Vault::KeePassXc);
         assert_eq!(state.opened_vaults, [Vault::KeePassXc]);
-        assert!(!state.agent_autofill);
         assert_eq!(
             state.summary()[2],
             ("KeePassXC".to_string(), "hands back".to_string())
@@ -4582,14 +4840,17 @@ mod tests {
         state.act(&OnboardingAction::DefaultModel(OPENAI_MODELS[0]));
         assert!(state.model.is_none(), "not connected yet");
         state.act(&OnboardingAction::Connect(Provider::Anthropic));
+        assert_eq!(state.link(Provider::Anthropic), Link::SigningIn);
+        assert!(state.connected.is_empty(), "a click alone never signs in");
+        assert!(state.model.is_none());
+        state.linked(Provider::Anthropic, Link::In);
         assert_eq!(state.model, Some(ANTHROPIC_MODELS[0]));
-        state.act(&OnboardingAction::Connect(Provider::OpenAi));
+        state.linked(Provider::OpenAi, Link::In);
         state.act(&OnboardingAction::DefaultModel(OPENAI_MODELS[0]));
         assert_eq!(state.model, Some(OPENAI_MODELS[0]));
         assert_eq!(OPENAI_MODELS[0].label, "GPT-5.3-Codex");
-        state.act(&OnboardingAction::Disconnect(Provider::OpenAi));
+        state.linked(Provider::OpenAi, Link::Out);
         assert_eq!(state.model, Some(ANTHROPIC_MODELS[0]));
-        assert!(!state.private_agents, "private-window agents start off");
         assert_eq!(state.effort, Effort::Medium);
         state.act(&OnboardingAction::Effort(state.effort.next()));
         assert_eq!(state.effort, Effort::High);
@@ -4597,12 +4858,88 @@ mod tests {
     }
 
     #[test]
+    fn sync_sign_in_waits_for_the_account_before_moving_on() {
+        let mut state = state(HostOs::MacOs);
+        state.act(&OnboardingAction::SyncSignIn);
+        assert_eq!(state.step, Step::Welcome, "nothing pretends it's done");
+        assert_eq!(state.account, Account::Waiting);
+        state.account_changed(Account::Waiting);
+        assert_eq!(state.step, Step::Welcome);
+        state.account_changed(Account::In("mara@studio.example".into()));
+        assert_eq!(
+            (state.step, state.sync),
+            (Step::Browser, Some(SyncChoice::Email))
+        );
+        let mut skipped = self::state(HostOs::MacOs);
+        skipped.act(&OnboardingAction::SyncSignIn);
+        skipped.act(&OnboardingAction::StartWithoutAccount);
+        assert_eq!(skipped.step, Step::Browser, "waiting never blocks");
+        skipped.act(&OnboardingAction::Step(Step::Material));
+        skipped.account_changed(Account::In(String::new()));
+        assert_eq!(
+            skipped.step,
+            Step::Material,
+            "a late sign-in doesn't move you"
+        );
+        assert_eq!(skipped.sync, Some(SyncChoice::Email));
+    }
+
+    #[test]
+    fn providers_sign_in_honestly_and_cancel() {
+        let mut state = state(HostOs::MacOs);
+        state.act(&OnboardingAction::Connect(Provider::OpenAi));
+        assert_eq!(state.link(Provider::OpenAi), Link::SigningIn);
+        state.act(&OnboardingAction::CancelSignIn(Provider::OpenAi));
+        assert_eq!(state.link(Provider::OpenAi), Link::Out);
+        state.linked(Provider::OpenAi, Link::In);
+        state.act(&OnboardingAction::Connect(Provider::OpenAi));
+        state.act(&OnboardingAction::CancelSignIn(Provider::OpenAi));
+        assert_eq!(
+            state.link(Provider::OpenAi),
+            Link::In,
+            "a connected CLI stays"
+        );
+        assert_eq!(Provider::OpenAi.cli(), "Codex");
+    }
+
+    #[test]
+    fn step_two_offers_what_this_machine_has_first() {
+        let mut state = state(HostOs::MacOs);
+        assert_eq!(
+            state.offered(),
+            [Browser::Arc, Browser::Chrome, Browser::Safari]
+        );
+        state.detected = vec![
+            detected(Browser::Ilo, &["Default"]),
+            detected(Browser::Helium, &["Default"]),
+            detected(Browser::Chrome, &["Default", "Work"]),
+        ];
+        assert_eq!(
+            state.offered(),
+            [Browser::Ilo, Browser::Helium, Browser::Chrome, Browser::Arc]
+        );
+        state.act(&OnboardingAction::ChooseBrowser(Browser::Safari));
+        assert_eq!(state.offered().last(), Some(&Browser::Safari));
+        assert_eq!(Browser::named("ilo"), Some(Browser::Ilo));
+        assert_eq!(Browser::Ilo.letter(), "I");
+        for browser in Browser::ALL {
+            assert_eq!(Browser::named(browser.name()), Some(browser));
+        }
+    }
+
+    #[test]
+    fn sidebar_choices_name_the_real_rail_states() {
+        assert_eq!(SidebarMode::default(), SidebarMode::Compact);
+        assert_eq!(
+            SidebarMode::ALL.map(SidebarMode::label),
+            ["Compact", "Expanded"]
+        );
+        assert_eq!(SidebarMode::ALL.map(SidebarMode::width), [48., 260.]);
+    }
+
+    #[test]
     fn welcome_choices_all_move_on_and_telemetry_starts_off() {
         for (action, sync) in [
-            (
-                OnboardingAction::SyncWithEmail("a@b.c".into()),
-                SyncChoice::Email,
-            ),
             (OnboardingAction::StartWithoutAccount, SyncChoice::NoAccount),
             (OnboardingAction::SelfHostedSync, SyncChoice::SelfHosted),
         ] {
@@ -4699,7 +5036,8 @@ mod tests {
         let (view, host, cx) = open(cx, HostOs::MacOs);
         let words = drawn(&view, cx);
         for expected in [
-            "Continue",
+            "Sign in to sync",
+            "Email code, Google, or passkey · end-to-end encrypted",
             "Start without an account",
             "Self-hosted sync",
             "End-to-end encrypted · Open source (GPL-3.0)",
@@ -4725,33 +5063,79 @@ mod tests {
             view.act(OnboardingAction::Step(Step::Browser), cx)
         });
         let words = drawn(&view, cx);
+        assert!(
+            has(&words, "Arc isn't here"),
+            "no import from a missing browser"
+        );
+        assert!(has(&words, "Not on this machine"));
+        assert!(!has(&words, "~1.2s"));
+        assert!(!SEED_FAVORITES.iter().any(|seed| has(&words, seed)));
+        view.update(cx, |view, cx| {
+            view.update_state(cx, |state| {
+                state.detected = vec![
+                    detected(Browser::Ilo, &["Default"]),
+                    detected(Browser::Arc, &["Personal", "Work"]),
+                ];
+                state.browser = Browser::Arc;
+            })
+        });
+        let words = drawn(&view, cx);
         for expected in [
             "Import from Arc",
-            "PINNED FAVORITES TO CARRY OVER",
+            "WHAT COMES OVER FROM ARC",
+            "Bookmarks",
+            "READY TO IMPORT · 2 PROFILES",
+            "Local import only · Arc stays untouched",
+            "~1.2s",
             "Your Spaces and tabs arrive here",
+            "ilo",
+            "1 profile",
             "Skip",
             "Back",
         ] {
             assert!(has(&words, expected), "{expected}");
         }
         assert!(!has(&words, SEED_TABS[1]));
+        assert!(!SEED_FAVORITES.iter().any(|seed| has(&words, seed)));
         view.update(cx, |view, cx| {
             view.act(OnboardingAction::Import(Browser::Arc), cx)
         });
         view.update(cx, |view, cx| {
-            view.update_state(cx, |state| run(state, IMPORT_TIME))
+            view.update_state(cx, |state| {
+                run(state, IMPORT_TIME);
+                state.bring(Brought {
+                    spaces: vec![BroughtSpace {
+                        name: "Lab".into(),
+                        pins: 1,
+                        tabs: 2,
+                    }],
+                    favorites: vec!["Docs".into()],
+                    tabs: vec!["Notes".into(), SEED_TABS[1].into()],
+                });
+            })
         });
         let words = drawn(&view, cx);
-        assert!(has(&words, SEED_TABS[1]));
-        assert!(has(&words, "Continue"));
+        for expected in [
+            SEED_TABS[1],
+            "Continue",
+            "FAVORITES TO CARRY OVER",
+            "Docs",
+            "IMPORTED · 1 SPACE",
+            "1 pin · 2 tabs",
+        ] {
+            assert!(has(&words, expected), "{expected}");
+        }
         view.update(cx, |view, cx| {
             view.act(OnboardingAction::Step(Step::Material), cx)
         });
         let words = drawn(&view, cx);
         for expected in [
             "Built to stay fast and stay yours.",
+            "Native Rust UI + Chromium",
             "FIRST SPACE",
             "Address pill",
+            "Compact",
+            "Expanded",
         ] {
             assert!(has(&words, expected), "{expected}");
         }
@@ -4760,7 +5144,16 @@ mod tests {
             view.act(OnboardingAction::Connect(Provider::OpenAi), cx);
         });
         let words = drawn(&view, cx);
+        assert!(has(&words, "Signing in… finish in the window that opened"));
+        assert!(has(&words, "Cancel"));
+        assert!(!has(&words, "Connected via local Codex CLI"));
+        assert!(!has(&words, "Allow threads in Private windows"));
+        view.update(cx, |view, cx| {
+            view.update_state(cx, |state| state.linked(Provider::OpenAi, Link::In))
+        });
+        let words = drawn(&view, cx);
         for expected in [
+            "Connected via local Codex CLI",
             "GPT-5.3-Codex",
             "Medium",
             "Ask",
@@ -4772,21 +5165,20 @@ mod tests {
         }
         view.update(cx, |view, cx| {
             view.act(OnboardingAction::Step(Step::Passwords), cx);
-            view.act(OnboardingAction::AgentAutofill(false), cx);
         });
         let words = drawn(&view, cx);
         assert!(has(
             &words,
             "Agent paused · Sign in yourself, then hand back ↩"
         ));
-        assert!(!has(&words, "Fill with 1Password"));
+        assert!(has(&words, "Agents get sessions, never passwords."));
+        assert!(!has(&words, "Let agents request password autofill"));
         assert!(has(&words, "Install") && has(&words, "Enable"));
         view.update(cx, |view, cx| {
-            view.act(OnboardingAction::AgentAutofill(true), cx);
             view.act(OnboardingAction::InstallVault(Vault::OnePassword), cx);
         });
         let words = drawn(&view, cx);
-        assert!(has(&words, "Fill with 1Password"));
+        assert!(!has(&words, "Fill with 1Password"));
         assert!(has(&words, "Opened"));
         view.update(cx, |view, cx| {
             view.act(OnboardingAction::Step(Step::Cli), cx)
@@ -4837,7 +5229,7 @@ mod tests {
         let (view, _, cx) = open(cx, HostOs::MacOs);
         view.update(cx, |view, cx| {
             view.act(OnboardingAction::Step(Step::Agents), cx);
-            view.act(OnboardingAction::Connect(Provider::Anthropic), cx);
+            view.update_state(cx, |state| state.linked(Provider::Anthropic, Link::In));
         });
         let haiku = |words: Vec<String>| words.iter().filter(|w| *w == "Claude Haiku 5.5").count();
         assert_eq!(haiku(drawn(&view, cx)), 1, "only the stage menu lists it");
@@ -4907,12 +5299,12 @@ mod tests {
         tap(cx, "right");
         assert_eq!(
             host.actions.take(),
-            [OnboardingAction::Sidebar(SidebarMode::Pinned)]
+            [OnboardingAction::Sidebar(SidebarMode::Expanded)]
         );
         tap(cx, "left");
         assert_eq!(
             host.actions.take(),
-            [OnboardingAction::Sidebar(SidebarMode::AutoHide)]
+            [OnboardingAction::Sidebar(SidebarMode::Compact)]
         );
         click(cx, "woven-onboarding-appearance-2");
         tap(cx, "left");
@@ -4931,20 +5323,25 @@ mod tests {
 
     #[gpui::test]
     fn switches_and_favorites_flip_once_by_pointer_and_by_space(cx: &mut TestAppContext) {
-        let (view, host, cx) = driven(cx, HostOs::MacOs, Step::Agents);
-        click(cx, "woven-onboarding-private-agents-switch");
+        let (view, host, cx) = driven(cx, HostOs::MacOs, Step::Woven);
+        click(cx, "woven-onboarding-telemetry-switch");
         assert_eq!(
             host.actions.take(),
-            [OnboardingAction::PrivateAgents(true)],
+            [OnboardingAction::Telemetry(true)],
             "the row under the switch did not flip it back"
         );
         tap(cx, "space");
-        assert_eq!(
-            host.actions.take(),
-            [OnboardingAction::PrivateAgents(false)]
-        );
+        assert_eq!(host.actions.take(), [OnboardingAction::Telemetry(false)]);
         view.update(cx, |view, cx| {
-            view.act(OnboardingAction::Step(Step::Browser), cx)
+            view.act(OnboardingAction::Step(Step::Browser), cx);
+            view.update_state(cx, |state| {
+                state.detected = vec![detected(Browser::Arc, &["Default"])];
+                state.import = ImportPhase::Done;
+                state.bring(Brought {
+                    favorites: SEED_FAVORITES.map(String::from).to_vec(),
+                    ..Brought::default()
+                });
+            });
         });
         cx.run_until_parked();
         host.actions.take();
@@ -4966,7 +5363,15 @@ mod tests {
 
     #[gpui::test]
     fn migrated_buttons_keep_their_probe_marks_and_keys(cx: &mut TestAppContext) {
-        let (_, host, cx) = driven(cx, HostOs::MacOs, Step::Browser);
+        let (view, host, cx) = driven(cx, HostOs::MacOs, Step::Browser);
+        click(cx, "woven-onboarding-import");
+        assert!(host.actions.take().is_empty(), "Arc isn't here yet");
+        view.update(cx, |view, cx| {
+            view.update_state(cx, |state| {
+                state.detected = vec![detected(Browser::Arc, &["Default"])]
+            })
+        });
+        cx.run_until_parked();
         for id in [
             "woven-onboarding-back",
             "woven-onboarding-skip",
@@ -4991,7 +5396,7 @@ mod tests {
 
     #[gpui::test]
     fn provider_rows_answer_enter_and_space_like_a_click(cx: &mut TestAppContext) {
-        let (_, host, cx) = driven(cx, HostOs::MacOs, Step::Agents);
+        let (view, host, cx) = driven(cx, HostOs::MacOs, Step::Agents);
         let Some(mark) = crate::probe::find("woven-onboarding-sign-in-0") else {
             panic!("the sign-in face lost its probe mark");
         };
@@ -5001,6 +5406,16 @@ mod tests {
             host.actions.take(),
             [OnboardingAction::Connect(Provider::OpenAi)]
         );
+        click(cx, "woven-onboarding-sign-in-1");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::CancelSignIn(Provider::OpenAi)],
+            "the same face cancels while signing in"
+        );
+        view.update(cx, |view, cx| {
+            view.update_state(cx, |state| state.linked(Provider::OpenAi, Link::In))
+        });
+        cx.run_until_parked();
         click(cx, "woven-onboarding-effort");
         assert_eq!(
             host.actions.take(),

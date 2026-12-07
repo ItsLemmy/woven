@@ -808,11 +808,29 @@ pub(crate) unsafe extern "C" fn window_closed(_: *mut c_void, id: bc::bc_id) {
                     .update(cx, |shell, cx| shell.became_key(cx))
                     .ok();
             }
+            if browser::woven2_onboarding::is_open() {
+                browser::woven2_onboarding::bring_to_front(cx);
+            }
         });
     }
     log!("browser: window closed {id}");
     if left == 0 || (!own && !regular) {
-        quit_because("the last window closed");
+        match browser::woven2_onboarding::is_open() {
+            true => log!("browser: onboarding is open, so closing the last window doesn't quit"),
+            false => quit_because("the last window closed"),
+        }
+    }
+}
+
+pub(crate) fn onboarding_ended(cx: &mut App) {
+    if unsafe { bc::bc_quitting() } || WINDOWS.with_borrow(|w| w.iter().any(BrowserWindow::regular))
+    {
+        return;
+    }
+    let left = WINDOWS.with_borrow(|windows| windows.first().map(|window| window.id));
+    match left.and_then(|left| open_window_after(left, cx)) {
+        Some(opened) => log!("browser: onboarding ended without a window, so opened {opened}"),
+        None => quit_because("onboarding ended with no window left"),
     }
 }
 
