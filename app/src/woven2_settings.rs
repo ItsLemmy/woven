@@ -1284,6 +1284,7 @@ pub fn close_settings_window(cx: &mut App) {
     };
     let window = open.window;
     cx.remove_global::<SettingsWindow>();
+    log!("browser: ui2 settings closed");
     cx.defer(move |cx| {
         _ = window.update(cx, |_, window, _| window.remove_window());
         back_to_browser();

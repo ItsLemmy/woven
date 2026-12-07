@@ -176,10 +176,13 @@ impl Shell {
         }
         if self.browser.woven_active() {
             let tabs = tabs.to_vec();
-            let shell = cx.entity().downgrade();
-            cx.defer(move |cx| {
+            cx.spawn(async move |shell, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
                 _ = shell.update(cx, |shell, cx| shell.toast_opened_now(&tabs, cx));
-            });
+            })
+            .detach();
             return;
         }
         self.toast_opened_now(tabs, cx);
