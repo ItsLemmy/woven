@@ -56,10 +56,10 @@ Area init binds `selectable_text` keys. Shared helpers in `controls::support`.
 
 | Primitive | Path | Role | Key behaviours | Built on |
 |---|---|---|---|---|
-| `Button` | `controls::button` | Button | Space/Enter press; variants, loading, settling guard; `hit_slop`; `press_scale` (default 0.97 while held, 1 opts out) | `pressable`, `TriggerWiring`, `Settling` |
-| `IconButton` | `controls::icon_button` | Button (via `Button`) | Icon-only `Button` with required aria label; `hit_slop`; `press_scale` | `Button`, `TriggerWiring`, `Settling` |
+| `Button` | `controls::button` | Button | Space/Enter press; variants, loading, settling guard; `hit_slop`; `press_scale` (default 1, neutral; opt in with `PRESS_SCALE` for 0.97 while held) | `pressable`, `TriggerWiring`, `Settling` |
+| `IconButton` | `controls::icon_button` | Button (via `Button`) | Icon-only `Button` with required aria label; `hit_slop`; `press_scale` (default 1, opt in) | `Button`, `TriggerWiring`, `Settling` |
 | `Link` | `controls::link` | Link | Enter activates; `href`, underline, disabled | `pressable` |
-| `Toggle` | `controls::toggle` | Button | Two-state pressed button; space/enter; `press_scale` (default 0.97 while held) | `Controlled`, `pressable` |
+| `Toggle` | `controls::toggle` | Button | Two-state pressed button; space/enter; `press_scale` (default 1, neutral; opt in with `PRESS_SCALE`) | `Controlled`, `pressable` |
 | `ToggleGroup` | `controls::toggle_group` | Group (items Button) | Single or multiple; arrows move focus | `Controlled`, `RovingFocus`, `pressable` |
 | `Checkbox` | `controls::checkbox` | CheckBox | Space toggles; indeterminate tri-state (`Toggled`); `read_only`; `hit_slop` | `Controlled`, `pressable` |
 | `CheckboxGroup` | `controls::checkbox_group` | Group | Values set; parent checkbox reflects children; `read_only` | `Controlled`, `Bound` |
@@ -69,10 +69,10 @@ Area init binds `selectable_text` keys. Shared helpers in `controls::support`.
 | `RangeSlider` | `controls::slider` | Group, Slider | Two thumbs with `min_gap`; `on_commit` on release; `read_only` | `Controlled`, `DragSession`, `WpRange` |
 | `NumberField` | `controls::number_field` (`NumberModel`, `Format`) | SpinButton (steppers Button) | Up/down step, page large step, hold-repeat, scrub, parse/format; `read_only` | `Controlled`, `TextInput`, `hold_to_repeat`, `DragSession`, `WpRange` |
 | `Field` | `controls::field` (`FieldProps`) | Group | Label, description, error wrapper for any control | `a11y::node` |
-| `TextField` | `controls::text_field` | TextInput | Single/multi-line; submit, cancel, blur; mask, affixes; `read_only`; input shakes when an error appears (`shake_on_error`, `shake_nonce`) | `TextInput`, `TextElement` |
-| `SegmentedControl` | `controls::segmented_control` (`SegmentedItem`) | RadioGroup, RadioButton | Arrows select (rtl, vertical, `looping`), home/end, single stop, never deselects; `read_only`, `size`; indicator glides (`gliding`) | `Controlled`, `RovingFocus`, `WpRoving`, `slide` |
+| `TextField` | `controls::text_field` | TextInput | Single/multi-line; submit, cancel, blur; mask, affixes; `read_only`; `shake_on_error` (default off) shakes the input when an error appears; `shake_nonce` shakes on demand | `TextInput`, `TextElement` |
+| `SegmentedControl` | `controls::segmented_control` (`SegmentedItem`) | RadioGroup, RadioButton | Arrows select (rtl, vertical, `looping`), home/end, single stop, never deselects; `read_only`, `size`; indicator glides (`gliding`; on when themed, off under `.unstyled()` unless set) | `Controlled`, `RovingFocus`, `WpRoving`, `slide` |
 | `SearchField` | `controls::search_field` | SearchInput (clear Button) | Clear button empties and fires `on_clear` | `TextInput`, `pressable` |
-| `PasswordInput` | `controls::password_input` (`Reveal`) | PasswordInput, TextInput when revealed (toggle Button) | Masked by default, copy blocked while masked; toggle (`Reveal::Toggle`) or press-and-hold (`Reveal::Hold`) reveal keeps the caret in the input; Space/Enter flip a focused toggle; ignored while composing; `read_only`; input shakes when an error appears (`shake_on_error`, `shake_nonce` re-shakes a repeated error) | `Controlled`, `TextInput`, `pressable` |
+| `PasswordInput` | `controls::password_input` (`Reveal`) | PasswordInput, TextInput when revealed (toggle Button) | Masked by default, copy blocked while masked; toggle (`Reveal::Toggle`) or press-and-hold (`Reveal::Hold`) reveal keeps the caret in the input; Space/Enter flip a focused toggle; ignored while composing; `read_only`; `shake_on_error` (default off) shakes the input when an error appears; `shake_nonce` re-shakes a repeated error | `Controlled`, `TextInput`, `pressable` |
 | `ColorPicker` | `controls::color_picker` (`Swatch`, `Channel`, `normalize_hex`, `parse_hex`, `to_hex`) | Group (swatches RadioGroup, RadioButton; Slider per channel) | Swatch grid is one stop, arrows move focus only, Space/Enter/click choose; hex field normalizes pastes and fires at 6 or 8 digits, reverts on blur; HSL/alpha sliders keep hue and saturation through black, white and grey; `on_commit`; `read_only` | `Controlled`, `RovingFocus`, `CollectionNav`, `TextInput`, `Slider` |
 | `SelectableText` | `controls::selectable_text` (`Selection`, `Spot`) | Label | Read-only selectable text; copy, select-all; spans | `keyed`, `WpSelectableText` keys |
 
@@ -114,7 +114,7 @@ Area init binds splitter arrows/home/end/enter and sortable escape (`WpSplitter`
 
 | Primitive | Path | Role | Key behaviours | Built on |
 |---|---|---|---|---|
-| `Tabs` | `navigation::tabs` (`Tab`, `Activation`) | TabList, Tab, TabPanel | Arrows/home/end rove; auto or manual activation; vertical; `slot` interleaves headings/spacers/dividers that arrows and selection skip; indicator glides between tabs (`gliding`, on by default) | `Controlled`, `RovingFocus`, `WpRoving`, `slide` |
+| `Tabs` | `navigation::tabs` (`Tab`, `Activation`) | TabList, Tab, TabPanel | Arrows/home/end rove; auto or manual activation; vertical; `slot` interleaves headings/spacers/dividers that arrows and selection skip; indicator glides between tabs (`gliding`; on when themed, off under `.unstyled()` unless set) | `Controlled`, `RovingFocus`, `WpRoving`, `slide` |
 | `Accordion` | `navigation::accordion` (`AccordionItem`) | Button, Region, Group | Single/multiple, collapsible; arrows/home/end between headers | `Controlled`, `RovingFocus`, `motion::{drive, reveal}` (`Presence`) |
 | `Collapsible` | `navigation::collapsible` | Group, Button, Region | Space/Enter toggles open; disabled | `Controlled`, `keyed` |
 | `Toolbar` | `navigation::toolbar` (`ToolbarItem`) | Toolbar, Button, Splitter | One tab stop; arrows rove; separators; vertical | `RovingFocus`, `WpRoving` |

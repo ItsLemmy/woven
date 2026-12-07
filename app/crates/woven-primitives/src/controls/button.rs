@@ -11,7 +11,7 @@ use crate::controls::support::{ControlSize, RenderFn, focusable, press_scale, re
 use crate::foundation::a11y::node;
 use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
-use crate::foundation::motion::{PRESS_SCALE, scaled};
+use crate::foundation::motion::scaled;
 use crate::foundation::press::{
     OnPress, TriggerElement, TriggerWiring, admits, hit_slop_layer, pressable,
 };
@@ -87,7 +87,7 @@ impl Button {
             loading: false,
             square: false,
             hit_slop: Pixels::ZERO,
-            press_scale: PRESS_SCALE,
+            press_scale: 1.,
             settling: None,
             on_press: None,
             wiring: None,

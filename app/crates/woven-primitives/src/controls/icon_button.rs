@@ -6,7 +6,6 @@ use gpui::{
 
 use crate::controls::button::{Button, ButtonPart, ButtonSnapshot, ButtonVariant};
 use crate::controls::support::{ControlSize, RenderFn, render_fn};
-use crate::foundation::motion::PRESS_SCALE;
 use crate::foundation::press::{OnPress, TriggerElement, TriggerWiring};
 use crate::foundation::settling::Settling;
 use crate::foundation::styling::Styling;
@@ -46,7 +45,7 @@ impl IconButton {
             disabled: false,
             loading: false,
             hit_slop: Pixels::ZERO,
-            press_scale: PRESS_SCALE,
+            press_scale: 1.,
             settling: None,
             on_press: None,
             wiring: None,

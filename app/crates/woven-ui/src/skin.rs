@@ -149,6 +149,7 @@ pub fn button<E: IntoElement>(
 ) -> wp::controls::Button {
     wp::controls::Button::new(id)
         .unstyled()
+        .press_scale(wp::foundation::motion::PRESS_SCALE)
         .style_root(move |el, _, _, _| ring(el.flex_none().rounded(radius), ink))
         .render(move |snap, _, _| look(snap))
 }
@@ -167,6 +168,7 @@ pub fn segmented(
         |control, (key, label)| control.item(key, label),
     );
     control
+        .gliding(true)
         .value(value)
         .style_root(|el, _, _, _| el.flex().flex_none().items_center())
         .style_part(
@@ -195,7 +197,6 @@ pub fn rail(
     let active = on.clone();
     wp::navigation::Tabs::new(id)
         .unstyled()
-        .gliding(false)
         .vertical(true)
         .maybe_value(on)
         .style_root(|el, _, _, _| el.flex().flex_col())

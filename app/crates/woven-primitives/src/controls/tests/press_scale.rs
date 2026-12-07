@@ -33,7 +33,9 @@ fn hour_idle(cx: &mut VisualTestContext, view: &gpui::Entity<crate::test_support
 #[gpui::test]
 fn an_unpressed_button_paints_at_rest_without_timers(cx: &mut TestAppContext) {
     let (view, cx) = mount(cx, |_, _| {
-        div().p(px(20.)).child(Button::new("go").label("Go"))
+        div()
+            .p(px(20.))
+            .child(Button::new("go").label("Go").press_scale(PRESS_SCALE))
     });
     assert_eq!(applied(cx), 1.);
     hour_idle(cx, &view);
@@ -41,9 +43,38 @@ fn an_unpressed_button_paints_at_rest_without_timers(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn controls_are_press_neutral_by_default_and_arm_no_timers(cx: &mut TestAppContext) {
+    let (view, cx) = mount(cx, |_, _| {
+        div()
+            .p(px(20.))
+            .child(Button::new("go").label("Go"))
+            .child(
+                IconButton::new("icon")
+                    .aria_label("Icon")
+                    .icon(div().size(px(8.))),
+            )
+            .child(Toggle::new("tog").aria_label("Tog").label("T"))
+    });
+    for id in ["go", "icon", "tog"] {
+        down(cx, id);
+        advance(cx, 30);
+        assert_eq!(applied(cx), 1., "{id}");
+        assert!(!cx.executor().tick(), "{id} armed a timer");
+        advance(cx, 600);
+        assert_eq!(applied(cx), 1., "{id}");
+        hour_idle(cx, &view);
+        up(cx, id);
+        assert_eq!(applied(cx), 1., "{id}");
+        assert!(!cx.executor().tick(), "{id} armed a timer");
+    }
+}
+
+#[gpui::test]
 fn holding_a_button_glides_to_the_press_scale_and_back(cx: &mut TestAppContext) {
     let (view, cx) = mount(cx, |_, _| {
-        div().p(px(20.)).child(Button::new("go").label("Go"))
+        div()
+            .p(px(20.))
+            .child(Button::new("go").label("Go").press_scale(PRESS_SCALE))
     });
     down(cx, "go");
     advance(cx, 30);
@@ -63,6 +94,7 @@ fn icon_buttons_press_in_too(cx: &mut TestAppContext) {
     let (view, cx) = mount(cx, |_, _| {
         div().p(px(20.)).child(
             IconButton::new("icon")
+                .press_scale(PRESS_SCALE)
                 .aria_label("Icon")
                 .icon(div().size(px(8.))),
         )
@@ -79,9 +111,12 @@ fn icon_buttons_press_in_too(cx: &mut TestAppContext) {
 #[gpui::test]
 fn toggles_press_in_too(cx: &mut TestAppContext) {
     let (view, cx) = mount(cx, |_, _| {
-        div()
-            .p(px(20.))
-            .child(Toggle::new("tog").aria_label("Tog").label("T"))
+        div().p(px(20.)).child(
+            Toggle::new("tog")
+                .press_scale(PRESS_SCALE)
+                .aria_label("Tog")
+                .label("T"),
+        )
     });
     down(cx, "tog");
     advance(cx, 600);
@@ -106,7 +141,9 @@ fn reduced_motion_and_a_scale_of_one_never_scale(cx: &mut TestAppContext) {
     hour_idle(cx, &view);
 
     let (view, cx) = mount(cx, |_, _| {
-        div().p(px(20.)).child(Button::new("go").label("Go"))
+        div()
+            .p(px(20.))
+            .child(Button::new("go").label("Go").press_scale(PRESS_SCALE))
     });
     cx.update(|_, cx| cx.set_reduce_motion(true));
     down(cx, "go");

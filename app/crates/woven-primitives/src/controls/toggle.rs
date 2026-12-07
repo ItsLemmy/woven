@@ -11,7 +11,7 @@ use crate::foundation::a11y::{node, toggled};
 use crate::foundation::bind::Controlled;
 use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
-use crate::foundation::motion::{PRESS_SCALE, scaled};
+use crate::foundation::motion::scaled;
 use crate::foundation::press::{OnPress, pressable};
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
@@ -59,7 +59,7 @@ impl Toggle {
             icon: None,
             size: ControlSize::default(),
             disabled: false,
-            press_scale: PRESS_SCALE,
+            press_scale: 1.,
             render: None,
             styling: Styling::new(),
         }

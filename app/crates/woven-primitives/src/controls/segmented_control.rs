@@ -61,7 +61,7 @@ pub struct SegmentedControl {
     disabled: bool,
     read_only: bool,
     size: ControlSize,
-    gliding: bool,
+    gliding: Option<bool>,
     render_item: Option<RenderFn<SegmentedControlSnapshot>>,
     styling: Styling<SegmentedControlSnapshot, SegmentedControlPart>,
 }
@@ -84,7 +84,7 @@ impl SegmentedControl {
             disabled: false,
             read_only: false,
             size: ControlSize::Md,
-            gliding: true,
+            gliding: None,
             render_item: None,
             styling: Styling::new(),
         }
@@ -155,7 +155,7 @@ impl SegmentedControl {
     }
 
     pub fn gliding(mut self, gliding: bool) -> Self {
-        self.gliding = gliding;
+        self.gliding = Some(gliding);
         self
     }
 
@@ -201,7 +201,7 @@ impl RenderOnce for SegmentedControl {
             }),
             ..snap.clone()
         };
-        let sliding = self.gliding.then(|| {
+        let sliding = self.gliding.unwrap_or(self.styling.themed()).then(|| {
             let keys: Vec<Key> = self.choices.iter().map(|c| c.key.clone()).collect();
             let state = keyed(&self.id, "slide", window, cx, |_, _| Slide::new());
             slide(&state, &keys, selected.as_ref(), self.vertical, window, cx)

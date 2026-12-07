@@ -918,7 +918,6 @@ impl OneField {
         let control = FieldMode::ALL.into_iter().fold(
             wp::controls::SegmentedControl::new("woven-field-modes")
                 .unstyled()
-                .gliding(false)
                 .label("Mode"),
             |control, mode| control.item(mode.label(), mode.label()),
         );

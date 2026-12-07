@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{ParentElement, Pixels, TestAppContext, VisualTestContext};
+use gpui::{ParentElement, Pixels, Styled, TestAppContext, VisualTestContext, px};
 
 use super::{activate, foreground, log, nothing_focused, record, seen, tab};
 use crate::controls::{SegmentedControl, SegmentedControlPart};
@@ -256,4 +256,28 @@ fn a_resize_moves_the_resting_indicator_without_a_glide(cx: &mut TestAppContext)
     redraw(cx);
     assert!(x("view-gallery") > before, "the segment moved");
     assert!(!shown("view-glide"), "a resize snaps, it never glides");
+}
+
+#[gpui::test]
+fn unstyled_does_not_glide_by_default(cx: &mut TestAppContext) {
+    let (_, cx) = mounted(cx, |c| c.unstyled().default_value(Some(k("list"))));
+    press(cx, "view-gallery");
+    assert!(!shown("view-glide"));
+}
+
+#[gpui::test]
+fn unstyled_glides_when_the_skin_opts_in(cx: &mut TestAppContext) {
+    let (_view, cx) = mount(cx, |_, _| {
+        view(SegmentedControl::new("view").unstyled().gliding(true))
+            .style_root(|el, _, _, _| el.relative().flex())
+            .style_part(SegmentedControlPart::Item, |el, _, _, _| {
+                el.relative().w(px(60.)).h(px(20.))
+            })
+            .style_part(SegmentedControlPart::Indicator, |el, _, _, _| {
+                el.absolute().inset_0()
+            })
+            .default_value(Some(k("list")))
+    });
+    press(cx, "view-gallery");
+    assert!(shown("view-glide"));
 }

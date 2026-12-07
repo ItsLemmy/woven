@@ -13,19 +13,10 @@ use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShakeProps {
     pub on_error: bool,
     pub nonce: u64,
-}
-
-impl Default for ShakeProps {
-    fn default() -> Self {
-        Self {
-            on_error: true,
-            nonce: 0,
-        }
-    }
 }
 
 struct Failures {

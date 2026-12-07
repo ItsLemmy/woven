@@ -153,3 +153,27 @@ fn shake_on_error_false_keeps_a_new_error_still(cx: &mut TestAppContext) {
     redraw(cx);
     assert_eq!(x("sfx"), rest);
 }
+
+#[gpui::test]
+fn a_text_field_and_password_input_are_still_by_default(cx: &mut TestAppContext) {
+    let props = Props::default();
+    *props.error.borrow_mut() = Some("Nope".into());
+    let (view, cx) = mounted(cx, props.clone(), |error, nonce, _| {
+        let tf = TextField::new("tf")
+            .shake_nonce(nonce)
+            .suffix(node("sfx", Role::Image).size(px(10.)));
+        let pw = PasswordInput::new("pw").shake_nonce(nonce);
+        let (tf, pw) = match error {
+            Some(error) => (tf.error(error.clone()), pw.error(error)),
+            None => (tf, pw),
+        };
+        div().child(tf).child(pw)
+    });
+    let (tf, pw) = (x("sfx"), x("pw-toggle"));
+    *props.error.borrow_mut() = Some("Different".into());
+    rerender(&view, cx);
+    advance(cx, 25);
+    redraw(cx);
+    assert_eq!((x("sfx"), x("pw-toggle")), (tf, pw));
+    assert!(!cx.executor().tick(), "no timer armed");
+}

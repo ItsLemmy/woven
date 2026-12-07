@@ -76,7 +76,7 @@ pub struct Tabs {
     activation: Activation,
     disabled: bool,
     looping: bool,
-    gliding: bool,
+    gliding: Option<bool>,
     tabs: Vec<Tab>,
     slots: Vec<(usize, AnyElement)>,
     panels: Vec<(Key, Render)>,
@@ -98,7 +98,7 @@ impl Tabs {
             activation: Activation::Automatic,
             disabled: false,
             looping: true,
-            gliding: true,
+            gliding: None,
             tabs: Vec::new(),
             slots: Vec::new(),
             panels: Vec::new(),
@@ -152,7 +152,7 @@ impl Tabs {
     }
 
     pub fn gliding(mut self, gliding: bool) -> Self {
-        self.gliding = gliding;
+        self.gliding = Some(gliding);
         self
     }
 
@@ -301,7 +301,7 @@ impl RenderOnce for Tabs {
         let seen = keyed(&id, "seen", window, cx, |_, _| Vec::<Key>::new());
         let removed = (bound.get().clone())
             .filter(|key| !bound.is_controlled() && !present(key) && seen.read(cx).contains(key));
-        let sliding = self.gliding.then(|| {
+        let sliding = self.gliding.unwrap_or(self.styling.themed()).then(|| {
             let state = keyed(&id, "slide", window, cx, |_, _| Slide::new());
             slide(&state, &keys, selected.as_ref(), self.vertical, window, cx)
                 .named(part_id(&id, "glide"))
@@ -766,6 +766,36 @@ mod tests {
         assert!(x("tabs-glide") >= mid, "it carried on from where it was");
         advance(cx, 500);
         assert!(!drawn("tabs-glide"));
+    }
+
+    #[gpui::test]
+    fn unstyled_tabs_do_not_glide_by_default(cx: &mut TestAppContext) {
+        use crate::prelude::Primitive;
+        use crate::test_support::shown as drawn;
+
+        let (_, cx) = mount(cx, |log| tabs(log).unstyled());
+        press(cx, "tabs-tab-three");
+        assert!(!drawn("tabs-glide"));
+    }
+
+    #[gpui::test]
+    fn unstyled_tabs_glide_when_the_skin_opts_in(cx: &mut TestAppContext) {
+        use crate::prelude::Primitive;
+        use crate::test_support::shown as drawn;
+
+        let (_, cx) = mount(cx, |log| {
+            tabs(log)
+                .unstyled()
+                .gliding(true)
+                .style_root(|el, _, _, _| el.relative())
+                .style_part(TabsPart::List, |el, _, _, _| el.relative().flex())
+                .style_part(TabsPart::Tab, |el, _, _, _| {
+                    el.relative().w(px(60.)).h(px(20.))
+                })
+                .style_part(TabsPart::Indicator, |el, _, _, _| el.absolute().inset_0())
+        });
+        press(cx, "tabs-tab-four");
+        assert!(drawn("tabs-glide"));
     }
 
     #[gpui::test]

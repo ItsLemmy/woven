@@ -11,6 +11,7 @@ use woven_primitives::controls::{
     SelectableText, Slider, Swatch, Switch, TextField, Toggle, ToggleGroup, to_hex,
 };
 use woven_primitives::foundation::collection::Key;
+use woven_primitives::foundation::motion::PRESS_SCALE;
 use woven_primitives::foundation::settling::Settling;
 use woven_primitives::prelude::*;
 use woven_primitives::text::TextInput;
@@ -116,6 +117,7 @@ fn buttons_story(window: &mut Window, cx: &mut App) -> AnyElement {
     .map(|(id, label, variant)| {
         Button::new(id)
             .label(label)
+            .press_scale(PRESS_SCALE)
             .variant(variant)
             .on_press(pressed(label))
     });
@@ -127,6 +129,7 @@ fn buttons_story(window: &mut Window, cx: &mut App) -> AnyElement {
     .map(|(id, label, size)| {
         Button::new(id)
             .label(label)
+            .press_scale(PRESS_SCALE)
             .variant(ButtonVariant::Outline)
             .size(size)
             .on_press(pressed(label))
@@ -910,6 +913,7 @@ fn passwords_story(window: &mut Window, cx: &mut App) -> AnyElement {
                         s.reveals += 1;
                     })
                 })
+                .shake_on_error(true)
                 .shake_nonce(wrong)
                 .when(wrong > 0, |field| field.error("Wrong password"))
                 .on_submit(move |_, _, cx| {
