@@ -53,6 +53,9 @@ $(grep '^browser: menu shown' "$log" | tail -1)"
   expect '^browser: settings hidden$' "⌘W didn't hide Settings shown from the menu control"
   app_menu_said=" The footer's menu control showed ilo's menu, which escape closed, and down and return in it showed Settings: $out/app-menu.png."
 fi
+if [ "$(uname)" = Darwin ]; then
+  await '^browser: reveal window shown$' || fail "the Woven 2.0 shell didn't finish opening"
+fi
 send menu "About $product"
 expect '^browser: ui2 settings opened$' "About $product didn't open Settings' About room"
 if [ -n "$engine_version" ]; then

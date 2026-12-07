@@ -1384,6 +1384,7 @@ pub fn open_settings_window(services: Services, room: Option<SettingsRoom>, cx: 
                 true
             });
             let view = SettingsView::new(host, first, cx);
+            window.activate_window();
             window.focus(&view.focus_handle(cx), cx);
             view
         })
