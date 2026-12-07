@@ -749,7 +749,7 @@ pub unsafe extern "C" fn agent_permission(
     kind: std::ffi::c_int,
     facts: u32,
 ) -> std::ffi::c_int {
-    woven_agents::permission::answer(question, kind, facts)
+    browser::permission::answer(question, kind, facts)
 }
 
 fn tabs(

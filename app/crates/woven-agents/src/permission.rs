@@ -1,4 +1,3 @@
-
 use crate::bc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,28 +218,31 @@ pub fn answer(question: i32, kind: i32, facts: u32) -> i32 {
         call_document: has(bc::BC_AGENT_PERMISSION_FACT_CALL_DOCUMENT),
     };
     let kind = Kind::from_core(kind);
-    let Ok(question) = u32::try_from(question) else {
-        return tab.agents as i32;
-    };
+    let is = |known: bc::bc_agent_permission_question| question == known as i32;
     match question {
-        bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES => refuses(kind, tab) as i32,
-        bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_ASK => {
+        _ if is(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES) => {
+            refuses(kind, tab) as i32
+        }
+        _ if is(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_ASK) => {
             refuses_ask(kind, tab, handed) as i32
         }
-        bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_STATUS => {
+        _ if is(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_STATUS) => {
             refuses_status(kind, tab, handed) as i32
         }
-        bc::bc_agent_permission_question_BC_AGENT_PERMISSION_USERS_HOLD_ENTRY => {
+        _ if is(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_USERS_HOLD_ENTRY) => {
             let cancelled = has(bc::BC_AGENT_PERMISSION_FACT_CANCELLED_QUESTION);
             users_hold_entry(cancelled, kind, tab, handed) as i32
         }
-        bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_FILE_HANDLE => {
+        _ if is(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_FILE_HANDLE) => {
             refuses_file_handle(has(bc::BC_AGENT_PERMISSION_FACT_SITE_STORAGE), tab) as i32
         }
-        bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_CLIENT_CERTIFICATE => {
+        _ if is(
+            bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_CLIENT_CERTIFICATE,
+        ) =>
+        {
             refuses_client_certificate(has(bc::BC_AGENT_PERMISSION_FACT_ANY_TO_OFFER), tab) as i32
         }
-        bc::bc_agent_permission_question_BC_AGENT_PERMISSION_TAKES_REQUEST => {
+        _ if is(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_TAKES_REQUEST) => {
             let taken = takes_request(has(bc::BC_AGENT_PERMISSION_FACT_LINK_HANDLER_OFFER), tab);
             (match taken {
                 Taken::No => bc::bc_agent_permission_taken_BC_AGENT_PERMISSION_TAKEN_NO,
@@ -250,10 +252,10 @@ pub fn answer(question: i32, kind: i32, facts: u32) -> i32 {
                 Taken::Dropped => bc::bc_agent_permission_taken_BC_AGENT_PERMISSION_TAKEN_DROPPED,
             }) as i32
         }
-        bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_PAGE_POPUP => {
+        _ if is(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_PAGE_POPUP) => {
             refuses_page_popup(tab, handed.users_press) as i32
         }
-        bc::bc_agent_permission_question_BC_AGENT_PERMISSION_DOWNLOAD_QUESTION => {
+        _ if is(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_DOWNLOAD_QUESTION) => {
             let question = if has(bc::BC_AGENT_PERMISSION_FACT_USERS_SAVE_AS) {
                 DownloadQuestion::UsersSaveAs
             } else if has(bc::BC_AGENT_PERMISSION_FACT_USERS_SETTING) {

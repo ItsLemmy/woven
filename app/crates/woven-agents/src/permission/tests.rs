@@ -575,11 +575,10 @@ fn every_answer_in_every_state_of_a_tab_keeps_the_agents_space_shut() {
 fn the_cores_question_reads_its_facts() {
     let agents = bc::BC_AGENT_PERMISSION_FACT_AGENTS;
     let held = bc::BC_AGENT_PERMISSION_FACT_HELD;
-    let q = |question: u32| question as i32;
     let camera = bc::bc_agent_permission_kind_BC_AGENT_PERMISSION_CAMERA as i32;
     let print = bc::bc_agent_permission_kind_BC_AGENT_PERMISSION_PRINT as i32;
     let other = bc::bc_agent_permission_kind_BC_AGENT_PERMISSION_OTHER as i32;
-    let refuses = q(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES);
+    let refuses = bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES as i32;
     assert_eq!(answer(refuses, print, 0), 0);
     assert_eq!(answer(refuses, print, agents), 1);
     assert_eq!(answer(refuses, print, agents | held), 0);
@@ -589,10 +588,10 @@ fn the_cores_question_reads_its_facts() {
         | bc::BC_AGENT_PERMISSION_FACT_HANDED
         | bc::BC_AGENT_PERMISSION_FACT_ON_GIVEN_ORIGIN
         | bc::BC_AGENT_PERMISSION_FACT_USERS_PRESS;
-    let ask = q(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_ASK);
+    let ask = bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_ASK as i32;
     assert_eq!(answer(ask, camera, agents | held), 1);
     assert_eq!(answer(ask, camera, taken_over), 0);
-    let entry = q(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_USERS_HOLD_ENTRY);
+    let entry = bc::bc_agent_permission_question_BC_AGENT_PERMISSION_USERS_HOLD_ENTRY as i32;
     assert_eq!(answer(entry, camera, taken_over), 0);
     let cancelled = taken_over | bc::BC_AGENT_PERMISSION_FACT_CANCELLED_QUESTION;
     assert_eq!(answer(entry, camera, cancelled), 1);
@@ -602,11 +601,11 @@ fn the_cores_question_reads_its_facts() {
         | bc::BC_AGENT_PERMISSION_FACT_ON_GIVEN_ORIGIN
         | bc::BC_AGENT_PERMISSION_FACT_CAMERA
         | bc::BC_AGENT_PERMISSION_FACT_CALL_DOCUMENT;
-    let status = q(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_STATUS);
+    let status = bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_STATUS as i32;
     assert_eq!(answer(status, camera, in_a_call), 0);
     assert_eq!(answer(status, camera, agents), 1);
 
-    let handle = q(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_FILE_HANDLE);
+    let handle = bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_FILE_HANDLE as i32;
     assert_eq!(answer(handle, other, agents), 1);
     assert_eq!(
         answer(
@@ -617,7 +616,7 @@ fn the_cores_question_reads_its_facts() {
         0
     );
     let certificate =
-        q(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_CLIENT_CERTIFICATE);
+        bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_CLIENT_CERTIFICATE as i32;
     assert_eq!(answer(certificate, other, agents), 0);
     assert_eq!(
         answer(
@@ -628,15 +627,14 @@ fn the_cores_question_reads_its_facts() {
         1
     );
 
-    let takes = q(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_TAKES_REQUEST);
-    let taken = |taken: u32| taken as i32;
+    let takes = bc::bc_agent_permission_question_BC_AGENT_PERMISSION_TAKES_REQUEST as i32;
     assert_eq!(
         answer(takes, other, 0),
-        taken(bc::bc_agent_permission_taken_BC_AGENT_PERMISSION_TAKEN_NO)
+        bc::bc_agent_permission_taken_BC_AGENT_PERMISSION_TAKEN_NO as i32
     );
     assert_eq!(
         answer(takes, other, agents),
-        taken(bc::bc_agent_permission_taken_BC_AGENT_PERMISSION_TAKEN_CANCELLED)
+        bc::bc_agent_permission_taken_BC_AGENT_PERMISSION_TAKEN_CANCELLED as i32
     );
     assert_eq!(
         answer(
@@ -644,10 +642,10 @@ fn the_cores_question_reads_its_facts() {
             other,
             agents | bc::BC_AGENT_PERMISSION_FACT_LINK_HANDLER_OFFER
         ),
-        taken(bc::bc_agent_permission_taken_BC_AGENT_PERMISSION_TAKEN_DROPPED)
+        bc::bc_agent_permission_taken_BC_AGENT_PERMISSION_TAKEN_DROPPED as i32
     );
 
-    let popup = q(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_PAGE_POPUP);
+    let popup = bc::bc_agent_permission_question_BC_AGENT_PERMISSION_REFUSES_PAGE_POPUP as i32;
     for menu in [0, bc::BC_AGENT_PERMISSION_FACT_SYSTEM_MENU] {
         assert_eq!(answer(popup, other, agents | menu), 1);
         assert_eq!(
@@ -660,11 +658,10 @@ fn the_cores_question_reads_its_facts() {
         );
     }
 
-    let downloads = q(bc::bc_agent_permission_question_BC_AGENT_PERMISSION_DOWNLOAD_QUESTION);
-    let d = |answer: u32| answer as i32;
+    let downloads = bc::bc_agent_permission_question_BC_AGENT_PERMISSION_DOWNLOAD_QUESTION as i32;
     assert_eq!(
         answer(downloads, other, agents),
-        d(bc::bc_agent_permission_download_BC_AGENT_PERMISSION_DOWNLOAD_CANCELLED)
+        bc::bc_agent_permission_download_BC_AGENT_PERMISSION_DOWNLOAD_CANCELLED as i32
     );
     assert_eq!(
         answer(
@@ -672,7 +669,7 @@ fn the_cores_question_reads_its_facts() {
             other,
             agents | bc::BC_AGENT_PERMISSION_FACT_USERS_SETTING
         ),
-        d(bc::bc_agent_permission_download_BC_AGENT_PERMISSION_DOWNLOAD_GOES_ON)
+        bc::bc_agent_permission_download_BC_AGENT_PERMISSION_DOWNLOAD_GOES_ON as i32
     );
     assert_eq!(
         answer(
@@ -680,7 +677,7 @@ fn the_cores_question_reads_its_facts() {
             other,
             agents | bc::BC_AGENT_PERMISSION_FACT_USERS_SAVE_AS
         ),
-        d(bc::bc_agent_permission_download_BC_AGENT_PERMISSION_DOWNLOAD_LEFT)
+        bc::bc_agent_permission_download_BC_AGENT_PERMISSION_DOWNLOAD_LEFT as i32
     );
 
     assert_eq!(answer(-1, other, agents), 1);
