@@ -833,7 +833,6 @@ source_set("agent_permission_rule") {
     "agent_permission_rule.cc",
     "agent_permission_rule.h",
   ]
-  public_deps = [ ":agent_space_rule" ]
 }
 
 source_set("link_preview_rule") {

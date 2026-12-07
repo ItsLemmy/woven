@@ -21,6 +21,7 @@ pub mod kept;
 pub mod model;
 pub mod notes;
 pub mod page;
+pub mod permission;
 pub mod picture;
 #[cfg(windows)]
 pub mod pipe;

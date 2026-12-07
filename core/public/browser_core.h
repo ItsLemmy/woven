@@ -325,6 +325,99 @@ typedef struct bc_agent_activity {
   const char* site;
 } bc_agent_activity;
 
+// What an agent's tab may do is the app's policy (woven-agents' permission), not the core's: the
+// core sends a question with the kind asked and the facts it knows, and does what the answer says.
+typedef enum bc_agent_permission_kind {
+  BC_AGENT_PERMISSION_CAMERA = 0,
+  BC_AGENT_PERMISSION_CAMERA_PAN_TILT_ZOOM = 1,
+  BC_AGENT_PERMISSION_MICROPHONE = 2,
+  BC_AGENT_PERMISSION_LOCATION = 3,
+  BC_AGENT_PERMISSION_CLIPBOARD_READ = 4,
+  BC_AGENT_PERMISSION_CLIPBOARD_WRITE = 5,
+  BC_AGENT_PERMISSION_SCREEN_CAPTURE = 6,
+  BC_AGENT_PERMISSION_NOTIFICATIONS = 7,
+  BC_AGENT_PERMISSION_FILE_PICKER = 8,
+  BC_AGENT_PERMISSION_MIDI = 9,
+  BC_AGENT_PERMISSION_LOCAL_FONTS = 10,
+  BC_AGENT_PERMISSION_WINDOW_MANAGEMENT = 11,
+  BC_AGENT_PERMISSION_IDLE_DETECTION = 12,
+  BC_AGENT_PERMISSION_SENSORS = 13,
+  BC_AGENT_PERMISSION_LOCAL_NETWORK = 14,
+  BC_AGENT_PERMISSION_CAPTURED_SURFACE_CONTROL = 15,
+  BC_AGENT_PERMISSION_SPEAKER_SELECTION = 16,
+  BC_AGENT_PERMISSION_KEYBOARD_LOCK = 17,
+  BC_AGENT_PERMISSION_POINTER_LOCK = 18,
+  BC_AGENT_PERMISSION_AUTOMATIC_FULLSCREEN = 19,
+  BC_AGENT_PERMISSION_VR = 20,
+  BC_AGENT_PERMISSION_AR = 21,
+  BC_AGENT_PERMISSION_HAND_TRACKING = 22,
+  BC_AGENT_PERMISSION_WEB_APP_INSTALLATION = 23,
+  BC_AGENT_PERMISSION_NFC = 24,
+  BC_AGENT_PERMISSION_SMART_CARD = 25,
+  BC_AGENT_PERMISSION_WEB_PRINTING = 26,
+  BC_AGENT_PERMISSION_FILE_HANDLE = 27,
+  BC_AGENT_PERMISSION_COLOR_PICKER = 28,
+  BC_AGENT_PERMISSION_PRINT = 29,
+  BC_AGENT_PERMISSION_CLIENT_CERTIFICATE = 30,
+  BC_AGENT_PERMISSION_CAST = 31,
+  BC_AGENT_PERMISSION_EXTENSION_INSTALL = 32,
+  BC_AGENT_PERMISSION_FEDERATED_SIGN_IN = 33,
+  BC_AGENT_PERMISSION_SHARE = 34,
+  BC_AGENT_PERMISSION_APP_INSTALL = 35,
+  BC_AGENT_PERMISSION_DIGITAL_IDENTITY = 36,
+  BC_AGENT_PERMISSION_OTHER = 37,
+  BC_AGENT_PERMISSION_LEFT_AS_TODAY = 38,
+} bc_agent_permission_kind;
+
+typedef enum bc_agent_permission_question {
+  // Whether the kind is refused: 1 or 0.
+  BC_AGENT_PERMISSION_REFUSES = 0,
+  // Whether a page's ask for the kind is refused, given the handover facts: 1 or 0.
+  BC_AGENT_PERMISSION_REFUSES_ASK = 1,
+  // Whether the kind's status reads as refused, given the handover facts: 1 or 0.
+  BC_AGENT_PERMISSION_REFUSES_STATUS = 2,
+  // Whether a refusal's entry counts as the user's hold: 1 or 0.
+  BC_AGENT_PERMISSION_USERS_HOLD_ENTRY = 3,
+  // Whether a handle on a file is refused: 1 or 0.
+  BC_AGENT_PERMISSION_REFUSES_FILE_HANDLE = 4,
+  // Whether a load that asks for a client certificate is ended: 1 or 0.
+  BC_AGENT_PERMISSION_REFUSES_CLIENT_CERTIFICATE = 5,
+  // What becomes of a permission question: a bc_agent_permission_taken.
+  BC_AGENT_PERMISSION_TAKES_REQUEST = 6,
+  // Whether a page's popup (a select's system menu or a window) is refused: 1 or 0.
+  BC_AGENT_PERMISSION_REFUSES_PAGE_POPUP = 7,
+  // What becomes of a question of where a download goes: a bc_agent_permission_download.
+  BC_AGENT_PERMISSION_DOWNLOAD_QUESTION = 8,
+} bc_agent_permission_question;
+
+#define BC_AGENT_PERMISSION_FACT_AGENTS (1u << 0)
+#define BC_AGENT_PERMISSION_FACT_HELD (1u << 1)
+#define BC_AGENT_PERMISSION_FACT_HANDED (1u << 2)
+#define BC_AGENT_PERMISSION_FACT_ON_GIVEN_ORIGIN (1u << 3)
+#define BC_AGENT_PERMISSION_FACT_USERS_PRESS (1u << 4)
+#define BC_AGENT_PERMISSION_FACT_CAMERA (1u << 5)
+#define BC_AGENT_PERMISSION_FACT_MICROPHONE (1u << 6)
+#define BC_AGENT_PERMISSION_FACT_CALL_DOCUMENT (1u << 7)
+#define BC_AGENT_PERMISSION_FACT_CANCELLED_QUESTION (1u << 8)
+#define BC_AGENT_PERMISSION_FACT_SITE_STORAGE (1u << 9)
+#define BC_AGENT_PERMISSION_FACT_ANY_TO_OFFER (1u << 10)
+#define BC_AGENT_PERMISSION_FACT_LINK_HANDLER_OFFER (1u << 11)
+#define BC_AGENT_PERMISSION_FACT_SYSTEM_MENU (1u << 12)
+#define BC_AGENT_PERMISSION_FACT_USERS_SAVE_AS (1u << 13)
+#define BC_AGENT_PERMISSION_FACT_USERS_SETTING (1u << 14)
+
+typedef enum bc_agent_permission_taken {
+  BC_AGENT_PERMISSION_TAKEN_NO = 0,
+  BC_AGENT_PERMISSION_TAKEN_CANCELLED = 1,
+  BC_AGENT_PERMISSION_TAKEN_DROPPED = 2,
+} bc_agent_permission_taken;
+
+typedef enum bc_agent_permission_download {
+  BC_AGENT_PERMISSION_DOWNLOAD_LEFT = 0,
+  BC_AGENT_PERMISSION_DOWNLOAD_GOES_ON = 1,
+  BC_AGENT_PERMISSION_DOWNLOAD_CANCELLED = 2,
+} bc_agent_permission_download;
+
 typedef struct bc_agent_response {
   int status;
   const char* type;
@@ -827,6 +920,9 @@ typedef struct bc_host {
   void (*held_files_chosen)(void* context, bc_id tab);
   void (*tab_top_bar_changed)(void* context, bc_id tab, bool top_center_occupied,
                               double header_height);
+  // On the main thread, and never calls into the core. |question| is a
+  // bc_agent_permission_question, |kind| a bc_agent_permission_kind, |facts| BC_AGENT_PERMISSION_FACT_*.
+  int (*agent_permission)(void* context, int question, int kind, uint32_t facts);
 } bc_host;
 
 // Call it once, on the main thread; it runs the main run loop.
