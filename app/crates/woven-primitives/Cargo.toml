@@ -1,0 +1,25 @@
+[package]
+name = "woven-primitives"
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[features]
+test-support = ["gpui/test-support"]
+
+[dependencies]
+gpui = { path = "../../.deps/zed/crates/gpui" }
+unicode-segmentation = "1.10"
+
+[dev-dependencies]
+gpui = { path = "../../.deps/zed/crates/gpui", features = ["test-support"] }
+gpui_platform = { path = "../../.deps/zed/crates/gpui_platform", default-features = false, features = ["font-kit", "runtime_shaders"] }
+proptest = "1"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_platform = { path = "../../.deps/zed/crates/gpui_platform", features = ["wayland", "x11"] }
+
+[[example]]
+name = "showcase"
+path = "examples/showcase/main.rs"

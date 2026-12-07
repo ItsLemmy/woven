@@ -725,13 +725,55 @@ def no_prose_comments():
     return found
 
 
+PRIMITIVE_FORBIDDEN_DEPS = re.compile(
+    r"^\s*(?:woven-(?:ui|state|agents|core-ffi|text-input|adblock)|browser)\s*=",
+    re.M,
+)
+
+
+def primitives_boundaries():
+    found = []
+    manifest = "app/crates/woven-primitives/Cargo.toml"
+    if (ROOT / manifest).is_file():
+        for n, line in enumerate(read(manifest).splitlines(), 1):
+            if PRIMITIVE_FORBIDDEN_DEPS.match(line):
+                found.append((
+                    manifest,
+                    n,
+                    "woven-primitives must not depend on browser or domain crates "
+                    "(keep it headless and domain-free)",
+                ))
+    catalog_path = "app/crates/woven-primitives/CATALOG.md"
+    if (ROOT / catalog_path).is_file():
+        catalog = read(catalog_path)
+        for area in ("controls", "overlays", "collections", "navigation"):
+            prefix = f"app/crates/woven-primitives/src/{area}/"
+            for path in tracked(prefix):
+                rel = path[len(prefix):]
+                if "/" in rel or not rel.endswith(".rs"):
+                    continue
+                stem = rel[:-3]
+                if stem in ("mod", "support"):
+                    continue
+                token = f"{area}::{stem}"
+                if token not in catalog:
+                    found.append((
+                        path,
+                        1,
+                        f"primitive module `{token}` is missing from "
+                        "app/crates/woven-primitives/CATALOG.md",
+                    ))
+    return found
+
+
 def main():
     found = (bare_sleeps() + quiet_after_send() + run_places() +
              openbox_takes() + dollar_before_choice() +
              mac_outside_platform() + quiet_log_lines() + quiet_host_lines() +
              c_header_syntax() + spikes_isolation() + mobile_glass_boundaries() +
              mobile_desktop_triggers() + site_static_rules() + engine_patch_rules() +
-             non_release_latest_false() + workflow_security_rules() + no_prose_comments())
+             non_release_latest_false() + workflow_security_rules() +
+             no_prose_comments() + primitives_boundaries())
     for path, line, message in found:
         print(f"::error file={path},line={line}::{message}")
     print(f"{len(found)} found")

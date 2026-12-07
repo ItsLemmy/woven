@@ -259,7 +259,45 @@ def main():
     finally:
         tmp.cleanup()
 
-    print("check-lints-test: all 27 cases passed.")
+    assert_catches(
+        "primitives_boundaries catches forbidden browser domain dep",
+        {
+            "app/crates/woven-primitives/Cargo.toml": (
+                "[dependencies]\n"
+                'gpui = { path = "../../.deps/zed/crates/gpui" }\n'
+                'woven-state = { path = "../woven-state" }\n'
+            ),
+        },
+        LINTS.primitives_boundaries,
+        "domain-free",
+    )
+    assert_catches(
+        "primitives_boundaries catches primitive missing from CATALOG.md",
+        {
+            "app/crates/woven-primitives/CATALOG.md": "| `Button` | `controls::button` |\n",
+            "app/crates/woven-primitives/src/controls/button.rs": "pub struct Button;\n",
+            "app/crates/woven-primitives/src/controls/color_picker.rs": "pub struct ColorPicker;\n",
+        },
+        LINTS.primitives_boundaries,
+        "controls::color_picker",
+    )
+    assert_clean(
+        "primitives_boundaries allows clean manifest and synced catalog",
+        {
+            "app/crates/woven-primitives/Cargo.toml": (
+                "[dependencies]\n"
+                'gpui = { path = "../../.deps/zed/crates/gpui" }\n'
+                'unicode-segmentation = "1.10"\n'
+            ),
+            "app/crates/woven-primitives/CATALOG.md": "| `Button` | `controls::button` |\n",
+            "app/crates/woven-primitives/src/controls/mod.rs": "pub mod button;\n",
+            "app/crates/woven-primitives/src/controls/support.rs": "pub fn h() {}\n",
+            "app/crates/woven-primitives/src/controls/button.rs": "pub struct Button;\n",
+        },
+        LINTS.primitives_boundaries,
+    )
+
+    print("check-lints-test: all 30 cases passed.")
 
 
 if __name__ == "__main__":
