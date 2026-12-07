@@ -30,6 +30,7 @@ Open-source Arc-style browser: ungoogled-chromium (`engine/`, C++ core in `core/
 
 Walk before calling work done:
 - **UI & agents**: one core API; agent paths need permission rule + activity log.
+- **UI primitives (`woven-primitives`)**: check `app/crates/woven-primitives/CATALOG.md` before hand-rolling interactive behavior (focus, dismissal, popups/menus, keyboard nav, scrubbing, reorder, a11y); skin existing primitives via `.style_part` / `.unstyled().render`, and follow `app/crates/woven-primitives/AGENTS.md` (Rule of Two, zero browser-domain deps) when adding reusable behavior.
 - **Keyboard focus**: test with focus in both the page and GPUI (`tab_key_before_page` / `tab_key_unhandled`).
 - **Overlays over pages**: child windows (`AddOver`); close on outside click before dispatch, reclaim keyboard if Chromium steals focus on commit, draw before showing, start motion on first visible frame (`window.is_visible()`).
 - **Text input & window states**: Japanese IME (GPUI + pages), resize, fullscreen.
