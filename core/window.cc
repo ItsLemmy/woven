@@ -2101,7 +2101,15 @@ void Window::Show(content::WebContents* contents, const gfx::Rect& frame) {
   const bc_id freed = left && Picturing(left) ? left : 0;
   PasswordOffer::Moving moving(freed);
   HoldPictured();
-  if (leaving != contents) {
+#if BUILDFLAG(IS_MAC)
+  // Pages in the window's compositor (#4389): the window's layers change before the page is
+  // shown, so the compositor's first frame after the switch already has it.
+  // BROWSER_OWN_COMPOSITOR=1 is a one-release opt-out to each page's own compositor.
+  static const bool lay_out_first = !getenv("BROWSER_OWN_COMPOSITOR");
+#else
+  constexpr bool lay_out_first = false;
+#endif
+  if (leaving != contents && !lay_out_first) {
     tabs->ActivateTabAt(tabs->GetIndexOfWebContents(contents));
   }
   const bc_id tab = Tab::IdOf(contents);
@@ -2127,6 +2135,9 @@ void Window::Show(content::WebContents* contents, const gfx::Rect& frame) {
   }
   if (!platform::PagesHeldForResize(widget_.get())) {
     LayOutPage();
+  }
+  if (lay_out_first && leaving != contents) {
+    tabs->ActivateTabAt(tabs->GetIndexOfWebContents(contents));
   }
   for (bc_id pane : taken) {
     tiles::PlacedByWindow(pane);
