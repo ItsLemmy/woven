@@ -134,27 +134,22 @@ pub fn look(cli: Cli) -> Found {
     };
     let (ready, plan, models) = match cli {
         Cli::Claude => {
-            let mut command = command(&program);
-            command.args(["auth", "status", "--json"]);
-            if let Some(path) = &path {
-                command.env("PATH", path);
-            }
-            if Cli::Claude.signs_in_boxed() {
-                command.envs(super::wall::claude_sets());
-            }
-            match command.stdin(Stdio::null()).stderr(Stdio::null()).output() {
+            let kept = super::sign_in::box_file(Cli::Claude);
+            match claude_status(
+                &program,
+                path.as_deref(),
+                kept.as_deref(),
+                std::env::vars_os(),
+            ) {
                 Err(error) => {
                     log!("browser: {} couldn't run: {error}", cli.id());
                     (Ready::NotFound, None, None)
                 }
-                Ok(output) if claude_signed_in(&String::from_utf8_lossy(&output.stdout)) => {
-                    let kept = super::sign_in::box_file(Cli::Claude);
-                    (claude_signed_in_here(kept.as_deref()), None, None)
-                }
-                Ok(_) => (Ready::SignedOut, None, None),
+                Ok(ready) => (ready, None, None),
             }
         }
         Cli::Codex => codex_look(&program, path.as_deref()),
+        Cli::Agy => agy_look(&program, path.as_deref()),
     };
     log!(
         "browser: task agent {} is {ready:?} at {}",
@@ -169,7 +164,7 @@ pub fn look(cli: Cli) -> Found {
                 None
             }
         },
-        (Cli::Codex, _) => models,
+        (Cli::Codex | Cli::Agy, _) => models,
         _ => None,
     };
     if let Some(models) = &models {
@@ -485,6 +480,82 @@ fn codex_look(program: &Path, path: Option<&str>) -> (Ready, Option<String>, Opt
     (ready, plan, models)
 }
 
+fn agy_look(program: &Path, path: Option<&str>) -> (Ready, Option<String>, Option<Models>) {
+    let mut models = command(program);
+    models.arg("models");
+    if let Some(path) = path {
+        models.env("PATH", path);
+    }
+    let child = models
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let mut child = match child {
+        Ok(child) => child,
+        Err(error) => {
+            log!("browser: agy couldn't run: {error}");
+            return (Ready::NotFound, None, None);
+        }
+    };
+    let lines = lines_of(child.stdout.take().expect("piped"));
+    let deadline = Instant::now() + LIST_WAIT;
+    let mut said = String::new();
+    let ended = loop {
+        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) => said.push_str(&format!("{line}\n")),
+            Err(RecvTimeoutError::Disconnected) => break true,
+            Err(RecvTimeoutError::Timeout) => break false,
+        }
+    };
+    if !ended {
+        _ = child.kill();
+    }
+    let status = child.wait();
+    match status {
+        Ok(status) if ended && status.success() => {
+            let models = agy_listed(&said);
+            (
+                Ready::SignedIn,
+                None,
+                (!models.listed.is_empty()).then_some(models),
+            )
+        }
+        _ => (Ready::SignedOut, None, None),
+    }
+}
+
+const AGY_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+pub fn agy_listed(said: &str) -> Models {
+    let mut models = Models::default();
+    for line in said.lines() {
+        let Some((id, name)) = line.split_once('\t') else {
+            continue;
+        };
+        let (id, name) = (id.trim(), name.trim());
+        let effort = AGY_EFFORTS
+            .iter()
+            .find_map(|effort| id.strip_suffix(&format!("-{effort}")));
+        let (Some(id), Some((name, _))) = (effort, name.rsplit_once(" (")) else {
+            continue;
+        };
+        let listed = match id.starts_with("gemini-") {
+            true => &mut models.listed,
+            false => &mut models.more,
+        };
+        if !listed.iter().any(|(each, _)| each == id) {
+            listed.push((id.to_string(), name.to_string()));
+        }
+    }
+    let default = (models.listed.iter()).find(|(id, _)| id == AGY_DEFAULT);
+    models.default_id = default.map(|(id, _)| id.clone());
+    models.default = default.map(|(_, name)| name.clone());
+    models
+}
+
+const AGY_DEFAULT: &str = "gemini-4-neon";
+
 pub fn codex_account(answer: &Value) -> (Ready, Option<String>) {
     let Some(result) = answer.get("result") else {
         return (Ready::SignedOut, None);
@@ -539,6 +610,45 @@ pub fn codex_listed(answer: &Value) -> Models {
         default: default.map(|(_, name)| name),
         more: more.into_iter().filter_map(named).collect(),
     }
+}
+
+pub fn claude_status(
+    program: &Path,
+    path: Option<&str>,
+    kept: Option<&Path>,
+    inherited: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> std::io::Result<Ready> {
+    let mut command = command(program);
+    command.args(["auth", "status", "--json"]);
+    if kept.is_some() {
+        command
+            .env_clear()
+            .envs(boxed_env(Cli::Claude, inherited))
+            .envs(super::wall::claude_sets());
+    }
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let output = command
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    Ok(
+        match claude_signed_in(&String::from_utf8_lossy(&output.stdout)) {
+            true => claude_signed_in_here(kept),
+            false => Ready::SignedOut,
+        },
+    )
+}
+
+pub fn boxed_env(
+    cli: Cli,
+    inherited: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let kept = super::runner::kept(cli);
+    (inherited.into_iter())
+        .filter(|(name, _)| kept.iter().any(|kept| name == kept))
+        .collect()
 }
 
 pub fn claude_signed_in_here(kept: Option<&Path>) -> Ready {

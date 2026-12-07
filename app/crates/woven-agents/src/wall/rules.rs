@@ -30,10 +30,13 @@ pub const ABOVE_MAX: usize = 32 * 80;
 
 const BASE: &str = include_str!("base.sb");
 
+pub const WALLED: [Cli; 2] = [Cli::Claude, Cli::Codex];
+
 pub fn sign_in(cli: Cli) -> &'static [&'static str] {
     match cli {
         Cli::Codex => &["auth.json", "auth.lock", "auth.json.lock"],
         Cli::Claude => &[".credentials.json"],
+        Cli::Agy => &[],
     }
 }
 
@@ -41,12 +44,13 @@ fn sign_in_temp(cli: Cli) -> Option<&'static str> {
     match cli {
         Cli::Codex => Some(".auth-"),
         Cli::Claude => Some(".credentials.json.tmp."),
+        Cli::Agy => None,
     }
 }
 
 fn sign_in_lock(cli: Cli) -> Option<String> {
     let name = match cli {
-        Cli::Codex => return None,
+        Cli::Codex | Cli::Agy => return None,
         Cli::Claude => ".storage-write.lock",
     };
     Some(format!("(literal {})", under_home(name)))
@@ -102,6 +106,7 @@ pub fn kept_out(cli: Cli) -> &'static [&'static str] {
             "shell-snapshots/",
             "backups/",
         ],
+        Cli::Agy => &[],
     }
 }
 

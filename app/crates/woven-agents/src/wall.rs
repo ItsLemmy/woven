@@ -36,7 +36,7 @@ pub enum Runs {
 
 pub fn runs(cli: Cli, available: Result<(), Unavailable>) -> Runs {
     match (cli, available) {
-        (Cli::Codex, _) => Runs::Unboxed,
+        (Cli::Codex | Cli::Agy, _) => Runs::Unboxed,
         (Cli::Claude, Ok(())) => Runs::Boxed,
         (Cli::Claude, Err(Unavailable::NoSandbox)) => Runs::Unboxed,
         (Cli::Claude, Err(Unavailable::NotBuilt)) => Runs::Not,
@@ -120,6 +120,7 @@ pub struct WallFor<'a> {
 pub fn cli_home(cli: Cli) -> (PathBuf, Option<PathBuf>) {
     match cli {
         Cli::Codex => (super::codex::home(), None),
+        Cli::Agy => (super::clients::home().join(".gemini"), None),
         Cli::Claude => {
             let home = claude_home();
             (home.clone(), Some(home.join(".claude.json")))
@@ -319,9 +320,13 @@ const NO_PLACE: &str = "the task's place couldn't be made";
 const NO_LISTENER: &str = "the task's listener couldn't be started";
 const NOT_RESOLVED: &str = "a path the rules name couldn't be resolved";
 const NO_PROJECT: &str = "the run's folder has no name its assistant keeps conversations by";
+const NO_RULES: &str = "the assistant has no box";
 
 fn build(task: &WallFor) -> Result<Wall, WallRefused> {
     let failed = |sentence: &str| WallRefused::Failed(sentence.into());
+    if !rules::WALLED.contains(&task.cli) {
+        return Err(failed(NO_RULES));
+    }
     if task.cli == Cli::Claude {
         let mut folder = std::fs::DirBuilder::new();
         folder.recursive(true);
@@ -359,6 +364,7 @@ fn build(task: &WallFor) -> Result<Wall, WallRefused> {
     let project = match (task.keeps, task.cli) {
         (false, _) => None,
         (true, Cli::Codex) => Some(resolve(&cli_home.join(rules::SESSIONS_NAME))?),
+        (true, Cli::Agy) => return Err(failed(NO_RULES)),
         (true, Cli::Claude) => {
             let dir = resolve(task.task_dir)?;
             let name = super::kept::project_name(&dir).ok_or_else(|| failed(NO_PROJECT))?;

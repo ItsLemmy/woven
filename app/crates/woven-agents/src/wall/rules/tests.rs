@@ -92,7 +92,7 @@ proptest! {
         developer in any::<bool>(),
         sign_in in any::<bool>(),
     ) {
-        let cli = Cli::ALL[cli_index];
+        let cli = WALLED[cli_index];
         let shape = Shape {
             cli,
             project,
@@ -167,7 +167,7 @@ fn codex_writes_in_its_home_its_four_sign_in_names_alone_each_directly_in_it() {
 
 #[test]
 fn no_allow_reaches_a_name_a_later_start_reads() {
-    for cli in Cli::ALL {
+    for cli in WALLED {
         let text = home(cli);
         let denied = (text.lines())
             .find(|line| line.starts_with("(deny file-write* (") && line.contains("subpath"))
@@ -196,7 +196,7 @@ fn no_allow_reaches_a_name_a_later_start_reads() {
 
 #[test]
 fn nothing_but_a_plain_file_is_made_under_a_sign_in_name_and_that_rule_is_last() {
-    for cli in Cli::ALL {
+    for cli in WALLED {
         let text = home(cli);
         let last = text.lines().last().unwrap();
         let filters = sign_in_filters(cli).join(" ");
@@ -323,7 +323,7 @@ fn every_line_closes_what_it_opens() {
 
 fn shapes() -> Vec<Shape> {
     let mut shapes = Vec::new();
-    for cli in Cli::ALL {
+    for cli in WALLED {
         let projects: &[bool] = if cli == Cli::Claude {
             &[false, true]
         } else {

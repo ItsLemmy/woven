@@ -1525,3 +1525,172 @@ fn a_launcher_reaped_at_its_start_leaves_no_group_to_end() {
     drop(process);
     _ = std::fs::remove_dir_all(&dir);
 }
+
+fn agy_reads(lines: &[Value]) -> (Vec<Out>, usize) {
+    let mut turn = Turn::of(&launch(Cli::Agy));
+    let mut verified = 0;
+    let outs = (lines.iter())
+        .flat_map(|line| {
+            let (outs, passed) = agy_read(line, &mut turn);
+            verified += usize::from(passed);
+            outs
+        })
+        .collect();
+    (outs, verified)
+}
+
+fn agy_init(tools: &[&str]) -> Value {
+    json!({ "event": "init", "conversation_id": "c-1", "init": { "cwd": "/tmp", "tools": tools } })
+}
+
+fn agy_step(step: Value) -> Value {
+    json!({ "event": "step_update", "step_update": step })
+}
+
+#[test]
+fn antigravity_is_refused_before_its_task_when_it_starts_with_its_own_tools() {
+    let ours = format!("mcp__{SERVER}__open_tab");
+    let (outs, verified) = agy_reads(&[
+        agy_init(&[&ours, "run_command", "execute_browser_javascript"]),
+        agy_step(json!({ "step_type": "tool", "state": "ACTIVE", "tool_name": "run_command" })),
+    ]);
+    assert_eq!(verified, 0, "agy was let in with a terminal of its own");
+    assert_eq!(
+        outs,
+        [Out::Refused(
+            "it started with the tool \"run_command\"".into()
+        )]
+    );
+    let (outs, verified) = agy_reads(&[json!({ "event": "init", "init": {} })]);
+    assert_eq!(
+        (outs, verified),
+        (vec![Out::Refused("its init line lists no tools".into())], 0)
+    );
+    let (outs, verified) = agy_reads(&[agy_init(&[])]);
+    assert_eq!(
+        (outs, verified),
+        (vec![Out::Refused("it started with no tools".into())], 0)
+    );
+}
+
+#[test]
+fn antigravity_with_the_browsers_tools_alone_writes_says_and_ends() {
+    let server = SERVER;
+    let ours = [
+        format!("mcp__{server}__open_tab"),
+        format!("mcp__{server}__finish"),
+    ];
+    let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
+    let response = |state: &str, delta: &str| {
+        agy_step(json!({ "step_type": "agent_response", "state": state, "text_delta": delta }))
+    };
+    let (outs, verified) = agy_reads(&[
+        agy_init(&ours),
+        agy_step(json!({ "step_type": "user_input", "state": "DONE" })),
+        agy_step(json!({ "step_type": "tool", "state": "ACTIVE", "tool_name": ours[0] })),
+        agy_step(json!({ "step_type": "tool", "state": "DONE", "tool_name": ours[0] })),
+        response("ACTIVE", "Opened "),
+        response("ACTIVE", "it."),
+        response("DONE", "\n"),
+        json!({ "event": "result", "result": { "status": "SUCCESS", "response": "Opened it.\n" } }),
+    ]);
+    assert_eq!(verified, 1);
+    assert_eq!(
+        outs,
+        [
+            Out::Calling,
+            Out::Writing("Opened".into()),
+            Out::Writing("Opened it.".into()),
+            Out::Said("Opened it.".into()),
+            Out::Ended(None),
+        ]
+    );
+    let (outs, _) = agy_reads(&[
+        agy_init(&ours),
+        agy_step(json!({ "step_type": "tool", "state": "ACTIVE", "tool_name": "write_to_file" })),
+        response("DONE", "Wrote it"),
+    ]);
+    assert_eq!(
+        outs,
+        [Out::Refused("it called the tool \"write_to_file\"".into())]
+    );
+}
+
+#[test]
+fn antigravitys_failures_say_what_happened() {
+    let ended = |error: &str| {
+        let result = json!({ "event": "result", "result": { "status": "ERROR", "error": error } });
+        agy_reads(&[result]).0
+    };
+    assert_eq!(
+        ended("authentication failed or timed out"),
+        [Out::Ended(Some(Failure::SignedOut))]
+    );
+    assert_eq!(
+        ended("Please sign in to view available models."),
+        [Out::Ended(Some(Failure::SignedOut))]
+    );
+    assert_eq!(
+        ended("quota exceeded"),
+        [Out::Ended(Some(Failure::Limit(None)))]
+    );
+    assert_eq!(
+        ended(""),
+        [Out::Ended(Some(Failure::Other(
+            "Antigravity ran into an error.".into()
+        )))]
+    );
+}
+
+#[test]
+fn antigravity_reads_its_turns_as_stream_json_with_its_model_and_effort() {
+    let mut launch = launch(Cli::Agy);
+    launch.model = Some("gemini-4-neon".into());
+    launch.effort = Some("xhigh".into());
+    assert_eq!(
+        agy_args(&launch),
+        [
+            "--print=",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--disable-slash-commands",
+            "--model",
+            "gemini-4-neon",
+            "--effort",
+            "xhigh",
+        ]
+    );
+    launch.effort = Some("ultra".into());
+    launch.model = Some(String::new());
+    assert_eq!(
+        agy_args(&launch).len(),
+        6,
+        "an unknown effort or empty model was passed"
+    );
+    assert_eq!(
+        agy_first(&launch, "Find the refund page"),
+        json!({
+            "event": "user",
+            "message": {
+                "role": "user",
+                "content": [{ "type": "text", "text": "Work in the browser.\n\nFind the refund page" }],
+            },
+        })
+    );
+    assert_eq!(
+        kept(Cli::Agy),
+        ["PATH", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"]
+    );
+    assert_eq!(
+        set(&launch),
+        [("PATH".to_string(), "/usr/local/bin:/usr/bin".to_string())]
+    );
+    assert_eq!(Cli::from_id("agy"), Some(Cli::Agy));
+    assert_eq!(
+        (Cli::Agy.name(), Cli::Agy.program()),
+        ("Antigravity", "agy")
+    );
+    assert!(!Cli::Agy.switches_model());
+}

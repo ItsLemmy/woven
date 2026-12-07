@@ -24,7 +24,7 @@ impl Cli {
     pub fn uninstall_page(self) -> Option<&'static str> {
         match self {
             Cli::Claude => Some("https://code.claude.com/docs/en/setup#uninstall-claude-code"),
-            Cli::Codex => None,
+            Cli::Codex | Cli::Agy => None,
         }
     }
 }

@@ -18,10 +18,11 @@ use super::wall::{Wall, WallRefused, leftovers};
 pub enum Cli {
     Claude,
     Codex,
+    Agy,
 }
 
 impl Cli {
-    pub const ALL: [Cli; 2] = [Cli::Claude, Cli::Codex];
+    pub const ALL: [Cli; 3] = [Cli::Claude, Cli::Codex, Cli::Agy];
 
     pub fn switches_model(self) -> bool {
         matches!(self, Cli::Codex)
@@ -31,6 +32,7 @@ impl Cli {
         match self {
             Cli::Claude => "claude",
             Cli::Codex => "codex",
+            Cli::Agy => "agy",
         }
     }
 
@@ -50,6 +52,7 @@ impl Cli {
         match self {
             Cli::Claude => "Claude",
             Cli::Codex => "Codex",
+            Cli::Agy => "Antigravity",
         }
     }
 
@@ -61,6 +64,7 @@ impl Cli {
         match self {
             Cli::Claude => "icons/terminal.svg",
             Cli::Codex => "icons/square-terminal.svg",
+            Cli::Agy => "icons/sparkles.svg",
         }
     }
 
@@ -68,6 +72,7 @@ impl Cli {
         match self {
             Cli::Claude => "claude",
             Cli::Codex => "codex",
+            Cli::Agy => "agy",
         }
     }
 }
@@ -236,6 +241,9 @@ impl Process {
                 super::codex::made_home()?;
                 command.arg("app-server");
             }
+            Cli::Agy => {
+                command.args(agy_args(launch));
+            }
         }
         command
             .current_dir(&launch.dir)
@@ -279,6 +287,8 @@ impl Process {
         let agent = agent.to_string();
         let codex_launch = launch.clone();
         let mut turn = Turn::of(launch);
+        let agy_first = (launch.cli == Cli::Agy).then(|| (stdin.clone(), agy_first(launch, first)));
+        let agy_child = child.clone();
         std::thread::Builder::new()
             .name("task-output".into())
             .spawn(move || {
@@ -302,9 +312,19 @@ impl Process {
                     let Ok(message) = serde_json::from_str::<Value>(&line) else {
                         continue;
                     };
-                    let outs = match &codex {
-                        Some(state) => super::codex::read(&message, state, &stdin, &codex_launch),
-                        None => claude_read(&message, &mut turn),
+                    let outs = match (&codex, &agy_first) {
+                        (Some(state), _) => {
+                            super::codex::read(&message, state, &stdin, &codex_launch)
+                        }
+                        (None, Some((input, first))) => {
+                            let (outs, verified) = agy_read(&message, &mut turn);
+                            if verified && let Err(error) = write_line(input, first) {
+                                log!("browser: agy wasn't given its task: {error}");
+                                end(&agy_child, false, id);
+                            }
+                            outs
+                        }
+                        (None, None) => claude_read(&message, &mut turn),
                     };
                     if outs.iter().any(|out| matches!(out, Out::Refused(_))) {
                         end(&child, group, id);
@@ -337,6 +357,7 @@ impl Process {
                 let state = process.codex.as_ref().expect("Codex's");
                 super::codex::begin(&process.stdin, state, first, &launch.pictures)
             }
+            Cli::Agy => Ok(()),
         };
         if !walled {
             began?;
@@ -361,6 +382,7 @@ impl Process {
     pub fn say_with(&mut self, text: &str, pictures: &[Picture]) -> std::io::Result<()> {
         match (self.cli, &self.codex) {
             (Cli::Codex, Some(state)) => super::codex::say(&self.stdin, state, text, pictures),
+            (Cli::Agy, _) => write_line(&self.stdin, &agy_said(text)),
             _ => {
                 let content = super::picture::claude_content(text, pictures);
                 let message = json!({
@@ -375,6 +397,7 @@ impl Process {
     pub fn steer(&mut self, text: &str, pictures: &[Picture]) -> std::io::Result<bool> {
         match (self.cli, &self.codex) {
             (Cli::Codex, Some(state)) => super::codex::steer(&self.stdin, state, text, pictures),
+            (Cli::Agy, _) => self.say_with(text, pictures).map(|_| true),
             _ => {
                 self.interrupt();
                 self.say_with(text, pictures).map(|_| true)
@@ -399,6 +422,10 @@ impl Process {
             if let Some(child) = self.child.lock().unwrap().as_mut() {
                 _ = child.kill();
             }
+            return;
+        }
+        if self.cli == Cli::Agy {
+            end(&self.child, false, self.id);
             return;
         }
         let sent = match (self.cli, &self.codex) {
@@ -576,6 +603,7 @@ pub fn kept(cli: Cli) -> Vec<&'static str> {
             &PROXY[..],
         ]
         .concat(),
+        Cli::Agy => [&[PATH][..], &PROXY[..]].concat(),
     }
 }
 
@@ -866,6 +894,110 @@ pub fn plain_failure(name: &str, text: &str) -> String {
         true => format!("{name} ran into an error."),
         false => text.to_string(),
     }
+}
+
+pub fn agy_args(launch: &Launch) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "--print=",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--disable-slash-commands",
+    ]
+    .map(String::from)
+    .into();
+    if let Some(model) = launch.model.as_ref().filter(|model| !model.is_empty()) {
+        args.extend(["--model".into(), model.clone()]);
+    }
+    if let Some(effort) = (launch.effort.as_deref()).filter(|e| Cli::Agy.efforts().contains(e)) {
+        args.extend(["--effort".into(), effort.to_string()]);
+    }
+    args
+}
+
+pub fn agy_said(text: &str) -> Value {
+    json!({
+        "event": "user",
+        "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
+    })
+}
+
+pub fn agy_first(launch: &Launch, first: &str) -> Value {
+    agy_said(&format!("{}\n\n{first}", launch.instructions))
+}
+
+pub fn agy_read(message: &Value, turn: &mut Turn) -> (Vec<Out>, bool) {
+    if turn.refused {
+        return (Vec::new(), false);
+    }
+    let field = |name: &str| message.get(name).unwrap_or(&Value::Null);
+    match message.get("event").and_then(Value::as_str) {
+        Some("init") => match turn.refuses_agy_init(field("init")) {
+            Some(why) => (turn.refuse(why), false),
+            None => (Vec::new(), true),
+        },
+        Some("step_update") => (agy_step(field("step_update"), turn), false),
+        Some("result") => (vec![Out::Ended(agy_failure(field("result")))], false),
+        _ => (Vec::new(), false),
+    }
+}
+
+impl Turn {
+    fn refuses_agy_init(&self, init: &Value) -> Option<String> {
+        let Some(tools) = init.get("tools").and_then(Value::as_array) else {
+            return Some("its init line lists no tools".into());
+        };
+        if tools.is_empty() {
+            return Some("it started with no tools".into());
+        }
+        let ours = |name: &str| self.tools.iter().any(|tool| tool == name);
+        (tools.iter())
+            .find(|tool| !tool.as_str().is_some_and(ours))
+            .map(|tool| format!("it started with the tool {tool}"))
+    }
+}
+
+fn agy_step(step: &Value, turn: &mut Turn) -> Vec<Out> {
+    let text = |name: &str| step.get(name).and_then(Value::as_str);
+    let done = text("state") == Some("DONE");
+    match text("step_type") {
+        Some("tool") => {
+            let name = text("tool_name").unwrap_or_default();
+            match turn.tools.iter().any(|tool| tool == name) {
+                false => turn.refuse(format!("it called the tool {name:?}")),
+                true if done => Vec::new(),
+                true => vec![Out::Calling],
+            }
+        }
+        Some("agent_response") => {
+            turn.writing
+                .push_str(text("text_delta").unwrap_or_default());
+            let written = turn.writing.trim().to_string();
+            if done {
+                turn.writing.clear();
+            }
+            match (written.is_empty(), done) {
+                (true, _) => Vec::new(),
+                (false, true) => vec![Out::Said(written)],
+                (false, false) => vec![Out::Writing(written)],
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn agy_failure(result: &Value) -> Option<Failure> {
+    if result.get("status").and_then(Value::as_str) == Some("SUCCESS") {
+        return None;
+    }
+    let text = (result.get("error").and_then(Value::as_str)).unwrap_or_default();
+    let lower = text.to_lowercase();
+    Some(match () {
+        _ if lower.contains("authentication") || lower.contains("sign in") => Failure::SignedOut,
+        _ if lower.contains("quota") || lower.contains("rate limit") => Failure::Limit(None),
+        _ => Failure::Other(plain_failure("Antigravity", text)),
+    })
 }
 
 #[cfg(test)]
