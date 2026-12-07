@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, BoxShadow, Div, ElementId, Empty, FontWeight, InteractiveElement, IntoElement, KeyBinding,
+    App, BoxShadow, Div, ElementId, FontWeight, InteractiveElement, IntoElement, KeyBinding,
     NoAction, ParentElement, Pixels, SharedString, Stateful, Styled, Window, div, point,
     prelude::*, px, rgba,
 };
@@ -132,13 +132,13 @@ pub fn switch<E: IntoElement>(
     id: impl Into<ElementId>,
     on: bool,
     ink: u32,
-    look: impl Fn(bool) -> E + 'static,
+    look: impl Fn(bool, f32) -> E + 'static,
 ) -> wp::controls::Switch {
     wp::controls::Switch::new(id)
         .unstyled()
         .checked(on)
         .style_root(move |el, _, _, _| ring(el.flex_none().rounded_full(), ink))
-        .render(move |snap, _, _| look(snap.checked))
+        .render(move |snap, _, _| look(snap.checked, snap.progress))
 }
 
 pub fn button<E: IntoElement>(
@@ -149,33 +149,43 @@ pub fn button<E: IntoElement>(
 ) -> wp::controls::Button {
     wp::controls::Button::new(id)
         .unstyled()
+        .press_scale(wp::foundation::motion::PRESS_SCALE)
         .style_root(move |el, _, _, _| ring(el.flex_none().rounded(radius), ink))
         .render(move |snap, _, _| look(snap))
 }
 
-pub fn segmented<E: IntoElement>(
+pub fn segmented(
     id: impl Into<ElementId>,
     options: impl IntoIterator<Item = (impl Into<Key>, impl Into<SharedString>)>,
     value: Option<Key>,
     ink: u32,
     radius: Pixels,
-    look: impl Fn(&wp::controls::RadioItem) -> E + 'static,
-) -> wp::controls::RadioGroup {
-    let group = options.into_iter().fold(
-        wp::controls::RadioGroup::new(id).unstyled(),
-        |group, (key, label)| group.item(key, label),
+    pill: impl Fn(Stateful<Div>) -> Stateful<Div> + 'static,
+    label: impl Fn(Stateful<Div>, &wp::controls::SegmentedItem) -> Stateful<Div> + 'static,
+) -> wp::controls::SegmentedControl {
+    let control = options.into_iter().fold(
+        wp::controls::SegmentedControl::new(id).unstyled(),
+        |control, (key, label)| control.item(key, label),
     );
-    group
-        .horizontal(true)
+    control
+        .gliding(true)
         .value(value)
         .style_root(|el, _, _, _| el.flex().flex_none().items_center())
-        .style_part(wp::controls::RadioGroupPart::Item, move |el, _, _, _| {
-            ring(el.flex_none().rounded(radius), ink)
-        })
-        .render_item(move |snap, _, _| match &snap.item {
-            Some(item) => look(item).into_any_element(),
-            None => Empty.into_any_element(),
-        })
+        .style_part(
+            wp::controls::SegmentedControlPart::Item,
+            move |el, _, _, _| ring(el.flex_none().rounded(radius), ink),
+        )
+        .style_part(
+            wp::controls::SegmentedControlPart::Indicator,
+            move |el, _, _, _| pill(el.absolute().inset_0().rounded(radius)),
+        )
+        .style_part(
+            wp::controls::SegmentedControlPart::Label,
+            move |el, snap, _, _| match &snap.item {
+                Some(item) => label(el.relative(), item),
+                None => el,
+            },
+        )
 }
 
 pub fn rail(
@@ -519,9 +529,12 @@ mod tests {
         let log = flips.clone();
         let cx = harness(cx, move |_, _| {
             let log = log.clone();
-            switch("skin-switch", false, LIGHT.ink, |on| {
-                wp::prelude::node(if on { "knob-on" } else { "knob-off" }, gpui::Role::Image)
-                    .size(px(20.))
+            switch("skin-switch", false, LIGHT.ink, |on, progress| {
+                let name = match (on, progress) {
+                    (false, 0.) => "knob-off",
+                    _ => "knob-moved",
+                };
+                wp::prelude::node(name, gpui::Role::Image).size(px(20.))
             })
             .on_change(move |next, _, _| log.borrow_mut().push(*next))
         });
@@ -570,24 +583,35 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_segmented_choice_moves_with_arrows(cx: &mut TestAppContext) {
-        let picks: Rc<RefCell<Vec<Option<Key>>>> = Rc::default();
-        let log = picks.clone();
+    fn a_segmented_choice_moves_with_arrows_and_glides_its_pill(cx: &mut TestAppContext) {
+        let picks: Rc<RefCell<Vec<Key>>> = Rc::default();
+        let held: Rc<RefCell<Key>> = Rc::new(RefCell::new("light".into()));
+        let (log, on) = (picks.clone(), held.clone());
         let cx = harness(cx, move |_, _| {
-            let log = log.clone();
+            let (log, on) = (log.clone(), on.clone());
+            let now = on.borrow().clone();
             segmented(
                 "look",
                 [("light", "Light"), ("dark", "Dark"), ("auto", "Auto")],
-                Some("light".into()),
+                Some(now),
                 LIGHT.ink,
                 px(7.),
-                |item| div().h(px(20.)).w(px(40.)).child(item.label.clone()),
+                |el| el.bg(rgba(LIGHT.lift)),
+                |el, _| el.h(px(20.)).w(px(40.)),
             )
-            .on_change(move |value, _, _| log.borrow_mut().push(value.clone()))
+            .on_change(move |value, _, _| {
+                log.borrow_mut().push(value.clone());
+                *on.borrow_mut() = value.clone();
+            })
         });
+        assert!(!shown("look-glide"), "nothing glides at rest");
         press(cx, "look-dark");
-        assert_eq!(*picks.borrow(), [Some(Key::from("dark"))]);
+        assert_eq!(*picks.borrow(), [Key::from("dark")]);
+        woven_primitives::test_support::redraw(cx);
+        assert!(shown("look-glide"), "the pill glides to the new segment");
+        woven_primitives::test_support::advance(cx, 400);
+        assert!(!shown("look-glide"), "the pill settles");
         tap(cx, "right");
-        assert_eq!(picks.borrow().len(), 2);
+        assert_eq!(*picks.borrow(), [Key::from("dark"), Key::from("auto")]);
     }
 }

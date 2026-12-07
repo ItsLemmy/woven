@@ -6,11 +6,12 @@ use gpui::{
     Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 
-use crate::controls::support::{ControlSize, RenderFn, focusable, render_fn};
+use crate::controls::support::{ControlSize, RenderFn, focusable, press_scale, render_fn};
 use crate::foundation::a11y::{node, toggled};
 use crate::foundation::bind::Controlled;
 use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
+use crate::foundation::motion::scaled;
 use crate::foundation::press::{OnPress, pressable};
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
@@ -38,6 +39,7 @@ pub struct Toggle {
     icon: Option<AnyElement>,
     size: ControlSize,
     disabled: bool,
+    press_scale: f32,
     render: Option<RenderFn<ToggleSnapshot>>,
     styling: Styling<ToggleSnapshot, TogglePart>,
 }
@@ -57,6 +59,7 @@ impl Toggle {
             icon: None,
             size: ControlSize::default(),
             disabled: false,
+            press_scale: 1.,
             render: None,
             styling: Styling::new(),
         }
@@ -102,6 +105,11 @@ impl Toggle {
         self
     }
 
+    pub fn press_scale(mut self, scale: f32) -> Self {
+        self.press_scale = scale;
+        self
+    }
+
     pub fn render<E: IntoElement>(
         mut self,
         f: impl Fn(&ToggleSnapshot, &mut Window, &mut App) -> E + 'static,
@@ -130,9 +138,11 @@ impl RenderOnce for Toggle {
             .when_some(name, |el, name| el.aria_label(name));
         let root = focusable(root, &focus, self.disabled);
         let root = pressable(root, self.disabled, None, flip, cx);
+        let (root, scale) =
+            press_scale(root, &self.id, self.press_scale, self.disabled, window, cx);
         let root = self.styling.root(root, &snap, themed_root, window, cx);
         if let Some(render) = self.render {
-            return root.child(render(&snap, window, cx));
+            return scaled(root.child(render(&snap, window, cx)), scale);
         }
         let icon = self.icon.map(|icon| {
             self.styling
@@ -158,7 +168,7 @@ impl RenderOnce for Toggle {
                 )
                 .child(label)
         });
-        root.children(icon).children(label)
+        scaled(root.children(icon).children(label), scale)
     }
 }
 

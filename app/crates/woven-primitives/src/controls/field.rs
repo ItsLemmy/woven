@@ -2,14 +2,60 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    Role, SharedString, Stateful, Styled, Window, div,
+    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, Role, SharedString, Stateful, Styled, Window, div, px,
 };
 
 use crate::foundation::a11y::{labelled, node};
+use crate::foundation::bind::keyed;
+use crate::foundation::motion::{Shake, shake};
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShakeProps {
+    pub on_error: bool,
+    pub nonce: u64,
+}
+
+struct Failures {
+    error: Option<SharedString>,
+    nonce: u64,
+    count: u64,
+}
+
+pub(crate) fn error_shake(
+    id: &ElementId,
+    props: &FieldProps,
+    shake_props: ShakeProps,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    let error = props.error.clone().filter(|_| props.invalid);
+    let seen = keyed(id, "failures", window, cx, |_, _| Failures {
+        error: error.clone(),
+        nonce: shake_props.nonce,
+        count: 0,
+    });
+    let trigger = seen.update(cx, |seen, _| {
+        let appeared = shake_props.on_error && error.is_some() && seen.error != error;
+        let bumped = seen.nonce != shake_props.nonce;
+        seen.count += u64::from(appeared || bumped);
+        seen.error = error;
+        seen.nonce = shake_props.nonce;
+        seen.count
+    });
+    let state = keyed(id, "shake", window, cx, |_, _| Shake::new());
+    shake(&state, trigger, window, cx)
+}
+
+pub(crate) fn nudge(el: Stateful<Div>, offset: Pixels) -> Stateful<Div> {
+    match offset == px(0.) {
+        true => el,
+        false => el.relative().left(offset),
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FieldProps {

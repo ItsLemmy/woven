@@ -1,3 +1,8 @@
+pub use crate::controls::{
+    Channel, ColorPicker, ColorPickerPart, ColorPickerSnapshot, PasswordInput, PasswordInputPart,
+    PasswordInputSnapshot, Reveal, SegmentedControl, SegmentedControlPart,
+    SegmentedControlSnapshot, Swatch,
+};
 pub use crate::foundation::a11y::node;
 pub use crate::foundation::bind::{Bound, Controlled, keyed};
 pub use crate::foundation::collection::{Collection, ItemKind, ItemMeta, Key};

@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, FocusHandle, InteractiveElement,
-    IntoElement, KeyboardButton, Pixels, SharedString, Stateful, Window,
+    Action, AnyElement, App, ClickEvent, Div, ElementId, Entity, FocusHandle, InteractiveElement,
+    IntoElement, KeyboardButton, MouseButton, Pixels, SharedString, Stateful, Window,
 };
 
-use crate::foundation::bind::keyed;
+use crate::foundation::bind::{Bound, keyed};
 use crate::foundation::collection::Key;
-use crate::foundation::roving::RovingFocus;
+use crate::foundation::motion::{Glide, glide};
+use crate::foundation::roving::{Rove, RovingFocus, rove};
 use crate::foundation::theme::Theme;
 
 pub type RenderFn<S> = Rc<dyn Fn(&S, &mut Window, &mut App) -> AnyElement>;
@@ -119,4 +120,62 @@ pub fn ordered(order: &[Choice], keep: impl Fn(&Key) -> bool) -> Vec<Key> {
         .filter(|choice| keep(&choice.key))
         .map(|choice| choice.key.clone())
         .collect()
+}
+
+pub fn select_to(
+    roving: &Entity<RovingFocus>,
+    bound: Option<&Bound<Option<Key>>>,
+    to: Rove,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let (Some(key), Some(bound)) = (rove(roving, |roving| to.pick(roving), window, cx), bound) {
+        bound.set(Some(key), window, cx);
+    }
+}
+
+pub fn arrow<A: Action>(
+    el: Stateful<Div>,
+    roving: &Entity<RovingFocus>,
+    bound: Option<&Bound<Option<Key>>>,
+    to: Rove,
+) -> Stateful<Div> {
+    let (roving, bound) = (roving.clone(), bound.cloned());
+    el.on_action(move |_: &A, window, cx| select_to(&roving, bound.as_ref(), to, window, cx))
+}
+
+struct Held(bool);
+
+pub(crate) fn press_scale(
+    root: Stateful<Div>,
+    id: &ElementId,
+    rest: f32,
+    inert: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, f32) {
+    if inert || (rest - 1.).abs() < 1e-4 {
+        return (root, 1.);
+    }
+    let held = keyed(id, "held", window, cx, |_, _| Held(false));
+    let motion = keyed(id, "scale", window, cx, |_, _| Glide::new());
+    let pressed = held.read(cx).0;
+    let scale = glide(&motion, if pressed { rest } else { 1. }, window, cx);
+    let (down, up, out) = (held.clone(), held.clone(), held);
+    let set = |held: &Entity<Held>, value: bool, window: &mut Window, cx: &mut App| {
+        if held.update(cx, |held, _| std::mem::replace(&mut held.0, value)) != value {
+            window.refresh();
+        }
+    };
+    let root = root
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            set(&down, true, window, cx)
+        })
+        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+            set(&up, false, window, cx)
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+            set(&out, false, window, cx)
+        });
+    (root, scale)
 }

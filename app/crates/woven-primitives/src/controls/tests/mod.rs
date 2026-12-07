@@ -1,13 +1,19 @@
 mod buttons;
 mod checkboxes;
+mod color;
 mod fields;
 mod groups;
 mod number_field;
 mod parity_choices;
 mod parity_number;
 mod parity_slider;
+mod password;
+mod press_scale;
+mod segmented;
 mod selectable_text;
+mod shake;
 mod sliders;
+mod slop;
 mod toggles;
 
 use std::cell::RefCell;
@@ -69,8 +75,8 @@ fn an_idle_page_of_controls_never_renders_again(cx: &mut gpui::TestAppContext) {
     use gpui::{ParentElement, Styled, div, px};
 
     use crate::controls::{
-        Button, Checkbox, NumberField, RadioGroup, SearchField, SelectableText, Slider, Switch,
-        TextField, ToggleGroup,
+        Button, Channel, Checkbox, ColorPicker, NumberField, PasswordInput, RadioGroup,
+        SearchField, SelectableText, Slider, Swatch, Switch, TextField, ToggleGroup,
     };
     use crate::test_support::{advance, mount};
 
@@ -89,6 +95,17 @@ fn an_idle_page_of_controls_never_renders_again(cx: &mut gpui::TestAppContext) {
             .child(TextField::new("tf").label("Name"))
             .child(SearchField::new("sf"))
             .child(SelectableText::new("st").text("Idle"))
+            .child(PasswordInput::new("pw").label("Password"))
+            .child(
+                ColorPicker::new("cp")
+                    .swatches(std::rc::Rc::from(vec![Swatch::new(
+                        "red",
+                        gpui::hsla(0., 1., 0.5, 1.),
+                        "Red",
+                    )]))
+                    .hex(true)
+                    .channels(&[Channel::Hue, Channel::Lightness]),
+            )
     });
     foreground(cx);
     let before = cx.read(|cx| view.read(cx).renders().count());

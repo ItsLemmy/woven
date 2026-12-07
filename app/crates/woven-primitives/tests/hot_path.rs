@@ -13,7 +13,10 @@ use woven_primitives::collections::select::Select;
 use woven_primitives::collections::tree::Tree;
 use woven_primitives::controls::button::Button;
 use woven_primitives::controls::checkbox::Checkbox;
+use woven_primitives::controls::color_picker::{Channel, ColorPicker, Swatch};
+use woven_primitives::controls::password_input::PasswordInput;
 use woven_primitives::controls::search_field::SearchField;
+use woven_primitives::controls::segmented_control::SegmentedControl;
 use woven_primitives::controls::slider::Slider;
 use woven_primitives::controls::switch::Switch;
 use woven_primitives::controls::text_field::TextField;
@@ -138,6 +141,11 @@ fn an_idle_window_of_controls_and_collections_never_renders_in_an_hour(cx: &mut 
             .child(Button::new("save").label("Save"))
             .child(Checkbox::new("wifi").label("Wi-Fi"))
             .child(Switch::new("dark").label("Dark"))
+            .child(
+                SegmentedControl::new("view")
+                    .item("list", "List")
+                    .item("grid", "Grid"),
+            )
             .child(Slider::new("volume").default_value(40.).w(px(160.)))
             .child(Tabs::new("tabs").tab("one", "One").tab("two", "Two"))
             .child(Accordion::new("faq").item("ship", "Shipping", |_, _| div().child("Soon")))
@@ -149,8 +157,22 @@ fn an_idle_window_of_controls_and_collections_never_renders_in_an_hour(cx: &mut 
                     .default_expanded(["docs"]),
             )
             .child(ListBox::new("list").items(items(&["One", "Two", "Three"])))
+            .child(PasswordInput::new("secret").label("Password").w(px(200.)))
+            .child(
+                ColorPicker::new("tint")
+                    .swatches(Rc::from(vec![
+                        Swatch::new("red", gpui::hsla(0., 1., 0.5, 1.), "Red"),
+                        Swatch::new("blue", gpui::hsla(0.6, 1., 0.5, 1.), "Blue"),
+                    ]))
+                    .columns(2)
+                    .hex(true)
+                    .channels(&[Channel::Hue, Channel::Saturation, Channel::Lightness])
+                    .w(px(200.)),
+            )
     });
     activate(cx);
+    press(cx, "tint-swatches-blue");
+    idle_for_an_hour(cx, &view, "a window with a picked swatch");
     press(cx, "wifi");
     keys(cx, "space");
     idle_for_an_hour(cx, &view, "a window with a focused checkbox");
@@ -168,6 +190,7 @@ fn blurred_text_and_search_fields_stop_their_caret_and_stay_idle(cx: &mut TestAp
             .gap(px(8.))
             .child(TextField::new("name").w(px(200.)))
             .child(SearchField::new("find").w(px(200.)))
+            .child(PasswordInput::new("secret").w(px(200.)))
             .child(target("elsewhere"))
     });
     activate(cx);
@@ -175,6 +198,9 @@ fn blurred_text_and_search_fields_stop_their_caret_and_stay_idle(cx: &mut TestAp
     type_text(cx, "hi");
     press(cx, "find");
     type_text(cx, "cat");
+    press(cx, "secret");
+    type_text(cx, "hunter2");
+    press(cx, "secret-toggle");
     let renders = cx.read(|cx| view.read(cx).renders());
     let blinking = renders.count();
     advance(cx, 2_000);
@@ -273,4 +299,28 @@ fn a_virtualized_list_of_ten_thousand_draws_only_its_visible_rows(cx: &mut TestA
     assert!(shown("big-row9999"));
     assert!(count_with("big-row") < 20);
     idle_for_an_hour(cx, &view, "a virtualized list");
+}
+
+#[gpui::test]
+fn springs_settle_and_stop_after_a_flip_then_stay_idle_for_an_hour(cx: &mut TestAppContext) {
+    let (view, cx) = mount(cx, |_, _| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(Switch::new("dark").label("Dark"))
+            .child(
+                SegmentedControl::new("view")
+                    .item("list", "List")
+                    .item("grid", "Grid")
+                    .item("columns", "Columns"),
+            )
+            .child(Tabs::new("tabs").tab("one", "One").tab("two", "Two"))
+    });
+    activate(cx);
+    idle_for_an_hour(cx, &view, "an unflipped switch, segmented control and tabs");
+    press(cx, "dark");
+    press(cx, "view-columns");
+    press(cx, "tabs-tab-two");
+    idle_for_an_hour(cx, &view, "a flipped switch, segmented control and tabs");
 }

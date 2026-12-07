@@ -23,6 +23,7 @@ pub mod range;
 pub mod roving;
 pub mod selection;
 pub mod settling;
+pub mod slide;
 pub mod styling;
 pub mod theme;
 pub mod typeahead;
