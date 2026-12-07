@@ -1,13 +1,13 @@
 use std::io::{Read, Write};
 
-use browser::agents::command;
+use woven_agents::command;
 
 fn main() {
     let name = std::env::args_os().next().unwrap_or_default();
     let printed = match command::renamed(&name) {
         Some(printed) => printed,
         None => {
-            let agent = command::added(std::path::Path::new(&browser::profile_dir()));
+            let agent = command::added(std::path::Path::new(&woven_core_ffi::profile_dir()));
             let named = std::env::var(command::NAME).ok();
             let input = || {
                 let mut text = String::new();

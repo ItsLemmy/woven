@@ -766,6 +766,20 @@ def primitives_boundaries():
     return found
 
 
+CLI_BINS = ("app/src/bridge.rs", "app/src/ilo_command.rs")
+
+
+def cli_bins_stay_off_core():
+    found = []
+    for path in CLI_BINS:
+        for n, line in enumerate(read(path).splitlines()):
+            if "browser::" in line:
+                found.append((path, n + 1, "a standalone CLI reaches into the browser crate, whose "
+                              "objects call browser_core's bc_* functions that only Browser links, "
+                              "so link.exe fails on Windows. Use woven_agents or woven_core_ffi."))
+    return found
+
+
 def main():
     found = (bare_sleeps() + quiet_after_send() + run_places() +
              openbox_takes() + dollar_before_choice() +
@@ -773,7 +787,7 @@ def main():
              c_header_syntax() + spikes_isolation() + mobile_glass_boundaries() +
              mobile_desktop_triggers() + site_static_rules() + engine_patch_rules() +
              non_release_latest_false() + workflow_security_rules() +
-             no_prose_comments() + primitives_boundaries())
+             no_prose_comments() + primitives_boundaries() + cli_bins_stay_off_core())
     for path, line, message in found:
         print(f"::error file={path},line={line}::{message}")
     print(f"{len(found)} found")
