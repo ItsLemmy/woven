@@ -3715,14 +3715,47 @@ void host_show_find_bar(void* ui_view, bool keyboard) {
   });
 }
 
+NSView* FindPageView(NSView* root, NSView* skip) {
+  if (!root || root == skip || root.hidden) {
+    return nil;
+  }
+  if (strcmp(object_getClassName(root), "RenderWidgetHostViewCocoa") == 0) {
+    return root;
+  }
+  for (NSView* child in root.subviews) {
+    if (NSView* found = FindPageView(child, skip)) {
+      return found;
+    }
+  }
+  return nil;
+}
+
 void host_release_find_bar_keyboard(void* ui_view) {
   Browser* browser = BrowserWithView(ui_view);
   if (!browser || !browser->window) {
     return;
   }
   browser->find_bar_keyboard = false;
-  if (browser->find_bar.keyWindow) {
+  if (browser->find_bar.keyWindow || !NSApp.keyWindow) {
     [browser->window makeKeyWindow];
+  }
+}
+
+void host_focus_page_view(void* ui_view) {
+  Browser* browser = BrowserWithView(ui_view);
+  if (!browser || !browser->window) {
+    return;
+  }
+  NSWindow* window = browser->window;
+  NSResponder* first = window.firstResponder;
+  const bool needs_page =
+      !first || first == window || first == window.contentView ||
+      ([first isKindOfClass:NSView.class] && [(NSView*)first isDescendantOf:browser->ui_view]);
+  if (!needs_page) {
+    return;
+  }
+  if (NSView* page = FindPageView(window.contentView, browser->ui_view)) {
+    [window makeFirstResponder:page];
   }
 }
 

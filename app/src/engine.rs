@@ -1907,6 +1907,14 @@ impl Browser for Engine {
         crate::woven2::toggle_sidebar(self.window, cx)
     }
 
+    fn woven_active(&self) -> bool {
+        crate::woven2::active(self.window)
+    }
+
+    fn woven_sidebar_visible(&self, cx: &App) -> bool {
+        crate::woven2::sidebar_visible(self.window, cx)
+    }
+
     fn open_downloads(&self, cx: &mut App) -> bool {
         crate::woven2::open_downloads(self.window, cx)
     }

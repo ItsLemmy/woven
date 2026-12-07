@@ -273,8 +273,11 @@ impl WovenShell {
         if matches!(action, SheetAction::Downloads | SheetAction::History) {
             self.tray = None;
         }
-        self.menu = None;
+        let had_menu = self.menu.take().is_some();
         self.host.sheet(action, cx);
+        if had_menu {
+            self.follow(Dwell::Keep, cx);
+        }
         cx.notify();
     }
 
@@ -406,6 +409,7 @@ impl WovenShell {
         });
         self.tray = None;
         self.wants_key = true;
+        self.follow(Dwell::Keep, cx);
         cx.notify();
     }
 
@@ -418,6 +422,7 @@ impl WovenShell {
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
         if self.menu.take().is_some() {
+            self.follow(Dwell::Keep, cx);
             cx.notify();
         }
     }
@@ -515,7 +520,7 @@ impl WovenShell {
     }
 
     pub(crate) fn sheet_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if self.drag.is_some() {
+        if self.drag.is_some() || (!hovered && self.menu.is_some()) {
             return;
         }
         self.chrome.sheet_hovered(hovered);
@@ -1724,6 +1729,16 @@ mod tests {
             "escape closes the open tab menu"
         );
         shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(80., 200.), cx));
+        shell.update(cx, |shell, cx| shell.sheet_hovered(false, cx));
+        assert_eq!(
+            mode(&shell, cx),
+            Mode::Sheet,
+            "opening a menu on an unpinned sheet must survive hover exit"
+        );
+        assert!(
+            shell.read_with(cx, |shell, _| shell.menu()).is_some(),
+            "hover exit must not dismiss an open tab menu"
+        );
         shell.update(cx, |shell, cx| shell.pointer_at(900., cx));
         assert_eq!(mode(&shell, cx), Mode::Hidden);
         assert_eq!(

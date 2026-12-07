@@ -649,6 +649,7 @@ pub fn open_onboarding_window(
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
+        woven_ui::probe::register(window, "onboarding", cx);
         let onboarding_host: Rc<dyn OnboardingHost> = host.clone();
         cx.new(|cx| OnboardingView::new(onboarding_host, config, window, cx))
     });
@@ -674,7 +675,10 @@ pub fn bring_to_front(cx: &mut App) -> bool {
     for window in cx.windows() {
         if let Some(window) = window.downcast::<OnboardingView>() {
             raised |= window
-                .update(cx, |_, window, _| window.activate_window())
+                .update(cx, |view, window, cx| {
+                    window.activate_window();
+                    window.focus(&view.focus_handle(cx), cx);
+                })
                 .is_ok();
         }
     }

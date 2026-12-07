@@ -131,6 +131,10 @@ impl link_preview::Host for LinkPreviewHost {
             None => tooltip::dismiss(cx),
         }
     }
+
+    fn external_controls(&self, window: u64) -> bool {
+        crate::woven2::active(window)
+    }
 }
 
 pub(crate) extern "C" fn tab_shown_in(_: *mut c_void, tab: bc::bc_id, frame: bc::bc_rect) {

@@ -334,17 +334,24 @@ impl Modal {
                     ..
                 }
             );
+        let ui_view = self.ui_view;
         unsafe {
             platform::host_hide_overlay(COMMAND_BAR);
             if page {
                 bc::bc_window_focus_page(window);
+                #[cfg(target_os = "macos")]
+                platform::host_focus_page_view(ui_view);
             }
         }
         cx.defer(move |cx| {
             super::pill::set_hidden(window, false, cx);
             set_empty_hidden(window, false, cx);
             if page {
-                unsafe { bc::bc_window_focus_page(window) };
+                unsafe {
+                    bc::bc_window_focus_page(window);
+                    #[cfg(target_os = "macos")]
+                    platform::host_focus_page_view(ui_view);
+                }
             }
         });
         cx.notify();
@@ -698,7 +705,7 @@ pub(crate) fn field(window: bc::bc_id, editing: Option<(u64, SharedString)>, cx:
 }
 
 pub(crate) fn split_field(window: bc::bc_id, with: u64, cx: &mut App) {
-    field_with(window, None, FieldMode::Search, Some(with), cx);
+    cx.defer(move |cx| field_with(window, None, FieldMode::Search, Some(with), cx));
 }
 
 pub(crate) fn field_in(
@@ -743,6 +750,7 @@ fn field_with(
         modal.suggested = 0;
         modal.typed.clear();
         modal.field.update(cx, |field, cx| {
+            field.set_private(private, cx);
             field.set_pinned(pinned, snapshot.surface, cx);
             field.set_favicons(snapshot.favicons.clone(), cx);
             field.set_models(models, cx);

@@ -2011,6 +2011,7 @@ impl Shell {
             .iter()
             .chain(&today)
             .copied()
+            .filter(|tab| !folders.folders.contains_key(tab))
             .filter(|&tab| listed.insert(tab))
             .collect();
         entry.pinned = pinned;

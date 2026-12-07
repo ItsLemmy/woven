@@ -217,6 +217,8 @@ unsafe extern "C" {
     pub fn host_show_find_bar(ui_view: *mut c_void, keyboard: bool);
     #[cfg(target_os = "macos")]
     pub fn host_release_find_bar_keyboard(ui_view: *mut c_void);
+    #[cfg(target_os = "macos")]
+    pub fn host_focus_page_view(ui_view: *mut c_void);
     pub fn host_add_offer(ui_view: *mut c_void, offer_view: *mut c_void, right: f64, top: f64);
     pub fn host_show_offer(ui_view: *mut c_void);
     pub fn host_hide_offer(ui_view: *mut c_void);

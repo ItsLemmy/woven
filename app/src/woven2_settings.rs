@@ -1317,9 +1317,16 @@ pub fn open_settings_window(services: Services, room: Option<SettingsRoom>, cx: 
             refresh(view, &services, cx);
             if let Some(room) = room {
                 view.update_state(cx, |state| state.open(room));
+                if room == SettingsRoom::About {
+                    log!(
+                        "browser: ui2 settings about {}",
+                        view.state().version_line()
+                    );
+                }
             }
         });
         if shown.is_ok() {
+            log!("browser: ui2 settings opened");
             return;
         }
         cx.remove_global::<SettingsWindow>();
@@ -1327,6 +1334,7 @@ pub fn open_settings_window(services: Services, room: Option<SettingsRoom>, cx: 
     let mut first = build_settings_snapshot(&gather(&services, cx));
     let room = room.unwrap_or(SettingsRoom::General);
     first.open(room);
+    let about_line = (room == SettingsRoom::About).then(|| first.version_line());
     let host: Rc<dyn SettingsHost> = Rc::new(Glue {
         services: services.clone(),
     });
@@ -1370,6 +1378,7 @@ pub fn open_settings_window(services: Services, room: Option<SettingsRoom>, cx: 
                 .detach();
             window.on_window_should_close(cx, |_, cx| {
                 cx.remove_global::<SettingsWindow>();
+                log!("browser: ui2 settings closed");
                 cx.defer(|_| back_to_browser());
                 true
             });
@@ -1382,6 +1391,9 @@ pub fn open_settings_window(services: Services, room: Option<SettingsRoom>, cx: 
         Ok(window) => {
             cx.set_global(SettingsWindow { window, services });
             log!("browser: ui2 settings opened");
+            if let Some(line) = about_line {
+                log!("browser: ui2 settings about {line}");
+            }
         }
         Err(error) => log!("browser: ui2 settings couldn't open: {error}"),
     }

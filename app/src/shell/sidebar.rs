@@ -171,10 +171,25 @@ impl Shell {
     }
 
     pub(super) fn toast_opened(&mut self, tabs: &[u64], cx: &mut Context<Self>) {
+        if tabs.is_empty() {
+            return;
+        }
+        if self.browser.woven_active() {
+            let tabs = tabs.to_vec();
+            let shell = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                _ = shell.update(cx, |shell, cx| shell.toast_opened_now(&tabs, cx));
+            });
+            return;
+        }
+        self.toast_opened_now(tabs, cx);
+    }
+
+    fn toast_opened_now(&mut self, tabs: &[u64], cx: &mut Context<Self>) {
         let behind = |tabs: &[u64]| !tabs.contains(&self.selected);
         let Some(&tab) = tabs
             .first()
-            .filter(|_| self.unseen_sidebar() && behind(tabs))
+            .filter(|_| self.unseen_sidebar(cx) && behind(tabs))
         else {
             return;
         };
@@ -190,8 +205,11 @@ impl Shell {
             .toast_button(&text, ("Show", "show"), show, OPENED_TIME, cx);
     }
 
-    fn unseen_sidebar(&self) -> bool {
-        self.sidebar_hidden && !self.reveal_shown() && self.browser.in_front()
+    fn unseen_sidebar(&self, cx: &App) -> bool {
+        self.sidebar_hidden
+            && !self.reveal_shown()
+            && !self.browser.woven_sidebar_visible(cx)
+            && self.browser.in_front()
     }
 
     pub(super) fn toast_spaces(&mut self, made: Vec<u64>, cx: &mut Context<Self>) {
@@ -203,7 +221,7 @@ impl Shell {
             .into_iter()
             .filter(|&space| Some(space) != going && space != self.space)
             .collect();
-        if made.is_empty() || !self.unseen_sidebar() {
+        if made.is_empty() || !self.unseen_sidebar(cx) {
             return;
         }
         let (told, at) = &mut self.spaces_toasted;
