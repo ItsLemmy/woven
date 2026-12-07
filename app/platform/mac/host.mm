@@ -5813,6 +5813,7 @@ void host_add_reveal(void* ui_view,
   browser->reveal = reveal;
   browser->reveal_pointer = pointer_moved;
   MakeOverlay(reveal);
+  reveal.styleMask = NSWindowStyleMaskBorderless;
   ((NSPanel*)reveal).becomesKeyOnlyIfNeeded = YES;
   reveal.hasShadow = NO;
   NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
