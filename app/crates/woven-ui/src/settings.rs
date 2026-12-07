@@ -2,11 +2,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, PathBuilder, Render, SharedString, Window, canvas, div, point, prelude::*, px,
-    relative, rgba, svg,
+    AnyElement, App, BoxShadow, ClickEvent, Context, ElementId, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, PathBuilder, Render, SharedString, Stateful, Subscription, Window, canvas, div,
+    point, prelude::*, px, relative, rgba, svg,
 };
 use woven_agents::tier::Tier;
+use woven_primitives as wp;
+use woven_primitives::prelude::{Key, Primitive};
 
 use crate::cell::line;
 use crate::edge_sense::Slimming;
@@ -1268,6 +1270,7 @@ pub struct SettingsView {
     host: Rc<dyn SettingsHost>,
     state: SettingsState,
     focus_handle: FocusHandle,
+    refocus: Option<Subscription>,
 }
 
 type Listener = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -1278,6 +1281,7 @@ impl SettingsView {
             host,
             state,
             focus_handle: cx.focus_handle(),
+            refocus: None,
         }
     }
 
@@ -1320,9 +1324,18 @@ impl SettingsView {
         self.apply(change, cx);
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::skin::overlay_open(window, cx) {
+            return;
+        }
         let keystroke = &event.keystroke;
         let command = keystroke.modifiers.platform || keystroke.modifiers.control;
+        if keystroke.key == "space"
+            && !keystroke.modifiers.modified()
+            && !self.focus_handle.is_focused(window)
+        {
+            return;
+        }
         if keystroke.key == "enter" {
             let change = self.state.commit();
             self.apply(change, cx);
@@ -1341,55 +1354,39 @@ impl SettingsView {
         cx: &mut Context<Self>,
         act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Listener {
-        Box::new(cx.listener(move |view, _: &ClickEvent, _, cx| act(view, cx)))
-    }
-
-    fn nav_item(
-        &self,
-        theme: &'static Theme,
-        room: SettingsRoom,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let on = room == self.state.room && self.state.query().is_empty();
-        built(room.name());
-        div()
-            .id(("woven-settings-room", room as usize))
-            .relative()
-            .children(crate::probe::track_with(|| {
-                (
-                    format!("settings-room-{room:?}").to_lowercase(),
-                    room.name(),
-                )
-            }))
-            .flex_none()
-            .h(px(NAV_ITEM))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .rounded(px(9.))
-            .text_size(px(NAV_TEXT))
-            .text_color(rgba(match on {
-                true => theme.ink,
-                false => theme.ink2,
-            }))
-            .map(|item| match on {
-                true => item
-                    .bg(rgba(theme.lift))
-                    .shadow(lifted(theme))
-                    .font_weight(FontWeight::MEDIUM),
-                false => item.hover(|item| item.bg(rgba(theme.fill))),
-            })
-            .child(room.name())
-            .on_click(self.listener(cx, move |view, cx| {
-                view.update_state(cx, |state| state.open(room))
-            }))
-            .into_any_element()
+        Box::new(cx.listener(move |view, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            act(view, cx)
+        }))
     }
 
     fn rail(&self, theme: &'static Theme, cx: &mut Context<Self>) -> AnyElement {
-        let mut items = Vec::new();
+        let on = self
+            .state
+            .query()
+            .is_empty()
+            .then(|| room_key(self.state.room));
+        let mut rail = crate::skin::rail(
+            "woven-settings-rail",
+            on,
+            theme.ink,
+            move |el, key, on| match room_of(key) {
+                Some(room) => nav_item(theme, room, on, el),
+                None => el,
+            },
+        )
+        .looping(false)
+        .style_root(|el, _, _, _| el.flex_1().min_h_0())
+        .style_part(wp::navigation::TabsPart::List, |el, _, _, _| {
+            el.gap(px(RAIL_GAP))
+        })
+        .on_change(cx.listener(|view, key: &Key, _, cx| {
+            if let Some(room) = room_of(key) {
+                view.update_state(cx, |state| state.open(room))
+            }
+        }));
         for category in Category::ALL {
-            items.push(
+            rail = rail.slot(
                 div()
                     .flex_none()
                     .px(px(10.))
@@ -1398,16 +1395,27 @@ impl SettingsView {
                     .text_size(px(CATEGORY_TEXT))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgba(theme.ink3))
-                    .child(category.name().to_uppercase())
-                    .into_any_element(),
+                    .child(category.name().to_uppercase()),
             );
             for room in SettingsRoom::ALL {
                 if room.category() == Some(category) {
-                    items.push(self.nav_item(theme, room, cx));
+                    built(room.name());
+                    rail = rail.tab(room_key(room), room.name());
                 }
             }
         }
-        let about = self.nav_item(theme, SettingsRoom::About, cx);
+        let about = SettingsRoom::About;
+        built(about.name());
+        let rail = rail
+            .slot(div().flex_1())
+            .slot(
+                div()
+                    .flex_none()
+                    .h(px(8. - RAIL_GAP))
+                    .border_t(px(HAIR))
+                    .border_color(rgba(theme.hair)),
+            )
+            .tab(room_key(about), about.name());
         div()
             .flex_none()
             .w(px(RAIL_WIDTH))
@@ -1417,22 +1425,10 @@ impl SettingsView {
             .pb(px(RAIL_PAD_Y))
             .flex()
             .flex_col()
-            .gap(px(RAIL_GAP))
             .bg(rgba(rail_tint(theme)))
             .border_r(px(HAIR))
             .border_color(rgba(theme.hair))
-            .children(items)
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .pt(px(8.))
-                    .border_t(px(HAIR))
-                    .border_color(rgba(theme.hair))
-                    .child(about),
-            )
+            .child(rail)
             .into_any_element()
     }
 
@@ -1443,65 +1439,85 @@ impl SettingsView {
         control: &Control,
         cx: &mut Context<Self>,
     ) -> (AnyElement, bool) {
+        let pressed =
+            |cx: &mut Context<Self>| self.listener(cx, move |view, cx| view.press(pref, cx));
         match control {
-            Control::Switch(on) => (toggle(theme, *on).into_any_element(), true),
+            Control::Switch(on) => (
+                crate::skin::switch(("woven-switch", pref as usize), *on, theme.ink, move |on| {
+                    toggle(theme, on)
+                })
+                .on_change(cx.listener(move |view, _: &bool, _, cx| {
+                    cx.stop_propagation();
+                    view.press(pref, cx)
+                }))
+                .into_any_element(),
+                true,
+            ),
             Control::Choice(options, _) if options.len() == 1 => (
                 cue_text(theme, options[0].to_string()).into_any_element(),
                 false,
             ),
             Control::Choice(options, at) if pref.segmented() => {
-                let mut segments = Vec::new();
-                for (i, option) in options.iter().enumerate() {
-                    let picked = i == *at;
+                for option in options {
                     built(option);
-                    segments.push(
-                        div()
-                            .id(("woven-segment", pref as usize * 8 + i))
-                            .h(px(SEGMENT))
-                            .px(px(11.))
-                            .flex()
-                            .items_center()
-                            .rounded(px(7.))
-                            .text_size(px(CONTROL_TEXT))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgba(match picked {
-                                true => theme.ink,
-                                false => theme.ink3,
-                            }))
-                            .when(picked, |segment| {
-                                segment.bg(rgba(theme.lift)).shadow(lifted(theme))
-                            })
-                            .child(SharedString::from(option.to_string()))
-                            .on_click(self.listener(cx, move |view, cx| {
-                                let change = view.state.choose(pref, i);
-                                view.apply(change, cx);
-                            })),
-                    );
                 }
-                let segmented = div()
-                    .flex_none()
-                    .h(px(CONTROL))
-                    .p(px(3.))
-                    .flex()
-                    .gap(px(2.))
-                    .rounded(px(10.))
-                    .bg(rgba(theme.fill))
-                    .children(segments);
+                let picks: Rc<[Arc<str>]> = options.clone().into();
+                let segmented = crate::skin::segmented(
+                    ("woven-segment", pref as usize),
+                    (options.iter()).map(|option| {
+                        (
+                            SharedString::from(option.clone()),
+                            SharedString::from(option.clone()),
+                        )
+                    }),
+                    options.get(*at).map(|option| Key::from(option.clone())),
+                    theme.ink,
+                    px(7.),
+                    move |item| segment(theme, item),
+                )
+                .style_root(move |el, _, _, _| {
+                    el.h(px(CONTROL))
+                        .p(px(3.))
+                        .gap(px(2.))
+                        .rounded(px(10.))
+                        .bg(rgba(theme.fill))
+                })
+                .on_change(cx.listener(move |view, value: &Option<Key>, _, cx| {
+                    let at = (value.as_ref())
+                        .and_then(|value| picks.iter().position(|pick| **pick == **value));
+                    if let Some(at) = at {
+                        let change = view.state.choose(pref, at);
+                        view.apply(change, cx);
+                    }
+                }));
                 (segmented.into_any_element(), false)
             }
             Control::Choice(options, at) => {
                 let words = options.get(*at).map_or("Choose", |it| it);
+                let id = ("woven-choice", pref as usize);
                 (
-                    dropdown(theme, words, Icon::ChevronDown).into_any_element(),
+                    dropdown(theme, id, words, Icon::ChevronDown, CONTROL)
+                        .on_press(pressed(cx))
+                        .into_any_element(),
                     true,
                 )
             }
             Control::Value(value) => (
-                dropdown(theme, value, Icon::ChevronRight).into_any_element(),
+                dropdown(
+                    theme,
+                    ("woven-value", pref as usize),
+                    value,
+                    Icon::ChevronRight,
+                    CONTROL,
+                )
+                .on_press(pressed(cx))
+                .into_any_element(),
                 true,
             ),
             Control::Button(words) => (
-                button(theme, ("woven-button", pref as usize), *words, false).into_any_element(),
+                button(theme, ("woven-button", pref as usize), words, false)
+                    .on_press(pressed(cx))
+                    .into_any_element(),
                 true,
             ),
             Control::Buttons(buttons) => {
@@ -1512,10 +1528,10 @@ impl SettingsView {
                         button(
                             theme,
                             ("woven-buttons", pref as usize * 8 + at),
-                            *words,
+                            words,
                             false,
                         )
-                        .on_click(self.listener(cx, move |view, cx| {
+                        .on_press(self.listener(cx, move |view, cx| {
                             view.host.request(Request::Pref(target), cx)
                         })),
                     );
@@ -1533,21 +1549,38 @@ impl SettingsView {
             return self.draft_row(theme, pref, text, cx);
         }
         let control = self.state.get(pref);
+        if control == Control::Add {
+            let title: SharedString = format!("+ {}", pref.label()).into();
+            return crate::skin::button(
+                ("woven-pref", pref as usize),
+                theme.ink,
+                px(9.),
+                move |_| {
+                    let end = cue_text(theme, "›").into_any_element();
+                    setting_row(
+                        theme,
+                        ("woven-add", pref as usize),
+                        title.clone(),
+                        None,
+                        None,
+                        Some(end),
+                    )
+                    .text_color(rgba(theme.ink2))
+                },
+            )
+            .style_root(|el, _, _, _| el.w_full())
+            .on_press(self.listener(cx, move |view, cx| view.press(pref, cx)))
+            .into_any_element();
+        }
         let (end, clicks) = self.end_of(theme, pref, &control, cx);
-        let add = control == Control::Add;
-        let (title, cue) = match add {
-            true => (format!("+ {}", pref.label()), None),
-            false => (self.state.title(pref), self.state.cue(pref)),
-        };
         let row = setting_row(
             theme,
             ("woven-pref", pref as usize),
-            title,
-            cue,
+            self.state.title(pref),
+            self.state.cue(pref),
             None,
             Some(end),
-        )
-        .when(add, |row| row.text_color(rgba(theme.ink2)));
+        );
         match clicks {
             true => row
                 .cursor_pointer()
@@ -1609,14 +1642,14 @@ impl SettingsView {
                             "Cancel",
                             false,
                         )
-                        .on_click(
+                        .on_press(
                             self.listener(cx, |view, cx| {
                                 view.update_state(cx, SettingsState::cancel)
                             }),
                         ),
                     )
                     .child(
-                        button(theme, ("woven-draft-add", pref as usize), act, true).on_click(
+                        button(theme, ("woven-draft-add", pref as usize), act, true).on_press(
                             self.listener(cx, |view, cx| {
                                 let change = view.state.commit();
                                 view.apply(change, cx);
@@ -1637,7 +1670,7 @@ impl SettingsView {
                 n => format!("{n} Spaces"),
             };
             let manage = button(theme, ("woven-profile-manage", at), "Manage", false)
-                .on_click(self.listener(cx, |view, cx| view.host.request(Request::Stage, cx)));
+                .on_press(self.listener(cx, |view, cx| view.host.request(Request::Stage, cx)));
             rows.push(
                 setting_row(
                     theme,
@@ -1687,12 +1720,13 @@ impl SettingsView {
                 let id = provider.name.to_lowercase().replace(' ', "-");
                 (format!("provider-{id}"), provider.action())
             });
-            let action = button(theme, ("woven-provider", at), provider.action(), false)
-                .relative()
-                .children(probed)
-                .on_click(self.listener(cx, move |view, cx| {
-                    view.host.request(Request::Provider(name.clone()), cx)
-                }));
+            let action = div().flex_none().relative().children(probed).child(
+                button(theme, ("woven-provider", at), provider.action(), false).on_press(
+                    self.listener(cx, move |view, cx| {
+                        view.host.request(Request::Provider(name.clone()), cx)
+                    }),
+                ),
+            );
             rows.push(
                 setting_row(
                     theme,
@@ -1721,15 +1755,20 @@ impl SettingsView {
                 .items_center()
                 .gap(px(6.))
                 .child(
-                    dropdown(theme, space, Icon::ChevronDown)
-                        .id(("woven-rule-space", at))
-                        .on_click(self.listener(cx, move |view, cx| {
-                            let change = view.state.next_rule_space(at);
-                            view.apply(change, cx);
-                        })),
+                    dropdown(
+                        theme,
+                        ("woven-rule-space", at),
+                        space,
+                        Icon::ChevronDown,
+                        CONTROL,
+                    )
+                    .on_press(self.listener(cx, move |view, cx| {
+                        let change = view.state.next_rule_space(at);
+                        view.apply(change, cx);
+                    })),
                 )
                 .child(
-                    button(theme, ("woven-rule-remove", at), "Remove", false).on_click(
+                    button(theme, ("woven-rule-remove", at), "Remove", false).on_press(
                         self.listener(cx, move |view, cx| {
                             let change = view.state.remove_rule(at);
                             view.apply(change, cx);
@@ -1765,7 +1804,7 @@ impl SettingsView {
             Pref::Blocked => {
                 for (at, site) in self.state.blocked().iter().enumerate() {
                     let remove = button(theme, ("woven-blocked-remove", at), "Remove", false)
-                        .on_click(self.listener(cx, move |view, cx| {
+                        .on_press(self.listener(cx, move |view, cx| {
                             let change = view.state.unblock(at);
                             view.apply(change, cx);
                         }));
@@ -1785,7 +1824,7 @@ impl SettingsView {
             Pref::Grants => {
                 for (at, grant) in self.state.grants.iter().enumerate() {
                     let revoke = button(theme, ("woven-grant-revoke", at), "Revoke", false)
-                        .on_click(self.listener(cx, move |view, cx| {
+                        .on_press(self.listener(cx, move |view, cx| {
                             let change = view.state.revoke(at);
                             view.apply(change, cx);
                         }));
@@ -1919,7 +1958,7 @@ impl SettingsView {
             )
             .child(
                 button(theme, "woven-check-updates", check, true)
-                    .on_click(self.listener(cx, |view, cx| view.press(Pref::CheckNow, cx))),
+                    .on_press(self.listener(cx, |view, cx| view.press(Pref::CheckNow, cx))),
             );
         let mut rows = Vec::new();
         for group in SettingsRoom::About.groups() {
@@ -1975,12 +2014,16 @@ impl SettingsView {
             }))
             .child(icon(Icon::Search, 13., theme.ink3))
             .child(div().min_w_0().truncate().child(words));
-        let filter = dropdown(theme, self.state.activity_filter.label(), Icon::ChevronDown)
-            .h(px(FILTER))
-            .id("woven-activity-filter")
-            .on_click(self.listener(cx, |view, cx| {
-                view.update_state(cx, SettingsState::cycle_filter)
-            }));
+        let filter = dropdown(
+            theme,
+            "woven-activity-filter",
+            self.state.activity_filter.label(),
+            Icon::ChevronDown,
+            FILTER,
+        )
+        .on_press(self.listener(cx, |view, cx| {
+            view.update_state(cx, SettingsState::cycle_filter)
+        }));
         let bar = div()
             .flex_none()
             .flex()
@@ -2215,50 +2258,113 @@ fn cue_text(theme: &Theme, words: impl Into<SharedString>) -> gpui::Div {
 }
 
 fn button(
-    theme: &Theme,
-    id: impl Into<gpui::ElementId>,
+    theme: &'static Theme,
+    id: impl Into<ElementId>,
     words: &'static str,
     primary: bool,
-) -> gpui::Stateful<gpui::Div> {
+) -> wp::controls::Button {
     built(words);
     let (bg, ink, weight) = match primary {
         true => (theme.button, theme.button_ink, FontWeight::SEMIBOLD),
         false => (theme.fill2, theme.ink, FontWeight::MEDIUM),
     };
-    div()
-        .id(id)
-        .flex_none()
-        .h(px(CONTROL))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .rounded(px(9.))
-        .bg(rgba(bg))
-        .text_size(px(CONTROL_TEXT))
-        .font_weight(weight)
-        .text_color(rgba(ink))
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .child(words)
+    crate::skin::button(id, theme.ink, px(9.), move |_| {
+        div()
+            .h(px(CONTROL))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .rounded(px(9.))
+            .bg(rgba(bg))
+            .text_size(px(CONTROL_TEXT))
+            .font_weight(weight)
+            .text_color(rgba(ink))
+            .whitespace_nowrap()
+            .child(words)
+    })
 }
 
-fn dropdown(theme: &Theme, words: &str, chevron: Icon) -> gpui::Div {
+fn dropdown(
+    theme: &'static Theme,
+    id: impl Into<ElementId>,
+    words: &str,
+    chevron: Icon,
+    height: f32,
+) -> wp::controls::Button {
+    let words = SharedString::from(words.to_owned());
+    crate::skin::button(id, theme.ink, px(9.), move |_| {
+        div()
+            .h(px(height))
+            .min_w(px(DROPDOWN))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .rounded(px(9.))
+            .bg(rgba(theme.fill2))
+            .text_size(px(CONTROL_TEXT))
+            .text_color(rgba(theme.ink))
+            .child(words.clone())
+            .child(icon(chevron, 11., theme.ink3))
+    })
+}
+
+fn segment(theme: &'static Theme, item: &wp::controls::RadioItem) -> gpui::Div {
     div()
+        .h(px(SEGMENT))
+        .px(px(11.))
+        .flex()
+        .items_center()
+        .rounded(px(7.))
+        .text_size(px(CONTROL_TEXT))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgba(match item.checked {
+            true => theme.ink,
+            false => theme.ink3,
+        }))
+        .when(item.checked, |segment| {
+            segment.bg(rgba(theme.lift)).shadow(lifted(theme))
+        })
+        .child(item.label.clone())
+}
+
+fn room_key(room: SettingsRoom) -> Key {
+    format!("{room:?}").to_lowercase().into()
+}
+
+fn room_of(key: &Key) -> Option<SettingsRoom> {
+    (SettingsRoom::ALL.into_iter()).find(|room| room_key(*room) == *key)
+}
+
+fn nav_item(
+    theme: &'static Theme,
+    room: SettingsRoom,
+    on: bool,
+    el: Stateful<gpui::Div>,
+) -> Stateful<gpui::Div> {
+    el.relative()
+        .children(crate::probe::track_with(|| {
+            (format!("settings-room-{}", room_key(room)), room.name())
+        }))
         .flex_none()
-        .h(px(CONTROL))
-        .min_w(px(DROPDOWN))
+        .h(px(NAV_ITEM))
         .px(px(10.))
         .flex()
         .items_center()
-        .justify_between()
-        .gap(px(8.))
         .rounded(px(9.))
-        .bg(rgba(theme.fill2))
-        .text_size(px(CONTROL_TEXT))
-        .text_color(rgba(theme.ink))
-        .cursor_pointer()
-        .child(SharedString::from(words.to_owned()))
-        .child(icon(chevron, 11., theme.ink3))
+        .text_size(px(NAV_TEXT))
+        .text_color(rgba(match on {
+            true => theme.ink,
+            false => theme.ink2,
+        }))
+        .map(|item| match on {
+            true => item
+                .bg(rgba(theme.lift))
+                .shadow(lifted(theme))
+                .font_weight(FontWeight::MEDIUM),
+            false => item.hover(|item| item.bg(rgba(theme.fill))),
+        })
 }
 
 fn kbd(theme: &Theme, keys: &'static str) -> gpui::Div {
@@ -2421,6 +2527,12 @@ impl Focusable for SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme_of(window);
+        crate::skin::wear(glass::dark(theme), window, cx);
+        if self.refocus.is_none() {
+            self.refocus = Some(cx.on_focus_lost(window, |view, window, cx| {
+                window.focus(&view.focus_handle, cx)
+            }));
+        }
         let surface = self.state.prefs.surface;
         let rail = self.rail(theme, cx);
         let pane = self.pane(theme, cx);
@@ -2428,7 +2540,7 @@ impl Render for SettingsView {
             true => CORNER,
             false => 0.,
         };
-        div()
+        let root = div()
             .id("woven-settings")
             .children(crate::probe::frame())
             .track_focus(&self.focus_handle)
@@ -2445,7 +2557,8 @@ impl Render for SettingsView {
             })
             .on_key_down(cx.listener(Self::key_down))
             .child(rail)
-            .child(pane)
+            .child(pane);
+        wp::foundation::focus::tab_keys(root)
     }
 }
 
@@ -2453,7 +2566,8 @@ impl Render for SettingsView {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
+    use woven_primitives::test_support::{keys, press, tap};
 
     use super::*;
     use crate::model::TabInfo;
@@ -2998,6 +3112,7 @@ mod tests {
     ) {
         let host = Rc::new(Recorder::default());
         let settings_host: Rc<dyn SettingsHost> = host.clone();
+        cx.update(crate::skin::init);
         let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(settings_host, state(), cx));
         cx.update(|window, cx| view.read(cx).focus_handle.clone().focus(window, cx));
         cx.run_until_parked();
@@ -3109,5 +3224,113 @@ mod tests {
             }]
         );
         assert!(drawn("bank.example", &view, cx) && drawn("Remove", &view, cx));
+    }
+
+    fn sized(
+        cx: &mut TestAppContext,
+    ) -> (
+        gpui::Entity<SettingsView>,
+        Rc<Recorder>,
+        &mut VisualTestContext,
+    ) {
+        crate::probe::enable();
+        wp::foundation::probe::enable();
+        let (view, host, cx) = open(cx);
+        cx.update(|window, _| window.resize(size(px(WIDTH), px(HEIGHT))));
+        cx.run_until_parked();
+        (view, host, cx)
+    }
+
+    fn click(cx: &mut VisualTestContext, id: &str) {
+        let (x, y) = crate::probe::find(id).expect(id).center();
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    fn room(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestContext) -> SettingsRoom {
+        view.read_with(cx, |view, _| view.state().room)
+    }
+
+    #[gpui::test]
+    fn every_room_keeps_its_probe_mark_and_label(cx: &mut TestAppContext) {
+        let (_, _, _) = sized(cx);
+        let mark = crate::probe::find("settings-room-syncaccount").expect("sync room drawn");
+        assert_eq!(mark.label.as_ref(), "Sync & Account");
+        for room in SettingsRoom::ALL {
+            let id = format!("settings-room-{room:?}").to_lowercase();
+            let mark = crate::probe::find(&id).unwrap_or_else(|| panic!("{id} not drawn"));
+            assert_eq!(mark.label.as_ref(), room.name());
+        }
+    }
+
+    #[gpui::test]
+    fn arrows_in_the_rail_step_over_headings_and_open_rooms(cx: &mut TestAppContext) {
+        let (view, _, cx) = sized(cx);
+        click(cx, "settings-room-syncaccount");
+        assert_eq!(room(&view, cx), SettingsRoom::SyncAccount);
+        keys(cx, "down");
+        assert_eq!(room(&view, cx), SettingsRoom::Providers);
+        keys(cx, "up up");
+        assert_eq!(room(&view, cx), SettingsRoom::Shortcuts);
+        click(cx, "settings-room-linkrouting");
+        keys(cx, "down");
+        assert_eq!(room(&view, cx), SettingsRoom::About);
+        keys(cx, "down");
+        assert_eq!(
+            room(&view, cx),
+            SettingsRoom::About,
+            "the rail stops at About"
+        );
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state().query().to_owned()),
+            ""
+        );
+    }
+
+    #[gpui::test]
+    fn a_switch_in_a_row_flips_once_per_click_and_space_never_reaches_search(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, host, cx) = sized(cx);
+        let id = ElementId::from(("woven-switch", Pref::AskBeforeQuitting as usize)).to_string();
+        let asks = |view: &gpui::Entity<SettingsView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.state().prefs.ask_before_quitting)
+        };
+        assert!(!asks(&view, cx));
+        press(cx, &id);
+        assert!(asks(&view, cx), "one click flips the switch on");
+        assert_eq!(
+            *host.changes.borrow(),
+            [Change::Pref(Pref::AskBeforeQuitting)]
+        );
+        tap(cx, "space");
+        assert!(
+            !asks(&view, cx),
+            "space on the focused switch flips it back"
+        );
+        assert_eq!(host.changes.borrow().len(), 2);
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state().query().to_owned()),
+            ""
+        );
+    }
+
+    #[gpui::test]
+    fn search_hiding_the_focused_switch_hands_typing_back_to_settings(cx: &mut TestAppContext) {
+        let (view, _, cx) = sized(cx);
+        let id = ElementId::from(("woven-switch", Pref::AskBeforeQuitting as usize)).to_string();
+        press(cx, &id);
+        keys(cx, "w e b r t c");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state().results()),
+            Some(vec![Pref::WebRtcPublicOnly])
+        );
+        let root = view.read_with(cx, |view, _| view.focus_handle.clone());
+        assert!(cx.update(|window, _| root.is_focused(window)));
+        keys(cx, "space r e l a y");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state().query().to_owned()),
+            "webrtc relay"
+        );
     }
 }

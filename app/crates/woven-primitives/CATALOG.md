@@ -97,7 +97,7 @@ Area init binds `up`/`down`/page on `WpSearchList` and `backspace`/`delete` `Rem
 | Primitive | Path | Role | Key behaviours | Built on |
 |---|---|---|---|---|
 | `ListBox` | `collections::list_box` (`ItemSnapshot`) | ListBox, ListBoxOption | Active descendant; single/multi select, shift-extend, type-ahead, virtualized | `CollectionNav`, `SelectionModel`, `TypeAhead`, `Highlight`, `WpList` |
-| `Select` | `collections::select` | Button, ComboBox, ListBox, ListBoxOption | Trigger opens list; type-ahead; `clearable`; Enter/click picks | `Popup`, `CollectionNav`, `TypeAhead`, `Controlled` |
+| `Select` | `collections::select` | Button, ComboBox, ListBox, ListBoxOption | Trigger opens list; type-ahead; `clearable`; Enter/click picks; `icon`/`check` replace the `▾` chevron and `✓` mark | `Popup`, `CollectionNav`, `TypeAhead`, `Controlled` |
 | `Combobox` | `collections::combobox` (`ComboboxState`) | ComboBox, ListBox, ListBoxOption | Typing filters; arrows move highlight; `allow_custom`, `empty` slot | `TextInput`, `Popup`, `Filter`, `CollectionNav`, `WpSearchList` |
 | `CommandPalette` | `collections::command_palette` (`CommandState`, `CommandItem`, `CommandGroup`, `CommandRow`, `score`, `rank`) | Dialog, ListBox, ListBoxOption | Modal search list; ranked groups; Enter runs command | `Modal`, `TextInput`, `CollectionNav`, `WpSearchList` |
 | `Tree` | `collections::tree` (`TreeState`) | Tree, TreeItem | Right/left expand/collapse; a press toggles a branch (`expand_on_press`); active descendant; selection; type-ahead | `CollectionNav`, `SelectionModel`, `TypeAhead`, `WpList WpTree` |
@@ -110,7 +110,7 @@ Area init binds splitter arrows/home/end/enter and sortable escape (`WpSplitter`
 
 | Primitive | Path | Role | Key behaviours | Built on |
 |---|---|---|---|---|
-| `Tabs` | `navigation::tabs` (`Tab`, `Activation`) | TabList, Tab, TabPanel | Arrows/home/end rove; auto or manual activation; vertical | `Controlled`, `RovingFocus`, `WpRoving` |
+| `Tabs` | `navigation::tabs` (`Tab`, `Activation`) | TabList, Tab, TabPanel | Arrows/home/end rove; auto or manual activation; vertical; `slot` interleaves headings/spacers/dividers that arrows and selection skip | `Controlled`, `RovingFocus`, `WpRoving` |
 | `Accordion` | `navigation::accordion` (`AccordionItem`) | Button, Region, Group | Single/multiple, collapsible; arrows/home/end between headers | `Controlled`, `RovingFocus`, `motion::{drive, reveal}` (`Presence`) |
 | `Collapsible` | `navigation::collapsible` | Group, Button, Region | Space/Enter toggles open; disabled | `Controlled`, `keyed` |
 | `Toolbar` | `navigation::toolbar` (`ToolbarItem`) | Toolbar, Button, Splitter | One tab stop; arrows rove; separators; vertical | `RovingFocus`, `WpRoving` |

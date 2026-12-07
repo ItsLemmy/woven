@@ -17,6 +17,7 @@ pub mod peek;
 pub mod probe;
 pub mod settings;
 pub mod sheet;
+pub mod skin;
 pub mod stage;
 pub mod thread;
 pub mod tokens;

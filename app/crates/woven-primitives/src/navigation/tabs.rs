@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::foundation::a11y::{in_set, node, orientation};
@@ -76,6 +76,7 @@ pub struct Tabs {
     disabled: bool,
     looping: bool,
     tabs: Vec<Tab>,
+    slots: Vec<(usize, AnyElement)>,
     panels: Vec<(Key, Render)>,
     label: Option<SharedString>,
     styling: Styling<TabsSnapshot, TabsPart>,
@@ -96,6 +97,7 @@ impl Tabs {
             disabled: false,
             looping: true,
             tabs: Vec::new(),
+            slots: Vec::new(),
             panels: Vec::new(),
             label: None,
             styling: Styling::new(),
@@ -158,6 +160,12 @@ impl Tabs {
 
     pub fn item(mut self, tab: Tab) -> Self {
         self.tabs.push(tab);
+        self
+    }
+
+    pub fn slot(mut self, element: impl IntoElement) -> Self {
+        self.slots
+            .push((self.tabs.len(), element.into_any_element()));
         self
     }
 
@@ -267,9 +275,10 @@ fn last(r: &RovingFocus) -> Option<Key> {
 }
 
 impl RenderOnce for Tabs {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let bound = self.value.bind(&id, window, cx);
+        let mut slots = std::mem::take(&mut self.slots).into_iter().peekable();
         let roving = keyed(&id, "roving", window, cx, |_, _| RovingFocus::new());
         let off = |tab: &Tab| tab.disabled || self.disabled;
         let first_enabled = self
@@ -322,8 +331,11 @@ impl RenderOnce for Tabs {
             looping: self.looping,
         });
         let count = self.tabs.len();
-        let mut tabs = Vec::with_capacity(count);
+        let mut tabs: Vec<AnyElement> = Vec::with_capacity(count);
         for (ix, tab) in self.tabs.iter().enumerate() {
+            while let Some((_, slot)) = slots.next_if(|(at, _)| *at == ix) {
+                tabs.push(slot);
+            }
             let s = snap(Some(tab));
             let tab_id = part_item_id(&id, "tab", &tab.key);
             let indicator = s.selected.then(|| {
@@ -351,8 +363,13 @@ impl RenderOnce for Tabs {
             let el = self
                 .styling
                 .part(TabsPart::Tab, el, &s, themed_tab, window, cx);
-            tabs.push(roving.update(cx, |r, cx| r.item(&tab.key, el, cx)));
+            tabs.push(
+                roving
+                    .update(cx, |r, cx| r.item(&tab.key, el, cx))
+                    .into_any_element(),
+            );
         }
+        tabs.extend(slots.map(|(_, slot)| slot));
         let root_snap = snap(None);
         let list = orientation(node(part_id(&id, "list"), Role::TabList), self.vertical)
             .key_context(WP_ROVING)
@@ -590,6 +607,72 @@ mod tests {
         assert_eq!(mark("tabs-tab-one").label, "Tab");
         assert_eq!(mark("tabs-panel-one").label, "TabPanel");
         assert_eq!(mark("tabs").label, "GenericContainer");
+    }
+
+    fn slotted(log: &Log) -> Tabs {
+        let log = log.clone();
+        Tabs::new("tabs")
+            .vertical(true)
+            .slot(node("slot-head", Role::GenericContainer).size(px(10.)))
+            .tab("one", "One")
+            .slot(node("slot-mid", Role::GenericContainer).size(px(10.)))
+            .slot(node("slot-gap", Role::GenericContainer).size(px(10.)))
+            .tab("two", "Two")
+            .tab("three", "Three")
+            .slot(node("slot-tail", Role::GenericContainer).size(px(10.)))
+            .panel("one", body("body-one"))
+            .panel("two", body("body-two"))
+            .panel("three", body("body-three"))
+            .on_change(move |key, _, _| log.borrow_mut().push(key.clone()))
+    }
+
+    #[gpui::test]
+    fn slots_draw_in_place_between_tabs_and_keep_their_set_positions(cx: &mut TestAppContext) {
+        let (_, _cx) = mount(cx, slotted);
+        let order = [
+            "slot-head",
+            "tabs-tab-one",
+            "slot-mid",
+            "slot-gap",
+            "tabs-tab-two",
+            "tabs-tab-three",
+            "slot-tail",
+        ];
+        let tops: Vec<_> = order.iter().map(|id| mark(id).bounds.origin.y).collect();
+        assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+        assert_eq!(mark("slot-mid").label, "GenericContainer");
+    }
+
+    #[gpui::test]
+    fn arrows_step_over_slots_from_tab_to_tab(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, slotted);
+        assert_eq!(shown(), ["one"]);
+        tab(cx);
+        keys(cx, "down");
+        assert_eq!(shown(), ["two"]);
+        keys(cx, "down");
+        assert_eq!(shown(), ["three"]);
+        keys(cx, "down");
+        assert_eq!(
+            shown(),
+            ["one"],
+            "the wrap skips the trailing and leading slots"
+        );
+        keys(cx, "end");
+        assert_eq!(shown(), ["three"]);
+        keys(cx, "home");
+        assert_eq!(*log.borrow(), ["two", "three", "one", "three", "one"]);
+    }
+
+    #[gpui::test]
+    fn clicking_a_slot_selects_nothing(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, slotted);
+        press(cx, "slot-mid");
+        press(cx, "slot-tail");
+        assert_eq!(shown(), ["one"]);
+        assert!(log.borrow().is_empty());
+        press(cx, "tabs-tab-three");
+        assert_eq!(*log.borrow(), ["three"]);
     }
 
     #[gpui::test]

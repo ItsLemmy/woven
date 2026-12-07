@@ -516,6 +516,7 @@ unsafe extern "C" fn started(_: *mut c_void) {
         give_host_appearance(shell::app_appearance(cx));
         shell::bind_keys(cx);
         browser::text_input::bind_keys(cx);
+        woven_ui::skin::init(cx);
         #[cfg(target_os = "linux")]
         held_escape::watch(wayland, cx);
         let show_over: Rc<menu::ShowOver> = Rc::new(|window, request, cx| {

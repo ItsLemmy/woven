@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use gpui::{Styled, TestAppContext, px};
+use gpui::{Role, Styled, TestAppContext, px};
+
+use crate::foundation::a11y::node;
 
 use super::{Cell, Log, click_key, foreground, key, last_close, list, shown};
 use crate::collections::select::{Select, SelectSnapshot};
@@ -318,4 +320,64 @@ fn the_selected_item_takes_the_highlight_when_the_list_opens_again(cx: &mut Test
     assert_eq!(changes.last(), Some(Some(key("orange"))));
     keys(cx, "enter");
     assert_eq!(snaps.last().unwrap().active, Some(key("orange")));
+}
+
+fn decorated(
+    cx: &mut TestAppContext,
+    value: Option<Key>,
+    custom: bool,
+) -> &mut gpui::VisualTestContext {
+    harness(cx, move |_, _| {
+        let select = Select::new("fruit")
+            .items(fruit())
+            .value(value.clone())
+            .w(px(220.));
+        match custom {
+            false => select,
+            true => select
+                .icon(|snap, _, _| {
+                    let id = match snap.open {
+                        true => "chevron-open",
+                        false => "chevron-shut",
+                    };
+                    node(id, Role::Image).size(px(8.))
+                })
+                .check(|item, _, _| {
+                    assert!(item.selected);
+                    node("tick", Role::Image).size(px(8.))
+                }),
+        }
+    })
+}
+
+#[gpui::test]
+fn a_custom_icon_follows_the_open_state_and_a_custom_check_marks_the_choice(
+    cx: &mut TestAppContext,
+) {
+    let cx = decorated(cx, Some(key("banana")), true);
+    foreground(cx);
+    assert!(shown("chevron-shut") && !shown("chevron-open"));
+    assert!(shown("fruit-icon"));
+    press(cx, "fruit");
+    assert!(shown("chevron-open") && !shown("chevron-shut"));
+    assert!(shown("tick"), "the selected option drew the custom check");
+    let tick = mark("tick").bounds;
+    let banana = mark("fruit-banana").bounds;
+    assert!(
+        banana.contains(&tick.center()),
+        "the check sits in its option"
+    );
+}
+
+#[gpui::test]
+fn without_hooks_the_icon_and_check_parts_still_draw(cx: &mut TestAppContext) {
+    let cx = decorated(cx, Some(key("banana")), false);
+    foreground(cx);
+    assert!(shown("fruit-icon") && !shown("chevron-shut"));
+    press(cx, "fruit");
+    assert!(shown("fruit-banana-check") && !shown("tick"));
+    assert!(
+        !shown("fruit-apple-check"),
+        "only the chosen option is checked"
+    );
 }

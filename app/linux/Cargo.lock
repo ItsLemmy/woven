@@ -6952,6 +6952,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "woven-primitives"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "woven-state"
 version = "0.1.0"
 dependencies = [
@@ -6976,6 +6984,7 @@ dependencies = [
  "gpui",
  "raw-window-handle",
  "woven-agents",
+ "woven-primitives",
  "woven-state",
  "woven-text-input",
 ]
