@@ -27,7 +27,7 @@ use woven_ui::{
 };
 
 use crate::engine::Engine;
-use crate::{CX, bc, ns_view, platform};
+use crate::{bc, ns_view, platform};
 
 pub(crate) use modal::{open_modal, split_field, suggested};
 pub(crate) use peek::peeked_later;
@@ -40,6 +40,7 @@ struct Live {
     engine: Rc<Engine>,
     woven: WeakEntity<WovenShell>,
     sidebar: Option<Sidebar>,
+    page_fullscreen: bool,
 }
 
 thread_local! {
@@ -72,7 +73,7 @@ pub(crate) fn active(window: bc::bc_id) -> bool {
 }
 
 pub(crate) fn sidebar_visible(window: bc::bc_id, cx: &App) -> bool {
-    woven_of(window).is_some_and(|woven| woven.read(cx).mode() == woven_ui::Mode::Sheet)
+    woven_of(window).is_some_and(|woven| woven.read(cx).expanded())
 }
 
 pub(crate) fn open_downloads(window: bc::bc_id, cx: &mut App) -> bool {
@@ -118,7 +119,7 @@ pub(crate) fn toggle_sidebar(window: bc::bc_id, cx: &mut App) -> bool {
     let Some(woven) = woven_of(window) else {
         return false;
     };
-    woven.update(cx, |woven, cx| woven.toggle_reveal(cx));
+    woven.update(cx, |woven, cx| woven.toggle_rail(cx));
     true
 }
 
@@ -158,8 +159,8 @@ fn follow_prefs(window: bc::bc_id, woven: &mut WovenShell, cx: &mut gpui::Contex
         let live = all.iter_mut().find(|live| live.window == window)?;
         live.sidebar.replace(sidebar)
     });
-    if pin_to(sidebar, kept, woven.pinned()) {
-        woven.toggle_pinned(cx);
+    if pin_to(sidebar, kept, woven.expanded()) {
+        woven.set_expanded(sidebar == Sidebar::Pinned, cx);
     }
     refresh(window, woven, cx);
 }
@@ -186,9 +187,10 @@ impl woven_ui::Host for Glue {
         browser::navigator::Navigator::select_tab(self.engine.as_ref(), tab, cx);
     }
 
-    fn place(&self, panel_width: f32, _: &mut App) {
-        log!("browser: ui2 rail at {panel_width:.0}");
-        unsafe { platform::host_show_reveal(self.ui_view, panel_width.into()) };
+    fn place(&self, panel_width: f32, cx: &mut App) {
+        if let Some(shell) = self.shell.upgrade() {
+            place_rail(self.ui_view, &shell, panel_width, cx);
+        }
     }
 
     fn focus_agent(&self, agent: &str, tab: Option<u64>, cx: &mut App) {
@@ -467,14 +469,35 @@ fn fed(before: &Snapshot, next: &Snapshot) -> Fed {
     Fed { pill, stage }
 }
 
+fn place_rail(ui_view: *mut c_void, shell: &Entity<Shell>, width: f32, cx: &mut App) {
+    let shown = match shell.read(cx).page_fullscreen() {
+        true => 0.,
+        false => width,
+    };
+    unsafe { platform::host_show_reveal(ui_view, shown.into()) };
+    shell.update(cx, |shell, cx| shell.set_rail_width(width, cx));
+}
+
+fn follow_fullscreen(window: bc::bc_id, shell: &Entity<Shell>, width: f32, cx: &mut App) {
+    let now = shell.read(cx).page_fullscreen();
+    let ui_view = LIVE.with_borrow_mut(|all| {
+        let live = all.iter_mut().find(|live| live.window == window)?;
+        (std::mem::replace(&mut live.page_fullscreen, now) != now).then_some(live.ui_view)
+    });
+    if let Some(ui_view) = ui_view {
+        place_rail(ui_view, shell, width, cx);
+    }
+}
+
 fn refresh(window: bc::bc_id, woven: &mut WovenShell, cx: &mut gpui::Context<WovenShell>) {
     let Some((shell, engine, _)) = live(window) else {
         return;
     };
     if !shell.read(cx).script_sidebar_hidden() {
         shell.update(cx, |shell, cx| shell.hide_sidebar_now(cx));
-        woven.toggle_reveal(cx);
+        woven.toggle_rail(cx);
     }
+    follow_fullscreen(window, &shell, woven.panel_width(), cx);
     match shell.update(cx, |shell, cx| shell.take_library_section(cx)) {
         Some("downloads") => {
             let shell_for = shell.clone();
@@ -549,7 +572,7 @@ pub fn open(
         ui_view,
     });
     let first = snapshot(&shell, engine.as_ref(), cx);
-    let width = woven_ui::layout::SHEET_PANEL;
+    let width = woven_ui::chrome::EXPANDED;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(0.), px(0.)),
@@ -593,10 +616,10 @@ pub fn open(
             })
             .detach();
             let rail = opened.window_handle();
-            let mut was = woven_ui::Mode::Hidden;
+            let mut was = false;
             cx.observe(&cx.entity(), move |woven: &mut WovenShell, _, cx| {
-                let now = woven.mode();
-                let left = was == woven_ui::Mode::Sheet && now == woven_ui::Mode::Hidden;
+                let now = woven.expanded();
+                let left = was && !now;
                 was = now;
                 if left && cx.active_window() == Some(rail) {
                     cx.defer(|_| front_window_key());
@@ -619,7 +642,8 @@ pub fn open(
     ) else {
         return Vec::new();
     };
-    let width = woven.read(cx).panel_width();
+    let saved = shell.read(cx).saved_rail_width();
+    let page_fullscreen = shell.read(cx).page_fullscreen();
     LIVE.with_borrow_mut(|all| {
         all.retain(|live| live.window != window && live.woven.upgrade().is_some());
         all.push(Live {
@@ -629,13 +653,18 @@ pub fn open(
             engine: engine.clone(),
             woven: woven.downgrade(),
             sidebar: None,
+            page_fullscreen,
         });
     });
-    woven.update(cx, |woven, cx| follow_prefs(window, woven, cx));
-    unsafe {
-        platform::host_add_reveal(ui_view, view, pointer_moved);
-        platform::host_show_reveal(ui_view, width.into());
-    }
+    woven.update(cx, |woven, cx| {
+        if let Some(saved) = saved {
+            woven.set_saved_width(saved, cx);
+        }
+        follow_prefs(window, woven, cx)
+    });
+    let width = woven.read(cx).target_width();
+    unsafe { platform::host_add_reveal(ui_view, view, pointer_moved) };
+    place_rail(ui_view, &shell, width, cx);
     let pill = pill::open_pill(window, ui_view, shell.clone(), engine, cx);
     pill::feed(window, &pill::Fed::of(&first), cx);
     if let Some(title) = shell.read(cx).sign_in_title() {
@@ -645,17 +674,7 @@ pub fn open(
     [Some(sheet.into()), pill].into_iter().flatten().collect()
 }
 
-extern "C" fn pointer_moved(ui_view: *mut c_void, x: f64) {
-    let woven = LIVE.with_borrow(|all| {
-        (all.iter())
-            .find(|live| live.ui_view == ui_view)
-            .and_then(|live| live.woven.upgrade())
-    });
-    let (Some(woven), Some(cx)) = (woven, CX.with_borrow(Clone::clone)) else {
-        return;
-    };
-    cx.update(|cx| woven.update(cx, |woven, cx| woven.pointer_at(x as f32, cx)));
-}
+extern "C" fn pointer_moved(_: *mut c_void, _: f64) {}
 
 #[cfg(test)]
 mod tests {

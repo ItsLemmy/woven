@@ -347,6 +347,7 @@ pub struct Snapshot {
     pub surface: SurfaceStyle,
     pub slimming: Slimming,
     pub window_width: f32,
+    pub window_buttons: bool,
 }
 
 impl Snapshot {

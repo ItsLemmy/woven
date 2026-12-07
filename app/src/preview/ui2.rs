@@ -598,7 +598,7 @@ pub(crate) fn showcase(scene: Scene, window: &mut Window, cx: &mut App) -> Showc
         Scene::Shell | Scene::Sheet | Scene::Handoff => {
             let shell = room.shell(cx);
             if scene != Scene::Shell {
-                shell.update(cx, |shell, cx| shell.toggle_pinned(cx));
+                shell.update(cx, |shell, cx| shell.set_expanded(true, cx));
             }
             (shell.into(), None)
         }

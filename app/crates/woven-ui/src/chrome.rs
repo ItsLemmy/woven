@@ -1,106 +1,102 @@
-use crate::tokens::{motion, size, space};
+pub const COLLAPSED: f32 = 48.;
+pub const EXPANDED: f32 = 260.;
+pub const MIN_EXPANDED: f32 = 220.;
+pub const MAX_EXPANDED: f32 = 360.;
+pub const SNAP: f32 = 140.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    Hidden,
-    Sheet,
+    Collapsed,
+    Expanded,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dwell {
-    Start,
-    Cancel,
-    Keep,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chrome {
-    pinned: bool,
-    open: bool,
-    awaiting_entry: bool,
-    at_edge: bool,
-    in_sheet: bool,
-    over_sheet: bool,
+    expanded: bool,
+    saved: f32,
+    dragging: Option<f32>,
 }
 
-pub const SHEET_RIGHT: f32 = space::SHEET_INSET + size::SHEET;
+impl Default for Chrome {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn snap(width: f32) -> Option<f32> {
+    (width >= SNAP).then(|| width.clamp(MIN_EXPANDED, MAX_EXPANDED).round())
+}
+
+pub fn progress(width: f32, expanded: f32) -> f32 {
+    let span = (expanded - COLLAPSED).max(1.);
+    ((width - COLLAPSED) / span).clamp(0., 1.)
+}
 
 impl Chrome {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            expanded: false,
+            saved: EXPANDED,
+            dragging: None,
+        }
     }
 
     pub fn mode(&self) -> Mode {
-        match self.open || self.pinned {
-            true => Mode::Sheet,
-            false => Mode::Hidden,
+        match self.expanded {
+            true => Mode::Expanded,
+            false => Mode::Collapsed,
         }
     }
 
-    pub fn pinned(&self) -> bool {
-        self.pinned
+    pub fn expanded(&self) -> bool {
+        self.expanded
     }
 
-    pub fn pointer_at(&mut self, x: f32) -> Dwell {
-        let was = std::mem::replace(&mut self.at_edge, x <= motion::EDGE);
-        self.in_sheet = x <= SHEET_RIGHT;
-        if !self.in_sheet {
-            self.over_sheet = false;
-        }
-        if self.mode() == Mode::Sheet {
-            if !x.is_finite() {
-                self.over_sheet = false;
-                self.open = false;
-                self.awaiting_entry = false;
-            } else if self.in_sheet {
-                self.awaiting_entry = false;
-            } else if !self.awaiting_entry {
-                self.open = false;
+    pub fn saved(&self) -> f32 {
+        self.saved
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.dragging.is_some()
+    }
+
+    pub fn width(&self) -> f32 {
+        self.dragging.unwrap_or(match self.expanded {
+            true => self.saved,
+            false => COLLAPSED,
+        })
+    }
+
+    pub fn set_saved(&mut self, width: f32) {
+        self.saved = width.clamp(MIN_EXPANDED, MAX_EXPANDED).round();
+    }
+
+    pub fn set_expanded(&mut self, expanded: bool) {
+        self.expanded = expanded;
+        self.dragging = None;
+    }
+
+    pub fn toggle(&mut self) {
+        self.set_expanded(!self.expanded);
+    }
+
+    pub fn drag(&mut self, width: f32) {
+        self.dragging = Some(width.clamp(COLLAPSED, MAX_EXPANDED));
+    }
+
+    pub fn release(&mut self) -> Option<f32> {
+        let width = self.dragging.take()?;
+        match snap(width) {
+            Some(kept) => {
+                self.expanded = true;
+                self.saved = kept;
+                Some(kept)
             }
-            return Dwell::Keep;
+            None => {
+                self.expanded = false;
+                None
+            }
         }
-        match (was, self.at_edge) {
-            (false, true) => Dwell::Start,
-            (true, false) => Dwell::Cancel,
-            _ => Dwell::Keep,
-        }
-    }
-
-    pub fn dwell_elapsed(&mut self) {
-        if self.at_edge {
-            self.open = true;
-            self.awaiting_entry = false;
-        }
-    }
-
-    pub fn sheet_hovered(&mut self, hovered: bool) {
-        self.over_sheet = hovered;
-        if hovered {
-            self.awaiting_entry = false;
-        } else if !self.at_edge && !self.awaiting_entry {
-            self.open = false;
-        }
-    }
-
-    pub fn toggle_reveal(&mut self) -> Dwell {
-        if self.pinned || self.open {
-            self.pinned = false;
-            self.open = false;
-            self.over_sheet = false;
-            self.awaiting_entry = false;
-        } else {
-            self.open = true;
-            self.over_sheet = false;
-            self.awaiting_entry = true;
-        }
-        Dwell::Cancel
-    }
-
-    pub fn toggle_pinned(&mut self) -> Dwell {
-        self.pinned = !self.pinned;
-        self.open = !self.pinned && self.over_sheet;
-        self.awaiting_entry = false;
-        Dwell::Cancel
     }
 }
 
@@ -108,174 +104,77 @@ impl Chrome {
 mod tests {
     use super::*;
 
-    fn opened() -> Chrome {
-        let mut chrome = Chrome::new();
-        assert_eq!(chrome.pointer_at(0.), Dwell::Start);
-        chrome.dwell_elapsed();
-        assert_eq!(chrome.mode(), Mode::Sheet);
-        chrome
+    #[test]
+    fn the_rail_rests_collapsed_at_48_and_never_hides() {
+        let chrome = Chrome::new();
+        assert_eq!(chrome.mode(), Mode::Collapsed);
+        assert_eq!(chrome.width(), COLLAPSED);
+        assert!(chrome.width() > 0.);
     }
 
     #[test]
-    fn the_chrome_rests_hidden_with_no_rail_or_bezel() {
+    fn toggling_widens_to_the_saved_width_and_back() {
         let mut chrome = Chrome::new();
-        assert_eq!(chrome.mode(), Mode::Hidden);
-        for x in [motion::EDGE + 1., 44., 600., f32::INFINITY] {
-            assert_eq!(chrome.pointer_at(x), Dwell::Keep);
-            assert_eq!(chrome.mode(), Mode::Hidden, "{x}");
-        }
-    }
-
-    #[test]
-    fn a_dwell_on_the_left_edge_opens_the_sheet() {
-        let mut chrome = Chrome::new();
-        assert_eq!(chrome.pointer_at(motion::EDGE), Dwell::Start);
-        assert_eq!(chrome.pointer_at(1.), Dwell::Keep, "one dwell per visit");
+        chrome.toggle();
+        assert_eq!((chrome.mode(), chrome.width()), (Mode::Expanded, EXPANDED));
+        chrome.set_saved(300.);
+        assert_eq!(chrome.width(), 300.);
+        chrome.toggle();
         assert_eq!(
-            chrome.mode(),
-            Mode::Hidden,
-            "nothing opens before the dwell"
+            (chrome.mode(), chrome.width()),
+            (Mode::Collapsed, COLLAPSED)
         );
-        chrome.dwell_elapsed();
-        assert_eq!(chrome.mode(), Mode::Sheet);
+        chrome.toggle();
+        assert_eq!(chrome.width(), 300., "the expanded width is remembered");
     }
 
     #[test]
-    fn leaving_the_edge_before_the_dwell_cancels_it() {
+    fn a_released_drag_snaps_to_collapsed_or_a_clamped_expanded_width() {
+        assert_eq!(snap(60.), None);
+        assert_eq!(snap(139.9), None);
+        assert_eq!(snap(140.), Some(MIN_EXPANDED));
+        assert_eq!(snap(250.4), Some(250.));
+        assert_eq!(snap(900.), Some(MAX_EXPANDED));
         let mut chrome = Chrome::new();
-        chrome.pointer_at(2.);
-        assert_eq!(chrome.pointer_at(motion::EDGE + 1.), Dwell::Cancel);
-        chrome.dwell_elapsed();
-        assert_eq!(chrome.mode(), Mode::Hidden);
-    }
-
-    #[test]
-    fn the_sheet_stays_while_the_pointer_is_over_it_and_hides_past_its_edge() {
-        let mut chrome = opened();
-        chrome.sheet_hovered(true);
-        chrome.pointer_at(SHEET_RIGHT);
-        assert_eq!(chrome.mode(), Mode::Sheet);
-        chrome.pointer_at(SHEET_RIGHT + 1.);
-        assert_eq!(chrome.mode(), Mode::Hidden);
-    }
-
-    #[test]
-    fn leaving_the_sheet_hides_it_unless_the_pointer_went_back_to_the_edge() {
-        let mut chrome = opened();
-        chrome.sheet_hovered(true);
-        chrome.pointer_at(4.);
-        chrome.sheet_hovered(false);
+        chrome.drag(200.);
+        assert!(chrome.dragging());
+        assert_eq!(chrome.width(), 200., "the column follows the pointer live");
+        assert_eq!(chrome.release(), Some(MIN_EXPANDED));
         assert_eq!(
-            chrome.mode(),
-            Mode::Sheet,
-            "the inset gutter is still the edge"
+            (chrome.mode(), chrome.width()),
+            (Mode::Expanded, MIN_EXPANDED)
         );
-        chrome.pointer_at(120.);
-        chrome.sheet_hovered(true);
-        chrome.sheet_hovered(false);
-        assert_eq!(chrome.mode(), Mode::Hidden);
-    }
-
-    #[test]
-    fn a_pinned_sheet_survives_the_pointer_and_unpinning_hides_it() {
-        let mut chrome = Chrome::new();
-        chrome.toggle_pinned();
-        assert!(chrome.pinned());
+        chrome.drag(120.);
+        assert_eq!(chrome.release(), None);
         assert_eq!(
-            chrome.mode(),
-            Mode::Sheet,
-            "the shortcut opens it from hidden"
+            (chrome.mode(), chrome.width()),
+            (Mode::Collapsed, COLLAPSED)
         );
-        chrome.pointer_at(900.);
-        chrome.sheet_hovered(false);
-        chrome.pointer_at(f32::INFINITY);
-        assert_eq!(chrome.mode(), Mode::Sheet);
-        chrome.toggle_pinned();
-        assert_eq!(chrome.mode(), Mode::Hidden);
-    }
-
-    #[test]
-    fn unpinning_from_the_sheets_own_button_keeps_it_until_the_pointer_leaves() {
-        let mut chrome = opened();
-        chrome.sheet_hovered(true);
-        chrome.toggle_pinned();
-        chrome.toggle_pinned();
-        assert_eq!(chrome.mode(), Mode::Sheet);
-        chrome.pointer_at(SHEET_RIGHT + 40.);
-        assert_eq!(chrome.mode(), Mode::Hidden);
-    }
-
-    #[test]
-    fn shortcut_reveal_stays_until_entered_then_hides_on_leave() {
-        let mut chrome = Chrome::new();
-        chrome.pointer_at(640.);
-        assert_eq!(chrome.toggle_reveal(), Dwell::Cancel);
-        assert_eq!(chrome.mode(), Mode::Sheet);
-        assert!(!chrome.pinned());
-
-        chrome.pointer_at(480.);
-        assert_eq!(chrome.mode(), Mode::Sheet);
-
-        chrome.pointer_at(120.);
-        chrome.sheet_hovered(true);
-        assert_eq!(chrome.mode(), Mode::Sheet);
-
-        chrome.pointer_at(SHEET_RIGHT + 20.);
-        assert_eq!(chrome.mode(), Mode::Hidden);
-    }
-
-    #[test]
-    fn shortcut_reveal_again_or_while_pinned_closes_immediately() {
-        let mut chrome = Chrome::new();
-        chrome.pointer_at(640.);
-        chrome.toggle_reveal();
-        assert_eq!(chrome.mode(), Mode::Sheet);
-        chrome.toggle_reveal();
-        assert_eq!(chrome.mode(), Mode::Hidden);
-
-        chrome.toggle_pinned();
-        assert!(chrome.pinned());
-        chrome.toggle_reveal();
-        assert!(!chrome.pinned());
-        assert_eq!(chrome.mode(), Mode::Hidden);
-    }
-
-    #[test]
-    fn closing_by_shortcut_while_hovered_never_breaks_later_shortcut_reveals() {
-        let mut chrome = Chrome::new();
-        chrome.pointer_at(120.);
-        chrome.toggle_reveal();
-        chrome.sheet_hovered(true);
-        assert_eq!(chrome.mode(), Mode::Sheet);
-
-        chrome.toggle_reveal();
-        assert_eq!(chrome.mode(), Mode::Hidden);
-
-        chrome.pointer_at(640.);
-        chrome.toggle_reveal();
-        assert_eq!(chrome.mode(), Mode::Sheet);
-
-        chrome.pointer_at(500.);
-        assert_eq!(chrome.mode(), Mode::Sheet);
-
-        chrome.pointer_at(120.);
-        chrome.sheet_hovered(true);
-        chrome.pointer_at(SHEET_RIGHT + 20.);
-        assert_eq!(chrome.mode(), Mode::Hidden);
-    }
-
-    #[test]
-    fn every_mode_has_a_way_back_to_hidden() {
-        let mut chrome = opened();
-        chrome.pointer_at(f32::INFINITY);
         assert_eq!(
-            chrome.mode(),
-            Mode::Hidden,
-            "the app going inactive hides it"
+            chrome.saved(),
+            MIN_EXPANDED,
+            "folding keeps the saved width"
         );
-        let mut chrome = opened();
-        chrome.toggle_pinned();
-        chrome.toggle_pinned();
-        assert_eq!(chrome.mode(), Mode::Hidden);
+        chrome.drag(5000.);
+        assert_eq!(chrome.width(), MAX_EXPANDED);
+        assert_eq!(chrome.release(), Some(MAX_EXPANDED));
+        assert_eq!(
+            chrome.release(),
+            None,
+            "a release with no drag does nothing"
+        );
+    }
+
+    #[test]
+    fn progress_runs_from_the_collapsed_column_to_the_expanded_width() {
+        assert_eq!(progress(COLLAPSED, EXPANDED), 0.);
+        assert_eq!(progress(EXPANDED, EXPANDED), 1.);
+        assert_eq!(progress(154., EXPANDED), 0.5);
+        assert_eq!(
+            progress(340., EXPANDED),
+            1.,
+            "a wider drag stays fully open"
+        );
+        assert_eq!(progress(10., EXPANDED), 0.);
     }
 }

@@ -1,36 +1,36 @@
 use std::time::Instant;
 
 use gpui::{
-    Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection,
-    SharedString, Stateful, div, prelude::*, px, relative, rgba,
+    Context, CursorStyle, Edges, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    NavigationDirection, SharedString, Stateful, WeakEntity, div, point, prelude::*, px, relative,
+    rgba,
 };
 use woven_primitives as wp;
-use wp::foundation::dismiss::Close;
+use wp::foundation::dismiss::{Close, DismissOn};
+use wp::foundation::drag::DragSession;
+use wp::foundation::overlay::{AnchorSource, FocusPolicy};
+use wp::foundation::placement::{Collision, Placement};
+use wp::foundation::popper::PopperOptions;
+use wp::foundation::popup::Popup;
 
 use crate::agents_row;
 use crate::button::icon_button;
 use crate::capsule::SpaceStep;
-use crate::cell::{Cell, Glyph, LIST_WIDTH, Look, TILE_WIDTH, line, monogram, tab_icon};
+use crate::cell::{Cell, Glyph, Look, line, monogram, tab_icon};
 use crate::glass;
 use crate::icon::{Icon, icon};
-use crate::layout::{Pt, Rect, Surface};
+use crate::layout::{self, Pt, Rect};
 use crate::model::{self, Snapshot, SurfaceStyle, TabInfo};
+use crate::rail::{self, OS, Os, Util, WindowButton, lerp};
 use crate::tokens::{Theme, radius, size, space, text};
-use crate::view::{SheetAction, TabMenu, WovenShell, frosted};
+use crate::view::{Morph, SheetAction, TabMenu, WovenShell};
 
-pub const SHEET_TOP_PAD: f32 = 12.;
-pub const TOP_ROW: f32 = 28.;
-pub const SPACE_ROW: f32 = 33.;
-pub const DOCK: f32 = 24.;
 pub const NEIGHBOUR: f32 = 72.;
-pub const TILE: f32 = 36.;
-pub const TILE_RADIUS: f32 = 11.;
 pub const SPLIT_MARK: f32 = 2.;
 pub const SPLIT_MARK_INSET: f32 = 5.;
 pub const SPLIT_MARK_END: f32 = 8.;
 pub const SEP: f32 = 6.;
 pub const HAIR: f32 = 0.5;
-pub const JUMP_TOP: f32 = 76.;
 pub const JUMP_INSET: f32 = 10.;
 pub const JUMP_ROW: f32 = 31.;
 pub const JUMP_ROWS: usize = 8;
@@ -38,19 +38,14 @@ pub const MENU_WIDTH: f32 = 244.;
 pub const MENU_ROW: f32 = 30.;
 pub const MENU_PAD: f32 = 6.;
 pub const MENU_OFFSET: f32 = 2.;
-pub const SCRUBBER_WIDTH: f32 = 68.;
-pub const FOOT_ROOM: f32 = 8.;
-pub const FOOT_SIDE: f32 = 2.;
-pub const FOOT_GAP: f32 = 2.;
 pub const TRAY_PAD: f32 = 8.;
 pub const TRAY_HEAD: f32 = 21.;
 pub const TRAY_ROW: f32 = 30.;
 pub const TRAY_GAP: f32 = 3.;
-pub const TRAY_BELOW: f32 = 4.;
 pub const AGENTS: &str = "AGENTS";
-pub const PINNED: &str = "PINNED";
 pub const NEEDS_YOU: &str = "Needs you";
 pub const JUMP_KEYS: &str = "⌘⇧S";
+pub const JUMP_WIDTH: f32 = 236.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tray {
@@ -67,41 +62,18 @@ impl Tray {
     }
 }
 
-pub fn foot_rect(sheet: Rect, tray: Tray) -> Rect {
-    let slot = match tray {
-        Tray::Downloads => 0.,
-        Tray::History => 1.,
-    };
-    Rect {
-        x: sheet.x + space::SHEET_PAD + FOOT_SIDE + slot * (size::FOOT_ICON + FOOT_GAP),
-        y: sheet.bottom() - space::SHEET_PAD - size::FOOT_ICON,
-        width: size::FOOT_ICON,
-        height: size::FOOT_ICON,
-    }
-}
-
-pub fn space_row_rect(sheet: Rect) -> Rect {
-    Rect {
-        x: sheet.x,
-        y: sheet.y + SHEET_TOP_PAD + TOP_ROW,
-        width: sheet.width,
-        height: SPACE_ROW,
-    }
-}
-
 pub fn tray_card(rows: usize) -> f32 {
     let rows = rows.clamp(1, size::TRAY_ROWS) as f32;
     2. * TRAY_PAD + TRAY_HEAD + rows * (TRAY_ROW + TRAY_GAP)
 }
 
-pub fn tray_rect(sheet: Rect, rows: usize) -> Rect {
-    let below = TRAY_BELOW + HAIR + FOOT_ROOM;
-    let height = tray_card(rows) + below;
-    let foot = foot_rect(sheet, Tray::Downloads);
+pub fn tray_rect(rail: Rect, rows: usize, t: f32) -> Rect {
+    let height = tray_card(rows);
+    let foot = rail.bottom() - rail::FOOT_PAD - rail::utilities(t) - 8.;
     Rect {
-        x: sheet.x + space::SHEET_PAD,
-        y: foot.y - height,
-        width: LIST_WIDTH,
+        x: rail.x + rail::ROW_X,
+        y: foot - height - TRAY_GAP,
+        width: rail::row_width(rail.width),
         height,
     }
 }
@@ -136,11 +108,6 @@ pub fn header(snapshot: &Snapshot) -> Vec<HeaderPart> {
     });
     parts.extend(after.map(part));
     parts
-}
-
-pub fn pin_offer(snapshot: &Snapshot) -> Option<u64> {
-    let tab = snapshot.selected_tab()?;
-    (!tab.pinned && !tab.url.is_empty()).then_some(tab.id)
 }
 
 pub fn listed(snapshot: &Snapshot) -> impl Iterator<Item = &TabInfo> {
@@ -285,12 +252,9 @@ pub fn menu_height(rows: usize, seps: usize) -> f32 {
     2. * MENU_PAD + rows * MENU_ROW + (rows - 1.).max(0.) * 2. + seps as f32 * (HAIR + 8.)
 }
 
-pub fn menu_origin(sheet: Rect, at: Pt, height: f32) -> Pt {
-    let x = (at.x - sheet.x)
-        .min(sheet.width - MENU_WIDTH - SEP)
-        .max(SEP);
-    let y = (at.y - sheet.y).min(sheet.height - height - SEP).max(SEP);
-    Pt::new(x, y)
+pub fn menu_origin(viewport_height: f32, at: Pt, height: f32) -> Pt {
+    let y = at.y.min(viewport_height - height - SEP).max(SEP);
+    Pt::new(at.x, y)
 }
 
 #[derive(Clone)]
@@ -308,16 +272,123 @@ struct MenuRow {
 
 const BACK: MouseButton = MouseButton::Navigate(NavigationDirection::Back);
 const FORWARD: MouseButton = MouseButton::Navigate(NavigationDirection::Forward);
+pub(crate) const WHEEL_STEP: f32 = 40.;
 
-fn solid(theme: &'static Theme, corner: f32) -> gpui::Div {
-    div()
+fn lifted(theme: &'static Theme) -> Vec<gpui::BoxShadow> {
+    vec![line(theme.lift_line)]
+}
+
+fn pinned_at(placement: Placement) -> PopperOptions {
+    PopperOptions {
+        placement,
+        side_offset: px(0.),
+        collision: Collision {
+            flip: false,
+            shift: false,
+            clamp_size: false,
+            padding: Edges::all(px(0.)),
+        },
+        ..PopperOptions::default()
+    }
+}
+
+fn glass_pop(el: Stateful<gpui::Div>, theme: &'static Theme, corner: f32) -> Stateful<gpui::Div> {
+    el.occlude()
         .rounded(px(corner))
         .bg(glass::fill(theme, SurfaceStyle::Solid))
         .shadow(glass::shadows(theme))
 }
 
-fn lifted(theme: &'static Theme) -> Vec<gpui::BoxShadow> {
-    vec![line(theme.lift_line)]
+fn acting(
+    shell: &WeakEntity<WovenShell>,
+    action: SheetAction,
+) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    let shell = shell.clone();
+    move |_, _, cx| {
+        let action = action.clone();
+        shell.update(cx, |shell, cx| shell.act(action, cx)).ok();
+    }
+}
+
+fn tip(
+    id: impl Into<gpui::ElementId>,
+    text: impl Into<SharedString>,
+    off: bool,
+    trigger: Stateful<gpui::Div>,
+) -> wp::overlays::tooltip::Tooltip {
+    wp::overlays::tooltip::Tooltip::new(id)
+        .text(text)
+        .placement(Placement::RIGHT)
+        .disabled(off)
+        .trigger(trigger)
+}
+
+pub fn initials(name: &str) -> String {
+    let letters: String = (name.split_whitespace())
+        .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    match letters.is_empty() {
+        true => "·".into(),
+        false => letters,
+    }
+}
+
+fn light_glyph(button: WindowButton, side: f32) -> gpui::AnyElement {
+    let ink = match button {
+        WindowButton::Close => 0x7A0D08FF,
+        WindowButton::Minimize => 0x8F5A0CFF,
+        WindowButton::Zoom => 0x0B5F1AFF,
+    };
+    match button {
+        WindowButton::Close => icon(Icon::Close, side * 0.62, ink).into_any_element(),
+        WindowButton::Minimize => div()
+            .w(px(side * 0.52))
+            .h(px(1.2))
+            .rounded_full()
+            .bg(rgba(ink))
+            .into_any_element(),
+        WindowButton::Zoom => icon(Icon::Expand, side * 0.62, ink).into_any_element(),
+    }
+}
+
+fn system_glyph(button: WindowButton, ink: u32) -> gpui::AnyElement {
+    match button {
+        WindowButton::Close => icon(Icon::Close, 10., ink).into_any_element(),
+        WindowButton::Minimize => div().w(px(10.)).h(px(1.)).bg(rgba(ink)).into_any_element(),
+        WindowButton::Zoom => div()
+            .size(px(9.))
+            .border(px(1.))
+            .border_color(rgba(ink))
+            .rounded(px(1.5))
+            .into_any_element(),
+    }
+}
+
+fn light_color(button: WindowButton) -> u32 {
+    match button {
+        WindowButton::Close => rail::LIGHT_RED,
+        WindowButton::Minimize => rail::LIGHT_YELLOW,
+        WindowButton::Zoom => rail::LIGHT_GREEN,
+    }
+}
+
+fn seed_beads(theme: &'static Theme, seed: Rect, radius: f32) -> gpui::Div {
+    div()
+        .absolute()
+        .left(px(seed.x))
+        .top(px(seed.y))
+        .w(px(seed.width))
+        .h(px(seed.height))
+        .rounded(px(radius))
+        .bg(rgba(theme.fill))
+        .shadow(vec![line(theme.well_line)])
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        .children((0..3).map(|_| div().size(px(5.)).rounded_full().bg(rgba(theme.ink3))))
 }
 
 impl WovenShell {
@@ -332,52 +403,313 @@ impl WovenShell {
         }
     }
 
-    fn top_row(&self, theme: &'static Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let label = match self.pinned() {
-            true => "Unpin Sidebar",
-            false => "Pin Sidebar",
+    fn controls_shown(&self) -> bool {
+        self.snapshot().window_buttons
+    }
+
+    fn press_light(
+        &self,
+        button: WindowButton,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+        cx.listener(move |shell, _, _, cx| {
+            let now = wp::foundation::motion::now(cx);
+            shell.press_window_button(button, now, cx)
+        })
+    }
+
+    fn window_controls(
+        &self,
+        theme: &'static Theme,
+        morph: Morph,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<gpui::Div>> {
+        if !self.controls_shown() {
+            return None;
+        }
+        let wide = morph.wide();
+        let seed = rail::seed(OS);
+        let mark = match wide {
+            true => rail::bloom(OS),
+            false => seed,
+        };
+        noted("Window Controls");
+        let probed = div()
+            .absolute()
+            .left(px(mark.x))
+            .top(px(mark.y))
+            .w(px(mark.width))
+            .h(px(mark.height))
+            .children(crate::probe::track(
+                "woven-window-controls",
+                "Window Controls",
+            ));
+        let layer = div()
+            .id("woven-window-controls")
+            .absolute()
+            .left_0()
+            .top_0()
+            .w(px(morph.width))
+            .h(px(rail::head(OS, true)))
+            .group("woven-lights")
+            .child(probed);
+        let layer = match OS {
+            Os::Mac => layer.children(
+                (WindowButton::order(Os::Mac).into_iter())
+                    .zip(rail::lights(morph.t))
+                    .map(|(button, light)| {
+                        div()
+                            .id(("woven-light", button as usize))
+                            .absolute()
+                            .left(px(light.x))
+                            .top(px(light.y))
+                            .size(px(light.size))
+                            .rounded_full()
+                            .bg(rgba(light_color(button)))
+                            .shadow(vec![line(0x00000033)])
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(wide, |light_el| {
+                                light_el
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .opacity(0.)
+                                            .group_hover("woven-lights", |glyph| glyph.opacity(1.))
+                                            .child(light_glyph(button, light.size)),
+                                    )
+                                    .on_click(self.press_light(button, cx))
+                            })
+                    }),
+            ),
+            Os::Windows | Os::Linux => {
+                let plate = rail::bloom(OS);
+                let circles = OS == Os::Linux;
+                let cells =
+                    (WindowButton::order(OS).into_iter())
+                        .enumerate()
+                        .map(|(at, button)| {
+                            let at = at as f32;
+                            let (x, y, w, h, corner) = match circles {
+                                true => (10. + at * 28., 15., 22., 22., 11.),
+                                false => (at * 38., 0., 38., 32., 0.),
+                            };
+                            let hot = button == WindowButton::Close && !circles;
+                            div()
+                                .id(("woven-light", button as usize))
+                                .absolute()
+                                .left(px(x))
+                                .top(px(y))
+                                .w(px(w))
+                                .h(px(h))
+                                .rounded(px(corner))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(circles, |cell| cell.bg(rgba(theme.fill)))
+                                .map(|cell| match hot {
+                                    true => cell.hover(|cell| cell.bg(rgba(rail::WINDOWS_RED))),
+                                    false => cell.hover(|cell| cell.bg(rgba(theme.fill2))),
+                                })
+                                .child(system_glyph(button, theme.ink2))
+                                .on_click(self.press_light(button, cx))
+                        });
+                let permanent = div()
+                    .absolute()
+                    .left(px(if circles { 0. } else { plate.x }))
+                    .top_0()
+                    .size_full()
+                    .opacity(morph.alpha())
+                    .children(cells);
+                let seed_radius = if circles { 8. } else { 4. };
+                layer
+                    .when(morph.rest() > 0., |layer| {
+                        layer.child(seed_beads(theme, seed, seed_radius).opacity(morph.rest()))
+                    })
+                    .when(wide, |layer| layer.child(permanent))
+            }
+        };
+        let layer = match wide {
+            true => layer,
+            false => layer
+                .on_hover(cx.listener(|shell, hovered: &bool, _, cx| {
+                    if *hovered {
+                        shell.open_bloom(wp::foundation::motion::now(cx), cx)
+                    }
+                }))
+                .on_click(self.press_light(WindowButton::Close, cx)),
+        };
+        Some(layer)
+    }
+
+    fn corner_bloom(&self, theme: &'static Theme, cx: &mut Context<Self>) -> Popup {
+        let open = self.bloom().is_some() && self.controls_shown();
+        let rect = rail::bloom(OS);
+        let shell = cx.entity().downgrade();
+        let (hover, closer, content) = (shell.clone(), shell.clone(), shell);
+        Popup::new("woven-corner-bloom")
+            .open(open)
+            .anchor(AnchorSource::Point(point(px(rect.x), px(rect.y))))
+            .options(pinned_at(Placement::BOTTOM_START))
+            .role(gpui::Role::Group)
+            .focus(FocusPolicy::Stay)
+            .dismiss_on(DismissOn {
+                focus_outside: false,
+                ..DismissOn::POPOVER
+            })
+            .on_close(move |_, _, cx| {
+                closer.update(cx, |shell, cx| shell.close_bloom(cx)).ok();
+            })
+            .surface(move |el, _, _| {
+                let hover = hover.clone();
+                glass_pop(el, theme, if OS == Os::Windows { 8. } else { 15. })
+                    .w(px(rect.width))
+                    .h(px(rect.height))
+                    .on_hover(move |hovered, _, cx| {
+                        if !*hovered {
+                            hover.update(cx, |shell, cx| shell.close_bloom(cx)).ok();
+                        }
+                    })
+            })
+            .content(move |_, _, _| {
+                let press = |button: WindowButton| {
+                    let shell = content.clone();
+                    move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+                        let now = wp::foundation::motion::now(cx);
+                        (shell.update(cx, |shell, cx| shell.press_window_button(button, now, cx)))
+                            .ok();
+                    }
+                };
+                let marked = crate::probe::track("woven-corner-bloom", "Window Controls");
+                let row = div()
+                    .id("woven-corner-bloom-row")
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .children(marked);
+                let row = match OS {
+                    Os::Mac => row.px(px(12.)).gap(px(8.)).children(
+                        WindowButton::order(Os::Mac).into_iter().map(|button| {
+                            div()
+                                .id(("woven-bloom", button as usize))
+                                .size(px(rail::LIGHT))
+                                .rounded_full()
+                                .bg(rgba(light_color(button)))
+                                .shadow(vec![line(0x00000033)])
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(light_glyph(button, rail::LIGHT))
+                                .on_click(press(button))
+                        }),
+                    ),
+                    Os::Windows => {
+                        row.children(WindowButton::order(Os::Windows).into_iter().map(|button| {
+                            let hot = button == WindowButton::Close;
+                            div()
+                                .id(("woven-bloom", button as usize))
+                                .w(px(38.))
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .map(|cell| match hot {
+                                    true => cell.hover(|cell| cell.bg(rgba(rail::WINDOWS_RED))),
+                                    false => cell.hover(|cell| cell.bg(rgba(theme.fill2))),
+                                })
+                                .child(system_glyph(button, theme.ink))
+                                .on_click(press(button))
+                        }))
+                    }
+                    Os::Linux => row.px(px(9.)).gap(px(6.)).children(
+                        WindowButton::order(Os::Linux).into_iter().map(|button| {
+                            div()
+                                .id(("woven-bloom", button as usize))
+                                .size(px(22.))
+                                .rounded_full()
+                                .bg(rgba(theme.fill))
+                                .hover(|cell| cell.bg(rgba(theme.fill2)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(system_glyph(button, theme.ink))
+                                .on_click(press(button))
+                        }),
+                    ),
+                };
+                row.into_any_element()
+            })
+    }
+
+    fn toggle(
+        &self,
+        theme: &'static Theme,
+        morph: Morph,
+        top: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let label = match self.expanded() {
+            true => "Collapse Sidebar",
+            false => "Expand Sidebar",
         };
         noted(label);
-        let ink = match self.pinned() {
-            true => theme.ink,
-            false => theme.ink3,
-        };
-        let dock = div()
+        let button = div()
             .id("woven-sheet-pin")
             .relative()
             .children(crate::probe::track("woven-sheet-pin", label))
-            .flex_none()
-            .size(px(DOCK))
+            .size(px(rail::TOGGLE))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(7.))
+            .rounded(px(8.))
             .hover(|button| button.bg(rgba(theme.fill)))
-            .when(self.pinned(), |button| button.bg(rgba(theme.fill)))
-            .child(icon(Icon::Sidebar, 14., ink))
-            .on_click(cx.listener(|shell, _, _, cx| shell.toggle_pinned(cx)));
+            .child(icon(Icon::Sidebar, 15., theme.ink2))
+            .on_click(cx.listener(|shell, _, _, cx| shell.toggle_rail(cx)));
         div()
-            .flex_none()
-            .h(px(TOP_ROW))
-            .pr(px(FOOT_SIDE))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(div().flex_none().w(px(size::TRAFFIC_LIGHTS)))
-            .child(dock)
+            .absolute()
+            .left(px(rail::TOGGLE_X))
+            .top(px(top))
+            .child(tip("woven-sheet-pin-tip", label, morph.wide(), button))
     }
 
-    fn space_row(&self, theme: &'static Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn space_steps(&self, el: Stateful<gpui::Div>, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        el.on_mouse_down(
+            BACK,
+            cx.listener(|shell, _, _, cx| shell.step_space(SpaceStep::Previous, cx)),
+        )
+        .on_mouse_down(
+            FORWARD,
+            cx.listener(|shell, _, _, cx| shell.step_space(SpaceStep::Next, cx)),
+        )
+    }
+
+    fn space_header(
+        &self,
+        theme: &'static Theme,
+        morph: Morph,
+        top: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let alpha = morph.alpha();
+        if alpha <= 0. {
+            return None;
+        }
         let parts = header(self.snapshot());
         let last = parts.len().saturating_sub(1);
         let open = self.jump().is_some();
-        div()
-            .id("woven-space-chip")
-            .flex_none()
-            .h(px(SPACE_ROW))
-            .pt(px(4.))
-            .pb(px(8.))
-            .px(px(SEP))
+        let wide = morph.wide();
+        let chip = &self.chip;
+        let row = div()
+            .id("woven-space-row")
+            .absolute()
+            .left(px(rail::HEADER_X))
+            .top(px(top))
+            .w(px((morph.width - rail::HEADER_X - 10.).max(0.)))
+            .h(px(rail::TOGGLE))
+            .opacity(alpha)
+            .overflow_hidden()
             .flex()
             .items_center()
             .justify_center()
@@ -385,22 +717,23 @@ impl WovenShell {
             .text_size(px(12.))
             .text_color(rgba(theme.ink3))
             .whitespace_nowrap()
-            .on_mouse_down(
-                BACK,
-                cx.listener(|shell, _, _, cx| shell.step_space(SpaceStep::Previous, cx)),
-            )
-            .on_mouse_down(
-                FORWARD,
-                cx.listener(|shell, _, _, cx| shell.step_space(SpaceStep::Next, cx)),
-            )
-            .children(parts.into_iter().enumerate().map(move |(at, part)| {
+            .children(parts.into_iter().enumerate().map(|(at, part)| {
                 let id = part.id;
                 let entry = div().id(("woven-space-header", at)).min_w_0();
                 let entry = match part.current {
                     true => entry
+                        .relative()
+                        .when(wide, |entry| {
+                            entry
+                                .children(crate::probe::track(
+                                    "woven-space-chip",
+                                    part.name.clone(),
+                                ))
+                                .child(chip.track())
+                        })
                         .flex_none()
-                        .px(px(8.))
-                        .py(px(3.))
+                        .h(px(26.))
+                        .px(px(9.))
                         .rounded(px(8.))
                         .bg(rgba(match open {
                             true => theme.fill2,
@@ -431,7 +764,130 @@ impl WovenShell {
                     .min_w_0()
                     .child(entry)
                     .when(at < last, |entry| entry.child("·"))
-            }))
+            }));
+        Some(self.space_steps(row, cx))
+    }
+
+    fn space_mark(
+        &self,
+        theme: &'static Theme,
+        morph: Morph,
+        top: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let rest = morph.rest();
+        if rest <= 0. {
+            return None;
+        }
+        let snapshot = self.snapshot();
+        let name = snapshot.space.to_string();
+        let letters = initials(&name);
+        let wide = morph.wide();
+        let mark = div()
+            .id("woven-space-chip")
+            .relative()
+            .when(!wide, |mark| {
+                mark.children(crate::probe::track("woven-space-chip", name.clone()))
+                    .child(self.chip.track())
+            })
+            .size(px(rail::TOGGLE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .when(self.jump().is_some(), |mark| mark.bg(rgba(theme.fill)))
+            .hover(|mark| mark.bg(rgba(theme.fill)))
+            .text_size(px(11.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgba(theme.ink))
+            .child(letters)
+            .on_click(cx.listener(|shell, _, _, cx| shell.find_space(cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell.step_space(SpaceStep::Next, cx)
+                }),
+            )
+            .on_scroll(cx.listener(|shell, event: &gpui::ScrollEvent, _, cx| {
+                let delta = f32::from(event.delta.pixel_delta(px(16.)).y);
+                if let Some(step) = shell.wheel_space(delta) {
+                    shell.step_space(step, cx)
+                }
+            }));
+        let mark = self.space_steps(mark, cx);
+        let spaces: Vec<u64> = snapshot.spaces.iter().map(|space| space.id).collect();
+        let current = spaces.iter().position(|id| *id == snapshot.space_id);
+        let shown = pager(spaces.len(), current);
+        let dots = shown.map(|(from, to)| {
+            div()
+                .absolute()
+                .left(px(rail::TOGGLE_X))
+                .top(px(top + 37.))
+                .w(px(rail::TOGGLE))
+                .h(px(8.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .children((from..to).map(|at| {
+                    let id = spaces[at];
+                    let on = Some(at) == current;
+                    div()
+                        .id(("woven-pager", at))
+                        .h(px(4.))
+                        .w(px(if on { 12. } else { 4. }))
+                        .rounded_full()
+                        .bg(rgba(if on { theme.ink2 } else { theme.ink4 }))
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.act(SheetAction::SwitchSpace(id), cx)
+                        }))
+                }))
+        });
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .size_full()
+                .opacity(rest)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(rail::TOGGLE_X))
+                        .top(px(top + 4.))
+                        .child(tip(
+                            "woven-space-chip-tip",
+                            name,
+                            wide || self.jump().is_some(),
+                            mark,
+                        )),
+                )
+                .children(dots),
+        )
+    }
+
+    fn head(&self, theme: &'static Theme, morph: Morph, cx: &mut Context<Self>) -> gpui::Div {
+        let top = rail::head(OS, self.controls_shown());
+        let height = top + rail::TOGGLE + rail::space_block(morph.t);
+        let below = top + rail::TOGGLE;
+        div()
+            .flex_none()
+            .relative()
+            .w_full()
+            .h(px(height))
+            .children(self.window_controls(theme, morph, cx))
+            .child(self.toggle(theme, morph, top, cx))
+            .children(self.space_header(theme, morph, top, cx))
+            .children(self.space_mark(theme, morph, below, cx))
+            .when(morph.alpha() > 0., |head| {
+                head.child(
+                    rule(theme, morph.width)
+                        .absolute()
+                        .top(px(below + 7.))
+                        .opacity(morph.alpha()),
+                )
+            })
     }
 
     fn menu_opener(
@@ -451,13 +907,13 @@ impl WovenShell {
         theme: &'static Theme,
         tab: &TabInfo,
         width: f32,
-        rest: Look,
+        morph: Morph,
         cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
+    ) -> wp::overlays::tooltip::Tooltip {
         let id = tab.id;
         let look = match tab.id == self.snapshot().selected {
             true => Look::Lifted,
-            false => rest,
+            false => Look::Plain,
         };
         let icon = match self.snapshot().favicon(tab.id) {
             Some(favicon) => Glyph::Image(favicon),
@@ -471,6 +927,7 @@ impl WovenShell {
             SharedString::from(tab.title.to_string()),
         )
         .look(look)
+        .reveal(morph.alpha())
         .on_press(
             cx.listener(move |shell, event: &gpui::MouseDownEvent, _, _| {
                 shell.press(
@@ -490,122 +947,106 @@ impl WovenShell {
                 .bottom(px(if mark.last {
                     SPLIT_MARK_END
                 } else {
-                    -space::LIST_GAP
+                    -rail::ROW_GAP
                 }))
                 .rounded(px(SPLIT_MARK))
                 .bg(rgba(theme.ink4))
         });
-        div()
+        let row = div()
             .id(("woven-sheet-row", tab.id))
             .flex_none()
             .relative()
             .child(cell)
             .children(mark)
-            .on_mouse_down(MouseButton::Right, self.menu_opener(id, cx))
+            .on_mouse_down(MouseButton::Right, self.menu_opener(id, cx));
+        tip(
+            ("woven-tab-tip", id),
+            tab.title.to_string(),
+            morph.wide(),
+            row,
+        )
     }
 
-    fn tile(
+    fn favorites(
         &self,
         theme: &'static Theme,
-        tab: &TabInfo,
+        morph: Morph,
         cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let id = tab.id;
-        let selected = tab.id == self.snapshot().selected;
-        let favorite: gpui::ElementId = ("woven-favorite", tab.id).into();
-        let probed = crate::probe::track_id(&favorite, tab.title.clone());
-        div()
-            .id(favorite)
-            .relative()
-            .children(probed)
-            .flex_none()
-            .w(px(TILE_WIDTH))
-            .h(px(TILE))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .rounded(px(TILE_RADIUS))
-            .text_size(px(12.5))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgba(theme.ink))
-            .map(|tile| match selected {
-                true => tile.bg(rgba(theme.lift)).shadow(lifted(theme)),
-                false => tile
-                    .bg(rgba(theme.well))
-                    .shadow(vec![line(theme.well_line)])
-                    .hover(|tile| tile.bg(rgba(theme.fill2))),
-            })
-            .child(tab_icon(
-                theme,
-                size::ICON,
-                self.snapshot().favicon(tab.id),
-                model::monogram(&tab.title),
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(tab.title.to_string()),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |shell, event: &MouseDownEvent, _, _| {
-                    shell.press(
-                        id,
-                        Pt::new(event.position.x.into(), event.position.y.into()),
-                    )
-                }),
-            )
-            .on_mouse_down(MouseButton::Right, self.menu_opener(id, cx))
-            .on_click(self.select(tab.id))
-    }
-
-    fn favorites(&self, theme: &'static Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    ) -> Option<gpui::Div> {
         let anchors: Vec<TabInfo> = self.snapshot().anchors().cloned().collect();
         if anchors.is_empty() {
             return None;
         }
-        let mut tiles: Vec<gpui::AnyElement> = (anchors.iter())
-            .map(|tab| self.tile(theme, tab, cx).into_any_element())
-            .collect();
-        if let Some(tab) = pin_offer(self.snapshot())
-            && tiles.len() < model::PINNED_GRID
-        {
-            noted("Pin Tab");
-            tiles.push(
-                div()
-                    .id("woven-pin-tab")
-                    .relative()
-                    .children(crate::probe::track("woven-pin-tab", "Pin Tab"))
-                    .flex_none()
-                    .w(px(TILE_WIDTH))
-                    .h(px(TILE))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(TILE_RADIUS))
-                    .text_size(px(12.5))
-                    .text_color(rgba(theme.ink3))
-                    .hover(|tile| tile.bg(rgba(theme.fill)))
-                    .child(icon(Icon::Pin, size::ICON, theme.ink3))
-                    .child("Pin Tab")
-                    .on_click(
-                        cx.listener(move |shell, _, _, cx| shell.act(SheetAction::PinTab(tab), cx)),
+        let grid = rail::grid(morph.width, morph.t);
+        let count = anchors.len();
+        let alpha = morph.alpha();
+        let cells = anchors.iter().enumerate().map(|(at, tab)| {
+            let id = tab.id;
+            let rect = grid.cell_rect_in(at, count);
+            let selected = tab.id == self.snapshot().selected;
+            let favorite: gpui::ElementId = ("woven-favorite", tab.id).into();
+            let probed = crate::probe::track_id(&favorite, tab.title.clone());
+            noted(&tab.title);
+            let cell = div()
+                .id(favorite)
+                .relative()
+                .children(probed)
+                .w(px(rect.width))
+                .h(px(rect.height))
+                .pl(px(grid.inset))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .overflow_hidden()
+                .rounded(px(lerp(6., 9., morph.t)))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgba(theme.ink))
+                .map(|cell| match selected {
+                    true => cell.bg(rgba(theme.lift)).shadow(lifted(theme)),
+                    false => cell.hover(|cell| cell.bg(rgba(theme.fill))),
+                })
+                .child(tab_icon(
+                    theme,
+                    grid.icon,
+                    self.snapshot().favicon(tab.id),
+                    model::monogram(&tab.title),
+                ))
+                .when(alpha > 0., |cell| {
+                    cell.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .opacity(alpha)
+                            .child(tab.title.to_string()),
                     )
-                    .into_any_element(),
-            );
-        }
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |shell, event: &MouseDownEvent, _, _| {
+                        shell.press(
+                            id,
+                            Pt::new(event.position.x.into(), event.position.y.into()),
+                        )
+                    }),
+                )
+                .on_mouse_down(MouseButton::Right, self.menu_opener(id, cx))
+                .on_click(self.select(tab.id));
+            div().absolute().left(px(rect.x)).top(px(rect.y)).child(tip(
+                ("woven-favorite-tip", id),
+                tab.title.to_string(),
+                morph.wide(),
+                cell,
+            ))
+        });
         Some(
             div()
                 .flex_none()
-                .mb(px(4.))
-                .flex()
-                .flex_wrap()
-                .gap(px(space::GRID_GAP))
-                .children(tiles),
+                .relative()
+                .w_full()
+                .h(px(grid.total(anchors.len())))
+                .children(cells),
         )
     }
 
@@ -625,126 +1066,153 @@ impl WovenShell {
             .child(words)
     }
 
-    fn agents(&self, theme: &'static Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn agents(
+        &self,
+        theme: &'static Theme,
+        morph: Morph,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
         let (words, needs) = agents_label(self.snapshot())?;
-        let rows = self.agents_foot(theme, cx)?;
-        let needs = needs.filter(|_| self.handoff().is_none());
-        noted("New Agent");
-        let add = div()
-            .id("woven-new-agent")
-            .flex_none()
-            .size(px(18.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(5.))
-            .hover(|button| button.bg(rgba(theme.fill)))
-            .child(icon(Icon::Plus, 12., theme.ink2))
-            .on_click(cx.listener(|shell, _, _, cx| shell.act(SheetAction::NewAgent, cx)));
-        let label = Self::label(theme, words).child(
-            div()
+        let rows = self.agents_foot(theme, morph, cx)?;
+        let alpha = morph.alpha();
+        let label = (alpha > 0.).then(|| {
+            let needs = needs.filter(|_| self.handoff().is_none());
+            noted("New Agent");
+            let add = div()
+                .id("woven-new-agent")
+                .flex_none()
+                .size(px(18.))
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .when_some(needs, |label, needs| {
-                    noted(needs);
-                    label.child(
-                        div()
-                            .text_size(px(text::CUE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba(theme.signal))
-                            .child(needs),
-                    )
-                })
-                .child(add),
-        );
+                .justify_center()
+                .rounded(px(5.))
+                .hover(|button| button.bg(rgba(theme.fill)))
+                .child(icon(Icon::Plus, 12., theme.ink2))
+                .on_click(cx.listener(|shell, _, _, cx| shell.act(SheetAction::NewAgent, cx)));
+            Self::label(theme, words)
+                .px(px(rail::ROW_X + 8.))
+                .opacity(alpha)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .when_some(needs, |label, needs| {
+                            noted(needs);
+                            label.child(
+                                div()
+                                    .text_size(px(text::CUE))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgba(theme.signal))
+                                    .child(needs),
+                            )
+                        })
+                        .child(add),
+                )
+        });
         Some(
             div()
                 .flex_none()
                 .flex()
                 .flex_col()
-                .child(hairline(theme).my(px(SEP)))
-                .child(label)
-                .child(rows.mt_0()),
+                .children(label)
+                .child(rows),
         )
     }
 
-    fn tabs(&self, theme: &'static Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn tabs(
+        &self,
+        theme: &'static Theme,
+        morph: Morph,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let snapshot = self.snapshot().clone();
+        let width = rail::row_width(morph.width);
+        let alpha = morph.alpha();
+        let indent = space::CELL_PAD * alpha;
         let folders = snapshot
             .folders
             .iter()
             .map(|folder| {
                 let id = folder.id;
-                let children: Vec<Stateful<gpui::Div>> = match folder.open {
+                let children: Vec<wp::overlays::tooltip::Tooltip> = match folder.open {
                     true => (snapshot.in_folder(folder))
-                        .map(|tab| {
-                            self.tab_cell(theme, tab, LIST_WIDTH - space::CELL_PAD, Look::Plain, cx)
-                        })
+                        .map(|tab| self.tab_cell(theme, tab, width - indent, morph, cx))
                         .collect(),
                     false => Vec::new(),
                 };
+                let cell = div().id(("woven-folder-row", id)).flex_none().child(
+                    Cell::new(
+                        ("woven-folder", id),
+                        theme,
+                        width,
+                        Icon::Folder,
+                        folder.name.to_string(),
+                    )
+                    .reveal(alpha)
+                    .cue(folder.tabs.len().to_string(), theme.ink3)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.act(SheetAction::ToggleFolder(id), cx)
+                    })),
+                );
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(space::LIST_GAP))
-                    .child(
-                        Cell::new(
-                            ("woven-folder", id),
-                            theme,
-                            LIST_WIDTH,
-                            Icon::Folder,
-                            folder.name.to_string(),
-                        )
-                        .cue(folder.tabs.len().to_string(), theme.ink3)
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.act(SheetAction::ToggleFolder(id), cx)
-                        })),
-                    )
+                    .gap(px(rail::ROW_GAP))
+                    .child(tip(
+                        ("woven-folder-tip", id),
+                        folder.name.to_string(),
+                        morph.wide(),
+                        cell,
+                    ))
                     .child(
                         div()
-                            .pl(px(space::CELL_PAD))
+                            .pl(px(indent))
                             .flex()
                             .flex_col()
-                            .gap(px(space::LIST_GAP))
+                            .gap(px(rail::ROW_GAP))
                             .children(children),
                     )
             })
             .collect::<Vec<_>>();
-        let open: Vec<Stateful<gpui::Div>> = (snapshot.today())
-            .map(|tab| self.tab_cell(theme, tab, LIST_WIDTH, Look::Plain, cx))
+        let open: Vec<wp::overlays::tooltip::Tooltip> = (snapshot.today())
+            .map(|tab| self.tab_cell(theme, tab, width, morph, cx))
             .collect();
-        let pinned: Vec<Stateful<gpui::Div>> = listed(&snapshot)
-            .map(|tab| self.tab_cell(theme, tab, LIST_WIDTH, Look::Plain, cx))
+        let pinned: Vec<wp::overlays::tooltip::Tooltip> = listed(&snapshot)
+            .map(|tab| self.tab_cell(theme, tab, width, morph, cx))
             .collect();
         noted("New Tab");
-        let new_tab = Cell::new("woven-new-tab", theme, LIST_WIDTH, Icon::Plus, "New Tab")
-            .look(Look::Quiet)
-            .cue("⌘T", theme.ink3)
-            .on_click(cx.listener(|shell, _, _, cx| shell.act(SheetAction::NewTab, cx)));
-        let above =
-            !pinned.is_empty() || !folders.is_empty() || snapshot.anchors().next().is_some();
-        let empty_space = pinned.is_empty()
-            && folders.is_empty()
-            && open.is_empty()
-            && snapshot.anchors().next().is_none();
+        let new_tab = div().id("woven-new-tab-row").flex_none().child(
+            Cell::new("woven-new-tab", theme, width, Icon::Plus, "New Tab")
+                .look(Look::Quiet)
+                .reveal(alpha)
+                .cue("⌘T", theme.ink3)
+                .on_click(cx.listener(|shell, _, _, cx| shell.act(SheetAction::NewTab, cx))),
+        );
+        let new_tab = tip("woven-new-tab-tip", "New Tab", morph.wide(), new_tab);
+        let favorites = snapshot.anchors().next().is_some();
+        let shelf = !pinned.is_empty() || !folders.is_empty();
+        let empty_space = !shelf && open.is_empty() && !favorites;
         div()
             .id("woven-open-tabs")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .px(px(rail::ROW_X))
             .flex()
             .flex_col()
-            .gap(px(space::LIST_GAP))
-            .when(!pinned.is_empty() || !folders.is_empty(), |list| {
-                list.child(Self::label(theme, PINNED))
+            .gap(px(rail::ROW_GAP))
+            .when(favorites && shelf, |list| {
+                list.child(hairline(theme).my(px(3.)))
             })
             .children(pinned)
             .children(folders)
-            .when(above, |list| list.child(hairline(theme).my(px(SEP))))
+            .when(favorites || shelf, |list| {
+                list.child(hairline(theme).my(px(3.)))
+            })
             .child(new_tab)
             .children(open)
-            .when(empty_space, |list| {
+            .when(empty_space && alpha > 0., |list| {
                 list.child(
                     div()
                         .flex_1()
@@ -755,6 +1223,8 @@ impl WovenShell {
                         .gap(px(4.))
                         .px(px(space::CARD_PAD))
                         .pb(px(32.))
+                        .opacity(alpha)
+                        .whitespace_nowrap()
                         .child(
                             div()
                                 .text_size(px(text::LABEL))
@@ -772,7 +1242,16 @@ impl WovenShell {
             })
     }
 
-    fn now_card(&self, theme: &'static Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn now_card(
+        &self,
+        theme: &'static Theme,
+        morph: Morph,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let alpha = morph.alpha();
+        if alpha <= 0. {
+            return None;
+        }
         let download = self.snapshot().active_download().cloned();
         let media = self.snapshot().media.clone();
         if download.is_none() && media.is_none() {
@@ -835,7 +1314,9 @@ impl WovenShell {
             div()
                 .flex_none()
                 .mt(px(space::FOOT))
+                .mx(px(rail::ROW_X))
                 .p(px(4.))
+                .opacity(alpha)
                 .flex()
                 .flex_col()
                 .gap(px(space::LIST_GAP))
@@ -847,31 +1328,84 @@ impl WovenShell {
         )
     }
 
-    fn foot_icon(
+    fn utility(
         &self,
         theme: &'static Theme,
-        tray: Tray,
+        util: Util,
+        morph: Morph,
         cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let (shape, label) = match tray {
-            Tray::Downloads => (Icon::Download, "Downloads"),
-            Tray::History => (Icon::History, "History"),
+    ) -> impl IntoElement + use<> {
+        let at = rail::utility(util, morph.width, morph.t);
+        let tray = match util {
+            Util::Downloads => Some(Tray::Downloads),
+            Util::History => Some(Tray::History),
+            Util::Stage | Util::Settings => None,
         };
-        foot_button(
-            ("woven-foot", tray as usize),
+        let (shape, label) = match util {
+            Util::Downloads => (Icon::Download, "Downloads"),
+            Util::History => (Icon::History, "History"),
+            Util::Stage => (Icon::Spaces, "Stage Overview"),
+            Util::Settings => (Icon::Settings, "Settings"),
+        };
+        let button = foot_button(
+            util.id(),
             theme,
             shape,
             label,
-            self.tray() == Some(tray),
-        )
-        .on_mouse_move(cx.listener(move |shell, event: &MouseMoveEvent, _, cx| {
-            let at = Pt::new(event.position.x.into(), event.position.y.into());
-            shell.foot_hovered(tray, at, Instant::now(), cx)
-        }))
-        .on_click(cx.listener(move |shell, event: &gpui::ClickEvent, _, cx| {
-            let at = Pt::new(event.position().x.into(), event.position().y.into());
-            shell.toggle_tray(tray, at, Instant::now(), cx)
-        }))
+            tray.is_some() && self.tray() == tray,
+        );
+        let place = div().absolute().left(px(at.x)).top(px(at.y));
+        match tray {
+            Some(tray) => place.child(
+                button
+                    .on_mouse_move(cx.listener(move |shell, event: &MouseMoveEvent, _, cx| {
+                        let at = Pt::new(event.position.x.into(), event.position.y.into());
+                        shell.foot_hovered(tray, at, Instant::now(), cx)
+                    }))
+                    .on_click(cx.listener(move |shell, event: &gpui::ClickEvent, _, cx| {
+                        let at = Pt::new(event.position().x.into(), event.position().y.into());
+                        shell.toggle_tray(tray, at, Instant::now(), cx)
+                    }))
+                    .into_any_element(),
+            ),
+            None => {
+                let action = match util {
+                    Util::Stage => SheetAction::StageOverview,
+                    _ => SheetAction::Settings,
+                };
+                let button = button
+                    .on_click(cx.listener(move |shell, _, _, cx| shell.act(action.clone(), cx)));
+                place.child(
+                    tip(
+                        SharedString::from(format!("{}-tip", util.id())),
+                        label,
+                        morph.wide(),
+                        button,
+                    )
+                    .into_any_element(),
+                )
+            }
+        }
+    }
+
+    fn utilities(&self, theme: &'static Theme, morph: Morph, cx: &mut Context<Self>) -> gpui::Div {
+        let alpha = morph.alpha();
+        let scrubber = (alpha > 0.).then(|| {
+            div()
+                .absolute()
+                .left(px((morph.width - rail::SCRUB_W) / 2.))
+                .bottom_0()
+                .opacity(alpha)
+                .child(self.scrubber_bar(theme, cx))
+        });
+        div()
+            .flex_none()
+            .relative()
+            .w_full()
+            .h(px(rail::utilities(morph.t)))
+            .mb(px(rail::FOOT_PAD))
+            .children(Util::ALL.map(|util| self.utility(theme, util, morph, cx)))
+            .children(scrubber)
     }
 
     fn scrubber_bar(
@@ -887,7 +1421,7 @@ impl WovenShell {
             .id("woven-scrubber")
             .flex_none()
             .relative()
-            .w(px(SCRUBBER_WIDTH))
+            .w(px(rail::SCRUB_W))
             .h(px(size::FOOT_ICON))
             .flex()
             .items_center()
@@ -930,69 +1464,19 @@ impl WovenShell {
             })
     }
 
-    fn footer(&self, theme: &'static Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .flex_none()
-            .h(px(size::FOOT_ICON))
-            .px(px(FOOT_SIDE))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .gap(px(FOOT_GAP))
-                    .child(self.foot_icon(theme, Tray::Downloads, cx))
-                    .child(self.foot_icon(theme, Tray::History, cx)),
-            )
-            .child(self.scrubber_bar(theme, cx))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(FOOT_GAP))
-                    .child(
-                        foot_button(
-                            "woven-foot-stage",
-                            theme,
-                            Icon::Spaces,
-                            "Stage Overview",
-                            false,
-                        )
-                        .on_click(
-                            cx.listener(|shell, _, _, cx| {
-                                shell.act(SheetAction::StageOverview, cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        foot_button(
-                            "woven-foot-settings",
-                            theme,
-                            Icon::Settings,
-                            "Settings",
-                            false,
-                        )
-                        .on_click(
-                            cx.listener(|shell, _, _, cx| shell.act(SheetAction::Settings, cx)),
-                        ),
-                    ),
-            )
-    }
-
-    fn tray_panel(
+    fn tray_rows_of(
         &self,
         theme: &'static Theme,
         tray: Tray,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+        shell: &WeakEntity<WovenShell>,
+    ) -> gpui::Div {
         let snapshot = self.snapshot();
         let rows: Vec<gpui::AnyElement> = match tray {
             Tray::Downloads => (snapshot.downloads.iter().take(size::TRAY_ROWS))
                 .map(|download| {
-                    let id = download.id;
                     tray_row(
                         theme,
-                        ("woven-tray-download", id),
+                        ("woven-tray-download", download.id),
                         download.name.to_string(),
                     )
                     .child(file_badge(theme, &download.name, 24., 18., 8.5))
@@ -1004,16 +1488,13 @@ impl WovenShell {
                             .child(download.name.to_string()),
                     )
                     .child(cue(theme, download_cue(download)))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.act(SheetAction::OpenDownload(id), cx)
-                    }))
+                    .on_click(acting(shell, SheetAction::OpenDownload(download.id)))
                     .into_any_element()
                 })
                 .collect(),
             Tray::History => (snapshot.archive.iter().take(size::TRAY_ROWS))
                 .map(|entry| {
-                    let tab = entry.tab;
-                    tray_row(theme, ("woven-tray-closed", tab), entry.title.clone())
+                    tray_row(theme, ("woven-tray-closed", entry.tab), entry.title.clone())
                         .child(monogram(theme, size::ICON, model::monogram(&entry.title)))
                         .child(
                             div()
@@ -1023,9 +1504,7 @@ impl WovenShell {
                                 .child(entry.title.clone()),
                         )
                         .child(cue(theme, host_of(&entry.url).to_string()))
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.act(SheetAction::Reopen(tab), cx)
-                        }))
+                        .on_click(acting(shell, SheetAction::Reopen(entry.tab)))
                         .into_any_element()
                 })
                 .collect(),
@@ -1041,16 +1520,9 @@ impl WovenShell {
         };
         noted(tray.title());
         div()
-            .id("woven-tray")
-            .flex_none()
-            .mb(px(TRAY_BELOW))
-            .p(px(TRAY_PAD))
             .flex()
             .flex_col()
             .gap(px(TRAY_GAP))
-            .rounded(px(15.))
-            .bg(rgba(theme.lift))
-            .shadow(lifted(theme))
             .child(
                 div()
                     .id("woven-tray-all")
@@ -1073,9 +1545,7 @@ impl WovenShell {
                             .hover(|all| all.text_color(rgba(theme.ink2)))
                             .child("Click for all ›"),
                     )
-                    .on_click(
-                        cx.listener(move |shell, _, _, cx| shell.act(all_action.clone(), cx)),
-                    ),
+                    .on_click(acting(shell, all_action)),
             )
             .when(empty, |panel| {
                 panel.child(
@@ -1094,14 +1564,87 @@ impl WovenShell {
             .children(rows)
     }
 
-    fn jump_popover(
+    fn tray_inline(
         &self,
         theme: &'static Theme,
-        sheet: Rect,
+        morph: Morph,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
+        let tray = self.tray().filter(|_| morph.wide())?;
+        let rect = self.tray_rect(tray);
+        let shell = cx.entity().downgrade();
+        Some(
+            div()
+                .id("woven-tray")
+                .occlude()
+                .absolute()
+                .left(px(rect.x))
+                .top(px(rect.y))
+                .w(px(rect.width))
+                .p(px(TRAY_PAD))
+                .opacity(morph.alpha())
+                .rounded(px(15.))
+                .bg(rgba(theme.lift))
+                .shadow(glass::pill_shadows(theme))
+                .child(self.tray_rows_of(theme, tray, &shell)),
+        )
+    }
+
+    fn tray_popover(&self, theme: &'static Theme, morph: Morph, cx: &mut Context<Self>) -> Popup {
+        let tray = self.tray().filter(|_| !morph.wide());
+        let shell = cx.entity().downgrade();
+        let anchor = tray.map_or(Pt::new(rail::POP_X, 0.), |tray| {
+            let icon = self.foot_rect(tray);
+            Pt::new(rail::POP_X, icon.bottom())
+        });
+        let (hover, closer, content) = (shell.clone(), shell.clone(), shell);
+        Popup::new("woven-tray-pop")
+            .open(tray.is_some())
+            .anchor(AnchorSource::Point(point(px(anchor.x), px(anchor.y))))
+            .options(pinned_at(Placement::TOP_START))
+            .role(gpui::Role::Group)
+            .focus(FocusPolicy::Stay)
+            .dismiss_on(DismissOn {
+                focus_outside: false,
+                ..DismissOn::POPOVER
+            })
+            .on_close(move |_, _, cx| {
+                (closer.update(cx, |shell, cx| {
+                    shell.tray_hovered(false, cx);
+                    shell.close_tray(cx)
+                }))
+                .ok();
+            })
+            .surface(move |el, _, _| {
+                let hover = hover.clone();
+                glass_pop(el, theme, 15.)
+                    .w(px(rail::POP_W))
+                    .p(px(TRAY_PAD))
+                    .on_hover(move |hovered, _, cx| {
+                        let hovered = *hovered;
+                        (hover.update(cx, |shell, cx| shell.tray_hovered(hovered, cx))).ok();
+                    })
+            })
+            .content(move |_, _, cx| {
+                let marked = crate::probe::track("woven-tray", "Tray");
+                let rows = (content.upgrade()).and_then(|shell| {
+                    let shell = shell.read(cx);
+                    (shell.tray()).map(|tray| shell.tray_rows_of(theme, tray, &content))
+                });
+                div()
+                    .relative()
+                    .children(marked)
+                    .children(rows)
+                    .into_any_element()
+            })
+    }
+
+    fn jump_rows(
+        &self,
+        theme: &'static Theme,
+        shell: &WeakEntity<WovenShell>,
+    ) -> Option<gpui::Div> {
         let jump = self.jump()?;
-        let pill = space_row_rect(sheet);
         let total = self.snapshot().spaces.len();
         let current = self.snapshot().space_id;
         let (words, ink): (SharedString, u32) = match jump.query.is_empty() {
@@ -1121,6 +1664,7 @@ impl WovenShell {
                     tabs => format!("{tabs} tabs"),
                 };
                 let on = row == at;
+                let pick = shell.clone();
                 div()
                     .id(("woven-jump", row))
                     .flex_none()
@@ -1156,10 +1700,13 @@ impl WovenShell {
                             .text_color(rgba(theme.ink3))
                             .child(tabs),
                     )
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.close_jump(true, cx);
-                        shell.act(SheetAction::SwitchSpace(id), cx);
-                    }))
+                    .on_click(move |_, _, cx| {
+                        (pick.update(cx, |shell, cx| {
+                            shell.close_jump(true, cx);
+                            shell.act(SheetAction::SwitchSpace(id), cx);
+                        }))
+                        .ok();
+                    })
             })
             .collect();
         let empty = rows.is_empty().then(|| {
@@ -1173,24 +1720,15 @@ impl WovenShell {
                 .child("No Spaces match")
         });
         noted("Jump to Space");
+        noted("+ New Space");
+        let new_space = shell.clone();
         Some(
-            solid(theme, 16.)
-                .id("woven-jump")
-                .occlude()
-                .absolute()
-                .left(px(JUMP_INSET))
-                .right(px(JUMP_INSET))
-                .top(px(JUMP_TOP))
-                .p(px(8.))
+            div()
+                .relative()
                 .flex()
                 .flex_col()
                 .gap(px(3.))
-                .on_mouse_down_out(cx.listener(move |shell, event: &MouseDownEvent, _, cx| {
-                    let at = Pt::new(event.position.x.into(), event.position.y.into());
-                    if !pill.contains(at) {
-                        shell.close_jump(true, cx);
-                    }
-                }))
+                .children(crate::probe::track("woven-jump", "Jump to Space"))
                 .child(
                     div()
                         .flex_none()
@@ -1223,8 +1761,7 @@ impl WovenShell {
                         .children(rows)
                         .children(empty),
                 )
-                .child({
-                    noted("+ New Space");
+                .child(
                     div()
                         .id("woven-jump-new")
                         .flex_none()
@@ -1238,12 +1775,62 @@ impl WovenShell {
                         .text_color(rgba(theme.ink3))
                         .hover(|new| new.text_color(rgba(theme.ink2)))
                         .child("+ New Space")
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            shell.close_jump(true, cx);
-                            shell.act(SheetAction::NewSpace, cx);
-                        }))
-                }),
+                        .on_click(move |_, _, cx| {
+                            (new_space.update(cx, |shell, cx| {
+                                shell.close_jump(true, cx);
+                                shell.act(SheetAction::NewSpace, cx);
+                            }))
+                            .ok();
+                        }),
+                ),
         )
+    }
+
+    fn jump_popover(&self, theme: &'static Theme, morph: Morph, cx: &mut Context<Self>) -> Popup {
+        let shell = cx.entity().downgrade();
+        let top = rail::head(OS, self.controls_shown()) + rail::TOGGLE;
+        let at = match morph.wide() {
+            true => Pt::new(JUMP_INSET, top + 4.),
+            false => Pt::new(rail::POP_X, top + 4.),
+        };
+        let width = match morph.wide() {
+            true => (morph.width - 2. * JUMP_INSET).max(JUMP_WIDTH),
+            false => JUMP_WIDTH,
+        };
+        let (closer, keys, content) = (shell.clone(), shell.clone(), shell);
+        Popup::new("woven-jump-pop")
+            .open(self.jump().is_some())
+            .anchor(AnchorSource::Point(point(px(at.x), px(at.y))))
+            .options(pinned_at(Placement::BOTTOM_START))
+            .role(gpui::Role::Dialog)
+            .focus(FocusPolicy::Take)
+            .also_inside(self.chip.clone())
+            .dismiss_on(DismissOn {
+                focus_outside: false,
+                ..DismissOn::POPOVER
+            })
+            .on_close(move |_, _, cx| {
+                closer
+                    .update(cx, |shell, cx| shell.close_jump(true, cx))
+                    .ok();
+            })
+            .surface(move |el, _, _| {
+                let keys = keys.clone();
+                glass_pop(el, theme, 16.)
+                    .w(px(width))
+                    .p(px(8.))
+                    .on_key_down(move |event: &gpui::KeyDownEvent, _, cx| {
+                        (keys.update(cx, |shell, cx| {
+                            shell.handle_jump_key(event, cx);
+                        }))
+                        .ok();
+                    })
+            })
+            .content(move |_, _, cx| {
+                let rows =
+                    (content.upgrade()).and_then(|shell| shell.read(cx).jump_rows(theme, &content));
+                div().children(rows).into_any_element()
+            })
     }
 
     fn menu_rows(&self, menu: TabMenu) -> Vec<Option<MenuRow>> {
@@ -1294,7 +1881,7 @@ impl WovenShell {
     fn tab_menu(
         &self,
         theme: &'static Theme,
-        sheet: Rect,
+        morph: Morph,
         cx: &mut Context<Self>,
     ) -> wp::overlays::context_menu::ContextMenu {
         let rows = self
@@ -1302,8 +1889,8 @@ impl WovenShell {
             .map_or_else(Vec::new, |menu| self.menu_rows(menu));
         let seps = rows.iter().filter(|row| row.is_none()).count();
         let at = self.menu().map(|menu| {
-            let origin = menu_origin(sheet, menu.at, menu_height(rows.len() - seps, seps));
-            gpui::point(px(sheet.x + origin.x), px(sheet.y + origin.y - MENU_OFFSET))
+            let origin = menu_origin(morph.height, menu.at, menu_height(rows.len() - seps, seps));
+            gpui::point(px(origin.x), px(origin.y - MENU_OFFSET))
         });
         let marks = (rows.iter().flatten())
             .map(|row| {
@@ -1338,50 +1925,154 @@ impl WovenShell {
         .on_close(cx.listener(|shell, _: &Close, _, cx| shell.close_menu(cx)))
     }
 
-    pub(crate) fn sheet(
+    fn resize_handle(
         &self,
         theme: &'static Theme,
-        shown: &Surface,
+        morph: Morph,
+        session: Entity<DragSession>,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
-        let favorites = self.favorites(theme, cx);
-        let tabs = self.tabs(theme, cx);
-        let now = self.now_card(theme, cx);
-        let agents = self.agents(theme, cx);
-        let tray = self.tray().map(|tray| self.tray_panel(theme, tray, cx));
-        let jump = self.jump_popover(theme, shown.rect, cx);
-        let menu = self.tab_menu(theme, shown.rect, cx);
-        frosted("woven-sheet", theme, shown, self.snapshot())
-            .flex()
-            .flex_col()
-            .pt(px(SHEET_TOP_PAD))
-            .px(px(space::SHEET_PAD))
-            .pb(px(space::SHEET_PAD))
-            .on_hover(cx.listener(|shell, hovered: &bool, _, cx| shell.sheet_hovered(*hovered, cx)))
-            .child(self.top_row(theme, cx))
-            .child(self.space_row(theme, cx))
-            .children(favorites)
-            .child(tabs)
-            .children(now)
-            .children(agents)
-            .children(tray)
-            .child(hairline(theme).mx(px(0.)))
+        let dragging = session.read(cx).active();
+        let shell = cx.entity().downgrade();
+        let (moved, ended) = (shell.clone(), shell);
+        let strip = div()
+            .id("woven-rail-resize")
+            .absolute()
+            .top_0()
+            .right_0()
+            .w(px(rail::GRIP))
+            .h(px(morph.height))
+            .cursor(CursorStyle::ResizeLeftRight)
+            .group("woven-rail-grip")
+            .children(crate::probe::track("woven-rail-resize", "Resize Sidebar"))
             .child(
                 div()
-                    .flex_none()
-                    .pt(px(FOOT_ROOM))
-                    .child(self.footer(theme, cx)),
+                    .absolute()
+                    .right(px(1.5))
+                    .top(px((morph.height - 28.) / 2.))
+                    .w(px(3.))
+                    .h(px(28.))
+                    .rounded_full()
+                    .bg(rgba(theme.ink4))
+                    .opacity(if dragging { 1. } else { 0. })
+                    .group_hover("woven-rail-grip", |pill| pill.opacity(1.)),
             )
-            .children(jump)
-            .child(menu)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|shell, _, _, _| shell.resize_started()),
+            )
+            .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() >= 2 {
+                    shell.toggle_rail(cx)
+                }
+            }));
+        wp::foundation::drag::scrub_with_end(
+            strip,
+            session,
+            std::rc::Rc::new(move |delta, _, cx| {
+                let dx = f32::from(delta.x);
+                moved.update(cx, |shell, cx| shell.resize_by(dx, cx)).ok();
+            }),
+            Some(std::rc::Rc::new(move |_, _, cx| {
+                ended.update(cx, |shell, cx| shell.release_rail(cx)).ok();
+            })),
+        )
     }
+
+    pub(crate) fn rail(
+        &self,
+        theme: &'static Theme,
+        morph: Morph,
+        session: Entity<DragSession>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let surface = layout::rail(morph.width, morph.height);
+        let style = self.snapshot().surface;
+        let head = self.head(theme, morph, cx);
+        let favorites = self.favorites(theme, morph, cx);
+        let tabs = self.tabs(theme, morph, cx);
+        let now = self.now_card(theme, morph, cx);
+        let agents = self.agents(theme, morph, cx);
+        let utilities = self.utilities(theme, morph, cx);
+        let tray = self.tray_inline(theme, morph, cx);
+        let resize = self.resize_handle(theme, morph, session, cx);
+        let grid_gap = rail::lerp(5., 7., morph.t);
+        div()
+            .id("woven-sheet")
+            .absolute()
+            .left_0()
+            .top_0()
+            .w(px(surface.rect.width))
+            .h(px(surface.rect.height))
+            .overflow_hidden()
+            .when(glass::translucent(style), |rail| {
+                rail.child(glass::plate(0., glass::dark(theme)))
+            })
+            .bg(glass::fill(theme, style))
+            .flex()
+            .flex_col()
+            .child(head)
+            .when_some(favorites, |rail, favorites| {
+                rail.child(favorites)
+                    .child(div().flex_none().h(px(grid_gap)))
+            })
+            .child(tabs)
+            .children(now)
+            .when_some(agents, |rail, agents| {
+                rail.child(div().flex_none().h(px(rail::ROW_GAP)))
+                    .child(div().px(px(rail::ROW_X)).child(agents))
+            })
+            .child(rule(theme, morph.width).my(px(rail::lerp(7., 8., morph.t))))
+            .child(utilities)
+            .children(tray)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .w(px(HAIR))
+                    .h(px(morph.height))
+                    .bg(rgba(theme.hair)),
+            )
+            .child(resize)
+            .child(self.corner_bloom(theme, cx))
+            .child(self.tray_popover(theme, morph, cx))
+            .child(self.jump_popover(theme, morph, cx))
+            .child(self.tab_menu(theme, morph, cx))
+    }
+}
+
+pub fn pager(count: usize, current: Option<usize>) -> Option<(usize, usize)> {
+    const SHOWN: usize = 5;
+    if count < 2 {
+        return None;
+    }
+    let at = current.unwrap_or(0).min(count - 1);
+    let from = at
+        .saturating_sub(SHOWN / 2)
+        .min(count.saturating_sub(SHOWN));
+    Some((from, (from + SHOWN).min(count)))
+}
+
+fn rule(theme: &'static Theme, width: f32) -> gpui::Div {
+    let inset = rail::lerp(
+        12.,
+        11.,
+        crate::chrome::progress(width, width.max(crate::chrome::EXPANDED)),
+    );
+    div()
+        .flex_none()
+        .ml(px(inset))
+        .w(px((width - 2. * inset).max(0.)))
+        .h(px(HAIR))
+        .bg(rgba(theme.hair))
 }
 
 fn hairline(theme: &'static Theme) -> gpui::Div {
     div()
         .flex_none()
         .h(px(HAIR))
-        .mx(px(SEP))
+        .mx(px(5.))
         .bg(rgba(theme.hair))
 }
 
@@ -1505,13 +2196,8 @@ mod tests {
     use super::*;
     use crate::model::SpaceSummary;
 
-    fn sheet() -> Rect {
-        Rect {
-            x: 12.,
-            y: 12.,
-            width: 284.,
-            height: 776.,
-        }
+    fn rail(width: f32) -> Rect {
+        crate::layout::rail(width, 900.).rect
     }
 
     fn tab(id: u64, url: &str, pinned: bool) -> TabInfo {
@@ -1524,35 +2210,52 @@ mod tests {
     }
 
     #[test]
-    fn the_tray_sits_directly_on_the_footer_with_no_gap_to_cross() {
-        let sheet = sheet();
-        for rows in [0, 1, 3, 40] {
-            let tray = tray_rect(sheet, rows);
-            for foot in [Tray::Downloads, Tray::History] {
-                let foot = foot_rect(sheet, foot);
-                assert_eq!(tray.bottom(), foot.y, "{rows}");
-                assert!(tray.x <= foot.x && foot.right() <= tray.right());
+    fn the_open_tray_sits_inside_the_column_just_above_the_footer() {
+        for width in [220., 260., 360.] {
+            let rail = rail(width);
+            let foot = rail::utility_rect(Util::Downloads, width, rail.height, 1.);
+            for rows in [0, 1, 3, 40] {
+                let tray = tray_rect(rail, rows, 1.);
+                assert!(tray.bottom() < foot.y, "{width} {rows}");
+                assert!(foot.y - tray.bottom() <= 16., "no wide gap to cross");
+                assert!(tray.x >= rail.x && tray.right() <= rail.right());
+                assert_eq!(tray.height, tray_card(rows));
             }
-            assert!(tray.x >= sheet.x && tray.right() <= sheet.right());
-            assert!(tray.y > sheet.y);
+            assert_eq!(
+                tray_rect(rail, 40, 1.),
+                tray_rect(rail, size::TRAY_ROWS, 1.)
+            );
         }
-        assert_eq!(tray_rect(sheet, 40), tray_rect(sheet, size::TRAY_ROWS));
-        let downloads = foot_rect(sheet, Tray::Downloads);
-        let history = foot_rect(sheet, Tray::History);
-        assert_eq!(downloads.y, history.y);
-        assert!(downloads.right() < history.x);
-        assert_eq!(history.bottom(), sheet.bottom() - space::SHEET_PAD);
     }
 
     #[test]
-    fn the_download_pill_holds_the_downloads_icon_it_becomes() {
-        for height in [500., 800., 1400.] {
-            let sheet = crate::layout::sheet(height).rect;
-            let icon = foot_rect(sheet, Tray::Downloads);
-            let pill = crate::layout::download_pill(height, crate::layout::DOWNLOAD_PILL);
-            assert!(pill.holds(icon), "{height}: {pill:?} {icon:?}");
-            assert_eq!((pill.x, height - pill.bottom()), (16., 16.));
-        }
+    fn the_collapsed_popover_floats_past_the_hairline_beside_its_icon() {
+        let rail = rail(crate::chrome::COLLAPSED);
+        let icon = rail::utility_rect(Util::History, rail.width, rail.height, 0.);
+        let pop = rail::popover(icon, tray_card(3));
+        assert_eq!((pop.x, pop.width), (rail::POP_X, rail::POP_W));
+        assert!(pop.x > rail.right(), "it sits over the page, not the rail");
+        assert!(
+            pop.bottom() >= icon.y && pop.y <= icon.bottom(),
+            "it stands beside the icon"
+        );
+    }
+
+    #[test]
+    fn the_space_monogram_takes_two_initials() {
+        assert_eq!(initials("Nordic Bank"), "NB");
+        assert_eq!(initials("acme"), "A");
+        assert_eq!(initials("Meridian Health Group"), "MH");
+        assert_eq!(initials("  "), "·");
+    }
+
+    #[test]
+    fn the_pager_keeps_five_dots_around_the_current_space() {
+        assert_eq!(pager(1, Some(0)), None);
+        assert_eq!(pager(3, Some(1)), Some((0, 3)));
+        assert_eq!(pager(9, Some(0)), Some((0, 5)));
+        assert_eq!(pager(9, Some(4)), Some((2, 7)));
+        assert_eq!(pager(9, Some(8)), Some((4, 9)));
     }
 
     #[test]
@@ -1617,24 +2320,6 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(header(&alone).len(), 1, "one Space shows just its name");
-    }
-
-    #[test]
-    fn pin_tab_is_offered_only_for_an_unpinned_page() {
-        let mut snapshot = Snapshot {
-            tabs: vec![
-                tab(1, "https://a.example", false),
-                tab(2, "https://b.example", true),
-                tab(3, "", false),
-            ],
-            selected: 1,
-            ..Default::default()
-        };
-        assert_eq!(pin_offer(&snapshot), Some(1));
-        snapshot.selected = 2;
-        assert_eq!(pin_offer(&snapshot), None);
-        snapshot.selected = 3;
-        assert_eq!(pin_offer(&snapshot), None);
     }
 
     #[test]
@@ -1753,21 +2438,18 @@ mod tests {
     }
 
     #[test]
-    fn the_tab_menu_stays_inside_the_sheet() {
-        let sheet = sheet();
+    fn the_tab_menu_opens_at_the_pointer_and_stays_on_screen() {
         let height = menu_height(6, 2);
-        let at = menu_origin(sheet, Pt::new(250., 780.), height);
-        assert!(at.x + MENU_WIDTH <= sheet.width - SEP);
-        assert!(at.y + height <= sheet.height - SEP);
-        let near = menu_origin(sheet, Pt::new(40., 200.), height);
-        assert_eq!((near.x, near.y), (28., 188.));
+        let at = menu_origin(900., Pt::new(30., 880.), height);
+        assert_eq!(at.x, 30., "it may run past the rail over the page");
+        assert!(at.y + height <= 900. - SEP);
+        let near = menu_origin(900., Pt::new(40., 200.), height);
+        assert_eq!((near.x, near.y), (40., 200.));
     }
 
     #[test]
-    fn the_tray_card_lifts_above_the_footer_hairline() {
+    fn the_tray_card_holds_its_rows() {
         assert_eq!(tray_card(0), tray_card(1));
         assert_eq!(tray_card(3), 16. + 21. + 3. * 33.);
-        let tray = tray_rect(sheet(), 3);
-        assert_eq!(tray.height, tray_card(3) + TRAY_BELOW + HAIR + FOOT_ROOM);
     }
 }

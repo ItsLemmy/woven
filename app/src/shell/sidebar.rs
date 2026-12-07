@@ -265,7 +265,7 @@ impl Shell {
     }
 
     pub(super) fn window_buttons_shown(&self) -> bool {
-        self.window_buttons_drawn().window
+        self.rail_width.is_none() && self.window_buttons_drawn().window
     }
 
     fn window_buttons_drawn(&self) -> WindowButtons {

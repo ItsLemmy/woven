@@ -943,6 +943,7 @@ pub struct Shell {
     window_buttons: bool,
     window_button_geometry: Option<WindowButtonGeometry>,
     sidebar_width: f32,
+    rail_width: Option<f32>,
     resize: Option<(f32, f32)>,
     pane_resize: Option<(usize, f32)>,
     width_motion: Option<(f32, Instant)>,
@@ -1183,6 +1184,7 @@ impl Shell {
             window_buttons: true,
             window_button_geometry: None,
             sidebar_width,
+            rail_width: None,
             resize: None,
             pane_resize: None,
             width_motion: None,
@@ -1608,12 +1610,15 @@ impl Shell {
     }
 
     pub fn card_radius(&self) -> f32 {
+        if self.rail_width.is_some() {
+            return self.window_corner();
+        }
         let rim = self.rim_shown();
         CARD_RADIUS * rim + self.window_corner() * (1. - rim)
     }
 
     pub fn card_rim(&self) -> f32 {
-        match self.page_fullscreen {
+        match self.page_fullscreen || self.rail_width.is_some() {
             true => 0.,
             false => CARD_INSET * self.rim_shown(),
         }
@@ -1735,10 +1740,42 @@ impl Shell {
     }
 
     pub fn card_left(&self) -> f32 {
-        match self.page_fullscreen {
-            true => 0.,
-            false => self.card_edge(),
+        match (self.page_fullscreen, self.rail_width) {
+            (true, _) => 0.,
+            (false, Some(width)) => width,
+            (false, None) => self.card_edge(),
         }
+    }
+
+    pub fn set_rail_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        if self.rail_width != Some(width) {
+            self.rail_width = Some(width);
+            cx.notify();
+        }
+    }
+
+    pub fn rail_width(&self) -> Option<f32> {
+        self.rail_width
+    }
+
+    pub fn page_fullscreen(&self) -> bool {
+        self.page_fullscreen
+    }
+
+    pub fn window_controls_wanted(&self) -> bool {
+        !self.full_screen
+    }
+
+    pub fn press_window_button(&self, button: WindowButton, cx: &mut App) {
+        self.browser.press_window_button(button, cx);
+    }
+
+    pub fn saved_rail_width(&self) -> Option<f32> {
+        self.browser.saved_sidebar_width()
+    }
+
+    pub fn save_rail_width(&self, width: f32, cx: &mut App) {
+        self.browser.set_sidebar_width(width, cx);
     }
 
     fn card_edge(&self) -> f32 {
@@ -3165,7 +3202,7 @@ impl Shell {
             return vec![self.own_plane(scaled(frame))];
         }
         let card = |bounds, fill| card(scaled(bounds), radius, fill);
-        let outlined = self.card_left() > 0.;
+        let outlined = self.card_left() > 0. && self.rail_width.is_none();
         let meets_sidebar = self.card_left() == self.width();
         let outline = |bounds| {
             card_outline(

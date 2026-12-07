@@ -17,7 +17,7 @@ use woven_ui::field::{
     FieldAction, FieldAnchor, FieldHost, FieldMode, ModelChoice, OneField, PANEL_GAP, Placement,
     SUGGESTION_PAD, SUGGESTION_ROW, SUGGESTIONS, Submit, Suggestion, TREFOIL, TREFOIL_GAP,
 };
-use woven_ui::layout::{self, Rect};
+use woven_ui::layout::Rect;
 use woven_ui::stage::{Command as StageCommand, Stage, StageHost, StageView};
 use woven_ui::thread::{TileFocusState, docked_width};
 use woven_ui::tokens::{size as sizes, space};
@@ -200,12 +200,8 @@ pub(super) fn thread_rect(viewport: (f32, f32), sidebar: f32, folded: bool, dock
     }
 }
 
-fn sidebar_edge(window: bc::bc_id, height: f32, cx: &App) -> f32 {
-    let pinned = super::woven_of(window).is_some_and(|woven| woven.read(cx).pinned());
-    match pinned {
-        true => layout::sheet(height).rect.right(),
-        false => 0.,
-    }
+fn sidebar_edge(window: bc::bc_id, cx: &App) -> f32 {
+    super::woven_of(window).map_or(0., |woven| woven.read(cx).panel_width())
 }
 
 impl Modal {
@@ -230,7 +226,7 @@ impl Modal {
             window.focus(&thread.focus_handle(cx), cx);
         }
         let docked = docked && paused;
-        let sidebar = sidebar_edge(browser, self.viewport.1, cx);
+        let sidebar = sidebar_edge(browser, cx);
         let rect = thread_rect(self.viewport, sidebar, folded, docked);
         if self.placed == Some(rect) {
             return;
