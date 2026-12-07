@@ -48,6 +48,7 @@ pub fn start(
         (Cli::Claude, Runs::Unboxed) => Ok(Box::new(Claude::start(program, path, heard)?)),
         (Cli::Claude, _) => Err(std::io::ErrorKind::Unsupported.into()),
         (Cli::Codex, _) => Ok(Box::new(Codex::start(program, path, heard)?)),
+        (Cli::Agy, _) => Err(std::io::ErrorKind::Unsupported.into()),
     }
 }
 
@@ -82,8 +83,11 @@ pub fn sign_out(
             }
         }
         Cli::Codex => codex_sign_out(program, path),
+        Cli::Agy => Err(Some(AGY_SIGN_OUT.into())),
     }
 }
+
+pub const AGY_SIGN_OUT: &str = "Sign out in Antigravity itself";
 
 pub fn said(line: &str) -> Option<String> {
     let line: String = line.chars().filter(|c| !c.is_control()).collect();
@@ -270,6 +274,7 @@ struct Boxed {
     rising: Option<super::wall::launch::Rising>,
     input: Option<std::process::ChildStdin>,
     opener: opener::Opener,
+    kept: PathBuf,
 }
 
 #[cfg(unix)]
@@ -290,6 +295,17 @@ impl Boxed {
 }
 
 pub const COULDNT_OPEN: &str = "Sign-in page didn't load";
+
+pub fn not_kept() -> String {
+    format!("Claude didn't save this sign-in for {}", crate::PRODUCT)
+}
+
+pub fn claude_finished(kept: Option<&Path>) -> Ended {
+    match super::ready::claude_signed_in_here(kept) {
+        super::ready::Ready::SignedIn => Ended::Done,
+        _ => Ended::Failed(Some(not_kept())),
+    }
+}
 
 const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -349,12 +365,16 @@ impl Claude {
             }
             let (mut child, rising) = wall.start(&mut login)?;
             let input = child.stdin.take();
+            let kept = wall::cli_home(Cli::Claude)
+                .0
+                .join(wall::rules::sign_in(Cli::Claude)[0]);
             let boxed = Boxed {
                 wall,
                 folder: folder.clone(),
                 rising,
                 input,
                 opener,
+                kept,
             };
             Ok((child, boxed, page))
         })();
@@ -420,14 +440,16 @@ impl Claude {
                 let status = child.wait();
                 *process.ended.lock().unwrap() = true;
                 #[cfg(unix)]
-                if let Some(boxed) = boxed {
+                let kept = boxed.map(|boxed| {
+                    let kept = boxed.kept.clone();
                     boxed.close();
-                }
+                    kept
+                });
                 #[cfg(not(unix))]
-                drop(boxed);
+                let kept: Option<PathBuf> = boxed.map(|never| match never {});
                 match status {
                     _ if cancelled.load(Ordering::SeqCst) => end.ended(Ended::Cancelled),
-                    Ok(status) if status.success() => end.ended(Ended::Done),
+                    Ok(status) if status.success() => end.ended(claude_finished(kept.as_deref())),
                     _ => {
                         _ = all_read.recv();
                         end.ended(Ended::Failed(last.lock().unwrap().take()));
@@ -873,11 +895,26 @@ impl Cli {
 }
 
 pub const CLAUDE_SIGN_IN: &str = "claude auth login";
+pub const AGY_SIGN_IN: &str = "agy";
+
+pub fn sign_in_command(cli: Cli) -> Option<&'static str> {
+    match cli {
+        Cli::Claude => Some(CLAUDE_SIGN_IN),
+        Cli::Codex => None,
+        Cli::Agy => Some(AGY_SIGN_IN),
+    }
+}
+
+fn run_in_a_terminal(command: &str) -> String {
+    format!("Run {command} in a terminal")
+}
 
 impl Shown {
     pub fn command(&self) -> Option<std::ops::Range<usize>> {
-        let at = self.line.find(CLAUDE_SIGN_IN)?;
-        Some(at..at + CLAUDE_SIGN_IN.len())
+        let command = (Cli::ALL.into_iter())
+            .filter_map(sign_in_command)
+            .find(|command| self.line.starts_with(&run_in_a_terminal(command)))?;
+        Some(4..4 + command.len())
     }
 }
 
@@ -890,6 +927,7 @@ impl Cli {
         match self {
             Cli::Claude => "Anthropic's",
             Cli::Codex => "OpenAI's",
+            Cli::Agy => "Google's",
         }
     }
 
@@ -905,6 +943,7 @@ impl Cli {
         match self {
             Cli::Claude => "https://code.claude.com/docs/en/setup",
             Cli::Codex => "https://developers.openai.com/codex/cli",
+            Cli::Agy => "https://antigravity.google",
         }
     }
 }
@@ -929,7 +968,7 @@ pub fn shown(cli: Cli, ready: super::ready::Ready, plan: Option<&str>, row: &Row
             shown(&format!("Couldn't install {name}."), Offer::TryInstall)
         }
         (Row::SigningIn, _) => match cli {
-            Cli::Claude => shown(CLAUDE_WAITING, Offer::Cancel),
+            Cli::Claude | Cli::Agy => shown(CLAUDE_WAITING, Offer::Cancel),
             Cli::Codex => shown(CHATGPT_WAITING, Offer::Cancel),
         },
         (Row::SigningOut, _) => shown("Signing out…", Offer::Nothing),
@@ -938,10 +977,9 @@ pub fn shown(cli: Cli, ready: super::ready::Ready, plan: Option<&str>, row: &Row
             offer: Offer::SignedIn,
         },
         (Row::Failed(Some(said)), _) => shown(said, Offer::TryAgain),
-        (Row::Failed(None), _) if cli == Cli::Claude => shown(
-            &format!("Run {CLAUDE_SIGN_IN} in a terminal"),
-            Offer::TryAgain,
-        ),
+        (Row::Failed(None), _) if let Some(command) = sign_in_command(cli) => {
+            shown(&run_in_a_terminal(command), Offer::TryAgain)
+        }
         (Row::Failed(None) | Row::Closed, _) => shown("The sign-in didn't finish", Offer::TryAgain),
         (Row::Idle, Ready::Unknown) => shown("Checking…", Offer::Nothing),
         (Row::Idle, Ready::NotFound) if cli.installs() => {

@@ -64,6 +64,7 @@ fn built_given(
         match cli {
             Cli::Codex => made.at("home/.codex"),
             Cli::Claude => made.at("home/.claude"),
+            Cli::Agy => made.at("home/.gemini"),
         },
     );
     let claude_config = (cli == Cli::Claude).then(|| made.at("conf/.claude.json"));
@@ -356,4 +357,14 @@ fn claude_has_a_home_beside_the_agents_settings_file() {
     made.unwrap();
     assert!(home.starts_with(&profile));
     assert!(!home.starts_with(profile.join("Agents")));
+}
+
+#[test]
+fn antigravity_has_no_box_to_put_up() {
+    assert_eq!(runs(Cli::Agy, Ok(())), Runs::Unboxed);
+    let made = Made::new("agy");
+    assert_eq!(
+        built_given(&made, Cli::Agy, false, &[]).err(),
+        Some(WallRefused::Failed(NO_RULES.into()))
+    );
 }

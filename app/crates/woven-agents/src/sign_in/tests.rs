@@ -369,6 +369,126 @@ mod claude {
         _ = std::fs::remove_dir_all(&folder);
     }
 
+    fn status_stand_in(name: &str) -> PathBuf {
+        let home = crate::wall::claude_home();
+        stand_in(
+            name,
+            &format!(
+                r#"[ "$1 $2 $3" = "auth status --json" ] || exit 9
+                   if [ -n "$ANTHROPIC_AUTH_TOKEN$CLAUDE_CODE_OAUTH_TOKEN$ANTHROPIC_API_KEY" ]; then
+                     echo '{{"loggedIn": true, "authMethod": "oauth_token"}}'
+                   elif [ "$CLAUDE_CONFIG_DIR" = '{}' ] && [ -n "$SIGNED_IN_HERE" ]; then
+                     echo '{{"loggedIn": true, "authMethod": "claude.ai"}}'
+                   else
+                     echo '{{"loggedIn": false, "authMethod": "none"}}'
+                   fi"#,
+                home.display()
+            ),
+        )
+    }
+
+    fn app_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+        [
+            ("ANTHROPIC_AUTH_TOKEN", "made-up-token"),
+            ("CLAUDE_CODE_OAUTH_TOKEN", "made-up-oauth"),
+            ("ANTHROPIC_API_KEY", "made-up-key"),
+            ("PATH", "/usr/bin:/bin"),
+            ("CLAUDE_CONFIG_DIR", "/made/up/users/.claude"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect()
+    }
+
+    fn box_file(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("ilo-status-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let kept = folder.join(".credentials.json");
+        std::fs::write(&kept, "").unwrap();
+        kept
+    }
+
+    #[test]
+    fn a_boxed_claude_isnt_signed_in_by_a_token_the_app_inherited() {
+        use crate::ready::{Ready, claude_status};
+        let program = status_stand_in("token-status");
+        let kept = box_file("token");
+        let asked = claude_status(&program, None, Some(&kept), app_env()).unwrap();
+        assert_eq!(
+            asked,
+            Ready::SignedOut,
+            "a token in the app's environment reached the boxed status check"
+        );
+        _ = std::fs::remove_dir_all(kept.parent().unwrap());
+    }
+
+    #[test]
+    fn a_boxed_claude_is_asked_about_the_boxs_own_home() {
+        use crate::ready::{Ready, claude_status};
+        let program = status_stand_in("home-status");
+        let kept = box_file("home");
+        let mut sets = app_env();
+        sets.retain(|(name, _)| !name.to_string_lossy().contains("TOKEN"));
+        sets.retain(|(name, _)| name != "ANTHROPIC_API_KEY");
+        let unkept = || {
+            sets.iter()
+                .cloned()
+                .chain([("SIGNED_IN_HERE".into(), "1".into())])
+        };
+        assert_eq!(
+            claude_status(&program, None, Some(&kept), unkept()).unwrap(),
+            Ready::SignedOut,
+            "a name the box doesn't keep reached the status check"
+        );
+        let runner_kept = crate::runner::CLAUDE_WALLED[0];
+        let kept_sets = sets
+            .iter()
+            .cloned()
+            .chain([(runner_kept.into(), "1".into())]);
+        let mut script = std::fs::read_to_string(&program).unwrap();
+        script = script.replace("$SIGNED_IN_HERE", &format!("${runner_kept}"));
+        let program = stand_in("home-status-kept", script.trim_start_matches("#!/bin/sh\n"));
+        assert_eq!(
+            claude_status(&program, None, Some(&kept), kept_sets).unwrap(),
+            Ready::SignedIn,
+            "the box's own home and kept names weren't what claude was asked with"
+        );
+        _ = std::fs::remove_dir_all(kept.parent().unwrap());
+    }
+
+    #[test]
+    fn the_boxed_status_check_keeps_only_what_the_box_keeps() {
+        use crate::ready::boxed_env;
+        let kept: Vec<String> = (boxed_env(Cli::Claude, app_env()).into_iter())
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(kept, ["PATH", "CLAUDE_CONFIG_DIR"]);
+    }
+
+    #[test]
+    fn a_boxed_sign_in_that_saved_nothing_says_so_instead_of_looping() {
+        let folder = std::env::temp_dir().join(format!("ilo-finished-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let kept = folder.join(".credentials.json");
+        _ = std::fs::remove_file(&kept);
+        assert_eq!(
+            claude_finished(Some(&kept)),
+            Ended::Failed(Some(not_kept()))
+        );
+        std::fs::write(&kept, "").unwrap();
+        assert_eq!(claude_finished(Some(&kept)), Ended::Done);
+        assert_eq!(claude_finished(None), Ended::Done);
+        let row = shown(
+            Cli::Claude,
+            crate::ready::Ready::SignedOut,
+            None,
+            &Row::Failed(Some(not_kept())),
+        );
+        assert_eq!(row.line, not_kept());
+        assert_eq!(row.offer, Offer::TryAgain);
+        _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn a_boxed_sign_out_removes_its_file_and_runs_nothing() {
         let program = stand_in("logout", r#"touch "$0.ran""#);
@@ -485,6 +605,24 @@ fn a_row_says_its_state_and_offers_what_comes_next() {
     assert_eq!(code.line, "Run claude auth login in a terminal");
     assert_eq!(&code.line[code.command().unwrap()], CLAUDE_SIGN_IN);
     assert_eq!(code.offer, Offer::TryAgain);
+    let agy = row(Cli::Agy, Ready::SignedOut, None, Row::Failed(None));
+    assert_eq!(agy.line, "Run agy in a terminal");
+    assert_eq!(&agy.line[agy.command().unwrap()], AGY_SIGN_IN);
+    assert_eq!(agy.offer, Offer::TryAgain);
+    let agy_idle = row(Cli::Agy, Ready::SignedOut, None, Row::Idle);
+    assert_eq!(agy_idle, says("Not signed in", Offer::SignIn));
+    assert_eq!(
+        row(
+            codex,
+            Ready::SignedOut,
+            None,
+            Row::Failed(Some("Run agy in a terminal".into()))
+        )
+        .command(),
+        Some(4..7),
+        "a line is a command by its words alone"
+    );
+    assert_eq!(says("Signed in", Offer::SignedIn).command(), None);
     let not_out = row(codex, Ready::SignedIn, None, Row::Failed(None));
     assert_eq!(not_out, says("Couldn't sign out", Offer::SignedIn));
     let out = row(codex, Ready::SignedIn, None, Row::SigningOut);
@@ -523,4 +661,58 @@ fn a_row_says_its_state_and_offers_what_comes_next() {
         Offer::TryInstall.label(claude).as_deref(),
         Some("Try Again")
     );
+}
+
+#[test]
+fn antigravity_signs_in_in_its_own_window_and_out_there_too() {
+    let (send, _heard) = unbounded();
+    let program = std::path::Path::new("/nonexistent/agy");
+    let started = start(Cli::Agy, program, None, Runs::Unboxed, send);
+    assert_eq!(
+        started.err().map(|error| error.kind()),
+        Some(std::io::ErrorKind::Unsupported)
+    );
+    assert_eq!(
+        sign_out(Cli::Agy, program, None, None),
+        Err(Some(AGY_SIGN_OUT.into()))
+    );
+    assert!(!Cli::Agy.signs_in_boxed());
+    assert_eq!(box_file(Cli::Agy), None);
+    assert_eq!(sign_in_title(Cli::Agy), "Sign in to Antigravity");
+}
+
+#[test]
+fn antigravitys_models_are_listed_once_each_without_their_effort() {
+    let said = "gemini-4-neon-high\tGemini 4 Neon (High)\n\
+                gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
+                gemini-4-neon-low\tGemini 4 Neon (Low)\n\
+                gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n\
+                gemini-4-hydrogen-max\tGemini 4 Hydrogen (Max)\n\
+                gemini-pro-orchestrator\tOrchestrator (Carbon)\n\
+                claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n\
+                claude-opus-5-5-high\tClaude Opus 5.5 (High)\n";
+    let models = crate::ready::agy_listed(&format!("Fetching available models...\n{said}"));
+    let pairs = |list: &[(String, String)]| {
+        list.iter()
+            .map(|(id, name)| format!("{id}={name}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        pairs(&models.listed),
+        [
+            "gemini-4-neon=Gemini 4 Neon",
+            "gemini-4-carbon=Gemini 4 Carbon",
+            "gemini-4-hydrogen=Gemini 4 Hydrogen"
+        ]
+    );
+    assert_eq!(pairs(&models.more), ["claude-opus-5-5=Claude Opus 5.5"]);
+    assert_eq!(models.default_id.as_deref(), Some("gemini-4-neon"));
+    assert_eq!(models.default.as_deref(), Some("Gemini 4 Neon"));
+    let caps = Cli::Agy.caps();
+    assert_eq!((caps.maker, caps.assistant), ("Google", "Antigravity"));
+    assert_eq!(caps.efforts, ["low", "medium", "high", "xhigh", "max"]);
+    for name in ["Gemini 4 Neon", "Gemini 4 Carbon", "Gemini 4 Hydrogen"] {
+        assert_eq!(caps.effort_default(name), Some("medium"), "{name}");
+    }
+    assert_eq!(crate::ready::agy_listed("Error: Please sign in").listed, []);
 }

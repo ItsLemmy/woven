@@ -519,6 +519,7 @@ pub fn remove(cli: Cli, program: &Path, path: Option<&str>, root: &Path, id: &Id
     let removed = match cli {
         Cli::Claude => claude_remove(program, path, root, &folder),
         Cli::Codex => codex_remove(program, path, &[self::folder(root, id), folder.clone()]),
+        Cli::Agy => true,
     };
     removed && (std::fs::remove_dir_all(&folder).is_ok() || !folder.exists())
 }

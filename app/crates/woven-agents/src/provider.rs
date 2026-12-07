@@ -53,6 +53,19 @@ pub const PROVIDERS: &[Caps] = &[
         effort_defaults: &[],
         images_in: true,
     },
+    Caps {
+        id: "agy",
+        maker: "Google",
+        assistant: "Antigravity",
+        provider: "Antigravity",
+        efforts: &["low", "medium", "high", "xhigh", "max"],
+        effort_defaults: &[
+            ("Gemini 4 Neon", "medium"),
+            ("Gemini 4 Carbon", "medium"),
+            ("Gemini 4 Hydrogen", "medium"),
+        ],
+        images_in: false,
+    },
 ];
 
 pub fn caps(id: &str) -> Option<&'static Caps> {

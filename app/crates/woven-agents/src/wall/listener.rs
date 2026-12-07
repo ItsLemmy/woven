@@ -15,6 +15,7 @@ pub fn hosts(cli: Cli) -> &'static [&'static str] {
     match cli {
         Cli::Claude => CLAUDE,
         Cli::Codex => CODEX,
+        Cli::Agy => &[],
     }
 }
 

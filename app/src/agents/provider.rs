@@ -19,6 +19,12 @@ pub fn mark(id: &str) -> Option<MakerMark> {
             light: OPENAI_MARK_LIGHT,
             dark: OPENAI_MARK_DARK,
         }),
+        "agy" => Some(MakerMark {
+            path: "icons/sparkles.svg",
+            size: OPENAI_MARK,
+            light: OPENAI_MARK_LIGHT,
+            dark: OPENAI_MARK_DARK,
+        }),
         _ => None,
     }
 }

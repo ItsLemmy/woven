@@ -1380,7 +1380,7 @@ fn a_click_while_a_look_runs_is_looked_for_after_it(cx: &mut TestAppContext) {
     let looks = || configs.looks.load(Ordering::SeqCst);
     let found = |cx: &mut TestAppContext| {
         agents.read_with(cx, |agents, _| {
-            Cli::ALL.map(|cli| agents.tasks.found.contains_key(&cli))
+            [Cli::Claude, Cli::Codex].map(|cli| agents.tasks.found.contains_key(&cli))
         })
     };
     agents.update(cx, |agents, cx| {
