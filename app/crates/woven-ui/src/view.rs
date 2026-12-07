@@ -1,30 +1,30 @@
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
-    App, BoxShadow, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    MouseMoveEvent, Render, Stateful, Subscription, Task, Window, WindowAppearance, div,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgba,
+    App, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseMoveEvent, Render,
+    SpringConfig, Subscription, Task, Window, WindowAppearance, div, prelude::*,
 };
+use woven_primitives::foundation::drag::DragSession;
+use woven_primitives::foundation::motion::{self as wp_motion, Spring};
+use woven_primitives::foundation::popper::AnchorHandle;
 use woven_primitives::foundation::window_ui::WindowUi;
 
 use crate::agents_row::Answer;
-use crate::chrome::{Chrome, Dwell, Mode, SHEET_RIGHT};
+use crate::chrome::{self, Chrome, Mode};
 use crate::corridor::{HoverCorridor, Verdict};
 use crate::drag::{Side, SplitDrag, Zone};
-use crate::glass;
-use crate::handoff::{Handoff, Move};
-use crate::icon::{Icon, icon};
-use crate::layout::{self, Ambient, Pt, Rect, Surface};
+use crate::handoff::{Handoff, Move, Phase};
+use crate::layout::{self, Pt, Rect};
 use crate::model::{self, AgentState, AgentSummary, Snapshot};
+use crate::rail::{self, Bloom, Util, WindowButton};
 use crate::sheet::{self, Tray};
-use crate::tokens::{Theme, motion, size, space};
+use crate::tokens::{Theme, motion};
 
 pub const DRAG_SLOP: f32 = 4.;
-pub const CARD_HOLD: Duration = Duration::from_secs(4);
-pub const TOAST_HOLD: Duration = Duration::from_secs(6);
-pub const TOAST_HINT: &str = "Hover edge or click to open";
+pub const RAIL_SPRING: SpringConfig = SpringConfig::new(1849., 86., 1.);
+pub const RAIL_EPSILON: f32 = 0.25;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SheetAction {
@@ -51,6 +51,8 @@ pub enum SheetAction {
     FocusPage,
     DropZone(Option<Side>),
     Split(u64, Side),
+    SaveSidebarWidth(f32),
+    WindowButton(WindowButton),
 }
 
 pub trait Host {
@@ -99,20 +101,41 @@ pub struct TabMenu {
     pub spaces: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Morph {
+    pub width: f32,
+    pub height: f32,
+    pub t: f32,
+}
+
+impl Morph {
+    pub fn alpha(&self) -> f32 {
+        rail::label_alpha(self.t)
+    }
+
+    pub fn rest(&self) -> f32 {
+        rail::rest_alpha(self.t)
+    }
+
+    pub fn wide(&self) -> bool {
+        rail::wide(self.t)
+    }
+
+    pub fn rect(&self) -> Rect {
+        layout::rail(self.width, self.height).rect
+    }
+}
+
 pub fn amber_agent(snapshot: &Snapshot) -> Option<&AgentSummary> {
     (snapshot.agents.iter()).find(|agent| {
         agent.state.amber() || (agent.state == AgentState::Waiting && agent.ask.is_some())
     })
 }
 
-pub fn toast_title(agent: &AgentSummary) -> String {
-    let what = match agent.state {
-        AgentState::Handoff => "Needs you",
-        _ => "Approval",
-    };
-    match agent.site.is_empty() {
-        true => format!("Agent paused · {what}"),
-        false => format!("Agent paused · {what} on {}", agent.site),
+pub fn amber_badge(agent: &AgentSummary) -> &'static str {
+    match agent.state {
+        AgentState::Handoff => "2FA",
+        _ => "Ask",
     }
 }
 
@@ -120,22 +143,26 @@ pub struct WovenShell {
     pub(crate) host: Rc<dyn Host>,
     snapshot: Snapshot,
     chrome: Chrome,
-    dwell: Option<Task<()>>,
-    closing: Option<Task<()>>,
+    spring: Spring,
     placed: f32,
     workspace: Option<Arc<str>>,
     handoff: Option<Handoff>,
     tray: Option<OpenTray>,
+    tray_held: bool,
+    tray_close: Option<Task<()>>,
     pressed: Option<(u64, Pt)>,
     drag: Option<SplitDrag>,
     drag_dwell: Option<Task<()>>,
     viewport_height: f32,
     jump: Option<Jump>,
     menu: Option<TabMenu>,
-    card: Option<u64>,
-    card_timer: Option<Task<()>>,
-    toast: bool,
-    toast_timer: Option<Task<()>>,
+    bloom: Option<Bloom>,
+    bloom_held: bool,
+    bloom_close: Option<Task<()>>,
+    resize: Option<Entity<DragSession>>,
+    resize_from: f32,
+    wheel: f32,
+    pub(crate) chip: AnchorHandle,
     focus: Option<FocusHandle>,
     ui: Option<Entity<WindowUi>>,
     wants_key: bool,
@@ -145,33 +172,31 @@ pub struct WovenShell {
 
 impl WovenShell {
     pub fn new(host: Rc<dyn Host>, snapshot: Snapshot) -> Self {
-        let chrome = Chrome::new();
         let handoff = Handoff::follow(None, &snapshot.agents);
-        let ambient = Ambient {
-            leak: amber_agent(&snapshot).is_some(),
-            toast: None,
-            download: (snapshot.active_download()).map(pill_width),
-        };
         Self {
             host,
-            placed: layout::panel_width(chrome.mode(), ambient),
-            chrome,
             snapshot,
-            dwell: None,
-            closing: None,
+            chrome: Chrome::new(),
+            spring: Spring::new(RAIL_SPRING, RAIL_EPSILON),
+            placed: chrome::COLLAPSED,
             workspace: None,
             handoff,
             tray: None,
+            tray_held: false,
+            tray_close: None,
             pressed: None,
             drag: None,
             drag_dwell: None,
             viewport_height: 0.,
             jump: None,
             menu: None,
-            card: None,
-            card_timer: None,
-            toast: false,
-            toast_timer: None,
+            bloom: None,
+            bloom_held: false,
+            bloom_close: None,
+            resize: None,
+            resize_from: chrome::COLLAPSED,
+            wheel: 0.,
+            chip: AnchorHandle::new(),
             focus: None,
             ui: None,
             wants_key: false,
@@ -204,12 +229,8 @@ impl WovenShell {
         self.menu
     }
 
-    pub fn card(&self) -> Option<u64> {
-        self.card
-    }
-
-    pub fn toast(&self) -> bool {
-        self.toast
+    pub fn bloom(&self) -> Option<&Bloom> {
+        self.bloom.as_ref()
     }
 
     pub fn drop_zone(&self) -> Zone {
@@ -217,6 +238,11 @@ impl WovenShell {
     }
 
     pub fn agent_pressed(&mut self, agent: &Arc<str>, cx: &mut Context<Self>) {
+        let asked = (self.handoff.as_ref())
+            .is_some_and(|handoff| handoff.agent == *agent && handoff.phase == Phase::Asked);
+        if asked {
+            return self.handoff_move(Move::StepIn, cx);
+        }
         let tab = (self.snapshot.agent(agent)).and_then(|agent| agent.tab);
         self.workspace = Some(agent.clone());
         self.host.focus_agent(agent, tab, cx);
@@ -276,39 +302,175 @@ impl WovenShell {
         if matches!(action, SheetAction::Downloads | SheetAction::History) {
             self.tray = None;
         }
-        let had_menu = self.menu.take().is_some();
+        self.menu = None;
         self.host.sheet(action, cx);
-        if had_menu {
-            self.follow(Dwell::Keep, cx);
-        }
         cx.notify();
     }
 
     pub fn mode(&self) -> Mode {
-        match self.jump.is_some() {
-            true => Mode::Sheet,
-            false => self.chrome.mode(),
-        }
+        self.chrome.mode()
     }
 
-    pub fn pinned(&self) -> bool {
-        self.chrome.pinned()
+    pub fn expanded(&self) -> bool {
+        self.chrome.expanded()
     }
 
     pub fn panel_width(&self) -> f32 {
         self.placed
     }
 
-    pub fn toggle_reveal(&mut self, cx: &mut Context<Self>) {
-        let dwell = self.chrome.toggle_reveal();
-        self.follow(dwell, cx);
+    pub fn target_width(&self) -> f32 {
+        self.chrome.width()
+    }
+
+    pub fn saved_width(&self) -> f32 {
+        self.chrome.saved()
+    }
+
+    pub fn progress(&self) -> f32 {
+        chrome::progress(self.placed, chrome::MIN_EXPANDED)
+    }
+
+    pub fn set_saved_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        self.chrome.set_saved(width);
         cx.notify();
     }
 
-    pub fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
-        let dwell = self.chrome.toggle_pinned();
-        self.follow(dwell, cx);
+    pub fn toggle_rail(&mut self, cx: &mut Context<Self>) {
+        let expanded = !self.chrome.expanded();
+        self.set_expanded(expanded, cx);
+    }
+
+    fn clear_bloom(&mut self) -> bool {
+        self.bloom_held = false;
+        self.bloom_close = None;
+        self.bloom.take().is_some()
+    }
+
+    pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        if self.chrome.expanded() == expanded && !self.chrome.dragging() {
+            return;
+        }
+        self.chrome.set_expanded(expanded);
+        self.tray = None;
+        self.tray_close = None;
+        self.clear_bloom();
         cx.notify();
+    }
+
+    pub fn drag_rail(&mut self, width: f32, cx: &mut Context<Self>) {
+        if !self.chrome.dragging() {
+            self.tray = None;
+            self.clear_bloom();
+        }
+        self.chrome.drag(width);
+        cx.notify();
+    }
+
+    pub fn release_rail(&mut self, cx: &mut Context<Self>) {
+        if !self.chrome.dragging() {
+            return;
+        }
+        if let Some(width) = self.chrome.release() {
+            self.host.sheet(SheetAction::SaveSidebarWidth(width), cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn resize_session(&mut self, cx: &mut Context<Self>) -> Entity<DragSession> {
+        self.resize
+            .get_or_insert_with(|| cx.new(|_| DragSession::new()))
+            .clone()
+    }
+
+    pub(crate) fn resize_started(&mut self) {
+        self.resize_from = self.chrome.width();
+    }
+
+    pub(crate) fn resize_by(&mut self, dx: f32, cx: &mut Context<Self>) {
+        self.resize_from += dx;
+        self.drag_rail(self.resize_from, cx);
+    }
+
+    pub(crate) fn wheel_space(&mut self, delta: f32) -> Option<crate::capsule::SpaceStep> {
+        self.wheel += delta;
+        let step = match self.wheel {
+            wheel if wheel >= sheet::WHEEL_STEP => crate::capsule::SpaceStep::Previous,
+            wheel if wheel <= -sheet::WHEEL_STEP => crate::capsule::SpaceStep::Next,
+            _ => return None,
+        };
+        self.wheel = 0.;
+        Some(step)
+    }
+
+    pub fn press_window_button(
+        &mut self,
+        button: WindowButton,
+        now: Instant,
+        cx: &mut Context<Self>,
+    ) {
+        if rail::wide(self.progress()) {
+            return self.act(SheetAction::WindowButton(button), cx);
+        }
+        match &self.bloom {
+            None => self.open_bloom(now, cx),
+            Some(bloom) if bloom.armed(now) => {
+                self.clear_bloom();
+                self.act(SheetAction::WindowButton(button), cx);
+            }
+            Some(_) => {}
+        }
+    }
+
+    pub fn open_bloom(&mut self, now: Instant, cx: &mut Context<Self>) {
+        if self.bloom.is_some()
+            || rail::wide(self.progress())
+            || self.jump.is_some()
+            || self.menu.is_some()
+        {
+            return;
+        }
+        self.bloom = Some(Bloom::open(now));
+        self.bloom_held = false;
+        self.bloom_close = None;
+        cx.notify();
+    }
+
+    pub fn close_bloom(&mut self, cx: &mut Context<Self>) {
+        if self.clear_bloom() {
+            cx.notify();
+        }
+    }
+
+    pub fn bloom_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.bloom_held = hovered;
+        match hovered {
+            true => self.bloom_close = None,
+            false => self.close_bloom(cx),
+        }
+    }
+
+    pub fn seed_left(&mut self, cx: &mut Context<Self>) {
+        if self.bloom.is_some() && !self.bloom_held && !self.popup_elsewhere(cx) {
+            self.close_bloom_later(cx);
+        }
+    }
+
+    fn close_bloom_later(&mut self, cx: &mut Context<Self>) {
+        if self.bloom.is_none() {
+            return;
+        }
+        self.bloom_close = Some(cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(motion::CORRIDOR).await;
+            shell
+                .update(cx, |shell, cx| {
+                    shell.bloom_close = None;
+                    if !shell.bloom_held && shell.bloom.take().is_some() {
+                        cx.notify();
+                    }
+                })
+                .ok();
+        }));
     }
 
     pub fn find_space(&mut self, cx: &mut Context<Self>) {
@@ -324,8 +486,8 @@ impl WovenShell {
         });
         self.menu = None;
         self.tray = None;
+        self.clear_bloom();
         self.wants_key = true;
-        self.follow(Dwell::Keep, cx);
         cx.notify();
     }
 
@@ -336,7 +498,6 @@ impl WovenShell {
         if give_back {
             self.host.sheet(SheetAction::FocusPage, cx);
         }
-        self.follow(Dwell::Keep, cx);
         cx.notify();
     }
 
@@ -383,25 +544,36 @@ impl WovenShell {
         cx.notify();
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.is_some() && event.keystroke.key == "escape" {
-            self.close_menu(cx);
-            cx.stop_propagation();
-            return;
-        }
+    pub(crate) fn handle_jump_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         if self.jump.is_none() {
-            return;
+            return false;
         }
         let keystroke = &event.keystroke;
         if keystroke.modifiers.platform || keystroke.modifiers.control {
             if keystroke.modifiers.shift && keystroke.key == "s" {
                 self.close_jump(true, cx);
                 cx.stop_propagation();
+                return true;
             }
-            return;
+            return false;
         }
         self.jump_key(&keystroke.key, keystroke.key_char.as_deref(), cx);
         cx.stop_propagation();
+        true
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_some() && event.keystroke.key == "escape" {
+            self.close_menu(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.bloom.is_some() && event.keystroke.key == "escape" {
+            self.close_bloom(cx);
+            cx.stop_propagation();
+            return;
+        }
+        self.handle_jump_key(event, cx);
     }
 
     pub fn open_menu(&mut self, tab: u64, at: Pt, cx: &mut Context<Self>) {
@@ -411,8 +583,8 @@ impl WovenShell {
             spaces: false,
         });
         self.tray = None;
+        self.clear_bloom();
         self.wants_key = true;
-        self.follow(Dwell::Keep, cx);
         cx.notify();
     }
 
@@ -423,14 +595,12 @@ impl WovenShell {
         }
     }
 
-    fn menu_elsewhere(&self, cx: &App) -> bool {
-        self.menu.is_some()
-            && (self.ui.as_ref()).is_some_and(|ui| !ui.read(cx).adopted().is_empty())
+    fn popup_elsewhere(&self, cx: &App) -> bool {
+        (self.ui.as_ref()).is_some_and(|ui| !ui.read(cx).adopted().is_empty())
     }
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
         if self.menu.take().is_some() {
-            self.follow(Dwell::Keep, cx);
             cx.notify();
         }
     }
@@ -439,8 +609,6 @@ impl WovenShell {
         if snapshot == self.snapshot {
             return false;
         }
-        let was_amber = amber_agent(&self.snapshot).is_some();
-        let was_active = self.snapshot.active_download().map(|download| download.id);
         self.snapshot = snapshot;
         self.handoff = Handoff::follow(self.handoff.take(), &self.snapshot.agents);
         let gone =
@@ -452,168 +620,62 @@ impl WovenShell {
         {
             self.menu = None;
         }
-        self.follow_card(was_active, cx);
-        self.follow_toast(was_amber, cx);
-        self.follow(Dwell::Keep, cx);
         cx.notify();
         true
     }
 
-    fn follow_card(&mut self, was_active: Option<u64>, cx: &mut Context<Self>) {
-        let active = self.snapshot.active_download().map(|download| download.id);
-        if active.is_none() {
-            self.card = None;
-            self.card_timer = None;
-            return;
-        }
-        if active == was_active {
-            return;
-        }
-        self.card = active;
-        self.card_timer = Some(cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(CARD_HOLD).await;
-            shell
-                .update(cx, |shell, cx| {
-                    shell.card = None;
-                    shell.card_timer = None;
-                    shell.follow(Dwell::Keep, cx);
-                    cx.notify();
-                })
-                .ok();
-        }));
-    }
-
-    fn follow_toast(&mut self, was_amber: bool, cx: &mut Context<Self>) {
-        let amber = amber_agent(&self.snapshot).is_some();
-        if !amber {
-            self.toast = false;
-            self.toast_timer = None;
-            return;
-        }
-        if was_amber {
-            return;
-        }
-        self.toast = true;
-        self.toast_timer = Some(cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(TOAST_HOLD).await;
-            shell
-                .update(cx, |shell, cx| {
-                    shell.toast = false;
-                    shell.toast_timer = None;
-                    shell.follow(Dwell::Keep, cx);
-                    cx.notify();
-                })
-                .ok();
-        }));
-    }
-
-    pub fn open_from_toast(&mut self, cx: &mut Context<Self>) {
-        self.toast = false;
-        self.toast_timer = None;
-        self.chrome.pointer_at(0.);
-        self.chrome.dwell_elapsed();
-        self.follow(Dwell::Keep, cx);
-        cx.notify();
-    }
-
-    pub fn pointer_at(&mut self, x: f32, cx: &mut Context<Self>) {
-        if self.drag.is_some() || self.menu_elsewhere(cx) {
-            return;
-        }
-        if self.jump.is_some() && !self.active && x > SHEET_RIGHT {
-            self.close_jump(false, cx);
-        }
-        let dwell = self.chrome.pointer_at(x);
-        self.follow(dwell, cx);
-    }
-
-    pub(crate) fn sheet_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if self.drag.is_some() || (!hovered && self.menu.is_some()) {
-            return;
-        }
-        self.chrome.sheet_hovered(hovered);
-        self.follow(Dwell::Keep, cx);
-    }
-
-    fn ambient(&self) -> Ambient {
-        let toast = (amber_agent(&self.snapshot))
-            .filter(|_| self.toast)
-            .map(|agent| layout::toast_width(&toast_title(agent)));
-        let download =
-            self.snapshot
-                .active_download()
-                .map(|download| match self.card == Some(download.id) {
-                    true => layout::DOWNLOAD_CARD,
-                    false => pill_width(download),
-                });
-        Ambient {
-            leak: amber_agent(&self.snapshot).is_some(),
-            toast,
-            download,
-        }
-    }
-
-    fn follow(&mut self, dwell: Dwell, cx: &mut Context<Self>) {
-        match dwell {
-            Dwell::Start => {
-                self.dwell = Some(cx.spawn(async move |shell, cx| {
-                    cx.background_executor().timer(motion::DWELL).await;
-                    shell
-                        .update(cx, |shell, cx| {
-                            shell.dwell = None;
-                            shell.chrome.dwell_elapsed();
-                            shell.follow(Dwell::Keep, cx);
-                        })
-                        .ok();
-                }));
-            }
-            Dwell::Cancel => self.dwell = None,
-            Dwell::Keep => {}
-        }
-        if self.mode() != Mode::Sheet {
-            self.tray = None;
-            self.menu = None;
-        } else {
-            self.closing = None;
-        }
-        let width = layout::panel_width(self.mode(), self.ambient());
-        if width != self.placed {
-            let was = self.placed;
-            self.placed = width;
-            if was == layout::SHEET_PANEL && width == 0. {
-                self.closing = Some(cx.spawn(async move |shell, cx| {
-                    cx.background_executor().timer(motion::FADE).await;
-                    shell
-                        .update(cx, |shell, cx| {
-                            shell.closing = None;
-                            cx.notify();
-                        })
-                        .ok();
-                }));
-            } else {
-                self.closing = None;
-            }
-            self.host.place(width, cx);
-            cx.notify();
+    pub(crate) fn morph(&self) -> Morph {
+        Morph {
+            width: self.placed,
+            height: self.viewport_height,
+            t: self.progress(),
         }
     }
 
     pub(crate) fn sheet_rect(&self) -> Rect {
-        layout::sheet(self.viewport_height).rect
+        self.morph().rect()
+    }
+
+    pub fn foot_rect(&self, tray: Tray) -> Rect {
+        let morph = self.morph();
+        let util = match tray {
+            Tray::Downloads => Util::Downloads,
+            Tray::History => Util::History,
+        };
+        rail::utility_rect(util, morph.width, morph.height, morph.t)
+    }
+
+    pub fn tray_rect(&self, tray: Tray) -> Rect {
+        let rows = sheet::tray_rows(&self.snapshot, tray);
+        let morph = self.morph();
+        match morph.wide() {
+            true => sheet::tray_rect(morph.rect(), rows, morph.t),
+            false => rail::popover(self.foot_rect(tray), sheet::tray_card(rows)),
+        }
+    }
+
+    pub fn close_tray(&mut self, cx: &mut Context<Self>) {
+        self.tray_close = None;
+        if self.tray.take().is_some() {
+            cx.notify();
+        }
     }
 
     pub fn open_tray(&mut self, tray: Tray, cx: &mut Context<Self>) {
-        if self.mode() != Mode::Sheet {
-            self.chrome.toggle_reveal();
-            self.follow(Dwell::Cancel, cx);
-        }
-        let rows = sheet::tray_rows(&self.snapshot, tray);
-        let rect = self.sheet_rect();
-        let target = sheet::tray_rect(rect, rows);
+        let icon = self.foot_rect(tray);
+        let at = Pt::new(icon.x + icon.width / 2., icon.y + icon.height / 2.);
+        self.show_tray(tray, at, Instant::now(), cx);
+    }
+
+    fn show_tray(&mut self, tray: Tray, at: Pt, now: Instant, cx: &mut Context<Self>) {
+        let target = self.tray_rect(tray);
         self.tray = Some(OpenTray {
             tray,
-            corridor: HoverCorridor::new(Pt::new(rect.x, rect.bottom()), target, Instant::now()),
+            corridor: HoverCorridor::new(at, target, now),
         });
+        self.tray_held = false;
+        self.tray_close = None;
+        self.clear_bloom();
         cx.notify();
     }
 
@@ -623,16 +685,14 @@ impl WovenShell {
             cx.notify();
             return;
         }
-        let rows = sheet::tray_rows(&self.snapshot, tray);
-        let target = sheet::tray_rect(self.sheet_rect(), rows);
-        self.tray = Some(OpenTray {
-            tray,
-            corridor: HoverCorridor::new(at, target, now),
-        });
-        cx.notify();
+        self.show_tray(tray, at, now, cx);
     }
 
     pub fn foot_hovered(&mut self, tray: Tray, at: Pt, now: Instant, cx: &mut Context<Self>) {
+        if self.jump.is_some() || self.menu.is_some() {
+            return;
+        }
+        self.tray_close = None;
         if let Some(open) = self.tray {
             if open.tray == tray {
                 return;
@@ -641,20 +701,17 @@ impl WovenShell {
                 return;
             }
         }
-        let rows = sheet::tray_rows(&self.snapshot, tray);
-        let target = sheet::tray_rect(self.sheet_rect(), rows);
-        self.tray = Some(OpenTray {
-            tray,
-            corridor: HoverCorridor::new(at, target, now),
-        });
-        cx.notify();
+        self.show_tray(tray, at, now, cx);
     }
 
     pub fn pointer_moved(&mut self, at: Pt, now: Instant, cx: &mut Context<Self>) {
+        if self.bloom.is_some() && !self.bloom_held && !rail::bloom(rail::OS).contains(at) {
+            self.close_bloom(cx);
+        }
         let Some(mut open) = self.tray else {
             return;
         };
-        let over_own = sheet::foot_rect(self.sheet_rect(), open.tray).contains(at);
+        let over_own = self.foot_rect(open.tray).contains(at);
         match (open.corridor.track(at, now), over_own) {
             (Verdict::Left, false) => {
                 self.tray = None;
@@ -666,6 +723,41 @@ impl WovenShell {
             }
             _ => self.tray = Some(open),
         }
+    }
+
+    pub fn tray_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.tray_held = hovered;
+        match hovered {
+            true => self.tray_close = None,
+            false => self.close_tray_later(cx),
+        }
+    }
+
+    pub(crate) fn rail_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        let popover = self.tray.is_some() && !rail::wide(self.progress());
+        if !hovered && popover && !self.tray_held {
+            self.close_tray_later(cx);
+        }
+        if !hovered && self.bloom.is_some() && !self.bloom_held && !self.popup_elsewhere(cx) {
+            self.close_bloom_later(cx);
+        }
+    }
+
+    fn close_tray_later(&mut self, cx: &mut Context<Self>) {
+        if self.tray.is_none() {
+            return;
+        }
+        self.tray_close = Some(cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(motion::CORRIDOR).await;
+            shell
+                .update(cx, |shell, cx| {
+                    shell.tray_close = None;
+                    if !shell.tray_held && shell.tray.take().is_some() {
+                        cx.notify();
+                    }
+                })
+                .ok();
+        }));
     }
 
     pub fn press(&mut self, tab: u64, at: Pt) {
@@ -743,296 +835,57 @@ impl WovenShell {
         move |_, _, cx| host.select(tab, cx)
     }
 
-    fn leak(&self, theme: &'static Theme) -> gpui::Div {
-        let strip = layout::leak(self.viewport_height);
-        let amber = theme.signal;
-        let clear = amber & 0xFFFF_FF00;
-        let fade = strip.height * 0.35;
-        sheet::noted("Edge leak");
-        div()
-            .absolute()
-            .left(px(strip.x))
-            .top(px(strip.y))
-            .w(px(strip.width))
-            .h(px(strip.height))
-            .rounded_tr(px(layout::LEAK_RADIUS))
-            .rounded_br(px(layout::LEAK_RADIUS))
-            .shadow(vec![BoxShadow {
-                color: rgba(clear | 0x5C).into(),
-                offset: point(px(0.), px(0.)),
-                blur_radius: px(22.),
-                spread_radius: px(5.),
-                inset: false,
-            }])
-            .flex()
-            .flex_col()
-            .child(div().h(px(fade)).bg(linear_gradient(
-                180.,
-                linear_color_stop(rgba(clear), 0.),
-                linear_color_stop(rgba(amber), 1.),
-            )))
-            .child(div().flex_1().bg(rgba(amber)))
-            .child(div().h(px(fade)).bg(linear_gradient(
-                180.,
-                linear_color_stop(rgba(amber), 0.),
-                linear_color_stop(rgba(clear), 1.),
-            )))
-    }
-
-    fn toast_view(
-        &self,
-        theme: &'static Theme,
-        plate: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
-        let agent = amber_agent(&self.snapshot).filter(|_| self.toast)?;
-        let title = toast_title(agent);
-        sheet::noted(&title);
-        let style = self.snapshot.surface;
-        let card = div()
-            .id("woven-agent-toast")
-            .relative()
-            .flex_none()
-            .max_w(px(layout::TOAST_MAX))
-            .px(px(13.))
-            .py(px(10.))
-            .rounded(px(14.))
-            .bg(glass::fill(theme, style))
-            .shadow(glass::shadows(theme))
-            .when(plate && glass::translucent(style), |card| {
-                card.child(glass::plate(14., glass::dark(theme)))
-            })
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(size::STATUS_DOT))
-                    .rounded_full()
-                    .bg(rgba(theme.signal)),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba(theme.ink))
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgba(theme.ink3))
-                            .child(TOAST_HINT),
-                    ),
-            )
-            .on_click(cx.listener(|shell, _, _, cx| shell.open_from_toast(cx)));
-        Some(
-            div()
-                .absolute()
-                .left(px(space::FLOAT))
-                .top_0()
-                .h(px(self.viewport_height))
-                .flex()
-                .items_center()
-                .child(card),
-        )
-    }
-
-    fn download_float(
-        &self,
-        theme: &'static Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<gpui::Div>> {
-        let download = self.snapshot.active_download()?.clone();
-        let percent = (download.progress.unwrap_or(1.) * 100.).round() as u32;
-        let style = self.snapshot.surface;
-        let surface = |id: &'static str, corner: f32| {
-            div()
-                .id(id)
-                .absolute()
-                .left(px(space::FLOAT))
-                .bottom(px(space::FLOAT))
-                .rounded(px(corner))
-                .bg(glass::fill(theme, style))
-                .shadow(glass::shadows(theme))
-                .when(glass::translucent(style), |surface| {
-                    surface.child(glass::plate(corner, glass::dark(theme)))
-                })
-                .on_click(cx.listener(|shell, _, _, cx| shell.act(SheetAction::Downloads, cx)))
-        };
-        let name = download.name.to_string();
-        if self.card == Some(download.id) {
-            sheet::noted("Download card");
-            let shown = match download.total > 0 {
-                true => format!(
-                    "{} / {}",
-                    sheet::bytes(download.received),
-                    sheet::bytes(download.total)
-                ),
-                false => format!("{percent}%"),
-            };
-            return Some(
-                surface("woven-download-card", 16.)
-                    .w(px(layout::DOWNLOAD_CARD))
-                    .px(px(14.))
-                    .py(px(12.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(12.))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgba(theme.ink))
-                                    .child("Downloading"),
-                            )
-                            .child(div().text_color(rgba(theme.ink3)).child(shown)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(sheet::file_badge(theme, &name, 28., 20., 9.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgba(theme.ink))
-                                            .child(name),
-                                    )
-                                    .child(sheet::progress(theme, download.progress, 6.)),
-                            ),
-                    ),
-            );
+    fn follow_width(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = wp_motion::now(cx);
+        let still = wp_motion::still(cx) || self.chrome.dragging();
+        self.spring.set(self.chrome.width(), now, still);
+        let width = self.spring.at(now);
+        if self.spring.moving() {
+            window.request_animation_frame();
         }
-        sheet::noted("Download pill");
-        Some(
-            surface("woven-download-pill", layout::DOWNLOAD_PILL / 2.)
-                .h(px(layout::DOWNLOAD_PILL))
-                .max_w(px(layout::PILL_MAX))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .child(icon(Icon::Download, 14., theme.ink2))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgba(theme.ink))
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(rgba(theme.ink3))
-                        .child(format!("{percent}%")),
-                ),
-        )
+        if (width - self.placed).abs() > 0.01 {
+            self.placed = width;
+            self.host.place(width, cx);
+        }
     }
-
-    fn hidden(&self, theme: &'static Theme, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
-        let ambient = self.ambient();
-        let download = self.download_float(theme, cx);
-        let toast = self.toast_view(theme, download.is_none(), cx);
-        div()
-            .id("woven-hidden")
-            .size_full()
-            .when(ambient.leak, |hidden| hidden.child(self.leak(theme)))
-            .children(toast)
-            .children(download)
-    }
-}
-
-pub fn pill_width(download: &model::Download) -> f32 {
-    let percent = (download.progress.unwrap_or(1.) * 100.).round() as u32;
-    layout::pill_width(&download.name, &format!("{percent}%"))
-}
-
-pub(crate) fn frosted(
-    id: &'static str,
-    theme: &'static Theme,
-    shown: &Surface,
-    snapshot: &Snapshot,
-) -> Stateful<gpui::Div> {
-    let style = snapshot.surface;
-    div()
-        .id(id)
-        .absolute()
-        .left(px(shown.rect.x))
-        .top(px(shown.rect.y))
-        .w(px(shown.rect.width))
-        .h(px(shown.rect.height))
-        .rounded(px(shown.radius))
-        .when(glass::translucent(style), |surface| {
-            surface.child(glass::plate(shown.radius, glass::dark(theme)))
-        })
-        .shadow(glass::shadows(theme))
-        .bg(glass::fill(theme, style))
 }
 
 impl Render for WovenShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme_of(window);
         self.viewport_height = window.viewport_size().height.into();
+        self.follow_width(window, cx);
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         if self.activation.is_none() {
             self.activation = Some(cx.observe_window_activation(window, |shell, window, cx| {
                 shell.active = window.is_window_active();
-                if !shell.active {
+                if !shell.active && !shell.popup_elsewhere(cx) {
                     shell.close_jump(false, cx);
-                    if !shell.menu_elsewhere(cx) {
-                        shell.close_menu(cx);
-                    }
+                    shell.close_menu(cx);
+                    shell.close_bloom(cx);
                 }
             }));
         }
         self.ui.get_or_insert_with(|| WindowUi::of(window, cx));
         if std::mem::take(&mut self.wants_key) {
-            match self.menu.is_some() {
-                true => {
-                    let shell = cx.entity().downgrade();
-                    window.defer(cx, move |window, cx| {
-                        let here = shell.read_with(cx, |shell, cx| !shell.menu_elsewhere(cx));
-                        if here.unwrap_or(false) {
-                            window.activate_window();
-                        }
-                    });
-                }
-                false => {
+            let shell = cx.entity().downgrade();
+            let focus = focus.clone();
+            window.defer(cx, move |window, cx| {
+                let here = shell.read_with(cx, |shell, cx| !shell.popup_elsewhere(cx));
+                if here.unwrap_or(false) {
                     window.activate_window();
-                    window.focus(&focus, cx);
+                    if shell
+                        .read_with(cx, |shell, _| shell.jump.is_some())
+                        .unwrap_or(false)
+                    {
+                        window.focus(&focus, cx);
+                    }
                 }
-            }
+            });
         }
-        let mode = self.mode();
-        let layer = match mode {
-            Mode::Hidden if self.closing.is_some() => {
-                self.sheet(theme, &layout::sheet(self.viewport_height), cx)
-            }
-            Mode::Hidden => self.hidden(theme, cx),
-            Mode::Sheet => self.sheet(theme, &layout::sheet(self.viewport_height), cx),
-        };
+        let morph = self.morph();
+        let session = self.resize_session(cx);
+        let rail = self.rail(theme, morph, session, cx);
         div()
             .id("woven-shell")
             .children(crate::probe::frame())
@@ -1040,14 +893,12 @@ impl Render for WovenShell {
             .size_full()
             .relative()
             .on_key_down(cx.listener(Self::key_down))
+            .on_hover(cx.listener(|shell, hovered: &bool, _, cx| shell.rail_hovered(*hovered, cx)))
             .on_mouse_move(cx.listener(|shell, event: &MouseMoveEvent, _, cx| {
                 let at = Pt::new(event.position.x.into(), event.position.y.into());
                 match event.pressed_button {
                     Some(MouseButton::Left) => shell.drag_to(at, Instant::now(), cx),
-                    _ => {
-                        shell.pointer_at(at.x, cx);
-                        shell.pointer_moved(at, Instant::now(), cx);
-                    }
+                    _ => shell.pointer_moved(at, Instant::now(), cx),
                 }
             }))
             .on_mouse_up(
@@ -1058,7 +909,7 @@ impl Render for WovenShell {
                 MouseButton::Left,
                 cx.listener(|shell, _, _, cx| shell.release(cx)),
             )
-            .child(layer)
+            .child(rail)
     }
 }
 
@@ -1067,15 +918,16 @@ mod tests {
     use std::cell::RefCell;
     use std::time::Duration;
 
-    use gpui::{Bounds, Modifiers, TestAppContext, VisualTestContext, point, size};
+    use gpui::{
+        Bounds, Modifiers, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, point,
+        px, size,
+    };
 
     use super::*;
-    use crate::glass::Plate;
-    use crate::handoff::Phase;
+    use crate::glass::{self, Plate};
     use crate::model::{
-        AgentState, AgentSummary as Agent, Ask, Download, Handover, SurfaceStyle, TabInfo, Tier,
+        AgentState, AgentSummary as Agent, Ask, Handover, SurfaceStyle, TabInfo, Tier,
     };
-    use crate::tokens::radius;
     use woven_primitives as wp;
     use wp::foundation::overlay::{
         InWindowHost, OverlayFrame, OverlayHost, OverlaySpec, OverlaySurface,
@@ -1167,6 +1019,7 @@ mod tests {
         Rc<Recorder>,
         &mut VisualTestContext,
     ) {
+        cx.update(|cx| cx.set_reduce_motion(true));
         let host = Rc::new(Recorder::default());
         let shell_host: Rc<dyn Host> = host.clone();
         let (shell, cx) = cx.add_window_view(|_, _| WovenShell::new(shell_host, snapshot));
@@ -1174,195 +1027,407 @@ mod tests {
         (shell, host, cx)
     }
 
-    fn sheet_of(shell: &gpui::Entity<WovenShell>, cx: &mut VisualTestContext) -> Surface {
-        let height = cx.update(|window, _| window.viewport_size().height.into());
-        shell.read_with(cx, |_, _| layout::sheet(height))
+    fn frame(shell: &gpui::Entity<WovenShell>, cx: &mut VisualTestContext) {
+        shell.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
     }
 
-    fn bounds(surface: &Surface) -> Bounds<gpui::Pixels> {
-        let rect = surface.rect;
-        Bounds::new(
-            point(px(rect.x), px(rect.y)),
-            size(px(rect.width), px(rect.height)),
-        )
+    fn width(shell: &gpui::Entity<WovenShell>, cx: &mut VisualTestContext) -> f32 {
+        shell.read_with(cx, |shell, _| shell.panel_width())
     }
 
     fn mode(shell: &gpui::Entity<WovenShell>, cx: &mut VisualTestContext) -> Mode {
         shell.read_with(cx, |shell, _| shell.mode())
     }
 
+    fn expand(shell: &gpui::Entity<WovenShell>, cx: &mut VisualTestContext) {
+        shell.update(cx, |shell, cx| shell.set_expanded(true, cx));
+        frame(shell, cx);
+        assert_eq!(width(shell, cx), chrome::EXPANDED);
+    }
+
+    fn center(id: &str) -> gpui::Point<gpui::Pixels> {
+        let mark = crate::probe::find(id).unwrap_or_else(|| panic!("no {id} drawn"));
+        let (x, y) = mark.center();
+        point(px(x), px(y))
+    }
+
+    pub(crate) fn drawn<V: 'static>(
+        label: &str,
+        view: &gpui::Entity<V>,
+        cx: &mut VisualTestContext,
+    ) -> bool {
+        crate::button::BUILT.take();
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        crate::button::BUILT
+            .take()
+            .iter()
+            .any(|built| built == label)
+    }
+
     #[gpui::test]
-    fn a_dwell_on_the_edge_opens_the_sheet_and_leaving_it_hides_it(cx: &mut TestAppContext) {
+    fn the_rail_rests_at_48_and_the_toggle_widens_it_in_place(cx: &mut TestAppContext) {
+        crate::probe::enable();
         let (shell, host, cx) = open(cx, snapshot());
-        assert_eq!(mode(&shell, cx), Mode::Hidden);
-        assert_eq!(shell.read_with(cx, |shell, _| shell.panel_width()), 0.);
-        shell.update(cx, |shell, cx| shell.pointer_at(600., cx));
-        shell.update(cx, |shell, cx| shell.pointer_at(0., cx));
-        cx.executor()
-            .advance_clock(motion::DWELL - Duration::from_millis(1));
-        cx.run_until_parked();
-        assert_eq!(mode(&shell, cx), Mode::Hidden);
-        cx.executor().advance_clock(Duration::from_millis(1));
-        cx.run_until_parked();
-        assert_eq!(mode(&shell, cx), Mode::Sheet);
-        shell.update(cx, |shell, cx| shell.pointer_at(150., cx));
-        assert_eq!(mode(&shell, cx), Mode::Sheet);
-        shell.update(cx, |shell, cx| shell.pointer_at(600., cx));
-        assert_eq!(mode(&shell, cx), Mode::Hidden);
+        assert_eq!(mode(&shell, cx), Mode::Collapsed);
+        assert_eq!(width(&shell, cx), chrome::COLLAPSED);
+        assert!(drawn("Expand Sidebar", &shell, cx));
+        cx.simulate_click(center("woven-sheet-pin"), Modifiers::none());
+        frame(&shell, cx);
+        assert_eq!(mode(&shell, cx), Mode::Expanded);
+        assert_eq!(width(&shell, cx), chrome::EXPANDED);
+        assert!(drawn("Collapse Sidebar", &shell, cx));
+        shell.update(cx, |shell, cx| shell.toggle_rail(cx));
+        frame(&shell, cx);
+        assert_eq!(width(&shell, cx), chrome::COLLAPSED);
         assert_eq!(
             *host.placed.borrow(),
-            [layout::SHEET_PANEL, 0.],
-            "the host is told once per change, never per pointer move"
+            [chrome::EXPANDED, chrome::COLLAPSED],
+            "the host hears each width once"
         );
     }
 
     #[gpui::test]
-    fn a_quick_pass_over_the_edge_never_opens_the_sheet(cx: &mut TestAppContext) {
+    fn the_morph_springs_over_frames_without_idle_frames(cx: &mut TestAppContext) {
         let (shell, host, cx) = open(cx, snapshot());
-        shell.update(cx, |shell, cx| {
-            shell.pointer_at(2., cx);
-            shell.pointer_at(40., cx);
-        });
-        cx.executor().advance_clock(motion::DWELL * 2);
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        shell.update(cx, |shell, cx| shell.toggle_rail(cx));
         cx.run_until_parked();
-        assert_eq!(mode(&shell, cx), Mode::Hidden);
-        assert!(host.placed.borrow().is_empty());
+        cx.executor().advance_clock(Duration::from_millis(70));
+        frame(&shell, cx);
+        let mid = width(&shell, cx);
+        assert!(
+            mid > chrome::COLLAPSED && mid < chrome::EXPANDED,
+            "mid-morph the rail is between its widths, not {mid}"
+        );
+        for _ in 0..30 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            frame(&shell, cx);
+        }
+        assert_eq!(width(&shell, cx), chrome::EXPANDED);
+        let placed = host.placed.borrow().len();
+        cx.executor().advance_clock(Duration::from_secs(2));
+        frame(&shell, cx);
+        assert_eq!(
+            host.placed.borrow().len(),
+            placed,
+            "a resting rail places nothing"
+        );
+        assert!(
+            host.placed
+                .borrow()
+                .windows(2)
+                .all(|pair| pair[0] < pair[1]),
+            "a critically damped morph never overshoots: {:?}",
+            host.placed.borrow()
+        );
     }
 
     #[gpui::test]
-    fn an_agent_that_needs_you_lights_the_edge_with_a_toast_and_a_download_floats_a_card(
+    fn a_drag_resizes_live_and_snaps_on_release(cx: &mut TestAppContext) {
+        let (shell, host, cx) = open(cx, snapshot());
+        expand(&shell, cx);
+        shell.update(cx, |shell, cx| {
+            shell.resize_started();
+            shell.resize_by(-60., cx);
+            shell.resize_by(-40., cx);
+        });
+        frame(&shell, cx);
+        assert_eq!(width(&shell, cx), 160., "the column follows the pointer");
+        shell.update(cx, |shell, cx| shell.resize_by(-30., cx));
+        shell.update(cx, |shell, cx| shell.release_rail(cx));
+        frame(&shell, cx);
+        assert_eq!(mode(&shell, cx), Mode::Collapsed, "under 140 px folds it");
+        assert_eq!(width(&shell, cx), chrome::COLLAPSED);
+        assert!(host.sheet.borrow().is_empty(), "folding saves no width");
+        expand(&shell, cx);
+        shell.update(cx, |shell, cx| {
+            shell.resize_started();
+            shell.resize_by(30., cx);
+            shell.resize_by(20., cx);
+            shell.release_rail(cx);
+        });
+        frame(&shell, cx);
+        assert_eq!(width(&shell, cx), 310.);
+        assert_eq!(*host.sheet.borrow(), [SheetAction::SaveSidebarWidth(310.)]);
+        shell.update(cx, |shell, cx| {
+            shell.resize_started();
+            shell.resize_by(-160., cx);
+            shell.release_rail(cx);
+        });
+        frame(&shell, cx);
+        assert_eq!(width(&shell, cx), chrome::MIN_EXPANDED, "150 px clamps up");
+        shell.update(cx, |shell, cx| shell.toggle_rail(cx));
+        shell.update(cx, |shell, cx| shell.toggle_rail(cx));
+        frame(&shell, cx);
+        assert_eq!(
+            width(&shell, cx),
+            chrome::MIN_EXPANDED,
+            "the toggle reopens to it"
+        );
+    }
+
+    fn controls() -> Snapshot {
+        Snapshot {
+            window_buttons: true,
+            ..snapshot()
+        }
+    }
+
+    #[gpui::test]
+    fn the_corner_bloom_arms_before_a_click_can_close_the_window(cx: &mut TestAppContext) {
+        crate::probe::enable();
+        let (shell, host, cx) = open(cx, controls());
+        let seed = center("woven-window-controls");
+        cx.simulate_mouse_move(point(px(600.), px(600.)), None, Modifiers::none());
+        shell.update(cx, |shell, cx| shell.close_bloom(cx));
+        frame(&shell, cx);
+        assert!(
+            crate::probe::find("woven-corner-bloom").is_none(),
+            "closed, it draws nothing"
+        );
+        cx.simulate_mouse_move(seed, None, Modifiers::none());
+        frame(&shell, cx);
+        assert!(
+            shell.read_with(cx, |shell, _| shell.bloom().is_some()),
+            "hovering the seed blooms it"
+        );
+        shell.update(cx, |shell, cx| shell.close_bloom(cx));
+        cx.simulate_mouse_move(point(px(600.), px(600.)), None, Modifiers::none());
+        frame(&shell, cx);
+        let start = Instant::now();
+        let press = |at: Duration, cx: &mut VisualTestContext| {
+            shell.update(cx, |shell, cx| {
+                shell.press_window_button(WindowButton::Close, start + at, cx)
+            });
+            frame(&shell, cx);
+        };
+        press(Duration::ZERO, cx);
+        assert!(shell.read_with(cx, |shell, _| shell.bloom().is_some()));
+        assert!(
+            host.sheet.borrow().is_empty(),
+            "the first press only blooms"
+        );
+        assert!(
+            crate::probe::find("woven-corner-bloom").is_some(),
+            "the bloom draws its lozenge"
+        );
+        press(Duration::from_millis(60), cx);
+        assert!(
+            host.sheet.borrow().is_empty(),
+            "a reflexive second click inside the arming window does nothing"
+        );
+        assert!(shell.read_with(cx, |shell, _| shell.bloom().is_some()));
+        press(rail::ARMING + Duration::from_millis(1), cx);
+        assert_eq!(
+            *host.sheet.borrow(),
+            [SheetAction::WindowButton(WindowButton::Close)]
+        );
+        assert!(shell.read_with(cx, |shell, _| shell.bloom().is_none()));
+        assert!(crate::probe::find("woven-corner-bloom").is_none());
+        expand(&shell, cx);
+        shell.update(cx, |shell, cx| {
+            shell.press_window_button(WindowButton::Minimize, start, cx)
+        });
+        assert_eq!(
+            host.sheet.borrow().last(),
+            Some(&SheetAction::WindowButton(WindowButton::Minimize)),
+            "open, the controls are permanent and act at once"
+        );
+        assert!(shell.read_with(cx, |shell, _| shell.bloom().is_none()));
+    }
+
+    #[gpui::test]
+    fn the_corner_bloom_ignores_outer_margins_and_closes_after_leaving_the_seed(
         cx: &mut TestAppContext,
     ) {
-        let (shell, host, cx) = open(cx, snapshot());
+        crate::probe::enable();
+        let (shell, _, cx) = open(cx, controls());
+        let seed = center("woven-window-controls");
+        cx.simulate_mouse_move(point(px(600.), px(600.)), None, Modifiers::none());
+        shell.update(cx, |shell, cx| shell.close_bloom(cx));
+        frame(&shell, cx);
+        cx.simulate_mouse_move(point(px(4.), px(4.)), None, Modifiers::none());
+        frame(&shell, cx);
+        assert!(
+            shell.read_with(cx, |shell, _| shell.bloom().is_none()),
+            "crossing the outer head margin must not stick the bloom open"
+        );
+        cx.simulate_mouse_move(seed, None, Modifiers::none());
+        frame(&shell, cx);
+        assert!(shell.read_with(cx, |shell, _| shell.bloom().is_some()));
+        cx.simulate_mouse_move(point(px(600.), px(600.)), None, Modifiers::none());
+        frame(&shell, cx);
+        cx.executor()
+            .advance_clock(motion::CORRIDOR + Duration::from_millis(20));
+        cx.run_until_parked();
+        frame(&shell, cx);
+        assert!(
+            shell.read_with(cx, |shell, _| shell.bloom().is_none()),
+            "leaving the seed without entering the lozenge closes the bloom"
+        );
+    }
+
+    #[gpui::test]
+    fn hover_never_evicts_an_open_jump_list_or_tab_menu(cx: &mut TestAppContext) {
+        let (shell, _, cx) = open(cx, controls());
+        let now = Instant::now();
         shell.update(cx, |shell, cx| {
-            shell.set_snapshot(with(vec![handing(9)]), cx)
+            shell.find_space(cx);
+            shell.open_bloom(now, cx);
+            shell.foot_hovered(Tray::Downloads, Pt::new(24., 700.), now, cx);
         });
-        assert_eq!(mode(&shell, cx), Mode::Hidden);
-        let title = "Agent paused · Needs you";
-        assert!(drawn("Edge leak", &shell, cx));
-        assert!(drawn(title, &shell, cx), "no toast beside the leak");
-        let toast = layout::floating(layout::toast_width(title));
-        assert_eq!(*host.placed.borrow(), [toast]);
-        cx.executor().advance_clock(TOAST_HOLD);
-        cx.run_until_parked();
+        assert!(shell.read_with(cx, |shell, _| shell.jump().is_some()));
+        assert!(shell.read_with(cx, |shell, _| shell.bloom().is_none()));
+        assert!(shell.read_with(cx, |shell, _| shell.tray().is_none()));
+        shell.update(cx, |shell, cx| {
+            shell.close_jump(false, cx);
+            shell.open_menu(1, Pt::new(24., 100.), cx);
+            shell.open_bloom(now, cx);
+            shell.foot_hovered(Tray::History, Pt::new(24., 700.), now, cx);
+        });
+        assert!(shell.read_with(cx, |shell, _| shell.menu().is_some()));
+        assert!(shell.read_with(cx, |shell, _| shell.bloom().is_none()));
+        assert!(shell.read_with(cx, |shell, _| shell.tray().is_none()));
+    }
+
+    #[gpui::test]
+    fn releasing_a_drag_at_min_expanded_does_not_jump_progress(cx: &mut TestAppContext) {
+        let (shell, _, cx) = open(cx, snapshot());
+        shell.update(cx, |shell, cx| {
+            shell.set_saved_width(chrome::MAX_EXPANDED, cx);
+            shell.drag_rail(chrome::MIN_EXPANDED, cx);
+        });
+        frame(&shell, cx);
+        let before = shell.read_with(cx, |shell, _| shell.progress());
+        shell.update(cx, |shell, cx| shell.release_rail(cx));
+        frame(&shell, cx);
+        let after = shell.read_with(cx, |shell, _| shell.progress());
+        assert_eq!((before, after), (1., 1.));
+    }
+
+    #[gpui::test]
+    fn without_window_buttons_the_corner_stays_empty(cx: &mut TestAppContext) {
+        crate::probe::enable();
+        let (shell, host, cx) = open(cx, snapshot());
+        frame(&shell, cx);
+        assert!(crate::probe::find("woven-window-controls").is_none());
+        shell.update(cx, |shell, cx| {
+            shell.press_window_button(WindowButton::Close, Instant::now(), cx)
+        });
+        frame(&shell, cx);
+        assert!(crate::probe::find("woven-corner-bloom").is_none());
+        assert!(host.sheet.borrow().is_empty());
+    }
+
+    fn favorites() -> Snapshot {
+        Snapshot {
+            favorites: vec![1, 2],
+            ..snapshot()
+        }
+    }
+
+    #[gpui::test]
+    fn bare_favorites_at_48_px_select_and_open_their_menu(cx: &mut TestAppContext) {
+        cx.update(crate::skin::init);
+        crate::probe::enable();
+        let (shell, host, cx) = open(cx, favorites());
+        frame(&shell, cx);
+        let mark = crate::probe::find("woven-favorite-2").expect("favorites draw at 48 px");
         assert!(
-            !drawn(title, &shell, cx),
-            "the toast never folded into the leak"
+            f32::from(mark.bounds.right()) <= chrome::COLLAPSED,
+            "the bare grid fits the collapsed column"
         );
-        assert!(drawn("Edge leak", &shell, cx));
-        assert!(!drawn("Download pill", &shell, cx));
-        let download = Download {
-            id: 7,
-            name: "statement.pdf".into(),
-            progress: Some(0.4),
-            received: 12_000_000,
-            total: 48_000_000,
-        };
-        let downloading = Snapshot {
-            downloads: vec![download.clone()],
-            ..with(vec![handing(9)])
-        };
-        shell.update(cx, |shell, cx| shell.set_snapshot(downloading, cx));
-        assert!(drawn("Download card", &shell, cx));
-        assert!(!drawn("Download pill", &shell, cx));
-        cx.executor().advance_clock(CARD_HOLD);
+        assert_eq!(f32::from(mark.bounds.size.width), rail::QUADRANT);
+        cx.simulate_click(center("woven-favorite-2"), Modifiers::none());
+        assert_eq!(*host.selected.borrow(), [2]);
+        let at = center("woven-favorite-1");
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Right,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            button: MouseButton::Right,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+        });
         cx.run_until_parked();
-        assert!(
-            drawn("Download pill", &shell, cx),
-            "the card never became a pill"
-        );
-        shell.update(cx, |shell, cx| shell.set_snapshot(snapshot(), cx));
-        assert!(!drawn("Download pill", &shell, cx));
         assert_eq!(
-            *host.placed.borrow(),
-            [
-                toast,
-                size::LEAK + layout::BLOOM,
-                layout::floating(layout::DOWNLOAD_CARD),
-                layout::floating(pill_width(&download)),
-                0.
-            ]
+            shell.read_with(cx, |shell, _| shell.menu().map(|menu| menu.tab)),
+            Some(1)
+        );
+        assert!(drawn("Close Tab", &shell, cx));
+        assert!(crate::probe::find("woven-menu-0").is_some());
+    }
+
+    #[gpui::test]
+    fn a_resting_rail_creates_no_overlay_state(cx: &mut TestAppContext) {
+        let (shell, _, cx) = open(cx, spaced());
+        frame(&shell, cx);
+        let before = wp::foundation::bind::keyed_creations();
+        for _ in 0..3 {
+            frame(&shell, cx);
+        }
+        expand(&shell, cx);
+        frame(&shell, cx);
+        assert_eq!(
+            wp::foundation::bind::keyed_creations(),
+            before,
+            "closed tooltips, popovers, the bloom and the menu hold nothing"
         );
     }
 
     #[gpui::test]
-    fn a_guard_approval_lights_the_edge_too_and_the_toast_opens_the_sheet(cx: &mut TestAppContext) {
-        let (shell, _, cx) = open(cx, snapshot());
-        shell.update(cx, |shell, cx| shell.set_snapshot(with(vec![asking()]), cx));
-        assert!(drawn("Edge leak", &shell, cx));
-        assert!(drawn("Agent paused · Approval", &shell, cx));
-        shell.update(cx, |shell, cx| shell.open_from_toast(cx));
-        assert_eq!(mode(&shell, cx), Mode::Sheet);
-        assert!(!shell.read_with(cx, |shell, _| shell.toast()));
-    }
-
-    #[gpui::test]
-    fn the_pin_button_keeps_the_sheet_and_the_shortcut_hides_it(cx: &mut TestAppContext) {
-        let (shell, _, cx) = open(cx, snapshot());
-        open_sheet(&shell, cx);
-        let sheet = sheet_of(&shell, cx).rect;
-        let pin = point(
-            px(sheet.right() - space::SHEET_PAD - sheet::FOOT_SIDE - sheet::DOCK / 2.),
-            px(sheet.y + sheet::SHEET_TOP_PAD + sheet::TOP_ROW / 2.),
-        );
-        cx.simulate_click(pin, Modifiers::none());
-        assert!(shell.read_with(cx, |shell, _| shell.pinned()));
-        shell.update(cx, |shell, cx| shell.pointer_at(900., cx));
-        assert_eq!(mode(&shell, cx), Mode::Sheet);
-        shell.update(cx, |shell, cx| shell.toggle_pinned(cx));
-        assert_eq!(mode(&shell, cx), Mode::Hidden);
-        shell.update(cx, |shell, cx| shell.toggle_pinned(cx));
-        assert_eq!(mode(&shell, cx), Mode::Sheet, "the shortcut opens it too");
-    }
-
-    #[gpui::test]
-    fn the_sheet_draws_its_sections_in_order(cx: &mut TestAppContext) {
+    fn the_rail_draws_its_sections(cx: &mut TestAppContext) {
         let (shell, host, cx) = open(cx, with(vec![handing(9)]));
-        open_sheet(&shell, cx);
         for label in [
-            "Pin Sidebar",
+            "Expand Sidebar",
             "New Tab",
-            "AGENTS",
-            "New Agent",
-            "Needs you",
             "Downloads",
             "History",
             "Stage Overview",
             "Settings",
         ] {
-            assert!(drawn(label, &shell, cx), "no {label}");
+            assert!(drawn(label, &shell, cx), "no {label} at 48 px");
+        }
+        assert!(
+            !drawn("AGENTS", &shell, cx),
+            "labels wait for the open rail"
+        );
+        expand(&shell, cx);
+        for label in ["Collapse Sidebar", "AGENTS", "New Agent", "Needs you"] {
+            assert!(drawn(label, &shell, cx), "no {label} open");
         }
         assert!(
             !drawn("Step In", &shell, cx),
             "the handoff waits in the thread"
         );
-        let sheet = sheet_of(&shell, cx).rect;
-        let new_tab = point(
-            px(sheet.x + sheet.width / 2.),
-            px(sheet.y
-                + sheet::SHEET_TOP_PAD
-                + sheet::TOP_ROW
-                + sheet::SPACE_ROW
-                + size::CELL / 2.),
-        );
-        cx.simulate_click(new_tab, Modifiers::none());
+        shell.update(cx, |shell, cx| shell.act(SheetAction::NewTab, cx));
         assert_eq!(*host.sheet.borrow(), [SheetAction::NewTab]);
     }
 
     #[gpui::test]
-    fn the_glass_plate_follows_the_surface_style(cx: &mut TestAppContext) {
+    fn the_glass_plate_is_square_and_flush(cx: &mut TestAppContext) {
         glass::set_host(record);
         let (shell, _, cx) = open(cx, snapshot());
-        assert_eq!(PLATES.take(), [], "hidden draws no glass at all");
-        open_sheet(&shell, cx);
-        let sheet = sheet_of(&shell, cx);
+        frame(&shell, cx);
+        let height: f32 = cx.update(|window, _| window.viewport_size().height.into());
+        let plates = PLATES.take();
         assert_eq!(
-            PLATES.take(),
-            [Plate {
-                bounds: bounds(&sheet),
-                radius: radius::SHEET,
+            plates.last(),
+            Some(&Plate {
+                bounds: Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(chrome::COLLAPSED), px(height))
+                ),
+                radius: 0.,
                 dark: false
-            }]
+            })
         );
         let solid = Snapshot {
             surface: SurfaceStyle::Solid,
@@ -1371,6 +1436,8 @@ mod tests {
         };
         shell.update(cx, |shell, cx| shell.set_snapshot(solid, cx));
         cx.run_until_parked();
+        PLATES.take();
+        frame(&shell, cx);
         assert_eq!(PLATES.take(), [], "a solid surface asks for no glass");
     }
 
@@ -1411,31 +1478,10 @@ mod tests {
         }
     }
 
-    fn open_sheet(shell: &gpui::Entity<WovenShell>, cx: &mut VisualTestContext) {
-        shell.update(cx, |shell, cx| shell.pointer_at(0., cx));
-        cx.executor().advance_clock(motion::DWELL);
-        cx.run_until_parked();
-        assert_eq!(shell.read_with(cx, |shell, _| shell.mode()), Mode::Sheet);
-    }
-
-    pub(crate) fn drawn<V: 'static>(
-        label: &str,
-        view: &gpui::Entity<V>,
-        cx: &mut VisualTestContext,
-    ) -> bool {
-        crate::button::BUILT.take();
-        view.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-        crate::button::BUILT
-            .take()
-            .iter()
-            .any(|built| built == label)
-    }
-
     #[gpui::test]
     fn an_agent_row_opens_its_thread_and_a_finished_one_keeps_it(cx: &mut TestAppContext) {
         let (shell, host, cx) = open(cx, with(vec![working(4)]));
-        open_sheet(&shell, cx);
+        expand(&shell, cx);
         assert!(drawn("Claude", &shell, cx), "the row names the thread");
         assert!(
             !drawn("Open Thread", &shell, cx),
@@ -1466,7 +1512,7 @@ mod tests {
     #[gpui::test]
     fn a_guard_ask_reads_needs_you_and_answers_only_while_it_asks(cx: &mut TestAppContext) {
         let (shell, host, cx) = open(cx, with(vec![asking()]));
-        open_sheet(&shell, cx);
+        expand(&shell, cx);
         assert!(drawn("Needs you", &shell, cx));
         assert!(
             !drawn("This task", &shell, cx),
@@ -1493,7 +1539,6 @@ mod tests {
     #[gpui::test]
     fn a_handoff_steps_in_to_the_page_hands_back_and_stops(cx: &mut TestAppContext) {
         let (shell, host, cx) = open(cx, with(vec![handing(9)]));
-        open_sheet(&shell, cx);
         shell.update(cx, |shell, cx| shell.open_workspace("task-1", cx));
         let phase = |cx: &mut VisualTestContext| {
             shell.read_with(cx, |shell, _| shell.handoff().map(|handoff| handoff.phase))
@@ -1523,6 +1568,14 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_collapsed_orb_badges_what_the_agent_waits_for() {
+        assert_eq!(amber_badge(&handing(9)), "2FA");
+        assert_eq!(amber_badge(&asking()), "Ask");
+        assert_eq!(amber_agent(&with(vec![working(4)])), None);
+        assert!(amber_agent(&with(vec![working(4), handing(9)])).is_some());
+    }
+
     fn with_archive() -> Snapshot {
         Snapshot {
             archive: (1..=3)
@@ -1545,13 +1598,12 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn the_history_tray_survives_a_diagonal_toward_its_far_corner(cx: &mut TestAppContext) {
-        let (shell, host, cx) = open(cx, with_archive());
-        open_sheet(&shell, cx);
-        let sheet = shell.read_with(cx, |shell, _| shell.sheet_rect());
-        let history = sheet::foot_rect(sheet, Tray::History);
-        let downloads = sheet::foot_rect(sheet, Tray::Downloads);
+    fn tray_survives_a_diagonal(
+        shell: &gpui::Entity<WovenShell>,
+        host: &Recorder,
+        cx: &mut VisualTestContext,
+    ) {
+        let history = shell.read_with(cx, |shell, _| shell.foot_rect(Tray::History));
         let start = Instant::now();
         let apex = Pt::new(history.x + history.width / 2., history.y + 4.);
         shell.update(cx, |shell, cx| {
@@ -1561,7 +1613,7 @@ mod tests {
             shell.read_with(cx, |shell, _| shell.tray()),
             Some(Tray::History)
         );
-        let tray = sheet::tray_rect(sheet, 3);
+        let tray = shell.read_with(cx, |shell, _| shell.tray_rect(Tray::History));
         let goal = Pt::new(tray.right() - 6., tray.y + 6.);
         for step in 1..=10u64 {
             let t = step as f32 / 10.;
@@ -1583,7 +1635,7 @@ mod tests {
             "the tray lists recently closed tabs"
         );
         shell.update(cx, |shell, cx| shell.act(SheetAction::Reopen(101), cx));
-        let away = Pt::new(downloads.x + 2., downloads.bottom() + 20.);
+        let away = Pt::new(history.right() + 400., history.bottom() + 40.);
         shell.update(cx, |shell, cx| {
             shell.pointer_moved(away, start + Duration::from_millis(400), cx)
         });
@@ -1592,19 +1644,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_open_history_tray_survives_a_diagonal_toward_its_far_corner(cx: &mut TestAppContext) {
+        let (shell, host, cx) = open(cx, with_archive());
+        expand(&shell, cx);
+        tray_survives_a_diagonal(&shell, &host, cx);
+    }
+
+    #[gpui::test]
+    fn the_48_px_history_popover_survives_a_diagonal_past_the_hairline(cx: &mut TestAppContext) {
+        let (shell, host, cx) = open(cx, with_archive());
+        let tray = shell.read_with(cx, |shell, _| shell.tray_rect(Tray::History));
+        assert_eq!((tray.x, tray.width), (rail::POP_X, rail::POP_W));
+        tray_survives_a_diagonal(&shell, &host, cx);
+    }
+
+    #[gpui::test]
+    fn leaving_the_48_px_popover_closes_it_after_a_grace(cx: &mut TestAppContext) {
+        let (shell, _, cx) = open(cx, with_archive());
+        let icon = shell.read_with(cx, |shell, _| shell.foot_rect(Tray::Downloads));
+        shell.update(cx, |shell, cx| {
+            let at = Pt::new(icon.x + 4., icon.y + 4.);
+            shell.foot_hovered(Tray::Downloads, at, Instant::now(), cx)
+        });
+        shell.update(cx, |shell, cx| shell.tray_hovered(true, cx));
+        shell.update(cx, |shell, cx| shell.rail_hovered(false, cx));
+        cx.executor().advance_clock(motion::CORRIDOR * 2);
+        cx.run_until_parked();
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.tray()),
+            Some(Tray::Downloads),
+            "the pointer resting on the popover keeps it"
+        );
+        shell.update(cx, |shell, cx| shell.tray_hovered(false, cx));
+        cx.executor().advance_clock(motion::CORRIDOR);
+        cx.run_until_parked();
+        assert_eq!(shell.read_with(cx, |shell, _| shell.tray()), None);
+    }
+
+    #[gpui::test]
     fn passing_over_the_downloads_icon_inside_the_corridor_keeps_history_open(
         cx: &mut TestAppContext,
     ) {
         let (shell, _, cx) = open(cx, with_archive());
-        open_sheet(&shell, cx);
-        let sheet = shell.read_with(cx, |shell, _| shell.sheet_rect());
-        let history = sheet::foot_rect(sheet, Tray::History);
+        expand(&shell, cx);
+        let history = shell.read_with(cx, |shell, _| shell.foot_rect(Tray::History));
         let start = Instant::now();
         let apex = Pt::new(history.x + 2., history.y + 2.);
         shell.update(cx, |shell, cx| {
             shell.foot_hovered(Tray::History, apex, start, cx)
         });
-        let tray = sheet::tray_rect(sheet, 3);
+        let tray = shell.read_with(cx, |shell, _| shell.tray_rect(Tray::History));
         let inside = Pt::new(tray.x + 4., tray.bottom() - 2.);
         shell.update(cx, |shell, cx| {
             shell.foot_hovered(
@@ -1619,7 +1708,7 @@ mod tests {
             Some(Tray::History)
         );
         let later = start + Duration::from_secs(2);
-        let elsewhere = sheet::foot_rect(sheet, Tray::Downloads);
+        let elsewhere = shell.read_with(cx, |shell, _| shell.foot_rect(Tray::Downloads));
         let on = Pt::new(elsewhere.x + 4., elsewhere.bottom() - 2.);
         shell.update(cx, |shell, cx| {
             shell.foot_hovered(Tray::Downloads, on, later, cx)
@@ -1632,9 +1721,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn dragging_a_tab_inside_the_sheet_never_offers_a_split(cx: &mut TestAppContext) {
+    fn dragging_a_tab_inside_the_rail_never_offers_a_split(cx: &mut TestAppContext) {
         let (shell, host, cx) = open(cx, snapshot());
-        open_sheet(&shell, cx);
+        expand(&shell, cx);
         let start = Instant::now();
         shell.update(cx, |shell, cx| {
             shell.press(2, Pt::new(60., 200.));
@@ -1648,12 +1737,12 @@ mod tests {
     }
 
     #[gpui::test]
-    fn dragging_past_the_sheet_onto_the_edge_splits_after_the_dwell(cx: &mut TestAppContext) {
+    fn dragging_past_the_rail_onto_the_edge_splits_after_the_dwell(cx: &mut TestAppContext) {
         let (shell, host, cx) = open(cx, snapshot());
-        open_sheet(&shell, cx);
-        let sheet = shell.read_with(cx, |shell, _| shell.sheet_rect());
+        expand(&shell, cx);
+        let rail = shell.read_with(cx, |shell, _| shell.sheet_rect());
         let start = Instant::now();
-        let edge = Pt::new(sheet.right() + 30., 300.);
+        let edge = Pt::new(rail.right() + 30., 300.);
         shell.update(cx, |shell, cx| {
             shell.press(2, Pt::new(60., 300.));
             shell.drag_to(edge, start, cx);
@@ -1693,13 +1782,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_space_pill_opens_a_jump_list_that_filters_and_switches(cx: &mut TestAppContext) {
+    fn the_space_monogram_opens_a_jump_list_that_filters_and_switches(cx: &mut TestAppContext) {
         let (shell, host, cx) = open(cx, spaced());
         shell.update(cx, |shell, cx| shell.find_space(cx));
         assert_eq!(
             mode(&shell, cx),
-            Mode::Sheet,
-            "the jump list holds the sheet open"
+            Mode::Collapsed,
+            "the jump list floats beside the rail"
         );
         assert!(drawn("Jump to Space", &shell, cx));
         assert!(drawn("+ New Space", &shell, cx));
@@ -1717,21 +1806,28 @@ mod tests {
             *host.sheet.borrow(),
             [SheetAction::FocusPage, SheetAction::SwitchSpace(3)]
         );
-        assert_eq!(
-            mode(&shell, cx),
-            Mode::Hidden,
-            "closing lets the sheet hide"
-        );
         shell.update(cx, |shell, cx| shell.find_space(cx));
         shell.update(cx, |shell, cx| shell.jump_key("escape", None, cx));
         assert!(shell.read_with(cx, |shell, _| shell.jump().is_none()));
     }
 
     #[gpui::test]
+    fn the_wheel_over_the_monogram_steps_spaces_once_per_notch(cx: &mut TestAppContext) {
+        let (shell, _, cx) = open(cx, spaced());
+        let step = |delta: f32, cx: &mut VisualTestContext| {
+            shell.update(cx, |shell, _| shell.wheel_space(delta))
+        };
+        assert_eq!(step(10., cx), None);
+        assert_eq!(step(10., cx), None);
+        assert_eq!(step(25., cx), Some(crate::capsule::SpaceStep::Previous));
+        assert_eq!(step(-39., cx), None);
+        assert_eq!(step(-1., cx), Some(crate::capsule::SpaceStep::Next));
+    }
+
+    #[gpui::test]
     fn a_right_click_on_a_tab_opens_its_menu_and_acts_on_that_tab(cx: &mut TestAppContext) {
         let (shell, host, cx) = open(cx, spaced());
-        open_sheet(&shell, cx);
-        shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(80., 200.), cx));
+        shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(30., 200.), cx));
         for label in [
             "Pin Tab",
             "Add to Favorites",
@@ -1749,7 +1845,7 @@ mod tests {
         shell.update(cx, |shell, cx| shell.act(SheetAction::MoveTab(2, 1), cx));
         assert_eq!(shell.read_with(cx, |shell, _| shell.menu()), None);
         assert_eq!(*host.sheet.borrow(), [SheetAction::MoveTab(2, 1)]);
-        shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(80., 200.), cx));
+        shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(30., 200.), cx));
         assert!(drawn("Pin Tab", &shell, cx));
         cx.simulate_keystrokes("escape");
         assert_eq!(
@@ -1757,23 +1853,11 @@ mod tests {
             None,
             "escape closes the open tab menu"
         );
-        shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(80., 200.), cx));
-        shell.update(cx, |shell, cx| shell.sheet_hovered(false, cx));
-        assert_eq!(
-            mode(&shell, cx),
-            Mode::Sheet,
-            "opening a menu on an unpinned sheet must survive hover exit"
-        );
+        shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(30., 200.), cx));
+        shell.update(cx, |shell, cx| shell.rail_hovered(false, cx));
         assert!(
             shell.read_with(cx, |shell, _| shell.menu()).is_some(),
             "hover exit must not dismiss an open tab menu"
-        );
-        shell.update(cx, |shell, cx| shell.pointer_at(900., cx));
-        assert_eq!(mode(&shell, cx), Mode::Hidden);
-        assert_eq!(
-            shell.read_with(cx, |shell, _| shell.menu()),
-            None,
-            "the menu outlived its sheet"
         );
     }
 
@@ -1787,13 +1871,11 @@ mod tests {
         cx.update(crate::skin::init);
         crate::probe::enable();
         wp::foundation::probe::enable();
-        let (shell, host, cx) = open(cx, spaced());
-        open_sheet(&shell, cx);
-        (shell, host, cx)
+        open(cx, spaced())
     }
 
     fn open_tab_menu(shell: &gpui::Entity<WovenShell>, cx: &mut VisualTestContext) {
-        shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(80., 200.), cx));
+        shell.update(cx, |shell, cx| shell.open_menu(2, Pt::new(30., 200.), cx));
         cx.run_until_parked();
     }
 
@@ -1837,8 +1919,8 @@ mod tests {
         assert!(crate::probe::find("woven-menu-0").is_none());
         assert_eq!(
             mode(&shell, cx),
-            Mode::Sheet,
-            "escape leaves the sheet open"
+            Mode::Collapsed,
+            "escape leaves the rail as it was"
         );
     }
 
@@ -1884,7 +1966,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_menu_in_its_own_window_keeps_the_rail_open(cx: &mut TestAppContext) {
+    fn a_menu_in_its_own_window_survives_its_window_taking_key(cx: &mut TestAppContext) {
         let other = cx.add_window(|_, _| Blank);
         let other_id = other.window_id();
         let (shell, host, cx) = menu_ready(cx);
@@ -1902,14 +1984,8 @@ mod tests {
         assert!(drawn("Pin Tab", &shell, cx), "rows still note their labels");
         let pin = crate::probe::find("woven-menu-0").expect("rows still carry probe marks");
         assert_eq!(pin.label.as_ref(), "Pin Tab");
-        shell.update(cx, |shell, cx| shell.pointer_at(SHEET_RIGHT + 200., cx));
-        shell.update(cx, |shell, cx| shell.sheet_hovered(false, cx));
+        shell.update(cx, |shell, cx| shell.rail_hovered(false, cx));
         cx.run_until_parked();
-        assert_eq!(
-            mode(&shell, cx),
-            Mode::Sheet,
-            "the pointer crossing into the menu's window keeps the rail"
-        );
         assert!(menu_now(&shell, cx).is_some());
         cx.update(|window, _| window.activate_window());
         other
@@ -1926,22 +2002,6 @@ mod tests {
         assert_eq!(menu_now(&shell, cx), None, "escape closes the leased menu");
         let adopted = cx.update(|window, cx| WindowUi::of(window, cx).read(cx).adopted().len());
         assert_eq!(adopted, 0, "closing hands the window back");
-        shell.update(cx, |shell, cx| shell.pointer_at(SHEET_RIGHT + 200., cx));
-        assert_eq!(mode(&shell, cx), Mode::Hidden);
         assert!(host.sheet.borrow().is_empty());
-    }
-
-    #[test]
-    fn the_toast_names_what_the_agent_waits_for() {
-        let mut agent = Agent {
-            site: "linear.app".into(),
-            ..Agent::new("a", "Claude", AgentState::Handoff)
-        };
-        assert_eq!(
-            toast_title(&agent),
-            "Agent paused · Needs you on linear.app"
-        );
-        agent.state = AgentState::Waiting;
-        assert_eq!(toast_title(&agent), "Agent paused · Approval on linear.app");
     }
 }

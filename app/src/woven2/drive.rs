@@ -142,15 +142,16 @@ fn state(cx: &mut App) -> bool {
         return true;
     };
     let snapshot = super::snapshot_of(window.id, cx).unwrap_or_default();
-    let rail_mode = match super::woven_of(window.id).map(|woven| {
+    let rail = super::woven_of(window.id).map(|woven| {
         let woven = woven.read(cx);
-        (woven.pinned(), woven.mode())
-    }) {
+        (woven.mode(), woven.panel_width())
+    });
+    let rail_mode = match rail {
         None => "none",
-        Some((true, _)) => "pinned",
-        Some((false, Mode::Sheet)) => "revealed",
-        Some((false, Mode::Hidden)) => "hidden",
+        Some((Mode::Collapsed, _)) => "collapsed",
+        Some((Mode::Expanded, _)) => "expanded",
     };
+    let rail_width = rail.map_or(0., |(_, width)| width);
     let (modal, field_mode, field_placement) = super::modal::shown_now(cx);
     let settings_room = browser::woven2_settings::settings_room(cx).map(|room| room.name());
     let key_window = key_window(cx);
@@ -170,6 +171,7 @@ fn state(cx: &mut App) -> bool {
         "appearance": appearance(cx),
         "surface": format!("{:?}", snapshot.surface).to_lowercase(),
         "rail_mode": rail_mode,
+        "rail_width": rail_width,
         "space_id": shell.space(),
         "space": snapshot.space.as_ref(),
         "selected": shell.selected(),

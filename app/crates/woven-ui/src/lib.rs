@@ -15,6 +15,7 @@ pub mod model;
 pub mod onboarding;
 pub mod peek;
 pub mod probe;
+pub mod rail;
 pub mod settings;
 pub mod sheet;
 pub mod skin;
@@ -30,5 +31,6 @@ pub use model::{
     ActivityEntry, AgentState, AgentSummary, Ask, Handover, PageState, SecurityVerdict, SiteGrant,
     Snapshot, SpaceSummary, TabInfo, Tier,
 };
+pub use rail::WindowButton;
 pub use view::{Host, SheetAction, WovenShell};
 pub use woven_primitives;

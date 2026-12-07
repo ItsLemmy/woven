@@ -89,6 +89,7 @@ pub struct Cell {
     label: SharedString,
     cue: Option<(SharedString, u32)>,
     look: Look,
+    reveal: f32,
     on_click: Option<OnClick>,
     on_press: Option<OnPress>,
     on_close: Option<OnClick>,
@@ -110,6 +111,7 @@ impl Cell {
             label: label.into(),
             cue: None,
             look: Look::Plain,
+            reveal: 1.,
             on_click: None,
             on_press: None,
             on_close: None,
@@ -123,6 +125,11 @@ impl Cell {
 
     pub fn look(mut self, look: Look) -> Self {
         self.look = look;
+        self
+    }
+
+    pub fn reveal(mut self, reveal: f32) -> Self {
+        self.reveal = reveal.clamp(0., 1.);
         self
     }
 
@@ -182,7 +189,9 @@ impl RenderOnce for Cell {
             Look::Lifted | Look::Well => (theme.ink, FontWeight::MEDIUM),
             Look::Plain | Look::Quiet => (theme.ink2, FontWeight::NORMAL),
         };
-        let closes = self.on_close.is_some();
+        let reveal = self.reveal;
+        let shown = reveal > 0.;
+        let closes = self.on_close.is_some() && reveal >= 1.;
         let close_id = (self.id.clone(), "close");
         let probed = crate::probe::track_id(&self.id, self.label.clone());
         let cell = div()
@@ -197,6 +206,7 @@ impl RenderOnce for Cell {
             .items_center()
             .gap(px(space::CELL_GAP))
             .rounded(px(radius::CELL))
+            .overflow_hidden()
             .text_size(px(text::LABEL))
             .text_color(rgba(label_color))
             .font_weight(weight)
@@ -206,22 +216,24 @@ impl RenderOnce for Cell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .opacity(reveal)
                     .when(closes, |label| {
                         label.group_hover("woven-cell", |label| label.pr(px(CLOSE_ROOM)))
                     })
                     .child(self.label),
             )
             .children(probed)
-            .when_some(self.cue, |cell, (cue, color)| {
+            .when_some(self.cue.filter(|_| shown), |cell, (cue, color)| {
                 cell.child(
                     div()
                         .flex_none()
+                        .opacity(reveal)
                         .text_size(px(text::CUE))
                         .text_color(rgba(color))
                         .child(cue),
                 )
             })
-            .when_some(self.on_close, |cell, on_close| {
+            .when_some(self.on_close.filter(|_| closes), |cell, on_close| {
                 cell.child(
                     div()
                         .id(close_id)

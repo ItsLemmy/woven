@@ -4,13 +4,12 @@ use gpui::{
     Context, ElementId, FontWeight, ParentElement, SharedString, Styled, div, prelude::*, px, rgba,
 };
 
-use crate::cell::LIST_WIDTH;
 use crate::handoff::{NEEDS_YOU, needing};
 use crate::icon::{Icon, icon};
 use crate::model::{AgentState, AgentSummary as Agent, Ask, Tier};
 use crate::thread::short_time;
 use crate::tokens::{Theme, space};
-use crate::view::WovenShell;
+use crate::view::{Morph, WovenShell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -74,9 +73,13 @@ impl WovenShell {
     pub(crate) fn agents_foot(
         &self,
         theme: &'static Theme,
+        morph: Morph,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         let agents = &self.snapshot().agents;
+        let width = crate::rail::row_width(morph.width);
+        let alpha = morph.alpha();
+        let rest = morph.rest();
         let row = row(agents)?;
         let open = self.workspace().map(str::to_string);
         let entries = row.agents.into_iter().map(|agent| {
@@ -103,14 +106,32 @@ impl WovenShell {
                     .rounded_full()
                     .bg(rgba(theme.ink3)),
             };
+            let badge = (amber && rest > 0.).then(|| {
+                div()
+                    .absolute()
+                    .right(px(1.))
+                    .top(px(1.))
+                    .h(px(11.))
+                    .px(px(2.5))
+                    .rounded(px(3.))
+                    .bg(rgba(theme.signal))
+                    .opacity(rest)
+                    .flex()
+                    .items_center()
+                    .text_size(px(7.5))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgba(0xFFFFFFFF))
+                    .child(crate::view::amber_badge(agent))
+            });
             let elem_id = id_of("agent", agent);
             let probed = crate::probe::track_id(&elem_id, words.clone());
             div()
                 .id(elem_id)
                 .relative()
                 .children(probed)
-                .w(px(LIST_WIDTH))
+                .w(px(width))
                 .h(px(ROW))
+                .overflow_hidden()
                 .px(px(space::CELL_PAD))
                 .flex()
                 .items_center()
@@ -130,16 +151,19 @@ impl WovenShell {
                 })
                 .text_color(rgba(if lifted { theme.ink } else { theme.ink2 }))
                 .child(lead)
+                .children(badge)
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
+                        .opacity(alpha)
                         .child(SharedString::from(words)),
                 )
                 .child(
                     div()
                         .flex_none()
+                        .opacity(alpha)
                         .text_size(px(11.))
                         .font_weight(if amber {
                             FontWeight::SEMIBOLD

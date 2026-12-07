@@ -4,7 +4,7 @@ use std::sync::Arc;
 use browser::navigator::{Navigator, Security, Tabs};
 use browser::shell::{
     Archived as Closed, Browser, Command, Download as Fetch, DownloadAction, DownloadState,
-    Folders, MediaAction, Page, Shell,
+    Folders, MediaAction, Page, Shell, WindowButton,
 };
 use gpui::{App, Entity};
 use woven_ui::drag::Side;
@@ -190,6 +190,7 @@ pub(super) fn snapshot(
         media: media(&pages),
         archive: archive(shell.archive()),
         window_width: viewport.width.into(),
+        window_buttons: shell.window_controls_wanted(),
         ..tabs.woven(agents)
     };
     keep_pinned_shut(&mut snapshot, shut);
@@ -296,6 +297,17 @@ pub(super) fn act(shell: &Entity<Shell>, engine: &Engine, action: SheetAction, c
             if with != 0 && with != tab {
                 engine.split_with(tab, with, side == Side::Left, cx);
             }
+        }
+        SheetAction::SaveSidebarWidth(width) => {
+            shell.update(cx, |shell, cx| shell.save_rail_width(width, cx))
+        }
+        SheetAction::WindowButton(button) => {
+            let button = match button {
+                woven_ui::WindowButton::Close => WindowButton::Close,
+                woven_ui::WindowButton::Minimize => WindowButton::Minimize,
+                woven_ui::WindowButton::Zoom => WindowButton::Zoom,
+            };
+            shell.update(cx, |shell, cx| shell.press_window_button(button, cx));
         }
     }
 }
