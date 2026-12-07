@@ -10,6 +10,7 @@ pub mod extensions;
 pub mod firefox;
 pub mod found;
 pub mod html;
+pub mod ilo;
 pub mod plan;
 pub mod read;
 pub mod safari;

@@ -346,7 +346,8 @@ fn restore_spaces(window: bc::bc_id, shell: WindowHandle<Shell>, cx: &mut App) -
     let notes = browser::updates::notes_to_open(notes, std::path::Path::new(&profile_dir()));
     let onboarding = std::env::var("BROWSER_ONBOARDING").ok();
     let url = std::env::var("BROWSER_URL").ok();
-    match (url, !restored) {
+    let choices = browser::woven2_onboarding::choices_file();
+    match (url, browser::woven2_onboarding::due(restored, &choices)) {
         (Some(url), _) => open_tab(window, &url),
         (None, true) if links.is_empty() && notes.is_none() => {
             let browser = shell
@@ -375,7 +376,13 @@ pub(crate) fn open_woven_onboarding(
     cx: &mut App,
 ) {
     use browser::woven2_onboarding::{self, Shelled};
-    let backend = Rc::new(Shelled(browser.clone()));
+    let popup = Rc::new(move |url: &str, cx: &mut App| {
+        little_ilo::open_links_in_little(window, vec![url.to_string()], cx)
+    });
+    let backend = Rc::new(Shelled {
+        browser: browser.clone(),
+        popup,
+    });
     let done = move |finished: woven2_onboarding::Finished, cx: &mut App| {
         let prefs = woven2_onboarding::ui2_prefs_of(
             &finished.state,
@@ -389,7 +396,8 @@ pub(crate) fn open_woven_onboarding(
         }
         log!("browser: onboarding finished");
     };
-    if let Some(onboarding) = woven2_onboarding::open_onboarding_window(backend, done, cx) {
+    let closed = |cx: &mut App| window_opening::onboarding_ended(cx);
+    if let Some(onboarding) = woven2_onboarding::open_onboarding_window(backend, done, closed, cx) {
         cx.defer(move |cx| {
             _ = onboarding.update(cx, |_, window, _| window.activate_window());
             log!("browser: onboarding window in front");

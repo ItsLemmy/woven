@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use super::found::Found;
 use super::read::ReadError;
 use super::sources::Source;
-use super::{arc, ardia, dia, zen};
+use super::{arc, ardia, dia, ilo, zen};
 
 pub fn files(source: &Source) -> Vec<PathBuf> {
     match source.browser.name {
@@ -11,6 +11,7 @@ pub fn files(source: &Source) -> Vec<PathBuf> {
         "Dia" => dia::files(source),
         "Zen" => zen::files(source),
         "Ardia" => ardia::files(source),
+        "ilo" => ilo::files(source),
         _ => Vec::new(),
     }
 }
@@ -25,6 +26,7 @@ pub fn read(source: &Source) -> Result<Option<Found>, ReadError> {
         "Dia" => dia::read(source),
         "Zen" => zen::read(source),
         "Ardia" => ardia::read(source),
+        "ilo" => ilo::read(source),
         _ => Ok(None),
     }
 }
