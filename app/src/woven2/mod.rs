@@ -67,6 +67,14 @@ fn snapshot_of(window: bc::bc_id, cx: &App) -> Option<Snapshot> {
     Some(woven.read(cx).snapshot().clone())
 }
 
+pub(crate) fn active(window: bc::bc_id) -> bool {
+    live(window).is_some()
+}
+
+pub(crate) fn sidebar_visible(window: bc::bc_id, cx: &App) -> bool {
+    woven_of(window).is_some_and(|woven| woven.read(cx).mode() == woven_ui::Mode::Sheet)
+}
+
 pub(crate) fn open_downloads(window: bc::bc_id, cx: &mut App) -> bool {
     let Some(woven) = woven_of(window) else {
         return false;

@@ -337,6 +337,7 @@ pub struct OneField {
     suggestions: Vec<Suggestion>,
     picked: Option<usize>,
     surface: SurfaceStyle,
+    private: bool,
     focus_handle: FocusHandle,
 }
 
@@ -742,6 +743,7 @@ impl OneField {
             suggestions: Vec::new(),
             picked: None,
             surface: SurfaceStyle::default(),
+            private: false,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -812,7 +814,23 @@ impl OneField {
         window.focus(&focus, cx);
     }
 
+    pub fn set_private(&mut self, private: bool, cx: &mut Context<Self>) {
+        if self.private == private {
+            return;
+        }
+        self.private = private;
+        if private {
+            self.set_mode(FieldMode::Search, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub fn set_mode(&mut self, mode: FieldMode, cx: &mut Context<Self>) {
+        let mode = match self.private {
+            true => FieldMode::Search,
+            false => mode,
+        };
         self.mode = mode;
         self.picked = None;
         self.composer.menu = None;
@@ -864,7 +882,7 @@ impl OneField {
             false => 0,
         };
         match keys.key.as_str() {
-            "tab" if !keys.modifiers.platform && !keys.modifiers.control => {
+            "tab" if !self.private && !keys.modifiers.platform && !keys.modifiers.control => {
                 self.set_mode(self.mode.toggled(), cx)
             }
             "down" if count > 0 => {
@@ -1158,8 +1176,10 @@ impl Render for OneField {
                     .text_color(rgba(theme.ink))
                     .child(self.input.clone()),
             )
-            .child(keycap(theme, "Tab"))
-            .child(self.toggle(theme, cx))
+            .when(!self.private, |bar| {
+                bar.child(keycap(theme, "Tab"))
+                    .child(self.toggle(theme, cx))
+            })
             .child(self.send(theme, cx));
         let asking = self.mode == FieldMode::Ask;
         let menu = (self
@@ -1521,6 +1541,22 @@ mod tests {
             [FieldAction::Submit(Submit::Search(
                 "https://second.example".into()
             ))]
+        );
+    }
+
+    #[gpui::test]
+    fn private_one_field_stays_in_search_and_hides_ask(cx: &mut TestAppContext) {
+        let (field, _, cx) = open(Placement::NewTab, cx);
+        field.update(cx, |field, cx| {
+            field.set_mode(FieldMode::Ask, cx);
+            field.set_private(true, cx);
+        });
+        assert_eq!(field.read_with(cx, |f, _| f.mode()), FieldMode::Search);
+        cx.simulate_keystrokes("tab");
+        assert_eq!(
+            field.read_with(cx, |f, _| f.mode()),
+            FieldMode::Search,
+            "Tab must not enter Ask mode in Private windows"
         );
     }
 }

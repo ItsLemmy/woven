@@ -576,6 +576,9 @@ impl CapsuleView {
     }
 
     pub fn hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if !hovered && self.anim.is_some() && matches!(self.shape(), Shape::Pill { .. }) {
+            return;
+        }
         let was = matches!(self.shape(), Shape::Pill { .. });
         if self.capsule.hover(hovered) {
             self.sync_morph(was);
@@ -812,8 +815,8 @@ impl CapsuleView {
 
     fn notch(&self, theme: &'static Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let rim = match glass::dark(theme) {
-            true => 0x0F172A55,
-            false => 0xFFFFFF99,
+            true => 0xFFFFFF55,
+            false => 0x0F172A55,
         };
         div()
             .id("woven-capsule-notch")
@@ -1429,6 +1432,7 @@ impl Render for CapsuleView {
         };
         let pill = div()
             .id("woven-capsule-pill")
+            .pt(px(top))
             .flex()
             .justify_center()
             .on_hover(cx.listener(|view, hovered: &bool, _, cx| view.hover(*hovered, cx)))
@@ -1450,7 +1454,6 @@ impl Render for CapsuleView {
             .id("woven-capsule")
             .track_focus(&self.focus_handle)
             .size_full()
-            .pt(px(top))
             .flex()
             .flex_col()
             .items_center()
@@ -1902,6 +1905,35 @@ mod tests {
                 CapsuleAction::StepSpace(SpaceStep::Previous),
                 CapsuleAction::StepSpace(SpaceStep::Next)
             ]
+        );
+    }
+
+    #[gpui::test]
+    fn notch_open_animation_ignores_stale_hover_exit(cx: &mut TestAppContext) {
+        let (view, _, cx) = open(secure(), cx);
+        view.update(cx, |view, cx| {
+            view.set_probe(
+                TopBarProbe {
+                    top_center_occupied: true,
+                    header_height_px: 0.,
+                },
+                RestPreference::Smart,
+                cx,
+            );
+        });
+        assert_eq!(view.read_with(cx, |view, _| view.shape()), Shape::Notch);
+        view.update(cx, |view, cx| view.hover(true, cx));
+        assert!(matches!(
+            view.read_with(cx, |view, _| view.shape()),
+            Shape::Pill { .. }
+        ));
+        view.update(cx, |view, cx| view.hover(false, cx));
+        assert!(
+            matches!(
+                view.read_with(cx, |view, _| view.shape()),
+                Shape::Pill { .. }
+            ),
+            "stale hover exit during open animation must not collapse the notch"
         );
     }
 }

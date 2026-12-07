@@ -53,6 +53,9 @@ pub trait Host {
     }
     fn closed(&self, window: u64, closed: Closed, undone: bool, cx: &mut App);
     fn tooltip(&self, tip: Option<(Tip, Anchor)>, cx: &mut App);
+    fn external_controls(&self, _window: u64) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1108,49 +1111,57 @@ impl Render for LinkPreview {
                 card.child(frame.absolute().size_full())
             }
         };
-        let site = site_of(&shown.url).to_string();
-        let site = (!site.is_empty()).then(|| (site.into(), shown.favicon.clone()));
-        let lift = shadow(Level::Popover);
-        let keep = button(
-            ("link-preview-keep", "icons/maximize.svg", Leave::Keep),
-            &palette,
-            lift.clone(),
-        );
-        let close = button(
-            ("link-preview-close", "icons/x.svg", Leave::Close),
-            &palette,
-            lift.clone(),
-        );
-        let row = controls_over(card_frame);
-        let controls = div()
-            .absolute()
-            .left(row.left())
-            .top(row.top())
-            .w(row.size.width)
-            .h(row.size.height)
-            .flex()
-            .items_center()
-            .gap(px(BUTTON_GAP))
-            .opacity(pose.card)
-            .children(site.map(|site| site_plate(site, &palette, lift)))
-            .child(div().flex_1())
-            .child(
-                keep.on_hover(cx.listener(|preview, hovered, window, cx| {
-                    preview.hover_button(Leave::Keep, *hovered, window.viewport_size(), cx);
-                }))
-                .on_click(cx.listener(|preview, _, _, cx| {
-                    preview.keep("button", cx);
-                })),
-            )
-            .child(
-                close
-                    .on_hover(cx.listener(|preview, hovered, window, cx| {
-                        preview.hover_button(Leave::Close, *hovered, window.viewport_size(), cx);
+        let controls = (!self.host.external_controls(shown.window)).then(|| {
+            let site = site_of(&shown.url).to_string();
+            let site = (!site.is_empty()).then(|| (site.into(), shown.favicon.clone()));
+            let lift = shadow(Level::Popover);
+            let keep = button(
+                ("link-preview-keep", "icons/maximize.svg", Leave::Keep),
+                &palette,
+                lift.clone(),
+            );
+            let close = button(
+                ("link-preview-close", "icons/x.svg", Leave::Close),
+                &palette,
+                lift.clone(),
+            );
+            let row = controls_over(card_frame);
+            div()
+                .absolute()
+                .left(row.left())
+                .top(row.top())
+                .w(row.size.width)
+                .h(row.size.height)
+                .flex()
+                .items_center()
+                .gap(px(BUTTON_GAP))
+                .opacity(pose.card)
+                .children(site.map(|site| site_plate(site, &palette, lift)))
+                .child(div().flex_1())
+                .child(
+                    keep.on_hover(cx.listener(|preview, hovered, window, cx| {
+                        preview.hover_button(Leave::Keep, *hovered, window.viewport_size(), cx);
                     }))
                     .on_click(cx.listener(|preview, _, _, cx| {
-                        preview.close(dismissal::Close::new(Why::CloseCommand, By::Pointer), cx);
+                        preview.keep("button", cx);
                     })),
-            );
+                )
+                .child(
+                    close
+                        .on_hover(cx.listener(|preview, hovered, window, cx| {
+                            preview.hover_button(
+                                Leave::Close,
+                                *hovered,
+                                window.viewport_size(),
+                                cx,
+                            );
+                        }))
+                        .on_click(cx.listener(|preview, _, _, cx| {
+                            preview
+                                .close(dismissal::Close::new(Why::CloseCommand, By::Pointer), cx);
+                        })),
+                )
+        });
         let dim = div()
             .id("link-preview-dim")
             .absolute()
@@ -1173,7 +1184,7 @@ impl Render for LinkPreview {
                 .size_full(),
             ),
         };
-        let preview = div().absolute().size_full().child(card).child(controls);
+        let preview = div().absolute().size_full().child(card).children(controls);
         root.child(dim).child(scaled(preview, pose.scale, about))
     }
 }

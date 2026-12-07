@@ -283,18 +283,25 @@ impl CapsuleHost for PillHost {
             CapsuleAction::FindStep(FindStep::Previous) => self.find(tab, false),
             CapsuleAction::FindStep(FindStep::Close) => {
                 self.query.borrow_mut().clear();
+                let ui_view = self.ui_view;
                 unsafe {
                     bc::bc_tab_find_close(tab);
                     #[cfg(target_os = "macos")]
-                    platform::host_release_find_bar_keyboard(self.ui_view);
-                    platform::host_show_find_bar(self.ui_view, false);
+                    platform::host_release_find_bar_keyboard(ui_view);
+                    platform::host_show_find_bar(ui_view, false);
                     if tab != 0 {
                         bc::bc_window_focus_page(self.window);
+                        #[cfg(target_os = "macos")]
+                        platform::host_focus_page_view(ui_view);
                     }
                 }
                 let window = self.window;
                 if tab != 0 {
-                    cx.defer(move |_| unsafe { bc::bc_window_focus_page(window) });
+                    cx.defer(move |_| unsafe {
+                        bc::bc_window_focus_page(window);
+                        #[cfg(target_os = "macos")]
+                        platform::host_focus_page_view(ui_view);
+                    });
                 }
             }
             CapsuleAction::Mute(muted) => self.engine.set_muted(tab, muted, cx),
@@ -693,6 +700,8 @@ pub(crate) fn open_site_controls(window: bc::bc_id, tab: u64, cx: &mut App) -> b
                     #[cfg(target_os = "macos")]
                     platform::host_release_find_bar_keyboard(pill.ui_view);
                     bc::bc_window_focus_page(window);
+                    #[cfg(target_os = "macos")]
+                    platform::host_focus_page_view(pill.ui_view);
                 }
             }
         }

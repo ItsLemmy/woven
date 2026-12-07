@@ -555,6 +555,13 @@ pub trait Browser {
         _ = cx;
         false
     }
+    fn woven_active(&self) -> bool {
+        false
+    }
+    fn woven_sidebar_visible(&self, cx: &App) -> bool {
+        _ = cx;
+        false
+    }
     fn open_downloads(&self, cx: &mut App) -> bool {
         _ = cx;
         false

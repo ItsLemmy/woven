@@ -1160,6 +1160,7 @@ impl WovenShell {
         Some(
             solid(theme, 16.)
                 .id("woven-jump")
+                .occlude()
                 .absolute()
                 .left(px(JUMP_INSET))
                 .right(px(JUMP_INSET))
@@ -1277,7 +1278,10 @@ impl WovenShell {
             true => {
                 let mut rows = vec![
                     row("woven-menu-back".into(), "‹ Move to Space".into(), None)
-                        .on_click(cx.listener(|shell, _, _, cx| shell.menu_spaces(false, cx)))
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            cx.stop_propagation();
+                            shell.menu_spaces(false, cx);
+                        }))
                         .into_any_element(),
                     menu_sep(theme).into_any_element(),
                 ];
@@ -1292,7 +1296,8 @@ impl WovenShell {
                                 None,
                             )
                             .on_click(cx.listener(move |shell, _, _, cx| {
-                                shell.act(SheetAction::MoveTab(tab, id), cx)
+                                cx.stop_propagation();
+                                shell.act(SheetAction::MoveTab(tab, id), cx);
                             }))
                             .into_any_element()
                         }),
@@ -1311,13 +1316,15 @@ impl WovenShell {
                             match menu_action(item, tab) {
                                 Some(action) => shown
                                     .on_click(cx.listener(move |shell, _, _, cx| {
-                                        shell.act(action.clone(), cx)
+                                        cx.stop_propagation();
+                                        shell.act(action.clone(), cx);
                                     }))
                                     .into_any_element(),
                                 None => shown
-                                    .on_click(
-                                        cx.listener(|shell, _, _, cx| shell.menu_spaces(true, cx)),
-                                    )
+                                    .on_click(cx.listener(|shell, _, _, cx| {
+                                        cx.stop_propagation();
+                                        shell.menu_spaces(true, cx);
+                                    }))
                                     .into_any_element(),
                             }
                         }
@@ -1331,6 +1338,7 @@ impl WovenShell {
         Some(
             solid(theme, 14.)
                 .id("woven-tab-menu")
+                .occlude()
                 .absolute()
                 .left(px(origin.x))
                 .top(px(origin.y))
@@ -1339,6 +1347,7 @@ impl WovenShell {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(cx.listener(|shell, _, _, cx| shell.close_menu(cx)))
                 .children(rows),
         )
