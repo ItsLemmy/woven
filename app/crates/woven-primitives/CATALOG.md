@@ -15,23 +15,24 @@ Headless, themeable GPUI primitives: `use woven_primitives as wp;` then `wp::ini
 | `corridor` | `HoverCorridor`, `Verdict`, `SLACK` | pure. Safe-triangle hover corridor from trigger to its floating content. |
 | `dismiss` | `DismissStack`, `LayerOptions`, `LayerToken`, `LayerId`, `DismissOn`, `Escape`, `Close`, `Why`, `By`, `press_closes` | Per-window layer stack: escape routing, outside-press rules (primary button only; a press outside a modal first closes the dismissible popup above it), close reasons and policies (`POPOVER`, `MENU`, `MODAL`, `ALERT`, `TOOLTIP`). |
 | `drag` | `DragSession`, `DRAG_THRESHOLD`, `scrub`, `scrub_with_end` | Pointer drag threshold session (pure) plus window-level scrub helpers for sliders and splitters. |
-| `focus` | `FocusScope`, `FocusReturn`, `Returned`, `Remembered`, `GiveFocus`, `focus_handle`, `keyed_focus`, `tab_keys` | Tab-wrapping focus scope, focus restore on overlay close, and keyed persistent focus handles for `RenderOnce` primitives. |
+| `focus` | `FocusScope`, `FocusReturn`, `Returned`, `Remembered`, `GiveFocus`, `focus_handle`, `keyed_focus`, `keep_focus`, `tab_keys` | Tab-wrapping focus scope, focus restore on overlay close, keyed persistent focus handles for `RenderOnce` primitives, and `keep_focus` (a left press that never moves focus). |
 | `highlight` | `Highlight` | pure. Active-descendant highlight that tracks pointer vs keyboard source. |
 | `hover` | `Hovering`, `hoverable`, `hoverable_with_ancestors`, `hover_enter`, `hover_leave`, `hover_close`, `OnHoverChange` | Wires `Intent`, `HoverGroup` and `HoverCorridor` to element hover events with one-shot timers. |
 | `hover_intent` | `Intent`, `HoverGroup`, `Next` | pure. Open delay, grace and warm-group timing for tooltips and hover cards. |
 | `modal` | `Modal` (`on_open_change_complete`) | Modal overlay builder (scrim, side, focus, settling) on top of `popup::drive`; used by dialogs and sheets. A backdrop dismiss needs the press to start and end outside. |
 | `modality` | `Modality`, `FocusModality`, `modality`, `is_keyboard`, `is_touch`, `focus_ring`, `focus_ring_inset` | Tracks keyboard/pointer/touch input to show focus rings only for keyboard. |
-| `motion` | `Curve`, `SMALL`, `LARGE`, `cubic_bezier`, `eased`, `small`, `large`, `now`, `start`, `scale`, `offset`, `Transition`, `Shown`, `drive`, `reveal` | Motion durations and easing curves; pure progress maths plus reduced-motion aware starts; `now(cx)` is the executor clock every primitive reads; `Transition` + `drive` + `reveal` give a measured-height `Presence` reveal (accordion, collapsible, scroll-area bars). |
+| `motion` | `Curve`, `SMALL`, `LARGE`, `cubic_bezier`, `eased`, `small`, `large`, `now`, `start`, `scale`, `offset`, `Transition`, `Shown`, `drive`, `reveal`, `SNAPPY`, `Spring`, `Glide`, `glide`, `Shake`, `shake`, `shake_offset`, `SHAKE_DURATION`, `SHAKE_AMPLITUDE`, `PRESS_SCALE`, `Scaled`, `scaled` | Motion durations and easing curves; pure progress maths plus reduced-motion aware starts; `now(cx)` is the executor clock every primitive reads; `Transition` + `drive` + `reveal` give a measured-height `Presence` reveal (accordion, collapsible, scroll-area bars). `Spring` (pure, on gpui's `SpringConfig`) snaps on its first value and under reduced motion, keeps velocity when retargeted; `glide` drives a keyed `Glide` on the executor clock with one settle timer per change and none at rest (switch thumb). `shake` drives a keyed `Shake` (180 ms damped horizontal swing, 5 px) when its trigger changes: never on mount, one settle timer while moving, none at rest, still under reduced motion (invalid-field feedback). `scaled(child, factor)` paints its child through `window.with_scale` about its centre with no layout or hit-test change; it is the identity at a factor of 1, under reduced motion, or inside another `Scaled`. `PRESS_SCALE` is the 0.97 press scale. |
 | `overlay` | `OverlayHost`, `OverlaySurface`, `OverlaySpec`, `OverlayKind`, `AnchorSource`, `Backdrop`, `FocusPolicy`, `OverlayCx`, `Closer`, `InWindowHost`, `Fill` | Host-agnostic overlay description, so a host may render overlays in another window. |
 | `placement` | `Placement`, `Side`, `Align`, `Collision`, `PlaceInput`, `Placed`, `place` | pure. Flip/shift/clamp placement maths for popper surfaces. |
 | `popper` | `Popper`, `popper`, `PopperOptions`, `AnchorHandle` (`keyed`), `PopperPaint`, `viewport_anchor`, `slide_offset` | Positioned floating element with arrow, driven by `placement`. |
 | `popup` | `Popup` (`on_open_change_complete`), `LayerConfig`, `LayerState`, `SurfaceFn`, `CloseFn`, `OpenChangeFn` | Anchored overlay lifecycle: layer, presence, focus return, popper; the only way primitives open anchored overlays. `on_open_change_complete` fires once enter or exit motion settles. |
 | `presence` | `Presence`, `Phase` | pure. Mount/unmount phases with enter/exit progress. |
-| `press` | `pressable`, `TriggerWiring`, `TriggerElement`, `HoldRepeat`, `hold_to_repeat`, `assistive_click`, `HOLD_DELAY`, `HOLD_EVERY`, `OnPress` | Press handling (click, space, enter), overlay trigger wiring, and hold-to-repeat. |
+| `press` | `pressable`, `hit_slop_layer`, `TriggerWiring`, `TriggerElement`, `HoldRepeat`, `hold_to_repeat`, `assistive_click`, `HOLD_DELAY`, `HOLD_EVERY`, `OnPress` | Press handling (click, space, enter), overlay trigger wiring, and hold-to-repeat. `hit_slop_layer` adds an invisible absolute layer extending a control's click target by a slop on every side with no layout shift; clicks inside the visual box press once. |
 | `range` | `snap_step`, `decimals`, `round_to` | pure. Numeric step snapping and precision for sliders, number fields and future numeric controls. |
 | `probe` | `Mark`, `enable`, `track`, `marks`, `find`, `find_in` | Test and capture marks recording element bounds by id. |
 | `roving` | `RovingFocus`, `Rove`, `rove`, `rove_on`, `focus_key`, `focused_key` | Roving-tabindex focus set (one tab stop, disabled items, arrow stepping); `rove` syncs focus then moves to the key a picker (or `Rove::pick`) chooses, `rove_on` binds that to an action; entity helpers move focus to a key or read the synced focused key. |
 | `selection` | `SelectionModel`, `SelectionMode` | pure. Single/multiple selection with anchor, range extend (a new range replaces the last one and keeps what was selected before it), `select_all`, `toggle_select_all`. |
+| `slide` | `Slide`, `slide`, `Sliding` (`item`, `frame`, `ghost`, `ghost_box`) | Measured gliding indicator for tabs and segmented controls: rests inside its selected item; on a selection change it springs a ghost box from the old item's rect to the new one; snaps on resize, unmeasured items and reduced motion. |
 | `settling` | `Settling`, `SETTLING` | pure. Settling-window clock (e.g. suppress clicks right after open). |
 | `styling` | `Styling<S, P>`, `Primitive`, `part_id`, `item_id`, `part_item_id`, `impl_primitive!` | Theme recipe, part closures and `Styled` refinement layering for every primitive. |
 | `theme` | `Theme`, `ThemeMode`, `ThemeColors`, `ThemeRadii`, `ThemeSpace`, `ThemeText`, `ThemeShadows`, `ThemeMotion`, `ThemeSizes`, `RING_ALPHA`, `CORRIDOR` | Tokens only; `Theme::of/set/set_for_window`, `light`, `dark`, focus-ring shadows. |
@@ -43,7 +44,7 @@ Headless, themeable GPUI primitives: `use woven_primitives as wp;` then `wp::ini
 | Module | Main types / fns | What it does |
 |---|---|---|
 | `text::buffer` | `TextBuffer` | pure. Grapheme-aware text, selection, IME marked range, undo/redo, UTF-16 offsets, max length. |
-| `text::input` | `TextInput`, `TextEvent`, `TextMode`, `TextFilter` | Entity that owns editing state, IME (`EntityInputHandler`), mask, multiline, caret blink; source of truth for text. |
+| `text::input` | `TextInput`, `TextEvent`, `TextMode`, `TextFilter`, `TextTransform` | Entity that owns editing state, IME (`EntityInputHandler`), mask, multiline, caret blink, typed/paste `set_transform`; source of truth for text. |
 | `text::hooks` | `TextHooks`, `keyed_input`, `wire_text`, `focus_input` | Keyed `TextInput` for `RenderOnce` fields plus change/submit/cancel/blur hooks rewired every frame. |
 | `text::element` | `TextElement`, `TextPrepaint`, `CARET_WIDTH` | Paints text, selection and caret for a `TextInput`; hit-tests positions. |
 | `text::keys` | `bindings`, `bind_keys`, `MULTILINE` | Text actions bound under the `WpTextInput` context (`woven_text::*`). |
@@ -55,21 +56,24 @@ Area init binds `selectable_text` keys. Shared helpers in `controls::support`.
 
 | Primitive | Path | Role | Key behaviours | Built on |
 |---|---|---|---|---|
-| `Button` | `controls::button` | Button | Space/Enter press; variants, loading, settling guard | `pressable`, `TriggerWiring`, `Settling` |
-| `IconButton` | `controls::icon_button` | Button (via `Button`) | Icon-only `Button` with required aria label | `Button`, `TriggerWiring`, `Settling` |
+| `Button` | `controls::button` | Button | Space/Enter press; variants, loading, settling guard; `hit_slop`; `press_scale` (default 0.97 while held, 1 opts out) | `pressable`, `TriggerWiring`, `Settling` |
+| `IconButton` | `controls::icon_button` | Button (via `Button`) | Icon-only `Button` with required aria label; `hit_slop`; `press_scale` | `Button`, `TriggerWiring`, `Settling` |
 | `Link` | `controls::link` | Link | Enter activates; `href`, underline, disabled | `pressable` |
-| `Toggle` | `controls::toggle` | Button | Two-state pressed button; space/enter | `Controlled`, `pressable` |
+| `Toggle` | `controls::toggle` | Button | Two-state pressed button; space/enter; `press_scale` (default 0.97 while held) | `Controlled`, `pressable` |
 | `ToggleGroup` | `controls::toggle_group` | Group (items Button) | Single or multiple; arrows move focus | `Controlled`, `RovingFocus`, `pressable` |
-| `Checkbox` | `controls::checkbox` | CheckBox | Space toggles; indeterminate tri-state (`Toggled`); `read_only` | `Controlled`, `pressable` |
+| `Checkbox` | `controls::checkbox` | CheckBox | Space toggles; indeterminate tri-state (`Toggled`); `read_only`; `hit_slop` | `Controlled`, `pressable` |
 | `CheckboxGroup` | `controls::checkbox_group` | Group | Values set; parent checkbox reflects children; `read_only` | `Controlled`, `Bound` |
-| `Switch` | `controls::switch` | Switch | Space toggles on/off; `read_only` | `Controlled`, `pressable` |
+| `Switch` | `controls::switch` | Switch | Space toggles on/off; `read_only`; `hit_slop`; thumb springs (`SwitchSnapshot::progress`) | `Controlled`, `pressable`, `glide` |
 | `RadioGroup` | `controls::radio_group` (item `RadioItem`) | RadioGroup, RadioButton | Arrows move and select; roving single stop; `read_only` | `Controlled`, `RovingFocus`, `WpRoving` |
 | `Slider` | `controls::slider` (also `Scale`, `Thumb`) | Group, Slider | Arrows/page/home/end, drag scrub, marks, vertical, rtl; `read_only` | `Controlled`, `DragSession`, `scrub_with_end`, `WpRange` |
 | `RangeSlider` | `controls::slider` | Group, Slider | Two thumbs with `min_gap`; `on_commit` on release; `read_only` | `Controlled`, `DragSession`, `WpRange` |
 | `NumberField` | `controls::number_field` (`NumberModel`, `Format`) | SpinButton (steppers Button) | Up/down step, page large step, hold-repeat, scrub, parse/format; `read_only` | `Controlled`, `TextInput`, `hold_to_repeat`, `DragSession`, `WpRange` |
 | `Field` | `controls::field` (`FieldProps`) | Group | Label, description, error wrapper for any control | `a11y::node` |
-| `TextField` | `controls::text_field` | TextInput | Single/multi-line; submit, cancel, blur; mask, affixes; `read_only` | `TextInput`, `TextElement` |
+| `TextField` | `controls::text_field` | TextInput | Single/multi-line; submit, cancel, blur; mask, affixes; `read_only`; input shakes when an error appears (`shake_on_error`, `shake_nonce`) | `TextInput`, `TextElement` |
+| `SegmentedControl` | `controls::segmented_control` (`SegmentedItem`) | RadioGroup, RadioButton | Arrows select (rtl, vertical, `looping`), home/end, single stop, never deselects; `read_only`, `size`; indicator glides (`gliding`) | `Controlled`, `RovingFocus`, `WpRoving`, `slide` |
 | `SearchField` | `controls::search_field` | SearchInput (clear Button) | Clear button empties and fires `on_clear` | `TextInput`, `pressable` |
+| `PasswordInput` | `controls::password_input` (`Reveal`) | PasswordInput, TextInput when revealed (toggle Button) | Masked by default, copy blocked while masked; toggle (`Reveal::Toggle`) or press-and-hold (`Reveal::Hold`) reveal keeps the caret in the input; Space/Enter flip a focused toggle; ignored while composing; `read_only`; input shakes when an error appears (`shake_on_error`, `shake_nonce` re-shakes a repeated error) | `Controlled`, `TextInput`, `pressable` |
+| `ColorPicker` | `controls::color_picker` (`Swatch`, `Channel`, `normalize_hex`, `parse_hex`, `to_hex`) | Group (swatches RadioGroup, RadioButton; Slider per channel) | Swatch grid is one stop, arrows move focus only, Space/Enter/click choose; hex field normalizes pastes and fires at 6 or 8 digits, reverts on blur; HSL/alpha sliders keep hue and saturation through black, white and grey; `on_commit`; `read_only` | `Controlled`, `RovingFocus`, `CollectionNav`, `TextInput`, `Slider` |
 | `SelectableText` | `controls::selectable_text` (`Selection`, `Spot`) | Label | Read-only selectable text; copy, select-all; spans | `keyed`, `WpSelectableText` keys |
 
 ## Overlays
@@ -110,7 +114,7 @@ Area init binds splitter arrows/home/end/enter and sortable escape (`WpSplitter`
 
 | Primitive | Path | Role | Key behaviours | Built on |
 |---|---|---|---|---|
-| `Tabs` | `navigation::tabs` (`Tab`, `Activation`) | TabList, Tab, TabPanel | Arrows/home/end rove; auto or manual activation; vertical; `slot` interleaves headings/spacers/dividers that arrows and selection skip | `Controlled`, `RovingFocus`, `WpRoving` |
+| `Tabs` | `navigation::tabs` (`Tab`, `Activation`) | TabList, Tab, TabPanel | Arrows/home/end rove; auto or manual activation; vertical; `slot` interleaves headings/spacers/dividers that arrows and selection skip; indicator glides between tabs (`gliding`, on by default) | `Controlled`, `RovingFocus`, `WpRoving`, `slide` |
 | `Accordion` | `navigation::accordion` (`AccordionItem`) | Button, Region, Group | Single/multiple, collapsible; arrows/home/end between headers | `Controlled`, `RovingFocus`, `motion::{drive, reveal}` (`Presence`) |
 | `Collapsible` | `navigation::collapsible` | Group, Button, Region | Space/Enter toggles open; disabled | `Controlled`, `keyed` |
 | `Toolbar` | `navigation::toolbar` (`ToolbarItem`) | Toolbar, Button, Splitter | One tab stop; arrows rove; separators; vertical | `RovingFocus`, `WpRoving` |
@@ -132,9 +136,9 @@ Only helpers used by a single area stay in its `support.rs`; anything a second a
 
 | Area | Notable pub items in `support.rs` |
 |---|---|
-| `controls::support` | `ControlSize`, `RenderFn`, `render_fn`, `focusable`, `by_enter`, `Choice`, `roving`, `roving_handle`, `ordered` |
+| `controls::support` | `ControlSize`, `RenderFn`, `render_fn`, `focusable`, `by_enter`, `Choice`, `roving`, `roving_handle`, `ordered`, `select_to`, `arrow` |
 | `overlays::support` | `Content`, `TriggerFn`, `trigger_fn`, `content_fn`, `open_state`, `closer`, `tooltip_group`, `surface`, `card`, `modal_surface`, `Tone`, `button`, `arrow`, `shortcut_text`, `aria_shortcut` |
-| `collections::support` | `part`, `typed`, `keep_focus`, `highlighted`, `Slice`, `Subset`, `first_open`, `last_open`, `SetIndex`, `RankCache`, `KeySelection`, `selectable`, `ordered`, `same_keys` |
+| `collections::support` | `part`, `typed`, `keep_focus` (re-export of `focus::keep_focus`), `highlighted`, `Slice`, `Subset`, `first_open`, `last_open`, `SetIndex`, `RankCache`, `KeySelection`, `selectable`, `ordered`, `same_keys` |
 | `navigation::support` | `Render`, `render_fn` |
 
 ## Testing

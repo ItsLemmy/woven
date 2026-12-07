@@ -1,9 +1,12 @@
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window};
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, IntoElement, Pixels, RenderOnce, SharedString, Window,
+};
 
 use crate::controls::button::{Button, ButtonPart, ButtonSnapshot, ButtonVariant};
 use crate::controls::support::{ControlSize, RenderFn, render_fn};
+use crate::foundation::motion::PRESS_SCALE;
 use crate::foundation::press::{OnPress, TriggerElement, TriggerWiring};
 use crate::foundation::settling::Settling;
 use crate::foundation::styling::Styling;
@@ -18,6 +21,8 @@ pub struct IconButton {
     size: ControlSize,
     disabled: bool,
     loading: bool,
+    hit_slop: Pixels,
+    press_scale: f32,
     settling: Option<Settling>,
     on_press: Option<OnPress>,
     wiring: Option<TriggerWiring>,
@@ -40,6 +45,8 @@ impl IconButton {
             size: ControlSize::default(),
             disabled: false,
             loading: false,
+            hit_slop: Pixels::ZERO,
+            press_scale: PRESS_SCALE,
             settling: None,
             on_press: None,
             wiring: None,
@@ -78,6 +85,16 @@ impl IconButton {
         self
     }
 
+    pub fn hit_slop(mut self, slop: Pixels) -> Self {
+        self.hit_slop = slop;
+        self
+    }
+
+    pub fn press_scale(mut self, scale: f32) -> Self {
+        self.press_scale = scale;
+        self
+    }
+
     pub fn settling(mut self, settling: &Settling) -> Self {
         self.settling = Some(settling.clone());
         self
@@ -107,6 +124,8 @@ impl IconButton {
             .disabled(self.disabled)
             .loading(self.loading)
             .square(true)
+            .hit_slop(self.hit_slop)
+            .press_scale(self.press_scale)
             .with_styling(self.styling);
         button.set_parts(
             self.aria_label,

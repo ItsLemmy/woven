@@ -168,3 +168,68 @@ fn an_unstyled_switch_composes_its_own_track(cx: &mut TestAppContext) {
     assert_eq!(mark("glass-track").bounds.size.width, px(40.));
     assert_eq!(seen(&changes), [true]);
 }
+
+fn watched_switch(progress: Rc<Cell<f32>>) -> Switch {
+    Switch::new("wifi")
+        .label("Wi-Fi")
+        .style_part(crate::controls::SwitchPart::Thumb, move |el, snap, _, _| {
+            progress.set(snap.progress);
+            el.children(crate::foundation::probe::track("wifi-thumb", "Thumb"))
+        })
+        .style_part(crate::controls::SwitchPart::Track, |el, _, _, _| {
+            el.children(crate::foundation::probe::track("wifi-track", "Track"))
+        })
+}
+
+fn thumb_insets() -> (gpui::Pixels, gpui::Pixels) {
+    let (thumb, track) = (mark("wifi-thumb").bounds, mark("wifi-track").bounds);
+    (
+        thumb.origin.x - track.origin.x,
+        track.right() - thumb.right(),
+    )
+}
+
+#[gpui::test]
+fn a_switch_thumb_springs_across_and_rests_exactly_at_each_end(cx: &mut TestAppContext) {
+    use crate::test_support::{advance, mount, redraw};
+
+    let progress = Rc::new(Cell::new(-1.));
+    let seen_progress = progress.clone();
+    let (view, cx) = mount(cx, move |_, _| watched_switch(seen_progress.clone()));
+    assert_eq!(
+        progress.get(),
+        0.,
+        "an unflipped switch rests without moving"
+    );
+    let (left, right) = thumb_insets();
+    assert!(left < right, "starts at the left: {left:?} {right:?}");
+    press(cx, "wifi");
+    advance(cx, 50);
+    redraw(cx);
+    let mid = progress.get();
+    assert!(mid > 0. && mid < 1., "mid-flight at {mid}");
+    advance(cx, 400);
+    assert_eq!(progress.get(), 1.);
+    let (left_on, right_on) = thumb_insets();
+    assert_eq!(
+        (left_on, right_on),
+        (right, left),
+        "the thumb mirrors its resting inset"
+    );
+    let renders = cx.read(|cx| view.read(cx).renders().clone());
+    let before = renders.count();
+    advance(cx, 60 * 60 * 1000);
+    assert_eq!(renders.count(), before, "a settled switch stays idle");
+}
+
+#[gpui::test]
+fn under_reduce_motion_a_switch_thumb_jumps_in_the_pressing_frame(cx: &mut TestAppContext) {
+    let progress = Rc::new(Cell::new(-1.));
+    let seen_progress = progress.clone();
+    let cx = harness(cx, move |_, _| watched_switch(seen_progress.clone()));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    press(cx, "wifi");
+    assert_eq!(progress.get(), 1.);
+    press(cx, "wifi");
+    assert_eq!(progress.get(), 0.);
+}

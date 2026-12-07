@@ -6,6 +6,8 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, PathBuilder,
     Render, SharedString, Window, canvas, div, point, prelude::*, px, rgba,
 };
+use woven_primitives as wp;
+use woven_primitives::prelude::{Key, Primitive};
 use woven_text_input::{Colors, TextInput};
 
 use crate::cell::tab_icon;
@@ -472,8 +474,22 @@ fn segments(
     pick: Option<Pick>,
     probe: &'static str,
 ) -> gpui::Div {
-    div()
-        .flex_none()
+    modes(div(), theme).children(FieldMode::ALL.into_iter().map(|mode| {
+        mode_face(theme, mode, mode == picked, probe)
+            .id(("woven-field-mode", mode as usize))
+            .when_some(pick.clone(), |segment, pick| {
+                segment
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        pick(mode, window, cx);
+                    })
+            })
+    }))
+}
+
+fn modes<E: Styled>(el: E, theme: &Theme) -> E {
+    el.flex_none()
         .h(px(SEGMENTS))
         .p(px((SEGMENTS - SEGMENT) / 2.))
         .flex()
@@ -482,41 +498,32 @@ fn segments(
         .rounded(px(SEGMENTS / 2.))
         .bg(rgba(theme.fill))
         .text_size(px(SEGMENT_TEXT))
-        .children(FieldMode::ALL.into_iter().map(|mode| {
-            let on = mode == picked;
-            div()
-                .id(("woven-field-mode", mode as usize))
-                .relative()
-                .children(crate::probe::track_with(|| {
-                    let id = format!("{probe}-mode-{}", mode.label().to_lowercase());
-                    (id, mode.label())
-                }))
-                .h(px(SEGMENT))
-                .px(px(11.))
-                .flex()
-                .items_center()
-                .rounded(px(SEGMENT / 2.))
-                .font_weight(match on {
-                    true => FontWeight::SEMIBOLD,
-                    false => FontWeight::MEDIUM,
-                })
-                .text_color(rgba(match on {
-                    true => theme.ink,
-                    false => theme.ink3,
-                }))
-                .when(on, |segment| {
-                    segment.bg(rgba(theme.lift)).shadow(glass::lifted(theme))
-                })
-                .when_some(pick.clone(), |segment, pick| {
-                    segment
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            pick(mode, window, cx);
-                        })
-                })
-                .child(mode.label())
+}
+
+fn mode_face(theme: &Theme, mode: FieldMode, on: bool, probe: &'static str) -> gpui::Div {
+    div()
+        .relative()
+        .children(crate::probe::track_with(|| {
+            let id = format!("{probe}-mode-{}", mode.label().to_lowercase());
+            (id, mode.label())
         }))
+        .h(px(SEGMENT))
+        .px(px(11.))
+        .flex()
+        .items_center()
+        .rounded(px(SEGMENT / 2.))
+        .font_weight(match on {
+            true => FontWeight::SEMIBOLD,
+            false => FontWeight::MEDIUM,
+        })
+        .text_color(rgba(match on {
+            true => theme.ink,
+            false => theme.ink3,
+        }))
+        .when(on, |segment| {
+            segment.bg(rgba(theme.lift)).shadow(glass::lifted(theme))
+        })
+        .child(mode.label())
 }
 
 fn send_button(theme: &Theme, ready: bool) -> gpui::Stateful<gpui::Div> {
@@ -906,10 +913,52 @@ impl OneField {
 
     fn toggle(&self, theme: &'static Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let entity = cx.entity().downgrade();
-        let pick: Pick = Rc::new(move |mode, _, cx| {
-            _ = entity.update(cx, |field, cx| field.set_mode(mode, cx));
-        });
-        segments(theme, self.mode, Some(pick), "field")
+        let input = self.input.focus_handle(cx);
+        let picked = self.mode;
+        let control = FieldMode::ALL.into_iter().fold(
+            wp::controls::SegmentedControl::new("woven-field-modes")
+                .unstyled()
+                .gliding(false)
+                .label("Mode"),
+            |control, mode| control.item(mode.label(), mode.label()),
+        );
+        control
+            .value(Some(Key::from(picked.label())))
+            .style_root(move |el, _, _, _| {
+                let input = input.clone();
+                modes(el, theme)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        window.focus(&input, cx);
+                    })
+            })
+            .style_part(
+                wp::controls::SegmentedControlPart::Item,
+                move |el, _, _, _| {
+                    crate::skin::ring(el.flex_none().rounded(px(SEGMENT / 2.)), theme.ink)
+                        .focus_from_keys_only()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                            window.prevent_default()
+                        })
+                },
+            )
+            .render_item(move |snap, _, _| {
+                let mode = (snap.item.as_ref())
+                    .and_then(|item| FieldMode::ALL.into_iter().find(|m| *item.key == *m.label()));
+                match (mode, &snap.item) {
+                    (Some(mode), Some(item)) => {
+                        mode_face(theme, mode, item.selected, "field").into_any_element()
+                    }
+                    _ => gpui::Empty.into_any_element(),
+                }
+            })
+            .on_change(move |key, _, cx| {
+                let mode = FieldMode::ALL.into_iter().find(|m| **key == *m.label());
+                if let Some(mode) = mode {
+                    _ = entity.update(cx, |field, cx| field.set_mode(mode, cx));
+                }
+            })
     }
 
     fn composer_pills(
@@ -935,63 +984,51 @@ impl OneField {
                     let active = opened == Some(pill);
                     #[cfg(test)]
                     crate::button::BUILT.with_borrow_mut(|built| built.push(label.clone()));
-                    let lead = match (pill, connect) {
-                        (_, true) => icon(Icon::Plus, 11., theme.ink2).into_any_element(),
-                        (Pill::Model, false) => {
-                            let color = (provider.as_deref())
-                                .and_then(provider_color)
-                                .unwrap_or(theme.ink3);
-                            div()
-                                .flex_none()
-                                .size(px(15.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(4.))
-                                .bg(rgba(color))
-                                .child(icon(Icon::Ask, 9., 0xFFFFFFFF))
-                                .into_any_element()
-                        }
-                        (Pill::Effort, false) => {
-                            icon(Icon::Tune, 12., theme.ink3).into_any_element()
-                        }
-                        (Pill::Tier, false) => {
-                            icon(Icon::Shield, 12., theme.ink3).into_any_element()
-                        }
-                    };
+                    let badge = (provider.as_deref())
+                        .and_then(provider_color)
+                        .unwrap_or(theme.ink3);
                     let probe_id = match (pill, connect) {
                         (Pill::Model, true) => "composer-connect",
                         (Pill::Model, false) => "composer-model",
                         (Pill::Effort, _) => "composer-effort",
                         (Pill::Tier, _) => "composer-tier",
                     };
-                    let probed = crate::probe::track(probe_id, label.clone());
-                    div()
-                        .id(("woven-composer", at))
-                        .relative()
-                        .children(probed)
-                        .h(px(CHIP))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(CHIP / 2.))
-                        .when(active, |row| {
-                            row.bg(rgba(theme.lift)).shadow(glass::lifted(theme))
-                        })
-                        .when(!active, |row| row.hover(|row| row.bg(rgba(theme.fill))))
-                        .text_size(px(SEGMENT_TEXT))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgba(match connect || active {
-                            true => theme.ink,
-                            false => theme.ink2,
-                        }))
-                        .child(lead)
-                        .child(label)
-                        .when(!connect, |row| {
-                            row.child(icon(Icon::ChevronDown, 10., theme.ink3))
-                        })
-                        .on_click(cx.listener(move |field, _, _, cx| field.toggle_menu(pill, cx)))
+                    let name = SharedString::from(label);
+                    let look_name = name.clone();
+                    let control = crate::skin::button(
+                        ("woven-composer", at),
+                        theme.ink,
+                        px(CHIP / 2.),
+                        move |_| {
+                            div()
+                                .relative()
+                                .children(crate::probe::track(probe_id, look_name.clone()))
+                                .h(px(CHIP))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .rounded(px(CHIP / 2.))
+                                .when(active, |row| {
+                                    row.bg(rgba(theme.lift)).shadow(glass::lifted(theme))
+                                })
+                                .when(!active, |row| row.hover(|row| row.bg(rgba(theme.fill))))
+                                .text_size(px(SEGMENT_TEXT))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgba(match connect || active {
+                                    true => theme.ink,
+                                    false => theme.ink2,
+                                }))
+                                .child(pill_lead(theme, pill, connect, badge))
+                                .child(look_name.clone())
+                                .when(!connect, |row| {
+                                    row.child(icon(Icon::ChevronDown, 10., theme.ink3))
+                                })
+                        },
+                    );
+                    crate::button::keys_only(control.aria_label(name))
+                        .press_scale(1.)
+                        .on_press(cx.listener(move |field, _, _, cx| field.toggle_menu(pill, cx)))
                 })),
         )
     }
@@ -1046,9 +1083,14 @@ impl OneField {
         crate::button::BUILT.with_borrow_mut(|built| {
             built.push(format!("Send {}", if ready { "ready" } else { "dim" }))
         });
-        send_button(theme, ready).when(ready, |send| {
-            send.on_click(cx.listener(|field, _, _, cx| field.enter(cx)))
-        })
+        let control =
+            crate::skin::button("woven-field-send", theme.ink, px(SEND / 2.), move |_| {
+                send_button(theme, ready)
+            });
+        crate::button::keys_only(control.aria_label("Send"))
+            .press_scale(1.)
+            .disabled(!ready)
+            .on_press(cx.listener(|field, _, _, cx| field.enter(cx)))
     }
 
     fn suggestions(
@@ -1058,6 +1100,9 @@ impl OneField {
     ) -> impl IntoElement + use<> {
         let picked = self.picked.unwrap_or(0);
         div()
+            .id("woven-field-suggestions")
+            .role(gpui::Role::ListBox)
+            .aria_label("Suggestions")
             .mt(px(PANEL_GAP))
             .p(px(SUGGESTION_PAD))
             .flex()
@@ -1075,6 +1120,9 @@ impl OneField {
                         .with_borrow_mut(|built| built.push(suggestion.title.to_string()));
                     div()
                         .id(("woven-field-suggestion", at))
+                        .role(gpui::Role::ListBoxOption)
+                        .aria_label(SharedString::from(suggestion.title.to_string()))
+                        .aria_selected(on)
                         .h(px(SUGGESTION_ROW))
                         .px(px(space::CELL_PAD))
                         .flex()
@@ -1140,12 +1188,48 @@ impl OneField {
             .children(self.pinned.iter().take(CHIPS).map(|tab| {
                 let id = tab.id;
                 let favicon = self.favicons.get(&id).cloned();
-                chip(theme, ("woven-field-chip", tab.id), favicon, &tab.title).on_click(
-                    cx.listener(move |field, _, _, cx| {
+                let title = SharedString::from(tab.title.to_string());
+                let (look_title, mark) = (title.clone(), title.clone());
+                let control = crate::skin::button(
+                    ("woven-field-chip", id),
+                    theme.ink,
+                    px(CHIP / 2.),
+                    move |_| {
+                        chip(
+                            theme,
+                            ("woven-field-chip", id),
+                            favicon.clone(),
+                            &look_title,
+                        )
+                    },
+                );
+                let control = control.style_root(move |el, _, _, _| {
+                    crate::skin::marked(el, format!("field-chip-{id}"), mark.clone())
+                });
+                crate::button::keys_only(control.aria_label(title))
+                    .press_scale(1.)
+                    .on_press(cx.listener(move |field, _, _, cx| {
                         field.host.field(FieldAction::OpenPinned(id), cx)
-                    }),
-                )
+                    }))
             }))
+    }
+}
+
+fn pill_lead(theme: &Theme, pill: Pill, connect: bool, badge: u32) -> gpui::AnyElement {
+    match (pill, connect) {
+        (_, true) => icon(Icon::Plus, 11., theme.ink2).into_any_element(),
+        (Pill::Model, false) => div()
+            .flex_none()
+            .size(px(15.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .bg(rgba(badge))
+            .child(icon(Icon::Ask, 9., 0xFFFFFFFF))
+            .into_any_element(),
+        (Pill::Effort, false) => icon(Icon::Tune, 12., theme.ink3).into_any_element(),
+        (Pill::Tier, false) => icon(Icon::Shield, 12., theme.ink3).into_any_element(),
     }
 }
 
@@ -1541,6 +1625,200 @@ mod tests {
             [FieldAction::Submit(Submit::Search(
                 "https://second.example".into()
             ))]
+        );
+    }
+
+    fn input_focused(field: &Entity<OneField>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            let focus = field.read(cx).input().focus_handle(cx);
+            focus.is_focused(window)
+        })
+    }
+
+    fn click(id: &str, cx: &mut VisualTestContext) {
+        let Some(mark) = crate::probe::find(id) else {
+            panic!("no probe mark {id:?}");
+        };
+        let (x, y) = mark.center();
+        cx.simulate_click(gpui::point(px(x), px(y)), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_field_opens_in_one_frame_idles_without_timers_and_keeps_the_keyboard_in_its_input(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui::accesskit::Role;
+        crate::probe::enable();
+        cx.update(crate::skin::init);
+        let start = cx.executor().now();
+        let (field, host, cx) = open(Placement::Address, cx);
+        assert_eq!(
+            cx.executor().now(),
+            start,
+            "opening the field advanced the clock"
+        );
+        assert!(
+            [
+                "field-bar",
+                "field-send",
+                "field-mode-search",
+                "field-mode-ask"
+            ]
+            .iter()
+            .all(|id| crate::probe::find(id).is_some()),
+            "the field was not painted in its opening frame"
+        );
+        assert!(input_focused(&field, cx), "opening focused the input");
+        crate::button::BUILT.take();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(60 * 60));
+        cx.run_until_parked();
+        assert!(
+            crate::button::BUILT.take().is_empty(),
+            "the open field drew again while idle"
+        );
+        field.update(cx, |field, cx| {
+            field.set_suggestions(
+                vec![
+                    Suggestion {
+                        title: "First".into(),
+                        url: "https://first.example".into(),
+                    },
+                    Suggestion {
+                        title: "Second".into(),
+                        url: "https://second.example".into(),
+                    },
+                ],
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down down");
+        cx.simulate_a11y_activation();
+        cx.run_until_parked();
+        let tree = cx.a11y_tree().expect("GPUI built a tree");
+        let node = |role: Role, label: &str| {
+            let found = (tree.nodes.iter())
+                .find(|(_, node)| node.role() == role && node.label() == Some(label));
+            found
+                .unwrap_or_else(|| panic!("no {role:?} called {label}"))
+                .1
+                .clone()
+        };
+        node(Role::ListBox, "Suggestions");
+        assert_eq!(
+            node(Role::ListBoxOption, "First").is_selected(),
+            Some(false)
+        );
+        assert_eq!(
+            node(Role::ListBoxOption, "Second").is_selected(),
+            Some(true)
+        );
+        assert_eq!(node(Role::Button, "Send").role(), Role::Button);
+        node(Role::RadioGroup, "Mode");
+        assert_eq!(
+            node(Role::RadioButton, "Search").toggled(),
+            Some(gpui::accesskit::Toggled::True)
+        );
+        assert_eq!(
+            node(Role::RadioButton, "Ask").toggled(),
+            Some(gpui::accesskit::Toggled::False)
+        );
+        assert!(
+            input_focused(&field, cx),
+            "arrows kept the keyboard in the input"
+        );
+        let before = cx.executor().now();
+        click("field-mode-ask", cx);
+        assert_eq!(
+            field.read_with(cx, |field, _| field.mode()),
+            FieldMode::Ask,
+            "a click on Ask switches the mode"
+        );
+        assert_eq!(
+            cx.executor().now(),
+            before,
+            "switching modes waited on a timer"
+        );
+        assert!(
+            input_focused(&field, cx),
+            "the mode switcher took the keyboard from the input"
+        );
+        crate::button::BUILT.take();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(60 * 60));
+        cx.run_until_parked();
+        assert!(
+            crate::button::BUILT.take().is_empty(),
+            "the field drew again while idle after switching modes"
+        );
+        click("field-mode-ask", cx);
+        assert!(
+            input_focused(&field, cx),
+            "a click on the picked mode took the keyboard from the input"
+        );
+        click("field-mode-search", cx);
+        assert_eq!(
+            field.read_with(cx, |field, _| field.mode()),
+            FieldMode::Search
+        );
+        assert!(input_focused(&field, cx));
+        click("field-mode-ask", cx);
+        click("composer-effort", cx);
+        assert_eq!(
+            field.read_with(cx, |field, _| field.composer().menu),
+            Some(Pill::Effort),
+            "a click on the pill opens its menu"
+        );
+        assert!(
+            input_focused(&field, cx),
+            "the pill took the keyboard from the input"
+        );
+        cx.simulate_input("book it");
+        click("field-send", cx);
+        assert!(
+            input_focused(&field, cx),
+            "Send took the keyboard from the input"
+        );
+        assert!(
+            matches!(
+                host.actions.borrow().last(),
+                Some(FieldAction::Submit(Submit::Ask { prompt, .. })) if prompt == "book it"
+            ),
+            "Send sent what was typed: {:?}",
+            host.actions.borrow()
+        );
+    }
+
+    #[gpui::test]
+    fn a_pinned_chip_opens_its_tab_without_taking_the_keyboard(cx: &mut TestAppContext) {
+        crate::probe::enable();
+        cx.update(crate::skin::init);
+        let (field, host, cx) = open(Placement::EmptySpace, cx);
+        let tab = TabInfo {
+            id: 7,
+            title: "Docs".into(),
+            url: "https://docs.example".into(),
+            pinned: true,
+        };
+        field.update(cx, |field, cx| {
+            field.set_pinned(vec![tab], SurfaceStyle::default(), cx)
+        });
+        cx.run_until_parked();
+        cx.simulate_a11y_activation();
+        cx.run_until_parked();
+        let tree = cx.a11y_tree().expect("GPUI built a tree");
+        assert!(
+            (tree.nodes.iter()).any(|(_, node)| node.role() == gpui::accesskit::Role::Button
+                && node.label() == Some("Docs")),
+            "the chip is a button called by its tab"
+        );
+        click("field-chip-7", cx);
+        assert_eq!(*host.actions.borrow(), [FieldAction::OpenPinned(7)]);
+        assert!(
+            input_focused(&field, cx),
+            "the chip took the keyboard from the input"
         );
     }
 

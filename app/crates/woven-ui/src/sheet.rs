@@ -804,7 +804,7 @@ impl WovenShell {
                 false => (Icon::Play, "Play"),
             };
             line_row("woven-now-media")
-                .child(icon_button("woven-now-play", theme, shape, label).on_click(
+                .child(icon_button("woven-now-play", theme, shape, label).on_press(
                     cx.listener(move |shell, _, _, cx| shell.act(SheetAction::PlayPause(tab), cx)),
                 ))
                 .child(

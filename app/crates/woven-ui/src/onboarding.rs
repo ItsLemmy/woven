@@ -1311,7 +1311,7 @@ impl OnboardingView {
         current: T,
         to: fn(T) -> OnboardingAction,
         cx: &mut Context<Self>,
-    ) -> wp::controls::RadioGroup {
+    ) -> wp::controls::SegmentedControl {
         let values: Rc<[(Key, T)]> = (options.iter())
             .map(|&(value, label)| (Key::from(label), value))
             .collect();
@@ -1325,23 +1325,20 @@ impl OnboardingView {
             picked,
             p.ink,
             px(999.),
-            move |item| {
+            move |pill| pill.bg(rgba(p.seg_on)).shadow(vec![cast(p.lift, 1., 3.)]),
+            move |label, item| {
                 let at = keys.iter().position(|(key, _)| *key == item.key);
                 skin::marked(
-                    div()
+                    label
                         .px(px(12.))
                         .py(px(4.))
                         .rounded_full()
                         .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgba(if item.checked { p.ink } else { p.ink3 }))
-                        .when(item.checked, |seg| {
-                            seg.bg(rgba(p.seg_on)).shadow(vec![cast(p.lift, 1., 3.)])
-                        })
-                        .when(!item.checked, |seg| {
+                        .text_color(rgba(if item.selected { p.ink } else { p.ink3 }))
+                        .when(!item.selected, |seg| {
                             seg.hover(|seg| seg.text_color(rgba(p.ink2)))
-                        })
-                        .child(item.label.clone()),
+                        }),
                     format!("{id}-{}", at.unwrap_or_default()),
                     item.label.clone(),
                 )
@@ -1351,8 +1348,8 @@ impl OnboardingView {
         .gap(px(2.))
         .rounded_full()
         .bg(rgba(p.seg))
-        .on_change(cx.listener(move |view, key: &Option<Key>, _, cx| {
-            let chosen = values.iter().find(|(each, _)| Some(each) == key.as_ref());
+        .on_change(cx.listener(move |view, key: &Key, _, cx| {
+            let chosen = values.iter().find(|(each, _)| each == key);
             if let Some(&(_, value)) = chosen {
                 view.act(to(value), cx);
             }
@@ -1369,8 +1366,8 @@ impl OnboardingView {
     ) -> wp::controls::Switch {
         let id = id.into();
         let name = SharedString::from(id.to_string());
-        skin::switch(id, on, p.ink, move |on| {
-            skin::marked(switch(p, on), name.clone(), name.clone())
+        skin::switch(id, on, p.ink, move |on, progress| {
+            skin::marked(switch(p, on, progress), name.clone(), name.clone())
         })
         .on_change(cx.listener(move |view, on: &bool, _, cx| {
             cx.stop_propagation();
@@ -1617,7 +1614,7 @@ impl OnboardingView {
 
     fn material_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
         let state = &self.state;
-        let line = |title: &'static str, control: wp::controls::RadioGroup| {
+        let line = |title: &'static str, control: wp::controls::SegmentedControl| {
             row(p, false)
                 .child(
                     div()
@@ -2823,9 +2820,10 @@ fn field(p: &Palette) -> Div {
         .text_color(rgba(p.ink))
 }
 
-fn switch(p: &Palette, on: bool) -> Div {
+fn switch(p: &Palette, on: bool, progress: f32) -> Div {
     let knob = 16.;
     let inset = (SWITCH_HEIGHT - knob) / 2.;
+    let travel = SWITCH_WIDTH - knob - inset * 2.;
     div()
         .flex_none()
         .relative()
@@ -2837,10 +2835,7 @@ fn switch(p: &Palette, on: bool) -> Div {
             div()
                 .absolute()
                 .top(px(inset))
-                .left(px(match on {
-                    true => SWITCH_WIDTH - knob - inset,
-                    false => inset,
-                }))
+                .left(px(inset + travel * progress))
                 .size(px(knob))
                 .rounded_full()
                 .bg(rgba(0xFFFFFFFF))

@@ -36,6 +36,8 @@ pub enum TextMode {
 
 pub type TextFilter = Rc<dyn Fn(&str) -> bool>;
 
+pub type TextTransform = Rc<dyn Fn(&str, bool) -> String>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Drag {
     Chars,
@@ -53,6 +55,7 @@ pub struct TextInput {
     disabled: bool,
     read_only: bool,
     filter: Option<TextFilter>,
+    transform: Option<TextTransform>,
     display: SharedString,
     pub(crate) scroll: Point<Pixels>,
     pub(crate) reveal: bool,
@@ -95,6 +98,7 @@ impl TextInput {
             disabled: false,
             read_only: false,
             filter: None,
+            transform: None,
             display: SharedString::default(),
             scroll: Point::default(),
             reveal: true,
@@ -217,6 +221,10 @@ impl TextInput {
         self.filter = filter;
     }
 
+    pub fn set_transform(&mut self, transform: Option<TextTransform>) {
+        self.transform = transform;
+    }
+
     pub fn editable(&self) -> bool {
         !self.disabled && !self.read_only
     }
@@ -314,6 +322,14 @@ impl TextInput {
         Cow::Owned(text.replace("\r\n", joiner).replace(['\n', '\r'], joiner))
     }
 
+    fn transformed<'a>(&self, text: Cow<'a, str>, paste: bool) -> Option<Cow<'a, str>> {
+        let Some(transform) = &self.transform else {
+            return Some(text);
+        };
+        let shaped = transform(&text, paste);
+        (shaped.is_empty() == text.is_empty()).then_some(Cow::Owned(shaped))
+    }
+
     fn admits(&self, text: &str) -> bool {
         text.is_empty() || self.filter.as_ref().is_none_or(|filter| filter(text))
     }
@@ -363,8 +379,8 @@ impl TextInput {
         if !self.editable() {
             return;
         }
-        let text = self.clean(text, paste);
-        let changed = if self.admits(&text) {
+        let text = self.transformed(self.clean(text, paste), paste);
+        let changed = if let Some(text) = text.filter(|text| self.admits(text)) {
             self.buffer.replace(range, &text)
         } else if self.composing() {
             self.buffer.replace(None, "")

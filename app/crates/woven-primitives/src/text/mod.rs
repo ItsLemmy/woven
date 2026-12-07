@@ -13,7 +13,7 @@ mod input_tests;
 pub use buffer::TextBuffer;
 pub use element::TextElement;
 pub use hooks::{TextHooks, focus_input, keyed_input, wire_text};
-pub use input::{TextEvent, TextFilter, TextInput, TextMode};
+pub use input::{TextEvent, TextFilter, TextInput, TextMode, TextTransform};
 
 struct Installed;
 

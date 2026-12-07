@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, ElementId, FocusHandle, InteractiveElement, ParentElement, Stateful, Styled,
-    WeakFocusHandle, Window, div,
+    App, Div, ElementId, FocusHandle, InteractiveElement, MouseButton, ParentElement, Stateful,
+    Styled, WeakFocusHandle, Window, div,
 };
 
 use crate::foundation::actions::{FocusNext, FocusPrev, WP_FOCUS_SCOPE};
@@ -15,6 +15,10 @@ pub fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusH
     })
     .read(cx)
     .clone()
+}
+
+pub fn keep_focus<E: InteractiveElement>(el: E) -> E {
+    el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
 pub fn keyed_focus(

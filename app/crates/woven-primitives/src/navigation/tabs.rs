@@ -15,6 +15,7 @@ use crate::foundation::collection::Key;
 use crate::foundation::roving::RovingFocus;
 use crate::foundation::roving::focus_key;
 use crate::foundation::roving::rove;
+use crate::foundation::slide::{Slide, slide};
 use crate::foundation::styling::part_item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
@@ -75,6 +76,7 @@ pub struct Tabs {
     activation: Activation,
     disabled: bool,
     looping: bool,
+    gliding: bool,
     tabs: Vec<Tab>,
     slots: Vec<(usize, AnyElement)>,
     panels: Vec<(Key, Render)>,
@@ -96,6 +98,7 @@ impl Tabs {
             activation: Activation::Automatic,
             disabled: false,
             looping: true,
+            gliding: true,
             tabs: Vec::new(),
             slots: Vec::new(),
             panels: Vec::new(),
@@ -145,6 +148,11 @@ impl Tabs {
 
     pub fn looping(mut self, looping: bool) -> Self {
         self.looping = looping;
+        self
+    }
+
+    pub fn gliding(mut self, gliding: bool) -> Self {
+        self.gliding = gliding;
         self
     }
 
@@ -293,6 +301,12 @@ impl RenderOnce for Tabs {
         let seen = keyed(&id, "seen", window, cx, |_, _| Vec::<Key>::new());
         let removed = (bound.get().clone())
             .filter(|key| !bound.is_controlled() && !present(key) && seen.read(cx).contains(key));
+        let sliding = self.gliding.then(|| {
+            let state = keyed(&id, "slide", window, cx, |_, _| Slide::new());
+            slide(&state, &keys, selected.as_ref(), self.vertical, window, cx)
+                .named(part_id(&id, "glide"))
+        });
+        let resting = sliding.as_ref().is_none_or(|s| s.ghost().is_none());
         seen.update(cx, |seen, _| *seen = keys);
         if removed.is_some()
             && let Some(next) = first_enabled.clone()
@@ -338,7 +352,7 @@ impl RenderOnce for Tabs {
             }
             let s = snap(Some(tab));
             let tab_id = part_item_id(&id, "tab", &tab.key);
-            let indicator = s.selected.then(|| {
+            let indicator = (s.selected && resting).then(|| {
                 self.styling.part(
                     TabsPart::Indicator,
                     div().id(part_id(&id, "indicator")),
@@ -353,6 +367,7 @@ impl RenderOnce for Tabs {
                 .aria_label(tab.label.clone())
                 .child(tab.label.clone())
                 .children(indicator)
+                .children(sliding.as_ref().map(|s| s.item(&tab.key)))
                 .when(!s.disabled, |el| {
                     let (wiring, key) = (wiring.clone(), tab.key.clone());
                     el.on_click(move |_, window, cx| {
@@ -371,6 +386,25 @@ impl RenderOnce for Tabs {
         }
         tabs.extend(slots.map(|(_, slot)| slot));
         let root_snap = snap(None);
+        if let Some(sliding) = &sliding {
+            tabs.push(sliding.frame().into_any_element());
+            let chosen = self
+                .tabs
+                .iter()
+                .find(|tab| Some(&tab.key) == selected.as_ref());
+            if let (Some(ghost), Some(tab)) = (sliding.ghost_box(), chosen) {
+                let s = snap(Some(tab));
+                let indicator = self.styling.part(
+                    TabsPart::Indicator,
+                    div().id(part_id(&id, "indicator")),
+                    &s,
+                    themed_indicator,
+                    window,
+                    cx,
+                );
+                tabs.push(ghost.child(indicator).into_any_element());
+            }
+        }
         let list = orientation(node(part_id(&id, "list"), Role::TabList), self.vertical)
             .key_context(WP_ROVING)
             .when_some(self.label.clone(), |el, label| el.aria_label(label))
@@ -413,7 +447,7 @@ impl RenderOnce for Tabs {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{Pixels, TestAppContext, VisualTestContext};
 
     use super::*;
     use crate::foundation::probe;
@@ -682,5 +716,75 @@ mod tests {
         tab(cx);
         keys(cx, "right");
         assert!(log.borrow().is_empty());
+    }
+
+    fn x(id: &str) -> Pixels {
+        mark(id).bounds.origin.x
+    }
+
+    #[gpui::test]
+    fn the_indicator_glides_from_the_old_tab_to_the_new_one_and_then_rests_in_it(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::test_support::{advance, mount, redraw, shown as drawn};
+
+        let (view, cx) = mount(cx, |_, _| tabs(&Log::default()));
+        assert!(!drawn("tabs-glide"), "nothing glides on mount");
+        let (one, three) = (x("tabs-tab-one"), x("tabs-tab-three"));
+        press(cx, "tabs-tab-three");
+        assert_eq!(x("tabs-glide"), one, "the glide starts on the old tab");
+        advance(cx, 50);
+        redraw(cx);
+        let mid = x("tabs-glide");
+        assert!(mid > one && mid < three, "{one:?} < {mid:?} < {three:?}");
+        assert_eq!(
+            mark("tabs-glide").bounds.origin.y,
+            mark("tabs-tab-one").bounds.origin.y
+        );
+        advance(cx, 400);
+        assert!(
+            !drawn("tabs-glide"),
+            "a settled indicator rests inside its tab"
+        );
+        let renders = cx.read(|cx| view.read(cx).renders().clone());
+        let before = renders.count();
+        advance(cx, 60 * 60 * 1000);
+        assert_eq!(renders.count(), before);
+    }
+
+    #[gpui::test]
+    fn a_glide_retargets_mid_flight_without_restarting(cx: &mut TestAppContext) {
+        use crate::test_support::{advance, redraw, shown as drawn};
+
+        let (_, cx) = mount(cx, tabs);
+        press(cx, "tabs-tab-four");
+        advance(cx, 40);
+        redraw(cx);
+        let mid = x("tabs-glide");
+        press(cx, "tabs-tab-three");
+        assert!(drawn("tabs-glide"));
+        assert!(x("tabs-glide") >= mid, "it carried on from where it was");
+        advance(cx, 500);
+        assert!(!drawn("tabs-glide"));
+    }
+
+    #[gpui::test]
+    fn reduce_motion_and_gliding_off_move_the_indicator_in_one_frame(cx: &mut TestAppContext) {
+        use crate::test_support::shown as drawn;
+
+        let off = Rc::new(std::cell::Cell::new(false));
+        let held = off.clone();
+        let cx = crate::test_support::harness(cx, move |_, _| {
+            tabs(&Log::default()).gliding(!held.get())
+        });
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        press(cx, "tabs-tab-three");
+        assert!(!drawn("tabs-glide"));
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        off.set(true);
+        crate::test_support::redraw(cx);
+        press(cx, "tabs-tab-four");
+        assert!(!drawn("tabs-glide"));
+        assert_eq!(shown(), ["four"]);
     }
 }

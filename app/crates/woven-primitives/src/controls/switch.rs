@@ -2,16 +2,17 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
+    App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Role,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 
 use crate::controls::support::{RenderFn, by_enter, focusable, render_fn};
 use crate::foundation::a11y::{labelled, node, toggled};
-use crate::foundation::bind::Controlled;
+use crate::foundation::bind::{Controlled, keyed};
 use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
-use crate::foundation::press::{OnPress, pressable};
+use crate::foundation::motion::{Glide, glide};
+use crate::foundation::press::{OnPress, hit_slop_layer, pressable};
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
@@ -28,6 +29,7 @@ pub struct SwitchSnapshot {
     pub checked: bool,
     pub disabled: bool,
     pub read_only: bool,
+    pub progress: f32,
 }
 
 #[derive(IntoElement)]
@@ -38,6 +40,7 @@ pub struct Switch {
     description: Option<SharedString>,
     disabled: bool,
     read_only: bool,
+    hit_slop: Pixels,
     render: Option<RenderFn<SwitchSnapshot>>,
     styling: Styling<SwitchSnapshot, SwitchPart>,
 }
@@ -56,6 +59,7 @@ impl Switch {
             description: None,
             disabled: false,
             read_only: false,
+            hit_slop: Pixels::ZERO,
             render: None,
             styling: Styling::new(),
         }
@@ -96,6 +100,11 @@ impl Switch {
         self
     }
 
+    pub fn hit_slop(mut self, slop: Pixels) -> Self {
+        self.hit_slop = slop;
+        self
+    }
+
     pub fn render<E: IntoElement>(
         mut self,
         f: impl Fn(&SwitchSnapshot, &mut Window, &mut App) -> E + 'static,
@@ -108,10 +117,14 @@ impl Switch {
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let bound = self.checked.bind(&self.id, window, cx);
+        let checked = *bound.get();
+        let motion = keyed(&self.id, "glide", window, cx, |_, _| Glide::new());
+        let progress = glide(&motion, if checked { 1. } else { 0. }, window, cx);
         let snap = SwitchSnapshot {
-            checked: *bound.get(),
+            checked,
             disabled: self.disabled,
             read_only: self.read_only,
+            progress,
         };
         let focus = focus_handle(&self.id, window, cx);
         let flip: OnPress = Rc::new(move |click, window, cx| {
@@ -124,7 +137,12 @@ impl RenderOnce for Switch {
         let root = node(self.id.clone(), Role::Switch).aria_toggled(toggled(Some(snap.checked)));
         let root = labelled(root, self.label.clone(), self.description);
         let root = focusable(root, &focus, self.disabled);
-        let root = pressable(root, self.disabled || self.read_only, None, flip, cx);
+        let inert = self.disabled || self.read_only;
+        let root = pressable(root, inert, None, flip.clone(), cx);
+        let root = match inert {
+            true => root,
+            false => hit_slop_layer(root, part_id(&self.id, "slop"), self.hit_slop, None, flip),
+        };
         let root = self.styling.root(root, &snap, themed_root, window, cx);
         if let Some(render) = self.render {
             return root.child(render(&snap, window, cx));
@@ -189,12 +207,14 @@ fn themed_track(el: Stateful<Div>, snap: &SwitchSnapshot, theme: &Theme) -> Stat
         .p(theme.space.xxs)
         .rounded(theme.radius.full)
         .bg(bg)
-        .when(snap.checked, |el| el.justify_end())
 }
 
-fn themed_thumb(el: Stateful<Div>, _: &SwitchSnapshot, theme: &Theme) -> Stateful<Div> {
+fn themed_thumb(el: Stateful<Div>, snap: &SwitchSnapshot, theme: &Theme) -> Stateful<Div> {
     let side = theme.size.switch_height - theme.space.xxs * 2.;
-    el.size(side)
+    let travel = theme.size.switch_width - theme.size.switch_height;
+    el.flex_none()
+        .size(side)
+        .ml(travel * snap.progress)
         .rounded(theme.radius.full)
         .bg(theme.color.surface_raised)
         .shadow(theme.shadow.popup.clone())

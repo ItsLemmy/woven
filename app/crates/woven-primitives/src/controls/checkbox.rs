@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
+    App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Role,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Toggled, Window, div,
     transparent_black,
 };
@@ -12,7 +12,7 @@ use crate::foundation::a11y::{labelled, node};
 use crate::foundation::bind::Controlled;
 use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
-use crate::foundation::press::{OnPress, pressable};
+use crate::foundation::press::{OnPress, hit_slop_layer, pressable};
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
@@ -45,6 +45,7 @@ pub struct Checkbox {
     description: Option<SharedString>,
     disabled: bool,
     read_only: bool,
+    hit_slop: Pixels,
     render: Option<RenderFn<CheckboxSnapshot>>,
     styling: Styling<CheckboxSnapshot, CheckboxPart>,
 }
@@ -63,6 +64,7 @@ impl Checkbox {
             description: None,
             disabled: false,
             read_only: false,
+            hit_slop: Pixels::ZERO,
             render: None,
             styling: Styling::new(),
         }
@@ -113,6 +115,11 @@ impl Checkbox {
         self
     }
 
+    pub fn hit_slop(mut self, slop: Pixels) -> Self {
+        self.hit_slop = slop;
+        self
+    }
+
     pub fn render<E: IntoElement>(
         mut self,
         f: impl Fn(&CheckboxSnapshot, &mut Window, &mut App) -> E + 'static,
@@ -141,7 +148,12 @@ impl RenderOnce for Checkbox {
         let root = node(self.id.clone(), Role::CheckBox).aria_toggled(snap.checked);
         let root = labelled(root, self.label.clone(), self.description);
         let root = focusable(root, &focus, self.disabled);
-        let root = pressable(root, self.disabled || self.read_only, None, flip, cx);
+        let inert = self.disabled || self.read_only;
+        let root = pressable(root, inert, None, flip.clone(), cx);
+        let root = match inert {
+            true => root,
+            false => hit_slop_layer(root, part_id(&self.id, "slop"), self.hit_slop, None, flip),
+        };
         let root = self.styling.root(root, &snap, themed_root, window, cx);
         if let Some(render) = self.render {
             return root.child(render(&snap, window, cx));

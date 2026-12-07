@@ -539,3 +539,29 @@ fn plain_typing_never_flags_the_window_as_composing(cx: &mut TestAppContext) {
     type_text(cx, "plain");
     assert!(!window_composing(cx));
 }
+
+#[gpui::test]
+fn a_transform_reshapes_typed_and_pasted_text_and_drops_emptied_input(cx: &mut TestAppContext) {
+    let (input, _, cx) = mount(cx, 300., |input, _| {
+        input.set_transform(Some(Rc::new(|text: &str, paste: bool| {
+            let upper: String = text.chars().filter(char::is_ascii_alphabetic).collect();
+            match paste {
+                true => format!("[{}]", upper.to_uppercase()),
+                false => upper.to_uppercase(),
+            }
+        })));
+    });
+    focus(&input, cx);
+    type_text(cx, "ab1");
+    assert_eq!(text(&input, cx), "AB");
+    cx.dispatch_action(SelectAll);
+    type_text(cx, "9");
+    assert_eq!(
+        text(&input, cx),
+        "AB",
+        "an input the transform empties edits nothing"
+    );
+    cx.write_to_clipboard(ClipboardItem::new_string("cd".into()));
+    cx.dispatch_action(Paste);
+    assert_eq!(text(&input, cx), "[CD]");
+}

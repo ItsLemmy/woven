@@ -1,12 +1,15 @@
 pub mod button;
 pub mod checkbox;
 pub mod checkbox_group;
+pub mod color_picker;
 pub mod field;
 pub mod icon_button;
 pub mod link;
 pub mod number_field;
+pub mod password_input;
 pub mod radio_group;
 pub mod search_field;
+pub mod segmented_control;
 pub mod selectable_text;
 pub mod slider;
 pub mod support;
@@ -21,12 +24,20 @@ mod tests;
 pub use button::{Button, ButtonPart, ButtonSnapshot, ButtonVariant};
 pub use checkbox::{Checkbox, CheckboxPart, CheckboxSnapshot};
 pub use checkbox_group::{CheckboxGroup, CheckboxGroupPart, CheckboxGroupSnapshot};
+pub use color_picker::{
+    Channel, ColorPicker, ColorPickerPart, ColorPickerSnapshot, Swatch, normalize_hex, parse_hex,
+    to_hex,
+};
 pub use field::{Field, FieldPart, FieldProps, FieldSnapshot};
 pub use icon_button::IconButton;
 pub use link::{Link, LinkPart, LinkSnapshot};
 pub use number_field::{NumberField, NumberFieldPart, NumberFieldSnapshot, NumberModel};
+pub use password_input::{PasswordInput, PasswordInputPart, PasswordInputSnapshot, Reveal};
 pub use radio_group::{RadioGroup, RadioGroupPart, RadioGroupSnapshot, RadioItem};
 pub use search_field::{SearchField, SearchFieldPart, SearchFieldSnapshot};
+pub use segmented_control::{
+    SegmentedControl, SegmentedControlPart, SegmentedControlSnapshot, SegmentedItem,
+};
 pub use selectable_text::{
     SelectableText, SelectableTextPart, SelectableTextSnapshot, Selection, Spot,
 };

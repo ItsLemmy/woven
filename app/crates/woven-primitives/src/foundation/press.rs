@@ -1,11 +1,12 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AccessibleAction, AnyElement, App, ClickEvent, Div, Entity, InteractiveElement, IntoElement,
-    KeyboardClickEvent, MouseButton, ParentElement, Stateful, StatefulInteractiveElement, Styled,
-    Task, Window,
+    AccessibleAction, AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity,
+    InteractiveElement, IntoElement, KeyboardClickEvent, MouseButton, ParentElement, Pixels,
+    Stateful, StatefulInteractiveElement, Styled, Task, Window, canvas, div,
 };
 
 use crate::foundation::popper::AnchorHandle;
@@ -111,6 +112,42 @@ pub fn pressable(
                 assist(&assistive_click(), window, cx);
             }
         })
+}
+
+pub fn hit_slop_layer(
+    el: Stateful<Div>,
+    id: ElementId,
+    slop: Pixels,
+    settling: Option<&Settling>,
+    on_press: OnPress,
+) -> Stateful<Div> {
+    if slop <= Pixels::ZERO {
+        return el;
+    }
+    let measured: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+    let cell = measured.clone();
+    let tracker = canvas(move |bounds, _, _| cell.set(bounds), |_, _, _, _| {})
+        .absolute()
+        .size_full();
+    let guard = settling.cloned().map(Rc::new);
+    let layer = div()
+        .id(id)
+        .absolute()
+        .top(-slop)
+        .bottom(-slop)
+        .left(-slop)
+        .right(-slop)
+        .cursor_pointer()
+        .child(tracker)
+        .on_click(move |click, window, cx| {
+            if measured.get().dilate(-slop).contains(&click.position()) {
+                return;
+            }
+            if admits(false, guard.as_deref(), cx) {
+                on_press(click, window, cx);
+            }
+        });
+    el.relative().child(layer)
 }
 
 pub struct HoldRepeat {

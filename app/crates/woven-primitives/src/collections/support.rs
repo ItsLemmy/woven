@@ -3,12 +3,14 @@ use std::rc::Rc;
 
 use gpui::{
     Div, ElementId, FontWeight, HighlightStyle, Hsla, InteractiveElement, KeyDownEvent,
-    MouseButton, ParentElement, SharedString, Stateful, Styled, StyledText, div,
+    ParentElement, SharedString, Stateful, Styled, StyledText, div,
 };
 
 use crate::collections::filter::{Filter, Hit};
 use crate::foundation::collection::{Collection, ItemMeta, Key};
 use crate::foundation::probe;
+
+pub use crate::foundation::focus::keep_focus;
 
 pub fn part(id: ElementId, label: &'static str) -> Stateful<Div> {
     div()
@@ -24,10 +26,6 @@ pub fn typed(event: &KeyDownEvent) -> Option<&str> {
     }
     (event.keystroke.key_char.as_deref())
         .filter(|text| !text.trim().is_empty() && !text.chars().any(char::is_control))
-}
-
-pub fn keep_focus<E: InteractiveElement>(el: E) -> E {
-    el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
 pub fn highlighted(text: SharedString, ranges: &[Range<usize>], color: Hsla) -> StyledText {

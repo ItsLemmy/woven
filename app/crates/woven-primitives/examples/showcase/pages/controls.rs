@@ -1,12 +1,14 @@
 use gpui::prelude::FluentBuilder;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, IntoElement, ParentElement, SharedString,
-    Styled, Toggled, Window, div, px,
+    AnyElement, App, Context, Div, ElementId, Entity, Hsla, IntoElement, ParentElement,
+    SharedString, Styled, Toggled, Window, div, px, rgb,
 };
 use woven_primitives::controls::{
-    Button, ButtonVariant, Checkbox, CheckboxGroup, ControlSize, Field, IconButton, Link,
-    NumberField, RadioGroup, RangeSlider, SearchField, SelectableText, Slider, Switch, TextField,
-    Toggle, ToggleGroup,
+    Button, ButtonVariant, Channel, Checkbox, CheckboxGroup, ColorPicker, ControlSize, Field,
+    IconButton, Link, NumberField, PasswordInput, RadioGroup, RangeSlider, Reveal, SearchField,
+    SelectableText, Slider, Swatch, Switch, TextField, Toggle, ToggleGroup, to_hex,
 };
 use woven_primitives::foundation::collection::Key;
 use woven_primitives::foundation::settling::Settling;
@@ -182,6 +184,7 @@ fn buttons_story(window: &mut Window, cx: &mut App) -> AnyElement {
                 .child(
                     IconButton::new("add")
                         .aria_label("Add")
+                        .hit_slop(px(8.))
                         .icon(div().child("+"))
                         .on_press(pressed("Add")),
                 )
@@ -502,6 +505,84 @@ fn switches_state(window: &mut Window, cx: &mut App) -> Rows {
     ]
 }
 
+struct Segments {
+    view: Option<Key>,
+    align: Option<Key>,
+}
+
+const SEGMENTED: &str = "controls-segmented";
+
+fn segments(window: &mut Window, cx: &mut App) -> Entity<Segments> {
+    slot(SEGMENTED, "state", window, cx, |_, _| Segments {
+        view: Some("list".into()),
+        align: Some("top".into()),
+    })
+}
+
+fn segmented_story(window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = Theme::of(window, cx);
+    let state = segments(window, cx);
+    let (view, align) = {
+        let s = state.read(cx);
+        (s.view.clone(), s.align.clone())
+    };
+    let (a, b) = (state.clone(), state.clone());
+    column(&theme)
+        .child(heading(
+            "Segmented control (arrows select, indicator glides)",
+            &theme,
+        ))
+        .child(
+            SegmentedControl::new("view")
+                .label("View")
+                .item("list", "List")
+                .item("grid", "Grid")
+                .item_disabled("board", "Board")
+                .item("gallery", "Gallery")
+                .value(view)
+                .on_change(move |key, _, cx| write(&a, cx, |s| s.view = Some(key.clone()))),
+        )
+        .child(heading("Vertical, small", &theme))
+        .child(
+            SegmentedControl::new("align")
+                .label("Align")
+                .vertical(true)
+                .size(ControlSize::Sm)
+                .item("top", "Top")
+                .item("middle", "Middle")
+                .item("bottom", "Bottom")
+                .value(align)
+                .on_change(move |key, _, cx| write(&b, cx, |s| s.align = Some(key.clone()))),
+        )
+        .child(heading("Right to left, no glide", &theme))
+        .child(
+            SegmentedControl::new("dir")
+                .label("Direction")
+                .rtl(true)
+                .gliding(false)
+                .item("one", "One")
+                .item("two", "Two")
+                .item("three", "Three")
+                .default_value(Some("one".into())),
+        )
+        .child(heading("Disabled", &theme))
+        .child(
+            SegmentedControl::new("off")
+                .disabled(true)
+                .item("on", "On")
+                .item("off", "Off")
+                .default_value(Some("on".into())),
+        )
+        .into_any_element()
+}
+
+fn segmented_state(window: &mut Window, cx: &mut App) -> Rows {
+    let state = segments(window, cx);
+    let s = state.read(cx);
+    let pick = |key: &Option<Key>| key.clone().unwrap_or_else(|| "none".into());
+    vec![row("view", pick(&s.view)), row("align", pick(&s.align))]
+}
+
 struct Levels {
     volume: f32,
     committed: f32,
@@ -789,6 +870,192 @@ fn fields_state(window: &mut Window, cx: &mut App) -> Rows {
 }
 
 #[derive(Default)]
+struct Secrets {
+    revealed: bool,
+    reveals: usize,
+    submitted: usize,
+    wrong: u64,
+}
+
+const PASSWORDS: &str = "controls-password-input";
+
+fn secrets(window: &mut Window, cx: &mut App) -> Entity<Secrets> {
+    slot(PASSWORDS, "state", window, cx, |_, _| Secrets::default())
+}
+
+fn passwords_story(window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = Theme::of(window, cx);
+    let state = secrets(window, cx);
+    let toggled = input(PASSWORDS, "toggled", window, cx);
+    let held = input(PASSWORDS, "held", window, cx);
+    let revealed = state.read(cx).revealed;
+    let wrong = state.read(cx).wrong;
+    let (a, b, c) = (state.clone(), state.clone(), state.clone());
+    column(&theme)
+        .child(heading(
+            "Toggle reveal (click keeps the caret, Space/Enter on the toggle)",
+            &theme,
+        ))
+        .child(
+            PasswordInput::new("password-toggle")
+                .state(&toggled)
+                .label("Password")
+                .description("Copy is blocked while masked")
+                .placeholder("Secret")
+                .required(true)
+                .revealed(revealed)
+                .on_reveal_change(move |on, _, cx| {
+                    write(&a, cx, |s| {
+                        s.revealed = *on;
+                        s.reveals += 1;
+                    })
+                })
+                .shake_nonce(wrong)
+                .when(wrong > 0, |field| field.error("Wrong password"))
+                .on_submit(move |_, _, cx| {
+                    write(&b, cx, |s| {
+                        s.submitted += 1;
+                        s.wrong += 1;
+                    })
+                }),
+        )
+        .child(
+            Button::new("password-wrong")
+                .label("Wrong password")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |_, _, cx| write(&c, cx, |s| s.wrong += 1)),
+        )
+        .child(heading("Press and hold to peek", &theme))
+        .child(
+            PasswordInput::new("password-hold")
+                .state(&held)
+                .label("Recovery key")
+                .reveal(Reveal::Hold)
+                .mask('*')
+                .max_len(24),
+        )
+        .child(heading("Read only and disabled", &theme))
+        .child(
+            PasswordInput::new("password-read-only")
+                .label("Saved password")
+                .read_only(true),
+        )
+        .child(
+            PasswordInput::new("password-disabled")
+                .label("Locked")
+                .disabled(true)
+                .error("Sign in again to change it"),
+        )
+        .into_any_element()
+}
+
+fn passwords_state(window: &mut Window, cx: &mut App) -> Rows {
+    let state = secrets(window, cx);
+    let toggled = input(PASSWORDS, "toggled", window, cx);
+    let held = input(PASSWORDS, "held", window, cx);
+    let s = state.read(cx);
+    vec![
+        row("revealed", s.revealed),
+        row("reveal changes", s.reveals),
+        row("submits", s.submitted),
+        row("wrong passwords", s.wrong),
+        row("password length", toggled.read(cx).text().chars().count()),
+        row("recovery length", held.read(cx).text().chars().count()),
+    ]
+}
+
+struct Tints {
+    color: Hsla,
+    committed: Hsla,
+    changes: usize,
+}
+
+const COLORS: &str = "controls-color-picker";
+
+const SPACE_SWATCHES: [(&str, u32, &str); 9] = [
+    ("linen", 0xf0eae5, "Linen"),
+    ("rose", 0xe59eba, "Rose"),
+    ("plum", 0x9e749b, "Plum"),
+    ("coral", 0xe1676f, "Coral"),
+    ("apricot", 0xef8c63, "Apricot"),
+    ("butter", 0xf2d46c, "Butter"),
+    ("mint", 0x73e49b, "Mint"),
+    ("sky", 0x7eb6d5, "Sky"),
+    ("dusk", 0x656786, "Dusk"),
+];
+
+fn space_swatches() -> Rc<[Swatch]> {
+    SPACE_SWATCHES
+        .iter()
+        .map(|(key, hex, label)| Swatch::new(*key, rgb(*hex).into(), *label))
+        .collect()
+}
+
+fn tints(window: &mut Window, cx: &mut App) -> Entity<Tints> {
+    slot(COLORS, "state", window, cx, |_, _| {
+        let color: Hsla = rgb(0x7eb6d5).into();
+        Tints {
+            color,
+            committed: color,
+            changes: 0,
+        }
+    })
+}
+
+fn colors_story(window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = Theme::of(window, cx);
+    let state = tints(window, cx);
+    let color = state.read(cx).color;
+    let (a, b) = (state.clone(), state.clone());
+    column(&theme)
+        .child(heading(
+            "Space color (arrows move focus, Space/Enter or click choose)",
+            &theme,
+        ))
+        .child(
+            ColorPicker::new("space-color")
+                .label("Space color")
+                .swatches(space_swatches())
+                .columns(9)
+                .hex(true)
+                .channels(&[Channel::Hue, Channel::Saturation, Channel::Lightness])
+                .value(color)
+                .on_change(move |color, _, cx| {
+                    write(&a, cx, |s| {
+                        s.color = *color;
+                        s.changes += 1;
+                    })
+                })
+                .on_commit(move |color, _, cx| write(&b, cx, |s| s.committed = *color)),
+        )
+        .child(heading("With alpha, uncontrolled", &theme))
+        .child(
+            ColorPicker::new("overlay-color")
+                .hex(true)
+                .channels(&[Channel::Hue, Channel::Alpha])
+                .default_value(gpui::hsla(0.75, 0.6, 0.5, 0.5)),
+        )
+        .child(heading("Disabled", &theme))
+        .child(
+            ColorPicker::new("locked-color")
+                .swatches(space_swatches())
+                .columns(9)
+                .disabled(true),
+        )
+        .into_any_element()
+}
+
+fn colors_state(window: &mut Window, cx: &mut App) -> Rows {
+    let state = tints(window, cx);
+    let s = state.read(cx);
+    vec![
+        row("color", to_hex(s.color, false)),
+        row("committed", to_hex(s.committed, false)),
+        row("changes", s.changes),
+    ]
+}
+
+#[derive(Default)]
 struct Copied(SharedString, usize);
 
 const SELECTABLE: &str = "controls-selectable-text";
@@ -864,6 +1131,13 @@ pub fn stories() -> Vec<Story> {
         )
         .state(switches_state),
         Story::new(
+            SEGMENTED,
+            "Segmented control",
+            Category::Controls,
+            segmented_story,
+        )
+        .state(segmented_state),
+        Story::new(
             SLIDERS,
             "Sliders & range slider",
             Category::Controls,
@@ -878,6 +1152,14 @@ pub fn stories() -> Vec<Story> {
             fields_story,
         )
         .state(fields_state),
+        Story::new(
+            PASSWORDS,
+            "Password input",
+            Category::Controls,
+            passwords_story,
+        )
+        .state(passwords_state),
+        Story::new(COLORS, "Color picker", Category::Controls, colors_story).state(colors_state),
         Story::new(
             SELECTABLE,
             "Selectable text",

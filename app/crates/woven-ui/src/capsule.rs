@@ -1080,7 +1080,7 @@ impl CapsuleView {
                 .child(format!("{words} · {}", self.page.host))
                 .into_any_element(),
             button("woven-call-mute", theme, label, Weight::Quiet)
-                .on_click(self.on(CapsuleAction::Mute(!call.muted), cx))
+                .on_press(self.on(CapsuleAction::Mute(!call.muted), cx))
                 .into_any_element(),
         ]
     }
@@ -1095,13 +1095,13 @@ impl CapsuleView {
                 .child(format!("{}%", self.page.zoom))
                 .into_any_element(),
             button("woven-zoom-out", theme, "−", Weight::Plain)
-                .on_click(self.on(CapsuleAction::Zoom(ZoomStep::Out), cx))
+                .on_press(self.on(CapsuleAction::Zoom(ZoomStep::Out), cx))
                 .into_any_element(),
             button("woven-zoom-in", theme, "+", Weight::Plain)
-                .on_click(self.on(CapsuleAction::Zoom(ZoomStep::In), cx))
+                .on_press(self.on(CapsuleAction::Zoom(ZoomStep::In), cx))
                 .into_any_element(),
             button("woven-zoom-reset", theme, "Reset", Weight::Quiet)
-                .on_click(self.on(CapsuleAction::Zoom(ZoomStep::Reset), cx))
+                .on_press(self.on(CapsuleAction::Zoom(ZoomStep::Reset), cx))
                 .into_any_element(),
         ]
     }

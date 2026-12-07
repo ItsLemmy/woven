@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::controls::field::{
-    Chrome, FieldProps, dimmed, label_part, note_parts, themed_description, themed_error,
-    themed_label, themed_root,
+    Chrome, FieldProps, ShakeProps, dimmed, error_shake, label_part, note_parts, nudge,
+    themed_description, themed_error, themed_label, themed_root,
 };
 use crate::foundation::a11y::node;
 use crate::foundation::styling::{Styling, part_id};
@@ -46,6 +46,7 @@ pub struct TextField {
     id: ElementId,
     state: Option<Entity<TextInput>>,
     props: FieldProps,
+    shake: ShakeProps,
     placeholder: Option<SharedString>,
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
@@ -68,6 +69,7 @@ impl TextField {
             id: id.into(),
             state: None,
             props: FieldProps::default(),
+            shake: ShakeProps::default(),
             placeholder: None,
             prefix: None,
             suffix: None,
@@ -103,6 +105,16 @@ impl TextField {
     pub fn error(mut self, error: impl Into<SharedString>) -> Self {
         self.props.error = Some(error.into());
         self.props.invalid = true;
+        self
+    }
+
+    pub fn shake_on_error(mut self, shake: bool) -> Self {
+        self.shake.on_error = shake;
+        self
+    }
+
+    pub fn shake_nonce(mut self, nonce: u64) -> Self {
+        self.shake.nonce = nonce;
         self
     }
 
@@ -277,6 +289,7 @@ impl RenderOnce for TextField {
                 .part(TextFieldPart::Suffix, el, &snap, themed_affix, window, cx)
                 .child(suffix)
         });
+        let offset = error_shake(&self.id, &self.props, self.shake, window, cx);
         let field = div().id(part_id(&self.id, "input"));
         let field = focus_on_click(field, &input);
         let field = self
@@ -286,7 +299,7 @@ impl RenderOnce for TextField {
             .child(div().flex_1().min_w_0().child(input))
             .children(suffix);
         root.children(label)
-            .child(field)
+            .child(nudge(field, offset))
             .children(description)
             .children(error)
     }

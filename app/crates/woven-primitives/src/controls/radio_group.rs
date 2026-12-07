@@ -2,23 +2,23 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
+    App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 
-use crate::controls::support::{Choice, RenderFn, by_enter, render_fn, roving, roving_handle};
+use crate::controls::support::{
+    Choice, RenderFn, arrow, by_enter, render_fn, roving, roving_handle,
+};
 use crate::foundation::a11y::{in_set, labelled, node, orientation, toggled};
 use crate::foundation::actions::{
     MoveDown, MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, WP_ROVING,
 };
-use crate::foundation::bind::{Bound, Controlled};
+use crate::foundation::bind::Controlled;
 use crate::foundation::collection::Key;
 use crate::foundation::modality::focus_ring;
 use crate::foundation::press::{OnPress, pressable};
 use crate::foundation::roving::Rove;
-use crate::foundation::roving::RovingFocus;
 use crate::foundation::roving::focus_key;
-use crate::foundation::roving::rove;
 use crate::foundation::styling::item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
@@ -139,28 +139,6 @@ impl RadioGroup {
         self.render_item = Some(render_fn(f));
         self
     }
-}
-
-fn select_to(
-    roving: &Entity<RovingFocus>,
-    bound: Option<&Bound<Option<Key>>>,
-    to: Rove,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if let (Some(key), Some(bound)) = (rove(roving, |roving| to.pick(roving), window, cx), bound) {
-        bound.set(Some(key), window, cx);
-    }
-}
-
-fn arrow<A: gpui::Action>(
-    el: Stateful<Div>,
-    roving: &Entity<RovingFocus>,
-    bound: Option<&Bound<Option<Key>>>,
-    to: Rove,
-) -> Stateful<Div> {
-    let (roving, bound) = (roving.clone(), bound.cloned());
-    el.on_action(move |_: &A, window, cx| select_to(&roving, bound.as_ref(), to, window, cx))
 }
 
 impl RenderOnce for RadioGroup {

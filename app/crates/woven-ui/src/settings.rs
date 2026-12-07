@@ -1443,9 +1443,12 @@ impl SettingsView {
             |cx: &mut Context<Self>| self.listener(cx, move |view, cx| view.press(pref, cx));
         match control {
             Control::Switch(on) => (
-                crate::skin::switch(("woven-switch", pref as usize), *on, theme.ink, move |on| {
-                    toggle(theme, on)
-                })
+                crate::skin::switch(
+                    ("woven-switch", pref as usize),
+                    *on,
+                    theme.ink,
+                    move |on, progress| toggle(theme, on, progress),
+                )
                 .on_change(cx.listener(move |view, _: &bool, _, cx| {
                     cx.stop_propagation();
                     view.press(pref, cx)
@@ -1473,7 +1476,8 @@ impl SettingsView {
                     options.get(*at).map(|option| Key::from(option.clone())),
                     theme.ink,
                     px(7.),
-                    move |item| segment(theme, item),
+                    move |pill| pill.bg(rgba(theme.lift)).shadow(lifted(theme)),
+                    move |label, item| segment(theme, label, item),
                 )
                 .style_root(move |el, _, _, _| {
                     el.h(px(CONTROL))
@@ -1482,9 +1486,8 @@ impl SettingsView {
                         .rounded(px(10.))
                         .bg(rgba(theme.fill))
                 })
-                .on_change(cx.listener(move |view, value: &Option<Key>, _, cx| {
-                    let at = (value.as_ref())
-                        .and_then(|value| picks.iter().position(|pick| **pick == **value));
+                .on_change(cx.listener(move |view, value: &Key, _, cx| {
+                    let at = picks.iter().position(|pick| **pick == **value);
                     if let Some(at) = at {
                         let change = view.state.choose(pref, at);
                         view.apply(change, cx);
@@ -2310,8 +2313,12 @@ fn dropdown(
     })
 }
 
-fn segment(theme: &'static Theme, item: &wp::controls::RadioItem) -> gpui::Div {
-    div()
+fn segment(
+    theme: &'static Theme,
+    label: gpui::Stateful<gpui::Div>,
+    item: &wp::controls::SegmentedItem,
+) -> gpui::Stateful<gpui::Div> {
+    label
         .h(px(SEGMENT))
         .px(px(11.))
         .flex()
@@ -2319,14 +2326,10 @@ fn segment(theme: &'static Theme, item: &wp::controls::RadioItem) -> gpui::Div {
         .rounded(px(7.))
         .text_size(px(CONTROL_TEXT))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgba(match item.checked {
+        .text_color(rgba(match item.selected {
             true => theme.ink,
             false => theme.ink3,
         }))
-        .when(item.checked, |segment| {
-            segment.bg(rgba(theme.lift)).shadow(lifted(theme))
-        })
-        .child(item.label.clone())
 }
 
 fn room_key(room: SettingsRoom) -> Key {
@@ -2387,26 +2390,33 @@ fn knob_off(theme: &Theme) -> u32 {
     }
 }
 
-fn toggle(theme: &Theme, on: bool) -> gpui::Div {
+fn toggle(theme: &Theme, on: bool, progress: f32) -> gpui::Div {
     switch_of(
         theme,
         on,
+        progress,
         (SWITCH_WIDTH, SWITCH_HEIGHT, KNOB),
         knob_off(theme),
     )
 }
 
 pub fn switch(theme: &'static Theme, on: bool) -> gpui::Div {
-    switch_of(theme, on, (30., 18., 14.), theme.lift)
+    let progress = match on {
+        true => 1.,
+        false => 0.,
+    };
+    switch_of(theme, on, progress, (30., 18., 14.), theme.lift)
 }
 
 fn switch_of(
     theme: &Theme,
     on: bool,
+    progress: f32,
     (width, height, knob): (f32, f32, f32),
     off: u32,
 ) -> gpui::Div {
     let inset = (height - knob) / 2.;
+    let travel = width - knob - inset * 2.;
     div()
         .flex_none()
         .relative()
@@ -2421,10 +2431,7 @@ fn switch_of(
             div()
                 .absolute()
                 .top(px(inset))
-                .left(px(match on {
-                    true => width - knob - inset,
-                    false => inset,
-                }))
+                .left(px(inset + travel * progress))
                 .size(px(knob))
                 .rounded_full()
                 .bg(rgba(match on {

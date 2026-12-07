@@ -3,15 +3,18 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Window, div, transparent_black,
+    ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Window, div, transparent_black,
 };
 
-use crate::controls::support::{ControlSize, RenderFn, focusable, render_fn};
+use crate::controls::support::{ControlSize, RenderFn, focusable, press_scale, render_fn};
 use crate::foundation::a11y::node;
 use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
-use crate::foundation::press::{OnPress, TriggerElement, TriggerWiring, admits, pressable};
+use crate::foundation::motion::{PRESS_SCALE, scaled};
+use crate::foundation::press::{
+    OnPress, TriggerElement, TriggerWiring, admits, hit_slop_layer, pressable,
+};
 use crate::foundation::settling::Settling;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
@@ -56,6 +59,8 @@ pub struct Button {
     focusable_when_disabled: bool,
     loading: bool,
     square: bool,
+    hit_slop: Pixels,
+    press_scale: f32,
     settling: Option<Settling>,
     on_press: Option<OnPress>,
     wiring: Option<TriggerWiring>,
@@ -81,6 +86,8 @@ impl Button {
             focusable_when_disabled: false,
             loading: false,
             square: false,
+            hit_slop: Pixels::ZERO,
+            press_scale: PRESS_SCALE,
             settling: None,
             on_press: None,
             wiring: None,
@@ -126,6 +133,16 @@ impl Button {
 
     pub fn loading(mut self, loading: bool) -> Self {
         self.loading = loading;
+        self
+    }
+
+    pub fn hit_slop(mut self, slop: Pixels) -> Self {
+        self.hit_slop = slop;
+        self
+    }
+
+    pub fn press_scale(mut self, scale: f32) -> Self {
+        self.press_scale = scale;
         self
     }
 
@@ -225,11 +242,22 @@ impl RenderOnce for Button {
             .when_some(name, |el, name| el.aria_label(name))
             .when_some(expanded, |el, expanded| el.aria_expanded(expanded));
         let root = focusable(root, &focus, self.disabled && !self.focusable_when_disabled);
-        let root = pressable(root, inert, self.settling.as_ref(), press, cx);
+        let root = pressable(root, inert, self.settling.as_ref(), press.clone(), cx);
+        let root = match inert {
+            true => root,
+            false => hit_slop_layer(
+                root,
+                part_id(&self.id, "slop"),
+                self.hit_slop,
+                self.settling.as_ref(),
+                press,
+            ),
+        };
         let root = wire_rest(root, self.wiring);
+        let (root, scale) = press_scale(root, &self.id, self.press_scale, inert, window, cx);
         let root = self.styling.root(root, &snap, themed_root, window, cx);
         if let Some(render) = self.render {
-            return root.child(render(&snap, window, cx));
+            return scaled(root.child(render(&snap, window, cx)), scale);
         }
         let spinner = self.loading.then(|| {
             self.styling.part(
@@ -265,7 +293,7 @@ impl RenderOnce for Button {
                 )
                 .child(label)
         });
-        root.children(spinner).children(icon).children(label)
+        scaled(root.children(spinner).children(icon).children(label), scale)
     }
 }
 
