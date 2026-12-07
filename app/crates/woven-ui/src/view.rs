@@ -157,6 +157,8 @@ pub struct WovenShell {
     jump: Option<Jump>,
     menu: Option<TabMenu>,
     bloom: Option<Bloom>,
+    bloom_held: bool,
+    bloom_close: Option<Task<()>>,
     resize: Option<Entity<DragSession>>,
     resize_from: f32,
     wheel: f32,
@@ -189,6 +191,8 @@ impl WovenShell {
             jump: None,
             menu: None,
             bloom: None,
+            bloom_held: false,
+            bloom_close: None,
             resize: None,
             resize_from: chrome::COLLAPSED,
             wheel: 0.,
@@ -324,7 +328,7 @@ impl WovenShell {
     }
 
     pub fn progress(&self) -> f32 {
-        chrome::progress(self.placed, self.chrome.saved())
+        chrome::progress(self.placed, chrome::MIN_EXPANDED)
     }
 
     pub fn set_saved_width(&mut self, width: f32, cx: &mut Context<Self>) {
@@ -337,6 +341,12 @@ impl WovenShell {
         self.set_expanded(expanded, cx);
     }
 
+    fn clear_bloom(&mut self) -> bool {
+        self.bloom_held = false;
+        self.bloom_close = None;
+        self.bloom.take().is_some()
+    }
+
     pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         if self.chrome.expanded() == expanded && !self.chrome.dragging() {
             return;
@@ -344,14 +354,14 @@ impl WovenShell {
         self.chrome.set_expanded(expanded);
         self.tray = None;
         self.tray_close = None;
-        self.bloom = None;
+        self.clear_bloom();
         cx.notify();
     }
 
     pub fn drag_rail(&mut self, width: f32, cx: &mut Context<Self>) {
         if !self.chrome.dragging() {
             self.tray = None;
-            self.bloom = None;
+            self.clear_bloom();
         }
         self.chrome.drag(width);
         cx.notify();
@@ -405,7 +415,7 @@ impl WovenShell {
         match &self.bloom {
             None => self.open_bloom(now, cx),
             Some(bloom) if bloom.armed(now) => {
-                self.bloom = None;
+                self.clear_bloom();
                 self.act(SheetAction::WindowButton(button), cx);
             }
             Some(_) => {}
@@ -413,17 +423,54 @@ impl WovenShell {
     }
 
     pub fn open_bloom(&mut self, now: Instant, cx: &mut Context<Self>) {
-        if self.bloom.is_some() || rail::wide(self.progress()) {
+        if self.bloom.is_some()
+            || rail::wide(self.progress())
+            || self.jump.is_some()
+            || self.menu.is_some()
+        {
             return;
         }
         self.bloom = Some(Bloom::open(now));
+        self.bloom_held = false;
+        self.bloom_close = None;
         cx.notify();
     }
 
     pub fn close_bloom(&mut self, cx: &mut Context<Self>) {
-        if self.bloom.take().is_some() {
+        if self.clear_bloom() {
             cx.notify();
         }
+    }
+
+    pub fn bloom_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.bloom_held = hovered;
+        match hovered {
+            true => self.bloom_close = None,
+            false => self.close_bloom(cx),
+        }
+    }
+
+    pub fn seed_left(&mut self, cx: &mut Context<Self>) {
+        if self.bloom.is_some() && !self.bloom_held && !self.popup_elsewhere(cx) {
+            self.close_bloom_later(cx);
+        }
+    }
+
+    fn close_bloom_later(&mut self, cx: &mut Context<Self>) {
+        if self.bloom.is_none() {
+            return;
+        }
+        self.bloom_close = Some(cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(motion::CORRIDOR).await;
+            shell
+                .update(cx, |shell, cx| {
+                    shell.bloom_close = None;
+                    if !shell.bloom_held && shell.bloom.take().is_some() {
+                        cx.notify();
+                    }
+                })
+                .ok();
+        }));
     }
 
     pub fn find_space(&mut self, cx: &mut Context<Self>) {
@@ -439,7 +486,7 @@ impl WovenShell {
         });
         self.menu = None;
         self.tray = None;
-        self.bloom = None;
+        self.clear_bloom();
         self.wants_key = true;
         cx.notify();
     }
@@ -536,7 +583,7 @@ impl WovenShell {
             spaces: false,
         });
         self.tray = None;
-        self.bloom = None;
+        self.clear_bloom();
         self.wants_key = true;
         cx.notify();
     }
@@ -628,7 +675,7 @@ impl WovenShell {
         });
         self.tray_held = false;
         self.tray_close = None;
-        self.bloom = None;
+        self.clear_bloom();
         cx.notify();
     }
 
@@ -642,6 +689,9 @@ impl WovenShell {
     }
 
     pub fn foot_hovered(&mut self, tray: Tray, at: Pt, now: Instant, cx: &mut Context<Self>) {
+        if self.jump.is_some() || self.menu.is_some() {
+            return;
+        }
         self.tray_close = None;
         if let Some(open) = self.tray {
             if open.tray == tray {
@@ -655,6 +705,9 @@ impl WovenShell {
     }
 
     pub fn pointer_moved(&mut self, at: Pt, now: Instant, cx: &mut Context<Self>) {
+        if self.bloom.is_some() && !self.bloom_held && !rail::bloom(rail::OS).contains(at) {
+            self.close_bloom(cx);
+        }
         let Some(mut open) = self.tray else {
             return;
         };
@@ -684,6 +737,9 @@ impl WovenShell {
         let popover = self.tray.is_some() && !rail::wide(self.progress());
         if !hovered && popover && !self.tray_held {
             self.close_tray_later(cx);
+        }
+        if !hovered && self.bloom.is_some() && !self.bloom_held && !self.popup_elsewhere(cx) {
+            self.close_bloom_later(cx);
         }
     }
 
@@ -806,6 +862,7 @@ impl Render for WovenShell {
                 if !shell.active && !shell.popup_elsewhere(cx) {
                     shell.close_jump(false, cx);
                     shell.close_menu(cx);
+                    shell.close_bloom(cx);
                 }
             }));
         }
@@ -1179,6 +1236,75 @@ mod tests {
             "open, the controls are permanent and act at once"
         );
         assert!(shell.read_with(cx, |shell, _| shell.bloom().is_none()));
+    }
+
+    #[gpui::test]
+    fn the_corner_bloom_ignores_outer_margins_and_closes_after_leaving_the_seed(
+        cx: &mut TestAppContext,
+    ) {
+        crate::probe::enable();
+        let (shell, _, cx) = open(cx, controls());
+        let seed = center("woven-window-controls");
+        cx.simulate_mouse_move(point(px(600.), px(600.)), None, Modifiers::none());
+        shell.update(cx, |shell, cx| shell.close_bloom(cx));
+        frame(&shell, cx);
+        cx.simulate_mouse_move(point(px(4.), px(4.)), None, Modifiers::none());
+        frame(&shell, cx);
+        assert!(
+            shell.read_with(cx, |shell, _| shell.bloom().is_none()),
+            "crossing the outer head margin must not stick the bloom open"
+        );
+        cx.simulate_mouse_move(seed, None, Modifiers::none());
+        frame(&shell, cx);
+        assert!(shell.read_with(cx, |shell, _| shell.bloom().is_some()));
+        cx.simulate_mouse_move(point(px(600.), px(600.)), None, Modifiers::none());
+        frame(&shell, cx);
+        cx.executor()
+            .advance_clock(motion::CORRIDOR + Duration::from_millis(20));
+        cx.run_until_parked();
+        frame(&shell, cx);
+        assert!(
+            shell.read_with(cx, |shell, _| shell.bloom().is_none()),
+            "leaving the seed without entering the lozenge closes the bloom"
+        );
+    }
+
+    #[gpui::test]
+    fn hover_never_evicts_an_open_jump_list_or_tab_menu(cx: &mut TestAppContext) {
+        let (shell, _, cx) = open(cx, controls());
+        let now = Instant::now();
+        shell.update(cx, |shell, cx| {
+            shell.find_space(cx);
+            shell.open_bloom(now, cx);
+            shell.foot_hovered(Tray::Downloads, Pt::new(24., 700.), now, cx);
+        });
+        assert!(shell.read_with(cx, |shell, _| shell.jump().is_some()));
+        assert!(shell.read_with(cx, |shell, _| shell.bloom().is_none()));
+        assert!(shell.read_with(cx, |shell, _| shell.tray().is_none()));
+        shell.update(cx, |shell, cx| {
+            shell.close_jump(false, cx);
+            shell.open_menu(1, Pt::new(24., 100.), cx);
+            shell.open_bloom(now, cx);
+            shell.foot_hovered(Tray::History, Pt::new(24., 700.), now, cx);
+        });
+        assert!(shell.read_with(cx, |shell, _| shell.menu().is_some()));
+        assert!(shell.read_with(cx, |shell, _| shell.bloom().is_none()));
+        assert!(shell.read_with(cx, |shell, _| shell.tray().is_none()));
+    }
+
+    #[gpui::test]
+    fn releasing_a_drag_at_min_expanded_does_not_jump_progress(cx: &mut TestAppContext) {
+        let (shell, _, cx) = open(cx, snapshot());
+        shell.update(cx, |shell, cx| {
+            shell.set_saved_width(chrome::MAX_EXPANDED, cx);
+            shell.drag_rail(chrome::MIN_EXPANDED, cx);
+        });
+        frame(&shell, cx);
+        let before = shell.read_with(cx, |shell, _| shell.progress());
+        shell.update(cx, |shell, cx| shell.release_rail(cx));
+        frame(&shell, cx);
+        let after = shell.read_with(cx, |shell, _| shell.progress());
+        assert_eq!((before, after), (1., 1.));
     }
 
     #[gpui::test]

@@ -310,19 +310,6 @@ fn acting(
     }
 }
 
-fn tip(
-    id: impl Into<gpui::ElementId>,
-    text: impl Into<SharedString>,
-    off: bool,
-    trigger: Stateful<gpui::Div>,
-) -> wp::overlays::tooltip::Tooltip {
-    wp::overlays::tooltip::Tooltip::new(id)
-        .text(text)
-        .placement(Placement::RIGHT)
-        .disabled(off)
-        .trigger(trigger)
-}
-
 pub fn initials(name: &str) -> String {
     let letters: String = (name.split_whitespace())
         .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
@@ -532,13 +519,22 @@ impl WovenShell {
         };
         let layer = match wide {
             true => layer,
-            false => layer
-                .on_hover(cx.listener(|shell, hovered: &bool, _, cx| {
-                    if *hovered {
+            false => layer.child(
+                div()
+                    .id("woven-window-seed")
+                    .absolute()
+                    .left(px(seed.x))
+                    .top(px(seed.y))
+                    .w(px(seed.width))
+                    .h(px(seed.height))
+                    .on_hover(cx.listener(|shell, hovered: &bool, _, cx| match *hovered {
+                        true => shell.open_bloom(wp::foundation::motion::now(cx), cx),
+                        false => shell.seed_left(cx),
+                    }))
+                    .on_click(cx.listener(|shell, _, _, cx| {
                         shell.open_bloom(wp::foundation::motion::now(cx), cx)
-                    }
-                }))
-                .on_click(self.press_light(WindowButton::Close, cx)),
+                    })),
+            ),
         };
         Some(layer)
     }
@@ -567,9 +563,8 @@ impl WovenShell {
                     .w(px(rect.width))
                     .h(px(rect.height))
                     .on_hover(move |hovered, _, cx| {
-                        if !*hovered {
-                            hover.update(cx, |shell, cx| shell.close_bloom(cx)).ok();
-                        }
+                        let hovered = *hovered;
+                        (hover.update(cx, |shell, cx| shell.bloom_hovered(hovered, cx))).ok();
                     })
             })
             .content(move |_, _, _| {
@@ -646,7 +641,6 @@ impl WovenShell {
     fn toggle(
         &self,
         theme: &'static Theme,
-        morph: Morph,
         top: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -671,7 +665,7 @@ impl WovenShell {
             .absolute()
             .left(px(rail::TOGGLE_X))
             .top(px(top))
-            .child(tip("woven-sheet-pin-tip", label, morph.wide(), button))
+            .child(button)
     }
 
     fn space_steps(&self, el: Stateful<gpui::Div>, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
@@ -856,12 +850,7 @@ impl WovenShell {
                         .absolute()
                         .left(px(rail::TOGGLE_X))
                         .top(px(top + 4.))
-                        .child(tip(
-                            "woven-space-chip-tip",
-                            name,
-                            wide || self.jump().is_some(),
-                            mark,
-                        )),
+                        .child(mark),
                 )
                 .children(dots),
         )
@@ -877,7 +866,7 @@ impl WovenShell {
             .w_full()
             .h(px(height))
             .children(self.window_controls(theme, morph, cx))
-            .child(self.toggle(theme, morph, top, cx))
+            .child(self.toggle(theme, top, cx))
             .children(self.space_header(theme, morph, top, cx))
             .children(self.space_mark(theme, morph, below, cx))
             .when(morph.alpha() > 0., |head| {
@@ -909,7 +898,7 @@ impl WovenShell {
         width: f32,
         morph: Morph,
         cx: &mut Context<Self>,
-    ) -> wp::overlays::tooltip::Tooltip {
+    ) -> Stateful<gpui::Div> {
         let id = tab.id;
         let look = match tab.id == self.snapshot().selected {
             true => Look::Lifted,
@@ -952,19 +941,13 @@ impl WovenShell {
                 .rounded(px(SPLIT_MARK))
                 .bg(rgba(theme.ink4))
         });
-        let row = div()
+        div()
             .id(("woven-sheet-row", tab.id))
             .flex_none()
             .relative()
             .child(cell)
             .children(mark)
-            .on_mouse_down(MouseButton::Right, self.menu_opener(id, cx));
-        tip(
-            ("woven-tab-tip", id),
-            tab.title.to_string(),
-            morph.wide(),
-            row,
-        )
+            .on_mouse_down(MouseButton::Right, self.menu_opener(id, cx))
     }
 
     fn favorites(
@@ -1033,12 +1016,11 @@ impl WovenShell {
                 )
                 .on_mouse_down(MouseButton::Right, self.menu_opener(id, cx))
                 .on_click(self.select(tab.id));
-            div().absolute().left(px(rect.x)).top(px(rect.y)).child(tip(
-                ("woven-favorite-tip", id),
-                tab.title.to_string(),
-                morph.wide(),
-                cell,
-            ))
+            div()
+                .absolute()
+                .left(px(rect.x))
+                .top(px(rect.y))
+                .child(cell)
         });
         Some(
             div()
@@ -1135,7 +1117,7 @@ impl WovenShell {
             .iter()
             .map(|folder| {
                 let id = folder.id;
-                let children: Vec<wp::overlays::tooltip::Tooltip> = match folder.open {
+                let children: Vec<Stateful<gpui::Div>> = match folder.open {
                     true => (snapshot.in_folder(folder))
                         .map(|tab| self.tab_cell(theme, tab, width - indent, morph, cx))
                         .collect(),
@@ -1159,12 +1141,7 @@ impl WovenShell {
                     .flex()
                     .flex_col()
                     .gap(px(rail::ROW_GAP))
-                    .child(tip(
-                        ("woven-folder-tip", id),
-                        folder.name.to_string(),
-                        morph.wide(),
-                        cell,
-                    ))
+                    .child(cell)
                     .child(
                         div()
                             .pl(px(indent))
@@ -1175,10 +1152,10 @@ impl WovenShell {
                     )
             })
             .collect::<Vec<_>>();
-        let open: Vec<wp::overlays::tooltip::Tooltip> = (snapshot.today())
+        let open: Vec<Stateful<gpui::Div>> = (snapshot.today())
             .map(|tab| self.tab_cell(theme, tab, width, morph, cx))
             .collect();
-        let pinned: Vec<wp::overlays::tooltip::Tooltip> = listed(&snapshot)
+        let pinned: Vec<Stateful<gpui::Div>> = listed(&snapshot)
             .map(|tab| self.tab_cell(theme, tab, width, morph, cx))
             .collect();
         noted("New Tab");
@@ -1189,7 +1166,6 @@ impl WovenShell {
                 .cue("⌘T", theme.ink3)
                 .on_click(cx.listener(|shell, _, _, cx| shell.act(SheetAction::NewTab, cx))),
         );
-        let new_tab = tip("woven-new-tab-tip", "New Tab", morph.wide(), new_tab);
         let favorites = snapshot.anchors().next().is_some();
         let shelf = !pinned.is_empty() || !folders.is_empty();
         let empty_space = !shelf && open.is_empty() && !favorites;
@@ -1375,15 +1351,7 @@ impl WovenShell {
                 };
                 let button = button
                     .on_click(cx.listener(move |shell, _, _, cx| shell.act(action.clone(), cx)));
-                place.child(
-                    tip(
-                        SharedString::from(format!("{}-tip", util.id())),
-                        label,
-                        morph.wide(),
-                        button,
-                    )
-                    .into_any_element(),
-                )
+                place.child(button.into_any_element())
             }
         }
     }

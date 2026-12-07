@@ -152,7 +152,7 @@ pub fn bloom(os: Os) -> Rect {
             height: 32.,
         },
         Os::Linux => Rect {
-            x: 9.,
+            x: 8.,
             y: 9.,
             width: 96.,
             height: 30.,
@@ -421,5 +421,11 @@ mod tests {
                 WindowButton::Close
             ]
         );
+        for os in [Os::Mac, Os::Windows, Os::Linux] {
+            assert!(
+                super::bloom(os).holds(seed(os)),
+                "every OS bloom covers its seed: {os:?}"
+            );
+        }
     }
 }
