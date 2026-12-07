@@ -2403,6 +2403,8 @@ enum Kind {
 }
 
 fn button(p: &'static Palette, id: impl Into<gpui::ElementId>, kind: Kind) -> Stateful<Div> {
+    let id = id.into();
+    let probed = crate::probe::track_id(&id, id.to_string());
     let (height, pad, size) = match kind {
         Kind::Small => (30., 12., 12.),
         Kind::Ghost => (BUTTON, 10., 13.5),
@@ -2410,6 +2412,8 @@ fn button(p: &'static Palette, id: impl Into<gpui::ElementId>, kind: Kind) -> St
     };
     let button = div()
         .id(id)
+        .relative()
+        .children(probed)
         .flex_none()
         .h(px(height))
         .px(px(pad))
