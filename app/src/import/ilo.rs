@@ -66,27 +66,50 @@ fn tabs(list: Option<&Value>) -> Vec<Tab> {
 }
 
 fn tab(saved: &Value) -> Option<Tab> {
-    let shown = (saved.get("history").and_then(Value::as_array))
-        .and_then(|history| {
-            let current = (saved.get("current").and_then(Value::as_u64)).unwrap_or(0) as usize;
-            history.get(current).or(history.last())
-        })
-        .and_then(Value::as_str)
-        .and_then(navigation);
-    let url = (saved
-        .get("pinned_url")
-        .and_then(Value::as_str)
-        .map(String::from))
-    .or_else(|| shown.as_ref().map(|(url, _)| url.clone()))?;
+    let history: Vec<Option<(String, String)>> = (saved.get("history").and_then(Value::as_array))
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.as_str().and_then(navigation))
+        .collect();
+    let current = (saved.get("current").and_then(Value::as_u64)).unwrap_or(0) as usize;
+    let shown = (history.get(current).or(history.last())).cloned().flatten();
+    let pinned = (saved.get("pinned_url").and_then(Value::as_str)).map(String::from);
+    let url = pinned
+        .clone()
+        .or_else(|| shown.as_ref().map(|(url, _)| url.clone()))?;
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return None;
     }
-    let name = (saved.get("name").and_then(Value::as_str))
+    let custom = (saved.get("name").and_then(Value::as_str))
         .filter(|name| !name.trim().is_empty())
-        .map(String::from)
-        .or_else(|| shown.map(|(_, title)| title))
-        .unwrap_or_default();
+        .map(String::from);
+    let name = custom.unwrap_or_else(|| match (pinned, shown) {
+        (Some(pinned), shown) if shown.as_ref().is_none_or(|(at, _)| !same_page(at, &pinned)) => {
+            (history.iter().flatten())
+                .find(|(at, title)| same_page(at, &pinned) && !title.trim().is_empty())
+                .map(|(_, title)| title.clone())
+                .unwrap_or_else(|| site(&pinned))
+        }
+        (_, shown) => shown.map(|(_, title)| title).unwrap_or_default(),
+    });
     Some(Tab { url, name })
+}
+
+fn page(url: &str) -> &str {
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    url[..end].trim_end_matches('/')
+}
+
+fn same_page(a: &str, b: &str) -> bool {
+    page(a).eq_ignore_ascii_case(page(b))
+}
+
+fn site(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    let host = host.split(':').next().unwrap_or(host);
+    host.strip_prefix("www.").unwrap_or(host).to_lowercase()
 }
 
 enum Row {
@@ -207,6 +230,38 @@ mod tests {
         );
         assert_eq!(navigation("not base64!"), None);
         assert_eq!(navigation(""), None);
+    }
+
+    #[test]
+    fn a_wandered_pin_is_named_for_its_home_not_the_page_it_shows() {
+        let video = "https://www.youtube.com/watch?v=abc";
+        let trivia = "Can 20 Marvel Nerds Beat Me at Marvel Trivia? - YouTube";
+        let wandered = |history: Vec<String>| {
+            let current = history.len() - 1;
+            json!({"history": history, "current": current,
+                   "pinned_url": "https://www.youtube.com/"})
+        };
+        let from_history = wandered(vec![
+            pickled("https://www.youtube.com/", "YouTube"),
+            pickled(video, trivia),
+        ]);
+        assert_eq!(tab(&from_history).unwrap().name, "YouTube");
+        assert_eq!(tab(&from_history).unwrap().url, "https://www.youtube.com/");
+        let no_home = wandered(vec![pickled(video, trivia)]);
+        assert_eq!(tab(&no_home).unwrap().name, "youtube.com");
+        let at_home = wandered(vec![
+            pickled(video, trivia),
+            pickled("https://www.youtube.com", "YouTube"),
+        ]);
+        assert_eq!(tab(&at_home).unwrap().name, "YouTube");
+        let mut named = no_home.clone();
+        named["name"] = json!("Videos");
+        assert_eq!(tab(&named).unwrap().name, "Videos");
+        let session = json!({"favorites": [no_home], "spaces": []}).to_string();
+        assert_eq!(
+            parse(&session).unwrap().favorites[0].1[0].name,
+            "youtube.com"
+        );
     }
 
     #[test]

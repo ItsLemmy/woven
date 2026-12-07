@@ -1152,6 +1152,41 @@ fn an_import_brings_in_spaces_folders_and_favorites(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn placing_without_the_view_waits_for_new_profiles_then_adds_everything(cx: &mut TestAppContext) {
+    let browser = Rc::new(Browser::new(None));
+    let from = sources::Source {
+        browser: (sources::BROWSERS.iter())
+            .find(|browser| browser.name == "Arc")
+            .unwrap(),
+        dir: PathBuf::new(),
+        install: None,
+        profiles: (profile_names().into_iter())
+            .map(|(dir, name)| sources::Profile {
+                dir,
+                name,
+                path: PathBuf::new(),
+                default: false,
+            })
+            .collect(),
+        used: None,
+    };
+    let first = cx.update(|cx| super::place(browser.clone(), &from, sidebar(), cx));
+    assert_eq!(
+        first,
+        Some(browser.spaces()[1].id),
+        "Personal, the first Space placed"
+    );
+    assert!(
+        browser.state.borrow().favorites.is_empty(),
+        "waits for Work"
+    );
+    cx.update(|cx| browser.load(cx));
+    assert_eq!(names(&browser), ["Space", "Personal", "Work"]);
+    assert_eq!(browser.state.borrow().favorites.len(), 3);
+    assert_eq!(browser.state.borrow().imports.len(), 1);
+}
+
 #[test]
 fn arcs_link_rules_read_as_ours() {
     let rule = |condition, text: &str, to| LinkRule {

@@ -170,7 +170,15 @@ pub fn link_of(found: Ready, row: &Row, asked: bool) -> Link {
         (_, Row::SigningIn | Row::Installing) => Link::SigningIn,
         (Ready::SignedIn, Row::SigningOut) => Link::Out,
         (Ready::SignedIn, _) => Link::In,
-        (_, Row::Failed(_) | Row::InstallFailed(_) | Row::Closed) => Link::Out,
+        (_, Row::Failed(why)) => Link::Failed(
+            why.clone()
+                .unwrap_or_else(|| "Sign-in didn't finish. Try again.".into()),
+        ),
+        (_, Row::InstallFailed(why)) => Link::Failed(
+            why.clone()
+                .unwrap_or_else(|| "The CLI couldn't be installed. Try again.".into()),
+        ),
+        (_, Row::Closed) => Link::Out,
         (_, Row::Idle | Row::SigningOut) if asked => Link::SigningIn,
         _ => Link::Out,
     }
@@ -195,11 +203,26 @@ fn pins(nodes: &[Node]) -> usize {
         .sum()
 }
 
-pub fn brought(found: &Found) -> Brought {
-    let titled = |name: &str, url: &str| match name.trim() {
+fn titled(name: &str, url: &str) -> String {
+    match name.trim() {
         "" => url.to_string(),
         name => name.to_string(),
-    };
+    }
+}
+
+pub fn kept(mut found: Found, state: &OnboardingState) -> Found {
+    let unticked: HashSet<&str> = (state.favorites.iter())
+        .filter(|favorite| !favorite.kept)
+        .map(|favorite| favorite.name.as_str())
+        .collect();
+    for (_, tabs) in &mut found.favorites {
+        tabs.retain(|tab| !unticked.contains(titled(&tab.name, &tab.url).as_str()));
+    }
+    found.favorites.retain(|(_, tabs)| !tabs.is_empty());
+    found
+}
+
+pub fn brought(found: &Found) -> Brought {
     Brought {
         spaces: (found.spaces.iter())
             .map(|space| BroughtSpace {
@@ -245,10 +268,11 @@ pub fn theme_appearance(appearance: Appearance) -> theme::Appearance {
     }
 }
 
-pub fn cli_of(provider: Provider) -> Cli {
+pub fn cli_of(provider: Provider) -> Option<Cli> {
     match provider {
-        Provider::Anthropic => Cli::Claude,
-        Provider::OpenAi => Cli::Codex,
+        Provider::Anthropic => Some(Cli::Claude),
+        Provider::OpenAi => Some(Cli::Codex),
+        Provider::Antigravity => Cli::from_id("agy"),
     }
 }
 
@@ -382,14 +406,14 @@ pub struct LiveHost {
 fn links(agents: &agents::Agents, asked: &mut HashSet<Cli>) -> Vec<(Provider, Link)> {
     let looking = agents.looking();
     (Provider::ALL.into_iter())
-        .map(|provider| {
-            let cli = cli_of(provider);
+        .filter_map(|provider| {
+            let cli = cli_of(provider)?;
             let bridging = asked.contains(&cli) && looking;
             let link = link_of(agents.found(cli), &agents.sign_in_row(cli), bridging);
             if link != Link::SigningIn {
                 asked.remove(&cli);
             }
-            (provider, link)
+            Some((provider, link))
         })
         .collect()
 }
@@ -451,8 +475,8 @@ impl LiveHost {
         };
         self.agents_watched.set(true);
         agents.update(cx, |agents, cx| {
-            for provider in Provider::ALL {
-                agents.look_up_assistant(cli_of(provider), cx);
+            for cli in Provider::ALL.into_iter().filter_map(cli_of) {
+                agents.look_up_assistant(cli, cx);
             }
         });
         let now = links(agents.read(cx), &mut self.asked.borrow_mut());
@@ -469,11 +493,20 @@ impl LiveHost {
     }
 
     fn connect(&self, provider: Provider, cx: &mut App) {
-        let cli = cli_of(provider);
+        let Some(cli) = cli_of(provider) else {
+            log!(
+                "browser: onboarding has no {} CLI to sign in with",
+                provider.cli()
+            );
+            let why = format!("The {} CLI isn't supported here yet.", provider.cli());
+            self.later(cx, move |state| state.linked(provider, Link::Failed(why)));
+            return;
+        };
         self.watch_agents(cx);
         if agents::global(cx).is_none() {
             log!("browser: onboarding sign-in needs agents, which aren't running");
-            self.later(cx, move |state| state.linked(provider, Link::Out));
+            let why = "Agents aren't running, so sign-in can't start.".to_string();
+            self.later(cx, move |state| state.linked(provider, Link::Failed(why)));
             return;
         }
         self.asked.borrow_mut().insert(cli);
@@ -481,7 +514,9 @@ impl LiveHost {
     }
 
     fn cancel_sign_in(&self, provider: Provider, cx: &mut App) {
-        let cli = cli_of(provider);
+        let Some(cli) = cli_of(provider) else {
+            return;
+        };
         self.asked.borrow_mut().remove(&cli);
         self.with_agents(cx, "sign-in cancel", |agents, _| agents.cancel_sign_in(cli));
     }
@@ -940,7 +975,26 @@ mod tests {
             SigningIn,
             "between the sign-in ending and the look that confirms it"
         );
-        assert_eq!(link_of(Ready::SignedOut, &Row::Failed(None), true), Out);
+        assert!(matches!(
+            link_of(Ready::SignedOut, &Row::Failed(None), true),
+            Failed(_)
+        ));
+        assert_eq!(
+            link_of(
+                Ready::SignedOut,
+                &Row::Failed(Some("Login timed out".into())),
+                true
+            ),
+            Failed("Login timed out".into())
+        );
+        assert_eq!(
+            link_of(
+                Ready::NotFound,
+                &Row::InstallFailed(Some("npm failed".into())),
+                true
+            ),
+            Failed("npm failed".into())
+        );
         assert_eq!(link_of(Ready::SignedOut, &Row::Closed, true), Out);
         assert_eq!(link_of(Ready::SignedIn, &Row::SigningOut, false), Out);
     }
@@ -984,6 +1038,33 @@ mod tests {
         assert_eq!(came.spaces[0].name, "Lab");
         assert_eq!(came.spaces[0].pins, 1);
         assert!(local_browsers(&Roots::under(&home, Os::Mac), &dir).is_empty());
+    }
+
+    #[test]
+    fn finish_places_only_the_favorites_left_ticked() {
+        let tab = |url: &str, name: &str| import::found::Tab {
+            url: url.into(),
+            name: name.into(),
+        };
+        let mut found = Found::default();
+        found.favorites.push((
+            import::found::FromProfile::Default,
+            vec![
+                tab("https://mail.example/", "Mail"),
+                tab("https://cal.example/", ""),
+            ],
+        ));
+        let mut state = state();
+        state.bring(brought(&found));
+        let kept_all = kept(found.clone(), &state);
+        assert_eq!(kept_all.favorites[0].1.len(), 2);
+        state.favorites[1].kept = false;
+        let urls: Vec<String> = (kept(found.clone(), &state).favorites[0].1.iter())
+            .map(|tab| tab.url.clone())
+            .collect();
+        assert_eq!(urls, ["https://mail.example/"]);
+        state.favorites[0].kept = false;
+        assert!(kept(found, &state).favorites.is_empty());
     }
 
     type Opened<'a> = (
@@ -1182,8 +1263,9 @@ mod tests {
             theme::Appearance::Automatic
         );
         assert_eq!(theme_appearance(Appearance::Dark), theme::Appearance::Dark);
-        assert_eq!(cli_of(Provider::Anthropic), Cli::Claude);
-        assert_eq!(cli_of(Provider::OpenAi), Cli::Codex);
+        assert_eq!(cli_of(Provider::Anthropic), Some(Cli::Claude));
+        assert_eq!(cli_of(Provider::OpenAi), Some(Cli::Codex));
+        assert_eq!(cli_of(Provider::Antigravity), Cli::from_id("agy"));
         for os in HostOs::ALL {
             for vault in os.vaults() {
                 assert!(store_page(*vault).starts_with("https://chromewebstore.google.com/"));
