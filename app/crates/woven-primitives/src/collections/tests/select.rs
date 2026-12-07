@@ -1,0 +1,198 @@
+use std::rc::Rc;
+
+use gpui::{Styled, TestAppContext, px};
+
+use super::{Cell, Log, click_key, foreground, key, last_close, list, shown};
+use crate::collections::select::{Select, SelectSnapshot};
+use crate::foundation::collection::{ItemMeta, Key};
+use crate::foundation::dismiss::{By, Close, Why};
+use crate::foundation::styling::Primitive;
+use crate::test_support::{advance, harness, keys, mark, press};
+
+fn fruit() -> Rc<[ItemMeta]> {
+    list(&[
+        "#Fresh", "Apple", "Banana", "!Cherry", "-", "#Dried", "Date", "Fig",
+    ])
+}
+
+fn mounted<'a>(
+    cx: &'a mut TestAppContext,
+    changes: &Log<Option<Key>>,
+    snaps: &Log<SelectSnapshot>,
+) -> &'a mut gpui::VisualTestContext {
+    let (c, s) = (changes.clone(), snaps.clone());
+    let cx = harness(cx, move |_, _| {
+        let (c, s) = (c.clone(), s.clone());
+        Select::new("fruit")
+            .items(fruit())
+            .placeholder("Pick a fruit")
+            .w(px(220.))
+            .on_change(move |value, _, _| c.push(value.clone()))
+            .style_root(move |el, snap, _, _| {
+                s.push(snap.clone());
+                el
+            })
+    });
+    foreground(cx);
+    cx
+}
+
+#[gpui::test]
+fn typing_on_a_closed_select_picks_a_match_without_opening(cx: &mut TestAppContext) {
+    let (changes, snaps) = (Log::default(), Log::default());
+    let cx = mounted(cx, &changes, &snaps);
+    press(cx, "fruit");
+    assert!(shown("fruit-popup-surface"));
+    keys(cx, "escape");
+    assert!(!shown("fruit-popup-surface"));
+    assert!(
+        snaps.last().unwrap().focused,
+        "escape did not hand focus back"
+    );
+    keys(cx, "d");
+    assert_eq!(changes.last(), Some(Some(key("date"))));
+    assert!(!shown("fruit-popup-surface"));
+    advance(cx, 2000);
+    keys(cx, "b");
+    assert_eq!(changes.last(), Some(Some(key("banana"))));
+    advance(cx, 2000);
+    keys(cx, "c");
+    assert_eq!(
+        changes.len(),
+        2,
+        "closed type-ahead picked the disabled cherry"
+    );
+}
+
+#[gpui::test]
+fn arrows_open_on_the_current_value_and_enter_chooses_and_returns_focus(cx: &mut TestAppContext) {
+    let (changes, snaps) = (Log::default(), Log::default());
+    let cx = mounted(cx, &changes, &snaps);
+    press(cx, "fruit");
+    keys(cx, "escape d");
+    keys(cx, "down");
+    assert!(shown("fruit-popup-surface"));
+    assert_eq!(snaps.last().unwrap().active, Some(key("date")));
+    keys(cx, "down");
+    assert_eq!(snaps.last().unwrap().active, Some(key("fig")));
+    keys(cx, "up up");
+    assert_eq!(
+        snaps.last().unwrap().active,
+        Some(key("banana")),
+        "arrows stopped on a group, separator or disabled option"
+    );
+    keys(cx, "enter");
+    assert_eq!(changes.last(), Some(Some(key("banana"))));
+    assert!(!shown("fruit-popup-surface"));
+    assert_eq!(last_close(cx), Some(Close::new(Why::Chosen, By::Keyboard)));
+    assert!(
+        snaps.last().unwrap().focused,
+        "focus did not return to the trigger"
+    );
+    keys(cx, "up");
+    assert_eq!(snaps.last().unwrap().active, Some(key("banana")));
+    keys(cx, "f enter");
+    assert_eq!(
+        changes.last(),
+        Some(Some(key("fig"))),
+        "type-ahead while open"
+    );
+}
+
+#[gpui::test]
+fn the_popup_matches_the_trigger_width_and_a_click_chooses(cx: &mut TestAppContext) {
+    let changes = Log::<Option<Key>>::default();
+    let c = changes.clone();
+    let cx = harness(cx, move |_, _| {
+        let c = c.clone();
+        Select::new("fruit")
+            .items(fruit())
+            .w(px(220.))
+            .max_height(px(120.))
+            .on_change(move |value, _, _| c.push(value.clone()))
+    });
+    foreground(cx);
+    press(cx, "fruit");
+    advance(cx, 1000);
+    let trigger = mark("fruit").bounds;
+    let popup = mark("fruit-popup-surface").bounds;
+    assert_eq!(popup.size.width, trigger.size.width);
+    assert!(
+        popup.origin.y >= trigger.bottom(),
+        "the popup covered its trigger"
+    );
+    assert_eq!(mark("fruit-popup-surface").label, "ListBox");
+    assert_eq!(mark("fruit-apple").label, "ListBoxOption");
+    press(cx, "fruit-cherry");
+    assert!(changes.all().is_empty(), "a disabled option was chosen");
+    press(cx, "fruit-apple");
+    assert_eq!(changes.last(), Some(Some(key("apple"))));
+    advance(cx, 1000);
+    assert!(!shown("fruit-popup-surface"));
+    assert_eq!(last_close(cx).map(|close| close.why), Some(Why::Chosen));
+}
+
+#[gpui::test]
+fn a_controlled_value_shows_what_the_owner_holds(cx: &mut TestAppContext) {
+    let owned = Cell::new(Some(key("fig")));
+    let asked = Log::<Option<Key>>::default();
+    let (o, a) = (owned.clone(), asked.clone());
+    let cx = harness(cx, move |_, _| {
+        let a = a.clone();
+        Select::new("fruit")
+            .items(fruit())
+            .value(o.get())
+            .clearable(true)
+            .on_change(move |value, _, _| a.push(value.clone()))
+    });
+    foreground(cx);
+    assert!(shown("fruit-value"));
+    press(cx, "fruit");
+    press(cx, "fruit-apple");
+    assert_eq!(asked.last(), Some(Some(key("apple"))));
+    assert_eq!(owned.get(), Some(key("fig")));
+    press(cx, "fruit-clear");
+    assert_eq!(asked.last(), Some(None));
+    assert!(!shown("fruit-popup-surface"), "clearing opened the popup");
+}
+
+#[gpui::test]
+fn an_uncontrolled_select_clears_to_its_placeholder(cx: &mut TestAppContext) {
+    let changes = Log::<Option<Key>>::default();
+    let c = changes.clone();
+    let cx = harness(cx, move |_, _| {
+        let c = c.clone();
+        Select::new("fruit")
+            .items(fruit())
+            .default_value(Some(key("date")))
+            .placeholder("Pick")
+            .clearable(true)
+            .on_change(move |value, _, _| c.push(value.clone()))
+    });
+    foreground(cx);
+    assert!(shown("fruit-value"));
+    press(cx, "fruit-clear");
+    assert_eq!(changes.last(), Some(None));
+    assert!(shown("fruit-placeholder"));
+    assert!(!shown("fruit-clear"));
+}
+
+#[gpui::test]
+fn a_disabled_select_is_a_combo_box_that_never_opens(cx: &mut TestAppContext) {
+    let changes = Log::<Option<Key>>::default();
+    let c = changes.clone();
+    let cx = harness(cx, move |_, _| {
+        let c = c.clone();
+        Select::new("fruit")
+            .items(fruit())
+            .disabled(true)
+            .on_change(move |value, _, _| c.push(value.clone()))
+    });
+    foreground(cx);
+    assert_eq!(mark("fruit").label, "ComboBox");
+    press(cx, "fruit");
+    click_key(cx, "space");
+    keys(cx, "down a");
+    assert!(!shown("fruit-popup-surface"));
+    assert!(changes.all().is_empty());
+}

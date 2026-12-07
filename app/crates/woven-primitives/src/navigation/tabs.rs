@@ -1,0 +1,482 @@
+use std::rc::Rc;
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
+};
+
+use crate::foundation::a11y::{in_set, node, orientation};
+use crate::foundation::actions::{
+    MoveDown, MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, WP_ROVING,
+};
+use crate::foundation::bind::{Bound, Controlled, keyed};
+use crate::foundation::collection::Key;
+use crate::foundation::roving::RovingFocus;
+use crate::foundation::styling::{Styling, part_id};
+use crate::foundation::theme::Theme;
+use crate::impl_primitive;
+use crate::navigation::support::{Render, focus_key, item_id, render_fn, rove};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activation {
+    #[default]
+    Automatic,
+    Manual,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabsPart {
+    List,
+    Tab,
+    Indicator,
+    Panel,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabsSnapshot {
+    pub value: Option<Key>,
+    pub vertical: bool,
+    pub key: Option<Key>,
+    pub selected: bool,
+    pub disabled: bool,
+}
+
+#[derive(Clone)]
+pub struct Tab {
+    key: Key,
+    label: SharedString,
+    disabled: bool,
+}
+
+impl Tab {
+    pub fn new(key: impl Into<Key>, label: impl Into<SharedString>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            disabled: false,
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Tabs {
+    id: ElementId,
+    value: Controlled<Option<Key>>,
+    vertical: bool,
+    activation: Activation,
+    disabled: bool,
+    tabs: Vec<Tab>,
+    panels: Vec<(Key, Render)>,
+    label: Option<SharedString>,
+    styling: Styling<TabsSnapshot, TabsPart>,
+}
+
+impl_primitive!(Tabs {
+    snapshot: TabsSnapshot,
+    part: TabsPart
+});
+
+impl Tabs {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            value: Controlled::new(None),
+            vertical: false,
+            activation: Activation::Automatic,
+            disabled: false,
+            tabs: Vec::new(),
+            panels: Vec::new(),
+            label: None,
+            styling: Styling::new(),
+        }
+    }
+
+    pub fn value(mut self, value: impl Into<Key>) -> Self {
+        self.value = self.value.value(Some(value.into()));
+        self
+    }
+
+    pub fn maybe_value(mut self, value: Option<Key>) -> Self {
+        self.value = self.value.maybe_value(value.map(Some));
+        self
+    }
+
+    pub fn default_value(mut self, value: impl Into<Key>) -> Self {
+        self.value = self.value.default_value(Some(value.into()));
+        self
+    }
+
+    pub fn on_change(mut self, f: impl Fn(&Key, &mut Window, &mut App) + 'static) -> Self {
+        self.value = self.value.on_change(move |value, window, cx| {
+            if let Some(key) = value {
+                f(key, window, cx)
+            }
+        });
+        self
+    }
+
+    pub fn vertical(mut self, vertical: bool) -> Self {
+        self.vertical = vertical;
+        self
+    }
+
+    pub fn activation(mut self, activation: Activation) -> Self {
+        self.activation = activation;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn tab(mut self, key: impl Into<Key>, label: impl Into<SharedString>) -> Self {
+        self.tabs.push(Tab::new(key, label));
+        self
+    }
+
+    pub fn item(mut self, tab: Tab) -> Self {
+        self.tabs.push(tab);
+        self
+    }
+
+    pub fn panel<E: IntoElement>(
+        mut self,
+        key: impl Into<Key>,
+        f: impl Fn(&mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.panels.push((key.into(), render_fn(f)));
+        self
+    }
+}
+
+fn themed_root(el: Stateful<Div>, snap: &TabsSnapshot, theme: &Theme) -> Stateful<Div> {
+    el.flex()
+        .when(snap.vertical, |el| el.flex_row().gap(theme.space.lg))
+        .when(!snap.vertical, |el| el.flex_col().gap(theme.space.md))
+}
+
+fn themed_list(el: Stateful<Div>, snap: &TabsSnapshot, theme: &Theme) -> Stateful<Div> {
+    el.flex()
+        .gap(theme.space.xxs)
+        .border_color(theme.color.border)
+        .when(snap.vertical, |el| {
+            el.flex_col().border_r_1().pr(theme.space.xs)
+        })
+        .when(!snap.vertical, |el| el.flex_row().border_b_1())
+}
+
+fn themed_tab(el: Stateful<Div>, snap: &TabsSnapshot, theme: &Theme) -> Stateful<Div> {
+    let (hover, focus) = (theme.color.hover, theme.focus_ring_inset());
+    el.flex()
+        .items_center()
+        .h(theme.size.control)
+        .px(theme.space.lg)
+        .rounded_t(theme.radius.sm)
+        .text_size(theme.text.ui)
+        .text_color(match (snap.disabled, snap.selected) {
+            (true, _) => theme.color.text_disabled,
+            (false, true) => theme.color.text,
+            (false, false) => theme.color.text_muted,
+        })
+        .when(snap.selected, |el| el.font_weight(theme.text.medium))
+        .when(!snap.disabled, |el| {
+            el.cursor_pointer().hover(move |s| s.bg(hover))
+        })
+        .focus_visible(focus)
+}
+
+fn themed_indicator(el: Stateful<Div>, snap: &TabsSnapshot, theme: &Theme) -> Stateful<Div> {
+    let el = el
+        .absolute()
+        .bg(theme.color.accent)
+        .rounded(theme.radius.full);
+    match snap.vertical {
+        true => el.top(px(4.)).bottom(px(4.)).right(px(-5.)).w(px(2.)),
+        false => el.left(px(6.)).right(px(6.)).bottom(px(-1.)).h(px(2.)),
+    }
+}
+
+fn themed_panel(el: Stateful<Div>, _: &TabsSnapshot, theme: &Theme) -> Stateful<Div> {
+    el.flex_1()
+        .text_size(theme.text.ui)
+        .text_color(theme.color.text)
+}
+
+struct Wiring {
+    roving: gpui::Entity<RovingFocus>,
+    bound: Bound<Option<Key>>,
+    activation: Activation,
+}
+
+impl Wiring {
+    fn moved(&self, pick: fn(&RovingFocus) -> Option<Key>, window: &mut Window, cx: &mut App) {
+        let Some(next) = rove(&self.roving, pick, window, cx) else {
+            return;
+        };
+        if self.activation == Activation::Automatic {
+            self.bound.set(Some(next), window, cx);
+        }
+    }
+}
+
+fn forward(r: &RovingFocus) -> Option<Key> {
+    r.step(1, true)
+}
+
+fn back(r: &RovingFocus) -> Option<Key> {
+    r.step(-1, true)
+}
+
+fn first(r: &RovingFocus) -> Option<Key> {
+    r.first()
+}
+
+fn last(r: &RovingFocus) -> Option<Key> {
+    r.last()
+}
+
+impl RenderOnce for Tabs {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id.clone();
+        let bound = self.value.bind(&id, window, cx);
+        let roving = keyed(&id, "roving", window, cx, |_, _| RovingFocus::new());
+        let off = |tab: &Tab| tab.disabled || self.disabled;
+        let selected = (bound.get().clone())
+            .filter(|key| self.tabs.iter().any(|tab| &tab.key == key))
+            .or_else(|| {
+                self.tabs
+                    .iter()
+                    .find(|tab| !off(tab))
+                    .map(|tab| tab.key.clone())
+            });
+        roving.update(cx, |r, _| {
+            r.set_items(self.tabs.iter().map(|tab| (tab.key.clone(), off(tab))));
+            r.sync_focus(window);
+            if !r.contains_focused(window)
+                && let Some(key) = &selected
+            {
+                r.set_current(key);
+            }
+        });
+        let snap = |key: Option<&Tab>| TabsSnapshot {
+            value: selected.clone(),
+            vertical: self.vertical,
+            key: key.map(|tab| tab.key.clone()),
+            selected: key.is_some_and(|tab| Some(&tab.key) == selected.as_ref()),
+            disabled: key.map_or(self.disabled, off),
+        };
+        let wiring = Rc::new(Wiring {
+            roving: roving.clone(),
+            bound: bound.clone(),
+            activation: self.activation,
+        });
+        let count = self.tabs.len();
+        let mut tabs = Vec::with_capacity(count);
+        for (ix, tab) in self.tabs.iter().enumerate() {
+            let s = snap(Some(tab));
+            let tab_id = item_id(&id, "tab", &tab.key);
+            let indicator = s.selected.then(|| {
+                self.styling.part(
+                    TabsPart::Indicator,
+                    div().id(part_id(&id, "indicator")),
+                    &s,
+                    themed_indicator,
+                    window,
+                    cx,
+                )
+            });
+            let el = in_set(node(tab_id, Role::Tab), ix, count)
+                .aria_selected(s.selected)
+                .aria_label(tab.label.clone())
+                .child(tab.label.clone())
+                .children(indicator)
+                .when(!s.disabled, |el| {
+                    let (wiring, key) = (wiring.clone(), tab.key.clone());
+                    el.on_click(move |_, window, cx| {
+                        focus_key(&wiring.roving, &key, window, cx);
+                        wiring.bound.set(Some(key.clone()), window, cx);
+                    })
+                });
+            let el = self
+                .styling
+                .part(TabsPart::Tab, el, &s, themed_tab, window, cx);
+            tabs.push(roving.update(cx, |r, cx| r.item(&tab.key, el, cx)));
+        }
+        let root_snap = snap(None);
+        let list = orientation(node(part_id(&id, "list"), Role::TabList), self.vertical)
+            .key_context(WP_ROVING)
+            .when_some(self.label.clone(), |el, label| el.aria_label(label))
+            .when(self.vertical, |el| {
+                let (down, up) = (wiring.clone(), wiring.clone());
+                el.on_action(move |_: &MoveDown, window, cx| down.moved(forward, window, cx))
+                    .on_action(move |_: &MoveUp, window, cx| up.moved(back, window, cx))
+            })
+            .when(!self.vertical, |el| {
+                let (right, left) = (wiring.clone(), wiring.clone());
+                el.on_action(move |_: &MoveRight, window, cx| right.moved(forward, window, cx))
+                    .on_action(move |_: &MoveLeft, window, cx| left.moved(back, window, cx))
+            })
+            .on_action({
+                let wiring = wiring.clone();
+                move |_: &MoveFirst, window, cx| wiring.moved(first, window, cx)
+            })
+            .on_action({
+                let wiring = wiring.clone();
+                move |_: &MoveLast, window, cx| wiring.moved(last, window, cx)
+            })
+            .children(tabs);
+        let list = self
+            .styling
+            .part(TabsPart::List, list, &root_snap, themed_list, window, cx);
+        let body = (selected.as_ref())
+            .and_then(|key| self.panels.iter().find(|(panel, _)| panel == key))
+            .map(|(key, render)| {
+                let el = node(item_id(&id, "panel", key), Role::TabPanel).child(render(window, cx));
+                self.styling
+                    .part(TabsPart::Panel, el, &root_snap, themed_panel, window, cx)
+            });
+        let root = node(id, Role::GenericContainer).child(list).children(body);
+        self.styling.root(root, &root_snap, themed_root, window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::{TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::foundation::probe;
+    use crate::navigation::support::testing::{tab, tap};
+    use crate::test_support::{keys, mark, press};
+
+    type Log = Rc<RefCell<Vec<Key>>>;
+
+    fn body(name: &'static str) -> impl Fn(&mut Window, &mut App) -> Stateful<Div> + 'static {
+        move |_, _| node(name, Role::GenericContainer).size(px(10.))
+    }
+
+    fn tabs(log: &Log) -> Tabs {
+        let log = log.clone();
+        Tabs::new("tabs")
+            .tab("one", "One")
+            .item(Tab::new("two", "Two").disabled(true))
+            .tab("three", "Three")
+            .tab("four", "Four")
+            .panel("one", body("body-one"))
+            .panel("two", body("body-two"))
+            .panel("three", body("body-three"))
+            .panel("four", body("body-four"))
+            .on_change(move |key, _, _| log.borrow_mut().push(key.clone()))
+    }
+
+    fn shown() -> Vec<&'static str> {
+        ["one", "two", "three", "four"]
+            .into_iter()
+            .filter(|name| probe::find(&format!("body-{name}")).is_some())
+            .collect()
+    }
+
+    fn mount(
+        cx: &mut TestAppContext,
+        make: impl Fn(&Log) -> Tabs + 'static,
+    ) -> (Log, &mut VisualTestContext) {
+        let log: Log = Rc::default();
+        let held = log.clone();
+        let cx = crate::test_support::harness(cx, move |_, _| make(&held));
+        (log, cx)
+    }
+
+    #[gpui::test]
+    fn automatic_tabs_select_on_arrow_and_skip_disabled_tabs(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, tabs);
+        assert_eq!(shown(), ["one"]);
+        tab(cx);
+        keys(cx, "right");
+        assert_eq!(shown(), ["three"]);
+        keys(cx, "right right");
+        assert_eq!(shown(), ["one"], "arrows wrap");
+        keys(cx, "end");
+        assert_eq!(shown(), ["four"]);
+        keys(cx, "home");
+        assert_eq!(*log.borrow(), ["three", "four", "one", "four", "one"]);
+    }
+
+    #[gpui::test]
+    fn manual_tabs_move_focus_on_arrow_and_select_on_enter_or_space(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, |log| tabs(log).activation(Activation::Manual));
+        tab(cx);
+        keys(cx, "right");
+        assert_eq!(shown(), ["one"], "focus moved without selecting");
+        assert!(log.borrow().is_empty());
+        tap(cx, "enter");
+        assert_eq!(shown(), ["three"]);
+        keys(cx, "right");
+        tap(cx, "space");
+        assert_eq!(shown(), ["four"]);
+        assert_eq!(*log.borrow(), ["three", "four"]);
+    }
+
+    #[gpui::test]
+    fn clicking_a_tab_selects_it_and_a_disabled_tab_ignores_the_click(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, tabs);
+        press(cx, "tabs-tab-four");
+        assert_eq!(shown(), ["four"]);
+        press(cx, "tabs-tab-two");
+        assert_eq!(shown(), ["four"]);
+        assert_eq!(*log.borrow(), ["four"]);
+    }
+
+    #[gpui::test]
+    fn controlled_tabs_report_the_change_but_keep_the_owner_value(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, |log| tabs(log).value("three"));
+        assert_eq!(shown(), ["three"]);
+        press(cx, "tabs-tab-one");
+        assert_eq!(shown(), ["three"]);
+        assert_eq!(*log.borrow(), ["one"]);
+    }
+
+    #[gpui::test]
+    fn vertical_tabs_use_up_and_down_and_ignore_left_and_right(cx: &mut TestAppContext) {
+        let (_, cx) = mount(cx, |log| tabs(log).vertical(true).default_value("three"));
+        assert_eq!(shown(), ["three"]);
+        tab(cx);
+        keys(cx, "right");
+        assert_eq!(shown(), ["three"]);
+        keys(cx, "down");
+        assert_eq!(shown(), ["four"]);
+        keys(cx, "up up");
+        assert_eq!(shown(), ["one"]);
+    }
+
+    #[gpui::test]
+    fn tabs_expose_list_tab_and_panel_roles(cx: &mut TestAppContext) {
+        let (_, _cx) = mount(cx, tabs);
+        assert_eq!(mark("tabs-list").label, "TabList");
+        assert_eq!(mark("tabs-tab-one").label, "Tab");
+        assert_eq!(mark("tabs-panel-one").label, "TabPanel");
+        assert_eq!(mark("tabs").label, "GenericContainer");
+    }
+
+    #[gpui::test]
+    fn a_disabled_tab_list_ignores_keys_and_clicks(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, |log| tabs(log).disabled(true));
+        press(cx, "tabs-tab-three");
+        tab(cx);
+        keys(cx, "right");
+        assert!(log.borrow().is_empty());
+    }
+}

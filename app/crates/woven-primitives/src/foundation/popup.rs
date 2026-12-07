@@ -1,0 +1,914 @@
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, Context, Div, ElementId, Empty, Entity, FocusHandle, InteractiveElement,
+    IntoElement, ParentElement, RenderOnce, Role, Stateful, Subscription, Task, WeakEntity, Window,
+};
+
+use crate::foundation::a11y::node;
+use crate::foundation::bind::keyed;
+use crate::foundation::dismiss::{
+    By, Close, DismissOn, LayerBounds, LayerId, LayerOptions, LayerToken, OnClose, Why,
+};
+use crate::foundation::focus::{FocusReturn, FocusScope, GiveFocus};
+use crate::foundation::motion;
+use crate::foundation::overlay::{
+    AnchorSource, Backdrop, Closer, FocusPolicy, OverlayContent, OverlayCx, OverlayFrame,
+    OverlayKind, OverlaySpec, OverlaySurface,
+};
+use crate::foundation::placement::{Placed, Side};
+use crate::foundation::popper::{AnchorHandle, PopperOptions};
+use crate::foundation::presence::{Phase, Presence};
+use crate::foundation::settling::Settling;
+use crate::foundation::styling::part_id;
+use crate::foundation::window_ui::WindowUi;
+
+pub type SurfaceFn = Rc<dyn Fn(Stateful<Div>, &mut Window, &mut App) -> Stateful<Div>>;
+pub type CloseFn = Rc<dyn Fn(&Close, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub struct LayerConfig {
+    pub(crate) id: ElementId,
+    pub(crate) open: bool,
+    pub(crate) kind: OverlayKind,
+    pub(crate) anchor: AnchorSource,
+    pub(crate) options: PopperOptions,
+    pub(crate) edge: Option<Side>,
+    pub(crate) backdrop: Option<Backdrop>,
+    pub(crate) dismiss_on: DismissOn,
+    pub(crate) modal: bool,
+    pub(crate) focus: FocusPolicy,
+    pub(crate) initial_focus: Option<FocusHandle>,
+    pub(crate) fallback_focus: Option<FocusHandle>,
+    pub(crate) return_focus: Option<GiveFocus>,
+    pub(crate) role: Role,
+    pub(crate) surface: Option<SurfaceFn>,
+    pub(crate) content: Option<OverlayContent>,
+    pub(crate) on_close: Option<CloseFn>,
+    pub(crate) also_inside: Vec<AnchorHandle>,
+    pub(crate) enter: Duration,
+    pub(crate) exit: Duration,
+    pub(crate) settling: Option<Duration>,
+}
+
+impl LayerConfig {
+    pub(crate) fn new(id: ElementId, kind: OverlayKind) -> Self {
+        let modal = kind == OverlayKind::Modal;
+        Self {
+            id,
+            open: false,
+            kind,
+            anchor: AnchorSource::Viewport,
+            options: PopperOptions::default(),
+            edge: None,
+            backdrop: None,
+            dismiss_on: match modal {
+                true => DismissOn::MODAL,
+                false => DismissOn::POPOVER,
+            },
+            modal,
+            focus: match modal {
+                true => FocusPolicy::Trap,
+                false => FocusPolicy::Take,
+            },
+            initial_focus: None,
+            fallback_focus: None,
+            return_focus: None,
+            role: Role::Dialog,
+            surface: None,
+            content: None,
+            on_close: None,
+            also_inside: Vec::new(),
+            enter: motion::ms(motion::SMALL),
+            exit: motion::ms(motion::SMALL),
+            settling: None,
+        }
+    }
+
+    fn backdrop(&self) -> Backdrop {
+        match (self.backdrop, self.modal) {
+            (Some(backdrop), _) => backdrop,
+            (None, true) => Backdrop::Occlude,
+            (None, false) => Backdrop::None,
+        }
+    }
+}
+
+pub struct LayerState {
+    presence: Presence,
+    token: Option<LayerToken>,
+    surface: Option<Box<dyn OverlaySurface>>,
+    spec: Option<OverlaySpec>,
+    scope: FocusScope,
+    focus_return: Option<FocusReturn>,
+    bounds: LayerBounds,
+    placed: Rc<Cell<Option<Placed>>>,
+    ui: Option<Entity<WindowUi>>,
+    closer: Option<OnClose>,
+    on_close: Option<CloseFn>,
+    requested: Option<Close>,
+    settling: Option<Settling>,
+    timer: Option<Task<()>>,
+    activation: Option<Subscription>,
+    focus_out: Option<Subscription>,
+}
+
+impl LayerState {
+    fn new(enter: Duration, exit: Duration, cx: &mut App) -> Self {
+        Self {
+            presence: Presence::new(enter, exit),
+            token: None,
+            surface: None,
+            spec: None,
+            scope: FocusScope::new(cx),
+            focus_return: None,
+            bounds: LayerBounds::default(),
+            placed: Rc::default(),
+            ui: None,
+            closer: None,
+            on_close: None,
+            requested: None,
+            settling: None,
+            timer: None,
+            activation: None,
+            focus_out: None,
+        }
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.presence.phase()
+    }
+
+    pub fn layer(&self) -> Option<LayerId> {
+        self.token.as_ref().map(LayerToken::id)
+    }
+
+    pub fn scope(&self) -> &FocusScope {
+        &self.scope
+    }
+
+    pub fn bounds(&self) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.bounds.get()
+    }
+
+    pub fn placed(&self) -> Option<Placed> {
+        self.placed.get()
+    }
+
+    pub fn idle(&self) -> bool {
+        self.timer.is_none() && self.activation.is_none() && self.focus_out.is_none()
+    }
+
+    fn window_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() || !self.presence.open() {
+            return;
+        }
+        if let Some(close) = self.closer.clone() {
+            window.defer(cx, move |window, cx| {
+                close(Close::new(Why::WindowLeft, By::Pointer), window, cx)
+            });
+        }
+    }
+}
+
+fn request_close(state: &WeakEntity<LayerState>, close: Close, window: &mut Window, cx: &mut App) {
+    let Some(state) = state.upgrade() else {
+        return;
+    };
+    let found = state.update(cx, |s, _| {
+        if !s.presence.open() || s.requested.is_some() {
+            return None;
+        }
+        s.requested = Some(close);
+        Some((s.on_close.clone(), s.ui.clone(), s.layer()))
+    });
+    let Some((on_close, ui, layer)) = found else {
+        return;
+    };
+    if let (Some(ui), Some(layer)) = (ui, layer) {
+        ui.update(cx, |ui, _| ui.record_close(layer, close));
+    }
+    if let Some(on_close) = on_close {
+        on_close(&close, window, cx);
+    }
+}
+
+fn focus_left(state: &WeakEntity<LayerState>, window: &mut Window, cx: &mut App) {
+    let Some(state) = state.upgrade() else {
+        return;
+    };
+    let (scope, ui, layer, closer) = {
+        let s = state.read(cx);
+        (s.scope.clone(), s.ui.clone(), s.layer(), s.closer.clone())
+    };
+    let (Some(ui), Some(layer), Some(closer)) = (ui, layer, closer) else {
+        return;
+    };
+    if window.focused(cx).is_none() || scope.contains_focused(window, cx) {
+        return;
+    }
+    if ui.update(cx, |ui, _| ui.layers().top()) != Some(layer) {
+        return;
+    }
+    let by = match window.last_input_was_keyboard() {
+        true => By::Keyboard,
+        false => By::Pointer,
+    };
+    closer(Close::new(Why::FocusLeft, by), window, cx);
+}
+
+fn schedule(state: &Entity<LayerState>, wait: Option<Duration>, window: &mut Window, cx: &mut App) {
+    let Some(wait) = wait else {
+        state.update(cx, |s, _| s.timer = None);
+        return;
+    };
+    let generation = state.read(cx).presence.generation();
+    let weak = state.downgrade();
+    let task = window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(wait).await;
+        cx.update(|window, cx| settle(&weak, generation, window, cx))
+            .ok();
+    });
+    state.update(cx, |s, _| s.timer = Some(task));
+}
+
+fn settle(state: &WeakEntity<LayerState>, generation: u32, window: &mut Window, cx: &mut App) {
+    let Some(state) = state.upgrade() else {
+        return;
+    };
+    let surface = state.update(cx, |s, cx| {
+        if s.presence.generation() != generation {
+            return None;
+        }
+        s.timer = None;
+        s.presence.settle();
+        cx.notify();
+        if s.presence.mounted() {
+            return None;
+        }
+        s.spec = None;
+        s.surface.take()
+    });
+    if let Some(surface) = surface {
+        surface.close(window, cx);
+    }
+}
+
+fn opened(
+    state: &Entity<LayerState>,
+    cfg: &LayerConfig,
+    now: Instant,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let ui = WindowUi::of(window, cx);
+    let weak = state.downgrade();
+    let closer: OnClose = Rc::new(move |close, window, cx| request_close(&weak, close, window, cx));
+    let mut also_inside = cfg.also_inside.clone();
+    if let AnchorSource::Element(anchor) = &cfg.anchor {
+        also_inside.push(anchor.clone());
+    }
+    let (bounds, scope) = {
+        let s = state.read(cx);
+        (s.bounds.clone(), s.scope.clone())
+    };
+    let token = ui.update(cx, |ui, _| {
+        ui.layers().push(LayerOptions {
+            modal: cfg.modal,
+            dismiss_on: cfg.dismiss_on,
+            bounds,
+            also_inside,
+            close: closer.clone(),
+        })
+    });
+    let spec = OverlaySpec {
+        layer: token.id(),
+        kind: cfg.kind,
+        anchor: cfg.anchor.clone(),
+        popper: cfg.options.clone(),
+        backdrop: cfg.backdrop(),
+        focus: cfg.focus,
+        edge: cfg.edge,
+    };
+    let focus_return = match &cfg.return_focus {
+        Some(give) => FocusReturn::external(give.clone()),
+        None => FocusReturn::remember(window, cx),
+    };
+    let stale = state.update(cx, |s, _| s.surface.take());
+    if let Some(stale) = stale {
+        stale.close(window, cx);
+    }
+    let surface = ui.read(cx).host().open(&spec, window, cx);
+    let activation = cfg.dismiss_on.window_blur.then(|| {
+        state.update(cx, |_, cx| {
+            cx.observe_window_activation(window, LayerState::window_activation)
+        })
+    });
+    let focus_out = cfg.dismiss_on.focus_outside.then(|| {
+        let weak = state.downgrade();
+        window.on_focus_out(scope.handle(), cx, move |_, window, cx| {
+            focus_left(&weak, window, cx)
+        })
+    });
+    let still = motion::still(cx);
+    let settling = cfg.settling.map(|hold| {
+        let mut settling = Settling::new(hold);
+        settling.start_at(now);
+        settling
+    });
+    let wait = state.update(cx, |s, _| {
+        s.token = Some(token);
+        s.surface = Some(surface);
+        s.spec = Some(spec);
+        s.ui = Some(ui);
+        s.closer = Some(closer);
+        s.focus_return = Some(focus_return);
+        s.requested = None;
+        s.settling = settling;
+        s.activation = activation;
+        s.focus_out = focus_out;
+        s.presence.set(true, now, still)
+    });
+    schedule(state, wait, window, cx);
+    if cfg.focus != FocusPolicy::Stay {
+        let initial = cfg.initial_focus.clone();
+        window.defer(cx, move |window, cx| match initial {
+            Some(handle) => window.focus(&handle, cx),
+            None => scope.focus_first(window, cx),
+        });
+    }
+}
+
+fn closed(
+    state: &Entity<LayerState>,
+    cfg: &LayerConfig,
+    now: Instant,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let own_focused = state.read(cx).scope.contains_focused(window, cx);
+    let still = motion::still(cx);
+    let (wait, focus_return, close) = state.update(cx, |s, _| {
+        s.token = None;
+        s.activation = None;
+        s.focus_out = None;
+        s.closer = None;
+        let close = (s.requested.take()).unwrap_or(Close::new(Why::Toggled, By::Code));
+        (
+            s.presence.set(false, now, still),
+            s.focus_return.take(),
+            close,
+        )
+    });
+    if let Some(focus_return) = focus_return {
+        let fallback = cfg.fallback_focus.clone();
+        window.defer(cx, move |window, cx| {
+            focus_return.restore(own_focused, close, fallback.as_ref(), window, cx);
+        });
+    }
+    match wait {
+        Some(_) => schedule(state, wait, window, cx),
+        None => {
+            let generation = state.read(cx).presence.generation();
+            settle(&state.downgrade(), generation, window, cx);
+        }
+    }
+}
+
+fn surface_content(cfg: &LayerConfig, state: &LayerState) -> Option<OverlayContent> {
+    let ui = state.ui.clone()?;
+    let layer = state.spec.as_ref()?.layer;
+    let closer = state.closer.clone();
+    let scope = state.scope.clone();
+    let settling = state.settling.clone();
+    let trap = cfg.focus == FocusPolicy::Trap;
+    let role = cfg.role;
+    let surface_id = part_id(&cfg.id, "surface");
+    let user = cfg.content.clone();
+    let style = cfg.surface.clone();
+    Some(Rc::new(
+        move |ocx: &OverlayCx, window: &mut Window, cx: &mut App| {
+            let ocx = OverlayCx {
+                settling: settling.clone(),
+                ..ocx.clone()
+            };
+            let body = user.as_ref().map(|user| user(&ocx, window, cx));
+            let mut el = node(surface_id.clone(), role).children(body);
+            if let Some(style) = &style {
+                el = style(el, window, cx);
+            }
+            let (ui, closer) = (ui.clone(), closer.clone());
+            let el = el.on_mouse_down_out(move |event, window, cx| {
+                let Some(closer) = closer.clone() else {
+                    return;
+                };
+                if ui.update(cx, |ui, _| ui.layers().press_closes(layer, event.position)) {
+                    closer(Close::new(Why::PressOutside, By::Pointer), window, cx);
+                }
+            });
+            scope.wrap(trap, el).into_any_element()
+        },
+    ))
+}
+
+fn frame(
+    state: &Entity<LayerState>,
+    cfg: &LayerConfig,
+    now: Instant,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let s = state.read(cx);
+    if !s.presence.mounted() {
+        return Empty.into_any_element();
+    }
+    let raw = s.presence.progress(now);
+    let progress = motion::eased(motion::SMALL_EASE, raw);
+    let moving = s.presence.moving();
+    let (Some(spec), Some(content)) = (s.spec.clone(), surface_content(cfg, s)) else {
+        return Empty.into_any_element();
+    };
+    let (bounds, placed, ui) = (s.bounds.clone(), s.placed.clone(), s.ui.clone());
+    let close = s.closer.clone();
+    if moving {
+        window.request_animation_frame();
+    }
+    let depth = ui.map_or(0, |ui| ui.update(cx, |ui, _| ui.layers().depth(spec.layer)));
+    let closer = Closer::from_rc(close.unwrap_or_else(|| Rc::new(|_, _, _| {})));
+    let mut surface = state.update(cx, |s, _| s.surface.take());
+    let element = surface.as_mut().and_then(|surface| {
+        surface.frame(
+            OverlayFrame {
+                spec: &spec,
+                content: &content,
+                progress,
+                bounds: &bounds,
+                placed: &placed,
+                close: &closer,
+                depth,
+            },
+            window,
+            cx,
+        )
+    });
+    state.update(cx, |s, _| {
+        if s.surface.is_none() {
+            s.surface = surface;
+        }
+    });
+    element.unwrap_or_else(|| Empty.into_any_element())
+}
+
+pub(crate) fn drive(cfg: LayerConfig, window: &mut Window, cx: &mut App) -> AnyElement {
+    let (enter, exit) = (cfg.enter, cfg.exit);
+    let state = keyed(&cfg.id, "layer", window, cx, move |_, cx| {
+        LayerState::new(enter, exit, cx)
+    });
+    let now = cx.background_executor().now();
+    let on_close = cfg.on_close.clone();
+    let was_open = state.update(cx, |s, _| {
+        s.on_close = on_close;
+        s.presence.open()
+    });
+    match (cfg.open, was_open) {
+        (true, false) => opened(&state, &cfg, now, window, cx),
+        (false, true) => closed(&state, &cfg, now, window, cx),
+        (true, true) => state.update(cx, |s, _| s.requested = None),
+        (false, false) => {}
+    }
+    frame(&state, &cfg, now, window, cx)
+}
+
+#[derive(IntoElement)]
+pub struct Popup {
+    layer: LayerConfig,
+}
+
+impl Popup {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self {
+            layer: LayerConfig::new(id.into(), OverlayKind::Popup),
+        }
+    }
+
+    pub fn open(mut self, open: bool) -> Self {
+        self.layer.open = open;
+        self
+    }
+
+    pub fn kind(mut self, kind: OverlayKind) -> Self {
+        self.layer.kind = kind;
+        self
+    }
+
+    pub fn anchor(mut self, anchor: AnchorSource) -> Self {
+        self.layer.anchor = anchor;
+        self
+    }
+
+    pub fn options(mut self, o: PopperOptions) -> Self {
+        self.layer.options = o;
+        self
+    }
+
+    pub fn dismiss_on(mut self, d: DismissOn) -> Self {
+        self.layer.dismiss_on = d;
+        self
+    }
+
+    pub fn modal(mut self, modal: bool) -> Self {
+        self.layer.modal = modal;
+        self
+    }
+
+    pub fn backdrop(mut self, backdrop: Backdrop) -> Self {
+        self.layer.backdrop = Some(backdrop);
+        self
+    }
+
+    pub fn focus(mut self, policy: FocusPolicy) -> Self {
+        self.layer.focus = policy;
+        self
+    }
+
+    pub fn initial_focus(mut self, handle: &FocusHandle) -> Self {
+        self.layer.initial_focus = Some(handle.clone());
+        self
+    }
+
+    pub fn fallback_focus(mut self, handle: &FocusHandle) -> Self {
+        self.layer.fallback_focus = Some(handle.clone());
+        self
+    }
+
+    pub fn return_focus(mut self, give: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.layer.return_focus = Some(Rc::new(give));
+        self
+    }
+
+    pub fn also_inside(mut self, anchor: AnchorHandle) -> Self {
+        self.layer.also_inside.push(anchor);
+        self
+    }
+
+    pub fn motion(mut self, enter: Duration, exit: Duration) -> Self {
+        self.layer.enter = enter;
+        self.layer.exit = exit;
+        self
+    }
+
+    pub fn role(mut self, role: Role) -> Self {
+        self.layer.role = role;
+        self
+    }
+
+    pub fn surface(
+        mut self,
+        f: impl Fn(Stateful<Div>, &mut Window, &mut App) -> Stateful<Div> + 'static,
+    ) -> Self {
+        self.layer.surface = Some(Rc::new(f));
+        self
+    }
+
+    pub fn content(
+        mut self,
+        f: impl Fn(&OverlayCx, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.layer.content = Some(Rc::new(f));
+        self
+    }
+
+    pub fn on_close(mut self, f: impl Fn(&Close, &mut Window, &mut App) + 'static) -> Self {
+        self.layer.on_close = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Popup {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        drive(self.layer, window, cx)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use gpui::{AnyElement, App, IntoElement, Role, Styled, VisualTestContext, Window, px};
+
+    use crate::foundation::a11y::node;
+    use crate::foundation::dismiss::Close;
+    use crate::foundation::overlay::OverlayCx;
+    use crate::test_support::redraw;
+
+    #[derive(Clone, Default)]
+    pub struct Switch {
+        open: Rc<Cell<bool>>,
+        log: Rc<RefCell<Vec<Close>>>,
+    }
+
+    impl Switch {
+        pub fn get(&self) -> bool {
+            self.open.get()
+        }
+
+        pub fn set(&self, cx: &mut VisualTestContext, open: bool) {
+            self.open.set(open);
+            redraw(cx);
+        }
+
+        pub fn closes(&self) -> Vec<Close> {
+            self.log.borrow().clone()
+        }
+
+        pub fn closer(&self) -> impl Fn(&Close, &mut Window, &mut App) + 'static {
+            let (open, log) = (self.open.clone(), self.log.clone());
+            move |close, window, _| {
+                open.set(false);
+                log.borrow_mut().push(*close);
+                window.refresh();
+            }
+        }
+    }
+
+    pub fn item(
+        id: &'static str,
+    ) -> impl Fn(&OverlayCx, &mut Window, &mut App) -> AnyElement + 'static {
+        move |_, _, _| node(id, Role::Button).size(px(30.)).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{
+        EntityId, FocusHandle, InteractiveElement, Modifiers, ParentElement, Styled,
+        TestAppContext, VisualTestContext, div, point, px,
+    };
+
+    use super::fixtures::{Switch, item};
+    use super::*;
+    use crate::foundation::probe;
+    use crate::test_support::{advance, focused_in, harness, keys, mark, mount, press};
+
+    fn at(x: f32, y: f32) -> AnchorSource {
+        AnchorSource::Point(point(px(x), px(y)))
+    }
+
+    fn popup(id: &'static str, switch: &Switch, anchor: AnchorSource) -> Popup {
+        Popup::new(id)
+            .open(switch.get())
+            .anchor(anchor)
+            .on_close(switch.closer())
+            .content(item(match id {
+                "outer" => "outer-item",
+                "inner" => "inner-item",
+                _ => "item",
+            }))
+    }
+
+    fn compose(cx: &mut VisualTestContext, composing: bool) {
+        cx.update(|window, cx| {
+            WindowUi::of(window, cx).update(cx, |ui, _| {
+                ui.set_composing(EntityId::from(7u64), composing)
+            })
+        });
+    }
+
+    fn two_layers(cx: &mut TestAppContext) -> (Switch, Switch, &mut VisualTestContext) {
+        let (outer, inner) = (Switch::default(), Switch::default());
+        let (o, i) = (outer.clone(), inner.clone());
+        let cx = harness(cx, move |_, _| {
+            div()
+                .size_full()
+                .child(popup("outer", &o, at(10., 10.)))
+                .child(popup("inner", &i, at(300., 300.)))
+        });
+        outer.set(cx, true);
+        inner.set(cx, true);
+        (outer, inner, cx)
+    }
+
+    #[gpui::test]
+    fn popup_content_paints_in_the_same_frame_it_opens(cx: &mut TestAppContext) {
+        let open = Switch::default();
+        let anchor = AnchorHandle::new();
+        let (o, a) = (open.clone(), anchor.clone());
+        let (view, cx) = mount(cx, move |_, _| {
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(100.))
+                        .top(px(100.))
+                        .size(px(40.))
+                        .child(a.track()),
+                )
+                .child(
+                    popup("pop", &o, AnchorSource::Element(a.clone()))
+                        .focus(FocusPolicy::Stay)
+                        .options(PopperOptions {
+                            side_offset: px(4.),
+                            ..PopperOptions::default()
+                        }),
+                )
+        });
+        assert!(probe::find("item").is_none());
+        let before = cx.read(|cx| view.read(cx).renders().count());
+        open.set(cx, true);
+        assert_eq!(cx.read(|cx| view.read(cx).renders().count()), before + 1);
+        let item = mark("item").bounds;
+        assert_eq!(item.origin.x, px(100.));
+        assert!(item.origin.y >= px(144.) - px(8.) && item.origin.y <= px(144.));
+        assert!(mark("pop-surface").bounds.size.width > px(0.));
+    }
+
+    #[gpui::test]
+    fn escape_closes_only_the_top_layer(cx: &mut TestAppContext) {
+        let (outer, inner, cx) = two_layers(cx);
+        keys(cx, "escape");
+        assert!(outer.get());
+        assert!(!inner.get());
+        assert_eq!(inner.closes(), [Close::new(Why::Escape, By::Keyboard)]);
+        keys(cx, "escape");
+        assert!(!outer.get());
+        assert_eq!(outer.closes(), [Close::new(Why::Escape, By::Keyboard)]);
+    }
+
+    #[gpui::test]
+    fn escape_while_an_input_composes_closes_nothing(cx: &mut TestAppContext) {
+        let (outer, inner, cx) = two_layers(cx);
+        compose(cx, true);
+        keys(cx, "escape");
+        assert!(outer.get() && inner.get());
+        compose(cx, false);
+        keys(cx, "escape");
+        assert!(outer.get() && !inner.get());
+    }
+
+    #[gpui::test]
+    fn a_press_inside_an_upper_layer_keeps_the_lower_layer_open(cx: &mut TestAppContext) {
+        let (outer, inner, cx) = two_layers(cx);
+        press(cx, "inner-item");
+        assert!(outer.get() && inner.get());
+        cx.simulate_click(point(px(700.), px(500.)), Modifiers::none());
+        cx.run_until_parked();
+        assert!(!outer.get() && !inner.get());
+        let outside = Close::new(Why::PressOutside, By::Pointer);
+        assert_eq!(
+            (outer.closes(), inner.closes()),
+            (vec![outside], vec![outside])
+        );
+    }
+
+    #[gpui::test]
+    fn a_press_on_the_anchor_does_not_count_as_outside(cx: &mut TestAppContext) {
+        let open = Switch::default();
+        let anchor = AnchorHandle::new();
+        let (o, a) = (open.clone(), anchor.clone());
+        let cx = harness(cx, move |_, _| {
+            div()
+                .size_full()
+                .child(
+                    node("trigger", Role::Button)
+                        .absolute()
+                        .left(px(100.))
+                        .top(px(100.))
+                        .size(px(40.))
+                        .child(a.track()),
+                )
+                .child(popup("pop", &o, AnchorSource::Element(a.clone())))
+        });
+        open.set(cx, true);
+        press(cx, "trigger");
+        assert!(open.get());
+        assert!(open.closes().is_empty());
+    }
+
+    fn focus_fixture(
+        cx: &mut TestAppContext,
+    ) -> (
+        Switch,
+        FocusHandle,
+        FocusHandle,
+        FocusHandle,
+        &mut VisualTestContext,
+    ) {
+        let open = Switch::default();
+        let (opener, inside, fallback) = cx.update(|cx| {
+            (
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle(),
+            )
+        });
+        let (o, op, ins, fb) = (
+            open.clone(),
+            opener.clone(),
+            inside.clone(),
+            fallback.clone(),
+        );
+        let cx = harness(cx, move |_, _| {
+            let ins = ins.clone();
+            div()
+                .size_full()
+                .track_focus(&fb)
+                .child(node("opener", Role::Button).track_focus(&op).size(px(30.)))
+                .child(
+                    Popup::new("pop")
+                        .open(o.get())
+                        .anchor(at(200., 200.))
+                        .fallback_focus(&fb)
+                        .on_close(o.closer())
+                        .content(move |_, _, _| {
+                            node("inside", Role::Button)
+                                .track_focus(&ins)
+                                .size(px(30.))
+                                .into_any_element()
+                        }),
+                )
+        });
+        (open, opener, inside, fallback, cx)
+    }
+
+    #[gpui::test]
+    fn focus_returns_to_the_opener_after_escape(cx: &mut TestAppContext) {
+        let (open, opener, inside, _, cx) = focus_fixture(cx);
+        cx.update(|window, cx| opener.focus(window, cx));
+        open.set(cx, true);
+        assert!(focused_in(cx, &inside));
+        keys(cx, "escape");
+        assert!(focused_in(cx, &opener));
+    }
+
+    #[gpui::test]
+    fn a_press_outside_sends_focus_to_the_fallback(cx: &mut TestAppContext) {
+        let (open, opener, inside, fallback, cx) = focus_fixture(cx);
+        cx.update(|window, cx| opener.focus(window, cx));
+        open.set(cx, true);
+        assert!(focused_in(cx, &inside));
+        cx.simulate_click(point(px(700.), px(500.)), Modifiers::none());
+        cx.run_until_parked();
+        assert!(!open.get());
+        assert!(focused_in(cx, &fallback));
+    }
+
+    #[gpui::test]
+    fn window_blur_closes_a_menu_layer_only(cx: &mut TestAppContext) {
+        let (menu, popover) = (Switch::default(), Switch::default());
+        let (m, p) = (menu.clone(), popover.clone());
+        let cx = harness(cx, move |_, _| {
+            div()
+                .size_full()
+                .child(popup("menu", &m, at(10., 10.)).dismiss_on(DismissOn::MENU))
+                .child(popup("popover", &p, at(300., 300.)).focus(FocusPolicy::Stay))
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        menu.set(cx, true);
+        popover.set(cx, true);
+        assert!(menu.get());
+        cx.deactivate_window();
+        cx.run_until_parked();
+        assert!(!menu.get());
+        assert!(popover.get());
+        assert_eq!(menu.closes(), [Close::new(Why::WindowLeft, By::Pointer)]);
+    }
+
+    #[gpui::test]
+    fn an_open_popup_settles_without_idle_renders(cx: &mut TestAppContext) {
+        let open = Switch::default();
+        let o = open.clone();
+        let (view, cx) = mount(cx, move |_, _| popup("pop", &o, at(10., 10.)));
+        open.set(cx, true);
+        advance(cx, 1_000);
+        let settled = cx.read(|cx| view.read(cx).renders().count());
+        advance(cx, 60_000);
+        assert_eq!(cx.read(|cx| view.read(cx).renders().count()), settled);
+        open.set(cx, false);
+        advance(cx, 1_000);
+        assert!(probe::find("item").is_none());
+        let closed = cx.read(|cx| view.read(cx).renders().count());
+        advance(cx, 60_000);
+        assert_eq!(cx.read(|cx| view.read(cx).renders().count()), closed);
+    }
+
+    #[gpui::test]
+    fn closing_without_motion_unmounts_in_the_same_frame(cx: &mut TestAppContext) {
+        let open = Switch::default();
+        let o = open.clone();
+        let cx = harness(cx, move |_, _| {
+            popup("pop", &o, at(10., 10.)).motion(Duration::ZERO, Duration::ZERO)
+        });
+        open.set(cx, true);
+        assert!(probe::find("item").is_some());
+        open.set(cx, false);
+        assert!(probe::find("item").is_none());
+        assert!(cx.update(|window, cx| {
+            WindowUi::of(window, cx).update(cx, |ui, _| ui.layers().is_empty())
+        }));
+    }
+}

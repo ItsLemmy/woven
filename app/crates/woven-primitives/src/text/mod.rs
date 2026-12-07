@@ -1,0 +1,26 @@
+pub mod buffer;
+pub mod element;
+pub mod input;
+pub mod keys;
+pub mod words;
+
+#[cfg(test)]
+mod ime_tests;
+#[cfg(test)]
+mod input_tests;
+
+pub use buffer::TextBuffer;
+pub use element::TextElement;
+pub use input::{TextEvent, TextFilter, TextInput, TextMode};
+
+struct Installed;
+
+impl gpui::Global for Installed {}
+
+pub fn init(cx: &mut gpui::App) {
+    if cx.has_global::<Installed>() {
+        return;
+    }
+    cx.set_global(Installed);
+    keys::bind_keys(cx);
+}
