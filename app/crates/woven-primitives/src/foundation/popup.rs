@@ -3,13 +3,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Empty, Entity, FocusHandle, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, RenderOnce, Role, Stateful, Subscription, Task,
-    WeakEntity, Window,
+    AnyElement, AnyWindowHandle, App, Context, Div, ElementId, Empty, Entity, FocusHandle,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, Role,
+    Stateful, Styled, Subscription, Task, WeakEntity, Window, div,
 };
 
 use crate::foundation::a11y::node;
-use crate::foundation::bind::keyed;
+use crate::foundation::bind::keyed_when;
 use crate::foundation::dismiss::{
     By, Close, DismissOn, LayerBounds, LayerId, LayerOptions, LayerToken, OnClose, Why,
 };
@@ -117,8 +117,12 @@ pub struct LayerState {
     pressed: Rc<Cell<bool>>,
     settling: Option<Settling>,
     timer: Option<Task<()>>,
-    activation: Option<Subscription>,
+    activation: Vec<Subscription>,
     focus_out: Option<Subscription>,
+    owner: Option<AnyWindowHandle>,
+    remote: Option<AnyWindowHandle>,
+    offset: Point<Pixels>,
+    focus_due: Rc<Cell<bool>>,
 }
 
 impl LayerState {
@@ -140,8 +144,12 @@ impl LayerState {
             pressed: Rc::default(),
             settling: None,
             timer: None,
-            activation: None,
+            activation: Vec::new(),
             focus_out: None,
+            owner: None,
+            remote: None,
+            offset: Point::default(),
+            focus_due: Rc::default(),
         }
     }
 
@@ -166,18 +174,37 @@ impl LayerState {
     }
 
     pub fn idle(&self) -> bool {
-        self.timer.is_none() && self.activation.is_none() && self.focus_out.is_none()
+        self.timer.is_none() && self.activation.is_empty() && self.focus_out.is_none()
+    }
+
+    pub fn surface_window(&self) -> Option<AnyWindowHandle> {
+        self.remote
     }
 
     fn window_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.is_window_active() || !self.presence.open() {
+        if !self.presence.open() {
             return;
         }
-        if let Some(close) = self.closer.clone() {
-            window.defer(cx, move |window, cx| {
+        let (Some(close), Some(ui)) = (self.closer.clone(), self.ui.clone()) else {
+            return;
+        };
+        window.defer(cx, move |window, cx| {
+            if !WindowUi::family_active(&ui, cx) {
                 close(Close::new(Why::WindowLeft, By::Pointer), window, cx)
-            });
-        }
+            }
+        });
+    }
+
+    fn release(&mut self, cx: &mut App) {
+        self.token = None;
+        let (Some(surface), Some(owner)) = (self.surface.take(), self.owner) else {
+            return;
+        };
+        cx.defer(move |cx| {
+            owner
+                .update(cx, |_, window, cx| surface.close(window, cx))
+                .ok();
+        });
     }
 }
 
@@ -190,15 +217,23 @@ fn request_close(state: &WeakEntity<LayerState>, close: Close, window: &mut Wind
             return None;
         }
         s.requested = Some(close);
-        Some((s.on_close.clone(), s.ui.clone(), s.layer()))
+        Some((s.on_close.clone(), s.ui.clone(), s.layer(), s.owner))
     });
-    let Some((on_close, ui, layer)) = found else {
+    let Some((on_close, ui, layer, owner)) = found else {
         return;
     };
     if let (Some(ui), Some(layer)) = (ui, layer) {
         ui.update(cx, |ui, _| ui.record_close(layer, close));
     }
-    if let Some(on_close) = on_close {
+    let Some(on_close) = on_close else {
+        return;
+    };
+    let elsewhere = owner.filter(|owner| *owner != window.window_handle());
+    let ran = elsewhere.map(|owner| {
+        let on_close = on_close.clone();
+        owner.update(cx, |_, owner, cx| on_close(&close, owner, cx))
+    });
+    if !matches!(ran, Some(Ok(()))) {
         on_close(&close, window, cx);
     }
 }
@@ -326,16 +361,36 @@ fn opened(
         stale.close(window, cx);
     }
     let surface = ui.read(cx).host().open(&spec, window, cx);
-    let activation = cfg.dismiss_on.window_blur.then(|| {
-        state.update(cx, |_, cx| {
+    let owner = window.window_handle();
+    let remote = surface.window().filter(|each| *each != owner);
+    let offset = surface.offset();
+    let mut activation = Vec::new();
+    if cfg.dismiss_on.window_blur {
+        activation.push(state.update(cx, |_, cx| {
             cx.observe_window_activation(window, LayerState::window_activation)
-        })
-    });
+        }));
+        let watched = remote.and_then(|remote| {
+            (remote.update(cx, |_, window, cx| {
+                state.update(cx, |_, cx| {
+                    cx.observe_window_activation(window, LayerState::window_activation)
+                })
+            }))
+            .ok()
+        });
+        activation.extend(watched);
+    }
     let focus_out = cfg.dismiss_on.focus_outside.then(|| {
         let weak = state.downgrade();
-        window.on_focus_out(scope.handle(), cx, move |_, window, cx| {
-            focus_left(&weak, window, cx)
-        })
+        let handle = scope.handle().clone();
+        let listen = move |window: &mut Window, cx: &mut App| {
+            window.on_focus_out(&handle, cx, move |_, window, cx| {
+                focus_left(&weak, window, cx)
+            })
+        };
+        match remote {
+            Some(remote) => remote.update(cx, |_, window, cx| listen(window, cx)).ok(),
+            None => Some(listen(window, cx)),
+        }
     });
     let still = motion::still(cx);
     let settling = cfg.settling.map(|hold| {
@@ -343,7 +398,7 @@ fn opened(
         settling.start_at(now);
         settling
     });
-    let wait = state.update(cx, |s, _| {
+    let (wait, focus_due) = state.update(cx, |s, _| {
         s.token = Some(token);
         s.surface = Some(surface);
         s.spec = Some(spec);
@@ -353,14 +408,19 @@ fn opened(
         s.requested = None;
         s.settling = settling;
         s.activation = activation;
-        s.focus_out = focus_out;
-        s.presence.set(true, now, still)
+        s.focus_out = focus_out.flatten();
+        s.owner = Some(owner);
+        s.remote = remote;
+        s.offset = offset;
+        (s.presence.set(true, now, still), s.focus_due.clone())
     });
     match wait {
         Some(_) => schedule(state, wait, window, cx),
         None => finished(cfg.on_open_change_complete.clone(), true, window, cx),
     }
-    if cfg.focus != FocusPolicy::Stay {
+    if cfg.focus != FocusPolicy::Stay && remote.is_some() {
+        focus_due.set(true);
+    } else if cfg.focus != FocusPolicy::Stay {
         let initial = cfg.initial_focus.clone();
         window.defer(cx, move |window, cx| match initial {
             Some(handle) => window.focus(&handle, cx),
@@ -376,12 +436,25 @@ fn closed(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let own_focused = state.read(cx).scope.contains_focused(window, cx);
+    let (scope, remote) = {
+        let s = state.read(cx);
+        (s.scope.clone(), s.remote)
+    };
+    let own_focused = match remote {
+        Some(remote) => {
+            let inside = remote.update(cx, |_, surface, cx| scope.contains_focused(surface, cx));
+            inside.unwrap_or(false)
+                && (state.read(cx).focus_return.as_ref())
+                    .is_some_and(|back| back.untouched(window, cx))
+        }
+        None => scope.contains_focused(window, cx),
+    };
     let still = motion::still(cx);
     let (wait, focus_return, close) = state.update(cx, |s, _| {
         s.token = None;
-        s.activation = None;
+        s.activation = Vec::new();
         s.focus_out = None;
+        s.focus_due.set(false);
         s.closer = None;
         let close = (s.requested.take()).unwrap_or(Close::new(Why::Toggled, By::Code));
         (
@@ -405,19 +478,75 @@ fn closed(
     }
 }
 
+#[derive(Clone)]
+struct Outside {
+    ui: Entity<WindowUi>,
+    layer: LayerId,
+    closer: Option<OnClose>,
+    pressed: Rc<Cell<bool>>,
+    full_press: bool,
+    offset: Point<Pixels>,
+}
+
+impl Outside {
+    fn wire(self, el: Stateful<Div>) -> Stateful<Div> {
+        let up = self.clone();
+        el.on_mouse_down_out(move |event, window, cx| {
+            self.down(event.button, event.position, window, cx)
+        })
+        .on_mouse_up_out(MouseButton::Left, move |event, window, cx| {
+            up.up(event.position, window, cx)
+        })
+    }
+
+    fn down(&self, button: MouseButton, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        let at = at + self.offset;
+        let closes = button == MouseButton::Left
+            && (self.ui).update(cx, |ui, _| ui.layers().press_closes(self.layer, at));
+        if self.full_press {
+            self.pressed.set(closes);
+            return;
+        }
+        if let (true, Some(closer)) = (closes, self.closer.as_ref()) {
+            closer(Close::new(Why::PressOutside, By::Pointer), window, cx);
+        }
+    }
+
+    fn up(&self, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        if !self.pressed.replace(false) {
+            return;
+        }
+        let at = at + self.offset;
+        let inside = (self.ui).update(cx, |ui, _| ui.layers().inside_or_above(self.layer, at));
+        if let (false, Some(closer)) = (inside, self.closer.as_ref()) {
+            closer(Close::new(Why::PressOutside, By::Pointer), window, cx);
+        }
+    }
+}
+
+fn outside(cfg: &LayerConfig, state: &LayerState, offset: Point<Pixels>) -> Option<Outside> {
+    Some(Outside {
+        ui: state.ui.clone()?,
+        layer: state.spec.as_ref()?.layer,
+        closer: state.closer.clone(),
+        pressed: state.pressed.clone(),
+        full_press: cfg.modal,
+        offset,
+    })
+}
+
 fn surface_content(cfg: &LayerConfig, state: &LayerState) -> Option<OverlayContent> {
-    let ui = state.ui.clone()?;
-    let layer = state.spec.as_ref()?.layer;
-    let closer = state.closer.clone();
+    let presses = outside(cfg, state, state.offset)?;
     let scope = state.scope.clone();
     let settling = state.settling.clone();
     let trap = cfg.focus == FocusPolicy::Trap;
-    let full_press = cfg.modal;
     let pressed = state.pressed.clone();
     let role = cfg.role;
     let surface_id = part_id(&cfg.id, "surface");
     let user = cfg.content.clone();
     let style = cfg.surface.clone();
+    let focus_due = state.focus_due.clone();
+    let initial = cfg.initial_focus.clone();
     Some(Rc::new(
         move |ocx: &OverlayCx, window: &mut Window, cx: &mut App| {
             let ocx = OverlayCx {
@@ -429,39 +558,29 @@ fn surface_content(cfg: &LayerConfig, state: &LayerState) -> Option<OverlayConte
             if let Some(style) = &style {
                 el = style(el, window, cx);
             }
-            let (down_ui, down_closer, down_pressed) =
-                (ui.clone(), closer.clone(), pressed.clone());
-            let (up_ui, up_closer, up_pressed) = (ui.clone(), closer.clone(), pressed.clone());
             let (inside_down, inside_up) = (pressed.clone(), pressed.clone());
-            let el = el
-                .on_mouse_down_out(move |event, window, cx| {
-                    let closes = event.button == MouseButton::Left
-                        && down_ui
-                            .update(cx, |ui, _| ui.layers().press_closes(layer, event.position));
-                    if full_press {
-                        down_pressed.set(closes);
-                        return;
-                    }
-                    if let (true, Some(closer)) = (closes, down_closer.as_ref()) {
-                        closer(Close::new(Why::PressOutside, By::Pointer), window, cx);
-                    }
-                })
-                .on_mouse_up_out(MouseButton::Left, move |event, window, cx| {
-                    if !up_pressed.replace(false) {
-                        return;
-                    }
-                    let inside = up_ui.update(cx, |ui, _| {
-                        ui.layers().inside_or_above(layer, event.position)
-                    });
-                    if let (false, Some(closer)) = (inside, up_closer.as_ref()) {
-                        closer(Close::new(Why::PressOutside, By::Pointer), window, cx);
-                    }
-                })
+            let el = (presses.clone().wire(el))
                 .capture_any_mouse_down(move |_, _, _| inside_down.set(false))
                 .capture_any_mouse_up(move |_, _, _| inside_up.set(false));
+            if focus_due.replace(false) {
+                let (scope, initial) = (scope.clone(), initial.clone());
+                window.defer(cx, move |window, cx| match initial {
+                    Some(handle) => window.focus(&handle, cx),
+                    None => scope.focus_first(window, cx),
+                });
+            }
             scope.wrap(trap, el).into_any_element()
         },
     ))
+}
+
+fn owner_presses(cfg: &LayerConfig, state: &LayerState) -> Option<AnyElement> {
+    let presses = outside(cfg, state, Point::default())?;
+    let sentinel = div()
+        .id(part_id(&cfg.id, "owner-presses"))
+        .absolute()
+        .size_0();
+    Some(presses.wire(sentinel).into_any_element())
 }
 
 fn frame(
@@ -475,12 +594,18 @@ fn frame(
     if !s.presence.mounted() {
         return Empty.into_any_element();
     }
+    let windowed = (s.surface.as_ref()).is_some_and(|surface| surface.window().is_some());
+    let still = windowed && s.presence.open();
     let raw = s.presence.progress(now);
-    let progress = motion::eased(motion::SMALL_EASE, raw);
-    let moving = s.presence.moving();
+    let progress = match still {
+        true => 1.,
+        false => motion::eased(motion::SMALL_EASE, raw),
+    };
+    let moving = s.presence.moving() && !still;
     let (Some(spec), Some(content)) = (s.spec.clone(), surface_content(cfg, s)) else {
         return Empty.into_any_element();
     };
+    let sentinel = windowed.then(|| owner_presses(cfg, s)).flatten();
     let (bounds, placed, ui) = (s.bounds.clone(), s.placed.clone(), s.ui.clone());
     let close = s.closer.clone();
     if moving {
@@ -509,14 +634,38 @@ fn frame(
             s.surface = surface;
         }
     });
-    element.unwrap_or_else(|| Empty.into_any_element())
+    match sentinel {
+        Some(sentinel) => sentinel_with(sentinel, element),
+        None => element.unwrap_or_else(|| Empty.into_any_element()),
+    }
+}
+
+fn sentinel_with(sentinel: AnyElement, element: Option<AnyElement>) -> AnyElement {
+    div()
+        .absolute()
+        .size_0()
+        .child(sentinel)
+        .children(element)
+        .into_any_element()
 }
 
 pub(crate) fn drive(cfg: LayerConfig, window: &mut Window, cx: &mut App) -> AnyElement {
     let (enter, exit) = (cfg.enter, cfg.exit);
-    let state = keyed(&cfg.id, "layer", window, cx, move |_, cx| {
-        LayerState::new(enter, exit, cx)
-    });
+    let state = keyed_when(
+        &cfg.id,
+        "layer",
+        cfg.open,
+        |s: &LayerState, _| s.presence.mounted() || !s.idle(),
+        window,
+        cx,
+        move |_, cx| {
+            cx.on_release(LayerState::release).detach();
+            LayerState::new(enter, exit, cx)
+        },
+    );
+    let Some(state) = state else {
+        return Empty.into_any_element();
+    };
     let now = motion::now(cx);
     let on_close = cfg.on_close.clone();
     let on_open_change_complete = cfg.on_open_change_complete.clone();

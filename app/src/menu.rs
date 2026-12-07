@@ -1703,6 +1703,8 @@ pub struct ContextMenu {
     host: Rc<dyn Host>,
     focus: FocusHandle,
     shown: Option<Shown>,
+    guest: Option<guest::Guest>,
+    leases: u64,
     fixed: Option<Point<Pixels>>,
     _rest: Option<Task<()>>,
     a11y: bool,
@@ -1742,11 +1744,14 @@ fn open_window(
     fixed: Option<Point<Pixels>>,
     cx: &mut App,
 ) -> Option<WindowHandle<ContextMenu>> {
-    let window = cx.open_window(options(bounds, fixed.is_some()), |_, cx| {
+    let window = cx.open_window(options(bounds, fixed.is_some()), |window, cx| {
+        woven_ui::probe::register(window, "menu", cx);
         cx.new(|cx| ContextMenu {
             host,
             focus: cx.focus_handle(),
             shown: None,
+            guest: None,
+            leases: 0,
             fixed,
             _rest: None,
             a11y: false,
@@ -1776,6 +1781,10 @@ pub fn open_at(
     cx: &mut App,
 ) -> Option<WindowHandle<ContextMenu>> {
     open_window(host, bounds, Some(point(px(0.), px(0.))), cx)
+}
+
+pub fn window(cx: &App) -> Option<WindowHandle<ContextMenu>> {
+    cx.try_global::<MenuWindow>().map(|menu| menu.0)
 }
 
 fn update(
@@ -1816,6 +1825,7 @@ pub fn show(request: Request, cx: &mut App) {
             request.items = kept_entries(&all, &left);
             (all, left)
         });
+        menu.evict_guest(window, cx);
         menu.close(Closing::Replaced, cx);
         let width_of = measure(window);
         let layout = lay_out_over(&request.items, request.at, request.area, &width_of);
@@ -1965,7 +1975,10 @@ pub fn pointer(event: Pointer, at: Point<Pixels>, cx: &mut App) -> bool {
 }
 
 pub fn dismissed(cx: &mut App) {
-    update(cx, |menu, _, cx| menu.close(Closing::Left, cx));
+    update(cx, |menu, _, cx| {
+        menu.dismiss_guest(cx);
+        menu.close(Closing::Left, cx)
+    });
 }
 
 pub fn undo_reorder(cx: &mut App) -> bool {
@@ -2141,6 +2154,9 @@ impl ContextMenu {
     }
 
     fn pointer(&mut self, event: Pointer, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        if let Some(taken) = self.guest_pointer(event, at, cx) {
+            return taken;
+        }
         let at = self.in_content(at);
         let Some(shown) = self.shown.as_mut() else {
             return false;
@@ -2737,6 +2753,8 @@ impl Render for ContextMenu {
             })
             .size_full()
             .font_family(crate::face::UI)
+            .children(woven_ui::woven_primitives::foundation::probe::frame())
+            .children(woven_ui::probe::frame())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|menu, event: &KeyDownEvent, _, cx| menu.key_down(event, cx)))
             .on_modifiers_changed(cx.listener(|menu, event: &ModifiersChangedEvent, _, cx| {
@@ -2792,7 +2810,7 @@ impl Render for ContextMenu {
             window.request_animation_frame();
         }
         let Some(shown) = self.shown.as_ref() else {
-            return root;
+            return root.children(self.draw_guest(window, cx));
         };
         let panels: Vec<_> = (0..shown.tracking.open.len())
             .map(|depth| self.panel(shown, depth))
@@ -2845,6 +2863,10 @@ impl Render for ContextMenu {
         .children(panels)
     }
 }
+
+mod guest;
+
+pub use guest::GuestView;
 
 #[cfg(test)]
 mod tests;

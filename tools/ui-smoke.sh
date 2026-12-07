@@ -257,7 +257,7 @@ settles favorites "$dark_tab" || fail "Favorite Tab didn't make tab $dark_tab a 
 [ "$(field rail_mode)" != hidden ] || send run Toggle Sidebar
 until_painted rail "woven-favorite-$dark_tab" || fail "the favorite dark tab isn't in the sidebar"
 send rightclickid "woven-favorite-$dark_tab"
-until_painted rail "woven-menu-0" || fail "right-clicking the favorite tile didn't open its menu"
+until_painted "[^ ]*" "woven-menu-0" || fail "right-clicking the favorite tile didn't open its menu"
 send clickid "woven-menu-0"
 for _ in $(seq 30); do
   state

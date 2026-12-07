@@ -21,12 +21,14 @@ use woven_primitives::controls::slider::Slider;
 use woven_primitives::controls::switch::Switch;
 use woven_primitives::controls::text_field::TextField;
 use woven_primitives::foundation::a11y::node;
+use woven_primitives::foundation::bind::keyed_creations;
 use woven_primitives::foundation::collection::ItemMeta;
 use woven_primitives::navigation::accordion::Accordion;
 use woven_primitives::navigation::meter::Meter;
 use woven_primitives::navigation::progress::Progress;
 use woven_primitives::navigation::scroll_area::ScrollArea;
 use woven_primitives::navigation::tabs::Tabs;
+use woven_primitives::overlays::context_menu::ContextMenu;
 use woven_primitives::overlays::dialog::Dialog;
 use woven_primitives::overlays::dropdown_menu::DropdownMenu;
 use woven_primitives::overlays::menu::MenuItem;
@@ -323,4 +325,101 @@ fn springs_settle_and_stop_after_a_flip_then_stay_idle_for_an_hour(cx: &mut Test
     press(cx, "view-columns");
     press(cx, "tabs-tab-two");
     idle_for_an_hour(cx, &view, "a flipped switch, segmented control and tabs");
+}
+
+fn cells(count: usize) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::Div + 'static {
+    move |_, _| {
+        div()
+            .p(px(40.))
+            .flex()
+            .flex_wrap()
+            .gap(px(4.))
+            .children((0..count).map(|ix| {
+                div()
+                    .flex()
+                    .child(
+                        Tooltip::new(("tip", ix))
+                            .trigger(node(("cell", ix), Role::Button).size(px(20.)))
+                            .text("Cell"),
+                    )
+                    .child(
+                        ContextMenu::new(("ctx", ix))
+                            .area(node(("area", ix), Role::Group).size(px(20.)))
+                            .menu(|menu, _, _| menu.item(MenuItem::new("copy", "Copy"))),
+                    )
+            }))
+    }
+}
+
+#[gpui::test]
+fn fifty_closed_tooltips_and_context_menus_allocate_nothing_per_cell(cx: &mut TestAppContext) {
+    woven_primitives::foundation::probe::enable();
+    let before = keyed_creations();
+    let (view, cx) = mount(cx, cells(50));
+    activate(cx);
+    for _ in 0..3 {
+        rerender(cx, &view);
+    }
+    assert!(shown("cell-49") && shown("area-49"));
+    assert_eq!(
+        keyed_creations(),
+        before,
+        "closed cells created keyed state while idle"
+    );
+    assert_eq!(layers(cx), 0);
+    let next = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.focus_next(cx);
+            window.focused(cx).is_some()
+        })
+    };
+    assert!(!next(cx), "closed cells injected tab stops");
+    idle_for_an_hour(cx, &view, "fifty closed tooltips and context menus");
+    assert_eq!(keyed_creations(), before);
+}
+
+#[gpui::test]
+fn a_tooltip_returns_to_zero_after_it_closes(cx: &mut TestAppContext) {
+    woven_primitives::foundation::probe::enable();
+    let (view, cx) = mount(cx, cells(3));
+    activate(cx);
+    let start = keyed_creations();
+    hover(cx, "cell-1");
+    advance(cx, 600);
+    assert!(shown("tip-1-surface"));
+    let opened = keyed_creations() - start;
+    assert!(opened > 0, "an open tooltip should hold its state");
+    away(cx);
+    advance(cx, 1_000);
+    assert!(!shown("tip-1-surface"));
+    assert_eq!(layers(cx), 0);
+    idle_for_an_hour(cx, &view, "a closed tooltip");
+    let settled = keyed_creations();
+    for _ in 0..3 {
+        rerender(cx, &view);
+    }
+    assert_eq!(keyed_creations(), settled);
+    hover(cx, "cell-1");
+    advance(cx, 600);
+    assert!(shown("tip-1-surface"));
+    assert_eq!(
+        keyed_creations() - settled,
+        opened,
+        "the closed tooltip kept its state instead of dropping back to zero"
+    );
+    away(cx);
+    advance(cx, 1_000);
+    right_click(cx, mark("area-2").center());
+    advance(cx, 1_000);
+    assert!(shown("ctx-2-menu"));
+    keys(cx, "escape");
+    advance(cx, 1_000);
+    assert!(!shown("ctx-2-menu"));
+    let closed = keyed_creations();
+    right_click(cx, mark("area-2").center());
+    advance(cx, 1_000);
+    assert!(
+        keyed_creations() > closed,
+        "the closed context menu kept its state instead of dropping back to zero"
+    );
 }

@@ -21,10 +21,28 @@ pub(crate) fn install(cx: &mut App) {
         return;
     }
     cx.set_global(Registry::default());
-    cx.on_window_closed(|cx, closed| {
-        cx.global_mut::<Registry>().windows.remove(&closed);
-    })
-    .detach();
+    cx.on_window_closed(|cx, closed| forget(closed, cx))
+        .detach();
+}
+
+fn forget(closed: WindowId, cx: &mut App) {
+    let Some(ui) = cx.global_mut::<Registry>().windows.remove(&closed) else {
+        return;
+    };
+    let home = ui.read(cx).home == Some(closed);
+    let children = ui.update(cx, |ui, _| match home {
+        true => std::mem::take(&mut ui.adopted),
+        false => {
+            ui.adopted.retain(|child| *child != closed);
+            Vec::new()
+        }
+    });
+    let registry = cx.global_mut::<Registry>();
+    for child in children {
+        if registry.windows.get(&child) == Some(&ui) {
+            registry.windows.remove(&child);
+        }
+    }
 }
 
 pub fn defer_update<T: 'static>(
@@ -42,6 +60,8 @@ pub fn defer_notify<T: 'static>(entity: &Entity<T>, window: &mut Window, cx: &mu
 }
 
 pub struct WindowUi {
+    home: Option<WindowId>,
+    adopted: Vec<WindowId>,
     layers: DismissStack,
     host: Rc<dyn OverlayHost>,
     tooltips: HoverGroup,
@@ -56,6 +76,8 @@ pub const CLOSE_LOG: usize = 32;
 impl WindowUi {
     fn new() -> Self {
         Self {
+            home: None,
+            adopted: Vec::new(),
             layers: DismissStack::default(),
             host: Rc::new(InWindowHost),
             tooltips: HoverGroup::default(),
@@ -72,7 +94,10 @@ impl WindowUi {
         if let Some(ui) = cx.global::<Registry>().windows.get(&id) {
             return ui.clone();
         }
-        let ui = cx.new(|_| WindowUi::new());
+        let ui = cx.new(|_| WindowUi {
+            home: Some(id),
+            ..WindowUi::new()
+        });
         cx.global_mut::<Registry>().windows.insert(id, ui.clone());
         ui
     }
@@ -87,9 +112,34 @@ impl WindowUi {
 
     pub fn adopt(child: WindowId, parent: &Entity<WindowUi>, cx: &mut App) {
         install(cx);
+        if parent.read(cx).home == Some(child) {
+            return;
+        }
+        Self::release(child, cx);
+        parent.update(cx, |ui, _| ui.adopted.push(child));
         cx.global_mut::<Registry>()
             .windows
             .insert(child, parent.clone());
+    }
+
+    pub fn release(child: WindowId, cx: &mut App) {
+        let Some(ui) = Self::for_id(child, cx) else {
+            return;
+        };
+        if ui.read(cx).home == Some(child) {
+            return;
+        }
+        ui.update(cx, |ui, _| ui.adopted.retain(|each| *each != child));
+        cx.global_mut::<Registry>().windows.remove(&child);
+    }
+
+    pub fn adopted(&self) -> &[WindowId] {
+        &self.adopted
+    }
+
+    pub fn family_active(ui: &Entity<WindowUi>, cx: &App) -> bool {
+        cx.active_window()
+            .is_some_and(|active| Self::for_id(active.window_id(), cx).as_ref() == Some(ui))
     }
 
     pub fn escape(ui: &Entity<Self>, window: &mut Window, cx: &mut App) -> bool {

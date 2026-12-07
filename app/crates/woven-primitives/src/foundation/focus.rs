@@ -147,6 +147,14 @@ impl FocusReturn {
         }
     }
 
+    pub fn untouched(&self, window: &Window, cx: &App) -> bool {
+        if self.external.is_some() {
+            return true;
+        }
+        let opener = (self.opener.as_ref()).and_then(WeakFocusHandle::upgrade);
+        window.focused(cx) == opener
+    }
+
     pub fn remembered(&self) -> Remembered {
         if self.external.is_some() {
             return Remembered::External;
