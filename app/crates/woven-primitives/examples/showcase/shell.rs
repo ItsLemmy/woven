@@ -162,7 +162,6 @@ impl Shell {
         if self.select_id(key, cx) {
             return;
         }
-        self.tree.update(cx, |tree, cx| tree.toggle(key, cx));
         self.sync_tree(false, cx);
     }
 

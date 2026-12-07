@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
@@ -13,22 +12,26 @@ use gpui::{
 
 use crate::foundation::a11y::{node, toggled};
 use crate::foundation::actions::{
-    Activate, MoveDown, MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, WP_LIST,
+    Activate, MoveDown, MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, PageDown, PageUp, WP_LIST,
 };
+use crate::foundation::bind::Callback;
 use crate::foundation::bind::keyed;
 use crate::foundation::collection::{CollectionNav, ItemKind, ItemMeta, Key, NavKey};
 use crate::foundation::dismiss::{By, Close, DismissOn, Why};
 use crate::foundation::highlight::Highlight;
 use crate::foundation::hover::{Hovering, OnHoverChange, hoverable, hoverable_with_ancestors};
 use crate::foundation::hover_intent::Intent;
+use crate::foundation::motion::now;
 use crate::foundation::overlay::{AnchorSource, Closer, FocusPolicy, OverlayCx};
 use crate::foundation::placement::Placement;
 use crate::foundation::popper::{AnchorHandle, PopperOptions};
 use crate::foundation::popup::Popup;
 use crate::foundation::styling::Styling;
+use crate::foundation::styling::item_id;
 use crate::foundation::theme::{CORRIDOR, Theme};
 use crate::foundation::typeahead::TypeAhead;
-use crate::overlays::support::{Callback, aria_shortcut, now, shortcut_text, surface};
+use crate::overlays::support::{aria_shortcut, shortcut_text, surface};
+use crate::overlays::{TypeSpace, WP_MENU};
 
 pub const SUBMENU_OPEN: Duration = Duration::from_millis(100);
 
@@ -69,6 +72,7 @@ pub struct MenuItem {
     shortcut: Option<SharedString>,
     destructive: bool,
     disabled: bool,
+    close_on_select: bool,
     on_select: Option<Callback<Key>>,
 }
 
@@ -80,8 +84,14 @@ impl MenuItem {
             shortcut: None,
             destructive: false,
             disabled: false,
+            close_on_select: true,
             on_select: None,
         }
+    }
+
+    pub fn close_on_select(mut self, close: bool) -> Self {
+        self.close_on_select = close;
+        self
     }
 
     pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
@@ -112,6 +122,7 @@ pub struct MenuCheckbox {
     checked: Option<bool>,
     default_checked: bool,
     disabled: bool,
+    close_on_select: bool,
     on_change: Option<Callback<bool>>,
 }
 
@@ -124,8 +135,14 @@ impl MenuCheckbox {
             checked: None,
             default_checked: false,
             disabled: false,
+            close_on_select: false,
             on_change: None,
         }
+    }
+
+    pub fn close_on_select(mut self, close: bool) -> Self {
+        self.close_on_select = close;
+        self
     }
 
     pub fn checked(mut self, checked: bool) -> Self {
@@ -159,6 +176,7 @@ pub struct MenuRadioGroup {
     value: Option<Key>,
     default_value: Option<Key>,
     items: Vec<(Key, SharedString, bool)>,
+    close_on_select: bool,
     on_change: Option<Callback<Key>>,
 }
 
@@ -169,8 +187,14 @@ impl MenuRadioGroup {
             value: None,
             default_value: None,
             items: Vec::new(),
+            close_on_select: false,
             on_change: None,
         }
+    }
+
+    pub fn close_on_select(mut self, close: bool) -> Self {
+        self.close_on_select = close;
+        self
     }
 
     pub fn value(mut self, value: impl Into<Key>) -> Self {
@@ -325,6 +349,7 @@ struct Row {
     destructive: bool,
     checked: Option<bool>,
     radio: bool,
+    closes: bool,
     act: Act,
 }
 
@@ -336,6 +361,7 @@ impl Row {
             destructive: false,
             checked: None,
             radio: false,
+            closes: false,
             act: Act::None,
         }
     }
@@ -366,6 +392,7 @@ fn rows(menu: Menu, values: &MenuValues) -> Vec<Row> {
                 destructive: item.destructive,
                 checked: None,
                 radio: false,
+                closes: item.close_on_select,
                 act: Act::Select(item.on_select),
             }),
             Entry::Checkbox(item) => {
@@ -378,6 +405,7 @@ fn rows(menu: Menu, values: &MenuValues) -> Vec<Row> {
                     destructive: false,
                     checked: Some(checked),
                     radio: false,
+                    closes: item.close_on_select,
                     act: Act::Check {
                         next: !checked,
                         controlled: item.checked.is_some(),
@@ -396,6 +424,7 @@ fn rows(menu: Menu, values: &MenuValues) -> Vec<Row> {
                         shortcut: None,
                         destructive: false,
                         radio: true,
+                        closes: group.close_on_select,
                         act: Act::Radio {
                             group: group.key.clone(),
                             controlled: group.value.is_some(),
@@ -421,6 +450,7 @@ fn rows(menu: Menu, values: &MenuValues) -> Vec<Row> {
                 destructive: false,
                 checked: None,
                 radio: false,
+                closes: false,
                 act: sub.build.map_or(Act::None, Act::Open),
             }),
         }
@@ -450,6 +480,7 @@ pub struct MenuLevel {
     sub: Option<(Key, By)>,
     slots: HashMap<Key, SubSlot>,
     started: bool,
+    rest: Option<(Key, Point<Pixels>)>,
 }
 
 impl MenuLevel {
@@ -460,6 +491,7 @@ impl MenuLevel {
             sub: None,
             slots: HashMap::new(),
             started: false,
+            rest: None,
         }
     }
 
@@ -543,10 +575,6 @@ pub struct Level {
     ancestors: Vec<(Entity<Hovering>, OnHoverChange)>,
 }
 
-pub fn child_id(parent: &ElementId, key: impl Into<SharedString>) -> ElementId {
-    ElementId::NamedChild(Arc::new(parent.clone()), key.into())
-}
-
 pub fn level_state(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<MenuLevel> {
     keyed(id, "menu-level", window, cx, |_, _| MenuLevel::new())
 }
@@ -622,6 +650,7 @@ impl Ctx {
                     on_change(&next, window, cx);
                 }
             }
+            Act::Radio { .. } if row.checked == Some(true) => {}
             Act::Radio {
                 group,
                 controlled,
@@ -644,9 +673,11 @@ impl Ctx {
             }
             Act::None => return,
         }
-        self.level
-            .chain
-            .close(Close::new(Why::Chosen, by), window, cx);
+        if row.closes {
+            self.level
+                .chain
+                .close(Close::new(Why::Chosen, by), window, cx);
+        }
     }
 
     fn right(&self, window: &mut Window, cx: &mut App) {
@@ -681,6 +712,25 @@ impl Ctx {
         }
     }
 
+    fn space(&self, window: &mut Window, cx: &mut App) {
+        let (at, time) = (self.index(cx), now(cx));
+        let found = self.state.update(cx, |state, _| {
+            if !state.typeahead.typing(time) {
+                return None;
+            }
+            let found = state.typeahead.find(" ", time, at, &*self.metas);
+            if found.is_none() {
+                state.typeahead.reset();
+            }
+            found
+        });
+        match (found, at) {
+            (Some(ix), _) => self.highlight(Some(ix), cx),
+            (None, Some(ix)) => self.activate(ix, By::Keyboard, window, cx),
+            (None, None) => {}
+        }
+    }
+
     fn typed(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
         let stroke = &event.keystroke;
         let modifiers = stroke.modifiers;
@@ -706,12 +756,18 @@ impl Ctx {
 
     fn pointer(&self, ix: usize, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
         let row = &self.rows[ix];
-        if !row.meta.navigable() || self.state.read(cx).corridor_held(cx) {
+        if !row.meta.navigable() {
             return;
         }
         let key = row.meta.key.clone();
+        if self.state.read(cx).corridor_held(cx) {
+            self.state
+                .update(cx, |state, _| state.rest = Some((key, at)));
+            return;
+        }
         let is_sub = row.submenu().is_some();
         let changed = self.state.update(cx, |state, cx| {
+            state.rest = None;
             let changed = state.highlight.pointer_moved(&key, at);
             let leave = !is_sub && state.sub.as_ref().is_some_and(|(open, _)| *open != key);
             if leave {
@@ -739,6 +795,7 @@ impl Ctx {
 
     fn pointer_left(&self, cx: &mut App) {
         self.state.update(cx, |state, cx| {
+            state.rest = None;
             if state.sub.is_none() && state.highlight.pointer_left() {
                 cx.notify();
             }
@@ -780,6 +837,7 @@ pub fn render_level(menu: Menu, level: Level, window: &mut Window, cx: &mut App)
         subs.extend(sub);
     }
     let (down, up, first, last) = (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
+    let (page_up, page_down, space) = (ctx.clone(), ctx.clone(), ctx.clone());
     let (go, right, left, typed, out) = (
         ctx.clone(),
         ctx.clone(),
@@ -787,9 +845,9 @@ pub fn render_level(menu: Menu, level: Level, window: &mut Window, cx: &mut App)
         ctx.clone(),
         ctx.clone(),
     );
-    node(level.id.clone(), Role::Menu)
+    let level_el = node(level.id.clone(), Role::Menu)
         .track_focus(&level.focus)
-        .key_context(WP_LIST)
+        .key_context(WP_MENU)
         .flex()
         .flex_col()
         .child(level.surface.track())
@@ -797,6 +855,9 @@ pub fn render_level(menu: Menu, level: Level, window: &mut Window, cx: &mut App)
         .on_action(move |_: &MoveUp, _, cx| up.step(NavKey::Prev, cx))
         .on_action(move |_: &MoveFirst, _, cx| first.step(NavKey::First, cx))
         .on_action(move |_: &MoveLast, _, cx| last.step(NavKey::Last, cx))
+        .on_action(move |_: &PageUp, _, cx| page_up.step(NavKey::First, cx))
+        .on_action(move |_: &PageDown, _, cx| page_down.step(NavKey::Last, cx))
+        .on_action(move |_: &TypeSpace, window, cx| space.space(window, cx))
         .on_action(move |_: &Activate, window, cx| {
             if let Some(ix) = go.index(cx) {
                 go.activate(ix, By::Keyboard, window, cx);
@@ -811,7 +872,12 @@ pub fn render_level(menu: Menu, level: Level, window: &mut Window, cx: &mut App)
             }
         })
         .children(children)
-        .children(subs)
+        .children(subs);
+    div()
+        .key_context(WP_LIST)
+        .flex()
+        .flex_col()
+        .child(level_el)
         .into_any_element()
 }
 
@@ -824,7 +890,7 @@ fn render_row(
     let row = &ctx.rows[ix];
     let level = &ctx.level;
     let styling = &level.styling;
-    let id = child_id(&level.id, row.meta.key.clone());
+    let id = item_id(&level.id, row.meta.key.clone());
     let base = MenuSnapshot {
         open: true,
         depth: level.depth,
@@ -865,17 +931,17 @@ fn render_row(
             (true, false) => "✓",
             (false, _) => "",
         };
-        let el = div().id(child_id(&id, "indicator")).child(mark);
+        let el = div().id(item_id(&id, "indicator")).child(mark);
         styling.part(MenuPart::Indicator, el, &snap, themed_indicator, window, cx)
     });
     let keys = row.shortcut.as_ref().map(|keys| {
         let el = div()
-            .id(child_id(&id, "shortcut"))
+            .id(item_id(&id, "shortcut"))
             .child(shortcut_text(keys));
         styling.part(MenuPart::Shortcut, el, &snap, themed_shortcut, window, cx)
     });
     let arrow = row.submenu().map(|_| {
-        let el = div().id(child_id(&id, "arrow")).child("›");
+        let el = div().id(item_id(&id, "arrow")).child("›");
         styling.part(MenuPart::SubmenuArrow, el, &snap, themed_arrow, window, cx)
     });
     let mut el = node(id.clone(), row.role())
@@ -944,7 +1010,12 @@ fn hover_change(state: &Entity<MenuLevel>, key: &Key) -> OnHoverChange {
                     state.highlight.keyboard(&key);
                     state.sub = Some((key, By::Pointer));
                 }
-                (false, Some((current, By::Pointer))) if *current == key => state.sub = None,
+                (false, Some((current, By::Pointer))) if *current == key => {
+                    state.sub = None;
+                    if let Some((rest, at)) = state.rest.take() {
+                        state.highlight.pointer_moved(&rest, at);
+                    }
+                }
                 (false, _) => return,
             }
             cx.notify();
@@ -973,7 +1044,7 @@ fn render_submenu(ctx: &Rc<Ctx>, parts: SubParts) -> AnyElement {
     ancestors.push((parts.hovering.clone(), parts.on_change.clone()));
     let surface_ancestors = level.ancestors.clone();
     let sub_level = Level {
-        id: child_id(&parts.id, "menu"),
+        id: item_id(&parts.id, "menu"),
         focus: parts.focus.clone(),
         chain: level.chain.clone(),
         chain_open: level.chain_open.clone(),
@@ -1002,7 +1073,7 @@ fn render_submenu(ctx: &Rc<Ctx>, parts: SubParts) -> AnyElement {
     let (hovering, on_change, styling) = (parts.hovering, parts.on_change, level.styling.clone());
     let build = parts.build;
     let depth = level.depth + 1;
-    Popup::new(child_id(&parts.id, "submenu"))
+    Popup::new(item_id(&parts.id, "submenu"))
         .open(parts.open)
         .anchor(AnchorSource::Element(parts.anchor))
         .options(PopperOptions {

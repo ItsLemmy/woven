@@ -7,10 +7,10 @@ use gpui::{
 };
 
 use crate::controls::checkbox::{Checkbox, CheckboxSnapshot};
-use crate::controls::support::{child_id, latest};
 use crate::foundation::a11y::{node, orientation, toggled};
 use crate::foundation::bind::{Bound, Controlled};
 use crate::foundation::collection::Key;
+use crate::foundation::styling::item_id;
 use crate::foundation::styling::{Primitive, Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
@@ -45,6 +45,7 @@ pub struct CheckboxGroup {
     label: Option<SharedString>,
     parent: Option<SharedString>,
     disabled: bool,
+    read_only: bool,
     horizontal: bool,
     render_item: Option<ItemRender>,
     styling: Styling<CheckboxGroupSnapshot, CheckboxGroupPart>,
@@ -64,6 +65,7 @@ impl CheckboxGroup {
             label: None,
             parent: None,
             disabled: false,
+            read_only: false,
             horizontal: false,
             render_item: None,
             styling: Styling::new(),
@@ -126,6 +128,11 @@ impl CheckboxGroup {
         self
     }
 
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
     pub fn horizontal(mut self, horizontal: bool) -> Self {
         self.horizontal = horizontal;
         self
@@ -175,13 +182,15 @@ impl RenderOnce for CheckboxGroup {
                 .label(label)
                 .checked(snap.parent)
                 .disabled(self.disabled || enabled.is_empty())
+                .read_only(self.read_only)
                 .on_change(move |next, window, cx| {
-                    let current = latest(&bound, cx);
-                    let next = match next {
-                        Toggled::True => {
+                    let current = bound.latest(cx);
+                    let rest = enabled.iter().any(|key| !current.contains(key));
+                    let next = match *next == Toggled::True && rest {
+                        true => {
                             ordered(&order, |key| enabled.contains(key) || current.contains(key))
                         }
-                        _ => ordered(&order, |key| {
+                        false => ordered(&order, |key| {
                             !enabled.contains(key) && current.contains(key)
                         }),
                     };
@@ -191,10 +200,11 @@ impl RenderOnce for CheckboxGroup {
         });
         let items = self.items.iter().map(|item| {
             let on = bound.get().contains(&item.key);
-            let checkbox = Checkbox::new(child_id(&self.id, &item.key))
+            let checkbox = Checkbox::new(item_id(&self.id, &item.key))
                 .label(item.label.clone())
                 .checked(toggled(Some(on)))
                 .disabled(self.disabled || item.disabled)
+                .read_only(self.read_only)
                 .on_change(flip(&bound, &order, &item.key));
             styled_item(checkbox, themed, Some(&item.key), &self.render_item)
         });
@@ -239,7 +249,7 @@ fn flip(
 ) -> impl Fn(&Toggled, &mut Window, &mut App) + 'static {
     let (bound, order, key) = (bound.clone(), order.clone(), key.clone());
     move |next, window, cx| {
-        let current = latest(&bound, cx);
+        let current = bound.latest(cx);
         let on = *next == Toggled::True;
         let next = ordered(&order, |each| match each == &key {
             true => on,

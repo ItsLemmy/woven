@@ -12,11 +12,13 @@ use crate::foundation::actions::{MoveDown, MoveFirst, MoveLast, MoveUp};
 use crate::foundation::bind::{Bound, Controlled, keyed};
 use crate::foundation::collection::Key;
 use crate::foundation::roving::RovingFocus;
+use crate::foundation::roving::focus_key;
+use crate::foundation::roving::rove;
+use crate::foundation::styling::part_item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
 use crate::navigation::CancelGrab;
-use crate::navigation::support::{focus_key, item_id, rove};
 
 pub const GRABBED: &str = "Grabbed. Arrows move it, Space drops it, Escape cancels.";
 
@@ -390,7 +392,7 @@ impl RenderOnce for Sortable {
                 false => None,
             };
             let el = in_set(
-                node(item_id(&id, "item", key), Role::ListBoxOption),
+                node(part_item_id(&id, "item", key), Role::ListBoxOption),
                 ix,
                 count,
             )
@@ -471,8 +473,8 @@ mod tests {
 
     use super::*;
     use crate::foundation::probe;
-    use crate::navigation::support::testing::{tab, tap};
-    use crate::test_support::{harness, keys, mark, press};
+    use crate::navigation::support::testing::tab;
+    use crate::test_support::{harness, keys, mark, press, tap};
 
     type Log = Rc<RefCell<Vec<Vec<Key>>>>;
 

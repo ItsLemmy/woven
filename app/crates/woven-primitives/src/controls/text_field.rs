@@ -10,11 +10,14 @@ use crate::controls::field::{
     Chrome, FieldProps, dimmed, label_part, note_parts, themed_description, themed_error,
     themed_label, themed_root,
 };
-use crate::controls::support::{TextHooks, focus_input, text_input, wire_text};
 use crate::foundation::a11y::node;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
+use crate::text::TextHooks;
+use crate::text::focus_input;
+use crate::text::keyed_input;
+use crate::text::wire_text;
 use crate::text::{TextInput, TextMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,7 +213,7 @@ pub(crate) fn focus_on_click(el: Stateful<Div>, input: &Entity<TextInput>) -> St
 
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let input = text_input(&self.id, self.state.as_ref(), window, cx);
+        let input = keyed_input(&self.id, self.state.as_ref(), window, cx);
         configure(
             &input,
             InputConfig {

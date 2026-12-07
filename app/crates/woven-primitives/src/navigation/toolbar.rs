@@ -14,10 +14,12 @@ use crate::foundation::bind::keyed;
 use crate::foundation::collection::Key;
 use crate::foundation::press::OnPress;
 use crate::foundation::roving::RovingFocus;
+use crate::foundation::roving::focus_key;
+use crate::foundation::roving::rove;
 use crate::foundation::styling::Styling;
+use crate::foundation::styling::part_item_id;
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
-use crate::navigation::support::{focus_key, item_id, rove};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolbarPart {
@@ -100,6 +102,7 @@ pub struct Toolbar {
     id: ElementId,
     vertical: bool,
     disabled: bool,
+    looping: bool,
     label: Option<SharedString>,
     entries: Vec<Entry>,
     styling: Styling<ToolbarSnapshot, ToolbarPart>,
@@ -116,6 +119,7 @@ impl Toolbar {
             id: id.into(),
             vertical: false,
             disabled: false,
+            looping: true,
             label: None,
             entries: Vec::new(),
             styling: Styling::new(),
@@ -129,6 +133,11 @@ impl Toolbar {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn looping(mut self, looping: bool) -> Self {
+        self.looping = looping;
         self
     }
 
@@ -205,7 +214,7 @@ fn themed_separator(el: Stateful<Div>, snap: &ToolbarSnapshot, theme: &Theme) ->
 
 fn moved(
     roving: &Entity<RovingFocus>,
-    pick: fn(&RovingFocus) -> Option<Key>,
+    pick: impl FnOnce(&RovingFocus) -> Option<Key>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -218,6 +227,7 @@ impl RenderOnce for Toolbar {
             id,
             vertical,
             disabled,
+            looping,
             label,
             entries,
             styling,
@@ -225,7 +235,7 @@ impl RenderOnce for Toolbar {
         let roving = keyed(&id, "roving", window, cx, |_, _| RovingFocus::new());
         roving.update(cx, |r, _| {
             r.set_items(entries.iter().filter_map(|entry| match entry {
-                Entry::Item(item) => Some((item.key.clone(), item.disabled || disabled)),
+                Entry::Item(item) => Some((item.key.clone(), false)),
                 Entry::Separator => None,
             }));
         });
@@ -245,7 +255,7 @@ impl RenderOnce for Toolbar {
                     };
                     let key = Key::from(separators.to_string());
                     let el = orientation(
-                        node(item_id(&id, "separator", &key), Role::Splitter),
+                        node(part_item_id(&id, "separator", &key), Role::Splitter),
                         !vertical,
                     );
                     children.push(styling.part(
@@ -267,7 +277,7 @@ impl RenderOnce for Toolbar {
                     on_press,
                     pressed,
                 } => {
-                    let el = node(item_id(&id, "item", &item.key), Role::Button)
+                    let el = node(part_item_id(&id, "item", &item.key), Role::Button)
                         .aria_label(label.clone())
                         .when_some(pressed, |el, on| {
                             el.aria_toggled(crate::foundation::a11y::toggled(Some(on)))
@@ -310,18 +320,18 @@ impl RenderOnce for Toolbar {
             .when(vertical, |el| {
                 let (next, prev) = (next.clone(), prev.clone());
                 el.on_action(move |_: &MoveDown, window, cx| {
-                    moved(&next, |r| r.step(1, true), window, cx)
+                    moved(&next, |r| r.step(1, looping), window, cx)
                 })
                 .on_action(move |_: &MoveUp, window, cx| {
-                    moved(&prev, |r| r.step(-1, true), window, cx)
+                    moved(&prev, |r| r.step(-1, looping), window, cx)
                 })
             })
             .when(!vertical, |el| {
                 el.on_action(move |_: &MoveRight, window, cx| {
-                    moved(&next, |r| r.step(1, true), window, cx)
+                    moved(&next, |r| r.step(1, looping), window, cx)
                 })
                 .on_action(move |_: &MoveLeft, window, cx| {
-                    moved(&prev, |r| r.step(-1, true), window, cx)
+                    moved(&prev, |r| r.step(-1, looping), window, cx)
                 })
             })
             .on_action(move |_: &MoveFirst, window, cx| {
@@ -340,8 +350,8 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext, px};
 
     use super::*;
-    use crate::navigation::support::testing::{tab, tap};
-    use crate::test_support::{harness, keys, mark, press};
+    use crate::navigation::support::testing::tab;
+    use crate::test_support::{harness, keys, mark, press, tap};
 
     type Log = Rc<RefCell<Vec<&'static str>>>;
 
@@ -374,10 +384,20 @@ mod tests {
     }
 
     #[gpui::test]
-    fn arrows_rove_across_mixed_items_skipping_disabled_and_separators(cx: &mut TestAppContext) {
+    fn arrows_rove_across_mixed_items_landing_on_disabled_ones_and_skipping_separators(
+        cx: &mut TestAppContext,
+    ) {
         let (log, cx) = with(cx, false);
         tab(cx);
         tap(cx, "enter");
+        keys(cx, "right");
+        tap(cx, "enter");
+        tap(cx, "space");
+        assert_eq!(
+            *log.borrow(),
+            ["bold"],
+            "the disabled item took focus and did nothing"
+        );
         keys(cx, "right");
         tap(cx, "enter");
         keys(cx, "right");
@@ -410,9 +430,9 @@ mod tests {
         tab(cx);
         keys(cx, "right");
         tap(cx, "enter");
-        keys(cx, "down");
+        keys(cx, "down down");
         tap(cx, "enter");
-        keys(cx, "up up");
+        keys(cx, "up up up");
         tap(cx, "enter");
         assert_eq!(*log.borrow(), ["bold", "code", "zoom"]);
     }
@@ -438,5 +458,30 @@ mod tests {
         tab(cx);
         tap(cx, "enter");
         assert!(log.borrow().is_empty());
+    }
+
+    #[gpui::test]
+    fn a_disabled_toolbar_keeps_one_tab_stop_and_arrows_still_move(cx: &mut TestAppContext) {
+        let log: Log = Rc::default();
+        let held = log.clone();
+        let cx = harness(cx, move |_, _| bar(&held, false).disabled(true));
+        tab(cx);
+        tap(cx, "space");
+        keys(cx, "right right right");
+        tap(cx, "enter");
+        assert_eq!(*log.borrow(), ["zoom"], "focus reached the last item");
+    }
+
+    #[gpui::test]
+    fn without_looping_arrows_stop_at_the_ends(cx: &mut TestAppContext) {
+        let log: Log = Rc::default();
+        let held = log.clone();
+        let cx = harness(cx, move |_, _| bar(&held, false).looping(false));
+        tab(cx);
+        keys(cx, "left");
+        tap(cx, "enter");
+        keys(cx, "end right");
+        tap(cx, "enter");
+        assert_eq!(*log.borrow(), ["bold", "zoom"]);
     }
 }

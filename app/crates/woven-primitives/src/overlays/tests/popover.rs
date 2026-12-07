@@ -2,15 +2,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, FocusHandle, InteractiveElement, ParentElement, Role, Stateful,
-    StatefulInteractiveElement, Styled, TestAppContext, Window, div, px,
+    App, Div, FocusHandle, InteractiveElement, Modifiers, ParentElement, Role, Stateful,
+    StatefulInteractiveElement, Styled, TestAppContext, Window, div, point, px,
 };
 
 use super::{Log, activate, label, shown, tap, trigger};
 use crate::foundation::a11y::node;
-use crate::foundation::dismiss::{By, Close, Why};
+use crate::foundation::dismiss::{By, Close, DismissOn, Escape, Why};
 use crate::foundation::overlay::OverlayCx;
 use crate::foundation::placement::Placement;
+use crate::overlays::dropdown_menu::DropdownMenu;
+use crate::overlays::menu::MenuItem;
 use crate::overlays::popover::Popover;
 use crate::test_support::{advance, focused_in, harness, keys, mark, press, redraw};
 
@@ -138,4 +140,67 @@ fn a_modal_popover_swallows_presses_behind_it(cx: &mut TestAppContext) {
     assert_eq!(clicks.get(), 0);
     advance(cx, 1_000);
     assert!(!shown("pop-surface"));
+}
+
+#[gpui::test]
+fn a_popover_that_is_not_dismissible_ignores_escape_and_outside_presses(cx: &mut TestAppContext) {
+    let closes: Log<Close> = Log::default();
+    let log = closes.clone();
+    let cx = harness(cx, move |_, _| {
+        let log = log.clone();
+        div().p(px(100.)).child(
+            Popover::new("pop")
+                .trigger(trigger("open"))
+                .dismiss_on(DismissOn {
+                    escape: Escape::No,
+                    press_outside: false,
+                    focus_outside: false,
+                    window_blur: false,
+                })
+                .on_close(move |close, _, _| log.push(*close))
+                .content(body),
+        )
+    });
+    activate(cx);
+    press(cx, "open");
+    keys(cx, "escape");
+    cx.simulate_click(point(px(5.), px(400.)), Modifiers::none());
+    advance(cx, 1_000);
+    assert!(shown("pop-surface"));
+    press(cx, "open");
+    advance(cx, 1_000);
+    assert!(!shown("pop-surface"), "the trigger still closes it");
+    assert_eq!(closes.all(), [Close::new(Why::Toggled, By::Pointer)]);
+}
+
+#[gpui::test]
+fn escape_with_a_menu_open_in_the_popover_closes_only_the_menu(cx: &mut TestAppContext) {
+    let cx = harness(cx, |_, _| {
+        div().p(px(100.)).child(
+            Popover::new("pop")
+                .trigger(trigger("open"))
+                .content(|_, _, _| {
+                    DropdownMenu::new("dd")
+                        .trigger(trigger("more"))
+                        .menu(|menu, _, _| menu.item(MenuItem::new("reset", "Reset")))
+                }),
+        )
+    });
+    activate(cx);
+    press(cx, "open");
+    press(cx, "more");
+    assert!(shown("dd-menu"));
+    keys(cx, "escape");
+    advance(cx, 1_000);
+    assert!(!shown("dd-menu"));
+    assert!(shown("pop-surface"));
+    press(cx, "more");
+    assert!(shown("dd-menu"));
+    press(cx, "dd-menu-reset");
+    advance(cx, 1_000);
+    assert!(!shown("dd-menu"));
+    assert!(
+        shown("pop-surface"),
+        "using the menu keeps the popover open"
+    );
 }

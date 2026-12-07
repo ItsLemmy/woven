@@ -2,12 +2,13 @@ use std::rc::Rc;
 
 use gpui::{App, Context, ElementId, Entity, Window};
 
-pub type OnChange<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
+pub type Callback<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
+pub type OnChange<T> = Callback<T>;
 
 pub struct Controlled<T> {
     value: Option<T>,
     default: T,
-    on_change: Option<OnChange<T>>,
+    on_change: Option<Callback<T>>,
 }
 
 impl<T: Clone + PartialEq + 'static> Controlled<T> {
@@ -70,7 +71,7 @@ pub struct Bound<T> {
     current: T,
     slot: Entity<T>,
     controlled: bool,
-    on_change: Option<OnChange<T>>,
+    on_change: Option<Callback<T>>,
 }
 
 impl<T: Clone + PartialEq + 'static> Bound<T> {

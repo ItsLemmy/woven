@@ -8,17 +8,18 @@ use gpui::{
 };
 
 use crate::foundation::a11y::node;
+use crate::foundation::bind::Callback;
 use crate::foundation::dismiss::{By, Close, DismissOn, Why};
 use crate::foundation::modal::Modal;
 use crate::foundation::overlay::{FocusPolicy, OverlayCx};
 use crate::foundation::placement::Side;
+use crate::foundation::popper::AnchorHandle;
 use crate::foundation::press::{TriggerElement, TriggerWiring};
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
 use crate::overlays::support::{
-    Callback, Content, Tone, TriggerFn, anchor, button, closer, content_fn, modal_surface,
-    open_state, trigger_fn,
+    Content, Tone, TriggerFn, button, closer, content_fn, modal_surface, open_state, trigger_fn,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,7 +161,7 @@ impl RenderOnce for Sheet {
             let show = open.clone();
             let wiring = TriggerWiring::new(move |_, window, cx| show.set(true, window, cx))
                 .expanded(is_open)
-                .anchor(anchor(&self.id, "trigger", window, cx));
+                .anchor(AnchorHandle::keyed(&self.id, "trigger", window, cx));
             trigger(wiring)
         });
         let body = Rc::new(Body {

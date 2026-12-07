@@ -1,22 +1,14 @@
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
-    App, Div, ElementId, FontWeight, HighlightStyle, Hsla, InteractiveElement, KeyDownEvent,
-    MouseButton, ParentElement, SharedString, Stateful, Styled, StyledText, Window, div,
+    Div, ElementId, FontWeight, HighlightStyle, Hsla, InteractiveElement, KeyDownEvent,
+    MouseButton, ParentElement, SharedString, Stateful, Styled, StyledText, div,
 };
 
 use crate::collections::filter::{Filter, Hit};
 use crate::foundation::collection::{Collection, ItemMeta, Key};
 use crate::foundation::probe;
-
-pub type OnKey = Rc<dyn Fn(&Key, &mut Window, &mut App)>;
-pub type OnKeys = Rc<dyn Fn(&[Key], &mut Window, &mut App)>;
-
-pub fn item_id(root: &ElementId, key: &Key) -> ElementId {
-    ElementId::NamedChild(Arc::new(root.clone()), key.clone())
-}
 
 pub fn part(id: ElementId, label: &'static str) -> Stateful<Div> {
     div()
@@ -59,7 +51,7 @@ impl Collection for Slice<'_> {
     }
 
     fn index_of(&self, key: &Key) -> Option<usize> {
-        self.0.iter().position(|item| &item.key == key)
+        self.0.index_of(key)
     }
 }
 
@@ -158,5 +150,102 @@ impl RankCache {
 
     pub fn rows(&self) -> &Rc<[usize]> {
         &self.rows
+    }
+}
+
+pub fn selectable(items: &dyn Collection, key: &Key) -> bool {
+    (items.index_of(key)).is_some_and(|ix| items.meta(ix).navigable())
+}
+
+pub fn ordered(items: &dyn Collection, keys: &[Key]) -> Vec<Key> {
+    let mut placed: Vec<(usize, Key)> = (keys.iter().enumerate())
+        .map(|(at, key)| (items.index_of(key).unwrap_or(items.len() + at), key.clone()))
+        .collect();
+    placed.sort_by_key(|(at, _)| *at);
+    placed.dedup_by(|a, b| a.1 == b.1);
+    placed.into_iter().map(|(_, key)| key).collect()
+}
+
+pub fn same_keys(a: &[Key], b: &[Key]) -> bool {
+    a.len() == b.len() && a.iter().all(|key| b.contains(key))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct KeySelection {
+    anchor: Option<(Key, Vec<Key>)>,
+}
+
+impl KeySelection {
+    pub fn toggle(&mut self, selected: &[Key], key: &Key, items: &dyn Collection) -> Vec<Key> {
+        if !selectable(items, key) {
+            return selected.to_vec();
+        }
+        let next: Vec<Key> = match selected.contains(key) {
+            true => (selected.iter())
+                .filter(|each| *each != key)
+                .cloned()
+                .collect(),
+            false => ordered(items, &[selected, std::slice::from_ref(key)].concat()),
+        };
+        self.anchor = Some((key.clone(), next.clone()));
+        next
+    }
+
+    pub fn replace(&mut self, selected: &[Key], key: &Key, items: &dyn Collection) -> Vec<Key> {
+        if !selectable(items, key) {
+            return selected.to_vec();
+        }
+        self.anchor = Some((key.clone(), vec![key.clone()]));
+        vec![key.clone()]
+    }
+
+    pub fn extend(
+        &mut self,
+        selected: &[Key],
+        to: &Key,
+        from: Option<&Key>,
+        additive: bool,
+        items: &dyn Collection,
+    ) -> Vec<Key> {
+        let stale = (self.anchor.as_ref()).is_none_or(|(key, _)| items.index_of(key).is_none());
+        if stale {
+            self.anchor = Some((from.unwrap_or(to).clone(), selected.to_vec()));
+        }
+        let Some((anchor, base)) = self.anchor.as_ref() else {
+            return selected.to_vec();
+        };
+        let (Some(start), Some(end)) = (items.index_of(anchor), items.index_of(to)) else {
+            return selected.to_vec();
+        };
+        let range = (start.min(end)..=start.max(end))
+            .map(|ix| items.meta(ix))
+            .filter(|item| item.navigable())
+            .map(|item| item.key.clone());
+        let base = if additive { base.clone() } else { Vec::new() };
+        ordered(items, &base.into_iter().chain(range).collect::<Vec<_>>())
+    }
+
+    pub fn toggle_all(&mut self, selected: &[Key], items: &dyn Collection) -> Vec<Key> {
+        let all: Vec<Key> = (0..items.len())
+            .map(|ix| items.meta(ix))
+            .filter(|item| item.navigable())
+            .map(|item| item.key.clone())
+            .collect();
+        self.anchor = None;
+        match !all.is_empty() && all.iter().all(|key| selected.contains(key)) {
+            true => (selected.iter())
+                .filter(|key| !all.contains(key))
+                .cloned()
+                .collect(),
+            false => ordered(items, &[selected, &all].concat()),
+        }
+    }
+
+    pub fn anchor(&self) -> Option<&Key> {
+        self.anchor.as_ref().map(|(key, _)| key)
+    }
+
+    pub fn reset(&mut self) {
+        self.anchor = None;
     }
 }

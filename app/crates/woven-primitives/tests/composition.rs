@@ -106,7 +106,7 @@ fn unstyled_rendered_buttons_checkboxes_switches_and_toggles_keep_role_keys_and_
         "the unstyled button lost a pointer or key press"
     );
     assert_eq!(checks.all(), [Toggled::True, Toggled::False]);
-    assert_eq!(switches.all(), [true, false, true]);
+    assert_eq!(switches.all(), [true, false]);
     assert_eq!(toggles.all(), [true, false, true]);
 }
 

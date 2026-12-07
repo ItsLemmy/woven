@@ -348,3 +348,93 @@ fn modality_flips_between_pointer_and_keyboard_with_the_last_input(cx: &mut Test
     assert_eq!(cx.update(|window, _| modality(window)), Modality::Pointer);
     assert!(focused_in(cx, &field));
 }
+
+#[gpui::test]
+fn a_backdrop_press_that_closes_a_menu_in_a_dialog_keeps_the_keyboard_in_the_dialog(
+    cx: &mut TestAppContext,
+) {
+    let (a, b, outside) = (
+        cx.update(|cx| cx.focus_handle().tab_stop(true)),
+        cx.update(|cx| cx.focus_handle().tab_stop(true)),
+        cx.update(|cx| cx.focus_handle().tab_stop(true)),
+    );
+    let dialog_closes = Log::<Close>::default();
+    let (ah, bh, xh, d) = (a.clone(), b.clone(), outside.clone(), dialog_closes.clone());
+    let cx = harness(cx, move |_, _| {
+        let (ah, bh, d) = (ah.clone(), bh.clone(), d.clone());
+        div()
+            .size_full()
+            .child(target("outside").track_focus(&xh))
+            .child(
+                Dialog::new("dlg")
+                    .trigger(opener("open"))
+                    .title("Profile settings")
+                    .on_close(move |close, _, _| d.push(*close))
+                    .content(move |_, _, _| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(target("a").track_focus(&ah))
+                            .child(
+                                DropdownMenu::new("dd")
+                                    .trigger(opener("menu"))
+                                    .menu(|menu, _, _| menu.item(MenuItem::new("copy", "Copy"))),
+                            )
+                            .child(target("b").track_focus(&bh))
+                    }),
+            )
+    });
+    press(cx, "open");
+    advance(cx, 1_000);
+    press(cx, "menu");
+    assert!(shown("dd-menu"));
+    let corner = gpui::point(px(5.), px(5.));
+    let inside = mark("a").center();
+    click(cx, corner);
+    advance(cx, 1_000);
+    assert!(!shown("dd-menu") && shown("dlg-surface"));
+    cx.simulate_mouse_down(corner, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(inside, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(inside, gpui::MouseButton::Left, gpui::Modifiers::none());
+    advance(cx, 1_000);
+    assert!(
+        shown("dlg-surface"),
+        "a drag from the backdrop closed the dialog"
+    );
+    assert!(dialog_closes.is_empty());
+    let (mut seen_a, mut seen_b) = (false, false);
+    for step in 0..8 {
+        tab(cx);
+        assert!(!focused_in(cx, &outside), "tab {step} escaped the trap");
+        assert!(!nothing_focused(cx), "tab {step} dropped focus");
+        seen_a |= focused_in(cx, &a);
+        seen_b |= focused_in(cx, &b);
+    }
+    assert!(seen_a && seen_b, "the trap skipped its own controls");
+}
+
+#[gpui::test]
+fn pressing_the_dialog_backdrop_returns_focus_to_the_trigger(cx: &mut TestAppContext) {
+    let trigger = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let th = trigger.clone();
+    let cx = harness(cx, move |_, _| {
+        Dialog::new("dlg")
+            .trigger(opener("open").track_focus(&th))
+            .title("Profile settings")
+            .content(|_, _, _| target("dlg-body"))
+    });
+    focus(cx, &trigger);
+    press(cx, "open");
+    advance(cx, 1_000);
+    assert!(shown("dlg-surface"));
+    assert!(!focused_in(cx, &trigger));
+    click(cx, gpui::point(px(5.), px(5.)));
+    advance(cx, 1_000);
+    assert!(!shown("dlg-surface"));
+    assert!(focused_in(cx, &trigger), "the backdrop press dropped focus");
+    assert_eq!(
+        last_close(cx),
+        Some(Close::new(Why::PressOutside, By::Pointer))
+    );
+}

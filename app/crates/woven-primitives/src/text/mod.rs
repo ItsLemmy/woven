@@ -1,5 +1,6 @@
 pub mod buffer;
 pub mod element;
+pub mod hooks;
 pub mod input;
 pub mod keys;
 pub mod words;
@@ -11,6 +12,7 @@ mod input_tests;
 
 pub use buffer::TextBuffer;
 pub use element::TextElement;
+pub use hooks::{TextHooks, focus_input, keyed_input, wire_text};
 pub use input::{TextEvent, TextFilter, TextInput, TextMode};
 
 struct Installed;

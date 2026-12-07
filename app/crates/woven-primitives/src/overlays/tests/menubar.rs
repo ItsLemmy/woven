@@ -58,14 +58,74 @@ fn hovering_another_trigger_while_open_switches_menus(cx: &mut TestAppContext) {
     hover(cx, "bar-edit");
     assert!(shown("bar-edit-menu"));
     assert!(!shown("bar-file-menu"));
-    hover(cx, "bar-history");
+    press(cx, "bar-edit");
+    advance(cx, 1_000);
     assert!(
         shown("bar-edit-menu"),
-        "a disabled trigger does not take over"
+        "a press on a trigger whose menu pointing opened keeps it"
     );
     press(cx, "bar-edit");
     advance(cx, 1_000);
     assert!(!shown("bar-edit-menu"));
+}
+
+#[gpui::test]
+fn pointing_at_a_disabled_trigger_closes_the_open_menu_and_keeps_menu_mode(
+    cx: &mut TestAppContext,
+) {
+    let chosen = Log::default();
+    let cx = mount(cx, &chosen);
+    press(cx, "bar-file");
+    assert!(shown("bar-file-menu"));
+    hover(cx, "bar-history");
+    advance(cx, 1_000);
+    assert!(!shown("bar-file-menu"));
+    assert!(!shown("bar-history-menu"));
+    hover(cx, "bar-view");
+    assert!(
+        shown("bar-view-menu"),
+        "pointing at the next trigger opens its menu"
+    );
+}
+
+#[gpui::test]
+fn a_press_on_the_trigger_that_opened_its_menu_closes_it(cx: &mut TestAppContext) {
+    let chosen = Log::default();
+    let cx = mount(cx, &chosen);
+    press(cx, "bar-file");
+    assert!(shown("bar-file-menu"));
+    press(cx, "bar-file");
+    advance(cx, 1_000);
+    assert!(!shown("bar-file-menu"));
+    hover(cx, "bar-edit");
+    assert!(!shown("bar-edit-menu"), "closing ends menu mode");
+}
+
+#[gpui::test]
+fn up_on_a_trigger_opens_its_menu_on_the_last_item(cx: &mut TestAppContext) {
+    let chosen = Log::default();
+    let cx = mount(cx, &chosen);
+    press(cx, "bar-file");
+    keys(cx, "escape");
+    advance(cx, 1_000);
+    assert!(!shown("bar-file-menu"));
+    keys(cx, "up");
+    assert!(shown("bar-file-menu"));
+    keys(cx, "enter");
+    assert_eq!(chosen.all(), ["close"]);
+}
+
+#[gpui::test]
+fn right_from_inside_an_open_menu_opens_the_next_menu_on_its_first_item(cx: &mut TestAppContext) {
+    let chosen = Log::default();
+    let cx = mount(cx, &chosen);
+    press(cx, "bar-file");
+    keys(cx, "escape");
+    advance(cx, 1_000);
+    keys(cx, "down right");
+    assert!(shown("bar-edit-menu"));
+    keys(cx, "enter");
+    assert_eq!(chosen.all(), ["undo"]);
 }
 
 #[gpui::test]

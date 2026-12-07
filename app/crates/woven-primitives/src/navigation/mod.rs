@@ -25,7 +25,7 @@ pub use collapsible::{Collapsible, CollapsiblePart, CollapsibleSnapshot};
 pub use drop_zone::{DropState, DropZone, DropZonePart, DropZoneSnapshot};
 pub use meter::{Meter, MeterPart, MeterSnapshot, MeterStatus};
 pub use navigation_menu::{NavItem, NavigationMenu, NavigationMenuPart, NavigationMenuSnapshot};
-pub use progress::{Progress, ProgressPart, ProgressSnapshot};
+pub use progress::{Progress, ProgressPart, ProgressSnapshot, ProgressStatus};
 pub use resizable::{Panel, Resizable, ResizablePart, ResizableSnapshot};
 pub use scroll_area::{ScrollArea, ScrollAreaPart, ScrollAreaSnapshot, ScrollbarVisibility};
 pub use separator::{Separator, SeparatorSnapshot};
@@ -69,6 +69,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("home", crate::foundation::actions::MoveFirst, splitter),
         KeyBinding::new("end", crate::foundation::actions::MoveLast, splitter),
         KeyBinding::new("enter", ToggleCollapse, splitter),
+        KeyBinding::new("escape", CancelGrab, splitter),
         KeyBinding::new("escape", CancelGrab, sortable),
     ]
 }

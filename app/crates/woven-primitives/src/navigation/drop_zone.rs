@@ -235,8 +235,8 @@ mod tests {
 
     use super::*;
     use crate::foundation::styling::Primitive;
-    use crate::navigation::support::testing::{tab, tap};
-    use crate::test_support::{harness, mark, press};
+    use crate::navigation::support::testing::tab;
+    use crate::test_support::{harness, mark, press, tap};
 
     #[derive(Clone, Debug, PartialEq)]
     struct File(&'static str);

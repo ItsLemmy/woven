@@ -7,17 +7,25 @@ use gpui::{
     StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, uniform_list,
 };
 
-use crate::collections::support::{OnKey, SetIndex, Slice, item_id, part, typed};
+use crate::collections::support::{
+    KeySelection, SetIndex, Slice, first_open, part, same_keys, typed,
+};
+use crate::collections::{ExtendHere, Space};
 use crate::foundation::a11y::{in_set, node};
 use crate::foundation::actions::{
     Activate, ExtendDown, ExtendFirst, ExtendLast, ExtendUp, MoveDown, MoveFirst, MoveLast, MoveUp,
     PageDown, PageUp, SelectAll, WP_LIST,
 };
+use crate::foundation::bind::Callback;
 use crate::foundation::bind::{Bound, Controlled, keyed};
-use crate::foundation::collection::{Collection, CollectionNav, ItemKind, ItemMeta, Key, NavKey};
+use crate::foundation::collection::{
+    Collection, CollectionNav, Ends, ItemKind, ItemMeta, Key, NavKey,
+};
 use crate::foundation::highlight::Highlight;
 use crate::foundation::modality::focus_ring;
-use crate::foundation::selection::{SelectionMode, SelectionModel};
+use crate::foundation::motion;
+use crate::foundation::selection::SelectionMode;
+use crate::foundation::styling::item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::foundation::typeahead::TypeAhead;
@@ -58,11 +66,26 @@ pub struct ItemSnapshot {
     pub focused: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activation {
+    Automatic,
+    Manual,
+}
+
+impl Activation {
+    pub fn default_for(mode: SelectionMode) -> Self {
+        match mode {
+            SelectionMode::Single => Activation::Automatic,
+            _ => Activation::Manual,
+        }
+    }
+}
+
 pub(crate) struct ListState {
     focus: FocusHandle,
     highlight: Highlight,
     typeahead: TypeAhead,
-    model: SelectionModel,
+    picks: KeySelection,
     scroll: ScrollHandle,
     rows: UniformListScrollHandle,
     index: SetIndex,
@@ -74,7 +97,7 @@ impl ListState {
             focus: cx.focus_handle().tab_stop(true),
             highlight: Highlight::new(),
             typeahead: TypeAhead::default(),
-            model: SelectionModel::new(SelectionMode::Single),
+            picks: KeySelection::default(),
             scroll: ScrollHandle::new(),
             rows: UniformListScrollHandle::new(),
             index: SetIndex::default(),
@@ -89,11 +112,18 @@ impl ListState {
     }
 }
 
-pub fn latest<T: Clone + PartialEq + 'static>(bound: &Bound<T>, cx: &App) -> T {
-    match bound.is_controlled() {
-        true => bound.get().clone(),
-        false => bound.slot().read(cx).clone(),
-    }
+pub(crate) fn tab_stop(items: &dyn Collection, selected: &[Key]) -> Option<usize> {
+    (0..items.len())
+        .find(|&ix| items.meta(ix).navigable() && selected.contains(&items.meta(ix).key))
+        .or_else(|| first_open(items))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Choose,
+    Toggle,
+    Replace,
+    Extend,
 }
 
 #[derive(Clone)]
@@ -102,8 +132,9 @@ struct Ctl {
     items: Rc<[ItemMeta]>,
     selected: Bound<Keys>,
     mode: SelectionMode,
+    activation: Activation,
     nav: CollectionNav,
-    on_activate: Option<OnKey>,
+    on_activate: Option<Callback<Key>>,
     virtualized: bool,
 }
 
@@ -113,7 +144,12 @@ impl Ctl {
         self.items.index_of(active)
     }
 
-    fn go(&self, ix: usize, extend: bool, window: &mut Window, cx: &mut App) {
+    fn current_ix(&self, cx: &App) -> Option<usize> {
+        self.active_ix(cx)
+            .or_else(|| tab_stop(&Slice(&self.items), &self.selected.latest(cx)))
+    }
+
+    fn go(&self, ix: usize, cx: &mut App) {
         let key = self.items[ix].key.clone();
         let virtualized = self.virtualized;
         self.state.update(cx, |s, cx| {
@@ -121,49 +157,112 @@ impl Ctl {
             s.reveal(ix, virtualized);
             cx.notify();
         });
-        if extend {
-            self.commit(window, cx, |model, items| model.extend_to(&key, items));
+    }
+
+    fn pick(&self, how: Pick, key: &Key, window: &mut Window, cx: &mut App) {
+        let mode = self.mode;
+        if mode == SelectionMode::None {
+            return;
+        }
+        let current = self.selected.latest(cx);
+        let items = self.items.clone();
+        let manual = self.activation == Activation::Manual;
+        let from = self.active_ix(cx).map(|ix| items[ix].key.clone());
+        let next = self.state.update(cx, |s, cx| {
+            let view = Slice(&items);
+            cx.notify();
+            match (mode, how) {
+                (SelectionMode::Single, Pick::Toggle) if current.contains(key) => Vec::new(),
+                (SelectionMode::Single, _) => s.picks.replace(&current, key, &view),
+                (_, Pick::Choose | Pick::Replace) => s.picks.replace(&current, key, &view),
+                (_, Pick::Toggle) => s.picks.toggle(&current, key, &view),
+                (_, Pick::Extend) => s.picks.extend(&current, key, from.as_ref(), manual, &view),
+            }
+        });
+        if !same_keys(&next, &current) {
+            self.selected.set(next.into(), window, cx);
+        }
+    }
+
+    fn follow(&self, ix: usize, window: &mut Window, cx: &mut App) {
+        if self.activation == Activation::Automatic {
+            let key = self.items[ix].key.clone();
+            self.pick(Pick::Replace, &key, window, cx);
         }
     }
 
     fn step(&self, to: NavKey, extend: bool, window: &mut Window, cx: &mut App) {
-        let at = self.active_ix(cx);
-        if let Some(ix) = self.nav.step(to, at, &Slice(&self.items)) {
-            self.go(ix, extend, window, cx);
-        }
-    }
-
-    fn commit(
-        &self,
-        window: &mut Window,
-        cx: &mut App,
-        f: impl FnOnce(&mut SelectionModel, &dyn Collection) -> bool,
-    ) {
-        let current = latest(&self.selected, cx);
-        let items = self.items.clone();
-        let next = self.state.update(cx, |s, cx| {
-            s.model.set(current.iter().cloned());
-            let changed = f(&mut s.model, &Slice(&items));
-            cx.notify();
-            changed.then(|| s.model.selected().cloned().collect::<Keys>())
-        });
-        if let Some(next) = next {
-            self.selected.set(next, window, cx);
-        }
-    }
-
-    fn activate(&self, window: &mut Window, cx: &mut App) {
-        let Some(ix) = self.active_ix(cx) else {
+        let at = self.current_ix(cx);
+        let extending = extend && self.mode == SelectionMode::Multiple;
+        let nav = match extending {
+            true => CollectionNav {
+                ends: Ends::Stop,
+                ..self.nav
+            },
+            false => self.nav,
+        };
+        let Some(ix) = nav.step(to, at, &Slice(&self.items)) else {
             return;
         };
+        if extending {
+            let from = at.map(|at| self.items[at].key.clone());
+            self.go(ix, cx);
+            let key = self.items[ix].key.clone();
+            let items = self.items.clone();
+            let current = self.selected.latest(cx);
+            let additive = self.activation == Activation::Manual;
+            let next = self.state.update(cx, |s, _| {
+                s.picks
+                    .extend(&current, &key, from.as_ref(), additive, &Slice(&items))
+            });
+            if !same_keys(&next, &current) {
+                self.selected.set(next.into(), window, cx);
+            }
+            return;
+        }
+        self.go(ix, cx);
+        self.follow(ix, window, cx);
+    }
+
+    fn toggle_all(&self, window: &mut Window, cx: &mut App) {
+        if self.mode != SelectionMode::Multiple {
+            return;
+        }
+        let current = self.selected.latest(cx);
+        let items = self.items.clone();
+        let next = (self.state).update(cx, |s, _| s.picks.toggle_all(&current, &Slice(&items)));
+        if !same_keys(&next, &current) {
+            self.selected.set(next.into(), window, cx);
+        }
+    }
+
+    fn activate(&self, extend: bool, window: &mut Window, cx: &mut App) {
+        let Some(ix) = self.current_ix(cx) else {
+            return;
+        };
+        self.go(ix, cx);
         let key = self.items[ix].key.clone();
-        let toggle = self.mode == SelectionMode::Multiple;
-        self.commit(window, cx, |model, items| {
-            model.press(&key, toggle, false, items)
-        });
-        if let Some(on_activate) = self.on_activate.clone() {
+        let how = match (self.mode, extend, self.activation) {
+            (SelectionMode::Multiple, true, _) => Pick::Extend,
+            (SelectionMode::Multiple, false, Activation::Manual) => Pick::Toggle,
+            (SelectionMode::Multiple, false, Activation::Automatic) => Pick::Replace,
+            _ => Pick::Choose,
+        };
+        self.pick(how, &key, window, cx);
+        if !extend && let Some(on_activate) = self.on_activate.clone() {
             on_activate(&key, window, cx);
         }
+    }
+
+    fn space(&self, window: &mut Window, cx: &mut App) {
+        let now = motion::now(cx);
+        if self.state.read(cx).typeahead.typing(now) {
+            if self.type_ahead(" ", window, cx) {
+                return;
+            }
+            self.state.update(cx, |s, _| s.typeahead.reset());
+        }
+        self.activate(false, window, cx);
     }
 
     fn click(&self, key: &Key, toggle: bool, range: bool, window: &mut Window, cx: &mut App) {
@@ -171,9 +270,28 @@ impl Ctl {
             s.highlight.keyboard(key);
             cx.notify();
         });
-        self.commit(window, cx, |model, items| {
-            model.press(key, toggle, range, items)
-        });
+        let how = match (self.mode, range, toggle, self.activation) {
+            (SelectionMode::Multiple, true, _, _) => Pick::Extend,
+            (SelectionMode::Multiple, _, true, _) => Pick::Toggle,
+            (SelectionMode::Multiple, _, _, Activation::Manual) => Pick::Toggle,
+            (SelectionMode::Multiple, _, _, Activation::Automatic) => Pick::Replace,
+            (_, _, true, _) => Pick::Toggle,
+            _ => Pick::Choose,
+        };
+        if how == Pick::Extend {
+            let items = self.items.clone();
+            let current = self.selected.latest(cx);
+            let additive = self.activation == Activation::Manual || toggle;
+            let next = self.state.update(cx, |s, _| {
+                s.picks
+                    .extend(&current, key, None, additive, &Slice(&items))
+            });
+            if !same_keys(&next, &current) {
+                self.selected.set(next.into(), window, cx);
+            }
+            return;
+        }
+        self.pick(how, key, window, cx);
         if !toggle
             && !range
             && let Some(on_activate) = self.on_activate.clone()
@@ -183,14 +301,27 @@ impl Ctl {
     }
 
     fn type_ahead(&self, text: &str, window: &mut Window, cx: &mut App) -> bool {
-        let now = cx.background_executor().now();
-        let at = self.active_ix(cx);
+        let now = motion::now(cx);
+        let at = self.current_ix(cx);
         let items = self.items.clone();
         let found = (self.state).update(cx, |s, _| s.typeahead.find(text, now, at, &Slice(&items)));
         if let Some(ix) = found {
-            self.go(ix, false, window, cx);
+            self.go(ix, cx);
+            self.follow(ix, window, cx);
         }
         found.is_some()
+    }
+
+    fn land(&self, window: &Window, cx: &mut App) {
+        let state = self.state.read(cx);
+        if !state.focus.is_focused(window) || state.highlight.active().is_some() {
+            return;
+        }
+        let Some(ix) = tab_stop(&Slice(&self.items), &self.selected.latest(cx)) else {
+            return;
+        };
+        let key = self.items[ix].key.clone();
+        self.state.update(cx, |s, _| s.highlight.keyboard(&key));
     }
 }
 
@@ -320,8 +451,9 @@ pub struct ListBox {
     id: ElementId,
     items: Rc<[ItemMeta]>,
     mode: SelectionMode,
+    activation: Option<Activation>,
     selected: Controlled<Keys>,
-    on_activate: Option<OnKey>,
+    on_activate: Option<Callback<Key>>,
     render_item: Option<RenderItem>,
     item_styles: Vec<ItemFn>,
     row_height: Option<Pixels>,
@@ -342,6 +474,7 @@ impl ListBox {
             id: id.into(),
             items: Rc::from(Vec::new()),
             mode: SelectionMode::Single,
+            activation: None,
             selected: Controlled::new(Rc::from(Vec::new())),
             on_activate: None,
             render_item: None,
@@ -349,7 +482,7 @@ impl ListBox {
             row_height: None,
             disabled: false,
             label: None,
-            nav: CollectionNav::default(),
+            nav: CollectionNav::linear(gpui::Axis::Vertical, Ends::Wrap),
             styling: Styling::new(),
         }
     }
@@ -361,6 +494,11 @@ impl ListBox {
 
     pub fn selection(mut self, mode: SelectionMode) -> Self {
         self.mode = mode;
+        self
+    }
+
+    pub fn activation(mut self, activation: Activation) -> Self {
+        self.activation = Some(activation);
         self
     }
 
@@ -422,8 +560,8 @@ impl ListBox {
 
     pub fn wrap(mut self, wrap: bool) -> Self {
         self.nav.ends = match wrap {
-            true => crate::foundation::collection::Ends::Wrap,
-            false => crate::foundation::collection::Ends::Stop,
+            true => Ends::Wrap,
+            false => Ends::Stop,
         };
         self
     }
@@ -448,6 +586,7 @@ fn wire(el: Stateful<Div>, ctl: &Ctl, focus: &FocusHandle) -> Stateful<Div> {
         on(NavKey::Last, true),
     );
     let (all, activate, typing, left) = (ctl.clone(), ctl.clone(), ctl.clone(), ctl.clone());
+    let (space, here) = (ctl.clone(), ctl.clone());
     el.track_focus(focus)
         .key_context(WP_LIST)
         .on_action(move |_: &MoveUp, window, cx| up(window, cx))
@@ -460,10 +599,10 @@ fn wire(el: Stateful<Div>, ctl: &Ctl, focus: &FocusHandle) -> Stateful<Div> {
         .on_action(move |_: &ExtendDown, window, cx| grow_down(window, cx))
         .on_action(move |_: &ExtendFirst, window, cx| grow_first(window, cx))
         .on_action(move |_: &ExtendLast, window, cx| grow_last(window, cx))
-        .on_action(move |_: &SelectAll, window, cx| {
-            all.commit(window, cx, |model, items| model.select_all(items))
-        })
-        .on_action(move |_: &Activate, window, cx| activate.activate(window, cx))
+        .on_action(move |_: &SelectAll, window, cx| all.toggle_all(window, cx))
+        .on_action(move |_: &Activate, window, cx| activate.activate(false, window, cx))
+        .on_action(move |_: &Space, window, cx| space.space(window, cx))
+        .on_action(move |_: &ExtendHere, window, cx| here.activate(true, window, cx))
         .on_key_down(move |event, window, cx| {
             if let Some(text) = typed(event)
                 && typing.type_ahead(text, window, cx)
@@ -488,10 +627,21 @@ impl RenderOnce for ListBox {
         let selected = self.selected.bind(&self.id, window, cx);
         let mode = self.mode;
         let items = self.items.clone();
+        let activation = self.activation.unwrap_or(Activation::default_for(mode));
+        let ctl = Ctl {
+            state: state.clone(),
+            items: items.clone(),
+            selected: selected.clone(),
+            mode,
+            activation,
+            nav: self.nav,
+            on_activate: self.on_activate.clone(),
+            virtualized: self.row_height.is_some(),
+        };
+        if !self.disabled {
+            ctl.land(window, cx);
+        }
         let (focus, active, index, scroll, list_scroll) = state.update(cx, |s, _| {
-            if s.model.mode() != mode {
-                s.model = SelectionModel::new(mode);
-            }
             s.index.sync(&items);
             (
                 s.focus.clone(),
@@ -509,15 +659,6 @@ impl RenderOnce for ListBox {
             len: items.len(),
             selected: current.len(),
             active,
-        };
-        let ctl = Ctl {
-            state,
-            items: items.clone(),
-            selected,
-            mode,
-            nav: self.nav,
-            on_activate: self.on_activate.clone(),
-            virtualized: self.row_height.is_some(),
         };
         let rows = Rc::new(Rows {
             id: self.id.clone(),

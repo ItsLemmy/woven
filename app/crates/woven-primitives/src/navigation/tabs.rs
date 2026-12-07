@@ -13,10 +13,13 @@ use crate::foundation::actions::{
 use crate::foundation::bind::{Bound, Controlled, keyed};
 use crate::foundation::collection::Key;
 use crate::foundation::roving::RovingFocus;
+use crate::foundation::roving::focus_key;
+use crate::foundation::roving::rove;
+use crate::foundation::styling::part_item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
-use crate::navigation::support::{Render, focus_key, item_id, render_fn, rove};
+use crate::navigation::support::{Render, render_fn};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Activation {
@@ -71,6 +74,7 @@ pub struct Tabs {
     vertical: bool,
     activation: Activation,
     disabled: bool,
+    looping: bool,
     tabs: Vec<Tab>,
     panels: Vec<(Key, Render)>,
     label: Option<SharedString>,
@@ -90,6 +94,7 @@ impl Tabs {
             vertical: false,
             activation: Activation::Automatic,
             disabled: false,
+            looping: true,
             tabs: Vec::new(),
             panels: Vec::new(),
             label: None,
@@ -133,6 +138,11 @@ impl Tabs {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn looping(mut self, looping: bool) -> Self {
+        self.looping = looping;
         self
     }
 
@@ -218,25 +228,34 @@ struct Wiring {
     roving: gpui::Entity<RovingFocus>,
     bound: Bound<Option<Key>>,
     activation: Activation,
+    off: Rc<[Key]>,
+    looping: bool,
 }
 
 impl Wiring {
-    fn moved(&self, pick: fn(&RovingFocus) -> Option<Key>, window: &mut Window, cx: &mut App) {
+    fn moved(
+        &self,
+        pick: impl FnOnce(&RovingFocus) -> Option<Key>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Some(next) = rove(&self.roving, pick, window, cx) else {
             return;
         };
-        if self.activation == Activation::Automatic {
+        if self.activation == Activation::Automatic && !self.off.contains(&next) {
             self.bound.set(Some(next), window, cx);
         }
     }
-}
 
-fn forward(r: &RovingFocus) -> Option<Key> {
-    r.step(1, true)
-}
+    fn forward(&self, window: &mut Window, cx: &mut App) {
+        let looping = self.looping;
+        self.moved(|r| r.step(1, looping), window, cx);
+    }
 
-fn back(r: &RovingFocus) -> Option<Key> {
-    r.step(-1, true)
+    fn back(&self, window: &mut Window, cx: &mut App) {
+        let looping = self.looping;
+        self.moved(|r| r.step(-1, looping), window, cx);
+    }
 }
 
 fn first(r: &RovingFocus) -> Option<Key> {
@@ -253,19 +272,34 @@ impl RenderOnce for Tabs {
         let bound = self.value.bind(&id, window, cx);
         let roving = keyed(&id, "roving", window, cx, |_, _| RovingFocus::new());
         let off = |tab: &Tab| tab.disabled || self.disabled;
-        let selected = (bound.get().clone())
-            .filter(|key| self.tabs.iter().any(|tab| &tab.key == key))
-            .or_else(|| {
-                self.tabs
-                    .iter()
-                    .find(|tab| !off(tab))
-                    .map(|tab| tab.key.clone())
-            });
+        let first_enabled = self
+            .tabs
+            .iter()
+            .find(|tab| !off(tab))
+            .map(|tab| tab.key.clone());
+        let present = |key: &Key| self.tabs.iter().any(|tab| &tab.key == key);
+        let held = bound.get().clone().filter(|key| present(key));
+        let selected = held.clone().or_else(|| first_enabled.clone());
+        let keys: Vec<Key> = self.tabs.iter().map(|tab| tab.key.clone()).collect();
+        let seen = keyed(&id, "seen", window, cx, |_, _| Vec::<Key>::new());
+        let removed = (bound.get().clone())
+            .filter(|key| !bound.is_controlled() && !present(key) && seen.read(cx).contains(key));
+        seen.update(cx, |seen, _| *seen = keys);
+        if removed.is_some()
+            && let Some(next) = first_enabled.clone()
+        {
+            let bound = bound.clone();
+            window.defer(cx, move |window, cx| bound.set(Some(next), window, cx));
+        }
+        let stop = (held.as_ref())
+            .filter(|key| self.tabs.iter().any(|tab| &tab.key == *key && !off(tab)))
+            .cloned()
+            .or_else(|| first_enabled.clone());
         roving.update(cx, |r, _| {
-            r.set_items(self.tabs.iter().map(|tab| (tab.key.clone(), off(tab))));
+            r.set_items(self.tabs.iter().map(|tab| (tab.key.clone(), self.disabled)));
             r.sync_focus(window);
             if !r.contains_focused(window)
-                && let Some(key) = &selected
+                && let Some(key) = &stop
             {
                 r.set_current(key);
             }
@@ -281,12 +315,17 @@ impl RenderOnce for Tabs {
             roving: roving.clone(),
             bound: bound.clone(),
             activation: self.activation,
+            off: (self.tabs.iter())
+                .filter(|tab| off(tab))
+                .map(|tab| tab.key.clone())
+                .collect(),
+            looping: self.looping,
         });
         let count = self.tabs.len();
         let mut tabs = Vec::with_capacity(count);
         for (ix, tab) in self.tabs.iter().enumerate() {
             let s = snap(Some(tab));
-            let tab_id = item_id(&id, "tab", &tab.key);
+            let tab_id = part_item_id(&id, "tab", &tab.key);
             let indicator = s.selected.then(|| {
                 self.styling.part(
                     TabsPart::Indicator,
@@ -320,13 +359,13 @@ impl RenderOnce for Tabs {
             .when_some(self.label.clone(), |el, label| el.aria_label(label))
             .when(self.vertical, |el| {
                 let (down, up) = (wiring.clone(), wiring.clone());
-                el.on_action(move |_: &MoveDown, window, cx| down.moved(forward, window, cx))
-                    .on_action(move |_: &MoveUp, window, cx| up.moved(back, window, cx))
+                el.on_action(move |_: &MoveDown, window, cx| down.forward(window, cx))
+                    .on_action(move |_: &MoveUp, window, cx| up.back(window, cx))
             })
             .when(!self.vertical, |el| {
                 let (right, left) = (wiring.clone(), wiring.clone());
-                el.on_action(move |_: &MoveRight, window, cx| right.moved(forward, window, cx))
-                    .on_action(move |_: &MoveLeft, window, cx| left.moved(back, window, cx))
+                el.on_action(move |_: &MoveRight, window, cx| right.forward(window, cx))
+                    .on_action(move |_: &MoveLeft, window, cx| left.back(window, cx))
             })
             .on_action({
                 let wiring = wiring.clone();
@@ -343,7 +382,8 @@ impl RenderOnce for Tabs {
         let body = (selected.as_ref())
             .and_then(|key| self.panels.iter().find(|(panel, _)| panel == key))
             .map(|(key, render)| {
-                let el = node(item_id(&id, "panel", key), Role::TabPanel).child(render(window, cx));
+                let el =
+                    node(part_item_id(&id, "panel", key), Role::TabPanel).child(render(window, cx));
                 self.styling
                     .part(TabsPart::Panel, el, &root_snap, themed_panel, window, cx)
             });
@@ -360,8 +400,8 @@ mod tests {
 
     use super::*;
     use crate::foundation::probe;
-    use crate::navigation::support::testing::{tab, tap};
-    use crate::test_support::{keys, mark, press};
+    use crate::navigation::support::testing::tab;
+    use crate::test_support::{keys, mark, press, tap};
 
     type Log = Rc<RefCell<Vec<Key>>>;
 
@@ -401,10 +441,19 @@ mod tests {
     }
 
     #[gpui::test]
-    fn automatic_tabs_select_on_arrow_and_skip_disabled_tabs(cx: &mut TestAppContext) {
+    fn automatic_tabs_select_on_arrow_and_focus_disabled_tabs_without_selecting_them(
+        cx: &mut TestAppContext,
+    ) {
         let (log, cx) = mount(cx, tabs);
         assert_eq!(shown(), ["one"]);
         tab(cx);
+        keys(cx, "right");
+        assert_eq!(
+            shown(),
+            ["one"],
+            "the disabled tab took focus but not the selection"
+        );
+        assert!(log.borrow().is_empty());
         keys(cx, "right");
         assert_eq!(shown(), ["three"]);
         keys(cx, "right right");
@@ -416,10 +465,80 @@ mod tests {
     }
 
     #[gpui::test]
-    fn manual_tabs_move_focus_on_arrow_and_select_on_enter_or_space(cx: &mut TestAppContext) {
+    fn without_looping_arrows_stop_at_both_ends(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, |log| tabs(log).looping(false));
+        tab(cx);
+        keys(cx, "left");
+        assert_eq!(shown(), ["one"]);
+        keys(cx, "end right");
+        assert_eq!(shown(), ["four"]);
+        assert_eq!(*log.borrow(), ["four"]);
+    }
+
+    #[gpui::test]
+    fn manual_enter_on_a_focused_disabled_tab_does_nothing(cx: &mut TestAppContext) {
         let (log, cx) = mount(cx, |log| tabs(log).activation(Activation::Manual));
         tab(cx);
         keys(cx, "right");
+        tap(cx, "enter");
+        tap(cx, "space");
+        assert_eq!(shown(), ["one"]);
+        assert!(log.borrow().is_empty());
+        keys(cx, "right");
+        tap(cx, "enter");
+        assert_eq!(shown(), ["three"]);
+    }
+
+    #[gpui::test]
+    fn removing_the_selected_tab_selects_the_first_enabled_one_and_reports_it(
+        cx: &mut TestAppContext,
+    ) {
+        let log: Log = Rc::default();
+        let gone = Rc::new(std::cell::Cell::new(false));
+        let (held, hide) = (log.clone(), gone.clone());
+        let cx = crate::test_support::harness(cx, move |_, _| {
+            let log = held.clone();
+            let tabs = Tabs::new("tabs")
+                .item(Tab::new("one", "One").disabled(true))
+                .tab("two", "Two")
+                .panel("two", body("body-two"))
+                .panel("three", body("body-three"))
+                .on_change(move |key, _, _| log.borrow_mut().push(key.clone()));
+            match hide.get() {
+                true => tabs,
+                false => tabs.tab("three", "Three"),
+            }
+        });
+        press(cx, "tabs-tab-three");
+        assert_eq!(shown(), ["three"]);
+        gone.set(true);
+        crate::test_support::redraw(cx);
+        assert_eq!(shown(), ["two"]);
+        assert_eq!(*log.borrow(), ["three", "two"]);
+    }
+
+    #[gpui::test]
+    fn without_a_default_the_first_enabled_tab_is_selected_silently(cx: &mut TestAppContext) {
+        let (log, _cx) = mount(cx, |log| {
+            Tabs::new("tabs")
+                .item(Tab::new("one", "One").disabled(true))
+                .tab("two", "Two")
+                .panel("one", body("body-one"))
+                .panel("two", body("body-two"))
+                .on_change({
+                    let log = log.clone();
+                    move |key, _, _| log.borrow_mut().push(key.clone())
+                })
+        });
+        assert_eq!(shown(), ["two"]);
+        assert!(log.borrow().is_empty());
+    }
+
+    #[gpui::test]
+    fn manual_tabs_move_focus_on_arrow_and_select_on_enter_or_space(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, |log| tabs(log).activation(Activation::Manual));
+        tab(cx);
+        keys(cx, "right right");
         assert_eq!(shown(), ["one"], "focus moved without selecting");
         assert!(log.borrow().is_empty());
         tap(cx, "enter");
@@ -459,6 +578,8 @@ mod tests {
         keys(cx, "down");
         assert_eq!(shown(), ["four"]);
         keys(cx, "up up");
+        assert_eq!(shown(), ["three"], "the disabled tab only took focus");
+        keys(cx, "up");
         assert_eq!(shown(), ["one"]);
     }
 

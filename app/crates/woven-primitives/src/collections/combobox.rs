@@ -10,25 +10,27 @@ use gpui::{
 use crate::collections::WP_SEARCH_LIST;
 use crate::collections::filter::{Filter, Hit};
 use crate::collections::list_box::{
-    ItemSnapshot, RenderItem, latest, themed_group, themed_item, themed_separator,
+    ItemSnapshot, RenderItem, themed_group, themed_item, themed_separator,
 };
 use crate::collections::support::{
-    RankCache, Subset, first_open, highlighted, item_id, keep_focus, last_open, part,
+    RankCache, Subset, first_open, highlighted, keep_focus, last_open, part,
 };
 use crate::foundation::a11y::node;
-use crate::foundation::actions::{MoveDown, MoveUp, PageDown, PageUp};
+use crate::foundation::actions::{MoveDown, MoveFirst, MoveLast, MoveUp, PageDown, PageUp};
 use crate::foundation::bind::{Bound, Controlled, keyed};
 use crate::foundation::collection::{Collection, CollectionNav, ItemKind, ItemMeta, Key, NavKey};
-use crate::foundation::dismiss::{DismissOn, Escape};
+use crate::foundation::dismiss::{DismissOn, Escape, Why};
 use crate::foundation::highlight::Highlight;
 use crate::foundation::overlay::{AnchorSource, FocusPolicy};
 use crate::foundation::popper::AnchorHandle;
 use crate::foundation::popup::Popup;
+use crate::foundation::styling::item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
+use crate::foundation::typeahead::folded;
 use crate::impl_primitive;
 use crate::text::input::{TextEvent, TextInput};
-use crate::text::keys::{Cancel, End, Home, Submit};
+use crate::text::keys::{Cancel, Submit};
 
 pub type EmptyFn = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
@@ -73,7 +75,37 @@ pub struct ComboboxState {
     scroll: ScrollHandle,
     anchor: AnchorHandle,
     ranked: RankCache,
+    dirty: bool,
+    cleared: Option<Key>,
+    link: Option<Link>,
     _events: Subscription,
+}
+
+#[derive(Clone)]
+struct Link {
+    value: Bound<Option<Key>>,
+    items: Rc<[ItemMeta]>,
+    allow_custom: bool,
+}
+
+impl Link {
+    fn label(&self, key: &Key) -> SharedString {
+        (self.items.iter())
+            .find(|item| &item.key == key)
+            .map_or_else(|| key.clone(), |item| item.text.clone())
+    }
+
+    fn labelled(&self, text: &str) -> Option<Key> {
+        let text = folded(text.trim());
+        (self.items.iter())
+            .find(|item| item.navigable() && folded(&item.text) == text)
+            .map(|item| item.key.clone())
+    }
+
+    fn defer_set(&self, value: Option<Key>, window: &mut Window, cx: &mut App) {
+        let bound = self.value.clone();
+        window.defer(cx, move |window, cx| bound.set(value, window, cx));
+    }
 }
 
 impl ComboboxState {
@@ -91,6 +123,9 @@ impl ComboboxState {
             scroll: ScrollHandle::new(),
             anchor: AnchorHandle::new(),
             ranked: RankCache::default(),
+            dirty: false,
+            cleared: None,
+            link: None,
             _events: events,
         }
     }
@@ -130,6 +165,47 @@ impl ComboboxState {
         written
     }
 
+    pub fn dismiss(&mut self, escape: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_open(false, cx);
+        self.settle(escape, window, cx);
+    }
+
+    fn settle(&mut self, escape: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let cleared = self.cleared.take();
+        if !std::mem::take(&mut self.dirty) {
+            return;
+        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let text = self.input.read(cx).text().to_string();
+        let current = link.value.latest(cx);
+        if link.allow_custom && !text.trim().is_empty() {
+            let key = link.labelled(&text).unwrap_or_else(|| Key::from(text));
+            self.query = SharedString::default();
+            self.shown = Some(Some(key.clone()));
+            if current.as_ref() != Some(&key) {
+                link.defer_set(Some(key), window, cx);
+            }
+            cx.notify();
+            return;
+        }
+        let value = match (escape, current, cleared) {
+            (true, None, Some(cleared)) => {
+                link.defer_set(Some(cleared.clone()), window, cx);
+                Some(cleared)
+            }
+            (_, current, _) => current,
+        };
+        let label = value
+            .as_ref()
+            .map(|key| link.label(key))
+            .unwrap_or_default();
+        self.set_text(&label, window, cx);
+        self.shown = Some(value);
+        cx.notify();
+    }
+
     fn text_event(
         &mut self,
         input: &Entity<TextInput>,
@@ -155,6 +231,15 @@ impl ComboboxState {
                     return;
                 }
                 self.quiet = None;
+                self.dirty = true;
+                if text.is_empty()
+                    && let Some(link) = self.link.clone()
+                    && let Some(value) = link.value.latest(cx)
+                {
+                    self.cleared = Some(value);
+                    self.shown = Some(None);
+                    link.defer_set(None, window, cx);
+                }
                 self.query = text;
                 self.highlight.clear();
                 self.open |= focused;
@@ -164,10 +249,7 @@ impl ComboboxState {
                 self.open = true;
                 cx.notify();
             }
-            TextEvent::Blurred if self.open => {
-                self.open = false;
-                cx.notify();
-            }
+            TextEvent::Blurred => self.dismiss(false, window, cx),
             _ => {}
         }
     }
@@ -209,15 +291,11 @@ impl Ctl {
     }
 
     fn open_at(&self, from_end: bool, cx: &mut App) {
-        let current = latest(&self.value, cx);
         let view = self.view();
-        let pos = (current.as_ref())
-            .and_then(|key| view.index_of(key))
-            .filter(|&pos| view.meta(pos).navigable())
-            .or_else(|| match from_end {
-                true => last_open(&view),
-                false => first_open(&view),
-            });
+        let pos = match from_end {
+            true => last_open(&view),
+            false => first_open(&view),
+        };
         self.state.update(cx, |s, cx| {
             s.open = true;
             cx.notify();
@@ -248,6 +326,8 @@ impl Ctl {
             s.open = false;
             s.highlight.clear();
             s.shown = Some(shown);
+            s.dirty = false;
+            s.cleared = None;
             cx.notify();
         });
         self.value.set(Some(key.clone()), window, cx);
@@ -276,6 +356,7 @@ impl Ctl {
         self.state.update(cx, |s, cx| {
             s.open = false;
             s.highlight.clear();
+            s.dirty = false;
             s.query = SharedString::default();
             s.shown = Some(Some(key.clone()));
             cx.notify();
@@ -289,7 +370,7 @@ impl Ctl {
             return false;
         }
         let empty = self.state.read(cx).input.read(cx).text().is_empty();
-        if empty && latest(&self.value, cx).is_none() {
+        if empty && self.value.latest(cx).is_none() {
             return false;
         }
         self.state.update(cx, |s, cx| {
@@ -297,6 +378,8 @@ impl Ctl {
             s.open = false;
             s.highlight.clear();
             s.shown = Some(None);
+            s.dirty = false;
+            s.cleared = None;
         });
         self.value.set(None, window, cx);
         true
@@ -589,7 +672,7 @@ fn wire(el: Stateful<Div>, ctl: &Ctl) -> Stateful<Div> {
         on(NavKey::PageUp),
         on(NavKey::PageDown),
     );
-    let (submit, cancel, home, end, focus) = (
+    let (submit, cancel, first, last, focus) = (
         ctl.clone(),
         ctl.clone(),
         ctl.clone(),
@@ -611,15 +694,11 @@ fn wire(el: Stateful<Div>, ctl: &Ctl) -> Stateful<Div> {
                 cx.stop_propagation();
             }
         })
-        .capture_action(move |_: &Home, _, cx| {
-            if home.edge(false, cx) {
-                cx.stop_propagation();
-            }
+        .on_action(move |_: &MoveFirst, _, cx| {
+            first.edge(false, cx);
         })
-        .capture_action(move |_: &End, _, cx| {
-            if end.edge(true, cx) {
-                cx.stop_propagation();
-            }
+        .on_action(move |_: &MoveLast, _, cx| {
+            last.edge(true, cx);
         })
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             let input = focus.state.read(cx).input.clone();
@@ -665,10 +744,16 @@ impl RenderOnce for Combobox {
         let current = value.get().clone();
         let items = self.items.clone();
         let (filter, open_on_focus) = (self.filter.clone(), self.open_on_focus);
+        let allow_custom = self.allow_custom;
         let disabled = self.disabled;
         let (input, open, active, query, hits, rows, scroll, anchor, show) =
             state.update(cx, |s, _| {
                 s.open_on_focus = open_on_focus;
+                s.link = Some(Link {
+                    value: value.clone(),
+                    items: items.clone(),
+                    allow_custom,
+                });
                 if disabled {
                     s.open = false;
                 }
@@ -764,7 +849,9 @@ impl RenderOnce for Combobox {
             .dismiss_on(COMBOBOX_DISMISS)
             .focus(FocusPolicy::Stay)
             .role(Role::ListBox)
-            .on_close(move |_, _, cx| closed.update(cx, |s, cx| s.set_open(false, cx)))
+            .on_close(move |close, window, cx| {
+                closed.update(cx, |s, cx| s.dismiss(close.why == Why::Escape, window, cx))
+            })
             .content(move |_, window, cx| panel(&shared, window, cx));
         let toggled = state.clone();
         let icon = (self.styling)
@@ -779,8 +866,10 @@ impl RenderOnce for Combobox {
             .when(!disabled, |el| {
                 keep_focus(el).on_click(move |_, window, cx| {
                     let input = toggled.update(cx, |s, cx| {
-                        let open = !s.open;
-                        s.set_open(open, cx);
+                        match s.open {
+                            true => s.dismiss(false, window, cx),
+                            false => s.set_open(true, cx),
+                        }
                         s.input.clone()
                     });
                     let handle = input.read(cx).focus_handle(cx);

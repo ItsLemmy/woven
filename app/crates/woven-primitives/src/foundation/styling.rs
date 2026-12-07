@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use gpui::{App, Div, ElementId, Refineable, Stateful, StyleRefinement, Styled, Window};
 
+use crate::foundation::collection::Key;
 use crate::foundation::theme::Theme;
 
 pub type PartFn<S> = Rc<dyn Fn(Stateful<Div>, &S, &mut Window, &mut App) -> Stateful<Div>>;
@@ -134,7 +135,15 @@ pub trait Primitive: Sized {
 }
 
 pub fn part_id(root: &ElementId, part: &'static str) -> ElementId {
-    ElementId::NamedChild(Arc::new(root.clone()), part.into())
+    item_id(root, part)
+}
+
+pub fn item_id(root: &ElementId, key: impl Into<Key>) -> ElementId {
+    ElementId::NamedChild(Arc::new(root.clone()), key.into())
+}
+
+pub fn part_item_id(root: &ElementId, part: &'static str, key: impl Into<Key>) -> ElementId {
+    item_id(&part_id(root, part), key)
 }
 
 #[macro_export]

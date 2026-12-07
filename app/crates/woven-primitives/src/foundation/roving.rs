@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use gpui::{App, Div, Entity, FocusHandle, InteractiveElement, Stateful, Window};
+use gpui::{Action, App, Div, Entity, FocusHandle, InteractiveElement, Stateful, Window};
 
 use crate::foundation::collection::Key;
 
@@ -198,6 +198,48 @@ impl RovingFocus {
             .filter(|handle| handle.tab_stop)
             .count()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rove {
+    Step(isize),
+    Clamp(isize),
+    First,
+    Last,
+}
+
+impl Rove {
+    pub fn pick(self, roving: &RovingFocus) -> Option<Key> {
+        match self {
+            Rove::Step(delta) => roving.step(delta, true),
+            Rove::Clamp(delta) => roving.step(delta, false),
+            Rove::First => roving.first(),
+            Rove::Last => roving.last(),
+        }
+    }
+}
+
+pub fn rove(
+    roving: &Entity<RovingFocus>,
+    pick: impl FnOnce(&RovingFocus) -> Option<Key>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Key> {
+    roving.update(cx, |roving, _| roving.sync_focus(window));
+    let next = pick(roving.read(cx))?;
+    focus_key(roving, &next, window, cx);
+    Some(next)
+}
+
+pub fn rove_on<A: Action>(
+    el: Stateful<Div>,
+    roving: &Entity<RovingFocus>,
+    to: Rove,
+) -> Stateful<Div> {
+    let roving = roving.clone();
+    el.on_action(move |_: &A, window, cx| {
+        rove(&roving, |roving| to.pick(roving), window, cx);
+    })
 }
 
 pub fn focus_key(roving: &Entity<RovingFocus>, key: &Key, window: &mut Window, cx: &mut App) {

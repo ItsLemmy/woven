@@ -9,11 +9,11 @@ use gpui::{
 
 use crate::foundation::a11y::{node, range};
 use crate::foundation::bind::keyed;
+use crate::foundation::motion::now;
 use crate::foundation::motion::{self, Curve};
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
-use crate::navigation::support::now;
 
 pub const SWEEP: Duration = Duration::from_millis(1400);
 pub const SWEEP_WIDTH: f32 = 0.4;
@@ -23,12 +23,55 @@ pub enum ProgressPart {
     Indicator,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgressStatus {
+    Indeterminate,
+    Progressing,
+    Complete,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProgressSnapshot {
     pub value: Option<f32>,
+    pub min: f32,
     pub max: f32,
     pub fraction: Option<f32>,
     pub sweep: Option<f32>,
+    pub status: ProgressStatus,
+}
+
+pub fn bounds(min: f32, max: f32) -> (f32, f32) {
+    let min = if min.is_finite() { min } else { 0. };
+    let max = if max.is_finite() { max } else { 100. };
+    (min, max.max(min))
+}
+
+pub fn settle(
+    value: Option<f32>,
+    min: f32,
+    max: f32,
+) -> (Option<f32>, Option<f32>, ProgressStatus) {
+    let (min, max) = bounds(min, max);
+    let Some(value) = value else {
+        return (None, None, ProgressStatus::Indeterminate);
+    };
+    let value = if value.is_finite() { value } else { 0. };
+    let shown = value.clamp(min, max);
+    let fraction = match max > min {
+        true => (shown - min) / (max - min),
+        false => {
+            if value >= max {
+                1.
+            } else {
+                0.
+            }
+        }
+    };
+    let status = match value >= max {
+        true => ProgressStatus::Complete,
+        false => ProgressStatus::Progressing,
+    };
+    (Some(shown), Some(fraction), status)
 }
 
 #[derive(Default)]
@@ -47,6 +90,7 @@ impl Sweep {
 pub struct Progress {
     id: ElementId,
     value: Option<f32>,
+    min: f32,
     max: f32,
     label: Option<SharedString>,
     styling: Styling<ProgressSnapshot, ProgressPart>,
@@ -62,6 +106,7 @@ impl Progress {
         Self {
             id: id.into(),
             value: None,
+            min: 0.,
             max: 100.,
             label: None,
             styling: Styling::new(),
@@ -74,7 +119,12 @@ impl Progress {
     }
 
     pub fn max(mut self, max: f32) -> Self {
-        self.max = max.max(f32::EPSILON);
+        self.max = max;
+        self
+    }
+
+    pub fn min(mut self, min: f32) -> Self {
+        self.min = min;
         self
     }
 
@@ -138,12 +188,15 @@ impl RenderOnce for Progress {
         let state = keyed(&id, "sweep", window, cx, |_, _| Sweep::default());
         let animate = self.value.is_none() && !motion::still(cx);
         let phase = sweep(&state, animate, window, cx);
-        let fraction = self.value.map(|value| (value / self.max).clamp(0., 1.));
+        let (min, max) = bounds(self.min, self.max);
+        let (value, fraction, status) = settle(self.value, min, max);
         let snap = ProgressSnapshot {
-            value: self.value,
-            max: self.max,
+            value,
+            min,
+            max,
             fraction,
             sweep: phase,
+            status,
         };
         let indicator = div().id(part_id(&id, "indicator"));
         let indicator = match (fraction, phase) {
@@ -163,10 +216,10 @@ impl RenderOnce for Progress {
         );
         let root = node(id, Role::ProgressIndicator)
             .when_some(self.label, |el, label| el.aria_label(label))
-            .when_some(self.value, |el, value| {
-                range(el, value as f64, 0.0..=self.max as f64, 0.)
+            .when_some(value, |el, value| {
+                range(el, value as f64, min as f64..=max as f64, 0.)
             })
-            .when(self.value.is_none(), |el| el.aria_value("busy"))
+            .when(value.is_none(), |el| el.aria_value("busy"))
             .child(indicator);
         self.styling.root(root, &snap, themed_track, window, cx)
     }
@@ -206,6 +259,63 @@ mod tests {
         harness(cx, with_fill(Some(25.)));
         assert_eq!(mark("bar").label, "ProgressIndicator");
         assert_eq!(mark("bar-fill").bounds.size.width, px(50.));
+    }
+
+    #[test]
+    fn values_settle_inside_the_bounds_and_report_their_status() {
+        assert_eq!(
+            settle(Some(40.), 0., 100.),
+            (Some(40.), Some(0.4), ProgressStatus::Progressing)
+        );
+        assert_eq!(
+            settle(Some(140.), 0., 100.),
+            (Some(100.), Some(1.), ProgressStatus::Complete)
+        );
+        assert_eq!(
+            settle(Some(-5.), 0., 100.),
+            (Some(0.), Some(0.), ProgressStatus::Progressing)
+        );
+        assert_eq!(
+            settle(Some(f32::NAN), 0., 100.),
+            (Some(0.), Some(0.), ProgressStatus::Progressing)
+        );
+        assert_eq!(
+            settle(None, 0., 100.),
+            (None, None, ProgressStatus::Indeterminate)
+        );
+        assert_eq!(
+            settle(Some(30.), 0., 60.),
+            (Some(30.), Some(0.5), ProgressStatus::Progressing)
+        );
+        assert_eq!(
+            settle(Some(3.), 1., 5.),
+            (Some(3.), Some(0.5), ProgressStatus::Progressing)
+        );
+        assert_eq!(
+            bounds(10., 5.),
+            (10., 10.),
+            "a maximum below the minimum is the minimum"
+        );
+        assert_eq!(
+            settle(Some(10.), 10., 5.),
+            (Some(10.), Some(1.), ProgressStatus::Complete)
+        );
+    }
+
+    #[gpui::test]
+    fn a_bar_with_a_minimum_fills_the_share_between_its_bounds(cx: &mut TestAppContext) {
+        harness(cx, |_, _| {
+            div()
+                .w(px(200.))
+                .child(Progress::new("bar").min(1.).max(5.).value(3.).style_part(
+                    ProgressPart::Indicator,
+                    |el, snap, _, _| {
+                        assert_eq!(snap.status, ProgressStatus::Progressing);
+                        el.child(node("bar-fill", Role::GenericContainer).size_full())
+                    },
+                ))
+        });
+        assert_eq!(mark("bar-fill").bounds.size.width, px(100.));
     }
 
     #[gpui::test]

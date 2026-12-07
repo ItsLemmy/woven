@@ -98,6 +98,10 @@ fn platform_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-down", MoveLast, list),
         KeyBinding::new("alt-up", PageUp, list),
         KeyBinding::new("alt-down", PageDown, list),
+        KeyBinding::new("cmd-shift-home", ExtendFirst, list),
+        KeyBinding::new("cmd-shift-end", ExtendLast, list),
+        KeyBinding::new("cmd-shift-up", ExtendFirst, list),
+        KeyBinding::new("cmd-shift-down", ExtendLast, list),
     ]
 }
 
@@ -108,6 +112,8 @@ fn platform_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-a", SelectAll, list),
         KeyBinding::new("ctrl-home", MoveFirst, list),
         KeyBinding::new("ctrl-end", MoveLast, list),
+        KeyBinding::new("ctrl-shift-home", ExtendFirst, list),
+        KeyBinding::new("ctrl-shift-end", ExtendLast, list),
     ]
 }
 
@@ -152,6 +158,8 @@ mod tests {
                 .on_action(record::<MoveDown>(seen, "move-down"))
                 .on_action(record::<MoveFirst>(seen, "move-first"))
                 .on_action(record::<ExtendDown>(seen, "extend-down"))
+                .on_action(record::<ExtendFirst>(seen, "extend-first"))
+                .on_action(record::<ExtendLast>(seen, "extend-last"))
                 .on_action(record::<Activate>(seen, "activate"))
                 .on_action(record::<SelectAll>(seen, "select-all"))
                 .on_action(record::<Expand>(seen, "expand"))
@@ -202,6 +210,20 @@ mod tests {
                 "activate",
                 "select-all"
             ]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    const PRIMARY: &str = "cmd";
+    #[cfg(not(target_os = "macos"))]
+    const PRIMARY: &str = "ctrl";
+
+    #[gpui::test]
+    fn primary_shift_home_and_end_extend_the_selection_to_either_end(cx: &mut TestAppContext) {
+        let keys = format!("{PRIMARY}-shift-home {PRIMARY}-shift-end shift-home shift-end");
+        assert_eq!(
+            pressed(WP_LIST, &keys, cx),
+            ["extend-first", "extend-last", "extend-first", "extend-last"]
         );
     }
 

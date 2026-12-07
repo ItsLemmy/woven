@@ -15,7 +15,7 @@ A headless GPUI primitive SDK. Read `README.md` for the idioms and `CATALOG.md` 
 
 Behaviour used by one primitive lives in that primitive's file. When a second primitive needs it, it moves into `src/<area>/support.rs`. When a second area needs it, it moves into `foundation/` as an additive change: new functions or methods only, with no existing signature changed. List each hoist in `CATALOG.md`.
 
-Foundation helpers that already exist: `Bound::latest` (read an uncontrolled value written earlier in the same frame), `focus::{focus_handle, keyed_focus}`, `roving::{focus_key, focused_key}` and `window_ui::{defer_update, defer_notify}` (inside `on_focus_in` and `on_focus_out` handlers). Use them instead of writing local copies.
+Foundation helpers that already exist: `Bound::latest` (read an uncontrolled value written earlier in the same frame), `bind::Callback`, `focus::{focus_handle, keyed_focus}`, `AnchorHandle::keyed`, `roving::{Rove, rove, rove_on, focus_key, focused_key}`, `motion::{now, Transition, drive, reveal}`, `styling::{item_id, part_item_id}`, `range::{snap_step, decimals, round_to}`, `text::{TextHooks, keyed_input, wire_text, focus_input}` and `window_ui::{defer_update, defer_notify}` (inside `on_focus_in` and `on_focus_out` handlers). Use them instead of writing local copies.
 
 ## Styling contract
 

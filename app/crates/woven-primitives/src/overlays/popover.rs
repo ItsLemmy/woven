@@ -6,9 +6,11 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::foundation::bind::Callback;
 use crate::foundation::dismiss::{By, Close, DismissOn, Why};
 use crate::foundation::overlay::{AnchorSource, Backdrop, FocusPolicy, OverlayCx};
 use crate::foundation::placement::{Placement, Side};
+use crate::foundation::popper::AnchorHandle;
 use crate::foundation::popper::PopperOptions;
 use crate::foundation::popup::Popup;
 use crate::foundation::press::{TriggerElement, TriggerWiring};
@@ -16,8 +18,7 @@ use crate::foundation::styling::Styling;
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
 use crate::overlays::support::{
-    ARROW, Callback, Content, TriggerFn, anchor, arrow, closer, content_fn, open_state, surface,
-    trigger_fn,
+    ARROW, Content, TriggerFn, arrow, closer, content_fn, open_state, surface, trigger_fn,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub struct Popover {
     side_offset: Pixels,
     align_offset: Pixels,
     modal: bool,
+    dismiss_on: DismissOn,
     arrow: bool,
     label: Option<SharedString>,
     content: Option<Content>,
@@ -68,6 +70,7 @@ impl Popover {
             side_offset: px(6.),
             align_offset: px(0.),
             modal: false,
+            dismiss_on: DismissOn::POPOVER,
             arrow: false,
             label: None,
             content: None,
@@ -115,6 +118,11 @@ impl Popover {
         self
     }
 
+    pub fn dismiss_on(mut self, dismiss_on: DismissOn) -> Self {
+        self.dismiss_on = dismiss_on;
+        self
+    }
+
     pub fn modal(mut self, modal: bool) -> Self {
         self.modal = modal;
         self
@@ -150,7 +158,7 @@ impl RenderOnce for Popover {
             cx,
         );
         let is_open = *open.get();
-        let trigger_anchor = anchor(&self.id, "trigger", window, cx);
+        let trigger_anchor = AnchorHandle::keyed(&self.id, "trigger", window, cx);
         let trigger = self.trigger.map(|trigger| {
             let (toggle, on_close) = (open.clone(), self.on_close.clone());
             let wiring = TriggerWiring::new(move |click, window, cx| {
@@ -191,7 +199,7 @@ impl RenderOnce for Popover {
                 true => FocusPolicy::Trap,
                 false => FocusPolicy::Take,
             })
-            .dismiss_on(DismissOn::POPOVER)
+            .dismiss_on(self.dismiss_on)
             .on_close(closer(open, self.on_close))
             .surface(move |el, window, cx| {
                 let el = el.when_some(label.clone(), |el, label| el.aria_label(label));

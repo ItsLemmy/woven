@@ -1,13 +1,16 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Context, Div, ElementId, Entity, InteractiveElement, IntoElement,
-    ParentElement, Pixels, RenderOnce, Role, Stateful, Styled, Subscription, Window, div, px,
+    App, AppContext, Context, Div, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Pixels, RenderOnce, Role, Stateful, StatefulInteractiveElement, Styled,
+    Subscription, Window, div, px,
 };
 
 use crate::foundation::bind::keyed;
 use crate::foundation::dismiss::DismissOn;
+use crate::foundation::focus::keyed_focus;
 use crate::foundation::hover::{
     Hovering, OnHoverChange, hover_close, hover_enter, hover_leave, hoverable,
 };
@@ -18,9 +21,10 @@ use crate::foundation::popper::{AnchorHandle, PopperOptions};
 use crate::foundation::popup::Popup;
 use crate::foundation::press::{TriggerElement, TriggerWiring};
 use crate::foundation::styling::Styling;
+use crate::foundation::styling::part_id;
 use crate::foundation::theme::{CORRIDOR, Theme};
 use crate::impl_primitive;
-use crate::overlays::support::{Content, TriggerFn, anchor, content_fn, surface, trigger_fn};
+use crate::overlays::support::{Content, TriggerFn, content_fn, surface, trigger_fn};
 
 pub const HOVER_CARD_OPEN: Duration = Duration::from_millis(700);
 
@@ -38,20 +42,58 @@ pub struct HoverCardSnapshot {
 pub struct HoverCardState {
     hovering: Entity<Hovering>,
     card: AnchorHandle,
-    _watch: Subscription,
+    focused: Rc<Cell<bool>>,
+    _watch: [Subscription; 3],
 }
 
 impl HoverCardState {
-    fn new(open_delay: Duration, close_delay: Duration, cx: &mut Context<Self>) -> Self {
+    fn new(
+        open_delay: Duration,
+        close_delay: Duration,
+        within: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let card = AnchorHandle::new();
-        let hovering =
-            cx.new(|_| Hovering::new(Intent::new(open_delay)).corridor(card.clone(), close_delay));
+        let focused = Rc::new(Cell::new(false));
+        let held = focused.clone();
+        let hovering = cx.new(|_| {
+            Hovering::new(Intent::new(open_delay))
+                .corridor(card.clone(), close_delay)
+                .keep_open_while(move |_| held.get())
+        });
         let watch = cx.observe(&hovering, |_, _, cx| cx.notify());
+        let quiet: OnHoverChange = Rc::new(|_, _, _| {});
+        let (entered, left) = (quiet.clone(), quiet);
+        let shown = cx.on_focus_in(within, window, move |state, window, cx| {
+            if !window.last_input_was_keyboard() {
+                return;
+            }
+            state.focused.set(true);
+            let (hovering, change) = (state.hovering.clone(), entered.clone());
+            cx.defer_in(window, move |_, window, cx| {
+                hover_enter(&hovering, &change, window, cx)
+            });
+        });
+        let hidden = cx.on_focus_out(within, window, move |state, _, window, cx| {
+            if !state.focused.replace(false) {
+                return;
+            }
+            let (hovering, change) = (state.hovering.clone(), left.clone());
+            cx.defer_in(window, move |_, window, cx| {
+                hover_close(&hovering, &change, window, cx)
+            });
+        });
         Self {
             hovering,
             card,
-            _watch: watch,
+            focused,
+            _watch: [watch, shown, hidden],
         }
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.focused.get()
     }
 
     pub fn hovering(&self) -> &Entity<Hovering> {
@@ -138,8 +180,10 @@ impl HoverCard {
 impl RenderOnce for HoverCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (open_delay, close_delay) = (self.open_delay, self.close_delay);
-        let state = keyed(&self.id, "hover-card", window, cx, move |_, cx| {
-            HoverCardState::new(open_delay, close_delay, cx)
+        let within = keyed_focus(&self.id, "within", window, cx);
+        let held = within.clone();
+        let state = keyed(&self.id, "hover-card", window, cx, move |window, cx| {
+            HoverCardState::new(open_delay, close_delay, &held, window, cx)
         });
         let (hovering, card) = {
             let s = state.read(cx);
@@ -153,7 +197,7 @@ impl RenderOnce for HoverCard {
                 hover_close(&hovering, &on_change, window, cx)
             });
         }
-        let trigger_anchor = anchor(&self.id, "trigger", window, cx);
+        let trigger_anchor = AnchorHandle::keyed(&self.id, "trigger", window, cx);
         let trigger = self.trigger.map(|trigger| {
             let (hovered, change, disabled) = (hovering.clone(), on_change.clone(), self.disabled);
             let wiring = TriggerWiring::new(|_, _, _| {})
@@ -196,7 +240,13 @@ impl RenderOnce for HoverCard {
                     .part(HoverCardPart::Body, body, &snap, themed_body, window, cx)
                     .into_any_element()
             });
-        div().flex().children(trigger).child(popup)
+        div()
+            .id(part_id(&self.id, "within"))
+            .flex()
+            .track_focus(&within)
+            .focus_from_keys_only()
+            .children(trigger)
+            .child(popup)
     }
 }
 

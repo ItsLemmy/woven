@@ -1,6 +1,13 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::App;
+use gpui::{
+    AnyElement, App, Div, Entity, ParentElement, Pixels, Stateful, Styled, Task, Window, canvas,
+    div,
+};
+
+use crate::foundation::presence::{Phase, Presence};
 
 pub const SMALL: f32 = 0.11;
 pub const SMALL_EASE: [f32; 4] = [0.33, 1.0, 0.68, 1.0];
@@ -82,8 +89,12 @@ pub fn still(cx: &App) -> bool {
     cx.reduce_motion()
 }
 
+pub fn now(cx: &App) -> Instant {
+    cx.background_executor().now()
+}
+
 pub fn start(cx: &App) -> Instant {
-    start_at(cx.background_executor().now(), cx)
+    start_at(now(cx), cx)
 }
 
 pub fn start_at(now: Instant, cx: &App) -> Instant {
@@ -99,6 +110,126 @@ pub fn scale(scale: f32, cx: &App) -> f32 {
 
 pub fn offset(offset: f32, cx: &App) -> f32 {
     if still(cx) { 0. } else { offset }
+}
+
+pub struct Transition {
+    presence: Presence,
+    seen: bool,
+    timer: Option<Task<()>>,
+    measured: Rc<Cell<Option<Pixels>>>,
+}
+
+impl Transition {
+    pub fn new(duration: Duration) -> Self {
+        Self {
+            presence: Presence::new(duration, duration),
+            seen: false,
+            timer: None,
+            measured: Rc::default(),
+        }
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.presence.phase()
+    }
+
+    pub fn has_timer(&self) -> bool {
+        self.timer.is_some()
+    }
+
+    pub fn measured(&self) -> Option<Pixels> {
+        self.measured.get()
+    }
+}
+
+#[derive(Clone)]
+pub struct Shown {
+    pub progress: f32,
+    pub moving: bool,
+    pub measured: Rc<Cell<Option<Pixels>>>,
+}
+
+fn settle_later(state: &Entity<Transition>, wait: Duration, window: &mut Window, cx: &mut App) {
+    let generation = state.read(cx).presence.generation();
+    let weak = state.downgrade();
+    let executor = cx.background_executor().clone();
+    let task = window.spawn(cx, async move |cx| {
+        executor.timer(wait).await;
+        cx.update(|_, cx| {
+            weak.update(cx, |t, cx| {
+                if t.presence.generation() != generation {
+                    return;
+                }
+                t.timer = None;
+                t.presence.settle();
+                cx.notify();
+            })
+            .ok();
+        })
+        .ok();
+    });
+    state.update(cx, |t, _| t.timer = Some(task));
+}
+
+pub fn drive(
+    state: &Entity<Transition>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Shown> {
+    let at = now(cx);
+    let still = still(cx);
+    let wait = state.update(cx, |t, _| {
+        let first = !t.seen;
+        t.seen = true;
+        t.presence.finish(at);
+        if !t.presence.moving() {
+            t.timer = None;
+        }
+        t.presence.set(open, at, still || first)
+    });
+    if let Some(wait) = wait {
+        settle_later(state, wait, window, cx);
+    }
+    let t = state.read(cx);
+    if !t.presence.mounted() {
+        return None;
+    }
+    let moving = t.presence.moving();
+    if moving {
+        window.request_animation_frame();
+    }
+    Some(Shown {
+        progress: eased(SMALL_EASE, t.presence.progress(at)),
+        moving,
+        measured: t.measured.clone(),
+    })
+}
+
+pub fn reveal(el: Stateful<Div>, shown: &Shown, content: AnyElement) -> Stateful<Div> {
+    let cell = shown.measured.clone();
+    let tracker = canvas(
+        move |bounds, _, _| cell.set(Some(bounds.size.height)),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+    let inner = div()
+        .relative()
+        .flex_shrink_0()
+        .w_full()
+        .child(tracker)
+        .child(content);
+    let el = el.flex().flex_col().overflow_hidden().child(inner);
+    match shown.moving {
+        true => {
+            let full = shown.measured.get().unwrap_or_default();
+            el.h(full * shown.progress).opacity(shown.progress.max(0.2))
+        }
+        false => el,
+    }
 }
 
 #[cfg(test)]
@@ -197,7 +328,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         cx.update(|cx| {
-            let now = cx.background_executor().now();
+            let now = now(cx);
             assert_eq!(start(cx), now);
             assert!(!still(cx));
             assert_eq!((scale(0.7, cx), offset(32., cx)), (0.7, 32.));

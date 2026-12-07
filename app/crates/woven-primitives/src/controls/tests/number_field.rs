@@ -63,7 +63,9 @@ fn arrows_and_page_keys_step_a_focused_number_field_within_its_bounds(cx: &mut T
 }
 
 #[gpui::test]
-fn typed_text_commits_clamped_and_rounded_on_enter_and_on_blur(cx: &mut TestAppContext) {
+fn typed_text_commits_clamped_and_snapped_to_the_step_on_enter_and_on_blur(
+    cx: &mut TestAppContext,
+) {
     let changes = log::<f64>();
     let on_change = record(&changes);
     let (input, cx) = with_input(cx, move |input, _| {
@@ -83,8 +85,8 @@ fn typed_text_commits_clamped_and_rounded_on_enter_and_on_blur(cx: &mut TestAppC
     type_text(cx, "7.25x");
     assert_eq!(text_of(&input, cx), "7.25", "letters never reach the field");
     blur(cx);
-    assert_eq!(last(&changes), Some(7.3));
-    assert_eq!(text_of(&input, cx), "7.3");
+    assert_eq!(last(&changes), Some(7.5));
+    assert_eq!(text_of(&input, cx), "7.5");
 }
 
 #[gpui::test]
@@ -113,7 +115,7 @@ fn holding_a_stepper_repeats_until_release(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn scrubbing_the_label_steps_once_per_four_pixels(cx: &mut TestAppContext) {
+fn scrubbing_the_label_steps_once_per_two_pixels(cx: &mut TestAppContext) {
     let changes = log::<f64>();
     let on_change = record(&changes);
     let (input, cx) = with_input(cx, move |input, _| {
@@ -136,10 +138,10 @@ fn scrubbing_the_label_steps_once_per_four_pixels(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         seen(&changes),
-        [5., 4.],
-        "eight pixels back from a one pixel rest is one step"
+        [10., 7.],
+        "eight pixels back from a one pixel rest is three steps"
     );
-    assert_eq!(text_of(&input, cx), "4");
+    assert_eq!(text_of(&input, cx), "7");
 }
 
 #[gpui::test]

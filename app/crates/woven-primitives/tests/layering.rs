@@ -1,15 +1,20 @@
 mod common;
 
 use common::*;
+use std::time::Duration;
+
 use gpui::{
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, Role,
-    Styled, TestAppContext, VisualTestContext, div, px,
+    AnyElement, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement,
+    Pixels, Point, Role, Styled, TestAppContext, VisualTestContext, div, point, px,
 };
 use woven_primitives::collections::select::Select;
 use woven_primitives::controls::button::Button;
 use woven_primitives::foundation::a11y::node;
 use woven_primitives::foundation::collection::Key;
 use woven_primitives::foundation::dismiss::{By, Close, Why};
+use woven_primitives::foundation::modal::Modal;
+use woven_primitives::foundation::overlay::AnchorSource;
+use woven_primitives::foundation::popup::Popup;
 use woven_primitives::overlays::alert_dialog::AlertDialog;
 use woven_primitives::overlays::context_menu::ContextMenu;
 use woven_primitives::overlays::dialog::Dialog;
@@ -306,4 +311,219 @@ fn a_popover_inside_a_sheet_closes_top_down_on_outside_press_and_escape(cx: &mut
     assert!(!shown("sheet-surface"));
     assert_eq!(sheet_closes.all(), [Close::new(Why::Escape, By::Keyboard)]);
     assert_eq!(layers(cx), 0);
+}
+
+fn backdrop() -> Point<Pixels> {
+    point(px(5.), px(5.))
+}
+
+fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn profile_dialog(closes: &Log<Close>) -> Dialog {
+    let closes = closes.clone();
+    Dialog::new("dlg")
+        .trigger(opener("open"))
+        .title("Profile settings")
+        .on_close(move |close, _, _| closes.push(*close))
+        .content(|_, _, _| target("dlg-body"))
+}
+
+#[gpui::test]
+fn a_right_click_on_the_dialog_backdrop_keeps_the_dialog_open(cx: &mut TestAppContext) {
+    let closes = Log::<Close>::default();
+    let c = closes.clone();
+    let cx = harness(cx, move |_, _| profile_dialog(&c));
+    press(cx, "open");
+    advance(cx, 1_000);
+    right_click(cx, backdrop());
+    cx.simulate_mouse_down(backdrop(), MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(backdrop(), MouseButton::Middle, Modifiers::none());
+    advance(cx, 1_000);
+    assert!(shown("dlg-surface"), "a secondary press closed the dialog");
+    assert!(closes.is_empty());
+    click(cx, backdrop());
+    advance(cx, 1_000);
+    assert!(!shown("dlg-surface"));
+    assert_eq!(closes.all(), [Close::new(Why::PressOutside, By::Pointer)]);
+}
+
+#[gpui::test]
+fn a_right_click_outside_a_popover_keeps_it_open(cx: &mut TestAppContext) {
+    let closes = Log::<Close>::default();
+    let c = closes.clone();
+    let cx = harness(cx, move |_, _| {
+        let c = c.clone();
+        div().p(px(100.)).child(
+            Popover::new("pop")
+                .trigger(opener("open"))
+                .on_close(move |close, _, _| c.push(*close))
+                .content(|_, _, _| target("pop-body")),
+        )
+    });
+    press(cx, "open");
+    right_click(cx, backdrop());
+    advance(cx, 1_000);
+    assert!(
+        shown("pop-body"),
+        "a right click outside closed the popover"
+    );
+    assert!(closes.is_empty());
+    click(cx, backdrop());
+    advance(cx, 1_000);
+    assert!(!shown("pop-body"));
+    assert_eq!(closes.all(), [Close::new(Why::PressOutside, By::Pointer)]);
+}
+
+#[gpui::test]
+fn a_press_that_starts_or_ends_inside_the_dialog_keeps_it_open(cx: &mut TestAppContext) {
+    let closes = Log::<Close>::default();
+    let c = closes.clone();
+    let cx = harness(cx, move |_, _| profile_dialog(&c));
+    press(cx, "open");
+    advance(cx, 1_000);
+    let inside = mark("dlg-body").center();
+    drag(cx, backdrop(), inside);
+    advance(cx, 1_000);
+    assert!(
+        shown("dlg-surface"),
+        "pressing the backdrop and releasing inside closed it"
+    );
+    drag(cx, inside, backdrop());
+    advance(cx, 1_000);
+    assert!(
+        shown("dlg-surface"),
+        "pressing inside and releasing on the backdrop closed it"
+    );
+    assert!(closes.is_empty());
+    drag(cx, backdrop(), point(px(8.), px(40.)));
+    advance(cx, 1_000);
+    assert!(!shown("dlg-surface"));
+    assert_eq!(closes.all(), [Close::new(Why::PressOutside, By::Pointer)]);
+}
+
+#[gpui::test]
+fn pressing_the_backdrop_with_a_menu_open_in_the_dialog_closes_only_the_menu(
+    cx: &mut TestAppContext,
+) {
+    let (chosen, dialog_closes) = (Log::default(), Log::<Close>::default());
+    let (c, d) = (chosen.clone(), dialog_closes.clone());
+    let cx = harness(cx, move |_, _| {
+        let (c, d) = (c.clone(), d.clone());
+        Dialog::new("dlg")
+            .trigger(opener("open"))
+            .title("Profile settings")
+            .on_close(move |close, _, _| d.push(*close))
+            .content(move |_, _, _| {
+                DropdownMenu::new("dd")
+                    .trigger(opener("options"))
+                    .menu(edit_menu(&c))
+            })
+    });
+    press(cx, "open");
+    press(cx, "options");
+    advance(cx, 1_000);
+    assert!(shown("dd-menu") && shown("dlg-surface"));
+    click(cx, backdrop());
+    advance(cx, 1_000);
+    assert!(!shown("dd-menu"));
+    assert!(shown("dlg-surface"), "one backdrop press closed two layers");
+    assert!(dialog_closes.is_empty());
+    assert_eq!(layers(cx), 1);
+    click(cx, backdrop());
+    advance(cx, 1_000);
+    assert!(!shown("dlg-surface"));
+    assert_eq!(
+        dialog_closes.all(),
+        [Close::new(Why::PressOutside, By::Pointer)]
+    );
+    assert_eq!(layers(cx), 0);
+    assert!(chosen.is_empty());
+}
+
+fn body(
+    _: &woven_primitives::foundation::overlay::OverlayCx,
+    _: &mut gpui::Window,
+    _: &mut gpui::App,
+) -> AnyElement {
+    node("layer-body", Role::Group)
+        .size(px(40.))
+        .into_any_element()
+}
+
+#[gpui::test]
+fn a_popup_and_a_modal_report_each_open_change_once_its_motion_settles(cx: &mut TestAppContext) {
+    let (open, popup_done, modal_done) = (
+        Flag::default(),
+        Log::<bool>::default(),
+        Log::<bool>::default(),
+    );
+    let (o, p, m) = (open.clone(), popup_done.clone(), modal_done.clone());
+    let (view, cx) = mount(cx, move |_, _| {
+        let (p, m) = (p.clone(), m.clone());
+        div()
+            .size_full()
+            .child(
+                Popup::new("pop")
+                    .open(o.get())
+                    .anchor(AnchorSource::Point(point(px(10.), px(10.))))
+                    .on_open_change_complete(move |open, _, _| p.push(*open))
+                    .content(body),
+            )
+            .child(
+                Modal::new("sheet")
+                    .open(o.get())
+                    .on_open_change_complete(move |open, _, _| m.push(*open))
+                    .content(body),
+            )
+    });
+    open.set(true);
+    rerender(cx, &view);
+    assert!(
+        popup_done.is_empty() && modal_done.is_empty(),
+        "reported before the enter motion ended"
+    );
+    advance(cx, 1_000);
+    assert_eq!(
+        (popup_done.all(), modal_done.all()),
+        (vec![true], vec![true])
+    );
+    open.set(false);
+    rerender(cx, &view);
+    assert_eq!(
+        (popup_done.len(), modal_done.len()),
+        (1, 1),
+        "reported before the exit motion ended"
+    );
+    advance(cx, 1_000);
+    assert_eq!(
+        (popup_done.all(), modal_done.all()),
+        (vec![true, false], vec![true, false])
+    );
+    advance(cx, 60_000);
+    assert_eq!((popup_done.len(), modal_done.len()), (2, 2));
+}
+
+#[gpui::test]
+fn a_layer_without_motion_reports_each_open_change_right_away(cx: &mut TestAppContext) {
+    let (open, done) = (Flag::default(), Log::<bool>::default());
+    let (o, d) = (open.clone(), done.clone());
+    let (view, cx) = mount(cx, move |_, _| {
+        let d = d.clone();
+        Modal::new("sheet")
+            .open(o.get())
+            .motion(Duration::ZERO, Duration::ZERO)
+            .on_open_change_complete(move |open, _, _| d.push(*open))
+            .content(body)
+    });
+    open.set(true);
+    rerender(cx, &view);
+    assert_eq!(done.all(), [true]);
+    open.set(false);
+    rerender(cx, &view);
+    assert_eq!(done.all(), [true, false]);
 }

@@ -57,13 +57,28 @@ impl Thresholds {
     }
 
     fn sane(self) -> Self {
-        let low = self.low.clamp(self.min, self.max);
-        let high = self.high.clamp(low, self.max);
+        let finite = |value: f32, fallback: f32| match value.is_finite() {
+            true => value,
+            false => fallback,
+        };
+        let min = finite(self.min, 0.);
+        let max = finite(self.max, min + 1.).max(min);
+        let low = finite(self.low, min).clamp(min, max);
+        let high = finite(self.high, max).clamp(low, max);
         Self {
+            min,
+            max,
             low,
             high,
-            optimum: self.optimum.clamp(self.min, self.max),
-            ..self
+            optimum: finite(self.optimum, (min + max) / 2.).clamp(min, max),
+        }
+    }
+
+    pub fn value(self, value: f32) -> f32 {
+        let t = self.sane();
+        match value.is_finite() {
+            true => value.clamp(t.min, t.max),
+            false => t.min,
         }
     }
 
@@ -77,7 +92,7 @@ impl Thresholds {
 
     pub fn status(self, value: f32) -> MeterStatus {
         let t = self.sane();
-        let value = value.clamp(t.min, t.max);
+        let value = t.value(value);
         match (t.region(t.optimum), t.region(value)) {
             (best, now) if best == now => MeterStatus::Optimum,
             (Region::Middle, _) | (_, Region::Middle) => MeterStatus::Suboptimal,
@@ -178,13 +193,17 @@ fn themed_indicator(el: Stateful<Div>, snap: &MeterSnapshot, theme: &Theme) -> S
 impl RenderOnce for Meter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
-        let Thresholds { min, max, .. } = self.limits;
-        let value = self.value.clamp(min, max);
-        let span = (max - min).max(f32::EPSILON);
+        let limits = self.limits.sane();
+        let Thresholds { min, max, .. } = limits;
+        let value = limits.value(self.value);
+        let fraction = match max > min {
+            true => (value - min) / (max - min),
+            false => 1.,
+        };
         let snap = MeterSnapshot {
             value,
-            fraction: (value - min) / span,
-            status: self.limits.status(value),
+            fraction,
+            status: limits.status(value),
         };
         let indicator = div()
             .id(part_id(&id, "indicator"))
@@ -305,5 +324,53 @@ mod tests {
             )
         });
         assert_eq!(mark("over-fill").bounds.size.width, px(100.));
+    }
+
+    #[test]
+    fn a_maximum_below_the_minimum_is_the_minimum_and_never_panics() {
+        let inverted = Thresholds {
+            min: 10.,
+            max: 5.,
+            low: 10.,
+            high: 5.,
+            optimum: 7.,
+        };
+        assert_eq!(inverted.value(3.), 10.);
+        assert_eq!(inverted.status(3.), MeterStatus::Optimum);
+        assert_eq!(battery().value(f32::NAN), 0.);
+    }
+
+    #[gpui::test]
+    fn an_inverted_range_or_a_missing_value_renders_without_panicking(cx: &mut TestAppContext) {
+        harness(cx, |_, _| {
+            gpui::div()
+                .w(px(100.))
+                .child(
+                    Meter::new("odd").min(10.).max(5.).value(7.).style_part(
+                        MeterPart::Indicator,
+                        |el, _, _, _| {
+                            el.child(node("odd-fill", Role::GenericContainer).size_full())
+                        },
+                    ),
+                )
+                .child(
+                    Meter::new("nan").max(10.).value(f32::NAN).style_part(
+                        MeterPart::Indicator,
+                        |el, _, _, _| {
+                            el.child(node("nan-fill", Role::GenericContainer).size_full())
+                        },
+                    ),
+                )
+        });
+        assert_eq!(
+            mark("odd-fill").bounds.size.width,
+            px(100.),
+            "a collapsed range reads full"
+        );
+        assert!(
+            crate::foundation::probe::find("nan-fill")
+                .is_none_or(|fill| fill.bounds.size.width == px(0.)),
+            "a missing value draws an empty fill"
+        );
     }
 }

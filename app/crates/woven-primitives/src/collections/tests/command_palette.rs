@@ -107,9 +107,9 @@ fn arrows_skip_group_headers_and_disabled_commands(cx: &mut TestAppContext) {
         Some(Key::from("toggle-sidebar")),
         "the cursor stopped on print or the View header"
     );
-    keys(m.cx, "end");
+    keys(m.cx, "cmd-down");
     assert_eq!(active(&mut m), Some(Key::from("zoom-in")));
-    keys(m.cx, "home");
+    keys(m.cx, "cmd-up");
     assert_eq!(active(&mut m), Some(Key::from("new-tab")));
     keys(m.cx, "up");
     assert_eq!(active(&mut m), Some(Key::from("new-tab")));
@@ -176,6 +176,8 @@ fn composing_blocks_enter_and_escape(cx: &mut TestAppContext) {
     commit(m.cx, &m.input, "zo");
     assert_eq!(active(&mut m), Some(Key::from("zoom-in")));
     keys(m.cx, "escape");
+    assert!(shown("palette-dialog-surface"));
+    keys(m.cx, "escape");
     assert!(!shown("palette-dialog-surface"));
     assert_eq!(text_of(m.cx, &m.input), "", "the query survived closing");
 }
@@ -210,4 +212,37 @@ fn clicking_a_command_runs_it_but_a_disabled_one_does_nothing(cx: &mut TestAppCo
     assert_eq!(mark("palette-open-file").label, "ListBoxOption");
     press(m.cx, "palette-open-file");
     assert_eq!(m.chosen.all(), [Key::from("open-file")]);
+}
+
+#[gpui::test]
+fn home_and_end_stay_in_the_field_for_the_caret(cx: &mut TestAppContext) {
+    let mut m = mount(cx, None);
+    press(m.cx, "open-palette");
+    crate::test_support::type_text(m.cx, "o");
+    let first = active(&mut m);
+    keys(m.cx, "down");
+    let moved = active(&mut m);
+    assert_ne!(moved, first);
+    keys(m.cx, "home end");
+    assert_eq!(active(&mut m), moved, "home or end moved the highlight");
+}
+
+#[gpui::test]
+fn escape_clears_the_text_before_it_closes(cx: &mut TestAppContext) {
+    let mut m = mount(cx, None);
+    press(m.cx, "open-palette");
+    crate::test_support::type_text(m.cx, "zoom");
+    keys(m.cx, "escape");
+    assert!(
+        shown("palette-dialog-surface"),
+        "escape closed instead of clearing"
+    );
+    assert_eq!(text_of(m.cx, &m.input), "");
+    assert_eq!(active(&mut m), Some(Key::from("new-tab")));
+    assert!(
+        !m.opens.all().contains(&false),
+        "clearing asked the owner to close"
+    );
+    keys(m.cx, "escape");
+    assert!(!shown("palette-dialog-surface"));
 }

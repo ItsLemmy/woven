@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Empty, Entity, FocusHandle, InteractiveElement,
-    IntoElement, ParentElement, RenderOnce, Role, Stateful, Subscription, Task, WeakEntity, Window,
+    IntoElement, MouseButton, ParentElement, RenderOnce, Role, Stateful, Subscription, Task,
+    WeakEntity, Window,
 };
 
 use crate::foundation::a11y::node;
@@ -27,6 +28,7 @@ use crate::foundation::window_ui::WindowUi;
 
 pub type SurfaceFn = Rc<dyn Fn(Stateful<Div>, &mut Window, &mut App) -> Stateful<Div>>;
 pub type CloseFn = Rc<dyn Fn(&Close, &mut Window, &mut App)>;
+pub type OpenChangeFn = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct LayerConfig {
@@ -47,6 +49,7 @@ pub struct LayerConfig {
     pub(crate) surface: Option<SurfaceFn>,
     pub(crate) content: Option<OverlayContent>,
     pub(crate) on_close: Option<CloseFn>,
+    pub(crate) on_open_change_complete: Option<OpenChangeFn>,
     pub(crate) also_inside: Vec<AnchorHandle>,
     pub(crate) enter: Duration,
     pub(crate) exit: Duration,
@@ -80,6 +83,7 @@ impl LayerConfig {
             surface: None,
             content: None,
             on_close: None,
+            on_open_change_complete: None,
             also_inside: Vec::new(),
             enter: motion::ms(motion::SMALL),
             exit: motion::ms(motion::SMALL),
@@ -108,7 +112,9 @@ pub struct LayerState {
     ui: Option<Entity<WindowUi>>,
     closer: Option<OnClose>,
     on_close: Option<CloseFn>,
+    on_open_change_complete: Option<OpenChangeFn>,
     requested: Option<Close>,
+    pressed: Rc<Cell<bool>>,
     settling: Option<Settling>,
     timer: Option<Task<()>>,
     activation: Option<Subscription>,
@@ -129,7 +135,9 @@ impl LayerState {
             ui: None,
             closer: None,
             on_close: None,
+            on_open_change_complete: None,
             requested: None,
+            pressed: Rc::default(),
             settling: None,
             timer: None,
             activation: None,
@@ -238,21 +246,38 @@ fn settle(state: &WeakEntity<LayerState>, generation: u32, window: &mut Window, 
     let Some(state) = state.upgrade() else {
         return;
     };
-    let surface = state.update(cx, |s, cx| {
+    let settled = state.update(cx, |s, cx| {
         if s.presence.generation() != generation {
             return None;
         }
         s.timer = None;
         s.presence.settle();
         cx.notify();
-        if s.presence.mounted() {
-            return None;
-        }
-        s.spec = None;
-        s.surface.take()
+        let surface = match s.presence.mounted() {
+            true => None,
+            false => {
+                s.spec = None;
+                s.surface.take()
+            }
+        };
+        Some((
+            surface,
+            s.presence.open(),
+            s.on_open_change_complete.clone(),
+        ))
     });
+    let Some((surface, open, complete)) = settled else {
+        return;
+    };
     if let Some(surface) = surface {
         surface.close(window, cx);
+    }
+    finished(complete, open, window, cx);
+}
+
+fn finished(complete: Option<OpenChangeFn>, open: bool, window: &mut Window, cx: &mut App) {
+    if let Some(complete) = complete {
+        window.defer(cx, move |window, cx| complete(&open, window, cx));
     }
 }
 
@@ -331,7 +356,10 @@ fn opened(
         s.focus_out = focus_out;
         s.presence.set(true, now, still)
     });
-    schedule(state, wait, window, cx);
+    match wait {
+        Some(_) => schedule(state, wait, window, cx),
+        None => finished(cfg.on_open_change_complete.clone(), true, window, cx),
+    }
     if cfg.focus != FocusPolicy::Stay {
         let initial = cfg.initial_focus.clone();
         window.defer(cx, move |window, cx| match initial {
@@ -384,6 +412,8 @@ fn surface_content(cfg: &LayerConfig, state: &LayerState) -> Option<OverlayConte
     let scope = state.scope.clone();
     let settling = state.settling.clone();
     let trap = cfg.focus == FocusPolicy::Trap;
+    let full_press = cfg.modal;
+    let pressed = state.pressed.clone();
     let role = cfg.role;
     let surface_id = part_id(&cfg.id, "surface");
     let user = cfg.content.clone();
@@ -399,15 +429,36 @@ fn surface_content(cfg: &LayerConfig, state: &LayerState) -> Option<OverlayConte
             if let Some(style) = &style {
                 el = style(el, window, cx);
             }
-            let (ui, closer) = (ui.clone(), closer.clone());
-            let el = el.on_mouse_down_out(move |event, window, cx| {
-                let Some(closer) = closer.clone() else {
-                    return;
-                };
-                if ui.update(cx, |ui, _| ui.layers().press_closes(layer, event.position)) {
-                    closer(Close::new(Why::PressOutside, By::Pointer), window, cx);
-                }
-            });
+            let (down_ui, down_closer, down_pressed) =
+                (ui.clone(), closer.clone(), pressed.clone());
+            let (up_ui, up_closer, up_pressed) = (ui.clone(), closer.clone(), pressed.clone());
+            let (inside_down, inside_up) = (pressed.clone(), pressed.clone());
+            let el = el
+                .on_mouse_down_out(move |event, window, cx| {
+                    let closes = event.button == MouseButton::Left
+                        && down_ui
+                            .update(cx, |ui, _| ui.layers().press_closes(layer, event.position));
+                    if full_press {
+                        down_pressed.set(closes);
+                        return;
+                    }
+                    if let (true, Some(closer)) = (closes, down_closer.as_ref()) {
+                        closer(Close::new(Why::PressOutside, By::Pointer), window, cx);
+                    }
+                })
+                .on_mouse_up_out(MouseButton::Left, move |event, window, cx| {
+                    if !up_pressed.replace(false) {
+                        return;
+                    }
+                    let inside = up_ui.update(cx, |ui, _| {
+                        ui.layers().inside_or_above(layer, event.position)
+                    });
+                    if let (false, Some(closer)) = (inside, up_closer.as_ref()) {
+                        closer(Close::new(Why::PressOutside, By::Pointer), window, cx);
+                    }
+                })
+                .capture_any_mouse_down(move |_, _, _| inside_down.set(false))
+                .capture_any_mouse_up(move |_, _, _| inside_up.set(false));
             scope.wrap(trap, el).into_any_element()
         },
     ))
@@ -466,10 +517,12 @@ pub(crate) fn drive(cfg: LayerConfig, window: &mut Window, cx: &mut App) -> AnyE
     let state = keyed(&cfg.id, "layer", window, cx, move |_, cx| {
         LayerState::new(enter, exit, cx)
     });
-    let now = cx.background_executor().now();
+    let now = motion::now(cx);
     let on_close = cfg.on_close.clone();
+    let on_open_change_complete = cfg.on_open_change_complete.clone();
     let was_open = state.update(cx, |s, _| {
         s.on_close = on_close;
+        s.on_open_change_complete = on_open_change_complete;
         s.presence.open()
     });
     match (cfg.open, was_open) {
@@ -582,6 +635,14 @@ impl Popup {
 
     pub fn on_close(mut self, f: impl Fn(&Close, &mut Window, &mut App) + 'static) -> Self {
         self.layer.on_close = Some(Rc::new(f));
+        self
+    }
+
+    pub fn on_open_change_complete(
+        mut self,
+        f: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.layer.on_open_change_complete = Some(Rc::new(f));
         self
     }
 }
@@ -845,12 +906,31 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_press_outside_sends_focus_to_the_fallback(cx: &mut TestAppContext) {
+    fn a_press_outside_leaves_focus_on_what_the_press_focused(cx: &mut TestAppContext) {
         let (open, opener, inside, fallback, cx) = focus_fixture(cx);
         cx.update(|window, cx| opener.focus(window, cx));
         open.set(cx, true);
         assert!(focused_in(cx, &inside));
         cx.simulate_click(point(px(700.), px(500.)), Modifiers::none());
+        cx.run_until_parked();
+        assert!(!open.get());
+        assert!(focused_in(cx, &fallback));
+    }
+
+    #[gpui::test]
+    fn a_window_blur_close_sends_focus_to_the_fallback(cx: &mut TestAppContext) {
+        let (open, opener, inside, fallback, cx) = focus_fixture(cx);
+        cx.update(|window, cx| opener.focus(window, cx));
+        open.set(cx, true);
+        assert!(focused_in(cx, &inside));
+        cx.update(|window, cx| {
+            let ui = WindowUi::of(window, cx);
+            let layer = ui.update(cx, |ui, _| ui.layers().top()).expect("a layer");
+            let close = ui
+                .update(cx, |ui, _| ui.layers().closer(layer))
+                .expect("a closer");
+            close(Close::new(Why::WindowLeft, By::Pointer), window, cx);
+        });
         cx.run_until_parked();
         assert!(!open.get());
         assert!(focused_in(cx, &fallback));

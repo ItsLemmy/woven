@@ -8,6 +8,7 @@ use gpui::{
 
 use crate::foundation::corridor::{HoverCorridor, Verdict};
 use crate::foundation::hover_intent::{HoverGroup, Intent, Next};
+use crate::foundation::motion::now;
 use crate::foundation::popper::AnchorHandle;
 
 pub type KeepOpen = Rc<dyn Fn(&App) -> bool>;
@@ -120,10 +121,6 @@ impl Hovering {
 }
 
 pub type OnHoverChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
-
-fn now(cx: &App) -> Instant {
-    cx.background_executor().now()
-}
 
 fn announce(
     state: &Entity<Hovering>,

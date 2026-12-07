@@ -2,15 +2,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    FocusHandle, InteractiveElement, ParentElement, Role, Styled, TestAppContext,
-    VisualTestContext, div, px,
+    FocusHandle, InteractiveElement, Modifiers, MouseButton, ParentElement, Role, Styled,
+    TestAppContext, VisualTestContext, div, point, px,
 };
 
 use super::{Log, activate, label, shown, trigger};
 use crate::foundation::a11y::node;
 use crate::foundation::dismiss::{By, Close, Why};
 use crate::overlays::dialog::Dialog;
-use crate::test_support::{advance, focused_in, harness, keys, press, redraw};
+use crate::overlays::dropdown_menu::DropdownMenu;
+use crate::overlays::menu::MenuItem;
+use crate::test_support::{advance, focused_in, harness, keys, mark, press, redraw};
 
 fn opener(cx: &mut TestAppContext) -> FocusHandle {
     cx.update(|cx| cx.focus_handle().tab_stop(true))
@@ -142,4 +144,52 @@ fn tab_stays_trapped_inside_an_open_dialog(cx: &mut TestAppContext) {
     }
     assert_eq!(seen, [Some(1), Some(2), Some(0), Some(1)]);
     assert!(!focused_in(cx, &page));
+}
+
+fn with_menu(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    let cx = harness(cx, |_, _| {
+        div().size_full().child(
+            Dialog::new("dlg")
+                .default_open(true)
+                .title("Settings")
+                .content(|_, _, _| {
+                    DropdownMenu::new("dd")
+                        .trigger(trigger("more"))
+                        .menu(|menu, _, _| menu.item(MenuItem::new("reset", "Reset")))
+                }),
+        )
+    });
+    activate(cx);
+    cx
+}
+
+#[gpui::test]
+fn escape_with_a_menu_open_in_the_dialog_closes_only_the_menu(cx: &mut TestAppContext) {
+    let cx = with_menu(cx);
+    press(cx, "more");
+    assert!(shown("dd-menu"));
+    keys(cx, "escape");
+    advance(cx, 1_000);
+    assert!(!shown("dd-menu"));
+    assert!(shown("dlg-surface"));
+    keys(cx, "escape");
+    advance(cx, 1_000);
+    assert!(!shown("dlg-surface"));
+}
+
+#[gpui::test]
+fn pressing_inside_and_releasing_over_the_backdrop_keeps_the_dialog_open(cx: &mut TestAppContext) {
+    let cx = harness(cx, |_, _| {
+        Dialog::new("dlg")
+            .default_open(true)
+            .title("Settings")
+            .content(|_, _, _| node("inside", Role::Button).size(px(30.)))
+    });
+    activate(cx);
+    let (outside, inside) = (point(px(5.), px(5.)), mark("dlg-title").center());
+    cx.simulate_mouse_down(inside, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(outside, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::none());
+    advance(cx, 1_000);
+    assert!(shown("dlg-surface"));
 }

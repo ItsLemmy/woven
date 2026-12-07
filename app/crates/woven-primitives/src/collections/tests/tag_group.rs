@@ -71,7 +71,7 @@ fn names(m: &Mounted<'_>) -> Vec<String> {
 }
 
 #[gpui::test]
-fn backspace_removes_the_focused_tag_and_focus_moves_to_its_neighbour(cx: &mut TestAppContext) {
+fn backspace_removes_the_focused_tag_and_focus_moves_to_the_one_before_it(cx: &mut TestAppContext) {
     let m = mount(cx, SelectionMode::None, tags());
     press(m.cx, "langs-swift");
     keys(m.cx, "backspace");
@@ -79,8 +79,15 @@ fn backspace_removes_the_focused_tag_and_focus_moves_to_its_neighbour(cx: &mut T
     assert_eq!(names(&m), ["rust", "go", "zig"]);
     assert_eq!(
         m.stops.last(),
+        Some(key("rust")),
+        "focus did not move to the tag before the removed one"
+    );
+    keys(m.cx, "home delete");
+    assert_eq!(m.removed.last(), Some(key("rust")));
+    assert_eq!(
+        m.stops.last(),
         Some(key("go")),
-        "focus did not move to the next tag"
+        "removing the first tag did not fall forward to the next one"
     );
     keys(m.cx, "end delete");
     assert_eq!(m.removed.last(), Some(key("zig")));
@@ -89,7 +96,7 @@ fn backspace_removes_the_focused_tag_and_focus_moves_to_its_neighbour(cx: &mut T
         Some(key("go")),
         "removing the last tag did not fall back to the previous one"
     );
-    keys(m.cx, "backspace backspace");
+    keys(m.cx, "backspace");
     assert_eq!(names(&m), Vec::<String>::new());
 }
 
@@ -107,7 +114,11 @@ fn arrows_rove_between_tags_and_skip_disabled_ones(cx: &mut TestAppContext) {
     assert_eq!(m.stops.last(), Some(key("rust")));
     keys(m.cx, "right backspace");
     assert_eq!(m.removed.all(), keys_of(&["go"]));
-    assert_eq!(m.stops.last(), Some(key("zig")));
+    assert_eq!(
+        m.stops.last(),
+        Some(key("rust")),
+        "focus landed on the disabled tag or skipped back past it wrongly"
+    );
     keys(m.cx, "left");
     assert_eq!(
         m.stops.last(),

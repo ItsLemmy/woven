@@ -14,6 +14,7 @@ pub struct SelectionModel {
     mode: SelectionMode,
     selected: BTreeSet<Key>,
     anchor: Option<Key>,
+    base: Option<BTreeSet<Key>>,
 }
 
 fn position(key: &Key, items: &dyn Collection) -> Option<usize> {
@@ -26,6 +27,7 @@ impl SelectionModel {
             mode,
             selected: BTreeSet::new(),
             anchor: None,
+            base: None,
         }
     }
 
@@ -38,6 +40,7 @@ impl SelectionModel {
             return false;
         };
         let before = self.selected.clone();
+        let base = self.base.take();
         match self.mode {
             SelectionMode::None => return false,
             SelectionMode::Single if toggle && self.selected.contains(key) => {
@@ -47,10 +50,13 @@ impl SelectionModel {
             SelectionMode::Single => self.only(key),
             SelectionMode::Multiple => match (range, self.anchor_at(items)) {
                 (true, Some(from)) => {
-                    if !toggle {
-                        self.selected.clear();
-                    }
+                    let base = match toggle {
+                        true => base.unwrap_or_else(|| self.selected.clone()),
+                        false => BTreeSet::new(),
+                    };
+                    self.selected = base.clone();
                     self.selected.extend(span(from, to, items));
+                    self.base = Some(base);
                 }
                 _ if toggle => {
                     if !self.selected.remove(key) {
@@ -69,7 +75,7 @@ impl SelectionModel {
             SelectionMode::Multiple if self.anchor_at(items).is_none() => {
                 self.press(key, false, false, items)
             }
-            SelectionMode::Multiple => self.press(key, false, true, items),
+            SelectionMode::Multiple => self.press(key, true, true, items),
             SelectionMode::Single => self.press(key, false, false, items),
             SelectionMode::None => false,
         }
@@ -86,13 +92,29 @@ impl SelectionModel {
             .collect();
         let changed = all != self.selected;
         self.selected = all;
+        self.base = None;
         changed
+    }
+
+    pub fn toggle_select_all(&mut self, items: &dyn Collection) -> bool {
+        if self.mode != SelectionMode::Multiple || items.is_empty() {
+            return false;
+        }
+        let all = (0..items.len())
+            .map(|ix| items.meta(ix))
+            .filter(|item| item.navigable())
+            .all(|item| self.selected.contains(&item.key));
+        match all {
+            true => self.clear(),
+            false => self.select_all(items),
+        }
     }
 
     pub fn clear(&mut self) -> bool {
         let changed = !self.selected.is_empty();
         self.selected.clear();
         self.anchor = None;
+        self.base = None;
         changed
     }
 
@@ -110,6 +132,7 @@ impl SelectionModel {
 
     pub fn set(&mut self, keys: impl IntoIterator<Item = Key>) {
         self.selected = keys.into_iter().collect();
+        self.base = None;
     }
 
     fn only(&mut self, key: &Key) {
@@ -327,6 +350,62 @@ mod tests {
         items.remove(0);
         assert!(model.press(&key("d"), false, true, &items));
         assert_eq!(chosen(&model), ["d"]);
+    }
+
+    #[test]
+    fn a_second_range_press_replaces_the_first_range_and_keeps_what_was_selected_before_it() {
+        let items = items();
+        let mut model = SelectionModel::new(SelectionMode::Multiple);
+        model.press(&key("e"), true, false, &items);
+        model.press(&key("a"), true, false, &items);
+        assert!(model.press(&key("d"), true, true, &items));
+        assert_eq!(chosen(&model), ["a", "b", "d", "e"]);
+        assert!(model.press(&key("b"), true, true, &items));
+        assert_eq!(chosen(&model), ["a", "b", "e"]);
+    }
+
+    #[test]
+    fn extending_back_over_a_range_keeps_what_was_selected_before_it() {
+        let items = items();
+        let mut model = SelectionModel::new(SelectionMode::Multiple);
+        model.press(&key("e"), true, false, &items);
+        model.press(&key("a"), true, false, &items);
+        assert!(model.extend_to(&key("d"), &items));
+        assert_eq!(chosen(&model), ["a", "b", "d", "e"]);
+        assert!(model.extend_to(&key("b"), &items));
+        assert_eq!(chosen(&model), ["a", "b", "e"]);
+    }
+
+    #[test]
+    fn a_plain_press_after_a_range_starts_a_fresh_base() {
+        let items = items();
+        let mut model = SelectionModel::new(SelectionMode::Multiple);
+        model.press(&key("a"), true, false, &items);
+        model.press(&key("d"), true, true, &items);
+        model.press(&key("e"), false, false, &items);
+        assert!(model.press(&key("d"), true, true, &items));
+        assert_eq!(chosen(&model), ["d", "e"]);
+    }
+
+    #[test]
+    fn toggling_select_all_selects_every_enabled_item_then_clears_them() {
+        let items = items();
+        let mut model = SelectionModel::new(SelectionMode::Multiple);
+        model.press(&key("a"), false, false, &items);
+        assert!(model.toggle_select_all(&items));
+        assert_eq!(chosen(&model), ["a", "b", "d", "e"]);
+        assert!(model.toggle_select_all(&items));
+        assert!(chosen(&model).is_empty());
+        assert!(!model.toggle_select_all(&Vec::<ItemMeta>::new()));
+    }
+
+    #[test]
+    fn toggling_select_all_does_nothing_outside_a_multiple_selection() {
+        let items = items();
+        let mut model = SelectionModel::new(SelectionMode::Single);
+        model.press(&key("a"), false, false, &items);
+        assert!(!model.toggle_select_all(&items));
+        assert_eq!(chosen(&model), ["a"]);
     }
 
     #[test]

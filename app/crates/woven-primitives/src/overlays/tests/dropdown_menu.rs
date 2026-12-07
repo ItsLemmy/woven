@@ -137,15 +137,15 @@ fn checkbox_and_radio_items_keep_their_uncontrolled_values(cx: &mut TestAppConte
     let cx = mount(cx, &seen, &handle);
     press(cx, "edit");
     press(cx, "dd-menu-wrap");
+    press(cx, "edit");
     advance(cx, 1_000);
     press(cx, "edit");
     press(cx, "dd-menu-wrap");
     assert_eq!(seen.checks.all(), [true, false]);
-    advance(cx, 1_000);
-    press(cx, "edit");
     press(cx, "dd-menu-compact");
     assert_eq!(seen.radios.all(), ["compact"]);
-    assert_eq!(seen.closes.len(), 3);
+    assert!(shown("dd-menu"));
+    assert_eq!(seen.closes.all(), [Close::new(Why::Toggled, By::Pointer)]);
 }
 
 #[gpui::test]

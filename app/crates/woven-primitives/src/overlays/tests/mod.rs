@@ -3,6 +3,7 @@ mod context_menu;
 mod dialog;
 mod dropdown_menu;
 mod hover_card;
+mod menu;
 mod menubar;
 mod popover;
 mod sheet;
@@ -37,10 +38,6 @@ impl<T: Clone> Log<T> {
 
     pub fn all(&self) -> Vec<T> {
         self.0.borrow().clone()
-    }
-
-    pub fn len(&self) -> usize {
-        self.0.borrow().len()
     }
 }
 

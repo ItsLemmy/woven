@@ -1,10 +1,13 @@
 use std::time::Duration;
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{
+    Entity, FocusHandle, InteractiveElement, ParentElement, Styled, TestAppContext,
+    VisualTestContext, div,
+};
 
-use super::{Log, activate, away, label, shown};
+use super::{Log, activate, away, label, shown, trigger};
 use crate::overlays::toast::{Toast, ToastId, ToastRegion, ToastVariant, Toaster};
-use crate::test_support::{advance, focused_in, harness, hover, keys, mount, press};
+use crate::test_support::{advance, focused_in, harness, hover, keys, mark, mount, press};
 
 fn toaster(cx: &mut VisualTestContext) -> Entity<Toaster> {
     cx.update(|window, cx| Toaster::of(window, cx))
@@ -99,10 +102,10 @@ fn only_max_visible_toasts_show_and_the_queue_advances(cx: &mut TestAppContext) 
     for title in ["One", "Two", "Three"] {
         show(cx, Toast::new(title).persistent());
     }
-    assert!(shown("toasts-toast-1") && shown("toasts-toast-2"));
-    assert!(!shown("toasts-toast-3"));
-    press(cx, "toasts-toast-1-close");
-    assert!(shown("toasts-toast-3"));
+    assert!(shown("toasts-toast-3") && shown("toasts-toast-2"));
+    assert!(!shown("toasts-toast-1"), "the oldest waits for room");
+    press(cx, "toasts-toast-3-close");
+    assert!(shown("toasts-toast-1"));
     assert!(!timer(cx), "persistent toasts never start a timer");
 }
 
@@ -121,7 +124,7 @@ fn f8_focuses_the_region_and_error_toasts_are_alerts(cx: &mut TestAppContext) {
     keys(cx, "f8");
     let toaster = toaster(cx);
     let region = cx.read(|cx| toaster.read(cx).region_focus().clone());
-    assert!(focused_in(cx, &region));
+    assert!(cx.update(|window, cx| region.contains_focused(window, cx)));
     assert!(!timer(cx), "focus within the region pauses expiry");
     advance(cx, 5_000);
     assert!(shown("toasts-toast-1"));
@@ -134,4 +137,84 @@ fn an_idle_region_never_renders_again(cx: &mut TestAppContext) {
     advance(cx, 60 * 60 * 1000);
     assert_eq!(cx.read(|cx| view.read(cx).renders().count()), before);
     assert!(!timer(cx));
+}
+
+fn with_page(cx: &mut TestAppContext) -> (&mut VisualTestContext, FocusHandle) {
+    let page: FocusHandle = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let p = page.clone();
+    let cx = harness(cx, move |_, _| {
+        div()
+            .size_full()
+            .child(trigger("before").track_focus(&p))
+            .child(ToastRegion::new("toasts"))
+    });
+    activate(cx);
+    cx.update(|window, cx| page.focus(window, cx));
+    (cx, page)
+}
+
+#[gpui::test]
+fn newer_toasts_come_first(cx: &mut TestAppContext) {
+    let cx = harness(cx, |_, _| ToastRegion::new("toasts"));
+    activate(cx);
+    show(cx, Toast::new("Saved").persistent());
+    show(cx, Toast::new("Synced").persistent());
+    let (older, newer) = (mark("toasts-toast-1").bounds, mark("toasts-toast-2").bounds);
+    assert!(newer.top() < older.top());
+}
+
+#[gpui::test]
+fn f8_again_returns_focus_where_it_was(cx: &mut TestAppContext) {
+    let (cx, page) = with_page(cx);
+    show(cx, Toast::new("Saved").persistent());
+    keys(cx, "f8");
+    assert!(!focused_in(cx, &page));
+    keys(cx, "f8");
+    assert!(focused_in(cx, &page));
+}
+
+#[gpui::test]
+fn escape_closes_the_focused_toast_then_the_next_then_returns_focus(cx: &mut TestAppContext) {
+    let (cx, page) = with_page(cx);
+    show(cx, Toast::new("Saved").persistent());
+    show(cx, Toast::new("Synced").persistent());
+    keys(cx, "f8");
+    keys(cx, "escape");
+    assert!(!shown("toasts-toast-2"), "the newest had focus");
+    assert!(shown("toasts-toast-1"));
+    assert!(!focused_in(cx, &page), "focus moved to the next toast");
+    keys(cx, "escape");
+    assert!(!shown("toasts-toast-1"));
+    assert!(focused_in(cx, &page));
+}
+
+#[gpui::test]
+fn a_toast_that_cannot_be_dismissed_ignores_escape(cx: &mut TestAppContext) {
+    let (cx, _) = with_page(cx);
+    show(cx, Toast::new("Required").persistent().dismissible(false));
+    keys(cx, "f8 escape");
+    advance(cx, 1_000);
+    assert!(shown("toasts-toast-1"));
+}
+
+#[gpui::test]
+fn updating_a_showing_toast_changes_it_in_place(cx: &mut TestAppContext) {
+    let cx = harness(cx, |_, _| ToastRegion::new("toasts"));
+    activate(cx);
+    let id = show(cx, Toast::new("Uploading").persistent());
+    let toaster = toaster(cx);
+    let updated = cx.update(|_, cx| {
+        toaster.update(cx, |t, cx| {
+            t.update(
+                id,
+                Toast::new("Uploaded").duration(Duration::from_millis(1_000)),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    assert!(updated);
+    assert_eq!(cx.read(|cx| toaster.read(cx).ids()), [id]);
+    advance(cx, 1_000);
+    assert!(!shown("toasts-toast-1"));
 }

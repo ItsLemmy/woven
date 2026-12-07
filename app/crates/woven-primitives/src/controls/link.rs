@@ -6,8 +6,9 @@ use gpui::{
     Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
-use crate::controls::support::{RenderFn, focus_handle, focusable, render_fn};
+use crate::controls::support::{RenderFn, focusable, render_fn};
 use crate::foundation::a11y::node;
+use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
 use crate::foundation::press::{OnPress, pressable};
 use crate::foundation::styling::Styling;

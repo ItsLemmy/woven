@@ -17,8 +17,8 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, StyledText, TextLayout, Window, actions, div,
 };
 
-use crate::controls::support::Callback;
 use crate::foundation::a11y::node;
+use crate::foundation::bind::Callback;
 use crate::foundation::bind::keyed;
 use crate::foundation::styling::Styling;
 use crate::foundation::theme::Theme;

@@ -106,6 +106,14 @@ impl Modal {
         self.layer.on_close = Some(Rc::new(f));
         self
     }
+
+    pub fn on_open_change_complete(
+        mut self,
+        f: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.layer.on_open_change_complete = Some(Rc::new(f));
+        self
+    }
 }
 
 impl RenderOnce for Modal {

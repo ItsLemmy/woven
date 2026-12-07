@@ -8,12 +8,14 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div,
 };
 
-use crate::collections::support::{OnKey, OnKeys, Slice, Subset, item_id, part, typed};
+use crate::collections::support::{Slice, Subset, part, typed};
+use crate::collections::{CollapseDeep, ExpandDeep, Space};
 use crate::foundation::a11y::node;
 use crate::foundation::actions::{
     Activate, Collapse, Expand, ExtendDown, ExtendFirst, ExtendLast, ExtendUp, MoveDown, MoveFirst,
     MoveLast, MoveUp, PageDown, PageUp, SelectAll, WP_LIST, WP_TREE,
 };
+use crate::foundation::bind::Callback;
 use crate::foundation::bind::keyed;
 use crate::foundation::collection::{
     Collection, CollectionNav, ItemMeta, Key, NavKey, TreeMove, has_children, parent_of,
@@ -21,7 +23,9 @@ use crate::foundation::collection::{
 };
 use crate::foundation::highlight::Highlight;
 use crate::foundation::modality::focus_ring;
+use crate::foundation::motion;
 use crate::foundation::selection::{SelectionMode, SelectionModel};
+use crate::foundation::styling::item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::foundation::typeahead::TypeAhead;
@@ -147,11 +151,12 @@ pub struct Tree {
     items: Rc<[ItemMeta]>,
     mode: SelectionMode,
     default_expanded: Vec<Key>,
-    on_activate: Option<OnKey>,
-    on_expanded_change: Option<OnKeys>,
-    on_selection_change: Option<OnKeys>,
+    on_activate: Option<Callback<Key>>,
+    on_expanded_change: Option<Callback<[Key]>>,
+    on_selection_change: Option<Callback<[Key]>>,
     render_item: Option<RenderTreeItem>,
     disabled: bool,
+    expand_on_press: bool,
     label: Option<SharedString>,
     indent: Option<Pixels>,
     styling: Styling<TreeSnapshot, TreePart>,
@@ -175,6 +180,7 @@ impl Tree {
             on_selection_change: None,
             render_item: None,
             disabled: false,
+            expand_on_press: true,
             label: None,
             indent: None,
             styling: Styling::new(),
@@ -240,6 +246,11 @@ impl Tree {
         self
     }
 
+    pub fn expand_on_press(mut self, expand: bool) -> Self {
+        self.expand_on_press = expand;
+        self
+    }
+
     pub fn indent(mut self, indent: Pixels) -> Self {
         self.indent = Some(indent);
         self
@@ -250,10 +261,12 @@ impl Tree {
 struct Ctl {
     state: Entity<TreeState>,
     items: Rc<[ItemMeta]>,
+    focusable: Rc<[ItemMeta]>,
     rows: Rc<[usize]>,
-    on_activate: Option<OnKey>,
-    on_expanded: Option<OnKeys>,
-    on_selection: Option<OnKeys>,
+    expand_on_press: bool,
+    on_activate: Option<Callback<Key>>,
+    on_expanded: Option<Callback<[Key]>>,
+    on_selection: Option<Callback<[Key]>>,
 }
 
 impl Ctl {
@@ -277,19 +290,104 @@ impl Ctl {
         }
     }
 
+    fn current_ix(&self, cx: &App) -> Option<usize> {
+        self.active_ix(cx).or_else(|| {
+            let state = self.state.read(cx);
+            (self.rows.iter().copied())
+                .find(|&ix| {
+                    self.items[ix].navigable() && state.model.is_selected(&self.items[ix].key)
+                })
+                .or_else(|| self.rows.first().copied())
+        })
+    }
+
     fn walk(&self, to: NavKey, extend: bool, window: &mut Window, cx: &mut App) {
-        let at = self.active_ix(cx);
+        let at = self.current_ix(cx);
         let found = {
             let state = self.state.read(cx);
             let open = |key: &Key| state.expanded.contains(key);
-            CollectionNav::tree().tree_step(to, at, &Slice(&self.items), &open)
+            CollectionNav::tree().tree_step(to, at, &Slice(&self.focusable), &open)
         };
+        let up = |ix: usize| parent_of(&Slice(&self.items), ix);
         match found {
             Some(TreeMove::Focus(ix)) => self.go(ix, extend, window, cx),
-            Some(TreeMove::Expand(ix)) => self.set_open(&[ix], true, window, cx),
-            Some(TreeMove::Collapse(ix)) => self.set_open(&[ix], false, window, cx),
-            None => {}
+            Some(TreeMove::Expand(ix)) if !self.items[ix].disabled => {
+                self.set_open(&[ix], true, window, cx)
+            }
+            Some(TreeMove::Collapse(ix)) if !self.items[ix].disabled => {
+                self.set_open(&[ix], false, window, cx)
+            }
+            Some(TreeMove::Collapse(ix)) => {
+                if let Some(parent) = up(ix) {
+                    self.go(parent, false, window, cx);
+                }
+            }
+            _ => {}
         }
+    }
+
+    fn deep(&self, open: bool, window: &mut Window, cx: &mut App) {
+        let Some(at) = self.active_ix(cx) else {
+            return;
+        };
+        let view = Slice(&self.items);
+        if self.items[at].disabled || !has_children(&view, at) {
+            return;
+        }
+        let level = self.items[at].level;
+        let branches: Vec<usize> = std::iter::once(at)
+            .chain((at + 1..self.items.len()).take_while(|&ix| self.items[ix].level > level))
+            .filter(|&ix| has_children(&view, ix) && !self.items[ix].disabled)
+            .collect();
+        self.set_open(&branches, open, window, cx);
+    }
+
+    fn toggle_all(&self, window: &mut Window, cx: &mut App) {
+        self.commit(window, cx, |model, view| model.toggle_select_all(view));
+    }
+
+    fn press(&self, ix: usize, toggle: bool, range: bool, window: &mut Window, cx: &mut App) {
+        let key = self.items[ix].key.clone();
+        let focus = self.state.update(cx, |s, cx| {
+            s.highlight.keyboard(&key);
+            cx.notify();
+            s.focus.clone()
+        });
+        window.focus(&focus, cx);
+        if self.items[ix].disabled {
+            return;
+        }
+        let multiple = self.state.read(cx).model.mode() == SelectionMode::Multiple;
+        self.commit(window, cx, |model, view| {
+            model.press(&key, toggle || multiple, range, view)
+        });
+        if range {
+            return;
+        }
+        if self.expand_on_press && has_children(&Slice(&self.items), ix) {
+            self.toggle(ix, window, cx);
+        }
+        if let Some(on_activate) = self.on_activate.clone() {
+            on_activate(&key, window, cx);
+        }
+    }
+
+    fn space(&self, window: &mut Window, cx: &mut App) {
+        let now = motion::now(cx);
+        if self.state.read(cx).typeahead.typing(now) {
+            if self.type_ahead(" ", window, cx) {
+                return;
+            }
+            self.state.update(cx, |s, _| s.typeahead.reset());
+        }
+        let Some(ix) = self.current_ix(cx).filter(|&ix| !self.items[ix].disabled) else {
+            return;
+        };
+        let key = self.items[ix].key.clone();
+        self.go(ix, false, window, cx);
+        self.commit(window, cx, |model, view| {
+            model.press(&key, true, false, view)
+        });
     }
 
     fn set_open(&self, ixs: &[usize], open: bool, window: &mut Window, cx: &mut App) {
@@ -351,20 +449,11 @@ impl Ctl {
         }
     }
 
-    fn activate(&self, key: &Key, toggle: bool, range: bool, window: &mut Window, cx: &mut App) {
-        self.commit(window, cx, |model, view| {
-            model.press(key, toggle, range, view)
-        });
-        if !range && let Some(on_activate) = self.on_activate.clone() {
-            on_activate(key, window, cx);
-        }
-    }
-
     fn type_ahead(&self, text: &str, window: &mut Window, cx: &mut App) -> bool {
-        let now = cx.background_executor().now();
-        let at = (self.active_ix(cx)).and_then(|ix| self.rows.iter().position(|&row| row == ix));
+        let now = motion::now(cx);
+        let at = (self.current_ix(cx)).and_then(|ix| self.rows.iter().position(|&row| row == ix));
         let rows = self.rows.clone();
-        let items = self.items.clone();
+        let items = self.focusable.clone();
         let found = self.state.update(cx, |s, _| {
             let view = Subset {
                 items: &items,
@@ -403,6 +492,7 @@ fn wire(el: Stateful<Div>, ctl: &Ctl, focus: &FocusHandle) -> Stateful<Div> {
         on(NavKey::Last, true),
     );
     let (all, activate, typing) = (ctl.clone(), ctl.clone(), ctl.clone());
+    let (space, deeper, shallower) = (ctl.clone(), ctl.clone(), ctl.clone());
     el.track_focus(focus)
         .key_context(format!("{WP_LIST} {WP_TREE}").as_str())
         .on_action(move |_: &MoveUp, window, cx| up(window, cx))
@@ -417,16 +507,15 @@ fn wire(el: Stateful<Div>, ctl: &Ctl, focus: &FocusHandle) -> Stateful<Div> {
         .on_action(move |_: &ExtendDown, window, cx| grow_down(window, cx))
         .on_action(move |_: &ExtendFirst, window, cx| grow_first(window, cx))
         .on_action(move |_: &ExtendLast, window, cx| grow_last(window, cx))
-        .on_action(move |_: &SelectAll, window, cx| {
-            all.commit(window, cx, |model, view| model.select_all(view))
-        })
+        .on_action(move |_: &SelectAll, window, cx| all.toggle_all(window, cx))
         .on_action(move |_: &Activate, window, cx| {
-            if let Some(ix) = activate.active_ix(cx) {
-                let key = activate.items[ix].key.clone();
-                let toggle = activate.state.read(cx).model.mode() == SelectionMode::Multiple;
-                activate.activate(&key, toggle, false, window, cx);
+            if let Some(ix) = activate.current_ix(cx) {
+                activate.press(ix, false, false, window, cx);
             }
         })
+        .on_action(move |_: &Space, window, cx| space.space(window, cx))
+        .on_action(move |_: &ExpandDeep, window, cx| deeper.deep(true, window, cx))
+        .on_action(move |_: &CollapseDeep, window, cx| shallower.deep(false, window, cx))
         .on_key_down(move |event, window, cx| {
             let Some(text) = typed(event) else {
                 return;
@@ -483,26 +572,24 @@ fn tree_row(rows: &Rows, ix: usize, window: &mut Window, cx: &mut App) -> AnyEle
         cx,
     );
     el = el.pl(indent + theme.space.sm);
+    if !rows.snap.disabled {
+        let pressed = ctl.clone();
+        el = el.on_click(move |click, window, cx| {
+            let held = click.modifiers();
+            pressed.press(ix, held.secondary(cx), held.shift, window, cx);
+        });
+    }
     if !shown.disabled {
-        let (moved, pressed) = (ctl.clone(), ctl.clone());
-        let (hovered, clicked) = (item.key.clone(), item.key.clone());
-        el = el
-            .on_mouse_move(move |event, _, cx| {
-                let changed = (moved.state).update(cx, |s, _| {
-                    s.highlight.pointer_moved(&hovered, event.position)
-                });
-                if changed {
-                    moved.state.update(cx, |_, cx| cx.notify());
-                }
-            })
-            .on_click(move |click, window, cx| {
-                let held = click.modifiers();
-                pressed.state.update(cx, |s, cx| {
-                    s.highlight.keyboard(&clicked);
-                    cx.notify();
-                });
-                pressed.activate(&clicked, held.secondary(cx), held.shift, window, cx);
+        let moved = ctl.clone();
+        let hovered = item.key.clone();
+        el = el.on_mouse_move(move |event, _, cx| {
+            let changed = (moved.state).update(cx, |s, _| {
+                s.highlight.pointer_moved(&hovered, event.position)
             });
+            if changed {
+                moved.state.update(cx, |_, cx| cx.notify());
+            }
+        });
     }
     let chevron = rows
         .styling
@@ -519,6 +606,13 @@ fn tree_row(rows: &Rows, ix: usize, window: &mut Window, cx: &mut App) -> AnyEle
             el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
+                    let key = toggled.items[ix].key.clone();
+                    let focus = toggled.state.update(cx, |s, cx| {
+                        s.highlight.keyboard(&key);
+                        cx.notify();
+                        s.focus.clone()
+                    });
+                    window.focus(&focus, cx);
                     toggled.toggle(ix, window, cx);
                 })
         })
@@ -590,17 +684,36 @@ impl RenderOnce for Tree {
                 s.scroll.clone(),
             )
         });
+        let focused = focus.is_focused(window);
+        let active = match (active, focused && !self.disabled) {
+            (None, true) => state.update(cx, |s, _| {
+                let ix = (rows.iter().copied())
+                    .find(|&ix| items[ix].navigable() && s.model.is_selected(&items[ix].key))
+                    .or_else(|| rows.first().copied())?;
+                s.highlight.keyboard(&items[ix].key);
+                Some(items[ix].key.clone())
+            }),
+            (active, _) => active,
+        };
         let snap = TreeSnapshot {
             disabled: self.disabled,
-            focused: focus.is_focused(window),
+            focused,
             mode,
             active,
             visible: rows.len(),
         };
+        let focusable: Rc<[ItemMeta]> = match items.iter().any(|item| item.disabled) {
+            true => (items.iter())
+                .map(|item| item.clone().disabled(false))
+                .collect(),
+            false => items.clone(),
+        };
         let ctl = Ctl {
             state,
             items,
+            focusable,
             rows: rows.clone(),
+            expand_on_press: self.expand_on_press,
             on_activate: self.on_activate.clone(),
             on_expanded: self.on_expanded_change.clone(),
             on_selection: self.on_selection_change.clone(),

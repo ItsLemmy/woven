@@ -6,14 +6,18 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 
-use crate::controls::support::{Callback, TextHooks, focus_input, text_input, wire_text};
 use crate::controls::text_field::{InputConfig, configure, focus_on_click, input_box};
 use crate::foundation::a11y::node;
+use crate::foundation::bind::Callback;
 use crate::foundation::press::{OnPress, pressable};
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
+use crate::text::TextHooks;
+use crate::text::focus_input;
+use crate::text::keyed_input;
 use crate::text::keys::Cancel;
+use crate::text::wire_text;
 use crate::text::{TextInput, TextMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +120,7 @@ fn clear(
 
 impl RenderOnce for SearchField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let input = text_input(&self.id, self.state.as_ref(), window, cx);
+        let input = keyed_input(&self.id, self.state.as_ref(), window, cx);
         configure(
             &input,
             InputConfig {

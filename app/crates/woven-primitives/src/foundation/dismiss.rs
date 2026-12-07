@@ -54,7 +54,7 @@ impl Close {
     pub fn gives_back(&self) -> bool {
         matches!(
             self.why,
-            Why::Escape | Why::Toggled | Why::CloseCommand | Why::Chosen
+            Why::Escape | Why::Toggled | Why::CloseCommand | Why::PressOutside | Why::Chosen
         )
     }
 }
@@ -204,6 +204,7 @@ impl DismissStack {
         };
         self.layers[ix].options.dismiss_on.press_outside
             && !self.blocked_at(ix)
+            && !self.shielded_at(ix)
             && !self.inside_from(ix, at)
     }
 
@@ -245,6 +246,14 @@ impl DismissStack {
         self.layers[ix + 1..]
             .iter()
             .any(|above| above.options.modal)
+    }
+
+    fn shielded_at(&self, ix: usize) -> bool {
+        self.layers[ix].options.modal
+            && self.layers[ix + 1..].iter().any(|above| {
+                let on = above.options.dismiss_on;
+                on.press_outside && on.escape != Escape::Observe
+            })
     }
 
     fn inside_from(&self, ix: usize, at: Point<Pixels>) -> bool {
@@ -335,11 +344,18 @@ mod tests {
             .collect();
         assert_eq!(
             giving,
-            [Why::Escape, Why::Toggled, Why::CloseCommand, Why::Chosen]
+            [
+                Why::Escape,
+                Why::Toggled,
+                Why::CloseCommand,
+                Why::PressOutside,
+                Why::Chosen
+            ]
         );
         for by in [By::Pointer, By::Keyboard, By::Code, By::Assistive] {
             assert!(Close::new(Why::Chosen, by).gives_back());
-            assert!(!Close::new(Why::PressOutside, by).gives_back());
+            assert!(Close::new(Why::PressOutside, by).gives_back());
+            assert!(!Close::new(Why::FocusLeft, by).gives_back());
         }
     }
 
@@ -475,6 +491,34 @@ mod tests {
         let in_modal = at(200., 200.);
         assert!(stack.press_closes(menu.id(), in_modal));
         assert!(!stack.press_closes(modal.id(), in_modal));
+    }
+
+    #[test]
+    fn a_press_outside_a_modal_with_a_menu_above_closes_only_the_menu() {
+        let mut stack = DismissStack::default();
+        let modal = stack.push(layer(rect(100., 100., 200., 200.), DismissOn::MODAL, true));
+        let menu = stack.push(layer(rect(120., 120., 50., 50.), DismissOn::MENU, false));
+        let backdrop = at(5., 5.);
+        assert!(stack.press_closes(menu.id(), backdrop));
+        assert!(!stack.press_closes(modal.id(), backdrop));
+        drop(menu);
+        assert!(stack.press_closes(modal.id(), backdrop));
+    }
+
+    #[test]
+    fn a_tooltip_above_a_modal_never_shields_it_from_an_outside_press() {
+        let mut stack = DismissStack::default();
+        let modal = stack.push(layer(rect(100., 100., 200., 200.), DismissOn::MODAL, true));
+        let _tooltip = stack.push(layer(rect(120., 120., 50., 20.), DismissOn::TOOLTIP, false));
+        assert!(stack.press_closes(modal.id(), at(5., 5.)));
+    }
+
+    #[test]
+    fn a_layer_that_stays_on_outside_presses_never_shields_the_modal_below() {
+        let mut stack = DismissStack::default();
+        let modal = stack.push(layer(rect(100., 100., 200., 200.), DismissOn::MODAL, true));
+        let _pinned = stack.push(layer(rect(120., 120., 50., 50.), DismissOn::ALERT, false));
+        assert!(stack.press_closes(modal.id(), at(5., 5.)));
     }
 
     #[test]

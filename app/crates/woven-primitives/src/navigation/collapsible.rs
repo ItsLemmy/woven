@@ -6,10 +6,13 @@ use gpui::{
 
 use crate::foundation::a11y::node;
 use crate::foundation::bind::{Controlled, keyed};
+use crate::foundation::motion::Transition;
+use crate::foundation::motion::drive;
+use crate::foundation::motion::reveal;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
-use crate::navigation::support::{Render, Transition, drive, render_fn, reveal};
+use crate::navigation::support::{Render, render_fn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollapsiblePart {
@@ -153,9 +156,9 @@ impl RenderOnce for Collapsible {
         let trigger = node(part_id(&id, "trigger"), Role::Button)
             .aria_expanded(open)
             .when(!label.is_empty(), |el| el.aria_label(label.clone()))
+            .track_focus(&focus)
             .when(!self.disabled, |el| {
-                el.track_focus(&focus)
-                    .on_click(move |_, window, cx| bound.set(!open, window, cx))
+                el.on_click(move |_, window, cx| bound.set(!open, window, cx))
             })
             .child(chevron)
             .child(label)
@@ -209,8 +212,8 @@ mod tests {
 
     use super::*;
     use crate::foundation::probe;
-    use crate::navigation::support::testing::{tab, tap};
-    use crate::test_support::{advance, harness, mark, mount, press, redraw};
+    use crate::navigation::support::testing::tab;
+    use crate::test_support::{advance, harness, mark, mount, press, redraw, tap};
 
     type Log = Rc<RefCell<Vec<bool>>>;
 
@@ -279,12 +282,19 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_disabled_collapsible_ignores_presses_and_takes_no_tab_stop(cx: &mut TestAppContext) {
+    fn a_disabled_collapsible_keeps_its_tab_stop_but_ignores_presses_and_keys(
+        cx: &mut TestAppContext,
+    ) {
         let (log, cx) = with(cx, |log| details(log).disabled(true).default_open(true));
         assert!(shown());
         press(cx, "more-trigger");
         tab(cx);
+        assert!(
+            cx.update(|window, cx| window.focused(cx).is_some()),
+            "the disabled trigger stayed focusable"
+        );
         tap(cx, "enter");
+        tap(cx, "space");
         assert!(log.borrow().is_empty());
         assert_eq!(mark("more-trigger").label, "Button");
         assert_eq!(mark("more-content").label, "Region");

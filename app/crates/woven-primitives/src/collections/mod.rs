@@ -20,9 +20,21 @@ pub use tree::{Tree, TreeState};
 
 use gpui::{App, Global, KeyBinding, actions};
 
-use crate::foundation::actions::{MoveDown, MoveUp, PageDown, PageUp};
+use crate::foundation::actions::{
+    MoveDown, MoveFirst, MoveLast, MoveUp, PageDown, PageUp, WP_LIST, WP_TREE,
+};
 
-actions!(woven_collections, [Remove]);
+actions!(
+    woven_collections,
+    [
+        Remove,
+        Space,
+        ExtendHere,
+        ExpandDeep,
+        CollapseDeep,
+        ChooseClose
+    ]
+);
 
 pub const WP_SEARCH_LIST: &str = "WpSearchList";
 pub const WP_TAG_GROUP: &str = "WpTagGroup";
@@ -34,7 +46,16 @@ impl Global for Installed {}
 pub fn bindings() -> Vec<KeyBinding> {
     let search = Some(WP_SEARCH_LIST);
     let tags = Some(WP_TAG_GROUP);
+    let list = Some(WP_LIST);
+    let tree = Some(WP_TREE);
     vec![
+        KeyBinding::new("space", Space, list),
+        KeyBinding::new("shift-space", ExtendHere, list),
+        KeyBinding::new("alt-up", ChooseClose, list),
+        KeyBinding::new("alt-right", ExpandDeep, tree),
+        KeyBinding::new("alt-left", CollapseDeep, tree),
+        KeyBinding::new("cmd-up", MoveFirst, search),
+        KeyBinding::new("cmd-down", MoveLast, search),
         KeyBinding::new("up", MoveUp, search),
         KeyBinding::new("down", MoveDown, search),
         KeyBinding::new("pageup", PageUp, search),

@@ -2,6 +2,8 @@ use std::time::{Duration, Instant};
 
 use gpui::App;
 
+use crate::foundation::motion;
+
 pub const SETTLING: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug)]
@@ -19,7 +21,7 @@ impl Settling {
     }
 
     pub fn start(&mut self, cx: &App) {
-        self.start_at(cx.background_executor().now());
+        self.start_at(motion::now(cx));
     }
 
     pub fn start_at(&mut self, now: Instant) {
@@ -27,7 +29,7 @@ impl Settling {
     }
 
     pub fn settled(&self, cx: &App) -> bool {
-        self.settled_at(cx.background_executor().now())
+        self.settled_at(motion::now(cx))
     }
 
     pub fn settled_at(&self, now: Instant) -> bool {
@@ -35,7 +37,7 @@ impl Settling {
     }
 
     pub fn remaining(&self, cx: &App) -> Option<Duration> {
-        self.remaining_at(cx.background_executor().now())
+        self.remaining_at(motion::now(cx))
     }
 
     pub fn remaining_at(&self, now: Instant) -> Option<Duration> {

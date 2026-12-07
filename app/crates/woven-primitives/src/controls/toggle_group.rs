@@ -7,8 +7,7 @@ use gpui::{
 };
 
 use crate::controls::support::{
-    Choice, ControlSize, RenderFn, Rove, child_id, go, latest, ordered, render_fn, rove_on, roving,
-    roving_handle,
+    Choice, ControlSize, RenderFn, ordered, render_fn, roving, roving_handle,
 };
 use crate::controls::toggle::{ToggleSnapshot, themed_root as themed_toggle};
 use crate::foundation::a11y::{in_set, node, orientation, toggled};
@@ -18,8 +17,12 @@ use crate::foundation::actions::{
 use crate::foundation::bind::Controlled;
 use crate::foundation::collection::Key;
 use crate::foundation::press::{OnPress, pressable};
+use crate::foundation::roving::Rove;
+use crate::foundation::roving::focus_key;
+use crate::foundation::roving::rove_on;
 use crate::foundation::selection::SelectionMode;
 use crate::foundation::styling::Styling;
+use crate::foundation::styling::item_id;
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
 
@@ -54,6 +57,9 @@ pub struct ToggleGroup {
     mode: SelectionMode,
     label: Option<SharedString>,
     vertical: bool,
+    rtl: bool,
+    looping: bool,
+    deselectable: bool,
     disabled: bool,
     size: ControlSize,
     render_item: Option<RenderFn<ToggleGroupSnapshot>>,
@@ -74,6 +80,9 @@ impl ToggleGroup {
             mode: SelectionMode::Single,
             label: None,
             vertical: false,
+            rtl: false,
+            looping: true,
+            deselectable: true,
             disabled: false,
             size: ControlSize::default(),
             render_item: None,
@@ -135,6 +144,21 @@ impl ToggleGroup {
         self
     }
 
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
+    pub fn loop_focus(mut self, looping: bool) -> Self {
+        self.looping = looping;
+        self
+    }
+
+    pub fn deselectable(mut self, deselectable: bool) -> Self {
+        self.deselectable = deselectable;
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -170,7 +194,18 @@ pub fn toggle_in(mode: SelectionMode, choices: &[Choice], current: &[Key], key: 
 impl RenderOnce for ToggleGroup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let bound = self.values.bind(&self.id, window, cx);
-        let roving = roving(&self.id, &self.choices, self.disabled, None, window, cx);
+        let reachable: Vec<Choice> = (self.choices.iter())
+            .map(|choice| Choice::new(choice.key.clone(), choice.label.clone(), false))
+            .collect();
+        let roving = roving(&self.id, &reachable, false, None, window, cx);
+        let first_pressed = (self.choices.iter())
+            .find(|choice| bound.get().contains(&choice.key))
+            .map(|choice| choice.key.clone());
+        roving.update(cx, |roving, _| {
+            if let (None, Some(key)) = (roving.current(), first_pressed) {
+                roving.set_current(&key);
+            }
+        });
         let snap = ToggleGroupSnapshot {
             mode: self.mode,
             pressed: (self.choices.iter())
@@ -186,18 +221,26 @@ impl RenderOnce for ToggleGroup {
             .key_context(WP_ROVING)
             .when_some(self.label, |el, label| el.aria_label(label));
         let root = orientation(root, self.vertical);
-        let (back, ahead) = match self.vertical {
-            true => (
+        let (back, ahead) = match (self.vertical, self.rtl) {
+            (true, _) => (
                 rove_on::<MoveUp> as fn(_, &_, _) -> _,
                 rove_on::<MoveDown> as fn(_, &_, _) -> _,
             ),
-            false => (
+            (false, false) => (
                 rove_on::<MoveLeft> as fn(_, &_, _) -> _,
                 rove_on::<MoveRight> as fn(_, &_, _) -> _,
             ),
+            (false, true) => (
+                rove_on::<MoveRight> as fn(_, &_, _) -> _,
+                rove_on::<MoveLeft> as fn(_, &_, _) -> _,
+            ),
         };
-        let root = back(root, &roving, Rove::Step(-1));
-        let root = ahead(root, &roving, Rove::Step(1));
+        let (prev, next) = match self.looping {
+            true => (Rove::Step(-1), Rove::Step(1)),
+            false => (Rove::Clamp(-1), Rove::Clamp(1)),
+        };
+        let root = back(root, &roving, prev);
+        let root = ahead(root, &roving, next);
         let root = rove_on::<MoveFirst>(root, &roving, Rove::First);
         let root = rove_on::<MoveLast>(root, &roving, Rove::Last);
         let root = self.styling.root(root, &snap, themed_root, window, cx);
@@ -222,19 +265,21 @@ impl RenderOnce for ToggleGroup {
                     choice.key.clone(),
                     self.mode,
                 );
+                let deselectable = self.deselectable;
                 let press: OnPress = Rc::new(move |_, window, cx| {
-                    go(&moves, &key, window, cx);
-                    let next = toggle_in(mode, &choices, &latest(&bound, cx), &key);
+                    focus_key(&moves, &key, window, cx);
+                    let current = bound.latest(cx);
+                    if !deselectable && mode == SelectionMode::Single && current.contains(&key) {
+                        return;
+                    }
+                    let next = toggle_in(mode, &choices, &current, &key);
                     bound.set(next, window, cx);
                 });
-                let el = node(child_id(&self.id, &choice.key), Role::Button)
+                let el = node(item_id(&self.id, &choice.key), Role::Button)
                     .aria_toggled(toggled(Some(item.pressed)))
                     .aria_label(choice.label.clone());
                 let el = in_set(el, index, size);
-                let el = match disabled {
-                    true => el,
-                    false => el.track_focus(&roving_handle(&roving, &choice.key, cx)),
-                };
+                let el = el.track_focus(&roving_handle(&roving, &choice.key, cx));
                 let el = pressable(el, disabled, None, press, cx);
                 let el =
                     self.styling

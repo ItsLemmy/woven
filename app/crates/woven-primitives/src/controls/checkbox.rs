@@ -7,9 +7,10 @@ use gpui::{
     transparent_black,
 };
 
-use crate::controls::support::{RenderFn, by_enter, focus_handle, focusable, latest, render_fn};
+use crate::controls::support::{RenderFn, by_enter, focusable, render_fn};
 use crate::foundation::a11y::{labelled, node};
 use crate::foundation::bind::Controlled;
+use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
 use crate::foundation::press::{OnPress, pressable};
 use crate::foundation::styling::{Styling, part_id};
@@ -26,6 +27,7 @@ pub enum CheckboxPart {
 pub struct CheckboxSnapshot {
     pub checked: Toggled,
     pub disabled: bool,
+    pub read_only: bool,
 }
 
 pub fn next_toggled(current: Toggled) -> Toggled {
@@ -42,6 +44,7 @@ pub struct Checkbox {
     label: Option<SharedString>,
     description: Option<SharedString>,
     disabled: bool,
+    read_only: bool,
     render: Option<RenderFn<CheckboxSnapshot>>,
     styling: Styling<CheckboxSnapshot, CheckboxPart>,
 }
@@ -59,6 +62,7 @@ impl Checkbox {
             label: None,
             description: None,
             disabled: false,
+            read_only: false,
             render: None,
             styling: Styling::new(),
         }
@@ -104,6 +108,11 @@ impl Checkbox {
         self
     }
 
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
     pub fn render<E: IntoElement>(
         mut self,
         f: impl Fn(&CheckboxSnapshot, &mut Window, &mut App) -> E + 'static,
@@ -119,19 +128,20 @@ impl RenderOnce for Checkbox {
         let snap = CheckboxSnapshot {
             checked: *bound.get(),
             disabled: self.disabled,
+            read_only: self.read_only,
         };
         let focus = focus_handle(&self.id, window, cx);
         let flip: OnPress = Rc::new(move |click, window, cx| {
             if by_enter(click) {
                 return;
             }
-            let next = next_toggled(latest(&bound, cx));
+            let next = next_toggled(bound.latest(cx));
             bound.set(next, window, cx);
         });
         let root = node(self.id.clone(), Role::CheckBox).aria_toggled(snap.checked);
         let root = labelled(root, self.label.clone(), self.description);
         let root = focusable(root, &focus, self.disabled);
-        let root = pressable(root, self.disabled, None, flip, cx);
+        let root = pressable(root, self.disabled || self.read_only, None, flip, cx);
         let root = self.styling.root(root, &snap, themed_root, window, cx);
         if let Some(render) = self.render {
             return root.child(render(&snap, window, cx));

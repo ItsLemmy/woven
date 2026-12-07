@@ -5,19 +5,21 @@ use gpui::{
     Pixels, Point, RenderOnce, Role, Styled, Window, div, point, px,
 };
 
+use crate::foundation::bind::Callback;
 use crate::foundation::bind::keyed;
 use crate::foundation::dismiss::{Close, DismissOn};
+use crate::foundation::focus::keyed_focus;
 use crate::foundation::overlay::{AnchorSource, FocusPolicy};
 use crate::foundation::placement::Placement;
+use crate::foundation::popper::AnchorHandle;
 use crate::foundation::popper::PopperOptions;
 use crate::foundation::popup::Popup;
+use crate::foundation::styling::item_id;
 use crate::foundation::styling::part_id;
 use crate::impl_primitive;
 use crate::overlays::menu::{
-    Menu, MenuBuild, MenuPart, MenuRoot, MenuSnapshot, MenuStyling, Start, child_id, render_level,
-    root_level,
+    Menu, MenuBuild, MenuPart, MenuRoot, MenuSnapshot, MenuStyling, Start, render_level, root_level,
 };
-use crate::overlays::support::{Callback, anchor, focus_handle};
 use crate::overlays::{OpenContextMenu, WP_CONTEXT_AREA};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,8 +94,8 @@ impl RenderOnce for ContextMenu {
         let current = *state.read(cx);
         let is_open = current.at.is_some() && !self.disabled;
         let root = MenuRoot::of(&self.id, is_open, self.styling, window, cx);
-        let area_anchor = anchor(&self.id, "area", window, cx);
-        let focus = focus_handle(&self.id, "area-focus", window, cx);
+        let area_anchor = AnchorHandle::keyed(&self.id, "area", window, cx);
+        let focus = keyed_focus(&self.id, "area-focus", window, cx);
         let disabled = self.disabled;
         let (pointer, keyboard) = (state.clone(), state.clone());
         let (on_pointer, on_keyboard) = (self.on_open_change.clone(), self.on_open_change.clone());
@@ -145,7 +147,7 @@ impl RenderOnce for ContextMenu {
         let level_id = part_id(&self.id, "menu");
         let (surface_root, content_root) = (root.clone(), root.clone());
         let how = current.start;
-        let popup = Popup::new(child_id(&self.id, current.opened.to_string()))
+        let popup = Popup::new(item_id(&self.id, current.opened.to_string()))
             .open(is_open)
             .anchor(AnchorSource::Point(current.at.unwrap_or_default()))
             .options(PopperOptions {

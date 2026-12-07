@@ -7,8 +7,9 @@ use gpui::{
     Window, div, transparent_black,
 };
 
-use crate::controls::support::{ControlSize, RenderFn, focus_handle, focusable, render_fn};
+use crate::controls::support::{ControlSize, RenderFn, focusable, render_fn};
 use crate::foundation::a11y::node;
+use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
 use crate::foundation::press::{OnPress, TriggerElement, TriggerWiring, admits, pressable};
 use crate::foundation::settling::Settling;
@@ -52,6 +53,7 @@ pub struct Button {
     variant: ButtonVariant,
     size: ControlSize,
     disabled: bool,
+    focusable_when_disabled: bool,
     loading: bool,
     square: bool,
     settling: Option<Settling>,
@@ -76,6 +78,7 @@ impl Button {
             variant: ButtonVariant::default(),
             size: ControlSize::default(),
             disabled: false,
+            focusable_when_disabled: false,
             loading: false,
             square: false,
             settling: None,
@@ -113,6 +116,11 @@ impl Button {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn focusable_when_disabled(mut self, focusable: bool) -> Self {
+        self.focusable_when_disabled = focusable;
         self
     }
 
@@ -216,7 +224,7 @@ impl RenderOnce for Button {
         let root = node(self.id.clone(), Role::Button)
             .when_some(name, |el, name| el.aria_label(name))
             .when_some(expanded, |el, expanded| el.aria_expanded(expanded));
-        let root = focusable(root, &focus, self.disabled);
+        let root = focusable(root, &focus, self.disabled && !self.focusable_when_disabled);
         let root = pressable(root, inert, self.settling.as_ref(), press, cx);
         let root = wire_rest(root, self.wiring);
         let root = self.styling.root(root, &snap, themed_root, window, cx);

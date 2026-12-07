@@ -11,10 +11,11 @@ use gpui::{
 use crate::foundation::a11y::{node, orientation, range};
 use crate::foundation::bind::keyed;
 use crate::foundation::drag::{DragSession, scrub};
+use crate::foundation::motion::Transition;
+use crate::foundation::motion::drive;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
-use crate::navigation::support::{Transition, drive};
 
 pub const HIDE_DELAY: Duration = Duration::from_millis(600);
 pub const MIN_THUMB: f32 = 18.;
@@ -87,6 +88,31 @@ pub fn thumb(view: f32, extra: f32, offset: f32, track: f32) -> Option<(f32, f32
     let len = (track * view / (view + extra)).max(MIN_THUMB.min(track));
     let start = (track - len) * (offset / extra).clamp(0., 1.);
     Some((start, len))
+}
+
+pub fn track_press(
+    view: f32,
+    extra: f32,
+    offset: f32,
+    track: f32,
+    at: f32,
+    jump: bool,
+) -> Option<f32> {
+    let (start, len) = thumb(view, extra, offset, track)?;
+    if (start..=start + len).contains(&at) {
+        return None;
+    }
+    let next = match jump {
+        true => match track > len {
+            true => ((at - len / 2.).clamp(0., track - len) / (track - len)) * extra,
+            false => offset,
+        },
+        false => match at < start {
+            true => offset - view,
+            false => offset + view,
+        },
+    };
+    Some(next.clamp(0., extra))
 }
 
 pub fn drag_ratio(view: f32, extra: f32, track: f32) -> f32 {
@@ -191,6 +217,7 @@ fn themed_thumb(el: Stateful<Div>, snap: &ScrollAreaSnapshot, theme: &Theme) -> 
 }
 
 struct Bar {
+    corner: f32,
     vertical: bool,
     view: f32,
     extra: f32,
@@ -268,6 +295,7 @@ impl RenderOnce for ScrollArea {
                     .filter(|vertical| self.axes.has(*vertical))
                     .map(|vertical| {
                         let bar = Bar {
+                            corner,
                             vertical,
                             view: if vertical {
                                 bounds.size.height
@@ -292,12 +320,21 @@ impl RenderOnce for ScrollArea {
                             opacity: shown.progress,
                             ..snap
                         };
-                        self.scrollbar(&id, bar, session, &handle, &snap, size, window, cx)
+                        self.scrollbar(
+                            &id,
+                            bar,
+                            session,
+                            (&handle, &state),
+                            &snap,
+                            size,
+                            window,
+                            cx,
+                        )
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let (hover, wheel) = (state.clone(), state);
+        let (hover, wheel) = (state.clone(), state.clone());
         let hover_mode = self.visibility == ScrollbarVisibility::Hover;
         let root = node(id, Role::ScrollView)
             .on_scroll(move |_, window, cx| wake(&wheel, window, cx))
@@ -327,7 +364,7 @@ impl ScrollArea {
         id: &ElementId,
         bar: Bar,
         session: Entity<DragSession>,
-        handle: &ScrollHandle,
+        (handle, state): (&ScrollHandle, &Entity<Scrolling>),
         snap: &ScrollAreaSnapshot,
         size: f32,
         window: &mut Window,
@@ -358,7 +395,45 @@ impl ScrollArea {
             0.,
         )
         .opacity(snap.opacity)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        .on_mouse_down(MouseButton::Left, {
+            let (scroll, state, corner) = (handle.clone(), state.clone(), bar.corner);
+            move |event, window, cx| {
+                cx.stop_propagation();
+                let (bounds, max, now) = (scroll.bounds(), scroll.max_offset(), scroll.offset());
+                let (view, extra, offset, origin, at) = match vertical {
+                    true => (
+                        bounds.size.height,
+                        max.y,
+                        -now.y,
+                        bounds.top(),
+                        event.position.y,
+                    ),
+                    false => (
+                        bounds.size.width,
+                        max.x,
+                        -now.x,
+                        bounds.left(),
+                        event.position.x,
+                    ),
+                };
+                let view = view.as_f32();
+                let track = view - corner - INSET * 2.;
+                let along = (at - origin).as_f32() - INSET;
+                let jump = event.modifiers.alt;
+                let Some(next) =
+                    track_press(view, extra.as_f32(), offset.as_f32(), track, along, jump)
+                else {
+                    return;
+                };
+                let next = px(-next);
+                scroll.set_offset(match vertical {
+                    true => point(now.x, next),
+                    false => point(next, now.y),
+                });
+                wake(&state, window, cx);
+                window.refresh();
+            }
+        });
         let thumb = thumb(bar.view, bar.extra, bar.offset, bar.track).map(|(start, len)| {
             let ratio = drag_ratio(bar.view, bar.extra, bar.track);
             let scroll = handle.clone();
@@ -557,5 +632,44 @@ mod tests {
         redraw(cx);
         assert!(handle.offset().y <= px(-170.), "{:?}", handle.offset());
         assert!(mark("area-thumb-y").bounds.origin.y > mark("area").bounds.origin.y + px(40.));
+    }
+
+    #[test]
+    fn a_track_press_pages_toward_the_press_and_alt_jumps_there() {
+        assert_eq!(track_press(100., 200., 0., 96., 90., false), Some(100.));
+        assert_eq!(track_press(100., 200., 200., 96., 4., false), Some(100.));
+        assert_eq!(
+            track_press(100., 200., 0., 96., 10., false),
+            None,
+            "a press on the thumb"
+        );
+        assert_eq!(track_press(100., 200., 0., 96., 48., true), Some(100.));
+        assert_eq!(track_press(100., 200., 150., 96., 95., false), Some(200.));
+    }
+
+    #[gpui::test]
+    fn pressing_the_track_scrolls_toward_the_press_and_alt_press_centres_the_thumb(
+        cx: &mut TestAppContext,
+    ) {
+        let handle = ScrollHandle::new();
+        let cx = harness(cx, rows(&handle, ScrollbarVisibility::Auto, 10));
+        redraw(cx);
+        let track = mark("area-scrollbar-y").bounds;
+        let below = point(track.center().x, track.bottom() - px(4.));
+        cx.simulate_click(below, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(handle.offset().y, px(-100.));
+        let above = point(track.center().x, track.top() + px(4.));
+        cx.simulate_click(above, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(handle.offset().y, px(0.));
+        cx.simulate_click(track.center(), Modifiers::alt());
+        cx.run_until_parked();
+        redraw(cx);
+        let thumb = mark("area-thumb-y").bounds;
+        assert!(
+            (thumb.center().y - track.center().y).abs() < px(3.),
+            "{thumb:?} vs {track:?}"
+        );
     }
 }

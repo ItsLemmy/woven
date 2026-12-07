@@ -6,9 +6,10 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 
-use crate::controls::support::{RenderFn, focus_handle, focusable, latest, render_fn};
+use crate::controls::support::{RenderFn, by_enter, focusable, render_fn};
 use crate::foundation::a11y::{labelled, node, toggled};
 use crate::foundation::bind::Controlled;
+use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
 use crate::foundation::press::{OnPress, pressable};
 use crate::foundation::styling::{Styling, part_id};
@@ -26,6 +27,7 @@ pub enum SwitchPart {
 pub struct SwitchSnapshot {
     pub checked: bool,
     pub disabled: bool,
+    pub read_only: bool,
 }
 
 #[derive(IntoElement)]
@@ -35,6 +37,7 @@ pub struct Switch {
     label: Option<SharedString>,
     description: Option<SharedString>,
     disabled: bool,
+    read_only: bool,
     render: Option<RenderFn<SwitchSnapshot>>,
     styling: Styling<SwitchSnapshot, SwitchPart>,
 }
@@ -52,6 +55,7 @@ impl Switch {
             label: None,
             description: None,
             disabled: false,
+            read_only: false,
             render: None,
             styling: Styling::new(),
         }
@@ -87,6 +91,11 @@ impl Switch {
         self
     }
 
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
     pub fn render<E: IntoElement>(
         mut self,
         f: impl Fn(&SwitchSnapshot, &mut Window, &mut App) -> E + 'static,
@@ -102,16 +111,20 @@ impl RenderOnce for Switch {
         let snap = SwitchSnapshot {
             checked: *bound.get(),
             disabled: self.disabled,
+            read_only: self.read_only,
         };
         let focus = focus_handle(&self.id, window, cx);
-        let flip: OnPress = Rc::new(move |_, window, cx| {
-            let next = !latest(&bound, cx);
+        let flip: OnPress = Rc::new(move |click, window, cx| {
+            if by_enter(click) {
+                return;
+            }
+            let next = !bound.latest(cx);
             bound.set(next, window, cx);
         });
         let root = node(self.id.clone(), Role::Switch).aria_toggled(toggled(Some(snap.checked)));
         let root = labelled(root, self.label.clone(), self.description);
         let root = focusable(root, &focus, self.disabled);
-        let root = pressable(root, self.disabled, None, flip, cx);
+        let root = pressable(root, self.disabled || self.read_only, None, flip, cx);
         let root = self.styling.root(root, &snap, themed_root, window, cx);
         if let Some(render) = self.render {
             return root.child(render(&snap, window, cx));

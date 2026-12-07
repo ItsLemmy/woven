@@ -105,23 +105,6 @@ fn a_switch_is_a_switch_that_flips_on_click(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn space_and_enter_both_flip_a_focused_switch(cx: &mut TestAppContext) {
-    let changes = log::<bool>();
-    let on_change = record(&changes);
-    let cx = harness(cx, move |_, _| {
-        Switch::new("wifi")
-            .label("Wi-Fi")
-            .default_checked(true)
-            .on_change(on_change.clone())
-    });
-    foreground(cx);
-    tab(cx);
-    activate(cx, "space");
-    activate(cx, "enter");
-    assert_eq!(seen(&changes), [false, true]);
-}
-
-#[gpui::test]
 fn a_controlled_switch_follows_its_owner(cx: &mut TestAppContext) {
     let changes = log::<bool>();
     let on_change = record(&changes);

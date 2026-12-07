@@ -1,13 +1,14 @@
 use std::time::Duration;
 
 use gpui::{
-    AppContext, FocusHandle, InteractiveElement, ParentElement, Styled, TestAppContext, div, px,
+    AppContext, FocusHandle, InteractiveElement, ParentElement, Styled, TestAppContext, div, point,
+    px,
 };
 
-use super::{Log, activate, away, label, shown, trigger};
+use super::{Log, activate, away, label, move_to, shown, trigger};
 use crate::foundation::hover_intent::HoverGroup;
 use crate::overlays::tooltip::Tooltip;
-use crate::test_support::{advance, focused_in, harness, hover, keys, press};
+use crate::test_support::{advance, focused_in, harness, hover, keys, mark, press};
 
 fn tip(id: &'static str, trigger_id: &'static str) -> Tooltip {
     Tooltip::new(id).trigger(trigger(trigger_id)).text("Reload")
@@ -55,7 +56,7 @@ fn a_sibling_tooltip_opens_instantly_within_the_shared_grace(cx: &mut TestAppCon
     advance(cx, 200);
     assert!(!shown("a-surface"));
     away(cx);
-    advance(cx, 401);
+    advance(cx, 100 + 401);
     hover(cx, "third");
     assert!(!shown("c-surface"), "past the grace the group waits again");
     advance(cx, 500);
@@ -132,4 +133,79 @@ fn a_disabled_tooltip_never_opens(cx: &mut TestAppContext) {
     hover(cx, "reload");
     advance(cx, 2_000);
     assert!(!shown("tip-surface"));
+}
+
+#[gpui::test]
+fn the_pointer_can_move_onto_the_tooltip_without_closing_it(cx: &mut TestAppContext) {
+    let cx = harness(cx, |_, _| div().p(px(80.)).child(tip("tip", "reload")));
+    hover(cx, "reload");
+    advance(cx, 500);
+    let (from, to) = (mark("reload").center(), mark("tip-surface").bounds);
+    let goal = point(to.left() + px(10.), to.center().y);
+    for step in 1..=8 {
+        let t = step as f32 / 8.;
+        move_to(
+            cx,
+            point(
+                from.x + (goal.x - from.x) * t,
+                from.y + (goal.y - from.y) * t,
+            ),
+        );
+    }
+    advance(cx, 1_000);
+    assert!(shown("tip-surface"), "the tooltip is hoverable");
+    away(cx);
+    advance(cx, 1_000);
+    assert!(!shown("tip-surface"));
+}
+
+#[gpui::test]
+fn moving_the_pointer_away_closes_the_tooltip_promptly(cx: &mut TestAppContext) {
+    let cx = harness(cx, |_, _| div().p(px(80.)).child(tip("tip", "reload")));
+    hover(cx, "reload");
+    advance(cx, 500);
+    let from = mark("reload").bounds;
+    move_to(cx, point(from.left() - px(4.), from.center().y));
+    move_to(cx, point(from.left() - px(60.), from.bottom() + px(60.)));
+    advance(cx, 120);
+    assert!(!shown("tip-surface"));
+}
+
+#[gpui::test]
+fn only_one_tooltip_is_open_at_a_time(cx: &mut TestAppContext) {
+    let cx = harness(cx, |_, _| {
+        div()
+            .p(px(80.))
+            .flex()
+            .gap(px(40.))
+            .child(tip("a", "first"))
+            .child(tip("b", "second"))
+    });
+    hover(cx, "first");
+    advance(cx, 500);
+    assert!(shown("a-surface"));
+    hover(cx, "second");
+    advance(cx, 150);
+    assert!(shown("b-surface"));
+    assert!(
+        !shown("a-surface"),
+        "opening the next closes the last at once"
+    );
+}
+
+#[gpui::test]
+fn with_close_on_press_off_pressing_the_trigger_keeps_the_tooltip(cx: &mut TestAppContext) {
+    let cx = harness(cx, |_, _| {
+        div().p(px(80.)).child(
+            Tooltip::new("tip")
+                .trigger(trigger("copy"))
+                .text("Copy")
+                .close_on_press(false),
+        )
+    });
+    hover(cx, "copy");
+    advance(cx, 500);
+    press(cx, "copy");
+    advance(cx, 1_000);
+    assert!(shown("tip-surface"));
 }

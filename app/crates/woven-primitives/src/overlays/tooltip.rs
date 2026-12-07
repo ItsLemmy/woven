@@ -10,17 +10,68 @@ use gpui::{
 use crate::foundation::a11y::node;
 use crate::foundation::bind::keyed;
 use crate::foundation::dismiss::DismissOn;
-use crate::foundation::hover::{Hovering, OnHoverChange, hover_close, hover_enter, hover_leave};
+use crate::foundation::focus::keyed_focus;
+use crate::foundation::hover::{
+    Hovering, OnHoverChange, hover_close, hover_enter, hover_leave, hoverable,
+};
 use crate::foundation::hover_intent::{HoverGroup, Intent};
 use crate::foundation::overlay::{AnchorSource, FocusPolicy, OverlayKind};
 use crate::foundation::placement::{Placement, Side};
+use crate::foundation::popper::AnchorHandle;
 use crate::foundation::popper::PopperOptions;
 use crate::foundation::popup::Popup;
 use crate::foundation::press::{TriggerElement, TriggerWiring};
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
+use crate::foundation::window_ui::WindowUi;
 use crate::impl_primitive;
-use crate::overlays::support::{TriggerFn, anchor, shortcut_text, tooltip_group, trigger_fn};
+use crate::overlays::support::{TriggerFn, shortcut_text, tooltip_group, trigger_fn};
+
+pub const TOOLTIP_CORRIDOR: Duration = Duration::from_millis(100);
+
+type Hide = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Default)]
+struct ShownTip {
+    shown: Option<(ElementId, Hide)>,
+}
+
+fn shown_tip(window: &Window, cx: &mut App) -> Entity<ShownTip> {
+    let ui = WindowUi::of(window, cx);
+    ui.update(cx, |ui, cx| ui.slot(cx, |_| ShownTip::default()))
+}
+
+fn tip_change(
+    id: ElementId,
+    state: Entity<TooltipState>,
+    group: Entity<HoverGroup>,
+    window: &Window,
+    cx: &mut App,
+) -> OnHoverChange {
+    let shown = shown_tip(window, cx);
+    Rc::new(move |open, window, cx| {
+        if !*open {
+            shown.update(cx, |tip, _| {
+                if tip.shown.as_ref().is_some_and(|(owner, _)| *owner == id) {
+                    tip.shown = None;
+                }
+            });
+            return;
+        }
+        let state = state.clone();
+        let hide_me: Hide = Rc::new(move |window, cx| {
+            let quiet: OnHoverChange = Rc::new(|_, _, _| {});
+            hide(&state, &quiet, window, cx)
+        });
+        let before = shown.update(cx, |tip, _| tip.shown.replace((id.clone(), hide_me)));
+        if let Some((owner, hide_other)) = before
+            && owner != id
+        {
+            hide_other(window, cx);
+            group.update(cx, |group, _| group.opened());
+        }
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TooltipPart {
@@ -143,6 +194,7 @@ pub struct Tooltip {
     delay: Option<Duration>,
     disabled: bool,
     provider: Option<Entity<HoverGroup>>,
+    close_on_press: bool,
     styling: Styling<TooltipSnapshot, TooltipPart>,
 }
 
@@ -163,8 +215,14 @@ impl Tooltip {
             delay: None,
             disabled: false,
             provider: None,
+            close_on_press: true,
             styling: Styling::new(),
         }
+    }
+
+    pub fn close_on_press(mut self, close: bool) -> Self {
+        self.close_on_press = close;
+        self
     }
 
     pub fn trigger(mut self, trigger: impl TriggerElement + 'static) -> Self {
@@ -215,26 +273,33 @@ impl RenderOnce for Tooltip {
             None => tooltip_group(window, cx),
         };
         let delay = self.delay.unwrap_or_else(|| group.read(cx).delay());
-        let within = keyed(&self.id, "within", window, cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let within = keyed_focus(&self.id, "within", window, cx);
         let held = within.clone();
+        let surface_anchor = AnchorHandle::keyed(&self.id, "surface", window, cx);
+        let (aimed, tip_group) = (surface_anchor.clone(), group.clone());
         let state = keyed(&self.id, "tooltip", window, cx, move |window, cx| {
-            let hovering = cx.new(|_| Hovering::new(Intent::new(delay)).group(group));
+            let hovering = cx.new(|_| {
+                Hovering::new(Intent::new(delay))
+                    .group(group)
+                    .corridor(aimed, TOOLTIP_CORRIDOR)
+            });
             TooltipState::new(hovering, &held, window, cx)
         });
-        let on_change: OnHoverChange = Rc::new(|_, _, _| {});
+        let on_change = tip_change(self.id.clone(), state.clone(), tip_group, window, cx);
         let open = !self.disabled && state.read(cx).is_open(cx);
         if self.disabled && state.read(cx).is_open(cx) {
             let (state, on_change) = (state.clone(), on_change.clone());
             window.defer(cx, move |window, cx| hide(&state, &on_change, window, cx));
         }
-        let trigger_anchor = anchor(&self.id, "trigger", window, cx);
+        let trigger_anchor = AnchorHandle::keyed(&self.id, "trigger", window, cx);
         let trigger = self.trigger.map(|trigger| {
             let (pressed, hovered) = (state.clone(), state.clone());
             let (press_change, hover_change) = (on_change.clone(), on_change.clone());
-            let disabled = self.disabled;
+            let (disabled, close_on_press) = (self.disabled, self.close_on_press);
             let wiring = TriggerWiring::new(move |_, window, cx| {
+                if !close_on_press {
+                    return;
+                }
                 pressed.update(cx, |state, _| state.pressed = true);
                 hide(&pressed, &press_change, window, cx)
             })
@@ -261,11 +326,12 @@ impl RenderOnce for Tooltip {
         });
         let styling = Rc::new(self.styling);
         let (text, shortcut, detail) = (self.text, self.shortcut, self.detail);
-        let (closed, close_change) = (state.clone(), on_change);
+        let (closed, close_change) = (state.clone(), on_change.clone());
         let id = self.id.clone();
         let label = text.clone();
         let surface_snap = snap.clone();
         let surface_styling = styling.clone();
+        let (surface_hovering, surface_change) = (state.read(cx).hovering.clone(), on_change);
         let popup = Popup::new(self.id.clone())
             .open(open)
             .kind(OverlayKind::Tooltip)
@@ -281,7 +347,8 @@ impl RenderOnce for Tooltip {
             .focus(FocusPolicy::Stay)
             .on_close(move |_, window, cx| hide(&closed, &close_change, window, cx))
             .surface(move |el, window, cx| {
-                let el = el.aria_label(label.clone());
+                let el = el.aria_label(label.clone()).child(surface_anchor.track());
+                let el = hoverable(el, &surface_hovering, surface_change.clone());
                 surface_styling.root(el, &surface_snap, themed_surface, window, cx)
             })
             .content(move |_, window, cx| {

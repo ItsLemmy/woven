@@ -11,17 +11,18 @@ use gpui::{
 use crate::foundation::a11y::node;
 use crate::foundation::bind::keyed;
 use crate::foundation::dismiss::{DismissOn, Escape};
+use crate::foundation::motion::now;
 use crate::foundation::overlay::{AnchorSource, FocusPolicy, OverlayKind};
 use crate::foundation::placement::{Collision, Placement};
 use crate::foundation::popper::PopperOptions;
 use crate::foundation::popup::Popup;
 use crate::foundation::styling::Styling;
+use crate::foundation::styling::item_id;
 use crate::foundation::theme::Theme;
 use crate::foundation::window_ui::WindowUi;
 use crate::impl_primitive;
 use crate::overlays::FocusToasts;
-use crate::overlays::menu::child_id;
-use crate::overlays::support::{Tone, button, card, now};
+use crate::overlays::support::{Tone, button, card};
 
 pub const TOAST_DURATION: Duration = Duration::from_secs(5);
 pub const MAX_VISIBLE: usize = 3;
@@ -136,6 +137,7 @@ impl Toast {
 struct Live {
     id: ToastId,
     toast: Toast,
+    focus: FocusHandle,
     left: Duration,
     since: Option<Instant>,
 }
@@ -155,6 +157,7 @@ pub struct Toaster {
     hovered: bool,
     focused: bool,
     blurred: bool,
+    prior: Option<FocusHandle>,
     timer: Option<Task<()>>,
 }
 
@@ -168,6 +171,7 @@ impl Toaster {
             hovered: false,
             focused: false,
             blurred: false,
+            prior: None,
             timer: None,
         }
     }
@@ -184,12 +188,25 @@ impl Toaster {
         self.toasts.push(Live {
             id,
             toast,
+            focus: cx.focus_handle(),
             left,
             since: None,
         });
         self.sync(cx);
         cx.notify();
         id
+    }
+
+    pub fn update(&mut self, id: ToastId, toast: Toast, cx: &mut Context<Self>) -> bool {
+        let Some(live) = self.toasts.iter_mut().find(|live| live.id == id) else {
+            return false;
+        };
+        live.left = toast.duration.unwrap_or(Duration::MAX);
+        live.since = None;
+        live.toast = toast;
+        self.sync(cx);
+        cx.notify();
+        true
     }
 
     pub fn dismiss(&mut self, id: ToastId, cx: &mut Context<Self>) {
@@ -252,7 +269,17 @@ impl Toaster {
     }
 
     pub fn visible(&self) -> impl Iterator<Item = (ToastId, &Toast)> {
-        (self.toasts.iter().take(self.max_visible)).map(|live| (live.id, &live.toast))
+        self.shown().map(|live| (live.id, &live.toast))
+    }
+
+    fn shown(&self) -> impl Iterator<Item = &Live> {
+        self.toasts.iter().rev().take(self.max_visible)
+    }
+
+    fn focus_of(&self, id: ToastId) -> Option<FocusHandle> {
+        (self.toasts.iter())
+            .find(|live| live.id == id)
+            .map(|live| live.focus.clone())
     }
 
     pub fn region_focus(&self) -> &FocusHandle {
@@ -275,7 +302,7 @@ impl Toaster {
         }
         let running = !self.is_paused();
         let mut wait: Option<Duration> = None;
-        for live in self.toasts.iter_mut().take(self.max_visible) {
+        for live in self.toasts.iter_mut().rev().take(self.max_visible) {
             if running && live.toast.duration.is_some() {
                 live.since = Some(at);
                 wait = Some(wait.map_or(live.left, |wait| wait.min(live.left)));
@@ -305,11 +332,48 @@ pub fn focus_toasts(_: &FocusToasts, cx: &mut App) {
     cx.defer(move |cx| {
         window
             .update(cx, |_, window, cx| {
-                let region = Toaster::of(window, cx).read(cx).region.clone();
-                window.focus(&region, cx);
+                let toaster = Toaster::of(window, cx);
+                let (region, front) = {
+                    let t = toaster.read(cx);
+                    (
+                        t.region.clone(),
+                        t.shown().next().map(|live| live.focus.clone()),
+                    )
+                };
+                if region.contains_focused(window, cx) {
+                    let prior = toaster.update(cx, |t, _| t.prior.take());
+                    if let Some(prior) = prior {
+                        window.focus(&prior, cx);
+                    }
+                    return;
+                }
+                let Some(front) = front else {
+                    return;
+                };
+                let prior = window.focused(cx);
+                toaster.update(cx, |t, _| t.prior = prior);
+                window.focus(&front, cx);
             })
             .ok();
     });
+}
+
+fn close_focused(toaster: &Entity<Toaster>, id: ToastId, window: &mut Window, cx: &mut App) {
+    let next = toaster.update(cx, |t, cx| {
+        let order: Vec<ToastId> = t.shown().map(|live| live.id).collect();
+        t.dismiss(id, cx);
+        let at = order.iter().position(|each| *each == id)?;
+        let next = (order.get(at + 1)).or_else(|| at.checked_sub(1).and_then(|b| order.get(b)));
+        next.and_then(|next| t.focus_of(*next))
+    });
+    match next {
+        Some(next) => window.focus(&next, cx),
+        None => {
+            if let Some(prior) = toaster.update(cx, |t, _| t.prior.take()) {
+                window.focus(&prior, cx);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -472,16 +536,17 @@ impl RenderOnce for ToastRegion {
             })
             .content(move |_, window, cx| {
                 let theme = Theme::of(window, cx);
-                let toasts: Vec<(ToastId, Toast)> = (region_toaster.read(cx).visible())
-                    .map(|(id, toast)| (id, toast.clone()))
+                let toasts: Vec<(ToastId, Toast, FocusHandle)> = (region_toaster.read(cx).shown())
+                    .map(|live| (live.id, live.toast.clone(), live.focus.clone()))
                     .collect();
                 let region = region_toaster.read(cx).region.clone();
-                let cards = toasts.into_iter().map(|(toast_id, toast)| {
+                let cards = toasts.into_iter().map(|(toast_id, toast, focus)| {
                     render_toast(
                         &id,
                         &region_toaster,
                         toast_id,
                         toast,
+                        &focus,
                         &styling,
                         count,
                         &theme,
@@ -507,22 +572,23 @@ fn render_toast(
     toaster: &Entity<Toaster>,
     toast_id: ToastId,
     toast: Toast,
+    focus: &FocusHandle,
     styling: &Styling<ToastSnapshot, ToastPart>,
     count: usize,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
-    let id = child_id(region, format!("toast-{}", toast_id.0));
+    let id = item_id(region, format!("toast-{}", toast_id.0));
     let snap = ToastSnapshot {
         variant: toast.variant,
         count,
         paused: false,
     };
-    let title = div().id(child_id(&id, "title")).child(toast.title.clone());
+    let title = div().id(item_id(&id, "title")).child(toast.title.clone());
     let title = styling.part(ToastPart::Title, title, &snap, themed_title, window, cx);
     let description = toast.description.clone().map(|text| {
-        let el = div().id(child_id(&id, "description")).child(text);
+        let el = div().id(item_id(&id, "description")).child(text);
         styling.part(
             ToastPart::Description,
             el,
@@ -534,7 +600,7 @@ fn render_toast(
     });
     let action = toast.action.clone().map(|(label, f)| {
         let toaster = toaster.clone();
-        let el = button(child_id(&id, "action"), label, Tone::Plain, theme).on_click(
+        let el = button(item_id(&id, "action"), label, Tone::Plain, theme).on_click(
             move |_: &ClickEvent, window, cx| {
                 f(&toast_id, window, cx);
                 toaster.update(cx, |t, cx| t.dismiss(toast_id, cx));
@@ -544,7 +610,7 @@ fn render_toast(
     });
     let close = toast.dismissible.then(|| {
         let toaster = toaster.clone();
-        let el = button(child_id(&id, "close"), "✕", Tone::Plain, theme)
+        let el = button(item_id(&id, "close"), "✕", Tone::Plain, theme)
             .aria_label("Dismiss")
             .on_click(move |_: &ClickEvent, _, cx| {
                 toaster.update(cx, |t, cx| t.dismiss(toast_id, cx))
@@ -557,7 +623,15 @@ fn render_toast(
         .flex_1()
         .child(title)
         .children(description);
+    let (escaped, dismissible) = (toaster.clone(), toast.dismissible);
     let el = node(id, toast.variant.role())
+        .track_focus(focus)
+        .on_key_down(move |event, window, cx| {
+            if event.keystroke.key == "escape" && dismissible {
+                close_focused(&escaped, toast_id, window, cx);
+                cx.stop_propagation();
+            }
+        })
         .aria_label(toast.title.clone())
         .when_some(toast.description.clone(), |el, d| el.aria_description(d))
         .flex()

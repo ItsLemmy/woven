@@ -7,18 +7,20 @@ use gpui::{
     Window,
 };
 
-use crate::collections::list_box::{Keys, latest};
-use crate::collections::support::{OnKey, item_id, part};
+use crate::collections::list_box::Keys;
+use crate::collections::support::part;
 use crate::collections::{Remove, WP_TAG_GROUP};
 use crate::foundation::a11y::{in_set, node};
 use crate::foundation::actions::{
     MoveDown, MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, WP_ROVING,
 };
+use crate::foundation::bind::Callback;
 use crate::foundation::bind::{Bound, Controlled, keyed};
-use crate::foundation::collection::{ItemMeta, Key, took_place};
+use crate::foundation::collection::{ItemMeta, Key};
 use crate::foundation::modality::focus_ring;
 use crate::foundation::roving::RovingFocus;
 use crate::foundation::selection::{SelectionMode, SelectionModel};
+use crate::foundation::styling::item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
@@ -84,7 +86,7 @@ pub struct TagGroup {
     items: Rc<[TagItem]>,
     mode: SelectionMode,
     selected: Controlled<Keys>,
-    on_remove: Option<OnKey>,
+    on_remove: Option<Callback<Key>>,
     render_tag: Option<RenderTag>,
     disabled: bool,
     label: Option<SharedString>,
@@ -171,7 +173,7 @@ struct Ctl {
     items: Rc<[TagItem]>,
     selected: Bound<Keys>,
     mode: SelectionMode,
-    on_remove: Option<OnKey>,
+    on_remove: Option<Callback<Key>>,
 }
 
 impl Ctl {
@@ -198,7 +200,7 @@ impl Ctl {
             .map(|tag| ItemMeta::new(tag.key.clone(), tag.label.clone()).disabled(tag.disabled))
             .collect();
         let mut model = SelectionModel::new(self.mode);
-        model.set(latest(&self.selected, cx).iter().cloned());
+        model.set(self.selected.latest(cx).iter().cloned());
         if model.press(key, true, false, &metas) {
             let next: Keys = model.selected().cloned().collect();
             self.selected.set(next, window, cx);
@@ -218,12 +220,15 @@ impl Ctl {
         if !removable {
             return;
         }
-        let before: Vec<Key> = self.items.iter().map(|tag| tag.key.clone()).collect();
-        let now: Vec<Key> = (self.items.iter())
-            .filter(|tag| &tag.key != key && !tag.disabled)
-            .map(|tag| tag.key.clone())
-            .collect();
-        let next = took_place(key, &before, &now);
+        let at = self
+            .items
+            .iter()
+            .position(|tag| &tag.key == key)
+            .unwrap_or(0);
+        let open = |tag: &&TagItem| !tag.disabled;
+        let next = (self.items[..at].iter().rev().find(open))
+            .or_else(|| self.items[at + 1..].iter().find(open))
+            .map(|tag| tag.key.clone());
         self.roving.update(cx, |roving, cx| {
             let had_focus = roving.contains_focused(window);
             roving.prune(key);
@@ -237,7 +242,7 @@ impl Ctl {
             }
             cx.notify();
         });
-        let selected = latest(&self.selected, cx);
+        let selected = self.selected.latest(cx);
         if selected.contains(key) {
             let kept: Keys = selected
                 .iter()

@@ -6,9 +6,7 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 
-use crate::controls::support::{
-    Choice, RenderFn, Rove, by_enter, child_id, go, render_fn, rove, roving, roving_handle,
-};
+use crate::controls::support::{Choice, RenderFn, by_enter, render_fn, roving, roving_handle};
 use crate::foundation::a11y::{in_set, labelled, node, orientation, toggled};
 use crate::foundation::actions::{
     MoveDown, MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, WP_ROVING,
@@ -17,7 +15,11 @@ use crate::foundation::bind::{Bound, Controlled};
 use crate::foundation::collection::Key;
 use crate::foundation::modality::focus_ring;
 use crate::foundation::press::{OnPress, pressable};
+use crate::foundation::roving::Rove;
 use crate::foundation::roving::RovingFocus;
+use crate::foundation::roving::focus_key;
+use crate::foundation::roving::rove;
+use crate::foundation::styling::item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
@@ -54,6 +56,7 @@ pub struct RadioGroup {
     description: Option<SharedString>,
     horizontal: bool,
     disabled: bool,
+    read_only: bool,
     render_item: Option<RenderFn<RadioGroupSnapshot>>,
     styling: Styling<RadioGroupSnapshot, RadioGroupPart>,
 }
@@ -73,6 +76,7 @@ impl RadioGroup {
             description: None,
             horizontal: false,
             disabled: false,
+            read_only: false,
             render_item: None,
             styling: Styling::new(),
         }
@@ -123,6 +127,11 @@ impl RadioGroup {
         self
     }
 
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
     pub fn render_item<E: IntoElement>(
         mut self,
         f: impl Fn(&RadioGroupSnapshot, &mut Window, &mut App) -> E + 'static,
@@ -134,12 +143,12 @@ impl RadioGroup {
 
 fn select_to(
     roving: &Entity<RovingFocus>,
-    bound: &Bound<Option<Key>>,
+    bound: Option<&Bound<Option<Key>>>,
     to: Rove,
     window: &mut Window,
     cx: &mut App,
 ) {
-    if let Some(key) = rove(roving, to, window, cx) {
+    if let (Some(key), Some(bound)) = (rove(roving, |roving| to.pick(roving), window, cx), bound) {
         bound.set(Some(key), window, cx);
     }
 }
@@ -147,11 +156,11 @@ fn select_to(
 fn arrow<A: gpui::Action>(
     el: Stateful<Div>,
     roving: &Entity<RovingFocus>,
-    bound: &Bound<Option<Key>>,
+    bound: Option<&Bound<Option<Key>>>,
     to: Rove,
 ) -> Stateful<Div> {
-    let (roving, bound) = (roving.clone(), bound.clone());
-    el.on_action(move |_: &A, window, cx| select_to(&roving, &bound, to, window, cx))
+    let (roving, bound) = (roving.clone(), bound.cloned());
+    el.on_action(move |_: &A, window, cx| select_to(&roving, bound.as_ref(), to, window, cx))
 }
 
 impl RenderOnce for RadioGroup {
@@ -171,12 +180,13 @@ impl RenderOnce for RadioGroup {
         let root = node(self.id.clone(), Role::RadioGroup).key_context(WP_ROVING);
         let root = labelled(root, self.label, self.description);
         let root = orientation(root, !self.horizontal);
-        let root = arrow::<MoveUp>(root, &roving, &bound, Rove::Step(-1));
-        let root = arrow::<MoveLeft>(root, &roving, &bound, Rove::Step(-1));
-        let root = arrow::<MoveDown>(root, &roving, &bound, Rove::Step(1));
-        let root = arrow::<MoveRight>(root, &roving, &bound, Rove::Step(1));
-        let root = arrow::<MoveFirst>(root, &roving, &bound, Rove::First);
-        let root = arrow::<MoveLast>(root, &roving, &bound, Rove::Last);
+        let selects = (!self.read_only).then_some(&bound);
+        let root = arrow::<MoveUp>(root, &roving, selects, Rove::Step(-1));
+        let root = arrow::<MoveLeft>(root, &roving, selects, Rove::Step(-1));
+        let root = arrow::<MoveDown>(root, &roving, selects, Rove::Step(1));
+        let root = arrow::<MoveRight>(root, &roving, selects, Rove::Step(1));
+        let root = arrow::<MoveFirst>(root, &roving, selects, Rove::First);
+        let root = arrow::<MoveLast>(root, &roving, selects, Rove::Last);
         let root = self.styling.root(root, &snap, themed_root, window, cx);
         let size = self.choices.len();
         let items: Vec<Stateful<Div>> = (self.choices.iter().enumerate())
@@ -193,14 +203,17 @@ impl RenderOnce for RadioGroup {
                     ..snap.clone()
                 };
                 let (bound, moves, key) = (bound.clone(), roving.clone(), choice.key.clone());
+                let read_only = self.read_only;
                 let press: OnPress = Rc::new(move |click, window, cx| {
                     if by_enter(click) {
                         return;
                     }
-                    go(&moves, &key, window, cx);
-                    bound.set(Some(key.clone()), window, cx);
+                    focus_key(&moves, &key, window, cx);
+                    if !read_only {
+                        bound.set(Some(key.clone()), window, cx);
+                    }
                 });
-                let id = child_id(&self.id, &choice.key);
+                let id = item_id(&self.id, &choice.key);
                 let el = node(id.clone(), Role::RadioButton)
                     .aria_toggled(toggled(Some(checked)))
                     .aria_label(choice.label.clone());

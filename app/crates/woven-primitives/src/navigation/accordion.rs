@@ -2,21 +2,21 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    App, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 
 use crate::foundation::a11y::{in_set, node};
-use crate::foundation::actions::{MoveDown, MoveFirst, MoveLast, MoveUp, WP_ROVING};
 use crate::foundation::bind::{Bound, Controlled, keyed};
 use crate::foundation::collection::Key;
-use crate::foundation::roving::RovingFocus;
+use crate::foundation::motion::Transition;
+use crate::foundation::motion::drive;
+use crate::foundation::motion::reveal;
 use crate::foundation::styling::Styling;
+use crate::foundation::styling::part_item_id;
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
-use crate::navigation::support::{
-    Render, Transition, drive, focus_key, item_id, render_fn, reveal, rove,
-};
+use crate::navigation::support::{Render, render_fn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccordionPart {
@@ -205,22 +205,18 @@ fn themed_panel(el: Stateful<Div>, _: &AccordionSnapshot, theme: &Theme) -> Stat
 }
 
 struct Wiring {
-    roving: Entity<RovingFocus>,
     bound: Bound<Vec<Key>>,
     multiple: bool,
     collapsible: bool,
 }
 
 impl Wiring {
-    fn toggle(&self, key: &Key, window: &mut Window, cx: &mut App) {
-        focus_key(&self.roving, key, window, cx);
-        if let Some(next) = toggled(self.bound.get(), key, self.multiple, self.collapsible) {
+    fn toggle(&self, key: &Key, focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+        window.focus(focus, cx);
+        let open = self.bound.latest(cx);
+        if let Some(next) = toggled(&open, key, self.multiple, self.collapsible) {
             self.bound.set(next, window, cx);
         }
-    }
-
-    fn moved(&self, pick: fn(&RovingFocus) -> Option<Key>, window: &mut Window, cx: &mut App) {
-        rove(&self.roving, pick, window, cx);
     }
 }
 
@@ -230,13 +226,8 @@ impl RenderOnce for Accordion {
         let theme = Theme::of(window, cx);
         let bound = self.open.bind(&id, window, cx);
         let open = bound.get().clone();
-        let roving = keyed(&id, "roving", window, cx, |_, _| RovingFocus::new());
         let off = |item: &AccordionItem| item.disabled || self.disabled;
-        roving.update(cx, |r, _| {
-            r.set_items(self.items.iter().map(|item| (item.key.clone(), off(item))));
-        });
         let wiring = Rc::new(Wiring {
-            roving: roving.clone(),
             bound,
             multiple: self.multiple,
             collapsible: self.collapsible,
@@ -251,10 +242,15 @@ impl RenderOnce for Accordion {
                 expanded,
                 disabled: off(item),
             };
-            let header_id = item_id(&id, "header", &item.key);
+            let header_id = part_item_id(&id, "header", &item.key);
+            let focus = keyed(&header_id, "focus", window, cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
             let chevron = self.styling.part(
                 AccordionPart::Chevron,
-                div().id(item_id(&id, "chevron", &item.key)),
+                div().id(part_item_id(&id, "chevron", &item.key)),
                 &snap,
                 themed_chevron,
                 window,
@@ -265,9 +261,10 @@ impl RenderOnce for Accordion {
                 .aria_label(item.header.clone())
                 .child(item.header.clone())
                 .child(chevron)
+                .track_focus(&focus)
                 .when(!snap.disabled, |el| {
                     let (wiring, key) = (wiring.clone(), item.key.clone());
-                    el.on_click(move |_, window, cx| wiring.toggle(&key, window, cx))
+                    el.on_click(move |_, window, cx| wiring.toggle(&key, &focus, window, cx))
                 });
             let header = self.styling.part(
                 AccordionPart::Header,
@@ -277,10 +274,9 @@ impl RenderOnce for Accordion {
                 window,
                 cx,
             );
-            let header = roving.update(cx, |r, cx| r.item(&item.key, header, cx));
             let motion = theme.motion.small;
             let transition = keyed(
-                &item_id(&id, "reveal", &item.key),
+                &part_item_id(&id, "reveal", &item.key),
                 "reveal",
                 window,
                 cx,
@@ -290,7 +286,7 @@ impl RenderOnce for Accordion {
                 let content = (item.content.as_ref())
                     .map(|render| render(window, cx))
                     .unwrap_or_else(|| div().into_any_element());
-                let region = node(item_id(&id, "panel", &item.key), Role::Region)
+                let region = node(part_item_id(&id, "panel", &item.key), Role::Region)
                     .aria_label(item.header.clone());
                 let region = self.styling.part(
                     AccordionPart::Panel,
@@ -304,7 +300,7 @@ impl RenderOnce for Accordion {
                 reveal(region, &shown, pad.into_any_element())
             });
             let row = div()
-                .id(item_id(&id, "item", &item.key))
+                .id(part_item_id(&id, "item", &item.key))
                 .child(header)
                 .children(panel);
             rows.push(
@@ -318,14 +314,7 @@ impl RenderOnce for Accordion {
             expanded: false,
             disabled: self.disabled,
         };
-        let (down, up, home, end) = (wiring.clone(), wiring.clone(), wiring.clone(), wiring);
-        let root = node(id, Role::Group)
-            .key_context(WP_ROVING)
-            .on_action(move |_: &MoveDown, window, cx| down.moved(|r| r.step(1, true), window, cx))
-            .on_action(move |_: &MoveUp, window, cx| up.moved(|r| r.step(-1, true), window, cx))
-            .on_action(move |_: &MoveFirst, window, cx| home.moved(RovingFocus::first, window, cx))
-            .on_action(move |_: &MoveLast, window, cx| end.moved(RovingFocus::last, window, cx))
-            .children(rows);
+        let root = node(id, Role::Group).children(rows);
         self.styling
             .root(root, &snap, |el, _, _| el.flex().flex_col(), window, cx)
     }
@@ -339,8 +328,8 @@ mod tests {
 
     use super::*;
     use crate::foundation::probe;
-    use crate::navigation::support::testing::{tab, tap};
-    use crate::test_support::{advance, harness, keys, mark, press};
+    use crate::navigation::support::testing::tab;
+    use crate::test_support::{advance, harness, keys, mark, press, tap};
 
     type Log = Rc<RefCell<Vec<Vec<Key>>>>;
 
@@ -468,20 +457,50 @@ mod tests {
     }
 
     #[gpui::test]
-    fn arrows_rove_across_headers_skipping_disabled_and_enter_toggles(cx: &mut TestAppContext) {
+    fn tab_reaches_every_header_including_disabled_ones_and_enter_toggles(cx: &mut TestAppContext) {
         let (log, cx) = mount(cx, faq);
         tab(cx);
-        keys(cx, "down");
+        tab(cx);
+        tap(cx, "enter");
+        assert!(
+            log.borrow().is_empty(),
+            "the disabled header took focus and did nothing"
+        );
+        tab(cx);
         tap(cx, "enter");
         advance(cx, 200);
         assert_eq!(open(), ["pay"]);
-        keys(cx, "end");
+        tab(cx);
         tap(cx, "space");
-        keys(cx, "home");
+        advance(cx, 200);
+        assert_eq!(open(), ["tax"]);
+        assert_eq!(log.borrow().len(), 2);
+    }
+
+    #[gpui::test]
+    fn arrow_keys_leave_focus_on_the_header(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, faq);
+        tab(cx);
+        keys(cx, "down up home end down");
         tap(cx, "enter");
         advance(cx, 200);
         assert_eq!(open(), ["ship"]);
-        assert_eq!(log.borrow().len(), 3);
+        assert_eq!(*log.borrow(), [keys_of(&["ship"])]);
+    }
+
+    #[gpui::test]
+    fn keys_pressed_in_quick_succession_are_never_lost(cx: &mut TestAppContext) {
+        let (log, cx) = mount(cx, faq);
+        tab(cx);
+        tap(cx, "enter");
+        tap(cx, "enter");
+        tap(cx, "space");
+        advance(cx, 200);
+        assert_eq!(open(), ["ship"]);
+        assert_eq!(
+            *log.borrow(),
+            [keys_of(&["ship"]), Vec::new(), keys_of(&["ship"])]
+        );
     }
 
     #[gpui::test]

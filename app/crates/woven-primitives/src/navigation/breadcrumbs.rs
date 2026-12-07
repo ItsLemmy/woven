@@ -11,10 +11,12 @@ use crate::foundation::actions::{MoveFirst, MoveLast, MoveLeft, MoveRight, WP_RO
 use crate::foundation::bind::keyed;
 use crate::foundation::collection::Key;
 use crate::foundation::roving::RovingFocus;
+use crate::foundation::roving::focus_key;
+use crate::foundation::roving::rove;
+use crate::foundation::styling::part_item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
-use crate::navigation::support::{focus_key, item_id, rove};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BreadcrumbsPart {
@@ -125,7 +127,7 @@ impl RenderOnce for Breadcrumbs {
                 key: Some(key.clone()),
                 current: ix == last,
             };
-            let link = in_set(node(item_id(&id, "link", key), Role::Link), ix, count)
+            let link = in_set(node(part_item_id(&id, "link", key), Role::Link), ix, count)
                 .aria_label(label.clone())
                 .when(snap.current, |el| el.aria_description("Current page"))
                 .child(label.clone())
@@ -144,7 +146,7 @@ impl RenderOnce for Breadcrumbs {
             let link = roving.update(cx, |r, cx| r.item(key, link, cx));
             let separator = (!snap.current).then(|| {
                 let el = div()
-                    .id(item_id(&id, "separator", key))
+                    .id(part_item_id(&id, "separator", key))
                     .child(self.separator.clone());
                 self.styling.part(
                     BreadcrumbsPart::Separator,
@@ -155,7 +157,7 @@ impl RenderOnce for Breadcrumbs {
                     cx,
                 )
             });
-            let item = node(item_id(&id, "item", key), Role::ListItem)
+            let item = node(part_item_id(&id, "item", key), Role::ListItem)
                 .child(link)
                 .children(separator);
             crumbs.push(self.styling.part(
@@ -203,8 +205,8 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
-    use crate::navigation::support::testing::{tab, tap};
-    use crate::test_support::{harness, keys, mark, press};
+    use crate::navigation::support::testing::tab;
+    use crate::test_support::{harness, keys, mark, press, tap};
 
     type Log = Rc<RefCell<Vec<Key>>>;
 

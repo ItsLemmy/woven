@@ -4,7 +4,8 @@ use std::rc::Rc;
 use gpui::{Entity, Styled, TestAppContext, VisualTestContext, px};
 
 use super::{
-    Cell, Log, commit, compose, focused, foreground, key, list, marks_with, shown, text_of,
+    Cell, Log, commit, compose, focused, foreground, key, list, marks_with, select_all_keys, shown,
+    text_of,
 };
 use crate::collections::combobox::{Combobox, ComboboxState};
 use crate::collections::filter::Filter;
@@ -85,13 +86,22 @@ fn typing_filters_options_and_enter_chooses_the_first_match(cx: &mut TestAppCont
 fn escape_first_closes_the_popup_then_clears_the_input(cx: &mut TestAppContext) {
     let m = mount(cx, false, None);
     press(m.cx, "city");
-    type_text(m.cx, "ber");
+    type_text(m.cx, "lon");
+    keys(m.cx, "enter");
+    assert_eq!(m.changes.last(), Some(Some(key("london"))));
+    type_text(m.cx, "x");
     assert!(shown("city-popup-surface"));
     keys(m.cx, "escape");
     assert!(!shown("city-popup-surface"));
-    assert_eq!(text_of(m.cx, &m.input), "ber");
+    assert_eq!(
+        text_of(m.cx, &m.input),
+        "London",
+        "escape kept text nobody chose"
+    );
+    assert_eq!(m.changes.len(), 1);
     keys(m.cx, "escape");
     assert_eq!(text_of(m.cx, &m.input), "");
+    assert_eq!(m.changes.last(), Some(None));
     assert!(focused(m.cx, &m.input));
     keys(m.cx, "down");
     assert!(shown("city-popup-surface"), "down did not reopen the list");
@@ -194,4 +204,104 @@ fn open_on_focus_shows_every_option(cx: &mut TestAppContext) {
             .count(),
         6
     );
+}
+
+fn blur(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+}
+
+fn active(m: &Mounted<'_>) -> Option<Key> {
+    m.cx.read(|cx| m.state.read(cx).active().cloned())
+}
+
+#[gpui::test]
+fn leaving_with_text_nobody_chose_puts_back_the_chosen_label(cx: &mut TestAppContext) {
+    let m = mount(cx, false, None);
+    press(m.cx, "city");
+    type_text(m.cx, "mad");
+    keys(m.cx, "enter");
+    type_text(m.cx, "xx");
+    blur(m.cx);
+    assert!(!is_open(m.cx, &m.state));
+    assert_eq!(text_of(m.cx, &m.input), "Madrid");
+    assert_eq!(m.changes.all(), vec![Some(key("madrid"))]);
+}
+
+#[gpui::test]
+fn leaving_with_text_and_nothing_chosen_empties_the_input(cx: &mut TestAppContext) {
+    let m = mount(cx, false, None);
+    press(m.cx, "city");
+    type_text(m.cx, "zzz");
+    assert!(shown("city-empty"));
+    blur(m.cx);
+    assert_eq!(text_of(m.cx, &m.input), "");
+    assert!(m.changes.all().is_empty());
+}
+
+#[gpui::test]
+fn deleting_the_text_clears_the_value_and_escape_brings_it_back(cx: &mut TestAppContext) {
+    let m = mount(cx, false, None);
+    press(m.cx, "city");
+    type_text(m.cx, "mad");
+    keys(m.cx, "enter");
+    keys(m.cx, select_all_keys());
+    keys(m.cx, "backspace");
+    assert_eq!(text_of(m.cx, &m.input), "");
+    assert_eq!(m.changes.last(), Some(None), "emptying kept the value");
+    assert!(shown("city-popup-surface"));
+    keys(m.cx, "escape");
+    assert!(!shown("city-popup-surface"));
+    assert_eq!(m.changes.last(), Some(Some(key("madrid"))));
+    assert_eq!(text_of(m.cx, &m.input), "Madrid");
+}
+
+#[gpui::test]
+fn leaving_after_deleting_the_text_keeps_the_value_empty(cx: &mut TestAppContext) {
+    let m = mount(cx, false, None);
+    press(m.cx, "city");
+    type_text(m.cx, "mad");
+    keys(m.cx, "enter");
+    keys(m.cx, select_all_keys());
+    keys(m.cx, "backspace");
+    blur(m.cx);
+    assert_eq!(text_of(m.cx, &m.input), "");
+    assert_eq!(m.changes.last(), Some(None));
+}
+
+#[gpui::test]
+fn free_text_becomes_the_value_when_leaving(cx: &mut TestAppContext) {
+    let m = mount(cx, true, None);
+    press(m.cx, "city");
+    type_text(m.cx, "Utrecht");
+    blur(m.cx);
+    assert_eq!(m.changes.last(), Some(Some(Key::from("Utrecht"))));
+    assert_eq!(text_of(m.cx, &m.input), "Utrecht");
+}
+
+#[gpui::test]
+fn home_and_end_stay_in_the_field_while_platform_arrows_jump(cx: &mut TestAppContext) {
+    let m = mount(cx, false, None);
+    press(m.cx, "city");
+    type_text(m.cx, "on");
+    let first = active(&m);
+    assert!(first.is_some());
+    keys(m.cx, "end home");
+    assert_eq!(active(&m), first, "home or end moved the highlight");
+    keys(m.cx, "cmd-down");
+    assert_ne!(active(&m), first, "cmd-down did not reach the last match");
+    keys(m.cx, "cmd-up");
+    assert_eq!(active(&m), first);
+}
+
+#[gpui::test]
+fn arrow_down_opens_on_the_first_item_and_arrow_up_on_the_last(cx: &mut TestAppContext) {
+    let owned = Cell::new(Some(key("lisbon")));
+    let m = mount(cx, false, Some(owned));
+    press(m.cx, "city");
+    keys(m.cx, "down");
+    assert_eq!(active(&m), Some(key("amsterdam")));
+    keys(m.cx, "escape");
+    keys(m.cx, "up");
+    assert_eq!(active(&m), Some(key("madrid")));
 }

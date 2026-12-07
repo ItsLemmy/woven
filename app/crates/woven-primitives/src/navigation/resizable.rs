@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -14,10 +15,10 @@ use crate::foundation::collection::Key;
 use crate::foundation::drag::{DragSession, OnDragEnd, scrub_with_end};
 use crate::foundation::popper::AnchorHandle;
 use crate::foundation::styling::Styling;
+use crate::foundation::styling::part_item_id;
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
-use crate::navigation::support::item_id;
-use crate::navigation::{Grow, GrowLarge, Shrink, ShrinkLarge, ToggleCollapse};
+use crate::navigation::{CancelGrab, Grow, GrowLarge, Shrink, ShrinkLarge, ToggleCollapse};
 
 pub const STEP: Pixels = px(10.);
 pub const LARGE_STEP: Pixels = px(50.);
@@ -102,43 +103,171 @@ pub fn defaults(panels: &[Option<f32>]) -> Vec<f32> {
     }
 }
 
-fn bounds_for(a: Limits, b: Limits, pair: f32) -> (f32, f32) {
-    let lo = a.min.max(pair - b.max).max(0.);
-    let hi = a.max.min(pair - b.min).min(pair);
-    (lo, hi.max(lo))
+const EPSILON: f32 = 1e-4;
+pub const POINTER_THRESHOLD: f32 = 0.5;
+pub const KEY_THRESHOLD: f32 = 1.;
+
+fn lowest(panel: &Limits) -> f32 {
+    match panel.collapsible {
+        true => 0.,
+        false => panel.min,
+    }
+}
+
+pub fn is_collapsed(panel: &Limits, size: f32) -> bool {
+    panel.collapsible && size <= EPSILON
+}
+
+fn allowed(panel: &Limits, size: f32) -> bool {
+    (size >= panel.min - EPSILON && size <= panel.max + EPSILON)
+        || (panel.collapsible && size.abs() <= EPSILON)
+}
+
+pub fn settle(panel: &Limits, target: f32, current: f32, threshold: f32) -> f32 {
+    if target >= panel.min - EPSILON {
+        return target.clamp(panel.min, panel.max.max(panel.min));
+    }
+    if !panel.collapsible {
+        return panel.min;
+    }
+    let span = panel.min;
+    if current <= EPSILON {
+        return match target > span * (1. - threshold) + EPSILON {
+            true => panel.min,
+            false => 0.,
+        };
+    }
+    match target < span * threshold - EPSILON {
+        true => 0.,
+        false => panel.min,
+    }
+}
+
+fn shrinkable(count: usize, handle: usize, forward: bool, locked: &[bool]) -> Vec<usize> {
+    let is_locked = |at: usize| locked.get(at).copied().unwrap_or(false);
+    match forward {
+        true => (handle + 1..count)
+            .take_while(|&index| index == handle + 1 || !is_locked(index - 1))
+            .collect(),
+        false => (0..=handle)
+            .rev()
+            .take_while(|&index| index == handle || !is_locked(index))
+            .collect(),
+    }
+}
+
+pub fn resize_at(
+    layout: &[f32],
+    limits: &[Limits],
+    handle: usize,
+    delta: f32,
+    threshold: f32,
+    locked: &[bool],
+) -> Vec<f32> {
+    let same = layout.to_vec();
+    if delta.abs() < EPSILON || handle + 1 >= layout.len() || limits.len() != layout.len() {
+        return same;
+    }
+    let forward = delta > 0.;
+    let pivot = if forward { handle } else { handle + 1 };
+    let shrinking = shrinkable(layout.len(), handle, forward, locked);
+    let start = layout[pivot];
+    let room = limits[pivot].max - start;
+    let capacity: f32 = (shrinking.iter())
+        .map(|&index| (layout[index] - lowest(&limits[index])).max(0.))
+        .sum();
+    let asked = delta.abs().min(room).min(capacity);
+    let wanted = settle(&limits[pivot], start + asked, start, threshold) - start;
+    if wanted <= EPSILON {
+        return same;
+    }
+    let mut next = same.clone();
+    let mut given = 0.;
+    for index in shrinking {
+        let remaining = wanted - given;
+        if remaining <= EPSILON {
+            break;
+        }
+        let (size, panel) = (layout[index], &limits[index]);
+        let mut settled = size.min(settle(panel, size - remaining, size, threshold));
+        if given + size - settled > room + EPSILON {
+            settled = size.min(panel.min.max(size - remaining));
+        }
+        next[index] = settled;
+        given += size - settled;
+    }
+    if given <= EPSILON || !allowed(&limits[pivot], start + given) {
+        return same;
+    }
+    next[pivot] = start + given;
+    next
+}
+
+pub fn resize_panel(
+    layout: &[f32],
+    limits: &[Limits],
+    index: usize,
+    target: f32,
+    threshold: f32,
+    locked: &[bool],
+) -> Vec<f32> {
+    let Some(&size) = layout.get(index) else {
+        return layout.to_vec();
+    };
+    let delta = target - size;
+    let is_locked = |at: usize| locked.get(at).copied().unwrap_or(false);
+    let mut candidates = Vec::new();
+    if index + 1 < layout.len() && !is_locked(index) {
+        candidates.push(resize_at(layout, limits, index, delta, threshold, locked));
+    }
+    if index > 0 && !is_locked(index - 1) {
+        candidates.push(resize_at(
+            layout,
+            limits,
+            index - 1,
+            -delta,
+            threshold,
+            locked,
+        ));
+    }
+    let mut best = layout.to_vec();
+    for candidate in candidates {
+        if (candidate[index] - target).abs() < (best[index] - target).abs() - EPSILON {
+            best = candidate;
+        }
+    }
+    best
+}
+
+pub fn home_delta(layout: &[f32], limits: &[Limits], handle: usize) -> f32 {
+    lowest(&limits[handle]) - layout[handle]
+}
+
+pub fn end_delta(layout: &[f32], limits: &[Limits], handle: usize) -> f32 {
+    limits[handle].max - layout[handle]
+}
+
+pub fn toggle_target(limits: &[Limits], handle: usize) -> Option<usize> {
+    match (limits.get(handle), limits.get(handle + 1)) {
+        (Some(panel), _) if panel.collapsible => Some(handle),
+        (_, Some(panel)) if panel.collapsible => Some(handle + 1),
+        _ => None,
+    }
 }
 
 pub fn resize(sizes: &[f32], at: usize, delta: f32, limits: &[Limits]) -> Vec<f32> {
-    let mut out = sizes.to_vec();
-    let (Some(&a), Some(&b)) = (sizes.get(at), sizes.get(at + 1)) else {
-        return out;
-    };
-    let (la, lb) = (limits[at], limits[at + 1]);
-    let pair = a + b;
-    let want = a + delta;
-    let (lo, hi) = bounds_for(la, lb, pair);
-    let mut next = want.clamp(lo, hi);
-    if la.collapsible && want < la.min / 2. && pair <= lb.max + f32::EPSILON {
-        next = 0.;
-    }
-    if lb.collapsible && pair - want < lb.min / 2. && pair <= la.max + f32::EPSILON {
-        next = pair;
-    }
-    out[at] = next;
-    out[at + 1] = pair - next;
-    out
+    resize_at(sizes, limits, at, delta, POINTER_THRESHOLD, &[])
 }
 
 pub fn edge(sizes: &[f32], at: usize, end: bool, limits: &[Limits]) -> Vec<f32> {
-    let mut out = sizes.to_vec();
-    let (Some(&a), Some(&b)) = (sizes.get(at), sizes.get(at + 1)) else {
-        return out;
+    if at + 1 >= sizes.len() || limits.len() != sizes.len() {
+        return sizes.to_vec();
+    }
+    let delta = match end {
+        true => end_delta(sizes, limits, at),
+        false => home_delta(sizes, limits, at),
     };
-    let pair = a + b;
-    let (lo, hi) = bounds_for(limits[at], limits[at + 1], pair);
-    out[at] = if end { hi } else { lo };
-    out[at + 1] = pair - out[at];
-    out
+    resize_at(sizes, limits, at, delta, KEY_THRESHOLD, &[])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,12 +282,23 @@ pub struct ResizableSnapshot {
     pub vertical: bool,
     pub key: Option<Key>,
     pub dragging: bool,
+    pub disabled: bool,
 }
+
+pub type OnCommit = Rc<dyn Fn(&Vec<f32>, &mut Window, &mut App)>;
 
 #[derive(Default)]
 pub struct Resizing {
     start: Option<Vec<f32>>,
+    keys_from: Option<Vec<f32>>,
+    expanded: HashMap<Key, f32>,
     bounds: AnchorHandle,
+}
+
+impl Resizing {
+    pub fn dragging(&self) -> bool {
+        self.start.is_some()
+    }
 }
 
 #[derive(IntoElement)]
@@ -168,6 +308,8 @@ pub struct Resizable {
     sizes: Controlled<Vec<f32>>,
     defaults: Option<Vec<f32>>,
     panels: Vec<(Panel, AnyElement)>,
+    disabled: bool,
+    on_commit: Option<OnCommit>,
     styling: Styling<ResizableSnapshot, ResizablePart>,
 }
 
@@ -184,6 +326,8 @@ impl Resizable {
             sizes: Controlled::new(Vec::new()),
             defaults: None,
             panels: Vec::new(),
+            disabled: false,
+            on_commit: None,
             styling: Styling::new(),
         }
     }
@@ -220,6 +364,19 @@ impl Resizable {
         f: impl Fn(&Vec<f32>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.sizes = self.sizes.on_change(f);
+        self
+    }
+
+    pub fn on_sizes_commit(
+        mut self,
+        f: impl Fn(&Vec<f32>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_commit = Some(Rc::new(f));
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -269,6 +426,7 @@ struct Layout {
     defaults: Rc<[f32]>,
     state: Entity<Resizing>,
     vertical: bool,
+    on_commit: Option<OnCommit>,
 }
 
 impl Layout {
@@ -288,46 +446,128 @@ impl Layout {
             .collect()
     }
 
+    fn current(&self, cx: &App) -> Vec<f32> {
+        let sizes = self.bound.latest(cx);
+        match sizes.len() == self.panels.len() {
+            true => sizes,
+            false => self.defaults.to_vec(),
+        }
+    }
+
+    fn apply(&self, next: Vec<f32>, window: &mut Window, cx: &mut App) {
+        let previous = self.current(cx);
+        if next == previous {
+            return;
+        }
+        let limits = self.limits(cx);
+        let panels = self.panels.clone();
+        self.state.update(cx, |s, _| {
+            for (index, panel) in panels.iter().enumerate() {
+                let (Some(limit), Some(&now), Some(&was)) =
+                    (limits.get(index), next.get(index), previous.get(index))
+                else {
+                    continue;
+                };
+                if !is_collapsed(limit, now) || is_collapsed(limit, was) {
+                    continue;
+                }
+                let base = (s.start.as_ref())
+                    .and_then(|start| start.get(index).copied())
+                    .filter(|&size| !is_collapsed(limit, size));
+                s.expanded.insert(panel.key.clone(), base.unwrap_or(was));
+            }
+        });
+        self.bound.set(next, window, cx);
+    }
+
+    fn commit(&self, from: &[f32], window: &mut Window, cx: &mut App) {
+        let now = self.current(cx);
+        if now.as_slice() == from {
+            return;
+        }
+        if let Some(on_commit) = self.on_commit.clone() {
+            on_commit(&now, window, cx);
+        }
+    }
+
+    fn keyed_move(
+        &self,
+        delta: impl FnOnce(&[f32], &[Limits]) -> f32,
+        at: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let layout = self.current(cx);
+        let limits = self.limits(cx);
+        if at + 1 >= layout.len() || limits.len() != layout.len() {
+            return;
+        }
+        let delta = delta(&layout, &limits);
+        let from = layout.clone();
+        self.state.update(cx, |s, _| {
+            s.keys_from.get_or_insert(from);
+        });
+        let next = resize_at(&layout, &limits, at, delta, KEY_THRESHOLD, &[]);
+        self.apply(next, window, cx);
+    }
+
     fn step(&self, at: usize, by: Pixels, sign: f32, window: &mut Window, cx: &mut App) {
         let total = self.total(cx);
-        let delta = match total > 0. {
+        let fraction = match total > 0. {
             true => by.as_f32() / total,
             false => 0.02,
         };
-        let limits = self.limits(cx);
-        let next = resize(self.bound.get(), at, delta * sign, &limits);
-        self.bound.set(next, window, cx);
+        self.keyed_move(|_, _| fraction * sign, at, window, cx);
     }
 
     fn edge(&self, at: usize, end: bool, window: &mut Window, cx: &mut App) {
-        let limits = self.limits(cx);
-        let next = edge(self.bound.get(), at, end, &limits);
-        self.bound.set(next, window, cx);
+        self.keyed_move(
+            |layout, limits| match end {
+                true => end_delta(layout, limits, at),
+                false => home_delta(layout, limits, at),
+            },
+            at,
+            window,
+            cx,
+        );
     }
 
-    fn toggle(&self, at: usize, window: &mut Window, cx: &mut App) {
-        let sizes = self.bound.get().clone();
-        let (Some(panel), Some(&size)) = (self.panels.get(at), sizes.get(at)) else {
-            return;
-        };
-        if !panel.collapsible || at + 1 >= sizes.len() {
-            return;
+    fn keys_up(&self, window: &mut Window, cx: &mut App) {
+        let from = self.state.update(cx, |s, _| s.keys_from.take());
+        if let Some(from) = from {
+            self.commit(&from, window, cx);
         }
-        let pair = size + sizes[at + 1];
-        let mut next = sizes.clone();
-        next[at] = match size <= f32::EPSILON {
-            true => self.defaults[at].min(pair),
-            false => 0.,
+    }
+
+    fn toggle(&self, at: usize, window: &mut Window, cx: &mut App) -> bool {
+        let limits = self.limits(cx);
+        let layout = self.current(cx);
+        if limits.len() != layout.len() {
+            return false;
+        }
+        let Some(target) = toggle_target(&limits, at) else {
+            return false;
         };
-        next[at + 1] = pair - next[at];
-        self.bound.set(next, window, cx);
+        let limit = limits[target];
+        let next = match is_collapsed(&limit, layout[target]) {
+            true => {
+                let key = &self.panels[target].key;
+                let remembered = self.state.read(cx).expanded.get(key).copied();
+                let size = remembered.unwrap_or(self.defaults[target]).max(limit.min);
+                resize_panel(&layout, &limits, target, size, KEY_THRESHOLD, &[])
+            }
+            false => resize_panel(&layout, &limits, target, 0., KEY_THRESHOLD, &[]),
+        };
+        self.apply(next, window, cx);
+        self.commit(&layout, window, cx);
+        true
     }
 
     fn dragged(&self, at: usize, session: &Entity<DragSession>, window: &mut Window, cx: &mut App) {
         let Some(delta) = session.read(cx).delta() else {
             return;
         };
-        let current = self.bound.get().clone();
+        let current = self.current(cx);
         let start = self
             .state
             .update(cx, |s, _| s.start.get_or_insert(current).clone());
@@ -340,12 +580,41 @@ impl Layout {
             false => delta.x,
         };
         let limits = self.limits(cx);
-        let next = resize(&start, at, moved.as_f32() / total, &limits);
-        self.bound.set(next, window, cx);
+        let next = resize_at(
+            &start,
+            &limits,
+            at,
+            moved.as_f32() / total,
+            POINTER_THRESHOLD,
+            &[],
+        );
+        self.apply(next, window, cx);
+    }
+
+    fn drag_ended(&self, window: &mut Window, cx: &mut App) {
+        let start = self.state.update(cx, |s, _| s.start.take());
+        if let Some(start) = start {
+            self.commit(&start, window, cx);
+        }
+    }
+
+    fn cancel_drag(&self, session: &Entity<DragSession>, window: &mut Window, cx: &mut App) {
+        let start = self.state.update(cx, |s, _| s.start.take());
+        let pressed = session.update(cx, |session, cx| {
+            let pressed = session.pressed();
+            session.cancel();
+            cx.notify();
+            pressed
+        });
+        if let Some(start) = start.filter(|_| pressed) {
+            self.apply(start, window, cx);
+        }
     }
 
     fn reset(&self, window: &mut Window, cx: &mut App) {
-        self.bound.set(self.defaults.to_vec(), window, cx);
+        let from = self.current(cx);
+        self.apply(self.defaults.to_vec(), window, cx);
+        self.commit(&from, window, cx);
     }
 }
 
@@ -357,6 +626,8 @@ impl RenderOnce for Resizable {
             sizes,
             defaults,
             panels,
+            disabled,
+            on_commit,
             styling,
         } = self;
         let vertical = axis == Axis::Vertical;
@@ -379,6 +650,7 @@ impl RenderOnce for Resizable {
             defaults: fallback.clone(),
             state: state.clone(),
             vertical,
+            on_commit,
         };
         let context = match vertical {
             true => "WpSplitter axis=vertical",
@@ -389,6 +661,7 @@ impl RenderOnce for Resizable {
             vertical,
             key: None,
             dragging: false,
+            disabled,
         };
         let mut children: Vec<AnyElement> = Vec::with_capacity(count * 2 + 1);
         children.push(state.read(cx).bounds.track().into_any_element());
@@ -400,7 +673,7 @@ impl RenderOnce for Resizable {
                 ..base.clone()
             };
             let cell = div()
-                .id(item_id(&id, "panel", &panel.key))
+                .id(part_item_id(&id, "panel", &panel.key))
                 .flex_none()
                 .relative();
             let cell = match vertical {
@@ -421,14 +694,14 @@ impl RenderOnce for Resizable {
                 continue;
             }
             let session = keyed(
-                &item_id(&id, "drag", &panel.key),
+                &part_item_id(&id, "drag", &panel.key),
                 "drag",
                 window,
                 cx,
                 |_, _| DragSession::new(),
             );
             let focus = keyed(
-                &item_id(&id, "focus", &panel.key),
+                &part_item_id(&id, "focus", &panel.key),
                 "focus",
                 window,
                 cx,
@@ -438,7 +711,7 @@ impl RenderOnce for Resizable {
             .clone();
             let dragging = session.read(cx).pressed();
             let snap = ResizableSnapshot { dragging, ..snap };
-            let handle = node(item_id(&id, "handle", &panel.key), Role::Splitter).absolute();
+            let handle = node(part_item_id(&id, "handle", &panel.key), Role::Splitter).absolute();
             let handle = match vertical {
                 true => handle
                     .left_0()
@@ -459,9 +732,23 @@ impl RenderOnce for Resizable {
                 0.0..=100.,
                 1.,
             )
-            .aria_label(panel.key.clone())
-            .track_focus(&focus)
-            .key_context(context);
+            .aria_label(panel.key.clone());
+            if disabled {
+                children.push(
+                    styling
+                        .part(
+                            ResizablePart::Handle,
+                            handle,
+                            &snap,
+                            themed_handle,
+                            window,
+                            cx,
+                        )
+                        .into_any_element(),
+                );
+                continue;
+            }
+            let handle = handle.track_focus(&focus).key_context(context);
             let wire = |f: fn(&Layout, usize, &mut Window, &mut App)| {
                 let layout = layout.clone();
                 move |window: &mut Window, cx: &mut App| f(&layout, at, window, cx)
@@ -472,12 +759,16 @@ impl RenderOnce for Resizable {
                 wire(|l, at, w, cx| l.step(at, LARGE_STEP, -1., w, cx)),
                 wire(|l, at, w, cx| l.step(at, LARGE_STEP, 1., w, cx)),
             );
-            let (first, last, toggle) = (
+            let (first, last, toggle, up) = (
                 wire(|l, at, w, cx| l.edge(at, false, w, cx)),
                 wire(|l, at, w, cx| l.edge(at, true, w, cx)),
-                wire(Layout::toggle),
+                wire(|l, at, w, cx| {
+                    l.toggle(at, w, cx);
+                }),
+                wire(|l, _, w, cx| l.keys_up(w, cx)),
             );
-            let reset = layout.clone();
+            let (reset, cancel, cancelled) = (layout.clone(), layout.clone(), session.clone());
+            let focused = focus.clone();
             let handle = handle
                 .on_action(move |_: &Shrink, w, cx| shrink(w, cx))
                 .on_action(move |_: &Grow, w, cx| grow(w, cx))
@@ -486,8 +777,13 @@ impl RenderOnce for Resizable {
                 .on_action(move |_: &MoveFirst, w, cx| first(w, cx))
                 .on_action(move |_: &MoveLast, w, cx| last(w, cx))
                 .on_action(move |_: &ToggleCollapse, w, cx| toggle(w, cx))
+                .on_action(move |_: &CancelGrab, w, cx| cancel.cancel_drag(&cancelled, w, cx))
+                .on_key_up(move |_, w, cx| up(w, cx))
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    window.focus(&focused, cx)
+                })
                 .on_click(move |click, window, cx| {
-                    if click.click_count() == 2 {
+                    if click.click_count() == 2 && !reset.toggle(at, window, cx) {
                         reset.reset(window, cx);
                     }
                 });
@@ -495,9 +791,8 @@ impl RenderOnce for Resizable {
             let on_delta = Rc::new(move |_, window: &mut Window, cx: &mut App| {
                 drag.dragged(at, &watched, window, cx)
             });
-            let ended = state.clone();
-            let on_end: OnDragEnd =
-                Rc::new(move |_, _, cx| ended.update(cx, |s, _| s.start = None));
+            let ended = layout.clone();
+            let on_end: OnDragEnd = Rc::new(move |_, window, cx| ended.drag_ended(window, cx));
             let handle = scrub_with_end(handle, session, on_delta, Some(on_end));
             children.push(
                 styling
@@ -531,8 +826,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::navigation::support::testing::{activate, tap};
-    use crate::test_support::{harness, keys, mark, press};
+    use crate::test_support::{activate, harness, keys, mark, press, tap};
 
     type Log = Rc<RefCell<Vec<Vec<f32>>>>;
 
@@ -726,5 +1020,258 @@ mod tests {
         assert_eq!(mark("doc-body").bounds.size.width, px(300.));
         tap(cx, "enter");
         assert_eq!(mark("tree-body").bounds.size.width, px(90.));
+    }
+
+    fn trio(
+        log: &Log,
+        commits: &Log,
+        first: Panel,
+        second: Panel,
+        third: Panel,
+    ) -> impl Fn(&mut Window, &mut App) -> Div + 'static {
+        let (log, commits) = (log.clone(), commits.clone());
+        move |_, _| {
+            let (log, commits) = (log.clone(), commits.clone());
+            div().w(px(400.)).h(px(100.)).child(
+                Resizable::new("trio")
+                    .panel(
+                        first.clone(),
+                        node("a-body", Role::GenericContainer).size_full(),
+                    )
+                    .panel(
+                        second.clone(),
+                        node("b-body", Role::GenericContainer).size_full(),
+                    )
+                    .panel(
+                        third.clone(),
+                        node("c-body", Role::GenericContainer).size_full(),
+                    )
+                    .on_sizes_change(move |sizes, _, _| log.borrow_mut().push(sizes.clone()))
+                    .on_sizes_commit(move |sizes, _, _| commits.borrow_mut().push(sizes.clone())),
+            )
+        }
+    }
+
+    fn width(id: &str) -> f32 {
+        crate::foundation::probe::find(id)
+            .map_or(0., |mark| mark.bounds.size.width.as_f32().round())
+    }
+
+    fn sidebar() -> (Panel, Panel, Panel) {
+        (
+            Panel::new("a")
+                .min(px(60.))
+                .max(px(160.))
+                .collapsible(true)
+                .default(0.25),
+            Panel::new("b").min(px(100.)).default(0.5),
+            Panel::new("c").collapsible(true).min(px(40.)),
+        )
+    }
+
+    fn mount_trio(
+        cx: &mut TestAppContext,
+        panels: (Panel, Panel, Panel),
+    ) -> (Log, Log, &mut VisualTestContext) {
+        let (log, commits): (Log, Log) = (Rc::default(), Rc::default());
+        let (a, b, c) = panels;
+        let cx = harness(cx, trio(&log, &commits, a, b, c));
+        (log, commits, cx)
+    }
+
+    #[gpui::test]
+    fn enter_collapses_the_panel_before_the_handle_and_restores_the_size_it_had(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, commits, cx) = mount_trio(cx, sidebar());
+        press(cx, "trio-handle-a");
+        keys(cx, "shift-right");
+        assert_eq!(width("a-body"), 150.);
+        tap(cx, "enter");
+        assert_eq!(width("a-body"), 0.);
+        assert_eq!(width("b-body"), 300.);
+        tap(cx, "enter");
+        assert_eq!(
+            width("a-body"),
+            150.,
+            "restored to the size before collapsing"
+        );
+        assert_eq!(commits.borrow().len(), 3);
+    }
+
+    #[gpui::test]
+    fn enter_collapses_the_panel_after_the_handle_when_only_that_one_can_collapse(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, _, cx) = mount_trio(cx, sidebar());
+        press(cx, "trio-handle-b");
+        tap(cx, "enter");
+        assert_eq!(width("c-body"), 0.);
+        assert_eq!(width("b-body"), 300.);
+        tap(cx, "enter");
+        assert_eq!(width("c-body"), 100.);
+    }
+
+    #[gpui::test]
+    fn home_collapses_a_collapsible_panel_and_end_grows_it_to_its_maximum(cx: &mut TestAppContext) {
+        let (_, _, cx) = mount_trio(cx, sidebar());
+        press(cx, "trio-handle-a");
+        keys(cx, "home");
+        assert_eq!(width("a-body"), 0.);
+        keys(cx, "end");
+        assert_eq!(width("a-body"), 160.);
+    }
+
+    #[gpui::test]
+    fn home_stops_at_the_minimum_of_a_panel_that_cannot_collapse(cx: &mut TestAppContext) {
+        let (_, _, cx) = mount_trio(cx, sidebar());
+        press(cx, "trio-handle-b");
+        keys(cx, "home");
+        assert_eq!(width("b-body"), 100.);
+    }
+
+    #[gpui::test]
+    fn one_key_step_past_a_collapsible_minimum_collapses_it_and_one_step_back_opens_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (a, b, c) = sidebar();
+        let (_, _, cx) = mount_trio(cx, (a.default(0.15), b.default(0.6), c));
+        press(cx, "trio-handle-a");
+        assert_eq!(width("a-body"), 60.);
+        keys(cx, "left");
+        assert_eq!(width("a-body"), 0.);
+        keys(cx, "right");
+        assert_eq!(width("a-body"), 60.);
+    }
+
+    #[gpui::test]
+    fn a_panel_at_its_minimum_passes_the_rest_on_to_the_next_one(cx: &mut TestAppContext) {
+        let panels = (
+            Panel::new("a").min(px(50.)).default(0.25),
+            Panel::new("b").min(px(100.)).default(0.5),
+            Panel::new("c"),
+        );
+        let (_, _, cx) = mount_trio(cx, panels);
+        press(cx, "trio-handle-b");
+        keys(cx, "shift-left shift-left shift-left");
+        assert_eq!(width("b-body"), 100.);
+        assert_eq!(width("a-body"), 50.);
+        assert_eq!(width("c-body"), 250.);
+    }
+
+    #[gpui::test]
+    fn dragging_past_half_a_collapsible_minimum_collapses_it_and_back_opens_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, commits, cx) = mount_trio(cx, sidebar());
+        let start = mark("trio-handle-a").center();
+        let none = Modifiers::none();
+        cx.simulate_mouse_down(start, MouseButton::Left, none);
+        cx.run_until_parked();
+        cx.simulate_mouse_move(start - point(px(36.), px(0.)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(width("a-body"), 64.);
+        cx.simulate_mouse_move(start - point(px(76.), px(0.)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(width("a-body"), 0.);
+        cx.simulate_mouse_move(start - point(px(60.), px(0.)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(width("a-body"), 60.);
+        assert!(commits.borrow().is_empty(), "nothing commits mid-drag");
+        cx.simulate_mouse_up(start - point(px(60.), px(0.)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(commits.borrow().len(), 1, "the drag committed once");
+    }
+
+    #[gpui::test]
+    fn escape_during_a_drag_puts_the_panels_back_where_they_started(cx: &mut TestAppContext) {
+        let (_, commits, cx) = mount_trio(cx, sidebar());
+        let start = mark("trio-handle-a").center();
+        let none = Modifiers::none();
+        cx.simulate_mouse_down(start, MouseButton::Left, none);
+        cx.run_until_parked();
+        cx.simulate_mouse_move(start + point(px(40.), px(0.)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(width("a-body"), 140.);
+        keys(cx, "escape");
+        assert_eq!(width("a-body"), 100.);
+        cx.simulate_mouse_move(start + point(px(60.), px(0.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(start + point(px(60.), px(0.)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(width("a-body"), 100., "the rest of the drag was ignored");
+        assert!(commits.borrow().is_empty());
+    }
+
+    #[gpui::test]
+    fn double_clicking_a_collapsible_handle_collapses_its_panel_and_again_restores_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, _, cx) = mount_trio(cx, sidebar());
+        let double = |cx: &mut VisualTestContext, at| {
+            for count in [1, 2] {
+                cx.simulate_event(MouseDownEvent {
+                    position: at,
+                    modifiers: Modifiers::none(),
+                    button: MouseButton::Left,
+                    click_count: count,
+                    first_mouse: false,
+                });
+                cx.simulate_event(MouseUpEvent {
+                    position: at,
+                    modifiers: Modifiers::none(),
+                    button: MouseButton::Left,
+                    click_count: count,
+                });
+            }
+            cx.run_until_parked();
+        };
+        double(cx, mark("trio-handle-a").center());
+        assert_eq!(width("a-body"), 0.);
+        double(cx, mark("trio-handle-a").center());
+        assert_eq!(width("a-body"), 100.);
+    }
+
+    #[gpui::test]
+    fn keys_commit_once_they_come_up(cx: &mut TestAppContext) {
+        let (log, commits, cx) = mount_trio(cx, sidebar());
+        press(cx, "trio-handle-a");
+        keys(cx, "right right");
+        assert_eq!(log.borrow().len(), 2);
+        assert!(commits.borrow().is_empty());
+        crate::test_support::release(cx, "right");
+        assert_eq!(commits.borrow().len(), 1);
+        assert_eq!(width("a-body"), 120.);
+    }
+
+    #[gpui::test]
+    fn a_disabled_group_takes_no_tab_stop_and_ignores_drags(cx: &mut TestAppContext) {
+        let log: Log = Rc::default();
+        let held = log.clone();
+        let cx = harness(cx, move |window, cx| {
+            let held = held.clone();
+            split(&held)(window, cx).child(
+                Resizable::new("locked")
+                    .disabled(true)
+                    .panel(Panel::new("x"), div())
+                    .panel(Panel::new("y"), div()),
+            )
+        });
+        let _ = &log;
+        let start = mark("locked-handle-x").center();
+        let none = Modifiers::none();
+        cx.simulate_mouse_down(start, MouseButton::Left, none);
+        cx.simulate_mouse_move(start + point(px(60.), px(0.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(start + point(px(60.), px(0.)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(nav_width(), 100.);
+        assert!(log.borrow().is_empty());
+        activate(cx);
+        cx.update(|window, cx| window.focus_next(cx));
+        keys(cx, "right");
+        assert_eq!(
+            nav_width(),
+            110.,
+            "the only tab stop is the enabled group's handle"
+        );
     }
 }

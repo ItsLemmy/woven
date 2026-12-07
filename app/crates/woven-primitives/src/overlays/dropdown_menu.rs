@@ -6,10 +6,12 @@ use gpui::{
 };
 
 use crate::foundation::actions::{MoveDown, MoveUp};
+use crate::foundation::bind::Callback;
 use crate::foundation::bind::{Bound, keyed};
 use crate::foundation::dismiss::{By, Close, DismissOn, Why};
 use crate::foundation::overlay::{AnchorSource, FocusPolicy};
 use crate::foundation::placement::Placement;
+use crate::foundation::popper::AnchorHandle;
 use crate::foundation::popper::PopperOptions;
 use crate::foundation::popup::Popup;
 use crate::foundation::press::{TriggerElement, TriggerWiring};
@@ -19,7 +21,7 @@ use crate::overlays::WP_MENU_TRIGGER;
 use crate::overlays::menu::{
     Menu, MenuBuild, MenuPart, MenuRoot, MenuSnapshot, MenuStyling, Start, render_level, root_level,
 };
-use crate::overlays::support::{Callback, TriggerFn, anchor, closer, open_state, trigger_fn};
+use crate::overlays::support::{TriggerFn, closer, open_state, trigger_fn};
 
 #[derive(IntoElement)]
 pub struct DropdownMenu {
@@ -129,7 +131,7 @@ impl RenderOnce for DropdownMenu {
         let is_open = *open.get() && !self.disabled;
         let start = keyed(&self.id, "start", window, cx, |_, _| Start::None);
         let root = MenuRoot::of(&self.id, is_open, self.styling, window, cx);
-        let trigger_anchor = anchor(&self.id, "trigger", window, cx);
+        let trigger_anchor = AnchorHandle::keyed(&self.id, "trigger", window, cx);
         let disabled = self.disabled;
         let trigger = self.trigger.map(|trigger| {
             let (toggle, begin, on_close) = (open.clone(), start.clone(), self.on_close.clone());
@@ -156,6 +158,11 @@ impl RenderOnce for DropdownMenu {
             let (first, last) = (start.clone(), start.clone());
             div()
                 .key_context(WP_MENU_TRIGGER)
+                .capture_any_mouse_down(move |_, window, _| {
+                    if is_open {
+                        window.prevent_default();
+                    }
+                })
                 .on_action(move |_: &MoveDown, window, cx| {
                     if !disabled && !*down.get() {
                         show(&down, &first, Start::First, window, cx);

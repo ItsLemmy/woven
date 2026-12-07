@@ -2,29 +2,34 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, ClickEvent, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    App, ClickEvent, Div, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Window,
 };
 
 use crate::foundation::a11y::node;
-use crate::foundation::actions::{MoveDown, MoveFirst, MoveLast, MoveLeft, MoveRight, WP_ROVING};
+use crate::foundation::actions::{
+    MoveDown, MoveFirst, MoveLast, MoveLeft, MoveRight, MoveUp, WP_ROVING,
+};
+use crate::foundation::bind::Callback;
 use crate::foundation::bind::{Bound, Controlled, keyed};
 use crate::foundation::collection::Key;
 use crate::foundation::dismiss::DismissOn;
 use crate::foundation::modality::focus_ring;
 use crate::foundation::overlay::{AnchorSource, FocusPolicy};
 use crate::foundation::placement::Placement;
+use crate::foundation::popper::AnchorHandle;
 use crate::foundation::popper::PopperOptions;
 use crate::foundation::popup::Popup;
 use crate::foundation::roving::RovingFocus;
+use crate::foundation::styling::item_id;
 use crate::foundation::styling::part_id;
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
 use crate::overlays::menu::{
-    EdgeFn, Menu, MenuBuild, MenuPart, MenuRoot, MenuSnapshot, MenuStyling, Start, child_id,
-    render_level, root_level,
+    EdgeFn, Menu, MenuBuild, MenuPart, MenuRoot, MenuSnapshot, MenuStyling, Start, render_level,
+    root_level,
 };
-use crate::overlays::support::{Callback, anchor};
 
 struct Entry {
     key: Key,
@@ -37,6 +42,8 @@ pub struct MenubarState {
     roving: RovingFocus,
     last: Option<Key>,
     start: Start,
+    by_hover: bool,
+    held: Option<Key>,
 }
 
 impl MenubarState {
@@ -110,17 +117,64 @@ impl Menubar {
 struct Bar {
     state: Entity<MenubarState>,
     open: Bound<Option<Key>>,
+    menu_focus: FocusHandle,
 }
 
 impl Bar {
     fn show(&self, key: Key, start: Start, window: &mut Window, cx: &mut App) {
+        self.open_menu(key, start, false, window, cx);
+    }
+
+    fn open_menu(&self, key: Key, start: Start, hover: bool, window: &mut Window, cx: &mut App) {
         let stored = key.clone();
         self.state.update(cx, |s, _| {
             s.roving.set_current(&stored);
             s.last = Some(stored);
             s.start = start;
+            s.by_hover = hover;
+            s.held = None;
         });
         self.open.set(Some(key), window, cx);
+    }
+
+    fn press(&self, key: &Key, keyboard: bool, window: &mut Window, cx: &mut App) {
+        if self.open.get().as_ref() != Some(key) {
+            let start = match keyboard {
+                true => Start::First,
+                false => Start::None,
+            };
+            return self.show(key.clone(), start, window, cx);
+        }
+        let hovered = self
+            .state
+            .update(cx, |s, _| std::mem::take(&mut s.by_hover));
+        match hovered && !keyboard {
+            true => window.focus(&self.menu_focus, cx),
+            false => self.open.set(None, window, cx),
+        }
+    }
+
+    fn holding(&self, window: &Window, cx: &App) -> bool {
+        let s = self.state.read(cx);
+        s.held.is_some() && s.roving.focused(window) == s.held.as_ref()
+    }
+
+    fn pointed(&self, key: &Key, disabled: bool, window: &mut Window, cx: &mut App) {
+        let current = self.open.get().clone();
+        let active = current.is_some() || self.holding(window, cx);
+        if !active || current.as_ref() == Some(key) {
+            return;
+        }
+        if !disabled {
+            return self.open_menu(key.clone(), Start::None, true, window, cx);
+        }
+        let handle = self.state.update(cx, |s, cx| {
+            s.last = Some(key.clone());
+            s.held = Some(key.clone());
+            s.roving.handle(key, cx)
+        });
+        self.open.set(None, window, cx);
+        window.focus(&handle, cx);
     }
 
     fn step(&self, delta: isize, window: &mut Window, cx: &mut App) {
@@ -163,6 +217,8 @@ impl RenderOnce for Menubar {
             roving: RovingFocus::new(),
             last: None,
             start: Start::None,
+            by_hover: false,
+            held: None,
         });
         let items: Vec<(Key, bool)> = (self.menus.iter())
             .map(|entry| (entry.key.clone(), entry.disabled))
@@ -171,44 +227,36 @@ impl RenderOnce for Menubar {
         let current = open.get().clone();
         let is_open = current.is_some();
         let root = MenuRoot::of(&self.id, is_open, self.styling, window, cx);
-        let shared = anchor(&self.id, "open-anchor", window, cx);
-        let bar_anchor = anchor(&self.id, "bar", window, cx);
+        let shared = AnchorHandle::keyed(&self.id, "open-anchor", window, cx);
+        let bar_anchor = AnchorHandle::keyed(&self.id, "bar", window, cx);
         let bar = Bar {
             state: state.clone(),
             open: open.clone(),
+            menu_focus: root.focus().clone(),
         };
         let theme = Theme::of(window, cx);
         let mut triggers = Vec::with_capacity(self.menus.len());
         for entry in &self.menus {
             let key = entry.key.clone();
             let expanded = current.as_ref() == Some(&key);
-            let el = node(child_id(&self.id, key.clone()), Role::MenuItem)
+            let el = node(item_id(&self.id, key.clone()), Role::MenuItem)
                 .aria_expanded(expanded)
                 .child(entry.label.clone());
             let el = state.update(cx, |s, cx| s.roving.item(&key, el, cx));
             let el = themed_trigger(el, expanded, entry.disabled, &theme)
                 .when(expanded, |el| el.child(shared.track()));
+            let (hovered, hover_key, disabled) = (bar.clone(), key.clone(), entry.disabled);
+            let el = el.on_hover(move |inside, window, cx| {
+                if *inside {
+                    hovered.pointed(&hover_key, disabled, window, cx);
+                }
+            });
             let el = match entry.disabled {
                 true => el,
                 false => {
-                    let (pressed, hovered) = (bar.clone(), bar.clone());
-                    let (press_key, hover_key) = (key.clone(), key.clone());
+                    let (pressed, press_key) = (bar.clone(), key.clone());
                     el.on_click(move |click: &ClickEvent, window, cx| {
-                        if pressed.open.get().as_ref() == Some(&press_key) {
-                            pressed.open.set(None, window, cx);
-                            return;
-                        }
-                        let start = match click.is_keyboard() {
-                            true => Start::First,
-                            false => Start::None,
-                        };
-                        pressed.show(press_key.clone(), start, window, cx);
-                    })
-                    .on_hover(move |inside, window, cx| {
-                        let current = hovered.open.get();
-                        if *inside && current.is_some() && current.as_ref() != Some(&hover_key) {
-                            hovered.show(hover_key.clone(), Start::None, window, cx);
-                        }
+                        pressed.press(&press_key, click.is_keyboard(), window, cx)
                     })
                 }
             };
@@ -221,12 +269,18 @@ impl RenderOnce for Menubar {
             bar.clone(),
             bar.clone(),
         );
+        let up = bar.clone();
         let container = node(self.id.clone(), Role::MenuBar)
             .key_context(WP_ROVING)
             .flex()
             .items_center()
             .gap(theme.space.xxs)
             .child(bar_anchor.track())
+            .capture_any_mouse_down(move |_, window, _| {
+                if is_open {
+                    window.prevent_default();
+                }
+            })
             .children(triggers)
             .on_action(move |_: &MoveRight, window, cx| right.step(1, window, cx))
             .on_action(move |_: &MoveLeft, window, cx| left.step(-1, window, cx))
@@ -236,6 +290,12 @@ impl RenderOnce for Menubar {
                 let focused = down.state.read(cx).roving.focused(window).cloned();
                 if let Some(key) = focused {
                     down.show(key, Start::First, window, cx);
+                }
+            })
+            .on_action(move |_: &MoveUp, window, cx| {
+                let focused = up.state.read(cx).roving.focused(window).cloned();
+                if let Some(key) = focused {
+                    up.show(key, Start::Last, window, cx);
                 }
             });
         let menus: Rc<Vec<Entry>> = Rc::new(self.menus);
@@ -275,7 +335,7 @@ impl RenderOnce for Menubar {
                     return gpui::Empty.into_any_element();
                 };
                 let menu = (entry.build)(Menu::new(), window, cx);
-                let level_id = child_id(&child_id(&id, entry.key.clone()), "menu");
+                let level_id = item_id(&item_id(&id, entry.key.clone()), "menu");
                 let level = root_level(level_id, ocx, &content_root, start, Some(edge.clone()));
                 render_level(menu, level, window, cx)
             });

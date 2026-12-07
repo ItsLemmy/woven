@@ -7,6 +7,7 @@ use gpui::{
     Stateful, Style, Styled, Window, canvas, div, point, px, size,
 };
 
+use crate::foundation::bind::keyed;
 use crate::foundation::dismiss::LayerBounds;
 use crate::foundation::overlay::AnchorSource;
 use crate::foundation::placement::{Collision, PlaceInput, Placed, Placement, Side, place};
@@ -17,6 +18,12 @@ pub struct AnchorHandle(Rc<Cell<Option<Bounds<Pixels>>>>);
 impl AnchorHandle {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn keyed(id: &ElementId, slot: &'static str, window: &mut Window, cx: &mut App) -> Self {
+        keyed(id, slot, window, cx, |_, _| Self::new())
+            .read(cx)
+            .clone()
     }
 
     pub fn track(&self) -> impl IntoElement + 'static {

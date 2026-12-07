@@ -18,8 +18,9 @@ use gpui::{App, Global, KeyBinding, actions};
 
 use crate::foundation::actions::{MoveDown, MoveUp};
 
-actions!(woven_overlays, [OpenContextMenu, FocusToasts]);
+actions!(woven_overlays, [OpenContextMenu, FocusToasts, TypeSpace]);
 
+pub const WP_MENU: &str = "WpMenu";
 pub const WP_MENU_TRIGGER: &str = "WpMenuTrigger";
 pub const WP_CONTEXT_AREA: &str = "WpContextArea";
 
@@ -34,6 +35,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("down", MoveDown, trigger),
         KeyBinding::new("up", MoveUp, trigger),
         KeyBinding::new("shift-f10", OpenContextMenu, area),
+        KeyBinding::new("space", TypeSpace, Some(WP_MENU)),
         KeyBinding::new("f8", FocusToasts, None),
     ]
 }

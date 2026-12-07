@@ -19,6 +19,7 @@ pub mod popup;
 pub mod presence;
 pub mod press;
 pub mod probe;
+pub mod range;
 pub mod roving;
 pub mod selection;
 pub mod settling;

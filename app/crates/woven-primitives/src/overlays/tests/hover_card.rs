@@ -1,11 +1,14 @@
 use std::time::Duration;
 
-use gpui::{ParentElement, Role, Styled, TestAppContext, div, point, px};
+use gpui::{
+    FocusHandle, InteractiveElement, ParentElement, Role, Styled, TestAppContext,
+    VisualTestContext, div, point, px,
+};
 
-use super::{label, move_to, shown, trigger};
+use super::{activate, away, label, move_to, shown, trigger};
 use crate::foundation::a11y::node;
 use crate::overlays::hover_card::HoverCard;
-use crate::test_support::{advance, harness, hover, keys, mark};
+use crate::test_support::{advance, focused_in, harness, hover, keys, mark, press};
 
 fn card() -> HoverCard {
     HoverCard::new("card")
@@ -76,4 +79,91 @@ fn a_disabled_hover_card_never_opens(cx: &mut TestAppContext) {
     hover(cx, "profile");
     advance(cx, 2_000);
     assert!(!shown("card-surface"));
+}
+
+fn focusable(
+    cx: &mut TestAppContext,
+    delay: u64,
+) -> (&mut VisualTestContext, FocusHandle, FocusHandle) {
+    let link: FocusHandle = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let other: FocusHandle = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let (l, o) = (link.clone(), other.clone());
+    let cx = harness(cx, move |_, _| {
+        div()
+            .p(px(40.))
+            .child(trigger("before").track_focus(&o))
+            .child(
+                card()
+                    .open_delay(Duration::from_millis(delay))
+                    .trigger(trigger("profile").track_focus(&l)),
+            )
+    });
+    activate(cx);
+    keys(cx, "a");
+    (cx, link, other)
+}
+
+#[gpui::test]
+fn keyboard_focus_opens_the_card_after_its_delay(cx: &mut TestAppContext) {
+    let (cx, link, _) = focusable(cx, 300);
+    cx.update(|window, cx| link.focus(window, cx));
+    advance(cx, 299);
+    assert!(!shown("card-surface"));
+    advance(cx, 1);
+    assert!(shown("card-surface"));
+    assert!(focused_in(cx, &link), "opening leaves focus on the trigger");
+}
+
+#[gpui::test]
+fn keyboard_focus_keeps_a_card_the_pointer_opened_when_the_pointer_leaves(cx: &mut TestAppContext) {
+    let (cx, link, _) = focusable(cx, 300);
+    hover(cx, "profile");
+    advance(cx, 300);
+    assert!(shown("card-surface"));
+    keys(cx, "a");
+    cx.update(|window, cx| link.focus(window, cx));
+    away(cx);
+    advance(cx, 2_000);
+    assert!(shown("card-surface"));
+}
+
+#[gpui::test]
+fn focus_leaving_before_the_delay_keeps_the_card_closed(cx: &mut TestAppContext) {
+    let (cx, link, other) = focusable(cx, 300);
+    cx.update(|window, cx| link.focus(window, cx));
+    advance(cx, 100);
+    cx.update(|window, cx| other.focus(window, cx));
+    advance(cx, 1_000);
+    assert!(!shown("card-surface"));
+}
+
+#[gpui::test]
+fn focus_leaving_the_trigger_closes_a_focus_opened_card(cx: &mut TestAppContext) {
+    let (cx, link, other) = focusable(cx, 300);
+    cx.update(|window, cx| link.focus(window, cx));
+    advance(cx, 300);
+    assert!(shown("card-surface"));
+    cx.update(|window, cx| other.focus(window, cx));
+    advance(cx, 1_000);
+    assert!(!shown("card-surface"));
+}
+
+#[gpui::test]
+fn a_click_that_focuses_the_trigger_does_not_open_the_card_from_focus(cx: &mut TestAppContext) {
+    let (cx, _, _) = focusable(cx, 2_000);
+    press(cx, "profile");
+    advance(cx, 300);
+    assert!(!shown("card-surface"));
+}
+
+#[gpui::test]
+fn escape_closes_a_focus_opened_card_and_leaves_focus_on_the_trigger(cx: &mut TestAppContext) {
+    let (cx, link, _) = focusable(cx, 300);
+    cx.update(|window, cx| link.focus(window, cx));
+    advance(cx, 300);
+    assert!(shown("card-surface"));
+    keys(cx, "escape");
+    advance(cx, 1_000);
+    assert!(!shown("card-surface"));
+    assert!(focused_in(cx, &link));
 }

@@ -1,26 +1,23 @@
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Div, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Window, canvas, div, point, px,
+    AnyElement, App, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
+    point, px,
 };
 
 use crate::foundation::a11y::node;
-use crate::foundation::bind::{Bound, Controlled, keyed};
+use crate::foundation::bind::{Bound, Callback, Controlled};
 use crate::foundation::dismiss::Close;
 use crate::foundation::hover_intent::HoverGroup;
 use crate::foundation::modality::focus_ring;
 use crate::foundation::overlay::OverlayCx;
 use crate::foundation::placement::{Placed, Side};
-use crate::foundation::popper::AnchorHandle;
 use crate::foundation::press::{TriggerElement, TriggerWiring};
 use crate::foundation::theme::Theme;
 use crate::foundation::window_ui::WindowUi;
 
-pub type Callback<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 pub type Content = Rc<dyn Fn(&OverlayCx, &mut Window, &mut App) -> AnyElement>;
 pub type TriggerFn = Box<dyn FnOnce(TriggerWiring) -> AnyElement>;
 
@@ -32,10 +29,6 @@ pub fn content_fn<E: IntoElement>(
     f: impl Fn(&OverlayCx, &mut Window, &mut App) -> E + 'static,
 ) -> Content {
     Rc::new(move |ocx, window, cx| f(ocx, window, cx).into_any_element())
-}
-
-pub fn now(cx: &App) -> Instant {
-    cx.background_executor().now()
 }
 
 pub fn open_state(
@@ -64,28 +57,6 @@ pub fn closer(
             on_close(close, window, cx);
         }
     }
-}
-
-pub fn anchor(
-    id: &ElementId,
-    slot: &'static str,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnchorHandle {
-    keyed(id, slot, window, cx, |_, _| AnchorHandle::new())
-        .read(cx)
-        .clone()
-}
-
-pub fn focus_handle(
-    id: &ElementId,
-    slot: &'static str,
-    window: &mut Window,
-    cx: &mut App,
-) -> FocusHandle {
-    keyed(id, slot, window, cx, |_, cx| cx.focus_handle())
-        .read(cx)
-        .clone()
 }
 
 pub fn tooltip_group(window: &Window, cx: &mut App) -> Entity<HoverGroup> {

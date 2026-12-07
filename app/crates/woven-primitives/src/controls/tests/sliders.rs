@@ -5,7 +5,7 @@ use gpui::{
 
 use super::{foreground, last, log, nothing_focused, record, seen, tab};
 use crate::controls::{RangeSlider, Slider};
-use crate::test_support::{harness, keys, mark};
+use crate::test_support::{harness, keys, mark, release};
 
 fn along(id: &str, x: f32, y: f32) -> Point<Pixels> {
     let bounds = mark(id).bounds;
@@ -50,7 +50,9 @@ fn arrows_step_a_slider_and_page_or_shift_keys_take_large_steps(cx: &mut TestApp
     tab(cx);
     keys(cx, "right up left pageup shift-left home left end");
     assert_eq!(seen(&changes), [51., 52., 51., 61., 51., 0., 100.]);
-    assert_eq!(seen(&commits), seen(&changes), "each key step commits");
+    assert!(seen(&commits).is_empty(), "keys commit when they come up");
+    release(cx, "end");
+    assert_eq!(seen(&commits), [100.]);
     assert_eq!(mark("volume").label, "Slider");
 }
 

@@ -196,3 +196,126 @@ fn a_disabled_select_is_a_combo_box_that_never_opens(cx: &mut TestAppContext) {
     assert!(!shown("fruit-popup-surface"));
     assert!(changes.all().is_empty());
 }
+
+fn plain<'a>(
+    cx: &'a mut TestAppContext,
+    items: Rc<[ItemMeta]>,
+    changes: &Log<Option<Key>>,
+    snaps: &Log<SelectSnapshot>,
+) -> &'a mut gpui::VisualTestContext {
+    let (c, s) = (changes.clone(), snaps.clone());
+    let cx = harness(cx, move |_, _| {
+        let (c, s) = (c.clone(), s.clone());
+        Select::new("fruit")
+            .items(items.clone())
+            .placeholder("Pick a fruit")
+            .w(px(220.))
+            .on_change(move |value, _, _| c.push(value.clone()))
+            .style_root(move |el, snap, _, _| {
+                s.push(snap.clone());
+                el
+            })
+    });
+    foreground(cx);
+    press(cx, "fruit");
+    keys(cx, "escape");
+    cx
+}
+
+fn orchard() -> Rc<[ItemMeta]> {
+    list(&[
+        "Apple",
+        "Banana",
+        "Blood Orange",
+        "Blueberry",
+        "Cherry",
+        "!Grape",
+        "Lemon",
+        "Orange",
+    ])
+}
+
+#[gpui::test]
+fn arrow_up_on_a_closed_select_with_no_value_opens_on_the_first_item(cx: &mut TestAppContext) {
+    let (changes, snaps) = (Log::default(), Log::default());
+    let cx = plain(cx, orchard(), &changes, &snaps);
+    keys(cx, "up");
+    assert!(shown("fruit-popup-surface"));
+    assert_eq!(snaps.last().unwrap().active, Some(key("apple")));
+}
+
+#[gpui::test]
+fn home_and_end_on_the_closed_trigger_open_on_the_first_and_last_items(cx: &mut TestAppContext) {
+    let (changes, snaps) = (Log::default(), Log::default());
+    let cx = plain(cx, orchard(), &changes, &snaps);
+    keys(cx, "end");
+    assert!(shown("fruit-popup-surface"), "end did not open the list");
+    assert_eq!(snaps.last().unwrap().active, Some(key("orange")));
+    keys(cx, "escape home");
+    assert!(shown("fruit-popup-surface"), "home did not open the list");
+    assert_eq!(snaps.last().unwrap().active, Some(key("apple")));
+    assert!(changes.all().is_empty(), "opening chose an item");
+}
+
+#[gpui::test]
+fn a_click_on_the_open_trigger_closes_the_list(cx: &mut TestAppContext) {
+    let (changes, snaps) = (Log::default(), Log::default());
+    let cx = plain(cx, orchard(), &changes, &snaps);
+    press(cx, "fruit");
+    assert!(shown("fruit-popup-surface"));
+    press(cx, "fruit");
+    advance(cx, 1000);
+    assert!(!shown("fruit-popup-surface"), "the list reopened");
+}
+
+#[gpui::test]
+fn space_continues_type_ahead_on_the_closed_trigger_without_opening(cx: &mut TestAppContext) {
+    let (changes, snaps) = (Log::default(), Log::default());
+    let cx = plain(cx, orchard(), &changes, &snaps);
+    keys(cx, "b l o o d space");
+    assert_eq!(changes.last(), Some(Some(key("blood orange"))));
+    assert!(
+        !shown("fruit-popup-surface"),
+        "space opened the list mid-search"
+    );
+    keys(cx, "o");
+    assert_eq!(changes.last(), Some(Some(key("blood orange"))));
+    advance(cx, 2000);
+    keys(cx, "space");
+    assert!(shown("fruit-popup-surface"), "a quiet space did not open");
+}
+
+#[gpui::test]
+fn space_in_the_open_list_keeps_searching_while_typing(cx: &mut TestAppContext) {
+    let (changes, snaps) = (Log::default(), Log::default());
+    let cx = plain(cx, orchard(), &changes, &snaps);
+    keys(cx, "down");
+    keys(cx, "b l o o d space");
+    assert!(shown("fruit-popup-surface"), "space chose mid-search");
+    assert_eq!(snaps.last().unwrap().active, Some(key("blood orange")));
+    assert!(changes.all().is_empty());
+    advance(cx, 2000);
+    keys(cx, "space");
+    assert_eq!(changes.last(), Some(Some(key("blood orange"))));
+}
+
+#[gpui::test]
+fn alt_up_chooses_the_highlighted_item_and_closes(cx: &mut TestAppContext) {
+    let (changes, snaps) = (Log::default(), Log::default());
+    let cx = plain(cx, orchard(), &changes, &snaps);
+    keys(cx, "enter down");
+    assert_eq!(snaps.last().unwrap().active, Some(key("banana")));
+    keys(cx, "alt-up");
+    assert_eq!(changes.last(), Some(Some(key("banana"))));
+    assert!(!shown("fruit-popup-surface"));
+}
+
+#[gpui::test]
+fn the_selected_item_takes_the_highlight_when_the_list_opens_again(cx: &mut TestAppContext) {
+    let (changes, snaps) = (Log::default(), Log::default());
+    let cx = plain(cx, orchard(), &changes, &snaps);
+    keys(cx, "enter end enter");
+    assert_eq!(changes.last(), Some(Some(key("orange"))));
+    keys(cx, "enter");
+    assert_eq!(snaps.last().unwrap().active, Some(key("orange")));
+}

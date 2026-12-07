@@ -10,21 +10,22 @@ use gpui::{
 use crate::collections::WP_SEARCH_LIST;
 use crate::collections::combobox::EmptyFn;
 use crate::collections::filter::{Filter, Match};
-use crate::collections::support::{
-    OnKey, Slice, first_open, highlighted, item_id, keep_focus, last_open, part,
-};
+use crate::collections::support::{Slice, first_open, highlighted, keep_focus, last_open, part};
 use crate::foundation::a11y::{node, shortcut};
-use crate::foundation::actions::{MoveDown, MoveUp, PageDown, PageUp};
+use crate::foundation::actions::{MoveDown, MoveFirst, MoveLast, MoveUp, PageDown, PageUp};
+use crate::foundation::bind::Callback;
 use crate::foundation::bind::{Bound, Controlled, keyed};
 use crate::foundation::collection::{Collection, CollectionNav, ItemKind, ItemMeta, Key, NavKey};
+use crate::foundation::dismiss::Why;
 use crate::foundation::highlight::Highlight;
 use crate::foundation::modal::Modal;
 use crate::foundation::press::{TriggerElement, TriggerWiring};
+use crate::foundation::styling::item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
 use crate::text::input::{TextEvent, TextInput};
-use crate::text::keys::{End, Home, Submit};
+use crate::text::keys::Submit;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommandItem {
@@ -317,7 +318,7 @@ pub struct CommandPalette {
     commands: Rc<[CommandItem]>,
     filter: Filter,
     open: Controlled<bool>,
-    on_select: Option<OnKey>,
+    on_select: Option<Callback<Key>>,
     trigger: Option<TriggerFn>,
     placeholder: SharedString,
     label: SharedString,
@@ -428,7 +429,7 @@ struct Ctl {
     state: Entity<CommandState>,
     metas: Rc<[ItemMeta]>,
     open: Bound<bool>,
-    on_select: Option<OnKey>,
+    on_select: Option<Callback<Key>>,
 }
 
 impl Ctl {
@@ -669,7 +670,7 @@ fn panel(panel: &Panel, window: &mut Window, cx: &mut App) -> AnyElement {
         on(NavKey::PageUp),
         on(NavKey::PageDown),
     );
-    let (submit, home, end) = (ctl.clone(), ctl.clone(), ctl.clone());
+    let (submit, first, last) = (ctl.clone(), ctl.clone(), ctl.clone());
     let body = keep_focus(div().id(part_id(&panel.id, "panel")))
         .w(panel.width)
         .key_context(WP_SEARCH_LIST)
@@ -682,15 +683,11 @@ fn panel(panel: &Panel, window: &mut Window, cx: &mut App) -> AnyElement {
                 cx.stop_propagation();
             }
         })
-        .capture_action(move |_: &Home, _, cx| {
-            if home.edge(false, cx) {
-                cx.stop_propagation();
-            }
+        .on_action(move |_: &MoveFirst, _, cx| {
+            first.edge(false, cx);
         })
-        .capture_action(move |_: &End, _, cx| {
-            if end.edge(true, cx) {
-                cx.stop_propagation();
-            }
+        .on_action(move |_: &MoveLast, _, cx| {
+            last.edge(true, cx);
         });
     styling
         .part(CommandPart::Panel, body, snap, themed_panel, window, cx)
@@ -792,14 +789,23 @@ impl RenderOnce for CommandPalette {
             width: self.width,
             max_height: self.max_height,
         });
-        let closed = open.clone();
+        let (closed, emptied) = (open.clone(), state.clone());
         let label = self.label.clone();
         let modal = Modal::new(part_id(&self.id, "dialog"))
             .open(is_open)
             .initial_focus(&input_focus)
             .role(Role::Dialog)
             .surface(move |el, _, _| el.aria_label(label.clone()))
-            .on_close(move |_, window, cx| closed.set(false, window, cx))
+            .on_close(move |close, window, cx| {
+                let typed = !emptied.read(cx).query.is_empty();
+                if close.why == Why::Escape && typed {
+                    emptied.update(cx, |s, cx| {
+                        s.set_query("", window, cx);
+                    });
+                    return;
+                }
+                closed.set(false, window, cx)
+            })
             .content(move |_, window, cx| panel(&shared, window, cx));
         let trigger = self.trigger.map(|trigger| {
             let opened = open.clone();

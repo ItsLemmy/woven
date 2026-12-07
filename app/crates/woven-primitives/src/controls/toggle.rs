@@ -6,9 +6,10 @@ use gpui::{
     Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 
-use crate::controls::support::{ControlSize, RenderFn, focus_handle, focusable, latest, render_fn};
+use crate::controls::support::{ControlSize, RenderFn, focusable, render_fn};
 use crate::foundation::a11y::{node, toggled};
 use crate::foundation::bind::Controlled;
+use crate::foundation::focus::focus_handle;
 use crate::foundation::modality::focus_ring;
 use crate::foundation::press::{OnPress, pressable};
 use crate::foundation::styling::{Styling, part_id};
@@ -120,7 +121,7 @@ impl RenderOnce for Toggle {
         };
         let focus = focus_handle(&self.id, window, cx);
         let flip: OnPress = Rc::new(move |_, window, cx| {
-            let next = !latest(&bound, cx);
+            let next = !bound.latest(cx);
             bound.set(next, window, cx);
         });
         let name = self.aria_label.or_else(|| self.label.clone());

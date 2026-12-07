@@ -8,9 +8,10 @@ use gpui::{
 };
 
 use crate::collections::list_box::{
-    ItemSnapshot, RenderItem, latest, themed_group, themed_item, themed_separator,
+    ItemSnapshot, RenderItem, themed_group, themed_item, themed_separator,
 };
-use crate::collections::support::{Slice, first_open, item_id, keep_focus, last_open, part, typed};
+use crate::collections::support::{Slice, first_open, keep_focus, last_open, part, typed};
+use crate::collections::{ChooseClose, Space};
 use crate::foundation::a11y::{in_set, node};
 use crate::foundation::actions::{
     Activate, MoveDown, MoveFirst, MoveLast, MoveUp, PageDown, PageUp, WP_LIST,
@@ -20,9 +21,11 @@ use crate::foundation::collection::{Collection, CollectionNav, ItemKind, ItemMet
 use crate::foundation::dismiss::{By, Close, DismissOn, Why};
 use crate::foundation::highlight::Highlight;
 use crate::foundation::modality::focus_ring;
+use crate::foundation::motion;
 use crate::foundation::overlay::{AnchorSource, Closer, FocusPolicy, OverlayCx};
 use crate::foundation::popper::AnchorHandle;
 use crate::foundation::popup::Popup;
+use crate::foundation::styling::item_id;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::foundation::typeahead::TypeAhead;
@@ -52,6 +55,7 @@ pub struct SelectSnapshot {
 
 pub(crate) struct SelectState {
     open: bool,
+    pressed_open: bool,
     focus: FocusHandle,
     list: FocusHandle,
     highlight: Highlight,
@@ -64,6 +68,7 @@ impl SelectState {
     fn new(cx: &mut App) -> Self {
         Self {
             open: false,
+            pressed_open: false,
             focus: cx.focus_handle().tab_stop(true),
             list: cx.focus_handle(),
             highlight: Highlight::new(),
@@ -72,6 +77,13 @@ impl SelectState {
             anchor: AnchorHandle::new(),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    Selected,
+    First,
+    Last,
 }
 
 #[derive(Clone)]
@@ -83,16 +95,17 @@ struct Ctl {
 }
 
 impl Ctl {
-    fn open(&self, from_end: bool, cx: &mut App) {
-        let current = latest(&self.value, cx);
+    fn open(&self, at: Opening, cx: &mut App) {
+        let current = self.value.latest(cx);
         let items = &*self.items;
-        let ix = (current.as_ref())
+        let selected = (current.as_ref())
             .and_then(|key| items.index_of(key))
-            .filter(|&ix| items[ix].navigable())
-            .or_else(|| match from_end {
-                true => last_open(&Slice(items)),
-                false => first_open(&Slice(items)),
-            });
+            .filter(|&ix| items[ix].navigable());
+        let ix = match at {
+            Opening::Selected => selected.or_else(|| first_open(&Slice(items))),
+            Opening::First => first_open(&Slice(items)),
+            Opening::Last => last_open(&Slice(items)),
+        };
         let key = ix.map(|ix| items[ix].key.clone());
         self.state.update(cx, |s, cx| {
             s.open = true;
@@ -117,10 +130,33 @@ impl Ctl {
         });
     }
 
-    fn toggle(&self, cx: &mut App) {
-        match self.state.read(cx).open {
+    fn click(&self, cx: &mut App) {
+        match self.state.read(cx).pressed_open {
             true => self.close(cx),
-            false => self.open(false, cx),
+            false => self.open(Opening::Selected, cx),
+        }
+    }
+
+    fn typing(&self, cx: &App) -> bool {
+        let now = motion::now(cx);
+        self.state.read(cx).typeahead.typing(now)
+    }
+
+    fn space(&self, open: bool, window: &mut Window, cx: &mut App) -> bool {
+        if !self.typing(cx) {
+            return false;
+        }
+        if self.type_ahead(" ", open, window, cx) {
+            return true;
+        }
+        self.state.update(cx, |s, _| s.typeahead.reset());
+        false
+    }
+
+    fn choose_active(&self, close: &Closer, window: &mut Window, cx: &mut App) {
+        if let Some(ix) = self.active_ix(cx) {
+            let key = self.items[ix].key.clone();
+            self.choose(&key, close, By::Keyboard, window, cx);
         }
     }
 
@@ -151,10 +187,13 @@ impl Ctl {
     }
 
     fn type_ahead(&self, text: &str, open: bool, window: &mut Window, cx: &mut App) -> bool {
-        let now = cx.background_executor().now();
+        let now = motion::now(cx);
         let at = match open {
             true => self.active_ix(cx),
-            false => latest(&self.value, cx).and_then(|key| self.items.index_of(&key)),
+            false => self
+                .value
+                .latest(cx)
+                .and_then(|key| self.items.index_of(&key)),
         };
         let items = self.items.clone();
         let found = (self.state).update(cx, |s, _| s.typeahead.find(text, now, at, &Slice(&items)));
@@ -406,6 +445,8 @@ fn panel(panel: &Panel, ocx: &OverlayCx, window: &mut Window, cx: &mut App) -> A
         on(NavKey::PageDown),
     );
     let (activate, close, typing) = (ctl.clone(), ocx.close.clone(), ctl.clone());
+    let (space, space_close) = (ctl.clone(), ocx.close.clone());
+    let (commit, commit_close) = (ctl.clone(), ocx.close.clone());
     let list = div()
         .id(part_id(&panel.id, "content"))
         .track_focus(&panel.list)
@@ -420,11 +461,14 @@ fn panel(panel: &Panel, ocx: &OverlayCx, window: &mut Window, cx: &mut App) -> A
         .on_action(move |_: &MoveLast, _, cx| last(cx))
         .on_action(move |_: &PageUp, _, cx| page_up(cx))
         .on_action(move |_: &PageDown, _, cx| page_down(cx))
-        .on_action(move |_: &Activate, window, cx| {
-            if let Some(ix) = activate.active_ix(cx) {
-                let key = activate.items[ix].key.clone();
-                activate.choose(&key, &close, By::Keyboard, window, cx);
+        .on_action(move |_: &Activate, window, cx| activate.choose_active(&close, window, cx))
+        .on_action(move |_: &Space, window, cx| {
+            if !space.space(true, window, cx) {
+                space.choose_active(&space_close, window, cx);
             }
+        })
+        .on_action(move |_: &ChooseClose, window, cx| {
+            commit.choose_active(&commit_close, window, cx)
         })
         .on_key_down(move |event, window, cx| {
             if let Some(text) = typed(event)
@@ -447,19 +491,34 @@ fn panel(panel: &Panel, ocx: &OverlayCx, window: &mut Window, cx: &mut App) -> A
 }
 
 fn wire(el: Stateful<Div>, ctl: &Ctl, focus: &FocusHandle) -> Stateful<Div> {
-    let (down, up, activate, click, typing) = (
-        ctl.clone(),
-        ctl.clone(),
-        ctl.clone(),
-        ctl.clone(),
-        ctl.clone(),
+    let on = |at: Opening| {
+        let ctl = ctl.clone();
+        move |cx: &mut App| ctl.open(at, cx)
+    };
+    let (down, up, first, last) = (
+        on(Opening::Selected),
+        on(Opening::Selected),
+        on(Opening::First),
+        on(Opening::Last),
     );
+    let (activate, space, click, typing) = (ctl.clone(), ctl.clone(), ctl.clone(), ctl.clone());
+    let pressed = ctl.clone();
     el.track_focus(focus)
         .key_context(WP_LIST)
-        .on_action(move |_: &MoveDown, _, cx| down.open(false, cx))
-        .on_action(move |_: &MoveUp, _, cx| up.open(true, cx))
-        .on_action(move |_: &Activate, _, cx| activate.open(false, cx))
-        .on_click(move |_, _, cx| click.toggle(cx))
+        .on_action(move |_: &MoveDown, _, cx| down(cx))
+        .on_action(move |_: &MoveUp, _, cx| up(cx))
+        .on_action(move |_: &MoveFirst, _, cx| first(cx))
+        .on_action(move |_: &MoveLast, _, cx| last(cx))
+        .on_action(move |_: &Activate, _, cx| activate.open(Opening::Selected, cx))
+        .on_action(move |_: &Space, window, cx| {
+            if !space.space(false, window, cx) {
+                space.open(Opening::Selected, cx);
+            }
+        })
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            pressed.state.update(cx, |s, _| s.pressed_open = s.open)
+        })
+        .on_click(move |_, _, cx| click.click(cx))
         .on_key_down(move |event, window, cx| {
             if let Some(text) = typed(event)
                 && typing.type_ahead(text, false, window, cx)

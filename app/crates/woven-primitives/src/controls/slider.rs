@@ -8,16 +8,18 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px, relative,
 };
 
-use crate::controls::support::{Callback, focusable, latest, snap_step};
+use crate::controls::support::focusable;
 use crate::foundation::a11y::{labelled, node, orientation, range};
 use crate::foundation::actions::{
     Decrement, DecrementLarge, Increment, IncrementLarge, MoveFirst, MoveLast, WP_RANGE, WP_RTL,
 };
-use crate::foundation::bind::{Controlled, keyed};
+use crate::foundation::bind::Callback;
+use crate::foundation::bind::{Bound, Controlled, keyed};
 use crate::foundation::drag::{DragSession, OnDelta, OnDragEnd, scrub_with_end};
 use crate::foundation::modality::focus_ring;
 use crate::foundation::popper::AnchorHandle;
 use crate::foundation::press::OnStep;
+use crate::foundation::range::snap_step;
 use crate::foundation::styling::{Styling, part_id};
 use crate::foundation::theme::Theme;
 use crate::impl_primitive;
@@ -56,8 +58,7 @@ impl Scale {
     }
 
     pub fn large_step(&self) -> f32 {
-        self.large
-            .unwrap_or_else(|| (self.step * 10.).max((self.max - self.min) / 10.))
+        self.large.unwrap_or(self.step * 10.)
     }
 
     pub fn fraction(&self, value: f32) -> f32 {
@@ -68,6 +69,10 @@ impl Scale {
     }
 
     pub fn at(&self, point: Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
+        self.snap(self.raw_at(point, bounds))
+    }
+
+    pub fn raw_at(&self, point: Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
         let fraction = match self.vertical {
             true => 1. - (point.y - bounds.top()) / bounds.size.height.max(px(1.)),
             false => (point.x - bounds.left()) / bounds.size.width.max(px(1.)),
@@ -76,7 +81,7 @@ impl Scale {
             true => 1. - fraction,
             false => fraction,
         };
-        self.snap(self.min + fraction.clamp(0., 1.) * (self.max - self.min))
+        self.min + fraction.clamp(0., 1.) * (self.max - self.min)
     }
 
     pub fn moved(&self, value: f32, step: Step) -> f32 {
@@ -151,11 +156,74 @@ struct Pointer {
 
 fn pointer(id: &ElementId, window: &mut Window, cx: &mut App) -> Pointer {
     let session = keyed(id, "drag", window, cx, |_, _| DragSession::new());
-    let track = keyed(id, "track-bounds", window, cx, |_, _| AnchorHandle::new());
-    Pointer {
-        session,
-        track: track.read(cx).clone(),
+    let track = AnchorHandle::keyed(id, "track-bounds", window, cx);
+    Pointer { session, track }
+}
+
+fn on_thumb(anchor: &AnchorHandle, at: Point<Pixels>) -> bool {
+    anchor.bounds().is_some_and(|bounds| bounds.contains(&at))
+}
+
+struct Gesture<V> {
+    start: Option<V>,
+    keys: Option<V>,
+    offset: f32,
+    which: Option<Thumb>,
+}
+
+impl<V> Gesture<V> {
+    fn new() -> Self {
+        Self {
+            start: None,
+            keys: None,
+            offset: 0.,
+            which: None,
+        }
     }
+}
+
+fn settle<V: Clone + PartialEq + 'static>(
+    started: Option<V>,
+    bound: &Bound<V>,
+    on_commit: &Option<Callback<V>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let now = bound.latest(cx);
+    if let (Some(start), Some(on_commit)) = (started, on_commit)
+        && start != now
+    {
+        on_commit(&now, window, cx);
+    }
+}
+
+fn settling<V: Clone + PartialEq + 'static>(
+    el: Stateful<Div>,
+    gesture: &Entity<Gesture<V>>,
+    session: &Entity<DragSession>,
+    bound: &Bound<V>,
+    on_commit: &Option<Callback<V>>,
+) -> Stateful<Div> {
+    let (keys, bound_up, commit_up) = (gesture.clone(), bound.clone(), on_commit.clone());
+    let (drag, session, bound) = (gesture.clone(), session.clone(), bound.clone());
+    el.on_key_up(move |_, window, cx| {
+        let started = keys.update(cx, |gesture, _| gesture.keys.take());
+        settle(started, &bound_up, &commit_up, window, cx);
+    })
+    .on_key_down(move |event, window, cx| {
+        if event.keystroke.key != "escape" || !session.read(cx).pressed() {
+            return;
+        }
+        let Some(start) = drag.update(cx, |gesture, _| gesture.start.take()) else {
+            return;
+        };
+        session.update(cx, |session, cx| {
+            session.cancel();
+            cx.notify();
+        });
+        bound.set(start, window, cx);
+        cx.stop_propagation();
+    })
 }
 
 type OnPoint = Rc<dyn Fn(Point<Pixels>, bool, &mut Window, &mut App)>;
@@ -209,6 +277,7 @@ pub struct Slider {
     marks: Vec<f32>,
     label: Option<SharedString>,
     disabled: bool,
+    read_only: bool,
     on_commit: Option<Callback<f32>>,
     styling: Styling<SliderSnapshot, SliderPart>,
 }
@@ -227,6 +296,7 @@ impl Slider {
             marks: Vec::new(),
             label: None,
             disabled: false,
+            read_only: false,
             on_commit: None,
             styling: Styling::new(),
         }
@@ -292,11 +362,10 @@ impl Slider {
         self.disabled = disabled;
         self
     }
-}
 
-fn commit(on_commit: &Option<Callback<f32>>, value: f32, window: &mut Window, cx: &mut App) {
-    if let Some(on_commit) = on_commit {
-        on_commit(&value, window, cx);
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
     }
 }
 
@@ -328,41 +397,77 @@ impl RenderOnce for Slider {
         };
         let theme = Theme::of(window, cx);
         let focus = focus_slot(&self.id, "focus", window, cx);
+        let gesture = keyed(&self.id, "gesture", window, cx, |_, _| {
+            Gesture::<f32>::new()
+        });
+        let thumb_at = AnchorHandle::keyed(&self.id, "thumb-bounds", window, cx);
         let on_step: OnStepKey = {
-            let (bound, on_commit) = (bound.clone(), self.on_commit.clone());
+            let (bound, gesture) = (bound.clone(), gesture.clone());
             Rc::new(move |step, window, cx| {
-                let before = latest(&bound, cx);
-                let next = scale.moved(before, step);
-                if next != before {
-                    bound.set(next, window, cx);
-                    commit(&on_commit, next, window, cx);
-                }
+                let before = bound.latest(cx);
+                gesture.update(cx, |gesture, _| {
+                    gesture.keys.get_or_insert(before);
+                });
+                bound.set(scale.moved(before, step), window, cx);
             })
         };
         let on_point: OnPoint = {
             let (bound, track, focus) = (bound.clone(), pointer.track.clone(), focus.clone());
+            let (gesture, thumb_at) = (gesture.clone(), thumb_at.clone());
             Rc::new(move |at, down, window, cx| {
+                let Some(bounds) = track.bounds() else {
+                    return;
+                };
+                let raw = scale.raw_at(at, bounds);
                 if down {
                     window.focus(&focus, cx);
+                    let current = bound.latest(cx);
+                    let grabbed = on_thumb(&thumb_at, at);
+                    gesture.update(cx, |gesture, _| {
+                        gesture.start = Some(current);
+                        gesture.offset = if grabbed { raw - current } else { 0. };
+                    });
+                    if grabbed {
+                        return;
+                    }
                 }
-                if let Some(bounds) = track.bounds() {
-                    bound.set(scale.at(at, bounds), window, cx);
-                }
+                let offset = gesture.read(cx).offset;
+                bound.set(scale.snap(raw - offset), window, cx);
             })
         };
         let on_end: OnStep = {
-            let (bound, on_commit) = (bound.clone(), self.on_commit.clone());
-            Rc::new(move |window, cx| commit(&on_commit, latest(&bound, cx), window, cx))
+            let (bound, on_commit, gesture) =
+                (bound.clone(), self.on_commit.clone(), gesture.clone());
+            Rc::new(move |window, cx| {
+                let started = gesture.update(cx, |gesture, _| gesture.start.take());
+                settle(started, &bound, &on_commit, window, cx);
+            })
         };
         let root = node(self.id.clone(), Role::Slider);
         let root = range(root, value as f64, scale.bounds(), scale.step as f64);
         let root = orientation(labelled(root, self.label, None), scale.vertical);
         let root = focusable(root, &focus, self.disabled);
-        let root = match self.disabled {
+        let root = match self.disabled || self.read_only {
             true => root,
             false => range_keys(root, &scale, on_step),
         };
-        let root = scrubbing(root, &pointer, self.disabled, on_point, on_end);
+        let root = match self.disabled {
+            true => root,
+            false => settling(root, &gesture, &pointer.session, &bound, &self.on_commit),
+        };
+        let root = match (self.read_only && !self.disabled, focus.clone()) {
+            (true, focus) => root.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.focus(&focus, cx)
+            }),
+            (false, _) => root,
+        };
+        let root = scrubbing(
+            root,
+            &pointer,
+            self.disabled || self.read_only,
+            on_point,
+            on_end,
+        );
         let root = self.styling.root(root, &snap, themed_root, window, cx);
         let fill = span(
             div().id(part_id(&self.id, "range")),
@@ -393,7 +498,8 @@ impl RenderOnce for Slider {
         );
         let thumb = self
             .styling
-            .part(SliderPart::Thumb, thumb, &snap, themed_thumb, window, cx);
+            .part(SliderPart::Thumb, thumb, &snap, themed_thumb, window, cx)
+            .child(thumb_at.track());
         let track = self
             .styling
             .part(
@@ -437,6 +543,7 @@ pub struct RangeSlider {
     label: Option<SharedString>,
     labels: (SharedString, SharedString),
     disabled: bool,
+    read_only: bool,
     on_commit: Option<Callback<(f32, f32)>>,
     styling: Styling<RangeSliderSnapshot, SliderPart>,
 }
@@ -456,6 +563,7 @@ impl RangeSlider {
             label: None,
             labels: ("Minimum".into(), "Maximum".into()),
             disabled: false,
+            read_only: false,
             on_commit: None,
             styling: Styling::new(),
         }
@@ -530,6 +638,11 @@ impl RangeSlider {
         self.disabled = disabled;
         self
     }
+
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
 }
 
 pub fn constrain(scale: &Scale, gap: f32, values: (f32, f32), moved: Thumb, to: f32) -> (f32, f32) {
@@ -540,25 +653,40 @@ pub fn constrain(scale: &Scale, gap: f32, values: (f32, f32), moved: Thumb, to: 
     }
 }
 
-fn nearest(scale: &Scale, values: (f32, f32), at: f32) -> Thumb {
-    let (lo, hi) = values;
-    if lo == hi {
-        return match at > hi {
-            true => Thumb::Hi,
-            false if at < lo => Thumb::Lo,
-            false => match hi >= scale.max {
-                true => Thumb::Lo,
-                false => Thumb::Hi,
-            },
-        };
-    }
-    match (at - lo).abs() <= (hi - at).abs() {
-        true => Thumb::Lo,
-        false => Thumb::Hi,
+fn pick(values: (f32, f32), which: Thumb) -> f32 {
+    match which {
+        Thumb::Lo => values.0,
+        Thumb::Hi => values.1,
     }
 }
 
-struct Grab(Option<Thumb>);
+fn pressed_thumb(values: (f32, f32), at: f32) -> Option<Thumb> {
+    let (lo, hi) = values;
+    if lo == hi {
+        return match at {
+            at if at < lo => Some(Thumb::Lo),
+            at if at > hi => Some(Thumb::Hi),
+            _ => None,
+        };
+    }
+    match (at - lo).abs() <= (hi - at).abs() {
+        true => Some(Thumb::Lo),
+        false => Some(Thumb::Hi),
+    }
+}
+
+fn grabbed_thumb(values: (f32, f32), raw: f32, on: (bool, bool)) -> Option<Option<Thumb>> {
+    match on {
+        (false, false) => None,
+        _ if values.0 == values.1 => Some(None),
+        (true, false) => Some(Some(Thumb::Lo)),
+        (false, true) => Some(Some(Thumb::Hi)),
+        (true, true) => match (raw - values.0).abs() < (values.1 - raw).abs() {
+            true => Some(Some(Thumb::Lo)),
+            false => Some(Some(Thumb::Hi)),
+        },
+    }
+}
 
 impl RenderOnce for RangeSlider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -568,9 +696,15 @@ impl RenderOnce for RangeSlider {
         let (lo, hi) = *bound.get();
         let values = (scale.snap(lo.min(hi)), scale.snap(hi.max(lo)));
         let pointer = pointer(&self.id, window, cx);
-        let grab = keyed(&self.id, "grab", window, cx, |_, _| Grab(None));
+        let gesture = keyed(&self.id, "gesture", window, cx, |_, _| {
+            Gesture::<(f32, f32)>::new()
+        });
+        let thumb_at = (
+            AnchorHandle::keyed(&self.id, "thumb-lo-bounds", window, cx),
+            AnchorHandle::keyed(&self.id, "thumb-hi-bounds", window, cx),
+        );
         let dragging = match pointer.session.read(cx).pressed() {
-            true => grab.read(cx).0,
+            true => gesture.read(cx).which,
             false => None,
         };
         let snap = RangeSliderSnapshot {
@@ -587,40 +721,86 @@ impl RenderOnce for RangeSlider {
             focus_slot(&self.id, "focus-hi", window, cx),
         );
         let on_point: OnPoint = {
-            let (bound, track, grab) = (bound.clone(), pointer.track.clone(), grab.clone());
-            let focus = focus.clone();
+            let (bound, track, gesture) = (bound.clone(), pointer.track.clone(), gesture.clone());
+            let (focus, thumb_at) = (focus.clone(), thumb_at.clone());
             Rc::new(move |at, down, window, cx| {
                 let Some(bounds) = track.bounds() else {
                     return;
                 };
-                let to = scale.at(at, bounds);
-                let current = latest(&bound, cx);
-                let which = match (down, grab.read(cx).0) {
-                    (false, Some(which)) => which,
-                    _ => nearest(&scale, current, to),
+                let raw = scale.raw_at(at, bounds);
+                let current = bound.latest(cx);
+                let focus_on = |which: Thumb, window: &mut Window, cx: &mut App| match which {
+                    Thumb::Lo => window.focus(&focus.0, cx),
+                    Thumb::Hi => window.focus(&focus.1, cx),
                 };
                 if down {
-                    grab.update(cx, |grab, _| grab.0 = Some(which));
-                    let handle = match which {
-                        Thumb::Lo => &focus.0,
-                        Thumb::Hi => &focus.1,
+                    let on = (on_thumb(&thumb_at.0, at), on_thumb(&thumb_at.1, at));
+                    let (which, offset, moves) = match grabbed_thumb(current, raw, on) {
+                        Some(which) => {
+                            let held = which.map_or(current.0, |which| pick(current, which));
+                            (which, raw - held, false)
+                        }
+                        None => (pressed_thumb(current, scale.snap(raw)), 0., true),
                     };
-                    window.focus(handle, cx);
+                    focus_on(which.unwrap_or(Thumb::Lo), window, cx);
+                    gesture.update(cx, |gesture, _| {
+                        gesture.start = Some(current);
+                        gesture.offset = offset;
+                        gesture.which = which;
+                    });
+                    if let (true, Some(which)) = (moves, which) {
+                        bound.set(constrain(&scale, gap, current, which, raw), window, cx);
+                    }
+                    return;
                 }
-                bound.set(constrain(&scale, gap, current, which, to), window, cx);
+                let (offset, which) = {
+                    let gesture = gesture.read(cx);
+                    (gesture.offset, gesture.which)
+                };
+                let target = raw - offset;
+                let which = match which {
+                    Some(which) => which,
+                    None => {
+                        let toward = scale.snap(target) - current.0;
+                        if toward == 0. {
+                            return;
+                        }
+                        let which = if toward < 0. { Thumb::Lo } else { Thumb::Hi };
+                        gesture.update(cx, |gesture, _| gesture.which = Some(which));
+                        focus_on(which, window, cx);
+                        which
+                    }
+                };
+                bound.set(constrain(&scale, gap, current, which, target), window, cx);
             })
         };
         let on_end: OnStep = {
-            let (bound, on_commit) = (bound.clone(), self.on_commit.clone());
+            let (bound, on_commit, gesture) =
+                (bound.clone(), self.on_commit.clone(), gesture.clone());
             Rc::new(move |window, cx| {
-                if let Some(on_commit) = &on_commit {
-                    on_commit(&latest(&bound, cx), window, cx);
-                }
+                let started = gesture.update(cx, |gesture, _| gesture.start.take());
+                settle(started, &bound, &on_commit, window, cx);
             })
         };
         let root = node(self.id.clone(), Role::Group);
         let root = orientation(labelled(root, self.label, None), scale.vertical);
-        let root = scrubbing(root, &pointer, self.disabled, on_point, on_end);
+        let root = match self.disabled {
+            true => root,
+            false => settling(root, &gesture, &pointer.session, &bound, &self.on_commit),
+        };
+        let root = match (self.read_only && !self.disabled, focus.0.clone()) {
+            (true, focus) => root.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.focus(&focus, cx)
+            }),
+            (false, _) => root,
+        };
+        let root = scrubbing(
+            root,
+            &pointer,
+            self.disabled || self.read_only,
+            on_point,
+            on_end,
+        );
         let root = self
             .styling
             .root(root, &snap, themed_range_root, window, cx);
@@ -639,28 +819,37 @@ impl RenderOnce for RangeSlider {
             cx,
         );
         let thumbs = [
-            (Thumb::Lo, "lo", values.0, &focus.0, self.labels.0.clone()),
-            (Thumb::Hi, "hi", values.1, &focus.1, self.labels.1.clone()),
+            (
+                Thumb::Lo,
+                "lo",
+                values.0,
+                &focus.0,
+                self.labels.0.clone(),
+                &thumb_at.0,
+            ),
+            (
+                Thumb::Hi,
+                "hi",
+                values.1,
+                &focus.1,
+                self.labels.1.clone(),
+                &thumb_at.1,
+            ),
         ]
-        .map(|(which, name, value, handle, label)| {
+        .map(|(which, name, value, handle, label, at)| {
             let snap = RangeSliderSnapshot {
                 thumb: Some(which),
                 ..snap.clone()
             };
-            let (bound, on_commit) = (bound.clone(), self.on_commit.clone());
+            let (bound, gesture) = (bound.clone(), gesture.clone());
             let on_step: OnStepKey = Rc::new(move |step, window, cx| {
-                let current = latest(&bound, cx);
-                let from = match which {
-                    Thumb::Lo => current.0,
-                    Thumb::Hi => current.1,
-                };
+                let current = bound.latest(cx);
+                gesture.update(cx, |gesture, _| {
+                    gesture.keys.get_or_insert(current);
+                });
+                let from = pick(current, which);
                 let next = constrain(&scale, gap, current, which, scale.moved(from, step));
-                if next != current {
-                    bound.set(next, window, cx);
-                    if let Some(on_commit) = &on_commit {
-                        on_commit(&next, window, cx);
-                    }
-                }
+                bound.set(next, window, cx);
             });
             let (lower, upper) = match which {
                 Thumb::Lo => (scale.min, values.1 - gap),
@@ -675,13 +864,14 @@ impl RenderOnce for RangeSlider {
             );
             let el = orientation(el, scale.vertical);
             let el = focusable(el, handle, self.disabled);
-            let el = match self.disabled {
+            let el = match self.disabled || self.read_only {
                 true => el,
                 false => range_keys(el, &scale, on_step),
             };
             let el = place(el, &scale, scale.fraction(value), theme.size.thumb);
             self.styling
                 .part(SliderPart::Thumb, el, &snap, themed_range_thumb, window, cx)
+                .child(at.track())
         });
         let track = self
             .styling
