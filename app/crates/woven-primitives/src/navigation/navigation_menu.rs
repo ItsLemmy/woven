@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
+    App, Div, ElementId, Entity, HoverListenerMode, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::foundation::a11y::{in_set, node};
@@ -12,7 +12,7 @@ use crate::foundation::actions::{MoveDown, MoveFirst, MoveLast, MoveLeft, MoveRi
 use crate::foundation::bind::{Bound, Controlled, keyed};
 use crate::foundation::collection::Key;
 use crate::foundation::dismiss::{DismissOn, Escape};
-use crate::foundation::hover::{Hovering, OnHoverChange, hoverable};
+use crate::foundation::hover::{Hovering, OnHoverChange, hover_enter, hoverable};
 use crate::foundation::hover_intent::Intent;
 use crate::foundation::overlay::{AnchorSource, FocusPolicy};
 use crate::foundation::placement::Placement;
@@ -83,6 +83,7 @@ impl NavItem {
 
 pub struct NavState {
     pending: Option<Key>,
+    suppressed: Option<Key>,
     by_keyboard: bool,
     bar: AnchorHandle,
     viewport: AnchorHandle,
@@ -214,12 +215,17 @@ impl Menu {
         self.state.update(cx, |s, _| {
             s.by_keyboard = keyboard;
             s.pending = Some(key.clone());
+            s.suppressed = None;
         });
         self.bound.set(Some(key), window, cx);
     }
 
-    fn close(&self, window: &mut Window, cx: &mut App) {
+    fn close(&self, suppress: Option<Key>, window: &mut Window, cx: &mut App) {
         let at = now(cx);
+        self.state.update(cx, |s, _| {
+            s.pending = None;
+            s.suppressed = suppress;
+        });
         self.hovering.update(cx, |h, cx| {
             h.leave_at(at);
             cx.notify();
@@ -228,26 +234,65 @@ impl Menu {
     }
 
     fn is_open(&self, cx: &App) -> bool {
-        self.bound.get().is_some() || self.hovering.read(cx).is_open()
+        self.bound.latest(cx).is_some()
     }
 
     fn hovered(&self, key: &Key, window: &mut Window, cx: &mut App) {
-        self.state.update(cx, |s, _| s.pending = Some(key.clone()));
-        if self.is_open(cx) && self.has_content(key) {
-            self.open(key.clone(), false, window, cx);
+        if !self.has_content(key) {
+            self.state.update(cx, |s, _| {
+                s.pending = None;
+                s.suppressed = None;
+            });
+            if self.is_open(cx) {
+                self.close(None, window, cx);
+            }
+            return;
         }
+        let suppressed = self.state.read(cx).suppressed.as_ref() == Some(key);
+        if suppressed {
+            return;
+        }
+        self.state.update(cx, |s, _| {
+            s.pending = Some(key.clone());
+            s.suppressed = None;
+        });
+        if self.is_open(cx) {
+            self.open(key.clone(), false, window, cx);
+        } else {
+            hover_enter(&self.hovering, &self.on_hover_change(), window, cx);
+        }
+    }
+
+    fn left_trigger(&self, key: &Key, cx: &mut App) {
+        self.state.update(cx, |s, _| {
+            if s.suppressed.as_ref() == Some(key) {
+                s.suppressed = None;
+            }
+            if s.pending.as_ref() == Some(key) {
+                s.pending = None;
+            }
+        });
     }
 
     fn on_hover_change(&self) -> OnHoverChange {
         let menu = self.clone();
         Rc::new(move |open, window, cx| match open {
             true => {
-                let pending = menu.state.read(cx).pending.clone();
-                if let Some(key) = pending.or_else(|| menu.openable.first().cloned()) {
+                let (pending, suppressed) = {
+                    let s = menu.state.read(cx);
+                    (s.pending.clone(), s.suppressed.clone())
+                };
+                if let Some(key) = pending
+                    && suppressed.as_ref() != Some(&key)
+                    && menu.has_content(&key)
+                {
                     menu.open(key, false, window, cx);
                 }
             }
             false => {
+                if !menu.is_open(cx) {
+                    return;
+                }
                 let at = window.mouse_position();
                 let (bar, viewport) = {
                     let s = menu.state.read(cx);
@@ -279,6 +324,7 @@ impl RenderOnce for NavigationMenu {
         let open = bound.get().clone().filter(|key| openable.contains(key));
         let state = keyed(&id, "nav", window, cx, |_, _| NavState {
             pending: None,
+            suppressed: None,
             by_keyboard: false,
             bar: AnchorHandle::new(),
             viewport: AnchorHandle::new(),
@@ -288,9 +334,11 @@ impl RenderOnce for NavigationMenu {
             (s.bar.clone(), s.viewport.clone())
         };
         let delay = self.delay;
-        let target = viewport.clone();
+        let (target, bar_inside) = (viewport.clone(), bar.clone());
         let hovering = keyed(&id, "hovering", window, cx, move |_, _| {
-            Hovering::new(Intent::new(delay).with_grace(SKIP_DELAY)).corridor(target, CORRIDOR)
+            Hovering::new(Intent::new(delay).with_grace(SKIP_DELAY))
+                .corridor(target, CORRIDOR)
+                .also_inside(bar_inside)
         });
         let roving = keyed(&id, "roving", window, cx, |_, _| RovingFocus::new());
         roving.update(cx, |r, _| {
@@ -328,25 +376,25 @@ impl RenderOnce for NavigationMenu {
                     let (hover, press, key) = (menu.clone(), menu.clone(), item.key.clone());
                     let navigate = self.on_navigate.clone();
                     let hover_key = key.clone();
-                    el.on_hover(move |inside, window, cx| {
-                        if *inside {
-                            hover.hovered(&hover_key, window, cx);
-                        }
-                    })
-                    .on_click(move |click, window, cx| {
-                        focus_key(&press.roving, &key, window, cx);
-                        if !press.has_content(&key) {
-                            press.close(window, cx);
-                            if let Some(navigate) = &navigate {
-                                navigate(&key, window, cx);
+                    el.hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                        .on_hover(move |inside, window, cx| match inside {
+                            true => hover.hovered(&hover_key, window, cx),
+                            false => hover.left_trigger(&hover_key, cx),
+                        })
+                        .on_click(move |click, window, cx| {
+                            focus_key(&press.roving, &key, window, cx);
+                            if !press.has_content(&key) {
+                                press.close(None, window, cx);
+                                if let Some(navigate) = &navigate {
+                                    navigate(&key, window, cx);
+                                }
+                                return;
                             }
-                            return;
-                        }
-                        match press.bound.get().as_ref() == Some(&key) {
-                            true => press.close(window, cx),
-                            false => press.open(key.clone(), click.is_keyboard(), window, cx),
-                        }
-                    })
+                            match press.bound.latest(cx).as_ref() == Some(&key) {
+                                true => press.close(Some(key.clone()), window, cx),
+                                false => press.open(key.clone(), click.is_keyboard(), window, cx),
+                            }
+                        })
                 });
             let el = self.styling.part(
                 NavigationMenuPart::Trigger,
@@ -407,7 +455,8 @@ impl RenderOnce for NavigationMenu {
             window,
             cx,
         );
-        let list = hoverable(list, &hovering, on_hover.clone());
+        let list = hoverable(list, &hovering, on_hover.clone())
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent);
         let content = (open.as_ref())
             .and_then(|key| self.items.iter().find(|item| &item.key == key))
             .and_then(|item| item.content.clone());
@@ -451,7 +500,10 @@ impl RenderOnce for NavigationMenu {
                 );
                 hoverable(el, &held, on_hover.clone())
             })
-            .on_close(move |_, window, cx| closing.close(window, cx))
+            .on_close(move |_, window, cx| {
+                let current = closing.bound.latest(cx);
+                closing.close(current, window, cx);
+            })
             .content(move |_, window, cx| match content.as_ref() {
                 Some(render) => render(window, cx),
                 None => div().into_any_element(),
@@ -631,5 +683,31 @@ mod tests {
         cx.run_until_parked();
         advance(cx, 200);
         assert_eq!(showing(), None);
+    }
+
+    #[gpui::test]
+    fn closing_an_open_viewport_never_reopens_it_on_the_same_trigger_or_plain_link(
+        cx: &mut TestAppContext,
+    ) {
+        let (log, cx) = with(cx, menu);
+        hover(cx, "nav-trigger-docs");
+        advance(cx, 200);
+        assert_eq!(showing(), Some("docs"));
+        press(cx, "nav-trigger-docs");
+        advance(cx, 500);
+        assert_eq!(showing(), None);
+        hover(cx, "nav-trigger-about");
+        advance(cx, 500);
+        assert_eq!(showing(), None);
+        hover(cx, "nav-trigger-blog");
+        advance(cx, 200);
+        assert_eq!(showing(), Some("blog"));
+        keys(cx, "escape");
+        advance(cx, 500);
+        assert_eq!(showing(), None, "after escape log={:?}", log.borrow());
+        let center = mark("nav-trigger-blog").center();
+        move_to(cx, center + point(px(1.), px(0.)));
+        advance(cx, 500);
+        assert_eq!(showing(), None, "after nudge log={:?}", log.borrow());
     }
 }

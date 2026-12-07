@@ -261,6 +261,11 @@ pub fn shortcut_text(keys: &str) -> SharedString {
             ("alt", false) => "Alt+",
             ("shift", true) => "⇧",
             ("shift", false) => "Shift+",
+            ("backspace", true) => "⌫",
+            ("delete", true) => "⌦",
+            ("enter", true) => "↩",
+            ("escape", true) => "⎋",
+            ("tab", true) => "⇥",
             (key, _) => {
                 out.extend(key.chars().flat_map(char::to_uppercase));
                 continue;

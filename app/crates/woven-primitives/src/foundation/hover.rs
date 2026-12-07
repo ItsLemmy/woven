@@ -10,10 +10,14 @@ use crate::foundation::corridor::{HoverCorridor, Verdict};
 use crate::foundation::hover_intent::{HoverGroup, Intent, Next};
 use crate::foundation::popper::AnchorHandle;
 
+pub type KeepOpen = Rc<dyn Fn(&App) -> bool>;
+
 pub struct Hovering {
     intent: Intent,
     group: Option<Entity<HoverGroup>>,
     corridor: Option<(AnchorHandle, Duration)>,
+    also_inside: Vec<AnchorHandle>,
+    keep_open: Option<KeepOpen>,
     open: bool,
     closing: Option<HoverCorridor>,
     timer: Option<Task<()>>,
@@ -25,6 +29,8 @@ impl Hovering {
             intent,
             group: None,
             corridor: None,
+            also_inside: Vec::new(),
+            keep_open: None,
             open: false,
             closing: None,
             timer: None,
@@ -38,6 +44,16 @@ impl Hovering {
 
     pub fn corridor(mut self, target: AnchorHandle, grace: Duration) -> Self {
         self.corridor = Some((target, grace));
+        self
+    }
+
+    pub fn also_inside(mut self, handle: AnchorHandle) -> Self {
+        self.also_inside.push(handle);
+        self
+    }
+
+    pub fn keep_open_while(mut self, keep: impl Fn(&App) -> bool + 'static) -> Self {
+        self.keep_open = Some(Rc::new(keep));
         self
     }
 
@@ -172,6 +188,11 @@ pub fn hover_close(
     }
 }
 
+fn held_open(state: &Entity<Hovering>, cx: &App) -> bool {
+    let keep = state.read(cx).keep_open.clone();
+    keep.is_some_and(|keep| keep(cx))
+}
+
 fn arm_close(
     state: &Entity<Hovering>,
     grace: Duration,
@@ -185,6 +206,13 @@ fn arm_close(
         executor.timer(grace).await;
         cx.update(|window, cx| {
             if let Some(state) = weak.upgrade() {
+                if held_open(&state, cx) {
+                    state.update(cx, |hovering, _| {
+                        hovering.closing = None;
+                        hovering.timer = None;
+                    });
+                    return;
+                }
                 hover_close(&state, &on_change, window, cx);
             }
         })
@@ -193,28 +221,60 @@ fn arm_close(
     state.update(cx, |hovering, _| hovering.timer = Some(task));
 }
 
+enum Leave {
+    Stay,
+    Corridor(Duration),
+    Close,
+}
+
 pub fn hover_leave(
     state: &Entity<Hovering>,
     on_change: &OnHoverChange,
     window: &mut Window,
     cx: &mut App,
 ) {
+    if held_open(state, cx) {
+        state.update(cx, |hovering, _| {
+            hovering.closing = None;
+            hovering.timer = None;
+        });
+        return;
+    }
     let at = now(cx);
     let apex = window.mouse_position();
-    let started = state.update(cx, |hovering, cx| {
-        let (target, grace) = hovering.corridor.clone()?;
-        let bounds = target.bounds().filter(|_| hovering.open)?;
+    let action = state.update(cx, |hovering, cx| {
+        if !hovering.open {
+            return Leave::Close;
+        }
+        if hovering
+            .also_inside
+            .iter()
+            .any(|handle| handle.bounds().is_some_and(|b| b.contains(&apex)))
+        {
+            hovering.closing = None;
+            hovering.timer = None;
+            return Leave::Stay;
+        }
+        let Some((target, grace)) = hovering.corridor.clone() else {
+            return Leave::Close;
+        };
+        let Some(bounds) = target.bounds() else {
+            return Leave::Close;
+        };
         if bounds.contains(&apex) {
-            return None;
+            hovering.closing = None;
+            hovering.timer = None;
+            return Leave::Stay;
         }
         hovering.timer = None;
         hovering.closing = Some(HoverCorridor::new(apex, bounds, grace, at));
         cx.notify();
-        Some(grace)
+        Leave::Corridor(grace)
     });
-    match started {
-        Some(grace) => arm_close(state, grace, on_change, window, cx),
-        None => hover_close(state, on_change, window, cx),
+    match action {
+        Leave::Stay => {}
+        Leave::Corridor(grace) => arm_close(state, grace, on_change, window, cx),
+        Leave::Close => hover_close(state, on_change, window, cx),
     }
 }
 
@@ -228,6 +288,13 @@ fn corridor_watch(state: Entity<Hovering>, on_change: OnHoverChange) -> impl Int
             let (state, on_change) = (state.clone(), on_change.clone());
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture {
+                    return;
+                }
+                if held_open(&state, cx) {
+                    state.update(cx, |hovering, _| {
+                        hovering.closing = None;
+                        hovering.timer = None;
+                    });
                     return;
                 }
                 let at = now(cx);
@@ -255,11 +322,25 @@ pub fn hoverable(
     state: &Entity<Hovering>,
     on_change: OnHoverChange,
 ) -> Stateful<Div> {
+    hoverable_with_ancestors(el, state, on_change, Vec::new())
+}
+
+pub fn hoverable_with_ancestors(
+    el: Stateful<Div>,
+    state: &Entity<Hovering>,
+    on_change: OnHoverChange,
+    ancestors: Vec<(Entity<Hovering>, OnHoverChange)>,
+) -> Stateful<Div> {
     let (hovered, watched) = (state.clone(), state.clone());
     let watch_change = on_change.clone();
     el.child(corridor_watch(watched, watch_change))
         .on_hover(move |inside, window, cx| match inside {
-            true => hover_enter(&hovered, &on_change, window, cx),
+            true => {
+                hover_enter(&hovered, &on_change, window, cx);
+                for (ancestor, change) in &ancestors {
+                    hover_enter(ancestor, change, window, cx);
+                }
+            }
             false => hover_leave(&hovered, &on_change, window, cx),
         })
 }
@@ -472,5 +553,40 @@ mod tests {
         assert_eq!(log.borrow().len(), 1);
         advance(cx, 1);
         assert_eq!(*log.borrow(), vec![("card", true), ("card", false)]);
+    }
+
+    #[gpui::test]
+    fn stepping_straight_into_the_corridor_target_keeps_hover_open(cx: &mut TestAppContext) {
+        let log: Log = Rc::default();
+        let content = AnchorHandle::default();
+        let state = cx.new(|_| {
+            Hovering::new(Intent::new(OPEN)).corridor(content.clone(), Duration::from_millis(300))
+        });
+        let (held, change, target) = (state.clone(), logger(&log, "card"), content.clone());
+        let cx = harness(cx, move |_, _| {
+            div()
+                .p(px(20.))
+                .flex()
+                .gap(px(2.))
+                .child(hoverable(
+                    node("trigger", Role::Button).size(px(30.)),
+                    &held,
+                    change.clone(),
+                ))
+                .child(hoverable(
+                    node("card", Role::Group)
+                        .w(px(120.))
+                        .h(px(60.))
+                        .child(target.track()),
+                    &held,
+                    change.clone(),
+                ))
+        });
+        hover(cx, "trigger");
+        advance(cx, 500);
+        assert_eq!(*log.borrow(), vec![("card", true)]);
+        hover(cx, "card");
+        advance(cx, 1000);
+        assert_eq!(*log.borrow(), vec![("card", true)]);
     }
 }

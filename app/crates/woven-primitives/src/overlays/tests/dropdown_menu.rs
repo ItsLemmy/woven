@@ -267,3 +267,58 @@ fn a_disabled_dropdown_never_opens(cx: &mut TestAppContext) {
     advance(cx, 1_000);
     assert!(!shown("dd-menu"));
 }
+
+#[gpui::test]
+fn hovering_out_to_a_second_level_submenu_keeps_the_whole_chain_open(cx: &mut TestAppContext) {
+    let seen = Seen::default();
+    let s = seen.clone();
+    let handle = opener(cx);
+    let h = handle.clone();
+    let cx = harness(cx, move |_, _| {
+        let pick = |seen: &Seen| {
+            let log = seen.chosen.clone();
+            move |key: &Key, _: &mut gpui::Window, _: &mut gpui::App| log.push(key.to_string())
+        };
+        let seen = s.clone();
+        div().p(px(40.)).child(
+            DropdownMenu::new("dd")
+                .trigger(trigger("edit").track_focus(&h))
+                .menu(move |menu, _, _| {
+                    let seen = seen.clone();
+                    menu.item(MenuItem::new("copy", "Copy").on_select(pick(&seen)))
+                        .submenu(MenuSubmenu::new("share", "Share").menu({
+                            let seen = seen.clone();
+                            move |menu, _, _| {
+                                let seen = seen.clone();
+                                menu.item(MenuItem::new("mail", "Mail link").on_select(pick(&seen)))
+                                    .submenu(MenuSubmenu::new("more", "More").menu(
+                                        move |menu, _, _| {
+                                            menu.item(
+                                                MenuItem::new("nearby", "Nearby device")
+                                                    .on_select(pick(&seen)),
+                                            )
+                                        },
+                                    ))
+                            }
+                        }))
+                }),
+        )
+    });
+    press(cx, "edit");
+    assert!(shown("dd-menu"));
+    hover(cx, "dd-menu-share");
+    advance(cx, 150);
+    assert!(shown("dd-menu-share-menu"));
+    hover(cx, "dd-menu-share-menu-more");
+    advance(cx, 150);
+    assert!(shown("dd-menu-share-menu-more-menu"));
+    hover(cx, "dd-menu-share-menu-more-menu-nearby");
+    advance(cx, 1_000);
+    assert!(shown("dd-menu"));
+    assert!(shown("dd-menu-share-menu"));
+    assert!(shown("dd-menu-share-menu-more-menu"));
+    press(cx, "dd-menu-share-menu-more-menu-nearby");
+    assert_eq!(seen.chosen.all(), ["nearby"]);
+    advance(cx, 1_000);
+    assert!(!shown("dd-menu"));
+}

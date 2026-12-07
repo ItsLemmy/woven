@@ -19,7 +19,7 @@ use crate::foundation::bind::keyed;
 use crate::foundation::collection::{CollectionNav, ItemKind, ItemMeta, Key, NavKey};
 use crate::foundation::dismiss::{By, Close, DismissOn, Why};
 use crate::foundation::highlight::Highlight;
-use crate::foundation::hover::{Hovering, OnHoverChange, hoverable};
+use crate::foundation::hover::{Hovering, OnHoverChange, hoverable, hoverable_with_ancestors};
 use crate::foundation::hover_intent::Intent;
 use crate::foundation::overlay::{AnchorSource, Closer, FocusPolicy, OverlayCx};
 use crate::foundation::placement::Placement;
@@ -438,6 +438,7 @@ pub enum Start {
 struct SubSlot {
     anchor: AnchorHandle,
     surface: AnchorHandle,
+    child_open: Rc<Cell<bool>>,
     hovering: Entity<Hovering>,
     focus: FocusHandle,
     _watch: Subscription,
@@ -474,16 +475,29 @@ impl MenuLevel {
         &mut self,
         key: &Key,
         cx: &mut Context<Self>,
-    ) -> (AnchorHandle, AnchorHandle, Entity<Hovering>, FocusHandle) {
+    ) -> (
+        AnchorHandle,
+        AnchorHandle,
+        Rc<Cell<bool>>,
+        Entity<Hovering>,
+        FocusHandle,
+    ) {
         let slot = self.slots.entry(key.clone()).or_insert_with(|| {
+            let anchor = AnchorHandle::new();
             let surface = AnchorHandle::new();
+            let child_open = Rc::new(Cell::new(false));
+            let held = child_open.clone();
             let hovering = cx.new(|_| {
-                Hovering::new(Intent::new(SUBMENU_OPEN)).corridor(surface.clone(), CORRIDOR)
+                Hovering::new(Intent::new(SUBMENU_OPEN))
+                    .corridor(surface.clone(), CORRIDOR)
+                    .also_inside(anchor.clone())
+                    .keep_open_while(move |_| held.get())
             });
             let watch = cx.observe(&hovering, |_, _, cx| cx.notify());
             SubSlot {
-                anchor: AnchorHandle::new(),
+                anchor,
                 surface,
+                child_open,
                 hovering,
                 focus: cx.focus_handle(),
                 _watch: watch,
@@ -492,6 +506,7 @@ impl MenuLevel {
         (
             slot.anchor.clone(),
             slot.surface.clone(),
+            slot.child_open.clone(),
             slot.hovering.clone(),
             slot.focus.clone(),
         )
@@ -524,6 +539,8 @@ pub struct Level {
     pub surface: AnchorHandle,
     pub parent: Option<Parent>,
     pub edge: Option<EdgeFn>,
+    parent_child_open: Option<Rc<Cell<bool>>>,
+    ancestors: Vec<(Entity<Hovering>, OnHoverChange)>,
 }
 
 pub fn child_id(parent: &ElementId, key: impl Into<SharedString>) -> ElementId {
@@ -705,8 +722,18 @@ impl Ctx {
             }
             changed
         });
-        if changed && !self.level.focus.is_focused(window) {
-            window.focus(&self.level.focus, cx);
+        if changed && self.level.chain_open.get() && !self.level.focus.is_focused(window) {
+            let active = self.level.parent.as_ref().is_none_or(|parent| {
+                parent
+                    .state
+                    .read(cx)
+                    .sub
+                    .as_ref()
+                    .is_some_and(|(open, _)| *open == parent.key)
+            });
+            if active {
+                window.focus(&self.level.focus, cx);
+            }
         }
     }
 
@@ -721,6 +748,9 @@ impl Ctx {
 
 pub fn render_level(menu: Menu, level: Level, window: &mut Window, cx: &mut App) -> AnyElement {
     let state = level_state(&level.id, window, cx);
+    if let Some(child_open) = &level.parent_child_open {
+        child_open.set(state.read(cx).sub.is_some());
+    }
     let rows = rows(menu, level.values.read(cx));
     let metas: Rc<Vec<ItemMeta>> = Rc::new(rows.iter().map(|row| row.meta.clone()).collect());
     let ctx = Rc::new(Ctx {
@@ -874,8 +904,11 @@ fn render_row(
     let mut sub = None;
     if let Some(build) = row.submenu().filter(|_| !row.meta.disabled) {
         let key = row.meta.key.clone();
-        let (anchor, surface_anchor, hovering, focus) =
+        let (anchor, surface_anchor, child_open, hovering, focus) =
             ctx.state.update(cx, |state, cx| state.slot(&key, cx));
+        if !expanded {
+            child_open.set(false);
+        }
         el = el.aria_expanded(expanded).child(anchor.track());
         let on_change = hover_change(&ctx.state, &key);
         el = hoverable(el, &hovering, on_change.clone());
@@ -887,6 +920,7 @@ fn render_row(
                 build: build.clone(),
                 anchor,
                 surface: surface_anchor,
+                child_open,
                 hovering,
                 focus,
                 on_change,
@@ -924,6 +958,7 @@ struct SubParts {
     build: MenuBuild,
     anchor: AnchorHandle,
     surface: AnchorHandle,
+    child_open: Rc<Cell<bool>>,
     hovering: Entity<Hovering>,
     focus: FocusHandle,
     on_change: OnHoverChange,
@@ -934,6 +969,9 @@ struct SubParts {
 fn render_submenu(ctx: &Rc<Ctx>, parts: SubParts) -> AnyElement {
     let level = &ctx.level;
     let keyboard = parts.by == By::Keyboard;
+    let mut ancestors = level.ancestors.clone();
+    ancestors.push((parts.hovering.clone(), parts.on_change.clone()));
+    let surface_ancestors = level.ancestors.clone();
     let sub_level = Level {
         id: child_id(&parts.id, "menu"),
         focus: parts.focus.clone(),
@@ -952,11 +990,18 @@ fn render_submenu(ctx: &Rc<Ctx>, parts: SubParts) -> AnyElement {
             key: parts.key.clone(),
         }),
         edge: None,
+        parent_child_open: Some(parts.child_open.clone()),
+        ancestors,
     };
-    let (closed, closed_key) = (ctx.state.clone(), parts.key.clone());
+    let (closed, closed_key, clear_child) = (
+        ctx.state.clone(),
+        parts.key.clone(),
+        parts.child_open.clone(),
+    );
     let (chain_open, parent_focus) = (level.chain_open.clone(), level.focus.clone());
     let (hovering, on_change, styling) = (parts.hovering, parts.on_change, level.styling.clone());
     let build = parts.build;
+    let depth = level.depth + 1;
     Popup::new(child_id(&parts.id, "submenu"))
         .open(parts.open)
         .anchor(AnchorSource::Element(parts.anchor))
@@ -967,7 +1012,10 @@ fn render_submenu(ctx: &Rc<Ctx>, parts: SubParts) -> AnyElement {
             ..PopperOptions::default()
         })
         .role(Role::Group)
-        .dismiss_on(DismissOn::MENU)
+        .dismiss_on(DismissOn {
+            focus_outside: false,
+            ..DismissOn::MENU
+        })
         .focus(match keyboard {
             true => FocusPolicy::Take,
             false => FocusPolicy::Stay,
@@ -980,6 +1028,7 @@ fn render_submenu(ctx: &Rc<Ctx>, parts: SubParts) -> AnyElement {
             }
         })
         .on_close(move |_, _, cx| {
+            clear_child.set(false);
             let key = closed_key.clone();
             closed.update(cx, |state, cx| {
                 if state.sub.as_ref().is_some_and(|(open, _)| *open == key) {
@@ -989,10 +1038,15 @@ fn render_submenu(ctx: &Rc<Ctx>, parts: SubParts) -> AnyElement {
             });
         })
         .surface(move |el, window, cx| {
-            let el = hoverable(el, &hovering, on_change.clone());
+            let el = hoverable_with_ancestors(
+                el,
+                &hovering,
+                on_change.clone(),
+                surface_ancestors.clone(),
+            );
             let snap = MenuSnapshot {
                 open: true,
-                depth: 1,
+                depth,
                 ..MenuSnapshot::default()
             };
             styling.root(el, &snap, themed_surface, window, cx)
@@ -1023,6 +1077,8 @@ pub fn root_level(
         surface: root.surface.clone(),
         parent: None,
         edge,
+        parent_child_open: None,
+        ancestors: Vec::new(),
     }
 }
 
