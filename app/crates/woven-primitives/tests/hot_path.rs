@@ -1,16 +1,19 @@
 mod common;
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use common::*;
 use gpui::{
-    Entity, InteractiveElement, Modifiers, ParentElement, Role, ScrollDelta, ScrollEvent,
-    ScrollHandle, Styled, TestAppContext, TouchPhase, VisualTestContext, div, point, px,
+    Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, Role, ScrollDelta,
+    ScrollEvent, ScrollHandle, Styled, TestAppContext, TouchPhase, VisualTestContext, div, point,
+    px,
 };
 use woven_primitives::collections::command_palette::{CommandItem, CommandPalette};
 use woven_primitives::collections::list_box::ListBox;
 use woven_primitives::collections::select::Select;
 use woven_primitives::collections::tree::Tree;
+use woven_primitives::collections::virtual_list::VirtualList;
 use woven_primitives::controls::button::Button;
 use woven_primitives::controls::checkbox::Checkbox;
 use woven_primitives::controls::color_picker::{Channel, ColorPicker, Swatch};
@@ -422,4 +425,35 @@ fn a_tooltip_returns_to_zero_after_it_closes(cx: &mut TestAppContext) {
         keyed_creations() > closed,
         "the closed context menu kept its state instead of dropping back to zero"
     );
+}
+
+#[gpui::test]
+fn virtual_list_renders_only_visible_rows_for_ten_thousand_items(cx: &mut TestAppContext) {
+    let calls = Rc::new(Cell::new(0usize));
+    let counted = calls.clone();
+    let (view, cx) = mount(cx, move |_, _| {
+        let counted = counted.clone();
+        VirtualList::new("huge")
+            .count(10_000)
+            .row_height(px(24.))
+            .render_item(move |ix, _, _, _| {
+                counted.set(counted.get() + 1);
+                div().child(format!("Row {ix}")).into_any_element()
+            })
+            .h(px(240.))
+            .w(px(200.))
+    });
+    activate(cx);
+    calls.set(0);
+    rerender(cx, &view);
+    let built = calls.get();
+    assert!(built > 0 && built < 40, "built {built} of 10,000 rows");
+    press(cx, "huge-row-0");
+    keys(cx, "end");
+    assert!(shown("huge-row-9999"));
+    assert!(count_with("huge-row-") < 40);
+    calls.set(0);
+    rerender(cx, &view);
+    assert!(calls.get() < 40, "built {} rows at the end", calls.get());
+    idle_for_an_hour(cx, &view, "a virtual list of ten thousand rows");
 }

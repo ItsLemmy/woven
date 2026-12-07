@@ -7,8 +7,9 @@ use gpui::{
 };
 use woven_primitives::controls::{
     Button, ButtonVariant, Channel, Checkbox, CheckboxGroup, ColorPicker, ControlSize, Field,
-    IconButton, Link, NumberField, PasswordInput, RadioGroup, RangeSlider, Reveal, SearchField,
-    SelectableText, Slider, Swatch, Switch, TextField, Toggle, ToggleGroup, to_hex,
+    IconButton, KeyChord, Link, NumberField, PasswordInput, RadioGroup, RangeSlider, Reveal,
+    SearchField, SelectableText, ShortcutRecorder, Slider, Swatch, Switch, TextField, Toggle,
+    ToggleGroup, to_hex,
 };
 use woven_primitives::foundation::collection::Key;
 use woven_primitives::foundation::motion::PRESS_SCALE;
@@ -1104,6 +1105,77 @@ fn selectable_state(window: &mut Window, cx: &mut App) -> Rows {
     ]
 }
 
+struct Shortcuts {
+    palette: Option<KeyChord>,
+    changes: usize,
+}
+
+const SHORTCUTS: &str = "controls-shortcut-recorder";
+
+fn shortcuts(window: &mut Window, cx: &mut App) -> Entity<Shortcuts> {
+    slot(SHORTCUTS, "state", window, cx, |_, _| Shortcuts {
+        palette: KeyChord::parse("secondary-shift-p"),
+        changes: 0,
+    })
+}
+
+fn taken(chord: &KeyChord) -> Option<SharedString> {
+    let new_tab = KeyChord::parse("secondary-t")?;
+    (*chord == new_tab).then(|| format!("{} opens a new tab", new_tab.format_platform()).into())
+}
+
+fn shortcuts_story(window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = Theme::of(window, cx);
+    let state = shortcuts(window, cx);
+    let palette = state.read(cx).palette.clone();
+    column(&theme)
+        .child(heading(
+            "Click or press Enter, then a chord; Esc cancels, Backspace clears",
+            &theme,
+        ))
+        .child(
+            ShortcutRecorder::new("palette-shortcut")
+                .aria_label("Command palette shortcut")
+                .value(palette)
+                .conflict(taken)
+                .on_change(move |chord, _, cx| {
+                    write(&state, cx, |s| {
+                        s.palette = chord.clone();
+                        s.changes += 1;
+                    })
+                }),
+        )
+        .child(heading("Any key, not clearable, uncontrolled", &theme))
+        .child(
+            ShortcutRecorder::new("push-to-talk")
+                .placeholder("Push to talk")
+                .require_modifier(false)
+                .clearable(false)
+                .default_value(KeyChord::parse("f5")),
+        )
+        .child(heading("Disabled", &theme))
+        .child(
+            ShortcutRecorder::new("locked-shortcut")
+                .default_value(KeyChord::parse("secondary-l"))
+                .disabled(true),
+        )
+        .into_any_element()
+}
+
+fn shortcuts_state(window: &mut Window, cx: &mut App) -> Rows {
+    let state = shortcuts(window, cx);
+    let s = state.read(cx);
+    vec![
+        row(
+            "palette",
+            s.palette
+                .as_ref()
+                .map_or_else(|| "none".to_string(), ToString::to_string),
+        ),
+        row("changes", s.changes),
+    ]
+}
+
 pub fn stories() -> Vec<Story> {
     vec![
         Story::new(
@@ -1171,5 +1243,12 @@ pub fn stories() -> Vec<Story> {
             selectable_story,
         )
         .state(selectable_state),
+        Story::new(
+            SHORTCUTS,
+            "Shortcut recorder",
+            Category::Controls,
+            shortcuts_story,
+        )
+        .state(shortcuts_state),
     ]
 }

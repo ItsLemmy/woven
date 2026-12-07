@@ -10,7 +10,6 @@ pub mod progress;
 pub mod resizable;
 pub mod scroll_area;
 pub mod separator;
-pub mod sortable;
 pub mod support;
 pub mod tabs;
 pub mod toolbar;
@@ -29,7 +28,6 @@ pub use progress::{Progress, ProgressPart, ProgressSnapshot, ProgressStatus};
 pub use resizable::{Panel, Resizable, ResizablePart, ResizableSnapshot};
 pub use scroll_area::{ScrollArea, ScrollAreaPart, ScrollAreaSnapshot, ScrollbarVisibility};
 pub use separator::{Separator, SeparatorSnapshot};
-pub use sortable::{Sortable, SortablePart, SortableSnapshot};
 pub use tabs::{Activation, Tab, Tabs, TabsPart, TabsSnapshot};
 pub use toolbar::{Toolbar, ToolbarItem, ToolbarPart, ToolbarSnapshot};
 
@@ -46,7 +44,6 @@ actions!(
 );
 
 pub const WP_SPLITTER: &str = "WpSplitter";
-pub const WP_SORTABLE: &str = "WpSortable";
 
 struct Installed;
 
@@ -56,7 +53,6 @@ pub fn bindings() -> Vec<KeyBinding> {
     let across = Some("WpSplitter && axis == horizontal");
     let down = Some("WpSplitter && axis == vertical");
     let splitter = Some(WP_SPLITTER);
-    let sortable = Some(WP_SORTABLE);
     vec![
         KeyBinding::new("left", Shrink, across),
         KeyBinding::new("right", Grow, across),
@@ -70,7 +66,6 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("end", crate::foundation::actions::MoveLast, splitter),
         KeyBinding::new("enter", ToggleCollapse, splitter),
         KeyBinding::new("escape", CancelGrab, splitter),
-        KeyBinding::new("escape", CancelGrab, sortable),
     ]
 }
 

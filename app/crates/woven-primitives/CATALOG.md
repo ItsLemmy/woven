@@ -37,7 +37,7 @@ Headless, themeable GPUI primitives: `use woven_primitives as wp;` then `wp::ini
 | `styling` | `Styling<S, P>`, `Primitive`, `part_id`, `item_id`, `part_item_id`, `impl_primitive!` | Theme recipe, part closures and `Styled` refinement layering for every primitive. |
 | `theme` | `Theme`, `ThemeMode`, `ThemeColors`, `ThemeRadii`, `ThemeSpace`, `ThemeText`, `ThemeShadows`, `ThemeMotion`, `ThemeSizes`, `RING_ALPHA`, `CORRIDOR` | Tokens only; `Theme::of/set/set_for_window`, `light`, `dark`, focus-ring shadows. |
 | `typeahead` | `TypeAhead`, `TYPE_AHEAD_RESET` | pure. Type-to-find buffer over a `Collection`. |
-| `window_ui` | `WindowUi` (`adopt`, `release`, `adopted`, `family_active`), `CLOSE_LOG`, `defer_update`, `defer_notify` | Per-window service: dismiss stack, overlay host, tooltip group, composing flag, theme, typed slots, close log; deferred entity updates for focus-in/out handlers. An owner and the child windows it `adopt`s share one `WindowUi`; `release` un-adopts a pooled child, closing the owner releases all of them, and `family_active` says whether the active window shares it. |
+| `window_ui` | `WindowUi` (`adopt`, `release`, `adopted`, `family_active`, `capture_keys`, `keys_captured`), `KeyCapture`, `CLOSE_LOG`, `defer_update`, `defer_notify` | Per-window service: dismiss stack, overlay host, tooltip group, composing flag, theme, typed slots, close log; deferred entity updates for focus-in/out handlers. An owner and the child windows it `adopt`s share one `WindowUi`; `release` un-adopts a pooled child, closing the owner releases all of them, and `family_active` says whether the active window shares it. A live `KeyCapture` token suppresses layer Escape handling (`WindowUi::escape`) and lets hosts skip global key interceptors while recording shortcuts or dragging. |
 
 ## Text
 
@@ -74,6 +74,7 @@ Area init binds `selectable_text` keys. Shared helpers in `controls::support`.
 | `SearchField` | `controls::search_field` | SearchInput (clear Button) | Clear button empties and fires `on_clear` | `TextInput`, `pressable` |
 | `PasswordInput` | `controls::password_input` (`Reveal`) | PasswordInput, TextInput when revealed (toggle Button) | Masked by default, copy blocked while masked; toggle (`Reveal::Toggle`) or press-and-hold (`Reveal::Hold`) reveal keeps the caret in the input; Space/Enter flip a focused toggle; ignored while composing; `read_only`; `shake_on_error` (default off) shakes the input when an error appears; `shake_nonce` re-shakes a repeated error | `Controlled`, `TextInput`, `pressable` |
 | `ColorPicker` | `controls::color_picker` (`Swatch`, `Channel`, `normalize_hex`, `parse_hex`, `to_hex`) | Group (swatches RadioGroup, RadioButton; Slider per channel) | Swatch grid is one stop, arrows move focus only, Space/Enter/click choose; hex field normalizes pastes and fires at 6 or 8 digits, reverts on blur; HSL/alpha sliders keep hue and saturation through black, white and grey; `on_commit`; `read_only` | `Controlled`, `RovingFocus`, `CollectionNav`, `TextInput`, `Slider` |
+| `ShortcutRecorder` | `controls::shortcut_recorder` (`KeyChord`, `Capture`, `capture`) | Button | Click/Space/Enter arms key capture via `intercept_keystrokes` + `KeyCapture` (root bindings and enclosing dialog Escape paused while armed); records chord (`format_mac`/`format_standard`/`format_platform`), Escape cancels, Backspace/Delete clears (`clearable`), Tab/Shift+Tab pass, conflict check blocks commit, IME composing ignored | `Controlled`, `pressable`, `KeyCapture`, `WindowUi` |
 | `SelectableText` | `controls::selectable_text` (`Selection`, `Spot`) | Label | Read-only selectable text; copy, select-all; spans | `keyed`, `WpSelectableText` keys |
 
 ## Overlays
@@ -96,7 +97,7 @@ Area init binds `down`/`up` on `WpMenuTrigger`, `shift-f10` on `WpContextArea`, 
 
 ## Collections
 
-Area init binds `up`/`down`/page on `WpSearchList` and `backspace`/`delete` `Remove` on `WpTagGroup`.
+Area init binds `up`/`down`/page on `WpSearchList`, `backspace`/`delete` `Remove` on `WpTagGroup`, and `alt-up`/`alt-down` (vertical) or `alt-left`/`alt-right` (horizontal), `alt-home`/`alt-end` and `escape` on `WpSortableList`.
 
 | Primitive | Path | Role | Key behaviours | Built on |
 |---|---|---|---|---|
@@ -107,10 +108,12 @@ Area init binds `up`/`down`/page on `WpSearchList` and `backspace`/`delete` `Rem
 | `Tree` | `collections::tree` (`TreeState`) | Tree, TreeItem | Right/left expand/collapse; a press toggles a branch (`expand_on_press`); active descendant; selection; type-ahead | `CollectionNav`, `SelectionModel`, `TypeAhead`, `WpList WpTree` |
 | `TagGroup` | `collections::tag_group` (`TagItem`) | ListBox, ListBoxOption, Button | Arrows roving; Backspace/Delete removes; selection | `RovingFocus`, `SelectionModel`, `Remove` |
 | `Filter` | `collections::filter` (`Match`, `Hit`, `CustomFilter`; fns `sort`, `fold`, `contains`, `prefix`, `fuzzy`) | none | pure. Contains/prefix/fuzzy/custom matching with ranking | none |
+| `SortableList` | `collections::sortable_list` (`SortableItem`, `ReorderEvent`, `SORT_THRESHOLD`; fns `target`, `slot_for`) | ListBox, ListBoxOption | Controlled order: `on_reorder` reports final `to`, `ReorderEvent::apply` moves it; Alt+Arrow/Alt+Home/End shift the focused item and focus follows it; pointer drag past 4 px shows an insertion line, Escape or a right press cancels; Space/Enter/click run `on_activate` | `RovingFocus`, `DragSession`, `scrub_with_end`, `WpRoving WpSortableList` |
+| `VirtualList` | `collections::virtual_list` (`VirtualItemSnapshot`) | ListBox, ListBoxOption | Index-addressed sibling to `ListBox::virtualized`: `count` + `render_item(ix)`, no per-row `ItemMeta`; O(1) arrows/page/home/end; active descendant; controlled `selected` + `on_select` on Enter/Space/click | `uniform_list`, `UniformListScrollHandle`, `WpList` |
 
 ## Navigation
 
-Area init binds splitter arrows/home/end/enter and sortable escape (`WpSplitter`, `WpSortable`).
+Area init binds splitter arrows/home/end/enter/escape (`WpSplitter`).
 
 | Primitive | Path | Role | Key behaviours | Built on |
 |---|---|---|---|---|
@@ -128,7 +131,6 @@ Area init binds splitter arrows/home/end/enter and sortable escape (`WpSplitter`
 | `Progress` | `navigation::progress` (`Sweep`) | ProgressIndicator | Determinate value or indeterminate sweep | `keyed` |
 | `Meter` | `navigation::meter` (`MeterStatus`, `Thresholds`) | Meter | Value with low/high/optimum status colours | `a11y::range` |
 | `DropZone` | `navigation::drop_zone` (`DropState`) | Group, Button | File/data drop target; `accept`; `on_activate` on press | `keyed` |
-| `Sortable` | `navigation::sortable` (`SortDrag`, `Sorting`) | ListBox, ListBoxOption | Space grabs, arrows move, Enter drops, Escape cancels; drag reorder | `Controlled`, `RovingFocus`, `WpSortable` |
 
 ## Area helpers
 

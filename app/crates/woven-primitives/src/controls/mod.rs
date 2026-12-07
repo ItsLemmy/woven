@@ -11,6 +11,7 @@ pub mod radio_group;
 pub mod search_field;
 pub mod segmented_control;
 pub mod selectable_text;
+pub mod shortcut_recorder;
 pub mod slider;
 pub mod support;
 pub mod switch;
@@ -40,6 +41,9 @@ pub use segmented_control::{
 };
 pub use selectable_text::{
     SelectableText, SelectableTextPart, SelectableTextSnapshot, Selection, Spot,
+};
+pub use shortcut_recorder::{
+    Capture, KeyChord, ShortcutRecorder, ShortcutRecorderPart, ShortcutRecorderSnapshot, capture,
 };
 pub use slider::{
     RangeSlider, RangeSliderSnapshot, Scale, Slider, SliderPart, SliderSnapshot, Thumb,
