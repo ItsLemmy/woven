@@ -22,6 +22,7 @@ fn main() {
             browser::face::register(cx);
             shell::bind_keys(cx);
             browser::text_input::bind_keys(cx);
+            woven_ui::skin::init(cx);
             ui2::open(scene, cx);
         });
 }

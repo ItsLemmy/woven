@@ -2,13 +2,17 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Background, BoxShadow, ClickEvent, Context, Div, Entity, FocusHandle,
-    Focusable, FontWeight, Render, SharedString, Stateful, Subscription, Svg, Window,
-    WindowAppearance, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px,
-    relative, rgba, size, svg,
+    AnyElement, App, Background, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
+    FocusHandle, Focusable, FontWeight, Render, SharedString, Stateful, Subscription, Svg, Toggled,
+    Window, WindowAppearance, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    prelude::*, px, relative, rgba, size, svg,
 };
+use woven_primitives as wp;
+use woven_primitives::controls::RadioGroupPart;
+use woven_primitives::prelude::{Key, Primitive};
 use woven_text_input::{Colors, TextInput};
 
+use crate::skin;
 use crate::tokens::{SurfaceStyle, Theme};
 
 pub const WIDTH: f32 = 1240.;
@@ -1176,6 +1180,15 @@ fn os_dark(window: &Window) -> bool {
 }
 
 type Listener = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+type Shared = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+#[derive(Clone)]
+struct VaultCard {
+    vault: Vault,
+    blurb: SharedString,
+    words: SharedString,
+    install: Option<Shared>,
+}
 
 pub struct OnboardingView {
     host: Rc<dyn OnboardingHost>,
@@ -1286,6 +1299,10 @@ impl OnboardingView {
         self.state.config.mono.clone()
     }
 
+    fn shared(&self, action: OnboardingAction, cx: &mut Context<Self>) -> Shared {
+        Rc::new(cx.listener(move |view, _: &ClickEvent, _, cx| view.act(action.clone(), cx)))
+    }
+
     fn segmented<T: Copy + PartialEq + 'static>(
         &self,
         p: &'static Palette,
@@ -1294,41 +1311,80 @@ impl OnboardingView {
         current: T,
         to: fn(T) -> OnboardingAction,
         cx: &mut Context<Self>,
-    ) -> Div {
-        div()
-            .flex_none()
-            .flex()
-            .p(px(3.))
-            .gap(px(2.))
-            .rounded_full()
-            .bg(rgba(p.seg))
-            .children(options.iter().enumerate().map(|(at, &(value, label))| {
-                let picked = value == current;
-                div()
-                    .id((id, at))
-                    .px(px(12.))
-                    .py(px(4.))
-                    .rounded_full()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgba(if picked { p.ink } else { p.ink3 }))
-                    .when(picked, |seg| {
-                        seg.bg(rgba(p.seg_on)).shadow(vec![cast(p.lift, 1., 3.)])
-                    })
-                    .when(!picked, |seg| seg.hover(|seg| seg.text_color(rgba(p.ink2))))
-                    .child(said(label))
-                    .on_click(self.click(to(value), cx))
-            }))
+    ) -> wp::controls::RadioGroup {
+        let values: Rc<[(Key, T)]> = (options.iter())
+            .map(|&(value, label)| (Key::from(label), value))
+            .collect();
+        let picked = (values.iter())
+            .find(|(_, value)| *value == current)
+            .map(|(key, _)| key.clone());
+        let keys = values.clone();
+        skin::segmented(
+            id,
+            options.iter().map(|&(_, label)| (label, said(label))),
+            picked,
+            p.ink,
+            px(999.),
+            move |item| {
+                let at = keys.iter().position(|(key, _)| *key == item.key);
+                skin::marked(
+                    div()
+                        .px(px(12.))
+                        .py(px(4.))
+                        .rounded_full()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgba(if item.checked { p.ink } else { p.ink3 }))
+                        .when(item.checked, |seg| {
+                            seg.bg(rgba(p.seg_on)).shadow(vec![cast(p.lift, 1., 3.)])
+                        })
+                        .when(!item.checked, |seg| {
+                            seg.hover(|seg| seg.text_color(rgba(p.ink2)))
+                        })
+                        .child(item.label.clone()),
+                    format!("{id}-{}", at.unwrap_or_default()),
+                    item.label.clone(),
+                )
+            },
+        )
+        .p(px(3.))
+        .gap(px(2.))
+        .rounded_full()
+        .bg(rgba(p.seg))
+        .on_change(cx.listener(move |view, key: &Option<Key>, _, cx| {
+            let chosen = values.iter().find(|(each, _)| Some(each) == key.as_ref());
+            if let Some(&(_, value)) = chosen {
+                view.act(to(value), cx);
+            }
+        }))
+    }
+
+    fn toggle(
+        &self,
+        p: &'static Palette,
+        id: impl Into<ElementId>,
+        on: bool,
+        to: fn(bool) -> OnboardingAction,
+        cx: &mut Context<Self>,
+    ) -> wp::controls::Switch {
+        let id = id.into();
+        let name = SharedString::from(id.to_string());
+        skin::switch(id, on, p.ink, move |on| {
+            skin::marked(switch(p, on), name.clone(), name.clone())
+        })
+        .on_change(cx.listener(move |view, on: &bool, _, cx| {
+            cx.stop_propagation();
+            view.act(to(*on), cx);
+        }))
     }
 
     fn switch_row(
         &self,
         p: &'static Palette,
         id: &'static str,
-        title: &'static str,
-        sub: &'static str,
+        (title, sub): (&'static str, &'static str),
         on: bool,
-        action: OnboardingAction,
+        to: fn(bool) -> OnboardingAction,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         row(p, false)
@@ -1345,8 +1401,8 @@ impl OnboardingView {
                     )
                     .child(sub_text(p, sub)),
             )
-            .child(switch(p, on))
-            .on_click(self.click(action, cx))
+            .child(self.toggle(p, format!("{id}-switch"), on, to, cx))
+            .on_click(self.click(to(!on), cx))
     }
 
     fn rail(&mut self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
@@ -1386,36 +1442,53 @@ impl OnboardingView {
     fn footer(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
         let step = self.state.step;
         let next = step.next();
-        let back = button(p, "woven-onboarding-back", Kind::Ghost)
-            .child(arrow("icons/arrow-left.svg", 13., p.ink2))
-            .child(said("Back"))
-            .on_click(self.click(OnboardingAction::Step(step.back()), cx));
-        let go_on = button(p, "woven-onboarding-continue", Kind::Primary)
-            .child(said("Continue"))
-            .child(arrow("icons/arrow-right.svg", 14., p.button_ink))
-            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.continue_from(cx)));
+        let back_words = said("Back");
+        let back = button(p, "woven-onboarding-back", Kind::Ghost, move |face| {
+            face.child(arrow("icons/arrow-left.svg", 13., p.ink2))
+                .child(back_words.clone())
+        })
+        .on_press(self.click(OnboardingAction::Step(step.back()), cx));
+        let go_words = said("Continue");
+        let go_on = button(p, "woven-onboarding-continue", Kind::Primary, move |face| {
+            face.child(go_words.clone())
+                .child(arrow("icons/arrow-right.svg", 14., p.button_ink))
+        })
+        .on_press(cx.listener(|view, _: &ClickEvent, _, cx| view.continue_from(cx)));
         let mut skip = |action| {
-            button(p, "woven-onboarding-skip", Kind::Plain)
-                .child(said("Skip"))
-                .on_click(self.click(action, cx))
+            let words = said("Skip");
+            button(p, "woven-onboarding-skip", Kind::Plain, move |face| {
+                face.child(words.clone())
+            })
+            .on_press(self.click(action, cx))
         };
         let end = match step {
             Step::Browser => {
                 let browser = self.state.browser;
                 let skip = skip(OnboardingAction::SkipImport);
                 match self.state.import {
-                    ImportPhase::Idle => div().child(skip).child(
-                        button(p, "woven-onboarding-import", Kind::Primary)
-                            .child(said(format!("Import from {}", browser.name())))
-                            .child(arrow("icons/arrow-right.svg", 14., p.button_ink))
-                            .on_click(self.click(OnboardingAction::Import(browser), cx)),
-                    ),
-                    ImportPhase::Importing { progress } => div().child(skip).child(
-                        button(p, "woven-onboarding-import", Kind::Plain).child(said(format!(
-                            "Importing… {}%",
-                            (progress * 100.).round() as u32
-                        ))),
-                    ),
+                    ImportPhase::Idle => {
+                        let words = said(format!("Import from {}", browser.name()));
+                        div().child(skip).child(
+                            button(p, "woven-onboarding-import", Kind::Primary, move |face| {
+                                face.child(words.clone()).child(arrow(
+                                    "icons/arrow-right.svg",
+                                    14.,
+                                    p.button_ink,
+                                ))
+                            })
+                            .on_press(self.click(OnboardingAction::Import(browser), cx)),
+                        )
+                    }
+                    ImportPhase::Importing { progress } => {
+                        let words =
+                            said(format!("Importing… {}%", (progress * 100.).round() as u32));
+                        div().child(skip).child(
+                            button(p, "woven-onboarding-import", Kind::Plain, move |face| {
+                                face.child(words.clone())
+                            })
+                            .disabled(true),
+                        )
+                    }
                     ImportPhase::Done => div().child(go_on),
                 }
             }
@@ -1434,75 +1507,117 @@ impl OnboardingView {
 
     fn browser_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
         let state = &self.state;
-        let cards = (state.os().browsers().iter().enumerate()).map(|(at, &browser)| {
-            let on = browser == state.browser;
-            let found = state.profiles(browser).is_some();
-            card_btn(p, on)
-                .id(("woven-onboarding-browser", at))
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(badge(
-                            browser.badge(),
-                            30.,
-                            8.,
-                            Mark::Letter(&browser.name()[..1], 13.),
-                        ))
-                        .when(on, |top| top.child(check(p))),
+        let browsers = state.os().browsers();
+        let cues: Rc<[(Browser, SharedString, bool)]> = (browsers.iter())
+            .map(|&browser| {
+                let found = state.profiles(browser).is_some();
+                (browser, said(state.browser_cue(browser)), found)
+            })
+            .collect();
+        let cards = browsers.iter().fold(
+            wp::controls::RadioGroup::new("woven-onboarding-browser").unstyled(),
+            |group, browser| group.item(browser.name(), said(browser.name())),
+        );
+        let cards = cards
+            .horizontal(true)
+            .value(Some(Key::from(state.browser.name())))
+            .style_root(|el, _, _, _| el.mt(px(26.)).flex().gap(px(10.)))
+            .style_part(RadioGroupPart::Item, move |el, _, _, _| {
+                skin::ring(el.flex_1().min_w_0().rounded(px(16.)), p.ink)
+            })
+            .render_item(move |snap, _, _| {
+                let Some(item) = &snap.item else {
+                    return div().into_any_element();
+                };
+                let Some(at) = cues.iter().position(|each| item.key == each.0.name()) else {
+                    return div().into_any_element();
+                };
+                let (browser, cue, found) = cues[at].clone();
+                skin::marked(
+                    card_btn(p, item.checked)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(badge(
+                                    browser.badge(),
+                                    30.,
+                                    8.,
+                                    Mark::Letter(&browser.name()[..1], 13.),
+                                ))
+                                .when(item.checked, |top| top.child(check(p))),
+                        )
+                        .child(
+                            div()
+                                .mt(px(4.))
+                                .text_size(px(14.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(item.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(rgba(if found { p.ink3 } else { p.ink4 }))
+                                .child(cue),
+                        ),
+                    format!("woven-onboarding-browser-{at}"),
+                    item.label.clone(),
                 )
-                .child(
-                    div()
-                        .mt(px(4.))
-                        .text_size(px(14.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(said(browser.name())),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(rgba(if found { p.ink3 } else { p.ink4 }))
-                        .child(said(state.browser_cue(browser))),
-                )
-                .on_click(self.click(OnboardingAction::ChooseBrowser(browser), cx))
-        });
-        let cards: Vec<_> = cards.collect();
+                .into_any_element()
+            })
+            .on_change(cx.listener(move |view, key: &Option<Key>, _, cx| {
+                let chosen = (browsers.iter()).find(|each| key.as_deref() == Some(each.name()));
+                if let Some(&browser) = chosen {
+                    view.act(OnboardingAction::ChooseBrowser(browser), cx);
+                }
+            }));
         let favorites = state.favorites.iter().enumerate().map(|(at, favorite)| {
             let (letter, color) = mark_of(&favorite.name);
-            row(p, favorite.kept)
-                .id(("woven-onboarding-favorite", at))
-                .child(badge(color, 20., 4., Mark::Text(letter, 10.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .when(favorite.kept, |name| name.font_weight(FontWeight::MEDIUM))
-                        .when(!favorite.kept, |name| name.text_color(rgba(p.ink2)))
-                        .child(said(favorite.name.clone())),
-                )
-                .child(match favorite.kept {
-                    true => check(p).into_any_element(),
-                    false => cue(p, "Skip").into_any_element(),
+            let kept = favorite.kept;
+            let name = said(favorite.name.clone());
+            let skip = (!kept).then(|| said("Skip"));
+            wp::controls::Checkbox::new(("woven-onboarding-favorite", at))
+                .unstyled()
+                .checked(if kept { Toggled::True } else { Toggled::False })
+                .style_root(move |el, _, _, _| skin::ring(el.rounded(px(11.)), p.ink))
+                .render(move |_, _, _| {
+                    skin::marked(
+                        row(p, kept)
+                            .child(badge(color, 20., 4., Mark::Text(letter.clone(), 10.)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(kept, |name| name.font_weight(FontWeight::MEDIUM))
+                                    .when(!kept, |name| name.text_color(rgba(p.ink2)))
+                                    .child(name.clone()),
+                            )
+                            .child(match &skip {
+                                None => check(p).into_any_element(),
+                                Some(skip) => quiet(p).child(skip.clone()).into_any_element(),
+                            }),
+                        format!("woven-onboarding-favorite-{at}"),
+                        name.clone(),
+                    )
                 })
-                .on_click(self.click(OnboardingAction::KeepFavorite(at, !favorite.kept), cx))
+                .on_change(cx.listener(move |view, next: &Toggled, _, cx| {
+                    let kept = *next == Toggled::True;
+                    view.act(OnboardingAction::KeepFavorite(at, kept), cx);
+                }))
         });
-        div()
-            .child(div().mt(px(26.)).flex().gap(px(10.)).children(cards))
-            .child(
-                div()
-                    .mt(px(22.))
-                    .child(kicker(p, "PINNED FAVORITES TO CARRY OVER").mb(px(8.)))
-                    .child(group(p).children(favorites)),
-            )
+        div().child(cards).child(
+            div()
+                .mt(px(22.))
+                .child(kicker(p, "PINNED FAVORITES TO CARRY OVER").mb(px(8.)))
+                .child(group(p).children(favorites)),
+        )
     }
 
     fn material_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
         let state = &self.state;
-        let line = |title: &'static str, control: Div| {
+        let line = |title: &'static str, control: wp::controls::RadioGroup| {
             row(p, false)
                 .child(
                     div()
@@ -1588,95 +1703,118 @@ impl OnboardingView {
                 false => OnboardingAction::Connect(provider),
             };
             let (color, mark) = provider.badge();
-            row(p, connected)
-                .id(("woven-onboarding-provider", at))
-                .min_h(px(52.))
-                .child(badge(color, 30., 8., Mark::Icon(mark, 16.)))
+            let label = said(provider.label());
+            let sub = said(match connected {
+                true => "Signed in via sandboxed session",
+                false => "Sign in with your own account",
+            });
+            let sign_in = (!connected).then(|| said("Sign in"));
+            skin::button(
+                ("woven-onboarding-provider", at),
+                p.ink,
+                px(11.),
+                move |_| {
+                    row(p, connected)
+                        .min_h(px(52.))
+                        .child(badge(color, 30., 8., Mark::Icon(mark, 16.)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(label.clone()))
+                                .child(sub_text(p, sub.clone())),
+                        )
+                        .child(match &sign_in {
+                            None => check(p).into_any_element(),
+                            Some(words) => {
+                                let name = format!("woven-onboarding-sign-in-{at}");
+                                skin::marked(
+                                    face(p, Kind::Small, Kind::Small.shape()).child(words.clone()),
+                                    name.clone(),
+                                    name,
+                                )
+                                .into_any_element()
+                            }
+                        })
+                },
+            )
+            .on_press(self.click(action, cx))
+        });
+        let rows: Vec<_> = rows.collect();
+        let more = said("Add another provider…");
+        let chevron = said("›");
+        let add = skin::button("woven-onboarding-add-provider", p.ink, px(11.), move |_| {
+            row(p, false)
+                .min_h(px(42.))
+                .text_color(rgba(p.ink2))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(30.))
+                        .rounded(px(8.))
+                        .bg(rgba(p.seg))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(16.))
+                        .child("+"),
+                )
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(said(provider.label())),
-                        )
-                        .child(sub_text(
-                            p,
-                            match connected {
-                                true => "Signed in via sandboxed session",
-                                false => "Sign in with your own account",
-                            },
-                        )),
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(more.clone()),
                 )
-                .child(match connected {
-                    true => check(p).into_any_element(),
-                    false => button(p, ("woven-onboarding-sign-in", at), Kind::Small)
-                        .child(said("Sign in"))
-                        .into_any_element(),
-                })
-                .on_click(self.click(action, cx))
-        });
-        let rows: Vec<_> = rows.collect();
-        let add = row(p, false)
-            .id("woven-onboarding-add-provider")
-            .min_h(px(42.))
-            .text_color(rgba(p.ink2))
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(30.))
-                    .rounded(px(8.))
-                    .bg(rgba(p.seg))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(16.))
-                    .child("+"),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(said("Add another provider…")),
-            )
-            .child(cue(p, "›"))
-            .on_click(self.click(OnboardingAction::AddProvider, cx));
+                .child(quiet(p).child(chevron.clone()))
+        })
+        .on_press(self.click(OnboardingAction::AddProvider, cx));
         let models = state.models();
         let picker = match state.model {
             Some(model) => {
                 let (color, mark) = model.provider.badge();
+                let label = said(model.label);
+                let effort = said(state.effort.label());
                 field(p)
                     .px(px(12.))
                     .justify_between()
                     .child(
-                        div()
-                            .id("woven-onboarding-model")
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .gap(px(9.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(badge(color, 20., 5., Mark::Icon(mark, 12.)))
-                            .child(said(model.label))
-                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        skin::button("woven-onboarding-model", p.ink, px(8.), move |_| {
+                            skin::marked(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(9.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(badge(color, 20., 5., Mark::Icon(mark, 12.)))
+                                    .child(label.clone()),
+                                "woven-onboarding-model",
+                                "woven-onboarding-model",
+                            )
+                        })
+                        .flex_1()
+                        .on_press(cx.listener(
+                            |view, _: &ClickEvent, _, cx| {
                                 view.model_menu = !view.model_menu;
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     )
                     .child(
-                        div()
-                            .id("woven-onboarding-effort")
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_size(px(12.))
-                            .text_color(rgba(p.ink3))
-                            .child(said(state.effort.label()))
-                            .child(arrow("icons/chevron-down.svg", 11., p.ink3))
-                            .on_click(
-                                self.click(OnboardingAction::Effort(state.effort.next()), cx),
-                            ),
+                        skin::button("woven-onboarding-effort", p.ink, px(6.), move |_| {
+                            skin::marked(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_size(px(12.))
+                                    .text_color(rgba(p.ink3))
+                                    .child(effort.clone())
+                                    .child(arrow("icons/chevron-down.svg", 11., p.ink3)),
+                                "woven-onboarding-effort",
+                                "woven-onboarding-effort",
+                            )
+                        })
+                        .on_press(self.click(OnboardingAction::Effort(state.effort.next()), cx)),
                     )
             }
             None => field(p)
@@ -1685,23 +1823,57 @@ impl OnboardingView {
                 .child(said("Connect a provider to choose a default model")),
         };
         let menu = (self.model_menu && !models.is_empty()).then(|| {
-            group(p).children(models.into_iter().enumerate().map(|(at, model)| {
-                let picked = state.model == Some(model);
-                let (color, mark) = model.provider.badge();
-                row(p, picked)
-                    .id(("woven-onboarding-model-pick", at))
-                    .min_h(px(34.))
-                    .child(badge(color, 16., 4., Mark::Icon(mark, 10.)))
-                    .child(div().flex_1().child(said(model.label)))
-                    .child(match picked {
-                        true => check(p).into_any_element(),
-                        false => cue(p, model.cue).into_any_element(),
-                    })
-                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                        view.model_menu = false;
+            let picks: Rc<[(Model, Option<SharedString>)]> = (models.iter())
+                .map(|&model| {
+                    let cue = (state.model != Some(model)).then(|| said(model.cue));
+                    (model, cue)
+                })
+                .collect();
+            let menu = models.iter().fold(
+                wp::controls::RadioGroup::new("woven-onboarding-model-pick").unstyled(),
+                |menu, model| menu.item(model.id, said(model.label)),
+            );
+            let chosen = picks.clone();
+            let view = cx.entity().downgrade();
+            menu.value(state.model.map(|model| Key::from(model.id)))
+                .style_root(move |el, _, _, _| grouped(el, p))
+                .style_part(RadioGroupPart::Item, move |el, _, _, _| {
+                    skin::ring(el.rounded(px(11.)), p.ink)
+                })
+                .render_item(move |snap, _, _| {
+                    let Some(item) = &snap.item else {
+                        return div().into_any_element();
+                    };
+                    let Some(at) = picks.iter().position(|each| item.key == each.0.id) else {
+                        return div().into_any_element();
+                    };
+                    let (model, cue) = picks[at].clone();
+                    let (color, mark) = model.provider.badge();
+                    let view = view.clone();
+                    row(p, item.checked)
+                        .id(("woven-onboarding-model-row", at))
+                        .min_h(px(34.))
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |view, cx| {
+                                view.model_menu = false;
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                        .child(badge(color, 16., 4., Mark::Icon(mark, 10.)))
+                        .child(div().flex_1().child(item.label.clone()))
+                        .child(match cue {
+                            None => check(p).into_any_element(),
+                            Some(cue) => quiet(p).child(cue).into_any_element(),
+                        })
+                        .into_any_element()
+                })
+                .on_change(cx.listener(move |view, key: &Option<Key>, _, cx| {
+                    let found = chosen.iter().find(|each| key.as_deref() == Some(each.0.id));
+                    if let Some(&(model, _)) = found {
                         view.act(OnboardingAction::DefaultModel(model), cx);
-                    }))
-            }))
+                    }
+                }))
         });
         div()
             .child(group(p).mt(px(22.)).children(rows).child(add))
@@ -1718,10 +1890,12 @@ impl OnboardingView {
             .child(group(p).mt(px(14.)).child(self.switch_row(
                 p,
                 "woven-onboarding-private-agents",
-                "Allow threads in Private windows",
-                "Off by default. Normal agents never see Private tabs.",
+                (
+                    "Allow threads in Private windows",
+                    "Off by default. Normal agents never see Private tabs.",
+                ),
                 state.private_agents,
-                OnboardingAction::PrivateAgents(!state.private_agents),
+                OnboardingAction::PrivateAgents,
                 cx,
             )))
     }
@@ -1729,71 +1903,117 @@ impl OnboardingView {
     fn password_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
         let state = &self.state;
         let os = state.os();
-        let cards = os.vaults().iter().enumerate().map(|(at, &vault)| {
-            let on = vault == state.vault;
-            let opened = state.opened_vaults.contains(&vault);
-            let (color, mark) = vault.badge();
-            let end = match opened {
-                true => div()
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(check(p))
-                    .child(said("Opened"))
+        let vaults = os.vaults();
+        let cards: Rc<[VaultCard]> = (vaults.iter())
+            .map(|&vault| {
+                let opened = state.opened_vaults.contains(&vault);
+                let install =
+                    (!opened).then(|| self.shared(OnboardingAction::InstallVault(vault), cx));
+                let end = match opened {
+                    true => said("Opened"),
+                    false => said(vault.verb()),
+                };
+                VaultCard {
+                    vault,
+                    blurb: said(vault.blurb(os)),
+                    words: end,
+                    install,
+                }
+            })
+            .collect();
+        let picks = vaults.iter().fold(
+            wp::controls::RadioGroup::new("woven-onboarding-vault").unstyled(),
+            |group, vault| group.item(vault.short(), said(vault.short())),
+        );
+        let picks = picks
+            .value(Some(Key::from(state.vault.short())))
+            .style_root(|el, _, _, _| el.mt(px(24.)).flex().flex_col().gap(px(10.)))
+            .style_part(RadioGroupPart::Item, move |el, _, _, _| {
+                skin::ring(el.rounded(px(16.)), p.ink)
+            })
+            .render_item(move |snap, _, _| {
+                let Some(item) = &snap.item else {
+                    return div().into_any_element();
+                };
+                let Some(at) = cards.iter().position(|each| item.key == each.vault.short()) else {
+                    return div().into_any_element();
+                };
+                let VaultCard {
+                    vault,
+                    blurb,
+                    words,
+                    install,
+                } = cards[at].clone();
+                let (color, mark) = vault.badge();
+                let end = match install {
+                    None => div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(check(p))
+                        .child(words)
+                        .into_any_element(),
+                    Some(install) => button(
+                        p,
+                        ("woven-onboarding-vault-install", at),
+                        Kind::Small,
+                        move |face| face.child(words.clone()),
+                    )
+                    .on_press(move |click, window, cx| install(click, window, cx))
                     .into_any_element(),
-                false => button(p, ("woven-onboarding-vault-install", at), Kind::Small)
-                    .child(said(vault.verb()))
-                    .on_click(self.click(OnboardingAction::InstallVault(vault), cx))
-                    .into_any_element(),
-            };
-            card_btn(p, on)
-                .id(("woven-onboarding-vault", at))
-                .flex_row()
-                .items_center()
-                .gap(px(13.))
-                .px(px(15.))
-                .py(px(13.))
-                .child(badge(color, 36., 10., Mark::Icon(mark, 16.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
+                };
+                skin::marked(
+                    card_btn(p, item.checked)
+                        .flex_row()
+                        .items_center()
+                        .gap(px(13.))
+                        .px(px(15.))
+                        .py(px(13.))
+                        .child(badge(color, 36., 10., Mark::Icon(mark, 16.)))
                         .child(
                             div()
-                                .text_size(px(14.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(said(vault.short())),
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(item.label.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(rgba(p.ink3))
+                                        .child(blurb),
+                                ),
                         )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(rgba(p.ink3))
-                                .child(said(vault.blurb(os))),
-                        ),
+                        .child(end),
+                    format!("woven-onboarding-vault-{at}"),
+                    item.label.clone(),
                 )
-                .child(end)
-                .on_click(self.click(OnboardingAction::Vault(vault), cx))
-        });
+                .into_any_element()
+            })
+            .on_change(cx.listener(move |view, key: &Option<Key>, _, cx| {
+                let chosen = (vaults.iter()).find(|each| key.as_deref() == Some(each.short()));
+                if let Some(&vault) = chosen {
+                    view.act(OnboardingAction::Vault(vault), cx);
+                }
+            }));
         div()
-            .child(
-                div()
-                    .mt(px(24.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .children(cards),
-            )
+            .child(picks)
             .child(group(p).mt(px(18.)).child(self.switch_row(
-                p,
-                "woven-onboarding-autofill",
+            p,
+            "woven-onboarding-autofill",
+            (
                 "Let agents request password autofill",
                 "Prompts your extension to fill a login — raw passwords stay inside your vault.",
-                state.agent_autofill,
-                OnboardingAction::AgentAutofill(!state.agent_autofill),
-                cx,
-            )))
+            ),
+            state.agent_autofill,
+            OnboardingAction::AgentAutofill,
+            cx,
+        )))
     }
 
     fn cli_controls(&self, p: &'static Palette, cx: &mut Context<Self>) -> Div {
@@ -1829,10 +2049,14 @@ impl OnboardingView {
                 )
         };
         let install = match state.cli {
-            CliInstallState::Ready => button(p, "woven-onboarding-install", Kind::Small)
-                .child(said("Install"))
-                .on_click(self.click(state.install_action(), cx))
-                .into_any_element(),
+            CliInstallState::Ready => {
+                let words = said("Install");
+                button(p, "woven-onboarding-install", Kind::Small, move |face| {
+                    face.child(words.clone())
+                })
+                .on_press(self.click(state.install_action(), cx))
+                .into_any_element()
+            }
             CliInstallState::Installing { .. } => cue(p, "Installing…").into_any_element(),
             CliInstallState::Installed => div()
                 .flex()
@@ -1874,12 +2098,13 @@ impl OnboardingView {
                     .items_center()
                     .justify_between()
                     .child(head("icons/network.svg", "Local MCP Server"))
-                    .child(
-                        div()
-                            .id("woven-onboarding-mcp")
-                            .child(switch(p, state.mcp))
-                            .on_click(self.click(OnboardingAction::Mcp(!state.mcp), cx)),
-                    ),
+                    .child(self.toggle(
+                        p,
+                        "woven-onboarding-mcp",
+                        state.mcp,
+                        OnboardingAction::Mcp,
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -1889,20 +2114,20 @@ impl OnboardingView {
                         "Exposes woven’s local socket bridge for external coding agents.",
                     )),
             )
-            .child(
-                div().mt(px(4.)).flex().child(
-                    button(p, "woven-onboarding-copy-mcp", Kind::Small)
-                        .child(arrow("icons/copy.svg", 12., p.ink))
-                        .child(said(match state.copied {
-                            true => "Copied",
-                            false => "Copy MCP config",
-                        }))
-                        .when(!state.mcp, |copy| copy.opacity(0.5))
-                        .when(state.mcp, |copy| {
-                            copy.on_click(self.click(OnboardingAction::CopyMcpConfig, cx))
-                        }),
-                ),
-            );
+            .child(div().mt(px(4.)).flex().child({
+                let words = said(match state.copied {
+                    true => "Copied",
+                    false => "Copy MCP config",
+                });
+                let live = state.mcp;
+                button(p, "woven-onboarding-copy-mcp", Kind::Small, move |face| {
+                    face.child(arrow("icons/copy.svg", 12., p.ink))
+                        .child(words.clone())
+                        .when(!live, |copy| copy.opacity(0.5))
+                })
+                .disabled(!live)
+                .on_press(self.click(OnboardingAction::CopyMcpConfig, cx))
+            }));
         div()
             .child(
                 div()
@@ -1938,15 +2163,29 @@ impl OnboardingView {
     fn welcome(&self, p: &'static Palette, room: gpui::Size<f32>, cx: &mut Context<Self>) -> Div {
         let state = &self.state;
         let stage_room = size(room.width - WELCOME_RAIL, room.height);
-        let continue_email = button(p, "woven-onboarding-email", Kind::Primary)
-            .h(px(FIELD))
-            .px(px(22.))
-            .child(said("Continue"))
-            .child(arrow("icons/arrow-right.svg", 14., p.button_ink))
-            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                let email = view.email_input.read(cx).text().trim().to_string();
-                view.act(OnboardingAction::SyncWithEmail(email), cx);
-            }));
+        let go_words = said("Continue");
+        let email_shape = Shape {
+            height: FIELD,
+            pad: 22.,
+            ..Kind::Primary.shape()
+        };
+        let continue_email = shaped(
+            p,
+            "woven-onboarding-email",
+            Kind::Primary,
+            email_shape,
+            move |face| {
+                face.child(go_words.clone()).child(arrow(
+                    "icons/arrow-right.svg",
+                    14.,
+                    p.button_ink,
+                ))
+            },
+        )
+        .on_press(cx.listener(|view, _: &ClickEvent, _, cx| {
+            let email = view.email_input.read(cx).text().trim().to_string();
+            view.act(OnboardingAction::SyncWithEmail(email), cx);
+        }));
         let rail = div()
             .relative()
             .flex_none()
@@ -2009,21 +2248,29 @@ impl OnboardingView {
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .child(
-                                button(p, "woven-onboarding-no-account", Kind::Plain)
-                                    .flex_1()
-                                    .child(said("Start without an account"))
-                                    .on_click(
-                                        self.click(OnboardingAction::StartWithoutAccount, cx),
-                                    ),
-                            )
-                            .child(
-                                button(p, "woven-onboarding-self-hosted", Kind::Plain)
-                                    .text_color(rgba(p.ink2))
-                                    .child(arrow("icons/database.svg", 14., p.ink2))
-                                    .child(said("Self-hosted sync"))
-                                    .on_click(self.click(OnboardingAction::SelfHostedSync, cx)),
-                            ),
+                            .child({
+                                let words = said("Start without an account");
+                                button(p, "woven-onboarding-no-account", Kind::Plain, move |face| {
+                                    face.child(words.clone())
+                                })
+                                .flex()
+                                .flex_1()
+                                .on_press(self.click(OnboardingAction::StartWithoutAccount, cx))
+                            })
+                            .child({
+                                let words = said("Self-hosted sync");
+                                button(
+                                    p,
+                                    "woven-onboarding-self-hosted",
+                                    Kind::Plain,
+                                    move |face| {
+                                        face.text_color(rgba(p.ink2))
+                                            .child(arrow("icons/database.svg", 14., p.ink2))
+                                            .child(words.clone())
+                                    },
+                                )
+                                .on_press(self.click(OnboardingAction::SelfHostedSync, cx))
+                            }),
                     ),
             )
             .child(div().flex_1().min_h(px(24.)))
@@ -2085,24 +2332,48 @@ impl OnboardingView {
         let state = &self.state;
         let space = state.space_name().to_string();
         let mono = self.mono();
-        let make_default = match state.made_default {
-            true => button(p, "woven-onboarding-default", Kind::Plain)
-                .text_color(rgba(p.ink2))
-                .child(said("woven is your default")),
-            false => button(p, "woven-onboarding-default", Kind::Plain)
-                .child(said("Make woven default"))
-                .on_click(self.click(OnboardingAction::MakeDefault, cx)),
-        }
-        .h(px(CTA))
-        .px(px(22.))
-        .text_size(px(14.));
-        let enter = button(p, "woven-onboarding-enter", Kind::Primary)
-            .h(px(CTA))
-            .px(px(28.))
-            .text_size(px(14.5))
-            .child(said(format!("Enter {space}")))
-            .child(arrow("icons/arrow-right.svg", 14., p.button_ink))
-            .on_click(self.click(OnboardingAction::Finish { space }, cx));
+        let made = state.made_default;
+        let default_words = said(match made {
+            true => "woven is your default",
+            false => "Make woven default",
+        });
+        let default_shape = Shape {
+            height: CTA,
+            pad: 22.,
+            text: 14.,
+        };
+        let make_default = shaped(
+            p,
+            "woven-onboarding-default",
+            Kind::Plain,
+            default_shape,
+            move |face| {
+                face.when(made, |face| face.text_color(rgba(p.ink2)))
+                    .child(default_words.clone())
+            },
+        )
+        .disabled(made)
+        .on_press(self.click(OnboardingAction::MakeDefault, cx));
+        let enter_words = said(format!("Enter {space}"));
+        let enter_shape = Shape {
+            height: CTA,
+            pad: 28.,
+            text: 14.5,
+        };
+        let enter = shaped(
+            p,
+            "woven-onboarding-enter",
+            Kind::Primary,
+            enter_shape,
+            move |face| {
+                face.child(enter_words.clone()).child(arrow(
+                    "icons/arrow-right.svg",
+                    14.,
+                    p.button_ink,
+                ))
+            },
+        )
+        .on_press(self.click(OnboardingAction::Finish { space }, cx));
         let gestures = state.os().gestures().map(|gesture| {
             card_btn(p, false)
                 .flex_1()
@@ -2149,7 +2420,13 @@ impl OnboardingView {
                             "Opt in to crash reports (EU Sentry) and a single anonymous daily ping so we know how many people use woven. Off by default.",
                         )),
                 )
-                .child(switch(p, state.telemetry))
+                .child(self.toggle(
+                    p,
+                    "woven-onboarding-telemetry-switch",
+                    state.telemetry,
+                    OnboardingAction::Telemetry,
+                    cx,
+                ))
                 .on_click(self.click(OnboardingAction::Telemetry(!state.telemetry), cx)),
         );
         let strip = div()
@@ -2357,12 +2634,15 @@ fn kicker(p: &Palette, words: &'static str) -> Div {
 }
 
 fn cue(p: &Palette, words: &'static str) -> Div {
+    quiet(p).child(said(words))
+}
+
+fn quiet(p: &Palette) -> Div {
     div()
         .flex_none()
         .text_size(px(12.))
         .text_color(rgba(p.ink3))
         .whitespace_nowrap()
-        .child(said(words))
 }
 
 fn sub_text(p: &Palette, words: impl Into<SharedString>) -> Div {
@@ -2402,51 +2682,85 @@ enum Kind {
     Small,
 }
 
-fn button(p: &'static Palette, id: impl Into<gpui::ElementId>, kind: Kind) -> Stateful<Div> {
-    let id = id.into();
-    let probed = crate::probe::track_id(&id, id.to_string());
-    let (height, pad, size) = match kind {
-        Kind::Small => (30., 12., 12.),
-        Kind::Ghost => (BUTTON, 10., 13.5),
-        Kind::Primary | Kind::Plain => (BUTTON, 18., 13.5),
-    };
-    let button = div()
-        .id(id)
-        .relative()
-        .children(probed)
-        .flex_none()
-        .h(px(height))
-        .px(px(pad))
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shape {
+    height: f32,
+    pad: f32,
+    text: f32,
+}
+
+impl Kind {
+    fn shape(self) -> Shape {
+        let (height, pad, text) = match self {
+            Kind::Small => (30., 12., 12.),
+            Kind::Ghost => (BUTTON, 10., 13.5),
+            Kind::Primary | Kind::Plain => (BUTTON, 18., 13.5),
+        };
+        Shape { height, pad, text }
+    }
+}
+
+fn face(p: &'static Palette, kind: Kind, shape: Shape) -> Div {
+    let face = div()
+        .flex_grow(1.)
+        .h(px(shape.height))
+        .px(px(shape.pad))
         .flex()
         .items_center()
         .justify_center()
         .gap(px(7.))
         .rounded_full()
         .border_1()
-        .text_size(px(size))
+        .text_size(px(shape.text))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap();
     match kind {
-        Kind::Primary => button
+        Kind::Primary => face
             .bg(rgba(p.button))
             .border_color(rgba(p.button))
             .text_color(rgba(p.button_ink))
             .shadow(vec![cast(p.shade, 8., 22.)]),
-        Kind::Plain | Kind::Small => button
+        Kind::Plain | Kind::Small => face
             .bg(rgba(p.raised))
             .border_color(rgba(p.hair2))
             .text_color(rgba(p.ink))
-            .hover(|button| button.bg(rgba(p.card_on))),
-        Kind::Ghost => button
+            .hover(|face| face.bg(rgba(p.card_on))),
+        Kind::Ghost => face
             .border_color(gpui::transparent_black())
             .text_color(rgba(p.ink2))
-            .hover(|button| button.text_color(rgba(p.ink))),
+            .hover(|face| face.text_color(rgba(p.ink))),
     }
 }
 
+fn button(
+    p: &'static Palette,
+    id: impl Into<ElementId>,
+    kind: Kind,
+    fill: impl Fn(Div) -> Div + 'static,
+) -> wp::controls::Button {
+    shaped(p, id, kind, kind.shape(), fill)
+}
+
+fn shaped(
+    p: &'static Palette,
+    id: impl Into<ElementId>,
+    kind: Kind,
+    shape: Shape,
+    fill: impl Fn(Div) -> Div + 'static,
+) -> wp::controls::Button {
+    let id = id.into();
+    let name = SharedString::from(id.to_string());
+    skin::button(id, p.ink, px(shape.height / 2.), move |_| {
+        skin::marked(fill(face(p, kind, shape)), name.clone(), name.clone())
+    })
+}
+
 fn group(p: &Palette) -> Div {
-    div()
-        .p(px(6.))
+    grouped(div(), p)
+}
+
+fn grouped<E: Styled>(el: E, p: &Palette) -> E {
+    el.p(px(6.))
         .flex()
         .flex_col()
         .gap(px(2.))
@@ -3927,6 +4241,7 @@ impl Focusable for OnboardingView {
 impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.state.os_dark = os_dark(window);
+        skin::wear(self.state.dark(), window, cx);
         self.tick(window);
         self.wear(cx);
         let p = self.state.palette();
@@ -3944,15 +4259,17 @@ impl Render for OnboardingView {
                     .child(framed(p, self.preview(stage_room)))
             }
         };
-        div()
-            .id("woven-onboarding")
-            .children(crate::probe::frame())
-            .track_focus(&self.focus_handle)
-            .size_full()
-            .bg(rgba(p.canvas))
-            .text_color(rgba(p.ink))
-            .text_size(px(13.5))
-            .child(body)
+        wp::foundation::focus::tab_keys(
+            div()
+                .id("woven-onboarding")
+                .children(crate::probe::frame())
+                .track_focus(&self.focus_handle)
+                .size_full()
+                .bg(rgba(p.canvas))
+                .text_color(rgba(p.ink))
+                .text_size(px(13.5))
+                .child(body),
+        )
     }
 }
 
@@ -3960,7 +4277,8 @@ impl Render for OnboardingView {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use woven_primitives::test_support::tap;
 
     use super::*;
 
@@ -4557,5 +4875,173 @@ mod tests {
         assert!(has(&words, "Enter Atelier"));
         assert!(has(&words, "Ctrl+T · Ctrl+L"));
         assert!(has(&words, "Shift+Click"));
+    }
+
+    fn driven(
+        cx: &mut TestAppContext,
+        os: HostOs,
+        step: Step,
+    ) -> (Entity<OnboardingView>, Rc<Recorder>, &mut VisualTestContext) {
+        crate::probe::enable();
+        cx.update(crate::skin::init);
+        let (view, host, cx) = open(cx, os);
+        cx.update(|window, _| window.activate_window());
+        view.update(cx, |view, cx| view.act(OnboardingAction::Step(step), cx));
+        cx.run_until_parked();
+        host.actions.take();
+        (view, host, cx)
+    }
+
+    fn click(cx: &mut VisualTestContext, id: &str) {
+        let Some(mark) = crate::probe::find(id) else {
+            panic!("no probe mark {id}");
+        };
+        let (x, y) = mark.center();
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn segmented_choices_move_with_arrow_keys(cx: &mut TestAppContext) {
+        let (view, host, cx) = driven(cx, HostOs::MacOs, Step::Material);
+        click(cx, "woven-onboarding-sidebar-0");
+        assert!(
+            host.actions.take().is_empty(),
+            "the picked segment stays put"
+        );
+        tap(cx, "right");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::Sidebar(SidebarMode::Pinned)]
+        );
+        tap(cx, "left");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::Sidebar(SidebarMode::AutoHide)]
+        );
+        click(cx, "woven-onboarding-appearance-2");
+        tap(cx, "left");
+        assert_eq!(
+            host.actions.take(),
+            [
+                OnboardingAction::Appearance(Appearance::Dark),
+                OnboardingAction::Appearance(Appearance::Light)
+            ]
+        );
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state().appearance),
+            Appearance::Light
+        );
+    }
+
+    #[gpui::test]
+    fn switches_and_favorites_flip_once_by_pointer_and_by_space(cx: &mut TestAppContext) {
+        let (view, host, cx) = driven(cx, HostOs::MacOs, Step::Agents);
+        click(cx, "woven-onboarding-private-agents-switch");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::PrivateAgents(true)],
+            "the row under the switch did not flip it back"
+        );
+        tap(cx, "space");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::PrivateAgents(false)]
+        );
+        view.update(cx, |view, cx| {
+            view.act(OnboardingAction::Step(Step::Browser), cx)
+        });
+        cx.run_until_parked();
+        host.actions.take();
+        click(cx, "woven-onboarding-favorite-1");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::KeepFavorite(1, false)]
+        );
+        tap(cx, "space");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::KeepFavorite(1, true)]
+        );
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state().kept_favorites().len()),
+            SEED_FAVORITES.len()
+        );
+    }
+
+    #[gpui::test]
+    fn migrated_buttons_keep_their_probe_marks_and_keys(cx: &mut TestAppContext) {
+        let (_, host, cx) = driven(cx, HostOs::MacOs, Step::Browser);
+        for id in [
+            "woven-onboarding-back",
+            "woven-onboarding-skip",
+            "woven-onboarding-import",
+        ] {
+            let Some(mark) = crate::probe::find(id) else {
+                panic!("no probe mark {id}");
+            };
+            assert_eq!(mark.label.as_ref(), id);
+            assert_eq!(
+                mark.bounds.size.height,
+                px(BUTTON - 2.),
+                "{id}: the mark fills the face inside its hairline border, as before"
+            );
+        }
+        click(cx, "woven-onboarding-import");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::Import(Browser::Arc)]
+        );
+    }
+
+    #[gpui::test]
+    fn provider_rows_answer_enter_and_space_like_a_click(cx: &mut TestAppContext) {
+        let (_, host, cx) = driven(cx, HostOs::MacOs, Step::Agents);
+        let Some(mark) = crate::probe::find("woven-onboarding-sign-in-0") else {
+            panic!("the sign-in face lost its probe mark");
+        };
+        assert_eq!(mark.label.as_ref(), "woven-onboarding-sign-in-0");
+        click(cx, "woven-onboarding-sign-in-1");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::Connect(Provider::OpenAi)]
+        );
+        click(cx, "woven-onboarding-effort");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::Effort(Effort::High)]
+        );
+        tap(cx, "enter");
+        tap(cx, "space");
+        assert_eq!(
+            host.actions.take(),
+            [
+                OnboardingAction::Effort(Effort::Low),
+                OnboardingAction::Effort(Effort::Medium)
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn installing_a_vault_also_picks_its_card(cx: &mut TestAppContext) {
+        let (view, host, cx) = driven(cx, HostOs::Linux, Step::Passwords);
+        click(cx, "woven-onboarding-vault-install-1");
+        assert_eq!(
+            host.actions.take(),
+            [
+                OnboardingAction::InstallVault(Vault::Bitwarden),
+                OnboardingAction::Vault(Vault::Bitwarden)
+            ]
+        );
+        tap(cx, "down");
+        assert_eq!(
+            host.actions.take(),
+            [OnboardingAction::Vault(Vault::KeePassXc)]
+        );
+        let state = view.read_with(cx, |view, _| view.state().clone());
+        assert_eq!(
+            (state.vault, state.opened_vaults),
+            (Vault::KeePassXc, vec![Vault::Bitwarden])
+        );
     }
 }

@@ -9,10 +9,12 @@ license.workspace = true
 woven-agents = { path = "../woven-agents" }
 woven-state = { path = "../woven-state" }
 woven-text-input = { path = "../woven-text-input" }
+woven-primitives = { path = "../woven-primitives" }
 gpui = { path = "../../.deps/zed/crates/gpui" }
 raw-window-handle = "0.6"
 
 [dev-dependencies]
 woven-agents = { path = "../woven-agents", features = ["test-support"] }
 woven-text-input = { path = "../woven-text-input", features = ["test-support"] }
+woven-primitives = { path = "../woven-primitives", features = ["test-support"] }
 gpui = { path = "../../.deps/zed/crates/gpui", features = ["test-support"] }

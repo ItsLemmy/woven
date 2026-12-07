@@ -53,6 +53,9 @@ pub struct SelectSnapshot {
     pub active: Option<Key>,
 }
 
+type RenderIcon = Rc<dyn Fn(&SelectSnapshot, &mut Window, &mut App) -> AnyElement>;
+type RenderCheck = Rc<dyn Fn(&ItemSnapshot, &mut Window, &mut App) -> AnyElement>;
+
 pub(crate) struct SelectState {
     open: bool,
     pressed_open: bool,
@@ -219,6 +222,8 @@ pub struct Select {
     label: Option<SharedString>,
     max_height: gpui::Pixels,
     render_item: Option<RenderItem>,
+    icon: Option<RenderIcon>,
+    check: Option<RenderCheck>,
     styling: Styling<SelectSnapshot, SelectPart>,
 }
 
@@ -239,6 +244,8 @@ impl Select {
             label: None,
             max_height: px(280.),
             render_item: None,
+            icon: None,
+            check: None,
             styling: Styling::new(),
         }
     }
@@ -295,6 +302,26 @@ impl Select {
         self.render_item = Some(Rc::new(f));
         self
     }
+
+    pub fn icon<E: IntoElement>(
+        mut self,
+        f: impl Fn(&SelectSnapshot, &mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.icon = Some(Rc::new(move |snap, window, cx| {
+            f(snap, window, cx).into_any_element()
+        }));
+        self
+    }
+
+    pub fn check<E: IntoElement>(
+        mut self,
+        f: impl Fn(&ItemSnapshot, &mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.check = Some(Rc::new(move |item, window, cx| {
+            f(item, window, cx).into_any_element()
+        }));
+        self
+    }
 }
 
 struct Panel {
@@ -303,6 +330,7 @@ struct Panel {
     styling: Styling<SelectSnapshot, SelectPart>,
     snap: SelectSnapshot,
     render_item: Option<RenderItem>,
+    check: Option<RenderCheck>,
     list: FocusHandle,
     scroll: ScrollHandle,
     anchor: AnchorHandle,
@@ -400,6 +428,10 @@ fn option(
             .into_any_element(),
     };
     let check = shown.selected.then(|| {
+        let mark = match &panel.check {
+            Some(render) => render(&shown, window, cx),
+            None => "✓".into_any_element(),
+        };
         (panel.styling)
             .part(
                 SelectPart::Check,
@@ -409,7 +441,7 @@ fn option(
                 window,
                 cx,
             )
-            .child("✓")
+            .child(mark)
     });
     el.child(content).children(check).into_any_element()
 }
@@ -605,6 +637,10 @@ impl RenderOnce for Select {
                 })
                 .child("×")
         });
+        let chevron = match &self.icon {
+            Some(render) => render(&snap, window, cx),
+            None => "▾".into_any_element(),
+        };
         let icon = self
             .styling
             .part(
@@ -615,7 +651,7 @@ impl RenderOnce for Select {
                 window,
                 cx,
             )
-            .child("▾");
+            .child(chevron);
         let close = ctl.clone();
         let shared = Rc::new(Panel {
             id: self.id.clone(),
@@ -623,6 +659,7 @@ impl RenderOnce for Select {
             styling: self.styling.clone(),
             snap: snap.clone(),
             render_item: self.render_item.clone(),
+            check: self.check.clone(),
             list: list.clone(),
             scroll,
             anchor: anchor.clone(),

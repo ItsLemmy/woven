@@ -112,11 +112,15 @@ fn prose(text: &'static str) -> impl Fn(&mut Window, &mut App) -> Div + 'static 
 
 fn demo_tabs(id: &'static str, activation: Activation, vertical: bool, inspect: &Inspect) -> Tabs {
     let inspect = inspect.clone();
-    Tabs::new(id)
+    let tabs = Tabs::new(id)
         .activation(activation)
         .vertical(vertical)
-        .aria_label("Project sections")
-        .tab("overview", "Overview")
+        .aria_label("Project sections");
+    let tabs = match vertical {
+        true => tabs.slot(div().px(px(12.)).text_xs().child("PROJECT")),
+        false => tabs,
+    };
+    tabs.tab("overview", "Overview")
         .tab("activity", "Activity")
         .item(Tab::new("billing", "Billing").disabled(true))
         .tab("settings", "Settings")
@@ -144,7 +148,7 @@ fn tabs_story() -> Story {
         let theme = Theme::of(window, cx);
         column(&theme)
             .child(caption(
-                "Automatic tabs select as arrows move. Manual tabs move focus and select on Enter or Space. Billing is disabled and skipped.",
+                "Automatic tabs select as arrows move. Manual tabs move focus and select on Enter or Space. Billing is disabled and skipped. The vertical list opens with a slotted heading that arrows step over.",
                 &theme,
             ))
             .child(heading("Automatic", &theme))
