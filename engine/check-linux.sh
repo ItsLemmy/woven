@@ -13,7 +13,7 @@ if [ -n "${CCACHE_DIR:-}" ]; then
   export CCACHE_SLOPPINESS=${CCACHE_SLOPPINESS:-time_macros,include_file_mtime,include_file_ctime,pch_defines,modules}
   export CCACHE_COMPRESS=1 CCACHE_COMPRESSLEVEL=${CCACHE_COMPRESSLEVEL:-6} CCACHE_MAXSIZE=${CCACHE_MAXSIZE:-3.5G}
   ccache -z >/dev/null
-  trap 'ccache -s' EXIT
+  trap 'ccache -sv' EXIT
 fi
 out/Default/gn gen out/Default --root-target=//browser_core
 objects=$(ninja -C out/Default -t targets all | sed -n 's#^\(obj/browser_core/[^:]*\.o\):.*#\1#p')

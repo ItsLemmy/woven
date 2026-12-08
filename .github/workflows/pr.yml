@@ -358,7 +358,8 @@ jobs:
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
-          command -v ccache >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ccache; }
+          command -v ccache >/dev/null || sudo apt-get install -y -qq --no-install-recommends ccache ||
+            { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache; }
           ccache --version | head -1
           mkdir -p "$CCACHE_DIR"
           engine/check-linux.sh /mnt/work
