@@ -30,6 +30,7 @@ pub const RAIL_EPSILON: f32 = 0.25;
 pub enum SheetAction {
     PinTab(u64),
     CloseTab(u64),
+    CloseSplit(u64),
     DuplicateTab(u64),
     CopyUrl(u64),
     RenameTab(u64),

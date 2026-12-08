@@ -115,13 +115,13 @@ fn with_split_tile(
 }
 
 #[gpui::test]
-fn closing_a_favorite_split_closes_its_pages_and_keeps_its_tile(cx: &mut TestAppContext) {
+fn closing_a_favorite_splits_page_closes_that_page_alone(cx: &mut TestAppContext) {
     let (shell, cx, host) = with_split_tile(cx);
     shell.update(cx, |shell, cx| {
         shell.set_selected(11, cx);
         shell.run(crate::shell::Command::CloseTab, "ui", cx);
     });
-    assert_eq!(host.split_closes.take(), [11]);
+    assert!(host.split_closes.take().is_empty());
 }
 
 #[gpui::test]

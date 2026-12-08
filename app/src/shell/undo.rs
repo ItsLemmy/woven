@@ -1076,10 +1076,15 @@ impl Shell {
                 || ((space.pinned.contains(other) || self.favorites.contains(other))
                     && !self.page(*other).unloaded)
         };
-        let before = self
-            .recent
+        let beside = self.panes(tab);
+        let before = beside
             .iter()
-            .find(|other| !going.contains(other) && open(other));
+            .find(|other| !going.contains(other) && open(other))
+            .or_else(|| {
+                self.recent
+                    .iter()
+                    .find(|other| !going.contains(other) && open(other))
+            });
         self.select(before.copied().unwrap_or(0), cx);
     }
 

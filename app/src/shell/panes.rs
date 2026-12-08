@@ -179,6 +179,13 @@ impl Shell {
                     shell.close_tab(tab, false, cx)
                 }),
             ),
+            (
+                MenuEntry::new("Close Split View", true),
+                Box::new(move |shell, cx| {
+                    log!("browser: command close-split via split controls");
+                    shell.close_tab(tab, true, cx)
+                }),
+            ),
         ];
         self.show_menu_in(items, position, None, false, cx);
     }
