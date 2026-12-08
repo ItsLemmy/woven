@@ -78,6 +78,9 @@ struct Made {
     more_spaces: RefCell<Vec<(String, u64)>>,
     page_logs: RefCell<HashMap<u64, (String, bool)>>,
     page_log_asked: RefCell<Vec<(String, u64)>>,
+    page_tools: RefCell<HashMap<u64, String>>,
+    page_tool_answers: RefCell<HashMap<String, Option<String>>>,
+    page_tool_runs: RefCell<Vec<(u64, String, String)>>,
     default_browser: std::cell::Cell<bool>,
 }
 
@@ -240,6 +243,24 @@ impl Browser for Made {
     fn page_log(&self, agent: &str, tab: u64) -> (String, bool) {
         self.page_log_asked.borrow_mut().push((agent.into(), tab));
         (self.page_logs.borrow().get(&tab).cloned()).unwrap_or_default()
+    }
+
+    fn page_tools(&self, _: &str, tab: u64) -> Option<String> {
+        Some((self.page_tools.borrow().get(&tab).cloned()).unwrap_or_else(|| "[]".into()))
+    }
+
+    fn use_page_tool(
+        &self,
+        _: &str,
+        tab: u64,
+        name: &str,
+        input: &str,
+    ) -> Option<crate::agents::PageToolAnswer> {
+        (self.page_tool_runs.borrow_mut()).push((tab, name.into(), input.into()));
+        let answer = self.page_tool_answers.borrow().get(name).cloned();
+        let (answering, answered) = futures::channel::oneshot::channel();
+        _ = answering.send(answer.unwrap_or_else(|| Some("Done.".into())));
+        Some(answered)
     }
 
     fn disconnected(&self, agent: &str, _: &mut App) {
@@ -3877,7 +3898,7 @@ fn no_tool_reads_a_card_or_another_tasks_steps() {
 
 #[test]
 fn every_tool_and_step_is_in_one_class() {
-    const READS: [&str; 18] = [
+    const READS: [&str; 19] = [
         tools::WAIT_FOR_EVENT,
         "read_file",
         "list_profiles",
@@ -3892,12 +3913,13 @@ fn every_tool_and_step_is_in_one_class() {
         "snapshot",
         "read_page",
         "page_log",
+        crate::agents::offered::LIST,
         "scroll",
         "screenshot",
         "wait",
         "check",
     ];
-    const ACTS_ON: [&str; 9] = [
+    const ACTS_ON: [&str; 10] = [
         "click",
         "type",
         "select",
@@ -3907,6 +3929,7 @@ fn every_tool_and_step_is_in_one_class() {
         "type_at",
         "request",
         "run_steps",
+        crate::agents::offered::USE,
     ];
     const ARRANGES: [&str; 10] = [
         "put_in_folder",
@@ -7319,6 +7342,8 @@ fn agents_get_only_the_allowlisted_tools(cx: &mut TestAppContext) {
             "read_page",
             "wait_for_event",
             "page_log",
+            "offered_tools",
+            "use_offered_tool",
             "click",
             "type",
             "click_at",
@@ -17207,6 +17232,7 @@ mod media_paused;
 #[cfg(unix)]
 mod not_our_tools;
 mod notes;
+mod offered;
 mod other_apps;
 mod page_log;
 mod paused;

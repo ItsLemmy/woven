@@ -4,14 +4,15 @@ use super::hooks::HookEvent;
 use super::tier::{self, Stop, Tier, Why};
 use super::tool::wait::Event;
 use super::{
-    Act, Agents, CHANGES_ASK, DOWNLOADS, FENCED, Refused, UNSAVED, act_of, page, site, tools,
+    Act, Agents, CHANGES_ASK, DOWNLOADS, FENCED, Refused, UNSAVED, act_of, offered, page, site,
+    tools,
 };
 
 pub const ACCESS_ACTION: &str = "access";
 
 pub(super) const ACTS: [&str; 5] = ["click", "type", "select_option", "press_key", "drag"];
 
-pub(super) const IN_USE_ANSWERS: [&str; 33] = [
+pub(super) const IN_USE_ANSWERS: [&str; 34] = [
     "read_file",
     "list_tabs",
     "your_tabs",
@@ -22,6 +23,7 @@ pub(super) const IN_USE_ANSWERS: [&str; 33] = [
     "snapshot",
     "read_page",
     "page_log",
+    super::offered::LIST,
     "scroll",
     "screenshot",
     "wait",
@@ -142,6 +144,7 @@ impl Agents {
             (Some(DOWNLOADS), _) => Some(Why::Download),
             (Some(UNSAVED), _) => Some(Why::Discard),
             (Some(CHANGES_ASK), _) => Some(Why::Request),
+            (Some(offered::RUNS_PAGE_CODE), sensitive) => Some(sensitive.unwrap_or(Why::Act)),
             (Some(_), sensitive) => Some(sensitive.unwrap_or(Why::Sensitive)),
             (None, Some(sensitive)) if ACTS.contains(&act.action) => Some(sensitive),
             (None, _) if ACTS.contains(&act.action) => Some(Why::Act),

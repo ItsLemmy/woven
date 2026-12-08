@@ -71,10 +71,18 @@ function Mcp() {
             </>
           ),
           body: (
-            <p>
-              No tool lets an agent run its own JavaScript in a page, and no agent can open pages
-              outside http(s). Settings › Activity Log lists what each agent did.
-            </p>
+            <>
+              <p>
+                No tool lets an agent run its own JavaScript in a page, and no agent can open pages
+                outside http(s). Settings › Activity Log lists what each agent did.
+              </p>
+              <p>
+                A site can offer agents tools of its own (WebMCP). An agent may use them at{" "}
+                <b>Work on pages</b> or above, never at <b>Look only</b>, and payments, orders,
+                messages and sensitive sites still ask below <b>Full access</b>. Turn it off with
+                “Use the tools a page offers” in Settings › Threads.
+              </p>
+            </>
           ),
         },
       ]}

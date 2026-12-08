@@ -83,6 +83,14 @@ source_set("ad_block_off_sites") {
   public_deps = [ "//base" ]
 }
 
+source_set("page_tools") {
+  sources = [
+    "page_tools.cc",
+    "page_tools.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 source_set("grant_lists") {
   sources = [
     "grant_lists.cc",
@@ -1088,6 +1096,7 @@ source_set("browser_core") {
     "api_internal.h",
     "api_kept.cc",
     "api_page.cc",
+    "api_page_tools.cc",
     "api_platform.cc",
     "api_profile.cc",
     "api_settings.cc",
@@ -1302,6 +1311,7 @@ source_set("browser_core") {
     ":native_ad_block_lists",
     ":ad_block_off_sites",
     ":grant_lists",
+    ":page_tools",
     ":system_engine_choices",
     ":system_engine_cookies",
     ":ad_block_page",
@@ -1703,6 +1713,7 @@ test("browser_core_unittests") {
     "ad_block_list_check_unittest.cc",
     "ad_block_off_sites_unittest.cc",
     "grant_lists_unittest.cc",
+    "page_tools_unittest.cc",
     "system_engine_choices_unittest.cc",
     "system_engine_cookies_unittest.cc",
     "system_page_favicon_unittest.cc",
@@ -1821,6 +1832,7 @@ test("browser_core_unittests") {
     ":ad_block_list_check",
     ":ad_block_off_sites",
     ":grant_lists",
+    ":page_tools",
     ":system_engine_choices",
     ":system_engine_cookies",
     "//components/favicon/core",
