@@ -1233,6 +1233,7 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         sync_pairing_asked: Some(sync_pairing_asked),
         sync_devices_changed: Some(sync_devices_changed),
         settings_changed: Some(settings_changed),
+        sync_records_changed: Some(sync_records_changed),
         tab_text: Some(tab_text),
         tab_language: Some(tab_language),
         tab_translate_texts: Some(tab_translate_texts),

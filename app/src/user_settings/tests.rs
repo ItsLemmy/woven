@@ -95,14 +95,30 @@ fn unset_filters_and_languages_reach_the_core_as_null() {
 fn the_cores_change_keeps_the_settings_only_the_app_has() {
     let mut mine = Settings {
         haptics: false,
+        hover_kinds: 5,
+        space_header: true,
+        link_previews: false,
+        warn_before_quitting: false,
+        warn_moving_profiles: false,
         ..Settings::default()
     };
     let core = ForCore::new(&Settings {
-        haptics: true,
         widevine: true,
         ..Settings::default()
     });
     from_core(&core.settings, &mut mine);
-    assert!(!mine.haptics);
     assert!(mine.widevine);
+    assert_eq!(
+        mine,
+        Settings {
+            haptics: false,
+            hover_kinds: 5,
+            space_header: true,
+            link_previews: false,
+            warn_before_quitting: false,
+            warn_moving_profiles: false,
+            widevine: true,
+            ..Settings::default()
+        }
+    );
 }

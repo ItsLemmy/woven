@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 pub use woven_session::Settings;
+pub use woven_session::settings::sync;
 use woven_session::settings::{FILE, SPACES_FILE};
 
 use crate::{bc, log, profile_dir};
@@ -23,6 +24,7 @@ pub fn load() {
     }
     *kept() = Some(settings.clone());
     give_core(&settings);
+    give_sync(&settings);
 }
 
 pub fn read(dir: &Path) -> (Settings, bool) {
@@ -59,6 +61,10 @@ pub fn get<R>(read: impl FnOnce(&Settings) -> R) -> R {
 }
 
 pub fn change(edit: impl FnOnce(&mut Settings)) {
+    changed(edit);
+}
+
+fn changed(edit: impl FnOnce(&mut Settings)) -> bool {
     let next = {
         let mut kept = kept();
         let was = kept.clone().unwrap_or_default();
@@ -66,16 +72,27 @@ pub fn change(edit: impl FnOnce(&mut Settings)) {
         edit(&mut next);
         next.keep_valid(&was);
         if next == was {
-            return;
+            return false;
         }
         *kept = Some(next.clone());
         next
     };
     if cfg!(test) {
-        return;
+        return true;
     }
     save(Path::new(&profile_dir()), &next);
     give_core(&next);
+    give_sync(&next);
+    true
+}
+
+pub fn take_synced(came: &[sync::Entity]) -> bool {
+    let mut took = Vec::new();
+    let changed = changed(|settings| took = sync::take(came, settings));
+    for line in took {
+        log!("browser: sync settings took {line}");
+    }
+    changed
 }
 
 pub fn take_from_core(given: &bc::bc_settings) -> bool {
@@ -97,6 +114,14 @@ pub fn take_from_core(given: &bc::bc_settings) -> bool {
 
 fn give_core(settings: &Settings) {
     crate::bc_safe::set_settings(&ForCore::new(settings).settings);
+}
+
+fn give_sync(settings: &Settings) {
+    let records = sync::records(settings);
+    crate::bc_safe::sync_records_put(
+        crate::bc_safe::SYNC_RECORDS_SETTINGS,
+        (records.iter()).map(|(key, bytes)| (key, Some(bytes.as_slice()))),
+    );
 }
 
 pub struct ForCore {
@@ -125,9 +150,7 @@ impl ForCore {
             little_archive_after: from.little_archive_after,
             archive_noted: from.archive_noted,
             little_windows: from.little_windows,
-            warn_before_quitting: from.warn_before_quitting,
             restore_windows: from.restore_windows,
-            warn_moving_profiles: from.warn_moving_profiles,
             unload_idle_tabs: from.unload_idle_tabs,
             ad_blocking: from.ad_blocking,
             cookie_notices_hidden: from.cookie_notices_hidden,
@@ -136,16 +159,13 @@ impl ForCore {
             send_crash_reports: from.send_crash_reports,
             crash_report_offered: from.crash_report_offered,
             relay_calls: from.relay_calls,
-            link_previews: from.link_previews,
             system_engine: from.system_engine,
             auto_picture_in_picture: from.auto_picture_in_picture,
-            hover_kinds: from.hover_kinds,
             widevine: from.widevine,
             ask_where_to_save: from.ask_where_to_save,
             page_zoom: from.page_zoom,
             notification_prompts: from.notification_prompts,
             appearance: from.appearance,
-            space_header: from.space_header,
             block_third_party_cookies: from.block_third_party_cookies,
             spell_check: from.spell_check,
             languages: pointer(2),
@@ -166,9 +186,7 @@ pub fn from_core(given: &bc::bc_settings, into: &mut Settings) {
     into.little_archive_after = given.little_archive_after;
     into.archive_noted = given.archive_noted;
     into.little_windows = given.little_windows;
-    into.warn_before_quitting = given.warn_before_quitting;
     into.restore_windows = given.restore_windows;
-    into.warn_moving_profiles = given.warn_moving_profiles;
     into.unload_idle_tabs = given.unload_idle_tabs;
     into.ad_blocking = given.ad_blocking;
     into.cookie_notices_hidden = given.cookie_notices_hidden;
@@ -183,16 +201,13 @@ pub fn from_core(given: &bc::bc_settings, into: &mut Settings) {
     into.send_crash_reports = given.send_crash_reports;
     into.crash_report_offered = given.crash_report_offered;
     into.relay_calls = given.relay_calls;
-    into.link_previews = given.link_previews;
     into.system_engine = given.system_engine;
     into.auto_picture_in_picture = given.auto_picture_in_picture;
-    into.hover_kinds = given.hover_kinds;
     into.widevine = given.widevine;
     into.ask_where_to_save = given.ask_where_to_save;
     into.page_zoom = given.page_zoom;
     into.notification_prompts = given.notification_prompts;
     into.appearance = given.appearance;
-    into.space_header = given.space_header;
     into.block_third_party_cookies = given.block_third_party_cookies;
     into.spell_check = given.spell_check;
     into.languages = text(given.languages);

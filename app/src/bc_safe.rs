@@ -421,6 +421,25 @@ pub fn set_settings(settings: &bc::bc_settings) {
     unsafe { bc::bc_set_settings(settings) }
 }
 
+pub const SYNC_RECORDS_SETTINGS: i32 = bc::BC_SYNC_RECORDS_SETTINGS as i32;
+
+pub fn sync_records_put<'a>(
+    kind: i32,
+    records: impl IntoIterator<Item = (&'a String, Option<&'a [u8]>)>,
+) {
+    let records: Vec<(CString, Option<&[u8]>)> = (records.into_iter())
+        .filter_map(|(key, bytes)| Some((c_text(key)?, bytes)))
+        .collect();
+    let records: Vec<bc::bc_sync_record> = (records.iter())
+        .map(|(key, bytes)| bc::bc_sync_record {
+            key: key.as_ptr(),
+            bytes: bytes.map_or(std::ptr::null(), <[u8]>::as_ptr),
+            size: bytes.map_or(0, <[u8]>::len),
+        })
+        .collect();
+    unsafe { bc::bc_sync_records_put(kind, records.as_ptr(), records.len()) }
+}
+
 pub fn crash_reports_collector() -> String {
     text(bc::bc_crash_reports_collector)
 }
