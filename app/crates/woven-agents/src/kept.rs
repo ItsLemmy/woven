@@ -312,6 +312,15 @@ impl Kept {
         }
     }
 
+    pub fn switch(&mut self, task: &str, road: Road, id: Id) -> Option<(Id, Road, Vec<PathBuf>)> {
+        let record = self.of_mut(task)?;
+        Some((
+            std::mem::replace(&mut record.id, id),
+            std::mem::replace(&mut record.road, road),
+            std::mem::take(&mut record.projects),
+        ))
+    }
+
     pub fn projects_of(&self, id: &Id) -> Vec<PathBuf> {
         (self.records.iter())
             .find(|record| record.id == *id)

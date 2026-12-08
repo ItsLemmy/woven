@@ -455,6 +455,7 @@ pub struct Task {
     pub(super) steered: u32,
     pub(super) transcript: Option<Vec<super::model::Item>>,
     pub(super) switched: Option<Road>,
+    pub(super) loop_left: Option<(Vec<super::model::Item>, usize)>,
     pub(super) seen_tabs: Vec<u64>,
     pub(super) kept_tabs: Vec<u64>,
 }
@@ -2119,6 +2120,7 @@ impl Agents {
             steered: 0,
             transcript: None,
             switched: None,
+            loop_left: None,
         };
         self.tasks.tasks.push(task);
         self.tokens_changed();
@@ -2507,7 +2509,7 @@ impl Agents {
                     task.reach_changed = false;
                     task.transcript = None;
                 }
-                self.kept_started(agent, cli.into(), &keep);
+                self.kept_started(agent, cli.into(), &keep, cx);
                 if let Some(project) = project {
                     self.kept_made(agent, &project);
                 }
@@ -2910,7 +2912,7 @@ impl Agents {
         });
         if other_effort {
             self.end_outgrown_run(agent, cx);
-            self.take_switch(agent);
+            self.take_switch(agent, cx);
         }
         let resumes = self.resumes(agent);
         let Some(task) = self.task_mut(agent) else {
@@ -2948,7 +2950,7 @@ impl Agents {
         if !matches!(sent, Some(Ok(()))) {
             task.pictures = pictures;
             let first = match (resumes, self.task(agent)) {
-                (false, Some(task)) => self.first_again(task, text, Some(&reply)),
+                (false, Some(task)) => self.first_again(task, text, Some(&reply), cx),
                 _ => text.to_string(),
             };
             self.launch(agent, &first, cx);
@@ -2989,7 +2991,7 @@ impl Agents {
         let outgrown = |task: &Task| task.effort_outgrown() || task.switched.is_some();
         if self.task(agent).is_some_and(outgrown) {
             self.end_outgrown_run(agent, cx);
-            self.take_switch(agent);
+            self.take_switch(agent, cx);
         }
         self.log_pages(agent, pages.len());
         let resumes = self.resumes(agent);
@@ -3015,7 +3017,7 @@ impl Agents {
             _ => {
                 task.pictures = pictures;
                 let first = match (resumes, self.task(agent)) {
-                    (false, Some(task)) => self.first_again(task, &text, None),
+                    (false, Some(task)) => self.first_again(task, &text, None, cx),
                     _ => text,
                 };
                 self.launch(agent, &first, cx);
@@ -4078,6 +4080,7 @@ impl Agents {
             steered: 0,
             transcript: None,
             switched: None,
+            loop_left: None,
         });
         cx.notify();
         Some(key)

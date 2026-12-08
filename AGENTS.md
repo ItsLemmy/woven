@@ -13,7 +13,7 @@ Open-source Arc-style browser: ungoogled-chromium (`engine/`, C++ core in `core/
 ## Glossary
 
 - **Space** (tabs, pinned tabs, theme color) vs **profile** (cookies, history, logins, extensions; shared by multiple Spaces).
-- **Agent**: external MCP client or user's own `claude`/`codex` CLI working in an **Agent Space** (never a built-in assistant). **Handoff**: pausing an agent tab for user sign-in, 2FA, or CAPTCHA.
+- **Agent**: external MCP client, or a thread on the user's own login or API key for any provider at full parity (their `claude`/`codex` CLI, or woven's own loop for an API-key account; no woven-hosted AI account), working in an **Agent Space**. **Handoff**: pausing an agent tab for user sign-in, 2FA, or CAPTCHA.
 
 ## Owner-machine safety
 
