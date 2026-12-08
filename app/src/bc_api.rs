@@ -187,21 +187,19 @@ pub fn page_tools(agent: &str, tab: bc::bc_id) -> Option<String> {
     Some(String::from_utf8_lossy(&text).into_owned())
 }
 
-pub type PageToolAnswer = futures::channel::oneshot::Receiver<Option<String>>;
-
 pub fn use_page_tool(
     agent: &str,
     tab: bc::bc_id,
     name: &str,
     input: &str,
-) -> Option<PageToolAnswer> {
+) -> Option<browser::agents::PageToolAnswer> {
     let run = agent_use_page_tool()?;
     let (agent, name, input) = (
         CString::new(agent).ok()?,
         CString::new(name).ok()?,
         CString::new(input).ok()?,
     );
-    let (answer, answered) = futures::channel::oneshot::channel::<Option<String>>();
+    let (answer, answered) = browser::agents::page_tool_answer();
     let context = Box::into_raw(Box::new(answer)).cast::<c_void>();
     let started = unsafe {
         run(
@@ -214,18 +212,14 @@ pub fn use_page_tool(
         )
     };
     if !started {
-        drop(unsafe {
-            Box::from_raw(context.cast::<futures::channel::oneshot::Sender<Option<String>>>())
-        });
+        drop(unsafe { Box::from_raw(context.cast::<browser::agents::PageToolAnswering>()) });
         return None;
     }
     Some(answered)
 }
 
 unsafe extern "C" fn page_tool_done(context: *mut c_void, answer: *const c_char) {
-    let sender = unsafe {
-        Box::from_raw(context.cast::<futures::channel::oneshot::Sender<Option<String>>>())
-    };
+    let sender = unsafe { Box::from_raw(context.cast::<browser::agents::PageToolAnswering>()) };
     let answer = (!answer.is_null()).then(|| {
         unsafe { CStr::from_ptr(answer) }
             .to_string_lossy()

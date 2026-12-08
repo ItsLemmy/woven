@@ -284,6 +284,12 @@ type ReadDone = Box<dyn FnOnce(saved_read::Answer, &mut Context<Agents>)>;
 
 pub type PageToolAnswer = futures::channel::oneshot::Receiver<Option<String>>;
 
+pub type PageToolAnswering = futures::channel::oneshot::Sender<Option<String>>;
+
+pub fn page_tool_answer() -> (PageToolAnswering, PageToolAnswer) {
+    futures::channel::oneshot::channel()
+}
+
 struct Act {
     agent: String,
     connection: u64,
