@@ -161,7 +161,6 @@ pub fn tab_zoom(tab: bc::bc_id) -> Option<i32> {
     Some(unsafe { read(tab) })
 }
 
-
 pub fn page_tools(agent: &str, tab: bc::bc_id) -> Option<String> {
     let copy = agent_page_tools()?;
     let agent = CString::new(agent).ok()?;

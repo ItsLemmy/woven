@@ -34,7 +34,7 @@ pub(crate) fn blocking_engine() -> Option<Option<Arc<ad_block::Engine>>> {
 
 pub(crate) fn picks_filters() -> bool {
     launch().engine == Engine::Native
-        && bc_safe::ad_blocking()
+        && browser::user_settings::get(|it| it.ad_blocking)
         && !bc_safe::ad_block_filters_locked()
 }
 
