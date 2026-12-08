@@ -223,7 +223,7 @@ pub use page_menu::{PageMenuItem, made_up as made_up_page_menu};
 pub use pair::{Pair, PairKind};
 pub use panes::page_frame;
 use panes::{PaneList, pane_frames};
-pub use permission::{Answer, Question};
+pub use permission::{Answer, Question, QuietMark};
 pub use picture::{PagePicture, picture_answered};
 pub use portrait::PortraitBackground;
 pub use rows::LoneSpaceHeader;
@@ -1015,6 +1015,7 @@ pub struct Shell {
     card_strip: card_strip::CardStrip,
     circle_exit: Option<new_space::CircleExit>,
     questions: HashMap<u64, Question>,
+    quiet_marks: permission::QuietMarks,
     question_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     question_focus: Option<Answer>,
     question_settling: RefCell<Option<(u64, crate::settling::Settling)>>,
@@ -1259,6 +1260,7 @@ impl Shell {
             card_strip: Default::default(),
             circle_exit: None,
             questions: HashMap::new(),
+            quiet_marks: Default::default(),
             question_drawn: Rc::default(),
             question_focus: None,
             choosers: HashMap::new(),
@@ -1434,6 +1436,7 @@ impl Shell {
         shell.downloads_read = from.downloads_read;
         shell.extensions = from.extensions.clone();
         shell.questions = from.questions.clone();
+        shell.quiet_marks = from.quiet_marks.clone();
         shell.drm_notes = from.drm_notes.clone();
         shell.keys = from.keys.clone();
         shell.page_languages = from.page_languages.clone();
