@@ -365,7 +365,7 @@ jobs:
       ${{ needs.changes.outputs.core_linux == 'true' }}
     needs: changes
     name: Core's Mac syntax
-    runs-on: macos-26
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft) && 'macos-26' || 'depot-macos-26' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -479,7 +479,7 @@ jobs:
       ${{ needs.changes.outputs.core_linux == 'true' }}
     needs: changes
     name: Core's Windows syntax
-    runs-on: depot-windows-2022-16
+    runs-on: windows-2022
     timeout-minutes: 30
     permissions:
       contents: read
@@ -666,7 +666,7 @@ jobs:
     name: UI on Linux
     permissions:
       contents: read
-    runs-on: depot-ubuntu-24.04-16
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       RUSTFLAGS: -C link-arg=-fuse-ld=lld
@@ -878,7 +878,7 @@ jobs:
     name: UI on Linux, checks
     permissions:
       contents: read
-    runs-on: depot-ubuntu-24.04-16
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       RUSTFLAGS: -C link-arg=-fuse-ld=lld
@@ -977,7 +977,7 @@ jobs:
     name: UI on macOS
     permissions:
       contents: read
-    runs-on: depot-macos-26
+    runs-on: macos-26
     timeout-minutes: 60
     defaults:
       run:
@@ -1105,7 +1105,7 @@ jobs:
     name: UI on Windows
     permissions:
       contents: read
-    runs-on: depot-windows-2022-16
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft) && 'windows-2022' || 'depot-windows-2022-8' }}
     timeout-minutes: 90
     defaults:
       run:
