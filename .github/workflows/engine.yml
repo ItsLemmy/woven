@@ -298,6 +298,12 @@ jobs:
             git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qE \
               '^(engine/(pins\.ini|series|patches/|tree\.sh|windows/cross/|icons\.py)|app/platform/windows/package/Assets/woven\.ico$)' ||
               status=3
+            # A landed batch's engine is already published; a second build of
+            # the same core and engine would replace it with one no leg ran on.
+            if [ "$status" = 0 ]; then
+              tools/engine-changed.sh windows > "$RUNNER_TEMP/changed" || status=$?
+              tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/changed"
+            fi
           fi
           if [ "$status" = 3 ]; then echo build=false; else echo build=true; fi >> "$GITHUB_OUTPUT"
 
