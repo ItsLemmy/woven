@@ -1,3 +1,4 @@
+use browser::ad_block::picked;
 use browser::boosts;
 
 use super::*;
@@ -24,6 +25,7 @@ pub(crate) fn show(changes: Vec<boosts::Change>) {
                 continue;
             }
         };
+        let css = picked::with(|hidden| hidden.css(change.profile, &change.site, &css));
         if bc_safe::profile_set_boost(change.profile, &change.site, &css).is_some() {
             log!("browser: boost shown {} ({} bytes)", change.site, css.len());
         }

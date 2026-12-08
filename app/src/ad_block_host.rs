@@ -31,6 +31,12 @@ pub(crate) fn blocking_engine() -> Option<Option<Arc<ad_block::Engine>>> {
     blocks.then(|| BLOCKER.loaded())
 }
 
+pub(crate) fn picks_filters() -> bool {
+    launch().engine == Engine::Native
+        && bc_safe::ad_blocking()
+        && !bc_safe::ad_block_filters_locked()
+}
+
 static CACHE: OnceLock<PathBuf> = OnceLock::new();
 
 pub(crate) fn keep_cache_in(args: &[CString]) {

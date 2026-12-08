@@ -205,6 +205,9 @@ impl Shell {
 
     pub fn escape_boost(&mut self, cx: &mut Context<Self>) -> bool {
         let tab = self.field_tab();
+        if tab != 0 && self.block_picking(tab) {
+            return self.end_block_pick(cx);
+        }
         if self.arranging(tab) {
             self.stop_arrange(cx);
             return true;
@@ -223,11 +226,12 @@ impl Shell {
         tab != 0 && self.zapping == Some(tab)
     }
 
-    fn start_zap(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_zap(&mut self, cx: &mut Context<Self>) {
         let tab = self.field_tab();
         if self.shown_boost(cx).is_none() || self.zapping == Some(tab) {
             return;
         }
+        self.end_block_pick(cx);
         self.stop_zap(cx);
         self.stop_arrange(cx);
         self.zapping = Some(tab);
@@ -235,7 +239,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn stop_zap(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop_zap(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.zapping.take() {
             self.browser.zap(tab, false, cx);
             cx.notify();
@@ -243,6 +247,9 @@ impl Shell {
     }
 
     pub fn boost_zapped(&mut self, tab: u64, selector: Option<&str>, cx: &mut Context<Self>) {
+        if self.block_picking(tab) {
+            return self.block_picked(tab, selector, cx);
+        }
         let hiding = self.zapping == Some(tab) || self.arranging == Some(tab);
         let Some(selector) = selector.filter(|_| hiding) else {
             return;
@@ -259,6 +266,7 @@ impl Shell {
     }
 
     pub fn boost_zap_ended(&mut self, tab: u64, cx: &mut Context<Self>) {
+        self.block_zap_ended(tab, cx);
         if self.zapping == Some(tab) {
             self.zapping = None;
             cx.notify();

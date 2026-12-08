@@ -621,14 +621,16 @@ pub enum SiteList {
     DeveloperMode,
     SystemEngine,
     Zoom,
+    Filters,
 }
 
 impl SiteList {
-    pub const ALL: [SiteList; 4] = [
+    pub const ALL: [SiteList; 5] = [
         SiteList::AppOpens,
         SiteList::DeveloperMode,
         SiteList::SystemEngine,
         SiteList::Zoom,
+        SiteList::Filters,
     ];
 
     pub fn of(pref: Pref) -> Option<SiteList> {
@@ -641,6 +643,7 @@ impl SiteList {
             SiteList::DeveloperMode => Pref::DeveloperSites,
             SiteList::SystemEngine => Pref::EngineSites,
             SiteList::Zoom => Pref::ZoomedSites,
+            SiteList::Filters => Pref::MyFilters,
         }
     }
 
@@ -665,6 +668,7 @@ pub struct SiteLists {
     pub developer_mode: Vec<ListedSite>,
     pub system_engine: Vec<ListedSite>,
     pub zoom: Vec<ListedSite>,
+    pub filters: Vec<ListedSite>,
 }
 
 impl SiteLists {
@@ -674,6 +678,7 @@ impl SiteLists {
             SiteList::DeveloperMode => &self.developer_mode,
             SiteList::SystemEngine => &self.system_engine,
             SiteList::Zoom => &self.zoom,
+            SiteList::Filters => &self.filters,
         }
     }
 
@@ -683,6 +688,7 @@ impl SiteLists {
             SiteList::DeveloperMode => &mut self.developer_mode,
             SiteList::SystemEngine => &mut self.system_engine,
             SiteList::Zoom => &mut self.zoom,
+            SiteList::Filters => &mut self.filters,
         }
     }
 }
@@ -1002,11 +1008,9 @@ impl SettingsState {
         match pref {
             Pref::RecoveryWords | Pref::DeleteAccount => signed_in,
             Pref::SyncServer => !signed_in,
-            Pref::Devices
-            | Pref::ShieldExceptions
-            | Pref::MyFilters
-            | Pref::DeveloperMode
-            | Pref::InstallCli => false,
+            Pref::Devices | Pref::ShieldExceptions | Pref::DeveloperMode | Pref::InstallCli => {
+                false
+            }
             Pref::ThreadAccess
             | Pref::ReasoningEffort
             | Pref::SeeTabs
@@ -1191,6 +1195,7 @@ impl SettingsState {
             | Pref::ZoomedSites
             | Pref::AppOpens
             | Pref::EngineSites
+            | Pref::MyFilters
             | Pref::DeveloperSites => match self.managing == Some(pref) {
                 true => Control::Button("Done"),
                 false => Control::Button("Manage ›"),
@@ -1231,8 +1236,8 @@ impl SettingsState {
                 })
                 .collect();
             let sites = few(shown.iter().map(String::as_str).collect());
-            return Some(match self.profiles.len() {
-                1 => sites,
+            return Some(match (self.profiles.len(), list) {
+                (1, _) | (_, SiteList::Filters) => sites,
                 _ => format!("{}: {sites}", self.scope().name),
             });
         }
@@ -3783,6 +3788,7 @@ mod tests {
                     developer_mode: vec![listed("localhost", "")],
                     system_engine: vec![listed("tv.example", "")],
                     zoom: vec![listed("news.example", "125%")],
+                    filters: vec![listed("news.example##.promo", "")],
                 };
             })
         });

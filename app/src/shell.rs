@@ -45,6 +45,7 @@ mod bar_usage_tests;
 mod battery;
 #[cfg(test)]
 mod blank_tests;
+mod block_pick;
 #[cfg(test)]
 mod board_title_tests;
 mod boost;
@@ -1062,6 +1063,8 @@ pub struct Shell {
     translate_card: Option<u64>,
     boost_card: Option<u64>,
     zapping: Option<u64>,
+    block_pick: Option<block_pick::Pick>,
+    block_card_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     arranging: Option<u64>,
     arrange_mode: arrange::Mode,
     mini_bar_shown: Option<crate::mini_bar::Shown>,
@@ -1335,6 +1338,8 @@ impl Shell {
             portrait_card: None,
             boost_card: None,
             zapping: None,
+            block_pick: None,
+            block_card_drawn: Rc::default(),
             arranging: None,
             arrange_mode: arrange::Mode::default(),
             mini_bar_shown: None,
@@ -3507,6 +3512,7 @@ impl Shell {
                 .left_0()
                 .w(px(self.width()))
                 .children(self.boost_card(cx))
+                .children(self.block_card(cx))
                 .children(self.update_banner(cx))
                 .children(self.drm_note_card(cx))
         })

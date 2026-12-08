@@ -630,6 +630,7 @@ fn granted() -> Live {
         developer_mode: plain_sites("localhost\n127.0.0.1\nstaging.example\n"),
         system_engine: plain_sites("tv.example"),
         zoom: zoomed_sites("docs.example\t90\nnews.example\t125"),
+        filters: plain_sites("news.example##.promo\nexample.com###ad"),
     };
     live
 }
@@ -679,6 +680,7 @@ fn each_profile_shows_its_own_lists_in_the_rooms_that_own_them() {
         (SiteList::AppOpens, SettingsRoom::PrivacyPasswords, 1),
         (SiteList::SystemEngine, SettingsRoom::BrowsingDev, 1),
         (SiteList::DeveloperMode, SettingsRoom::BrowsingDev, 3),
+        (SiteList::Filters, SettingsRoom::PrivacyPasswords, 2),
     ] {
         let pref = list.pref();
         assert_eq!(pref.room(), room, "{list:?}");
@@ -709,6 +711,7 @@ fn taking_a_grant_back_reaches_the_core_for_its_profile() {
         (SiteList::DeveloperMode, 2, "staging.example"),
         (SiteList::SystemEngine, 0, "tv.example"),
         (SiteList::Zoom, 1, "news.example"),
+        (SiteList::Filters, 1, "example.com###ad"),
     ];
     for (list, at, key) in cases {
         let before = state.listed_sites(list).len();
@@ -876,4 +879,26 @@ fn an_engine_without_cookie_notices_offers_no_switch() {
         pref_effect(Pref::HideCookieNotices, &state),
         Effect::Kept(Pref::HideCookieNotices)
     );
+}
+
+#[test]
+fn my_filters_lists_each_rule_with_no_profile_name_and_is_gone_when_empty() {
+    use woven_ui::settings::Control;
+    let mut state = build_settings_snapshot(&granted());
+    assert!(state.shown(Pref::MyFilters));
+    assert_eq!(state.get(Pref::MyFilters), Control::Button("Manage ›"));
+    assert_eq!(
+        state.cue(Pref::MyFilters).as_deref(),
+        Some("news.example##.promo, example.com###ad"),
+        "filters reach every profile, so the cue names none"
+    );
+    assert!(
+        state
+            .prefs_in(SettingsRoom::PrivacyPasswords, "Privacy")
+            .contains(&Pref::MyFilters)
+    );
+    assert!(state.ungrant(SiteList::Filters, 0).is_some());
+    assert!(state.ungrant(SiteList::Filters, 0).is_some());
+    assert!(!state.shown(Pref::MyFilters), "no filters, no row");
+    assert_eq!(state.ungrant(SiteList::Filters, 0), None);
 }

@@ -82,6 +82,7 @@ pub(crate) struct Recorder {
     pub(super) over_page_opaque: Cell<bool>,
     pub(super) safe_start: Cell<bool>,
     pub(super) ad_blocking: Cell<bool>,
+    pub(super) picks_ad_filters: Cell<bool>,
     pub(super) recent_reached: Cell<bool>,
     pub(super) updates: Cell<bool>,
     pub(super) nothing_closed: Cell<bool>,
@@ -945,6 +946,14 @@ impl Browser for Recorder {
 
     fn ad_blocking(&self) -> bool {
         self.ad_blocking.get()
+    }
+
+    fn picks_ad_filters(&self) -> bool {
+        self.picks_ad_filters.get()
+    }
+
+    fn add_ad_filter(&self, profile: u64, site: &str, selector: &str, _: &mut App) {
+        self.record(format!("ad filter {profile} {site}##{selector}"))
     }
 
     fn show_page_dialog(&self, shown: Option<ShownPageDialog>, _: &mut App) {
