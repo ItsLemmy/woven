@@ -129,6 +129,7 @@ struct Settings {
   bool unload_idle_tabs = true;
   bool ad_blocking = true;
   std::map<std::string, bool> ad_block_lists;
+  bool cookie_notices_hidden = true;
   std::optional<std::string> ad_block_filters;
   bool send_crash_reports = false;
   bool relay_calls = false;

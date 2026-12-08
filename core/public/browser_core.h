@@ -971,6 +971,10 @@ typedef struct bc_api {
   void (*profile_reset_zoom)(bc_id profile, const char* host);
   // A tab's zoom in percent, or 0 while it's at its profile's default zoom.
   int (*tab_zoom_percent)(bc_id tab);
+  // Whether the ad blocker hides cookie notices with uBlock Origin's own cookie-notice lists,
+  // EasyList's and its own, on by default. Setting it turns both lists on or off.
+  bool (*cookie_notices_hidden)(void);
+  void (*set_cookie_notices_hidden)(bool on);
 } bc_api;
 
 BC_EXPORT const bc_api* bc_get_api(uint32_t* size);
