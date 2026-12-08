@@ -921,9 +921,7 @@ impl Shell {
             (Some(_), false) => vec![tab],
         };
         let show = self.shown_among(&tabs);
-        if tabs.is_empty() {
-            self.show_the_tab_before(tab, split, cx);
-        }
+        self.show_the_tab_before(tab, split, cx);
         self.browser.close(tab, split, &|tab| self.url(tab), cx);
         let what = if tabs.len() > 1 {
             What::CLOSE_TABS
@@ -958,9 +956,11 @@ impl Shell {
             .recent
             .iter()
             .find(|other| !going.contains(other) && open(other));
-        if let Some(&before) = before {
-            self.select(before, cx);
-        }
+        self.select(before.copied().unwrap_or(0), cx);
+    }
+
+    pub(super) fn pick_pending(&self) -> bool {
+        self.tab_asked() != self.selected
     }
 
     fn unpin_and_close(&mut self, tab: u64, cx: &mut Context<Self>) {
