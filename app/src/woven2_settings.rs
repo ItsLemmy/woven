@@ -87,6 +87,10 @@ pub trait AppHost {
         String::new()
     }
     fn reset_zoom(&self, _profile: u64, _host: &str, _cx: &mut App) {}
+    fn cookie_notices_hidden(&self) -> Option<bool> {
+        None
+    }
+    fn set_cookie_notices_hidden(&self, _on: bool) {}
 }
 
 pub fn room_to_open(asked: Option<SettingsRoom>, kept: Option<SettingsRoom>) -> SettingsRoom {
@@ -291,6 +295,7 @@ pub struct Live {
     pub page_zoom: f64,
     pub warn_moving_profiles: bool,
     pub ad_blocking: bool,
+    pub hide_cookie_notices: Option<bool>,
     pub clean_links: bool,
     pub notification_prompts: bool,
     pub link_previews: bool,
@@ -327,6 +332,7 @@ impl Default for Live {
             page_zoom: 1.,
             warn_moving_profiles: prefs.ask_before_profile_move,
             ad_blocking: prefs.shield,
+            hide_cookie_notices: prefs.hide_cookie_notices,
             clean_links: prefs.clean_links,
             notification_prompts: prefs.site_notifications,
             link_previews: prefs.link_peek,
@@ -481,6 +487,7 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
         page_zoom: nearest(&ZOOM_FACTORS, live.page_zoom),
         ask_before_profile_move: live.warn_moving_profiles,
         shield: live.ad_blocking,
+        hide_cookie_notices: live.hide_cookie_notices,
         clean_links: live.clean_links,
         site_notifications: live.notification_prompts,
         webrtc_public_interface_only: true,
@@ -556,6 +563,7 @@ pub enum CoreSwitch {
     UnloadIdleTabs,
     WarnMovingProfiles,
     AdBlocking,
+    HideCookieNotices,
     NotificationPrompts,
     LinkPreviews,
 }
@@ -688,6 +696,10 @@ fn pref_effect(pref: Pref, state: &SettingsState) -> Effect {
             core(CoreSwitch::WarnMovingProfiles, p.ask_before_profile_move)
         }
         Pref::Shield => core(CoreSwitch::AdBlocking, p.shield),
+        Pref::HideCookieNotices => match p.hide_cookie_notices {
+            Some(on) => core(CoreSwitch::HideCookieNotices, on),
+            None => Effect::Kept(pref),
+        },
         Pref::SiteNotifications => core(CoreSwitch::NotificationPrompts, p.site_notifications),
         Pref::LinkPeek => core(CoreSwitch::LinkPreviews, p.link_peek),
         Pref::Startup => core(CoreSwitch::RestoreWindows, p.startup == Startup::Restore),
@@ -1075,6 +1087,7 @@ pub fn gather(services: &Services, cx: &App) -> Live {
         page_zoom: bc_safe::page_zoom(),
         warn_moving_profiles: bc_safe::warn_moving_profiles(),
         ad_blocking: bc_safe::ad_blocking(),
+        hide_cookie_notices: services.app.cookie_notices_hidden(),
         clean_links: app.switch(AppSwitch::CleanLinks, cx),
         notification_prompts: bc_safe::notification_prompts(),
         link_previews: bc_safe::link_previews(),
@@ -1117,6 +1130,7 @@ fn set_core(switch: CoreSwitch, on: bool) {
         CoreSwitch::UnloadIdleTabs => bc_safe::set_unload_idle_tabs(on),
         CoreSwitch::WarnMovingProfiles => bc_safe::set_warn_moving_profiles(on),
         CoreSwitch::AdBlocking => bc_safe::set_ad_blocking(on),
+        CoreSwitch::HideCookieNotices => {}
         CoreSwitch::NotificationPrompts => bc_safe::set_notification_prompts(on),
         CoreSwitch::LinkPreviews => bc_safe::set_link_previews(on),
     }
@@ -1169,6 +1183,9 @@ pub fn apply_settings_action(action: SettingsAction, services: &Services, cx: &m
 
 fn run(effect: Effect, services: &Services, cx: &mut App) {
     match effect {
+        Effect::Core(CoreSwitch::HideCookieNotices, on) => {
+            services.app.set_cookie_notices_hidden(on)
+        }
         Effect::Core(switch, on) => set_core(switch, on),
         Effect::ArchiveAfter(seconds) => bc_safe::set_archive_after(seconds),
         Effect::PageZoom(factor) => bc_safe::set_page_zoom(factor),

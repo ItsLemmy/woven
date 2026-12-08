@@ -844,3 +844,36 @@ fn a_never_answer_is_removed_and_an_always_one_revoked() {
     );
     assert!(state.grants.is_empty(), "the row goes with it");
 }
+
+#[test]
+fn hide_cookie_notices_reaches_the_core_and_reads_back() {
+    let mut state = build_settings_snapshot(&Live {
+        hide_cookie_notices: Some(true),
+        ..live()
+    });
+    assert!(state.shown(Pref::HideCookieNotices));
+    let change = state.toggle(Pref::HideCookieNotices).unwrap();
+    assert_eq!(
+        changed(&state, change),
+        Effect::Core(CoreSwitch::HideCookieNotices, false)
+    );
+    let off = build_settings_snapshot(&Live {
+        hide_cookie_notices: Some(false),
+        ..live()
+    });
+    assert_eq!(off.prefs.hide_cookie_notices, Some(false));
+}
+
+#[test]
+fn an_engine_without_cookie_notices_offers_no_switch() {
+    let mut state = build_settings_snapshot(&Live {
+        hide_cookie_notices: None,
+        ..live()
+    });
+    assert!(!state.shown(Pref::HideCookieNotices));
+    assert_eq!(state.toggle(Pref::HideCookieNotices), None);
+    assert_eq!(
+        pref_effect(Pref::HideCookieNotices, &state),
+        Effect::Kept(Pref::HideCookieNotices)
+    );
+}

@@ -72,6 +72,8 @@ bool AdBlockListsLocked();
 
 void SetAdBlockList(const std::string& key, bool on);
 
+void SetCookieNoticesHidden(bool hidden);
+
 std::string AdBlockFilters();
 
 bool AdBlockFiltersLocked();

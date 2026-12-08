@@ -335,6 +335,14 @@ void bc_set_ad_blocking(bool on) {
   browser_core::SessionChanged();
 }
 
+bool bc_cookie_notices_hidden(void) {
+  return browser_core::UserSettings().cookie_notices_hidden;
+}
+
+void bc_set_cookie_notices_hidden(bool on) {
+  browser_core::SetCookieNoticesHidden(on);
+}
+
 size_t bc_ad_block_lists(char* lists, size_t capacity) {
   std::string lines;
   for (const browser_core::AdBlockList& list : browser_core::AdBlockLists()) {
