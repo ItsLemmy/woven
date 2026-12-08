@@ -14,11 +14,12 @@ use woven_ui::model::{ActivityEntry, SiteGrant, SpaceSummary, SurfaceStyle};
 use woven_ui::settings::{
     AboutInfo, AddressPill, AppStarts, ArchiveAfter, Change, Choice, HookRow, LinkRule, ListedSite,
     NOT_RUN, Notify, PageZoom, Pref, Preferences, Profile, ProfilePrefs, Provider, ReleaseTrack,
-    Request, SearchEngine, SettingsHost, SettingsRoom, SettingsState, SettingsView, Sidebar,
-    SiteList, SiteLists, Startup,
+    Request, SearchEngine, Secret, SettingsHost, SettingsRoom, SettingsState, SettingsView,
+    Sidebar, SiteList, SiteLists, Startup,
 };
 
 use crate::account::{self, Status};
+use crate::agents::vaults::Vault;
 use crate::agents::{self, Agents, Client};
 use crate::dialog::{self, Return};
 use crate::link_rules::{self, Condition, Rule};
@@ -278,6 +279,9 @@ pub struct LiveProfile {
     pub save_addresses: bool,
     pub save_payments: bool,
     pub saved_logins: bool,
+    pub sign_in_one_password: bool,
+    pub sign_in_bitwarden: bool,
+    pub bitwarden_unlock: Option<bool>,
     pub blocked: Vec<Arc<str>>,
     pub sensitive: Vec<Arc<str>>,
     pub lists: SiteLists,
@@ -486,6 +490,9 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
             prefs: ProfilePrefs {
                 save_passwords: profile.save_passwords,
                 agent_autofill: profile.saved_logins,
+                sign_in_one_password: profile.sign_in_one_password,
+                sign_in_bitwarden: profile.sign_in_bitwarden,
+                bitwarden_unlock: profile.bitwarden_unlock,
                 save_addresses: profile.save_addresses,
                 save_payments: profile.save_payments,
                 blocked: profile.blocked.clone(),
@@ -628,17 +635,38 @@ pub enum AgentEdit {
     Model(Cli, Arc<str>),
     OthersStart(Tier),
     StartsAt(Client, Tier),
-    Revoke { agent: Arc<str>, site: Arc<str> },
-    Fence { profile: Arc<str>, site: Arc<str> },
-    Unfence { profile: Arc<str>, site: Arc<str> },
-    Unmark { profile: Arc<str>, site: Arc<str> },
+    Revoke {
+        agent: Arc<str>,
+        site: Arc<str>,
+    },
+    Fence {
+        profile: Arc<str>,
+        site: Arc<str>,
+    },
+    Unfence {
+        profile: Arc<str>,
+        site: Arc<str>,
+    },
+    Unmark {
+        profile: Arc<str>,
+        site: Arc<str>,
+    },
     AddHook(agents::hooks::HookEvent, Arc<str>),
     RemoveHook(u64),
-    SavedLogins { profile: Arc<str>, on: bool },
+    SavedLogins {
+        profile: Arc<str>,
+        on: bool,
+    },
+    SignInVault {
+        profile: Arc<str>,
+        vault: Vault,
+        on: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    BitwardenUnlock(Arc<str>, Secret),
     Core(CoreSwitch, bool),
     ArchiveAfter(f64),
     PageZoom(f64),
@@ -711,6 +739,14 @@ fn profile_switch(state: &SettingsState, profile: &Arc<str>, pref: Pref) -> Effe
         Pref::AgentAutofill => {
             let (profile, on) = (profile.clone(), prefs.agent_autofill);
             return Effect::Agents(AgentEdit::SavedLogins { profile, on });
+        }
+        Pref::SignInOnePassword | Pref::SignInBitwarden => {
+            let (vault, on) = match pref {
+                Pref::SignInOnePassword => (Vault::OnePassword, prefs.sign_in_one_password),
+                _ => (Vault::Bitwarden, prefs.sign_in_bitwarden),
+            };
+            let profile = profile.clone();
+            return Effect::Agents(AgentEdit::SignInVault { profile, vault, on });
         }
         _ => return Effect::Kept(pref),
     };
@@ -871,6 +907,9 @@ pub fn route(action: SettingsAction) -> Effect {
                 Effect::Agents(AgentEdit::AddHook(*event, command.clone()))
             }
             Change::RemoveHook(id) => Effect::Agents(AgentEdit::RemoveHook(*id)),
+            Change::BitwardenUnlock { profile, password } => {
+                Effect::BitwardenUnlock(profile.clone(), password.clone())
+            }
         },
         SettingsAction::Request(request) => match request {
             Request::Pref(pref) => request_effect(*pref),
@@ -1014,12 +1053,39 @@ fn ungrant(services: &Services, profile: &str, list: SiteList, key: &str, cx: &m
     }
 }
 
+fn save_bitwarden_unlock(profile: &str, password: &Secret, cx: &App) {
+    let folder = agents::global(cx).and_then(|agents| agents.read(cx).folder_named(profile));
+    if let Some(folder) = folder
+        && !crate::vault_unlock::save(Vault::Bitwarden, &folder, password.as_str())
+    {
+        log!("couldn't keep the Bitwarden master password in the Keychain");
+    }
+}
+
 fn saved_logins_for(profile: &str, cx: &App) -> bool {
     let Some(agents) = agents::global(cx) else {
         return false;
     };
     let agents = agents.read(cx);
     (agents.folder_named(profile)).is_some_and(|folder| agents.saved_logins(&folder))
+}
+
+fn sign_in_vaults_for(profile: &str, cx: &App) -> (bool, bool, Option<bool>) {
+    let Some(agents) = agents::global(cx) else {
+        return (false, false, None);
+    };
+    let agents = agents.read(cx);
+    let Some(folder) = agents.folder_named(profile) else {
+        return (false, false, None);
+    };
+    let bitwarden = agents.sign_in_vault(&folder, Vault::Bitwarden);
+    let kept = (crate::vault_unlock::kept_here())
+        .then(|| bitwarden && crate::vault_unlock::saved(Vault::Bitwarden, &folder));
+    (
+        agents.sign_in_vault(&folder, Vault::OnePassword),
+        bitwarden,
+        kept,
+    )
 }
 
 fn listed_for(profile: &str, cx: &App) -> (Vec<Arc<str>>, Vec<Arc<str>>) {
@@ -1206,6 +1272,8 @@ pub fn gather(services: &Services, cx: &App) -> Live {
             .map(|(id, name)| {
                 let (blocked, sensitive) = listed_for(&name, cx);
                 let saved_logins = saved_logins_for(&name, cx);
+                let (sign_in_one_password, sign_in_bitwarden, bitwarden_unlock) =
+                    sign_in_vaults_for(&name, cx);
                 LiveProfile {
                     name: name.into(),
                     blocked,
@@ -1215,6 +1283,9 @@ pub fn gather(services: &Services, cx: &App) -> Live {
                     save_addresses: offers_to_save(id, Saving::Addresses),
                     save_payments: offers_to_save(id, Saving::Payments),
                     saved_logins,
+                    sign_in_one_password,
+                    sign_in_bitwarden,
+                    bitwarden_unlock,
                 }
             })
             .collect(),
@@ -1275,6 +1346,11 @@ fn edit_agents(edit: AgentEdit, cx: &mut App) {
                 agents.set_saved_logins(&folder, on, cx);
             }
         }
+        AgentEdit::SignInVault { profile, vault, on } => {
+            if let Some(folder) = agents.folder_named(&profile) {
+                agents.set_sign_in_vault(&folder, vault, on, cx);
+            }
+        }
     });
 }
 
@@ -1330,6 +1406,9 @@ fn run(effect: Effect, services: &Services, cx: &mut App) {
         Effect::App(which, on) => services.app.set_switch(which, on, cx),
         Effect::Ui2(prefs) => save_ui2_prefs(prefs, cx),
         Effect::Agents(edit) => edit_agents(edit, cx),
+        Effect::BitwardenUnlock(profile, password) => {
+            save_bitwarden_unlock(&profile, &password, cx)
+        }
         Effect::AutomaticUpdates(on) => updates::set_automatic(on, cx),
         Effect::Follow(track) => updates::follow(track, cx),
         Effect::CheckForUpdates => updates::act(Action::Check, cx),

@@ -15,6 +15,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_util.h"
 #include "browser_core/agent_session.h"
+#include "browser_core/agent_sign_in_rule.h"
 #include "browser_core/agent_space_page.h"
 #include "browser_core/host.h"
 #include "browser_core/passwords.h"
@@ -175,9 +176,19 @@ std::optional<SignInForm> SignInFormOf(content::RenderFrameHost* frame, int64_t 
   return found;
 }
 
+using Logins = std::vector<std::pair<std::u16string, std::u16string>>;
+
+void Wipe(Logins& logins) {
+  for (auto& [username, password] : logins) {
+    std::fill(username.begin(), username.end(), u'\0');
+    std::fill(password.begin(), password.end(), u'\0');
+  }
+}
+
 void FillWhenReady(base::WeakPtr<content::WebContents> contents,
                    GURL url,
                    int64_t password_field,
+                   std::optional<std::pair<std::u16string, std::u16string>> given,
                    SignInFilled filled) {
   content::RenderFrameHost* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
   Profile* profile = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
@@ -187,14 +198,23 @@ void FillWhenReady(base::WeakPtr<content::WebContents> contents,
   const std::optional<SignInForm> form =
       driver && frame->GetLastCommittedURL() == url ? SignInFormOf(frame, password_field)
                                                     : std::nullopt;
-  std::vector<std::pair<std::u16string, std::u16string>> logins =
-      form && passwords ? passwords->ExactFor(url)
-                        : std::vector<std::pair<std::u16string, std::u16string>>();
+  Logins logins;
+  if (form && given) {
+    logins.push_back(std::move(*given));
+  } else if (form && passwords) {
+    logins = passwords->ExactFor(url);
+  }
+  if (given) {
+    std::fill(given->first.begin(), given->first.end(), u'\0');
+    std::fill(given->second.begin(), given->second.end(), u'\0');
+  }
   const bool one = !logins.empty() && std::ranges::all_of(logins, [&logins](const auto& login) {
     return login.first == logins.front().first;
   });
   if (!one || (!form->username && !logins.front().first.empty())) {
-    std::move(filled).Run({});
+    const bool no_login = form && logins.empty() && passwords;
+    Wipe(logins);
+    std::move(filled).Run({}, no_login);
     return;
   }
   std::vector<std::pair<autofill::FieldRendererId, std::u16string>> fills;
@@ -202,6 +222,7 @@ void FillWhenReady(base::WeakPtr<content::WebContents> contents,
     fills.emplace_back(form->username, std::move(logins.front().first));
   }
   fills.emplace_back(form->password, std::move(logins.front().second));
+  Wipe(logins);
   std::vector<int64_t> fields;
   for (const auto& [field, value] : fills) {
     fields.push_back(static_cast<int64_t>(field.value()));
@@ -212,16 +233,17 @@ void FillWhenReady(base::WeakPtr<content::WebContents> contents,
           [](base::WeakPtr<content::WebContents> contents, std::vector<int64_t> fields,
              SignInFilled filled, std::vector<bool> done) {
             if (contents && std::ranges::all_of(done, std::identity())) {
-              std::move(filled).Run(std::move(fields));
+              std::move(filled).Run(std::move(fields), false);
               return;
             }
             if (!contents) {
-              std::move(filled).Run({});
+              std::move(filled).Run({}, false);
               return;
             }
             EmptySignIn(contents.get(), std::move(fields),
-                        base::BindOnce([](SignInFilled filled, bool) { std::move(filled).Run({}); },
-                                       std::move(filled)));
+                        base::BindOnce(
+                            [](SignInFilled filled, bool) { std::move(filled).Run({}, false); },
+                            std::move(filled)));
           },
           contents, std::move(fields), std::move(filled)));
   for (auto& [field, value] : fills) {
@@ -275,20 +297,35 @@ bool RefuseAgentPasskey(content::WebContents* contents, bool asks) {
   return false;
 }
 
-void FillSignIn(content::WebContents* contents, int64_t password_field, SignInFilled filled) {
-  SignInFilled once = mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(filled),
-                                                                  std::vector<int64_t>());
+void FillSignIn(content::WebContents* contents,
+                int64_t password_field,
+                std::string given,
+                SignInFilled filled) {
+  std::optional<std::pair<std::u16string, std::u16string>> login;
+  if (!given.empty()) {
+    login = GivenLogin(given);
+    std::fill(given.begin(), given.end(), '\0');
+    if (!login) {
+      std::move(filled).Run({}, false);
+      return;
+    }
+  }
+  SignInFilled once = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      std::move(filled), std::vector<int64_t>(), false);
   content::RenderFrameHost* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
   Profile* profile = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
   Passwords* passwords =
       profile && !profile->IsOffTheRecord() ? Passwords::Of(profile) : nullptr;
   const GURL url = frame ? frame->GetLastCommittedURL() : GURL();
   if (!passwords || !url.SchemeIs(url::kHttpsScheme)) {
-    std::move(once).Run({});
+    if (login) {
+      std::fill(login->second.begin(), login->second.end(), u'\0');
+    }
+    std::move(once).Run({}, false);
     return;
   }
   passwords->WhenReady(base::BindOnce(&FillWhenReady, contents->GetWeakPtr(), url, password_field,
-                                      std::move(once)));
+                                      std::move(login), std::move(once)));
 }
 
 void EmptySignIn(content::WebContents* contents,

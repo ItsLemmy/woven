@@ -428,6 +428,9 @@ prefs! {
     ProfileScope => (PrivacyPasswords, "Passwords & Agents", "Settings below are for", "Passwords and autofill belong to a profile.", "profile scope"),
     ManagePasswords => (PrivacyPasswords, "Passwords & Agents", "Password manager", "Saved logins for this profile.", "logins vault"),
     AgentAutofill => (PrivacyPasswords, "Passwords & Agents", "Let agents sign in with saved passwords", "Off by default. Woven fills and submits the sign-in itself; an agent never sees the password, the account or a code.", "agent sign in fill autofill vault logins"),
+    SignInOnePassword => (PrivacyPasswords, "Passwords & Agents", "Let agents sign in with 1Password", "Off by default. With no saved password, Woven asks the 1Password app's op tool for the site's one login; 1Password may ask for Touch ID.", "agent sign in 1password op vault password manager"),
+    SignInBitwarden => (PrivacyPasswords, "Passwords & Agents", "Let agents sign in with Bitwarden", "Off by default. With no saved password, Woven asks Bitwarden's bw tool for the site's one login.", "agent sign in bitwarden bw vaultwarden vault password manager"),
+    BitwardenUnlock => (PrivacyPasswords, "Passwords & Agents", "Bitwarden master password", "Kept in your Keychain so Woven can unlock Bitwarden for a sign-in. Agents never see it.", "agent sign in bitwarden unlock master password keychain"),
     SavePasswords => (PrivacyPasswords, "Passwords & Agents", "Offer to save passwords", "Ask after you sign in to a site.", "logins keychain"),
     ManagePasskeys => (PrivacyPasswords, "Passwords & Agents", "Passkeys", "Sign in with Touch ID instead of a password.", "webauthn"),
     SaveAddresses => (PrivacyPasswords, "Passwords & Agents", "Save and fill addresses", "Fill shipping and contact forms for you.", "autofill"),
@@ -504,7 +507,12 @@ impl Pref {
     pub fn profile_scoped(self) -> bool {
         matches!(
             self,
-            Pref::SavePasswords | Pref::SaveAddresses | Pref::SavePayments | Pref::AgentAutofill
+            Pref::SavePasswords
+                | Pref::SaveAddresses
+                | Pref::SavePayments
+                | Pref::AgentAutofill
+                | Pref::SignInOnePassword
+                | Pref::SignInBitwarden
         )
     }
 
@@ -709,6 +717,9 @@ impl SiteLists {
 pub struct ProfilePrefs {
     pub save_passwords: bool,
     pub agent_autofill: bool,
+    pub sign_in_one_password: bool,
+    pub sign_in_bitwarden: bool,
+    pub bitwarden_unlock: Option<bool>,
     pub save_addresses: bool,
     pub save_payments: bool,
     pub blocked: Vec<Arc<str>>,
@@ -721,6 +732,9 @@ impl Default for ProfilePrefs {
         Self {
             save_passwords: true,
             agent_autofill: false,
+            sign_in_one_password: false,
+            sign_in_bitwarden: false,
+            bitwarden_unlock: None,
             save_addresses: true,
             save_payments: false,
             blocked: Vec::new(),
@@ -851,6 +865,42 @@ pub enum Change {
         command: Arc<str>,
     },
     RemoveHook(u64),
+    BitwardenUnlock {
+        profile: Arc<str>,
+        password: Secret,
+    },
+}
+
+#[derive(PartialEq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(text: String) -> Self {
+        Secret(text)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Clone for Secret {
+    fn clone(&self) -> Self {
+        Secret(self.0.clone())
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        // SAFETY: zero bytes are still UTF-8, so the String stays valid.
+        unsafe { self.0.as_bytes_mut().fill(0) };
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1069,6 +1119,10 @@ impl SettingsState {
             | Pref::OtherAppStarts
             | Pref::CommandStarts => self.prefs.mcp && self.prefs.starts.of(pref).is_some(),
             Pref::HideWindowButtons => self.window_buttons_optional,
+            Pref::BitwardenUnlock => {
+                let prefs = &self.scope().prefs;
+                prefs.sign_in_bitwarden && prefs.bitwarden_unlock.is_some()
+            }
             Pref::HideCookieNotices => {
                 self.prefs.shield && self.prefs.hide_cookie_notices.is_some()
             }
@@ -1126,6 +1180,8 @@ impl SettingsState {
             Pref::AutoUpdate => p.auto_update,
             Pref::SavePasswords => scoped.save_passwords,
             Pref::AgentAutofill => scoped.agent_autofill,
+            Pref::SignInOnePassword => scoped.sign_in_one_password,
+            Pref::SignInBitwarden => scoped.sign_in_bitwarden,
             Pref::SaveAddresses => scoped.save_addresses,
             Pref::SavePayments => scoped.save_payments,
             _ => return None,
@@ -1167,6 +1223,8 @@ impl SettingsState {
             Pref::AutoUpdate => &mut p.auto_update,
             Pref::SavePasswords => &mut scoped.save_passwords,
             Pref::AgentAutofill => &mut scoped.agent_autofill,
+            Pref::SignInOnePassword => &mut scoped.sign_in_one_password,
+            Pref::SignInBitwarden => &mut scoped.sign_in_bitwarden,
             Pref::SaveAddresses => &mut scoped.save_addresses,
             Pref::SavePayments => &mut scoped.save_payments,
             _ => return None,
@@ -1254,6 +1312,10 @@ impl SettingsState {
                 false => Control::Button("Manage ›"),
             },
             Pref::Hooks => Control::Button("Add hook…"),
+            Pref::BitwardenUnlock => match self.scope().prefs.bitwarden_unlock {
+                Some(true) => Control::Button("Change…"),
+                _ => Control::Button("Set…"),
+            },
             Pref::AddBlocked | Pref::AddLinkRule | Pref::AddProvider | Pref::AddHook => {
                 Control::Add
             }
@@ -1443,6 +1505,16 @@ impl SettingsState {
             Pref::AddBlocked => self.block(&text),
             Pref::AddLinkRule => self.add_rule(&text, self.front),
             Pref::AddHook => self.add_hook(&text),
+            Pref::BitwardenUnlock => {
+                let profile = self.scope().name.clone();
+                if let Some(kept) = self.profiles[self.scope].prefs.bitwarden_unlock.as_mut() {
+                    *kept = !text.is_empty();
+                }
+                return Some(Change::BitwardenUnlock {
+                    profile,
+                    password: Secret::new(text),
+                });
+            }
             _ => None,
         };
         if change.is_none() {
@@ -1715,6 +1787,8 @@ impl SettingsView {
             }
             input.set_placeholder(placeholder, cx);
             input.set_label(Some(label.into()), cx);
+            let secret = typing == Typing::Draft(Pref::BitwardenUnlock);
+            input.set_mask(secret.then_some('•'), cx);
             let _ = input.focus_handle(cx).tab_stop(typing != Typing::Search);
         });
         let drafting = matches!(typing, Typing::Draft(_));
@@ -1762,6 +1836,7 @@ impl SettingsView {
             }
             Pref::Blocked | Pref::Grants => return self.update_state(cx, |s| s.manage(pref)),
             Pref::Hooks => return self.update_state(cx, |s| s.begin(Pref::AddHook)),
+            Pref::BitwardenUnlock => return self.update_state(cx, |s| s.begin(pref)),
             _ if SiteList::of(pref).is_some() => {
                 return self.update_state(cx, |s| s.manage(pref));
             }
@@ -2662,6 +2737,7 @@ fn draft_words(pref: Pref) -> (&'static str, &'static str) {
     match pref {
         Pref::AddLinkRule => ("github.com", "Add"),
         Pref::AddHook => ("~/bin/on-agent-event.sh", "Add"),
+        Pref::BitwardenUnlock => ("Master password, or empty to forget it", "Save"),
         _ => ("bank.example", "Block"),
     }
 }
